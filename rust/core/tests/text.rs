@@ -1,0 +1,206 @@
+//! What is said aloud, what is an order, and the manners of a call. The same cases as the Swift tests.
+
+use t3bot_core::{
+    manners::{is_cutting_in, is_echo, sounds_unfinished},
+    orders::{Order, Reply, ThreadRef, read},
+    pending::Pending,
+    speech_text::{CODE_NOTICE, SentenceFeed, clean},
+};
+
+fn thread(id: &str) -> ThreadRef {
+    ThreadRef { id: id.into(), environment: None }
+}
+
+fn tell(id: &str, message: &str) -> Order {
+    Order::Tell(thread(id), message.into())
+}
+
+fn send(to: &str, message: &str) -> Order {
+    Order::Send { to: to.into(), message: message.into() }
+}
+
+fn said(speech: &str, orders: Vec<Order>) -> Reply {
+    Reply { speech: speech.into(), orders, is_passing_on: false }
+}
+
+fn passed_on(orders: Vec<Order>) -> Reply {
+    Reply { speech: String::new(), orders, is_passing_on: true }
+}
+
+#[test]
+fn links_and_formatting_are_not_spoken() {
+    assert_eq!(clean("Started [bench one](t3-thread://v2/abc/mcp:123)."), "Started bench one.");
+    assert_eq!(clean("- **Try** `fix/login` at https://a.b/c now ✅"), "Try fix/login at a link now");
+    assert_eq!(clean("---"), "");
+}
+
+#[test]
+fn sentences_arrive_once_as_the_reply_grows() {
+    let mut feed = SentenceFeed::default();
+    let whole = "I'll start that. Version 3.5 is out, e.g. today.";
+    assert!(feed.feed("I'll start", false).is_empty());
+    assert_eq!(feed.feed("I'll start that. Version 3.", false), ["I'll start that."]);
+    assert!(feed.feed(whole, false).is_empty());
+    assert_eq!(feed.feed(whole, true), ["Version 3.5 is out, e.g. today."]);
+    assert!(feed.feed(whole, true).is_empty());
+}
+
+#[test]
+fn code_blocks_become_a_notice() {
+    let mut feed = SentenceFeed::default();
+    assert_eq!(feed.feed("Here it is.\n```swift\nlet a = 1. \n", false), ["Here it is."]);
+    assert_eq!(feed.feed("Here it is.\n```swift\nlet a = 1. \n```\nDone.", true), [CODE_NOTICE, "Done."]);
+}
+
+#[test]
+fn orders_are_split_from_what_is_said() {
+    let far = ThreadRef { id: "mcp:launch:ab%3A1".into(), environment: Some("e-1".into()) };
+    assert_eq!(
+        read("(tell mcp:launch:ab%3A1 on e-1)\nMake it louder.\nAnd bluer.", true),
+        passed_on(vec![Order::Tell(far, "Make it louder.\nAnd bluer.".into())])
+    );
+    assert_eq!(read("On it.\n(watch t1)\nStarted.", true), said("On it.\nStarted.", vec![Order::Watch(thread("t1"))]));
+    assert_eq!(read("(back)\nI'm here.", true).orders, [Order::Back]);
+    assert_eq!(read("(back) I'm here.", true), said("I'm here.", vec![Order::Back]));
+    assert_eq!(read("(tell t1) Hi.\nBye.", true).orders, [tell("t1", "Hi.\nBye.")]);
+    assert_eq!(
+        read("(name Captain Max)\n(icon https://a.b/fox_(red).svg?height=512)\nBetter?", true),
+        said("Better?", vec![Order::Name("Captain Max".into()), Order::Icon("https://a.b/fox_(red).svg?height=512".into())])
+    );
+    assert_eq!(read("(icon fox.svg) Better (I think)?", true), said("Better (I think)?", vec![Order::Icon("fox.svg".into())]));
+    assert_eq!(read("(not for me)", true), said("(not for me)", vec![]));
+}
+
+/// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.
+#[test]
+fn orders_without_a_message_are_kept() {
+    assert_eq!(
+        read("(tell mcp:launch:b21de45c-placeholder)", true),
+        passed_on(vec![tell("mcp:launch:b21de45c-placeholder", "")])
+    );
+    assert_eq!(read("(send Max)\n", true), passed_on(vec![send("Max", "")]));
+    assert_eq!(read("(send Max)\nHi.\n(send Chef)", true).orders, [send("Max", "Hi."), send("Chef", "")]);
+    // While the reply is still being written, the message may yet come.
+    assert!(read("(tell t1)\n", false).orders.is_empty());
+}
+
+/// However the reply arrives, no part of an order or its message may be read aloud.
+#[test]
+fn orders_are_never_spoken_while_they_arrive() {
+    let cases: [(&str, &[&str]); 3] = [
+        ("(tell t1 on e1)\nFix it. Now.", &[]),
+        ("(watch t1)\nStarted it. I'll tell you.", &["Started it.", "I'll tell you."]),
+        ("Hm (maybe). Yes.", &["Hm (maybe).", "Yes."]),
+    ];
+    for (text, aloud) in cases {
+        let (mut feed, mut spoken) = (SentenceFeed::default(), vec![]);
+        for (end, _) in text.char_indices() {
+            spoken.extend(feed.feed(&read(&text[..end], false).speech, false));
+        }
+        spoken.extend(feed.feed(&read(text, true).speech, true));
+        assert_eq!(spoken, aloud);
+    }
+}
+
+#[test]
+fn bots_are_made_dressed_switched_and_given_a_job() {
+    let create = |name: &str, job: &str| Order::Create { name: name.into(), job: job.into() };
+    assert_eq!(
+        read("(new bot Chef Max: Help the user cook, quickly)\n(icon https://a.b/c.svg)\n(switch Chef Max)\nHere's Max.", true),
+        said(
+            "Here's Max.",
+            vec![
+                create("Chef Max", "Help the user cook, quickly"),
+                Order::Icon("https://a.b/c.svg".into()),
+                Order::Switch("Chef Max".into()),
+            ]
+        )
+    );
+    assert_eq!(read("(new bot Zed) Made it.", true), said("Made it.", vec![create("Zed", "")]));
+    assert_eq!(read("(job Plan trips: cheap ones)\nOkay.", true).orders, [Order::Job("Plan trips: cheap ones".into())]);
+    assert!(read("(new bot Max: Help the", false).speech.is_empty());
+}
+
+#[test]
+fn each_bot_gets_its_own_message() {
+    assert_eq!(
+        read("(send Dr. Eggbot)\nHow many eggs?\nThanks.\n(send Max) Hi.", true).orders,
+        [send("Dr. Eggbot", "How many eggs?\nThanks."), send("Max", "Hi.")]
+    );
+    assert_eq!(read("(send Max)\nHow many", false), passed_on(vec![]));
+}
+
+#[test]
+fn pauses_mid_sentence_are_not_the_end() {
+    for text in ["Can you check the", "Start a thread and.", "So", "Um just", "I want, um", ""] {
+        assert!(sounds_unfinished(text), "{text}");
+    }
+    for text in ["What's running?", "Yeah.", "Tell Bot Builder to stop!"] {
+        assert!(!sounds_unfinished(text), "{text}");
+    }
+}
+
+#[test]
+fn nods_do_not_interrupt_but_cutting_in_does() {
+    for text in ["Mm. Yeah.", "Okay.", "Mm-hmm. Yeah, right.", "", "Old Martyr"] {
+        assert!(!is_cutting_in(text), "{text}");
+    }
+    for text in ["Stop.", "Yeah, but wait.", "No.", "Yeah, do that now.", "Wait.", "Can you also"] {
+        assert!(is_cutting_in(text), "{text}");
+    }
+}
+
+#[test]
+fn the_bot_hearing_itself_is_an_echo() {
+    let spoken = "I started a thread called Fix login bug, using Codex.";
+    assert!(is_echo("a thread called fixed login bug", spoken) && is_echo("Codex.", spoken));
+    assert!(is_echo("Old Merritt", "Old Marit kept the light.") && !is_echo("No.", "In an hour."));
+    assert!(!is_echo("Stop.", spoken) && !is_echo("No, use Claude for that thread", spoken));
+}
+
+fn two() -> Pending<&'static str> {
+    let mut news = Pending::default();
+    news.add("pstack is done");
+    news.add("login is done");
+    news
+}
+
+#[test]
+fn news_talked_over_before_it_made_a_sound_is_told_again_first() {
+    let mut news = two();
+    news.written(true, |_| true);
+    news.stopped(false);
+    assert_eq!(news.waiting(), ["pstack is done", "login is done"]);
+}
+
+#[test]
+fn news_that_was_heard_is_not_repeated() {
+    let mut news = two();
+    news.written(true, |_| true);
+    news.stopped(true);
+    news.stopped(false);
+    assert_eq!(news.waiting(), ["login is done"]);
+}
+
+#[test]
+fn news_that_is_only_shown_counts_once_written() {
+    let mut news = two();
+    news.written(false, |_| true);
+    news.stopped(false);
+    assert_eq!(news.waiting(), ["login is done"]);
+}
+
+#[test]
+fn news_interrupted_before_it_was_written_still_waits() {
+    let mut news = two();
+    news.stopped(false);
+    assert_eq!(news.waiting(), ["pstack is done", "login is done"]);
+}
+
+#[test]
+fn only_the_answer_that_was_written_goes() {
+    let mut answers = two();
+    answers.written(true, |answer| answer.starts_with("login"));
+    answers.stopped(true);
+    assert_eq!(answers.waiting(), ["pstack is done"]);
+}

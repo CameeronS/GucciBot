@@ -1,4 +1,10 @@
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+
+use crate::speech_text::{is_newline, trim};
 
 /// A thread on this computer, or on a linked machine when `environment` is set.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,8 +47,115 @@ pub struct Reply {
     pub is_passing_on: bool,
 }
 
+static ORDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
+        r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
+        r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+))\)\s*",
+    ))
+    .unwrap()
+});
+
 /// Separates what to say from what to do. Safe to call again as a reply grows: a line that might
 /// still become an order is held back until it's complete.
-pub fn read(_text: &str, _is_final: bool) -> Reply {
-    todo!()
+pub fn read(text: &str, is_final: bool) -> Reply {
+    let mut reply = Reply::default();
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if !is_final && lines.last().is_some_and(|last| has_prefix(trim_spaces(last), "(")) {
+        lines.pop();
+    }
+    let message = |said: &str, rest: &[&str]| trim(&[&[said], rest].concat().join("\n")).to_string();
+    let mut next = 0;
+    while next < lines.len() {
+        let line = lines[next];
+        next += 1;
+        let mut said = line;
+        // The brain sometimes carries on speaking right after an order instead of on a new line.
+        if let Some((order, rest)) = order(trim_spaces(line)) {
+            said = rest;
+            match order {
+                Order::Tell(thread, _) => {
+                    reply.is_passing_on = true;
+                    if is_final {
+                        reply.orders.push(Order::Tell(thread, message(said, &lines[next..])));
+                    }
+                    break;
+                }
+                Order::Send { to, .. } => {
+                    reply.is_passing_on = true;
+                    let start = next;
+                    while next < lines.len() && !has_prefix(trim_spaces(lines[next]), "(send ") {
+                        next += 1;
+                    }
+                    if is_final {
+                        reply.orders.push(Order::Send { to, message: message(said, &lines[start..next]) });
+                    }
+                    continue;
+                }
+                order => reply.orders.push(order),
+            }
+            if said.is_empty() {
+                continue;
+            }
+        }
+        if !reply.speech.is_empty() {
+            reply.speech.push('\n');
+        }
+        reply.speech += said;
+    }
+    reply
+}
+
+/// The order a line starts with, its message still empty, and what comes after it on the line.
+fn order(line: &str) -> Option<(Order, &str)> {
+    if !has_prefix(line, "(") {
+        return None;
+    }
+    // Swift matches whole grapheme clusters, so a letter and its accent count as one. Here one character stands in for each.
+    let clusters: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
+    let stand_ins: String = clusters
+        .iter()
+        .map(|(_, cluster)| {
+            let mut chars = cluster.chars();
+            match (chars.next(), chars.next()) {
+                (Some(only), None) => only,
+                (Some(first), _) if first.is_whitespace() => '\u{2003}',
+                _ => '\u{FFFD}',
+            }
+        })
+        .collect();
+    let found = ORDER.captures(&stand_ins)?;
+    let place = |at: usize| clusters.get(stand_ins[..at].chars().count()).map_or(line.len(), |(start, _)| *start);
+    let part = |name: &str| found.name(name).map(|part| &line[place(part.start())..place(part.end())]);
+    let trimmed = |name: &str| part(name).map(|part| trim_spaces(part).to_string());
+
+    let order = if let Some(id) = part("thread") {
+        let thread = ThreadRef { id: id.into(), environment: part("machine").map(String::from) };
+        if part("verb") == Some("tell") { Order::Tell(thread, String::new()) } else { Order::Watch(thread) }
+    } else if let Some(to) = trimmed("to") {
+        Order::Send { to, message: String::new() }
+    } else if let Some(name) = part("name") {
+        Order::Name(name.into())
+    } else if let Some(icon) = part("icon") {
+        Order::Icon(icon.into())
+    } else if let Some(name) = trimmed("bot") {
+        Order::Create { name, job: trimmed("its_job").unwrap_or_default() }
+    } else if let Some(name) = trimmed("switch") {
+        Order::Switch(name)
+    } else if let Some(job) = trimmed("job") {
+        Order::Job(job)
+    } else {
+        Order::Back
+    };
+    Some((order, &line[place(found.get_match().end())..]))
+}
+
+/// Swift's `.whitespaces`, which has the zero-width space too but no line breaks, not even `\r`.
+fn trim_spaces(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() && !is_newline(c) || c == '\u{200B}')
+}
+
+/// Swift's `hasPrefix`: the prefix may not end halfway a grapheme cluster.
+pub(crate) fn has_prefix(text: &str, prefix: &str) -> bool {
+    text.starts_with(prefix) && GraphemeCursor::new(prefix.len(), text.len(), true).is_boundary(text, 0) == Ok(true)
 }

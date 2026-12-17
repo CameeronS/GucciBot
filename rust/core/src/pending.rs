@@ -18,21 +18,26 @@ impl<T> Pending<T> {
         &self.waiting
     }
 
-    pub fn add(&mut self, _item: T) {
-        todo!()
+    pub fn add(&mut self, item: T) {
+        self.waiting.push(item);
     }
 
-    pub fn remove_all(&mut self, _matches: impl Fn(&T) -> bool) {
-        todo!()
+    pub fn remove_all(&mut self, matches: impl Fn(&T) -> bool) {
+        self.waiting.retain(|item| !matches(item));
+        self.unheard.take_if(|item| matches(item));
     }
 
     /// The bot has put the first match into words. Those are on screen now, but `aloud` they still have to be heard.
-    pub fn written(&mut self, _aloud: bool, _matches: impl Fn(&T) -> bool) {
-        todo!()
+    pub fn written(&mut self, aloud: bool, matches: impl Fn(&T) -> bool) {
+        let Some(index) = self.waiting.iter().position(matches) else { return };
+        let item = self.waiting.remove(index);
+        self.unheard = aloud.then_some(item);
     }
 
     /// Talking stopped. What nobody heard goes back to the front of the line.
-    pub fn stopped(&mut self, _heard: bool) {
-        todo!()
+    pub fn stopped(&mut self, heard: bool) {
+        if let Some(item) = self.unheard.take().filter(|_| !heard) {
+            self.waiting.insert(0, item);
+        }
     }
 }
