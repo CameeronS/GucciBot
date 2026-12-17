@@ -170,8 +170,7 @@ impl View {
         match &self.phase {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
             Phase::Ready if self.has_microphone => {
-                let gap = if cfg!(target_os = "macos") { "" } else { "+" };
-                return format!("Hold {} to talk", self.shortcut.join(gap));
+                return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
             Phase::Ready => "Ready to chat",
             Phase::Dictating => "Dictating…",

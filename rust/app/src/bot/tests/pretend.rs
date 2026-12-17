@@ -1,0 +1,258 @@
+//! A made-up microphone, speakers, ears and voice. A sound carries the number of the words in it, so nothing has to
+//! be recorded, recognized or heard for real.
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+
+use futures_util::FutureExt;
+
+use super::super::senses::Senses;
+use crate::voice::{BLOCK, Ears, Heard, Line, RATE, Sense, Voice};
+
+/// How loud someone at the desk is, and a TV across the room.
+pub const NEAR: f32 = 0.3;
+pub const FAR: f32 = 0.004;
+/// Too little voice for words.
+pub const COUGH: usize = 1;
+
+#[derive(Clone, Default)]
+pub struct Pretend(Arc<Mutex<Desk>>);
+
+#[derive(Default)]
+pub struct Desk {
+    /// What was ever said, by the user or the bot. A sound has the number of its words in here.
+    words: Vec<String>,
+    listener: Option<(bool, Heard)>,
+    /// What the speakers still have to play, by number of the sentence.
+    queue: VecDeque<(usize, String)>,
+    last_heard: Option<usize>,
+    /// The speakers stay at this sentence, or wait before it, until they're let go.
+    stays_at: String,
+    waits_before: String,
+    pub is_low: bool,
+    /// What the user has heard.
+    pub heard: Vec<String>,
+    /// What was made into sound, and with which voice.
+    pub made: Vec<(String, String)>,
+    /// How many blocks of silence with a mark in them were looked at.
+    marks: usize,
+    pub no_microphone: Option<String>,
+    pub no_ears: Option<String>,
+    pub no_voice: Option<String>,
+    pub is_deaf: bool,
+    pub panics: bool,
+    pub denies_microphone: bool,
+}
+
+impl Desk {
+    fn number(&mut self, words: &str) -> f32 {
+        self.words.push(words.into());
+        self.words.len() as f32 / 10_000.0
+    }
+
+    fn words(&self, number: f32) -> Option<&String> {
+        self.words.get(((number * 10_000.0).round() as usize).checked_sub(1)?)
+    }
+
+    fn play_on(&mut self) {
+        while let Some((sentence, words)) = self.queue.front().cloned() {
+            if words == self.waits_before {
+                return;
+            }
+            if self.last_heard != Some(sentence) {
+                self.last_heard = Some(sentence);
+                self.heard.push(words.clone());
+            }
+            if words == self.stays_at {
+                return;
+            }
+            self.queue.pop_front();
+        }
+    }
+}
+
+impl Pretend {
+    pub fn desk(&self) -> std::sync::MutexGuard<'_, Desk> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn senses(&self) -> Senses {
+        let (voice, ears) = (self.clone(), self.clone());
+        let is_allowed = !self.desk().denies_microphone;
+        Senses {
+            line: Arc::new(self.clone()),
+            may_listen: if is_allowed { || async { true }.boxed_local() } else { || async { false }.boxed_local() },
+            load_voice: Arc::new(move |_| match voice.desk().no_voice.clone() {
+                Some(why) => Err(why),
+                None => Ok(Arc::new(voice.clone())),
+            }),
+            load_ears: Arc::new(move |_, progress| {
+                progress(0.42);
+                match ears.desk().no_ears.clone() {
+                    Some(why) => Err(why),
+                    None => Ok(Arc::new(ears.clone())),
+                }
+            }),
+        }
+    }
+
+    /// Whether it's open, and for a call.
+    pub fn microphone(&self) -> Option<bool> {
+        self.desk().listener.as_ref().map(|(is_call, _)| *is_call)
+    }
+
+    fn feed(&self, block: &[f32]) {
+        let mut desk = self.desk();
+        let (_, heard) = desk.listener.as_mut().expect("an open microphone");
+        // Real ones bring their sound in much smaller pieces.
+        block.chunks(512).for_each(heard);
+    }
+
+    /// The user says this, a word every quarter second.
+    pub fn say(&self, words: &str) {
+        self.say_as(words, NEAR, words.split(' ').count().max(3));
+    }
+
+    pub fn say_as(&self, words: &str, loudness: f32, blocks: usize) {
+        let number = self.desk().number(words);
+        let mut block = vec![loudness; BLOCK];
+        // Small enough to leave the loudness alone.
+        (block[0], block[1]) = (0.9 / 10_000.0, number);
+        (0..blocks).for_each(|_| self.feed(&block));
+    }
+
+    /// The user is quiet for this many quarter seconds. Returns once the app has looked at all of it.
+    pub async fn quiet(&self, blocks: usize) {
+        let mut block = vec![0.0; BLOCK];
+        (1..blocks).for_each(|_| self.feed(&block));
+        block[2] = 0.001;
+        let before = self.desk().marks;
+        self.feed(&block);
+        let start = std::time::Instant::now();
+        while self.desk().marks == before {
+            assert!(start.elapsed().as_secs() < 15, "nobody listens");
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    }
+
+    /// The microphone stops by itself.
+    pub fn lose_microphone(&self) {
+        self.desk().listener = None;
+    }
+
+    pub fn stay_at(&self, words: &str) {
+        self.desk().stays_at = words.into();
+    }
+
+    pub fn wait_before(&self, words: &str) {
+        self.desk().waits_before = words.into();
+    }
+
+    pub fn go_on(&self) {
+        let desk = &mut *self.desk();
+        (desk.stays_at, desk.waits_before) = Default::default();
+        desk.play_on();
+    }
+
+    pub fn heard(&self) -> Vec<String> {
+        self.desk().heard.clone()
+    }
+
+    pub fn has_heard(&self, words: &str) -> bool {
+        self.desk().heard.iter().any(|it| it == words)
+    }
+}
+
+impl Line for Pretend {
+    fn listen(&self, is_call: bool, heard: Heard) -> Result<(), String> {
+        let desk = &mut *self.desk();
+        if let Some(why) = desk.no_microphone.clone() {
+            return Err(why);
+        }
+        desk.listener = Some((is_call, heard));
+        Ok(())
+    }
+
+    fn stop_listening(&self) {
+        self.desk().listener = None;
+    }
+
+    fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
+        assert_eq!(rate, 24_000);
+        let desk = &mut *self.desk();
+        let words = desk.words(sound[1]).unwrap().clone();
+        desk.queue.push_back((sentence, words));
+        desk.play_on();
+    }
+
+    fn stop_playing(&self) {
+        let desk = &mut *self.desk();
+        desk.queue.clear();
+        desk.is_low = false;
+    }
+
+    fn set_low(&self, is_low: bool) {
+        self.desk().is_low = is_low;
+    }
+
+    fn is_playing(&self) -> bool {
+        !self.desk().queue.is_empty()
+    }
+
+    fn reached(&self) -> Option<usize> {
+        self.desk().last_heard
+    }
+}
+
+impl Ears for Pretend {
+    /// All the words in the sound, each once.
+    fn transcribe(&self, sound: &[f32]) -> Result<String, String> {
+        let desk = self.desk();
+        if desk.is_deaf {
+            return Err("I couldn't make that out.".into());
+        }
+        let is_broken = desk.panics;
+        let mut numbers: Vec<f32> = sound.as_chunks::<BLOCK>().0.iter().map(|block| block[1]).collect();
+        numbers.dedup();
+        let words: Vec<_> = numbers.into_iter().filter_map(|number| desk.words(number).cloned()).collect();
+        drop(desk);
+        assert!(!is_broken, "on purpose");
+        assert!(sound.len() >= RATE);
+        Ok(words.join(" "))
+    }
+
+    fn sense(&self) -> Box<dyn Sense> {
+        Box::new(self.clone())
+    }
+}
+
+impl Sense for Pretend {
+    fn voice(&mut self, block: &[f32]) -> f32 {
+        if block[2] == 0.001 {
+            self.desk().marks += 1;
+        }
+        block[0] * 10_000.0
+    }
+}
+
+impl Voice for Pretend {
+    fn names(&self) -> Vec<String> {
+        ["Harper", "Alfie", "Zoey"].map(String::from).to_vec()
+    }
+
+    fn speak(&self, text: &str, name: &str, sound: &mut dyn FnMut(&[f32]) -> bool) -> Result<(), String> {
+        let number = {
+            let desk = &mut *self.desk();
+            desk.made.push((text.into(), name.into()));
+            desk.number(text)
+        };
+        _ = sound(&[0.0, number]) && sound(&[0.0, number]);
+        Ok(())
+    }
+
+    fn rate(&self) -> u32 {
+        24_000
+    }
+}

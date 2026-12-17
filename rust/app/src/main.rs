@@ -11,8 +11,11 @@ mod view;
 mod voice;
 mod windows;
 
+use std::sync::Arc;
+
 use rfd::AsyncFileDialog;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
     bot::{Attachment, Bot, Change},
@@ -101,6 +104,7 @@ fn react(app: &AppHandle, change: Change) {
             windows::follow_call(&to, view.is_hands_free);
         }
         Change::Level(level) => _ = to.emit("level", level),
+        Change::Heard => play_heard(),
         Change::Open(address) => {
             if let Ok(address) = Url::parse(&address)
                 && matches!(address.scheme(), "https" | "http")
@@ -110,6 +114,22 @@ fn react(app: &AppHandle, change: Change) {
         }
         Change::Front => windows::chat(&to),
     });
+}
+
+/// The sound that tells the user straight away that they were heard.
+fn play_heard() {
+    #[cfg(target_os = "macos")]
+    if let Some(sound) = objc2_app_kit::NSSound::soundNamed(objc2_foundation::ns_string!("Pop")) {
+        sound.setVolume(0.35);
+        sound.play();
+    }
+}
+
+/// Has the system tell the app about these keys, also while another app is in front. It waits for the main thread.
+fn listen_for(app: &AppHandle, keys: Option<&str>) -> bool {
+    let hotkey = app.global_shortcut();
+    _ = hotkey.unregister_all();
+    keys.is_none_or(|keys| hotkey.register(keys).is_ok())
 }
 
 fn main() {
@@ -127,6 +147,10 @@ fn main() {
         value("--demo").map(|name| demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name"))
     };
     let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
+    let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
+        app.state::<Bot>().act(if event.state == ShortcutState::Pressed { Act::Talk } else { Act::SendRecording });
+    });
+    let app = app.plugin(hotkey.build());
     #[cfg(windows)]
     let app = {
         use tauri_plugin_window_state::{Builder, StateFlags};
@@ -160,8 +184,8 @@ fn main() {
             if let Some(shot) = demo {
                 return show_demo(app, shot);
             }
-            let to = app.clone();
-            let bot = Bot::start(move |change| react(&to, change));
+            let (to, system) = (app.clone(), app.clone());
+            let bot = Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change));
             let view = bot.view();
             app.manage(bot);
             menus::show(app, &view, false)?;

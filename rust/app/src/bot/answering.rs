@@ -1,6 +1,6 @@
 //! The user's words, the bot's answers, and whatever it brings up by itself.
 
-use std::{rc::Rc, time::Duration};
+use std::{pin::pin, rc::Rc, time::Duration};
 
 use t3bot_core::{
     Error, Result,
@@ -11,20 +11,30 @@ use t3bot_core::{
 };
 use tokio::{sync::mpsc, time::sleep};
 
-use super::{Bots, ORIGINAL_NAME, ordering::Undelivered};
+use super::{Bots, Change, ORIGINAL_NAME, ordering::Undelivered};
 use crate::view::{Phase, Picture};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
 
-/// What the user typed.
-struct Message {
+/// What the user typed or said.
+pub struct Message {
     text: String,
     input: Input,
     /// The same images, for the screen.
     pictures: Vec<Picture>,
     /// The bot whose draft it was.
     drafted_for: String,
+}
+
+impl Message {
+    pub fn spoken(text: String) -> Self {
+        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new() }
+    }
+
+    fn is_spoken(&self) -> bool {
+        self.input == Input::Spoken
+    }
 }
 
 impl Bots {
@@ -54,7 +64,7 @@ impl Bots {
         self.reply(message);
     }
 
-    fn reply(self: &Rc<Self>, message: Message) {
+    pub(super) fn reply(self: &Rc<Self>, mut message: Message) {
         if self.answer(&message) {
             return;
         }
@@ -63,21 +73,29 @@ impl Bots {
             let view = &mut self.change().view;
             (view.phase, view.problem) = (Phase::Thinking, None);
         }
+        if message.is_spoken() {
+            (self.tell)(Change::Heard);
+        }
         self.start_turn(async move |this| {
-            let result = this.converse(&message).await;
+            let result = this.converse(&mut message).await;
             if let Err(error) = result {
+                if message.is_spoken() {
+                    return Err(error);
+                }
                 let state = &mut *this.change();
                 if let Some(draft) = state.draft_of(&message.drafted_for) {
                     draft.is_sending = false;
                 }
                 state.view.problem = Some(error.to_string());
+            } else {
+                this.finish_talking().await;
             }
             this.settle();
             Ok(())
         });
     }
 
-    async fn converse(self: &Rc<Self>, message: &Message) -> Result<()> {
+    async fn converse(self: &Rc<Self>, message: &mut Message) -> Result<()> {
         // They answered before the last bot had put them through.
         let next = {
             let state = self.now();
@@ -95,9 +113,25 @@ impl Bots {
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker.id);
             let failed: Vec<String> = failed.map(|order| order.why).collect();
             let brain = state.brain.clone().ok_or_else(|| Error::new("That bot is gone."))?;
+            let interruption = state.interruption.take();
+            if message.is_spoken() {
+                if interruption == Some(Interruption::StillTalking)
+                    && let Some(before) = state.view.lines.pop()
+                {
+                    message.text = format!("{} {}", before.text, message.text);
+                }
+                state.spoken = Some(state.add_line(true, &message.text, vec![]));
+                // After a long break they've likely forgotten whom they were talking to.
+                if self.has_passed(state.last_passed_on, 15 * 60) {
+                    state.view.contact = None;
+                }
+            }
             let (contact, overview) = (state.view.contact.clone(), state.overview.clone());
-            (brain, speaker, others, contact, overview, failed, state.interruption.take())
+            (brain, speaker, others, contact, overview, failed, interruption)
         };
+        self.changed.notify_one();
+        let message = &*message;
+        let aloud = message.is_spoken() || self.now().view.is_hands_free;
         let Message { text, input, .. } = message;
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
@@ -126,7 +160,7 @@ impl Bots {
                 outcome => outcome,
             }
         };
-        let outcome = self.say(Some(message), || (), ask).await?;
+        let outcome = self.say(aloud, Some(message), || (), ask).await?;
         // Bots rarely say (back), so one that answers for itself has the user back. They may have picked another
         // thread while it was thinking.
         if outcome.is_for_bot() {
@@ -134,14 +168,14 @@ impl Bots {
             self.change().view.contact.take_if(|now| Some(&now.thread) == thread.as_ref());
         }
         // Cutting in on the bot now must not stop a message half way.
-        self.see_through(self.carry_out(outcome.orders, &speaker.id, &brain, input.clone())).await;
+        self.see_through(self.carry_out(outcome.orders, &speaker.id, &brain, input.clone(), aloud)).await;
         self.wake(&speaker.id, &brain).await
     }
 
-    /// Shows each sentence of the brain's reply as soon as it is written. `unasked` is for what the user didn't just
+    /// Shows and speaks each sentence of the brain's reply as soon as it is written. `unasked` is for what the user didn't just
     /// ask about, and runs once they've been told.
     async fn say(
-        &self, message: Option<&Message>, unasked: impl FnOnce(),
+        &self, aloud: bool, message: Option<&Message>, unasked: impl FnOnce(),
         ask: impl AsyncFnOnce(mpsc::UnboundedSender<Event>) -> Result<Outcome>,
     ) -> Result<Outcome> {
         let (feed, mut events) = mpsc::unbounded_channel();
@@ -151,9 +185,26 @@ impl Bots {
                 unasked();
             }
         };
+        if let Ok(mouth) = &self.now().mouth {
+            mouth.start_reply();
+        }
         let show = async {
             let mut answer = None;
-            while let Some(event) = events.recv().await {
+            // They already know they were heard, so only speak up about a wait that's truly long.
+            let mut long_wait = pin!(sleep(self.setup.second * 6));
+            let mut is_waiting = aloud && message.is_some();
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    event = events.recv() => event,
+                    () = &mut long_wait, if is_waiting => {
+                        is_waiting = false;
+                        self.say_aloud("Still on it.");
+                        continue;
+                    }
+                };
+                is_waiting = false;
+                let Some(event) = event else { break };
                 match event {
                     Event::Submitted => {
                         let Some(message) = message else { continue };
@@ -163,10 +214,20 @@ impl Bots {
                             draft.clear();
                         }
                     }
-                    Event::Sentence(sentence) if message.is_some() && sentence.starts_with(NOT_FOR_ME) => break,
+                    Event::Sentence(sentence) if message.is_some() && sentence.starts_with(NOT_FOR_ME) => {
+                        if message.is_some_and(Message::is_spoken) {
+                            let state = &mut *self.change();
+                            let said = state.spoken;
+                            state.view.lines.retain(|line| Some(line.id) != said);
+                        }
+                        break;
+                    }
                     Event::Sentence(sentence) => {
                         {
                             let state = &mut *self.change();
+                            if aloud {
+                                state.view.phase = Phase::Speaking;
+                            }
                             match state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
                                 Some(line) => line.text += &format!(" {sentence}"),
                                 None => answer = Some(state.add_line(false, &sentence, vec![])),
@@ -174,6 +235,9 @@ impl Bots {
                         }
                         // It's out now, so being interrupted doesn't bring it up again.
                         tell();
+                        if aloud {
+                            self.say_aloud(&sentence);
+                        }
                     }
                     Event::PassingOn => {}
                 }
@@ -184,7 +248,8 @@ impl Bots {
         match outcome.status.as_str() {
             "completed" => {}
             "waiting" => {
-                self.change().view.problem = Some("I need your answer in T3 Code before I can carry on.".into());
+                let request = "I need your answer in T3 Code before I can carry on.";
+                if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
             _ => return Err(Error::new("The brain stopped before it finished. Its thread in T3 Code says why.")),
         }
@@ -198,26 +263,60 @@ impl Bots {
         if self.now().brain.is_none() {
             return;
         }
-        if self.now().view.phase == Phase::Thinking {
-            // Nothing is read aloud yet, so nothing was heard.
-            self.change().interruption = Some(Interruption::TalkedOver { heard: String::new() });
+        // They asked for quiet and can read it, so don't start over.
+        self.told_everything();
+        self.cut_in();
+        {
+            // Whatever comes next is a new thought.
+            let state = &mut *self.state.borrow_mut();
+            if state.interruption == Some(Interruption::StillTalking) {
+                state.interruption = Some(Interruption::TalkedOver { heard: String::new() });
+            }
         }
-        self.interrupt();
         self.settle();
     }
 
     pub(super) fn interrupt(&self) {
+        if self.now().view.is_dictating() {
+            self.discard_dictation();
+        }
         self.stop_turn();
+        let mouth = self.now().mouth.clone().ok();
         // Until the bot is done talking, they may not know what they'd be saying yes to.
-        if self.now().view.phase == Phase::Thinking {
+        let is_busy = matches!(self.now().view.phase, Phase::Thinking | Phase::Speaking);
+        if is_busy || mouth.as_ref().is_some_and(|mouth| mouth.is_talking()) {
             self.call_off_deletion("The user cut in.");
         }
-        self.change().all_drafts().for_each(|draft| draft.is_sending = false);
+        // News or an answer they talked over before it made a sound comes up again later.
+        self.told(!self.heard_of_reply().is_empty());
+        if self.now().call.is_none() {
+            self.close_microphone();
+        }
+        if let Some(mouth) = mouth {
+            mouth.stop();
+        }
+        let state = &mut *self.change();
+        state.view.is_hearing_speech = false;
+        state.all_drafts().for_each(|draft| draft.is_sending = false);
+    }
+
+    fn told(&self, heard: bool) {
+        let state = &mut *self.state.borrow_mut();
+        state.news.stopped(heard);
+        state.answers.stopped(heard);
+    }
+
+    pub(super) fn told_everything(&self) {
+        self.told(true);
     }
 
     /// Nothing is going on: wait for the user, or bring up what has been waiting for them.
     pub(super) fn settle(self: &Rc<Self>) {
-        self.change().view.phase = Phase::Ready;
+        {
+            let state = &mut *self.change();
+            state.view.is_hearing_speech = false;
+            state.view.phase = if state.call.is_some() { Phase::Listening } else { Phase::Ready };
+        }
         // Anything else said now could make their yes mean something else.
         if self.now().deletion.is_some() {
             return self.wait_for_answer();
@@ -257,9 +356,13 @@ impl Bots {
     }
 
     /// Says something in the app's own words, such as the question whether to delete these bots.
-    pub(super) fn ask_about(&self, asked: Deletion, words: &str) {
+    pub(super) fn ask_about(&self, asked: Deletion, sentences: &[String], aloud: bool) {
         self.set_deletion(Some(asked));
-        self.change().add_line(false, words, vec![]);
+        self.change().add_line(false, &sentences.join(" "), vec![]);
+        if aloud {
+            self.change().view.phase = Phase::Speaking;
+            sentences.iter().for_each(|sentence| self.say_aloud(sentence));
+        }
     }
 
     /// A yes long after the question is probably about something else.
@@ -269,10 +372,10 @@ impl Bots {
         }
         let this = self.clone();
         let waiting = self.spawn(async move {
-            sleep(Duration::from_secs(30)).await;
+            sleep(this.setup.second * 30).await;
             // They may be answering right now.
-            while this.now().view.phase != Phase::Ready {
-                sleep(Duration::from_secs(1)).await;
+            while !this.is_quiet() {
+                sleep(this.setup.second).await;
             }
             this.call_off_deletion("The user didn't answer.");
             this.settle();
@@ -290,7 +393,7 @@ impl Bots {
 
     pub(super) fn report(&self, asked: &Deletion, reason: &str) {
         let why = format!("Deleting {} wasn't carried out. {reason}", asked.names());
-        let order = Undelivered { to: asked.speaker.clone(), why, can_retry: false, input: Input::Spoken };
+        let order = Undelivered { to: asked.speaker.clone(), why, can_retry: false, input: Input::Spoken, aloud: false };
         self.state.borrow_mut().undelivered.push(order);
     }
 
@@ -305,29 +408,50 @@ impl Bots {
         if answer == deletion::Answer::Other {
             return false;
         }
-        {
+        let aloud = {
             let state = &mut *self.change();
-            state.view.problem = None;
-            state.add_line(true, &message.text, vec![]);
-            state.view.draft.clear();
-        }
-        if answer == deletion::Answer::Yes {
-            self.set_deletion(None);
-            self.change().add_line(false, &format!("Okay, deleting {}.", asked.names()), vec![]);
-            asked.bots.iter().for_each(|bot| self.delete(&bot.id));
-        } else {
-            let words = format!("Please say yes if I should delete {}.", asked.names());
-            self.ask_about(asked, &words);
-        }
-        self.settle();
+            (state.view.phase, state.view.problem) = (Phase::Thinking, None);
+            let line = state.add_line(true, &message.text, vec![]);
+            if message.is_spoken() {
+                state.spoken = Some(line);
+            } else {
+                state.view.draft.clear();
+            }
+            message.is_spoken() || state.view.is_hands_free
+        };
+        self.start_turn(async move |this| {
+            if let Ok(mouth) = &this.now().mouth {
+                mouth.start_reply();
+            }
+            let is_yes = answer == deletion::Answer::Yes;
+            let names = asked.names();
+            let words =
+                if is_yes { format!("Okay, deleting {names}.") } else { format!("Please say yes if I should delete {names}.") };
+            this.ask_about(asked.clone(), &[words], aloud);
+            // They can still stop it while the bot says so.
+            this.finish_talking().await;
+            if is_yes {
+                this.set_deletion(None);
+                asked.bots.iter().for_each(|bot| this.delete(&bot.id));
+            }
+            this.settle();
+            Ok(())
+        });
         true
     }
 
     // MARK: Speaking up
 
-    /// Never talk over someone. News waits until the bot is done.
+    /// Whether neither the user nor the bot is doing anything.
+    fn is_quiet(&self) -> bool {
+        let state = self.now();
+        let is_on_the_line = state.view.phase == Phase::Listening && state.call.is_some();
+        state.view.phase == Phase::Ready || is_on_the_line && !state.view.is_hearing_speech
+    }
+
+    /// Never talk over someone. News waits until they and the bot are done.
     pub(super) fn speak_up_when_quiet(self: &Rc<Self>) {
-        if self.now().view.phase == Phase::Ready {
+        if self.is_quiet() {
             self.settle();
         }
     }
@@ -337,12 +461,15 @@ impl Bots {
         let Some((brain, item)) = self.now().brain.clone().zip(item) else { return };
         self.change().view.phase = Phase::Thinking;
         self.start_turn(async move |this| {
-            let written = || this.state.borrow_mut().news.written(false, |_| true);
+            let aloud = this.now().view.speaks_up && this.now().mouth.is_ok();
+            let written = || this.state.borrow_mut().news.written(aloud, |_| true);
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.announce(&item, |event| _ = events.send(event)).await;
-            if let Err(error) = this.say(None, written, ask).await {
+            if let Err(error) = this.say(aloud, None, written, ask).await {
                 this.state.borrow_mut().news.remove_all(|_| true);
                 return Err(error);
             }
+            this.finish_talking().await;
+            this.told_everything();
             this.settle();
             Ok(())
         });
@@ -353,17 +480,18 @@ impl Bots {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == state.current());
             let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
-            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone()))
+            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.aloud))
         };
         self.change().view.phase = Phase::Thinking;
         self.start_turn(async move |this| {
-            let written = || this.state.borrow_mut().answers.written(false, |answer| answer.to == speaker);
-            let ask = async |events: mpsc::UnboundedSender<Event>| {
-                brain.hear(&answer.0, &answer.1, |event| _ = events.send(event)).await
-            };
-            match this.say(None, written, ask).await {
+            let (text, from, aloud) = answer;
+            let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
+            let ask = async |events: mpsc::UnboundedSender<Event>| brain.hear(&text, &from, |event| _ = events.send(event)).await;
+            match this.say(aloud, None, written, ask).await {
                 Ok(outcome) => {
-                    this.see_through(this.carry_out(outcome.orders, &speaker, &brain, Input::Spoken)).await;
+                    this.see_through(this.carry_out(outcome.orders, &speaker, &brain, Input::Spoken, aloud)).await;
+                    this.finish_talking().await;
+                    this.told_everything();
                     this.settle();
                     Ok(())
                 }
@@ -390,10 +518,12 @@ impl Bots {
         self.start_turn(async move |this| {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
-            let outcome = this.say(None, || (), ask).await?;
+            let aloud = failed.iter().any(|order| order.aloud);
+            let outcome = this.say(aloud, None, || (), ask).await?;
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();
-            this.see_through(this.carry_out(outcome.orders, &speaker, &brain, input)).await;
+            this.see_through(this.carry_out(outcome.orders, &speaker, &brain, input, aloud)).await;
+            this.finish_talking().await;
             this.settle();
             Ok(())
         });

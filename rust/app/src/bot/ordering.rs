@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use jiff::Timestamp;
 use t3bot_core::{
     Error,
     brain::{Brain, Input, NOT_FOR_ME, sent_line},
@@ -23,13 +24,14 @@ pub struct Undelivered {
     pub why: String,
     pub can_retry: bool,
     pub input: Input,
+    pub aloud: bool,
 }
 
 impl Bots {
     /// A delivery already under way finishes even if the user interrupts or switches bots. Its confirmation must
-    /// not change the new conversation.
+    /// not change the new conversation or make a sound in it.
     pub(super) fn carry_out(
-        self: &Rc<Self>, orders: Vec<Order>, speaker: &str, brain: &Brain, input: Input,
+        self: &Rc<Self>, orders: Vec<Order>, speaker: &str, brain: &Brain, input: Input, aloud: bool,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
         let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
@@ -38,20 +40,45 @@ impl Bots {
                 this.sign_out();
             }
             this.file_work();
-            let is_still_here = || this.now().current() == speaker && owner.as_ref().is_none_or(|turn| !turn.is_stopped.get());
+            let is_still_here = || {
+                let state = this.now();
+                let is_stopped = owner.as_ref().is_some_and(|turn| turn.is_stopped.get());
+                state.current() == speaker && !is_stopped && !state.view.is_dictating()
+            };
+            let is_user_talking = || {
+                let state = this.now();
+                let is_heard = state.call.is_none() || state.view.is_hearing_speech;
+                state.view.is_dictating() || state.view.phase == Phase::Listening && is_heard
+            };
+            let confirm = |words: &str| {
+                if aloud {
+                    this.change().view.phase = Phase::Speaking;
+                    this.say_aloud(words);
+                }
+            };
             // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
             // wrote it hears why, so it can try again or tell them.
-            let refuse = |line: &str, reason: &str, can_retry: bool| {
-                let is_here = is_still_here();
+            let refuse = |line: &str, reason: &str, said: &str, can_retry: bool| {
+                let (is_here, is_user_talking) = (is_still_here(), is_user_talking());
                 let state = &mut *this.change();
                 let from = state.view.roster.get(&speaker).map_or("A bot", |bot| &bot.name);
+                // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
+                if aloud
+                    && !is_user_talking
+                    && let Ok(mouth) = &state.mouth
+                {
+                    mouth.say(&format!("Sorry, {} {said}.", if is_here { "I" } else { from }));
+                }
                 state.view.problem = Some(if is_here { reason.into() } else { format!("{from}: {reason}") });
                 let mut why = format!("{line} wasn't carried out. {reason}");
                 if !can_retry {
                     why += " It may have arrived all the same, so don't send it again unless the user agrees.";
                 }
+                if aloud && is_user_talking {
+                    why += " The user hasn't heard about this yet, so tell them.";
+                }
                 if state.restarts.get(&speaker).copied() == before {
-                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() });
+                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone(), aloud });
                 }
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
@@ -69,7 +96,8 @@ impl Bots {
                         // Look once, so a wrong id isn't watched in silence for a day. A thread that can't be reached
                         // right now may still be there, so it's watched all the same.
                         if let Err(error @ Error::MissingThread(_)) = brain.look(&thread).await {
-                            refuse(&format!("(watch {})", thread.id), &error.to_string(), true);
+                            let said = "couldn't find that thread to keep an eye on";
+                            refuse(&format!("(watch {})", thread.id), &error.to_string(), said, true);
                             continue;
                         }
                         this.keep_an_eye_on(thread);
@@ -87,7 +115,8 @@ impl Bots {
                     },
                     Order::Switch(name) => {
                         let Some(next) = named(&name) else {
-                            refuse(&format!("(switch {name})"), &format!("There's no bot called {name}."), true);
+                            let reason = format!("There's no bot called {name}.");
+                            refuse(&format!("(switch {name})"), &reason, &format!("couldn't find {name}"), true);
                             continue;
                         };
                         if is_still_here() {
@@ -100,37 +129,59 @@ impl Bots {
                         let folders = [this.setup.folder(&speaker), this.setup.folder(super::FIRST_ID)];
                         match icon::get(&place, &folders).await {
                             Ok(new) => this.set_icon(Some(new), &subject),
-                            Err(error) => this.change().view.problem = Some(error.to_string()),
+                            Err(error) => {
+                                this.change().view.problem = Some(error.to_string());
+                                if aloud && !is_user_talking() {
+                                    this.say_aloud("Sorry, that picture didn't work.");
+                                }
+                            }
                         }
                     }
                     Order::Voice(name) => {
                         let Some(new) = voices::named(&name) else {
-                            refuse(&format!("(voice {name})"), &format!("There's no voice called {name}."), true);
+                            let reason = format!("There's no voice called {name}.");
+                            refuse(&format!("(voice {name})"), &reason, "couldn't find that voice", true);
                             continue;
                         };
                         this.edit(&subject, |bot| bot.voice = new.into());
+                        // Another bot gets its voice when the user is put through to it.
+                        if subject != this.now().current() {
+                            continue;
+                        }
+                        if let Ok(mouth) = &this.now().mouth {
+                            mouth.set_voice(new);
+                        }
+                        if is_still_here() {
+                            confirm("How's this?");
+                        }
                     }
                     Order::Send { to: name, message } => {
                         let line = format!("(send {name})");
                         let sender = this.now().view.roster.get(&speaker).cloned();
                         let Some((sender, to)) = sender.zip(named(&name)).filter(|(_, to)| to.id != speaker) else {
-                            refuse(&line, &format!("There's no other bot called {name}."), true);
+                            let reason = format!("There's no other bot called {name}.");
+                            refuse(&line, &reason, &format!("couldn't find {name}"), true);
                             continue;
                         };
                         if message.is_empty() {
                             let reason = format!("There was no message after the line to send to {}.", to.name);
-                            refuse(&line, &reason, true);
+                            refuse(&line, &reason, &format!("couldn't send that to {}", to.name), true);
                             continue;
                         }
                         if this.now().exchanges >= MOST_EXCHANGES {
                             let warning = "We've gone back and forth a lot, so I'll stop here unless you want more.";
-                            this.change().view.problem = Some(warning.into());
+                            if aloud && !is_user_talking() {
+                                this.say_aloud(warning);
+                            } else {
+                                this.change().view.problem = Some(warning.into());
+                            }
                             return;
                         }
                         if is_still_here() {
                             this.change().add_line(false, &sent_line(&message, Some(&to.name)), vec![]);
+                            confirm(&format!("Sent to {}.", to.name));
                         }
-                        this.send(message, sender, to, input.clone());
+                        this.send(message, sender, to, input.clone(), aloud);
                     }
                     Order::Tell(thread, message) => {
                         let to = {
@@ -139,23 +190,29 @@ impl Bots {
                             let latest = || state.overview.as_ref()?.contacts().into_iter().find(|it| it.thread == thread);
                             found.cloned().or_else(latest)
                         };
+                        let is_same = this.now().view.contact.as_ref().is_some_and(|it| it.thread == thread);
                         let name = to.as_ref().map_or("that thread", |to| &to.name).to_string();
                         let place = thread.environment.as_ref().map(|machine| format!(" on {machine}")).unwrap_or_default();
                         let line = format!("(tell {}{place})", thread.id);
                         if message.is_empty() {
-                            refuse(&line, &format!("There was no message after the line to send to {name}."), true);
+                            let reason = format!("There was no message after the line to send to {name}.");
+                            refuse(&line, &reason, &format!("couldn't send that to {name}"), true);
                             continue;
                         }
                         if let Err(error) = brain.tell(&thread, &message, &input).await {
                             // Anything but a missing thread, such as a timeout, could mean it did arrive.
-                            refuse(&line, &error.to_string(), matches!(error, Error::MissingThread(_)));
+                            let can_retry = matches!(error, Error::MissingThread(_));
+                            refuse(&line, &error.to_string(), &format!("couldn't send that to {name}"), can_retry);
                             continue;
                         }
                         if is_still_here() {
                             let contact = Contact { thread: thread.clone(), name: name.clone(), machine: String::new() };
-                            let state = &mut *this.change();
-                            state.view.contact = to.or(Some(contact));
-                            state.add_line(false, &sent_line(&message, Some(&name)), vec![]);
+                            {
+                                let state = &mut *this.change();
+                                (state.view.contact, state.last_passed_on) = (to.or(Some(contact)), Timestamp::now());
+                                state.add_line(false, &sent_line(&message, Some(&name)), vec![]);
+                            }
+                            confirm(&if is_same { "Sent.".into() } else { format!("Sent to {name}.") });
                         }
                         this.keep_an_eye_on(thread);
                     }
@@ -168,19 +225,20 @@ impl Bots {
             let mut bots: Vec<Profile> = vec![];
             for name in doomed {
                 let Some(bot) = named(&name) else {
-                    return refuse(&line, &format!("There's no bot called {name}."), true);
+                    let reason = format!("There's no bot called {name}.");
+                    return refuse(&line, &reason, &format!("couldn't find {name}"), true);
                 };
                 if bot.id == speaker {
-                    return refuse(&line, "A bot can't delete itself.", true);
+                    return refuse(&line, "A bot can't delete itself.", "can't delete myself", true);
                 }
                 if !bots.contains(&bot) {
                     bots.push(bot);
                 }
             }
             let asked = Deletion { speaker: speaker.clone(), bots };
-            if is_still_here() {
-                let question = asked.question().join(" ");
-                this.ask_about(asked, &question);
+            if is_still_here() && !is_user_talking() {
+                let question = asked.question();
+                this.ask_about(asked, &question, aloud);
             } else if this.restarts_of(&speaker) == before {
                 this.report(&asked, "The user was busy, so they haven't been asked.");
             }
@@ -192,7 +250,7 @@ impl Bots {
     }
 
     /// Gives a message to another bot, which thinks about it on its own while the user carries on.
-    fn send(self: &Rc<Self>, message: String, sender: Profile, receiver: Profile, input: Input) {
+    fn send(self: &Rc<Self>, message: String, sender: Profile, receiver: Profile, input: Input, aloud: bool) {
         self.change().exchanges += 1;
         let (this, before) = (self.clone(), self.restarts_of(&sender.id));
         self.spawn(async move {
@@ -201,10 +259,11 @@ impl Bots {
                 Err(error) => format!("It couldn't be reached: {error}"),
             };
             if this.restarts_of(&sender.id) == before {
-                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text });
+                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, aloud });
             }
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
-            let is_here = || this.now().current() == receiver.id && this.now().view.phase == Phase::Ready;
+            let is_idle = || matches!(this.now().view.phase, Phase::Ready | Phase::Listening);
+            let is_here = || this.now().current() == receiver.id && is_idle();
             let brain = this.now().brains.get(&receiver.id).cloned().filter(|_| is_here());
             if let Some(brain) = brain {
                 let now = this.history(&brain).await;
@@ -232,7 +291,7 @@ impl Bots {
         let is_allowed =
             |order: &&Order| matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Job(_));
         let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
-        self.carry_out(allowed, &receiver.id, &other, Input::Spoken).await;
+        self.carry_out(allowed, &receiver.id, &other, Input::Spoken, false).await;
         // Say what it wanted done, so the bot that asked can offer it to the user.
         let wanted: Vec<_> = outcome
             .orders

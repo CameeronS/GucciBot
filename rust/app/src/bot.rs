@@ -7,7 +7,10 @@ mod answering;
 mod bots;
 mod draft;
 mod icon;
+mod listening;
+mod mouth;
 mod ordering;
+mod senses;
 mod settings;
 mod shortcut;
 // They need a stand-in for the `t3` command, which is a shell script.
@@ -53,13 +56,18 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use self::{ordering::Undelivered, settings::Settings};
-use crate::view::{Act, Draft, Line, Model, Phase, Picture, View};
+pub use self::shortcut::joined;
+use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
+use crate::{
+    view::{Act, Draft, Line, Model, Phase, Picture, View},
+    voice::Ears,
+};
 
 const ORIGINAL_NAME: &str = "T3Bot";
 const DEFAULT_VOICE: &str = "Harper";
 const FIRST_ID: &str = "first";
-const NO_EARS: &str = "I can't hear you in this version yet. Type to me instead.";
+const NOT_READY: &str = "I'm still getting ready.";
+const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 
 /// The shortest time between two views. The last change always gets there.
 const FRAME: Duration = Duration::from_millis(33);
@@ -69,8 +77,10 @@ const FRAME: Duration = Duration::from_millis(33);
 pub enum Change {
     /// What the screens should show from now on.
     View(Box<View>),
-    /// How loud the microphone is, from 0 to 1, about ten times a second while it's open.
-    Level(f32),
+    /// How loud the microphone is, from 0 to 1, about ten times a second while it's open. None once it's closed.
+    Level(Option<f32>),
+    /// The user's words came through, and the answer may take a moment.
+    Heard,
     /// A page to open in the user's browser.
     Open(String),
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
@@ -109,7 +119,14 @@ struct Setup {
     /// The `t3` command, or none to look for it.
     t3: Option<PathBuf>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
+    senses: Senses,
+    hotkey: Hotkey,
+    /// How long a second is. Tests don't have five minutes.
+    second: Duration,
 }
+
+/// Has the system tell the app about these keys from now on and no others, and returns whether it will.
+pub type Hotkey = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 
 impl Setup {
     fn settings(&self) -> PathBuf {
@@ -118,6 +135,11 @@ impl Setup {
 
     fn sign_in(&self) -> PathBuf {
         self.support.join("t3-code-sign-in.json")
+    }
+
+    /// What the voice and the ears need, downloaded once.
+    fn models(&self) -> PathBuf {
+        self.support.join("models")
     }
 
     /// Where a bot thinks and keeps its files.
@@ -132,9 +154,18 @@ impl Setup {
 
 impl Bot {
     /// Wakes the bots up. `tell` hears of every change, from any thread.
-    pub fn start(tell: impl Fn(Change) + Send + Sync + 'static) -> Self {
-        let (support, home, t3_home) = (place::support(), place::home(), place::t3_home());
-        Self::open(Setup { support, home, t3_home, t3: None, connect: |_, credential| credential.connection() }, tell)
+    pub fn start(hotkey: Hotkey, tell: impl Fn(Change) + Send + Sync + 'static) -> Self {
+        let setup = Setup {
+            support: place::support(),
+            home: place::home(),
+            t3_home: place::t3_home(),
+            t3: None,
+            connect: |_, credential| credential.connection(),
+            senses: Senses::real(),
+            hotkey,
+            second: Duration::from_secs(1),
+        };
+        Self::open(setup, tell)
     }
 
     fn open(setup: Setup, tell: impl Fn(Change) + Send + 'static) -> Self {
@@ -161,10 +192,17 @@ impl Bot {
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let state = State { shortcut, watches: saved.watches, group: saved.group, ..State::new(view) };
-            let state = RefCell::new(state);
-            let bots =
-                Bots { setup, tell: Box::new(tell), shown, later, changed: Notify::new(), state, shelf: Default::default() };
-            let bots = Rc::new(bots);
+            let bots = Rc::new(Bots {
+                microphone: Microphone::new(setup.senses.line.clone()),
+                setup,
+                tell: Box::new(tell),
+                shown,
+                later,
+                changed: Notify::new(),
+                state: RefCell::new(state),
+                shelf: Default::default(),
+                keys: Default::default(),
+            });
             LocalSet::new().block_on(&runtime, async move {
                 let publisher = bots.clone();
                 spawn_local(async move {
@@ -238,6 +276,7 @@ struct Answer {
     to: String,
     from: String,
     text: String,
+    aloud: bool,
 }
 
 /// What the bot is doing for the user right now.
@@ -261,6 +300,9 @@ struct State {
     brains: HashMap<String, Brain>,
     /// The current bot's, once the app has started.
     brain: Option<Brain>,
+    /// Or why there's none. The same goes for the mouth.
+    ears: Result<Arc<dyn Ears>>,
+    mouth: Result<Rc<Mouth>>,
     looks: HashMap<String, String>,
     filed_until: Timestamp,
     /// The bot the user asked for, once the current one is done talking.
@@ -282,8 +324,14 @@ struct State {
     deletion: Option<Deletion>,
     waiting_for_answer: Option<AbortHandle>,
     turn: Option<Turn>,
+    /// Listens for as long as a call goes on, alongside every reply.
+    call: Option<AbortHandle>,
     interruption: Option<Interruption>,
+    /// When the user last picked whom they talk to.
+    last_passed_on: Timestamp,
     last_line: u64,
+    /// The last line that the user said rather than typed.
+    spoken: Option<u64>,
 }
 
 impl State {
@@ -298,6 +346,8 @@ impl State {
             models: vec![],
             brains: HashMap::new(),
             brain: None,
+            ears: Err(Error::new(NOT_READY)),
+            mouth: Err(Error::new(NOT_READY)),
             looks: HashMap::new(),
             filed_until: Timestamp::MIN,
             put_through: None,
@@ -312,8 +362,11 @@ impl State {
             deletion: None,
             waiting_for_answer: None,
             turn: None,
+            call: None,
             interruption: None,
+            last_passed_on: Timestamp::MIN,
             last_line: 0,
+            spoken: None,
         }
     }
 
@@ -362,8 +415,11 @@ struct Bots {
     later: mpsc::WeakUnboundedSender<Job>,
     changed: Notify,
     state: RefCell<State>,
+    microphone: Microphone,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
     shelf: tokio::sync::Mutex<()>,
+    /// The same for changing the hotkey.
+    keys: tokio::sync::Mutex<()>,
 }
 
 /// Runs heavy work without holding up anything else.
@@ -447,15 +503,24 @@ impl Bots {
     /// Something panicked, so what's left can't be trusted. Say so, and let them start over.
     fn break_down(&self) {
         self.stop_turn();
+        self.leave_call();
         self.set_deletion(None);
         let state = &mut *self.change();
+        if let Ok(mouth) = &state.mouth {
+            mouth.stop();
+        }
         state.brain = None;
-        state.all_drafts().for_each(|draft| (draft.is_sending, draft.is_importing) = (false, false));
+        state.all_drafts().for_each(|draft| (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None));
+        (state.view.is_hands_free, state.view.is_muted) = (false, false);
         state.view.phase = Phase::Broken("Something went wrong inside T3Bot. Try again to start over.".into());
     }
 
     fn fail(self: &Rc<Self>, error: Error) {
         self.change().view.problem = Some(error.to_string());
+        self.say_aloud("Sorry, something went wrong.");
+        // Stay out of hands-free, or a lasting fault would repeat itself out loud.
+        self.change().view.phase = Phase::Thinking;
+        self.set_hands_free(false);
         self.settle();
     }
 
@@ -474,7 +539,7 @@ impl Bots {
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
         let mut client = T3Client::new(self.setup.t3.clone())?;
         client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
-        let current = {
+        let (current, model) = {
             let state = &mut *self.change();
             (state.client, state.brains) = (Some(client), HashMap::new());
             state.models = BrainModel::available(&self.setup.t3_home.join("caches"));
@@ -482,12 +547,17 @@ impl Bots {
             let Some(model) = state.model_for(&current).map(BrainModel::id) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
             };
+            (current, model)
+        };
+        {
+            let state = &mut *self.change();
             state.choose_model(model);
             state.view.voices = voices::all().map(String::from).collect();
             state.view.voices.sort();
-            state.view.phase = Phase::Loading("Waking up the brain…".into());
-            current
-        };
+        }
+        self.load_voice().await;
+        self.load_ears().await;
+        self.change().view.phase = Phase::Loading("Waking up the brain…".into());
         let brain = self.brain_of(&current)?;
         self.wake(&current.id, &brain).await?;
         // It's gone by now if the approval ran out.
@@ -500,12 +570,57 @@ impl Bots {
             let state = &mut *self.change();
             state.view.lines = lines;
             state.brain = Some(brain.clone());
-            state.view.phase = Phase::Ready;
+            let missing = [state.mouth.as_ref().err(), state.ears.as_ref().err().filter(|_| state.view.has_microphone)];
+            let missing: Vec<_> = missing.into_iter().flatten().map(Error::to_string).collect();
+            if !missing.is_empty() {
+                state.view.problem = Some(format!("{} You can still type to me.", missing.join(" ")));
+            }
         }
+        self.start_hotkey().await;
+        self.change().view.phase = Phase::Ready;
         self.get_ready();
         self.shelve_all();
         self.watch_threads(brain);
         Ok(())
+    }
+
+    async fn load_voice(&self) {
+        if self.now().mouth.is_ok() {
+            return;
+        }
+        self.change().view.phase = Phase::Loading("Getting the voice ready…".into());
+        let (load, models) = (self.setup.senses.load_voice.clone(), self.setup.models());
+        let voice = elsewhere(move || load(&models)).await.map_err(Error::new);
+        let state = &mut *self.change();
+        let chosen = &state.view.roster.current().voice;
+        state.mouth = voice.map(|voice| Rc::new(Mouth::new(voice, self.setup.senses.line.clone(), chosen)));
+    }
+
+    async fn load_ears(&self) {
+        let may_listen = (self.setup.senses.may_listen)().await;
+        self.change().view.has_microphone = may_listen;
+        if !may_listen {
+            self.change().ears = Err(Error::new(NO_MICROPHONE));
+        }
+        if !may_listen || self.now().ears.is_ok() {
+            return;
+        }
+        self.change().view.phase = Phase::Loading("Getting speech recognition ready…".into());
+        let (load, models, later) = (self.setup.senses.load_ears.clone(), self.setup.models(), self.later.clone());
+        let progress = move |part: f64| {
+            let show = move |bots: &Rc<Bots>| {
+                // One that comes late must not bring this back.
+                if part < 1.0 && bots.now().ears.is_err() && matches!(bots.now().view.phase, Phase::Loading(_)) {
+                    let percent = (part * 100.0) as u32;
+                    bots.change().view.phase = Phase::Loading(format!("Getting speech recognition ready… {percent}%"));
+                }
+            };
+            if let Some(later) = later.upgrade() {
+                _ = later.send(Box::new(show));
+            }
+        };
+        let ears = elsewhere(move || load(&models, &progress)).await.map_err(Error::new);
+        self.change().ears = ears;
     }
 
     /// What was said before, or nothing when T3 Code can't say. Put it in the view before the next await, or its
@@ -670,9 +785,14 @@ impl Bots {
             Act::RemoveImage { id } => self.change().view.draft.images.retain(|image| image.id != id),
             Act::DismissDraftProblem => self.change().view.draft.problem = None,
             Act::Stop => self.stop(),
-            Act::Talk | Act::StartDictation | Act::StartCall => self.change().view.problem = Some(NO_EARS.into()),
-            // There's nothing to end without a microphone.
-            Act::SendRecording | Act::FinishDictation | Act::CancelDictation | Act::HangUp | Act::ToggleMute => {}
+            Act::Talk => self.talk(),
+            Act::SendRecording => self.send_recording(),
+            Act::StartDictation => self.start_dictation(),
+            Act::FinishDictation => self.finish_dictation(),
+            Act::CancelDictation => self.cancel_dictation(),
+            Act::StartCall => self.set_hands_free(true),
+            Act::HangUp => self.hang_up(),
+            Act::ToggleMute => self.toggle_mute(),
             Act::TalkTo { thread } => self.talk_to(thread),
             Act::SwitchTo { id } => self.switch_to(&id),
             Act::Make { name, job, voice } => {
@@ -687,21 +807,9 @@ impl Bots {
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             Act::UseOriginalIcon => self.set_icon(None, &current),
             Act::ChooseModel { id } => self.choose_model(id),
-            Act::ChooseVoice { name } => {
-                if self.now().view.voices.contains(&name) {
-                    self.edit(&current, |bot| bot.voice = name);
-                }
-            }
-            // The keys aren't listened to yet.
-            Act::PauseHotkey => {}
-            Act::ChooseShortcut { keys } => {
-                let Some((labels, keys)) = keys.and_then(|keys| Some((shortcut::labels(&keys)?, keys))) else { return };
-                {
-                    let state = &mut *self.change();
-                    (state.view.shortcut, state.shortcut, state.view.problem) = (labels, keys, None);
-                }
-                self.save();
-            }
+            Act::ChooseVoice { name } => self.choose_voice(name),
+            Act::PauseHotkey => self.pause_hotkey(),
+            Act::ChooseShortcut { keys } => self.choose_shortcut(keys),
             Act::ChoosePause { pause } => {
                 self.change().view.pause = pause;
                 self.save();
@@ -727,8 +835,31 @@ impl Bots {
 
     /// Sends what the user says next to this thread, or back to the bot without one.
     fn talk_to(&self, thread: Option<ThreadRef>) {
-        let view = &mut self.change().view;
+        let state = &mut *self.change();
+        state.last_passed_on = Timestamp::now();
+        let view = &mut state.view;
         view.contact = view.contacts.iter().chain(&view.contact).find(|it| Some(&it.thread) == thread.as_ref()).cloned();
+    }
+
+    fn choose_voice(self: &Rc<Self>, name: String) {
+        let bot = self.now().view.roster.current().clone();
+        if name == bot.voice || !self.now().view.voices.contains(&name) {
+            return;
+        }
+        self.edit(&bot.id, |bot| bot.voice = name.clone());
+        let Ok(mouth) = self.now().mouth.clone() else { return };
+        if self.now().brain.is_none() {
+            return mouth.set_voice(&name);
+        }
+        self.interrupt();
+        self.change().view.phase = Phase::Speaking;
+        self.start_turn(async move |this| {
+            mouth.set_voice(&name);
+            mouth.say(&format!("Hi, I'm {name}."));
+            mouth.finish().await;
+            this.settle();
+            Ok(())
+        });
     }
 
     fn choose_model(self: &Rc<Self>, id: String) {

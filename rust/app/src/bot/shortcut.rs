@@ -1,7 +1,71 @@
+use std::rc::Rc;
+
+use super::{Bots, elsewhere};
+
 /// The hold-to-talk keys to begin with.
 pub const STANDARD: &str = "Control+Alt+Space";
 
 const IS_MAC: bool = cfg!(target_os = "macos");
+const SYSTEM: &str = if IS_MAC { "macOS" } else { "Windows" };
+
+impl Bots {
+    /// Has the system listen for these keys in place of the ones before, or for none.
+    async fn listen_for(&self, keys: Option<String>) -> bool {
+        let register = self.setup.hotkey.clone();
+        elsewhere(move || register(keys.as_deref())).await
+    }
+
+    pub(super) async fn start_hotkey(&self) {
+        if !self.now().view.has_microphone {
+            return;
+        }
+        let _turn = self.keys.lock().await;
+        let keys = self.now().shortcut.clone();
+        if !self.listen_for(Some(keys)).await {
+            let view = &mut self.change().view;
+            let label = joined(&view.shortcut);
+            view.problem = Some(format!("{SYSTEM} wouldn't give me {label}. Pick another hotkey in settings."));
+        }
+    }
+
+    /// Lets go of the hotkey while a new one is being chosen, so pressing it doesn't start a turn.
+    pub(super) fn pause_hotkey(self: &Rc<Self>) {
+        let this = self.clone();
+        self.spawn(async move {
+            let _turn = this.keys.lock().await;
+            this.listen_for(None).await;
+        });
+    }
+
+    pub(super) fn choose_shortcut(self: &Rc<Self>, keys: Option<String>) {
+        let this = self.clone();
+        self.spawn(async move {
+            let _turn = this.keys.lock().await;
+            let old = this.now().shortcut.clone();
+            let new = keys.and_then(|keys| Some((labels(&keys)?, keys))).filter(|(_, keys)| *keys != old);
+            let Some((labels, keys)) = new else {
+                this.listen_for(Some(old)).await;
+                return;
+            };
+            if this.listen_for(Some(keys.clone())).await {
+                {
+                    let state = &mut *this.change();
+                    (state.view.shortcut, state.shortcut, state.view.problem) = (labels, keys, None);
+                }
+                return this.save();
+            }
+            this.listen_for(Some(old)).await;
+            let view = &mut this.change().view;
+            let (new, old) = (joined(&labels), joined(&view.shortcut));
+            view.problem = Some(format!("{SYSTEM} wouldn't give me {new}, so I kept {old}."));
+        });
+    }
+}
+
+/// The way this computer writes the keys in one piece.
+pub fn joined(labels: &[String]) -> String {
+    labels.join(if IS_MAC { "" } else { "+" })
+}
 
 /// Keys such as "Control+Alt+KeyK", the way this computer writes them. None for keys you'd hit while typing:
 /// anything but a function key needs more than Shift.

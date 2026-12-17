@@ -1,8 +1,10 @@
 //! Types to the real app, which talks to a stand-in T3 Code here, and looks at what the screens show and at what
 //! reached T3 Code.
 
+mod pretend;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
+mod voice;
 
 use std::{
     collections::HashMap,
@@ -21,7 +23,8 @@ use support::{Request, TestServer};
 use t3bot_core::{brain::lesson, connection::T3Connection, orders::ThreadRef, sign_in};
 use tempfile::TempDir;
 
-use super::{Attachment, Bot, Change, NO_EARS, Setup};
+use self::pretend::Pretend;
+use super::{Attachment, Bot, Change, Setup};
 use crate::view::{Act, Pause, Phase, View};
 
 /// What a thread answers to a message, and whether that's all of it.
@@ -123,6 +126,10 @@ struct World {
     threads: Arc<Threads>,
     server: TestServer,
     folder: TempDir,
+    pretend: Pretend,
+    /// The keys the system listens for, and the ones it won't.
+    keys: Arc<Mutex<(Option<String>, String)>>,
+    second: Duration,
 }
 
 /// Makes a thread for a bot that has none, as the real command would. It can also carry on a conversation.
@@ -161,7 +168,16 @@ impl World {
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
-        let world = Self { bot: None, changes: Arc::default(), threads, server, folder: tempfile::tempdir().unwrap() };
+        let world = Self {
+            bot: None,
+            changes: Arc::default(),
+            threads,
+            server,
+            folder: tempfile::tempdir().unwrap(),
+            pretend: Pretend::default(),
+            keys: Arc::default(),
+            second: Duration::from_secs(1),
+        };
         let file = |name: &str| world.folder.path().join(name);
         write(file("t3"), T3);
         fs::set_permissions(file("t3"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -190,12 +206,20 @@ impl World {
         self.bot = None;
         self.changes.lock().unwrap().clear();
         let folder = |name: &str| self.folder.path().join(name);
+        let keys = self.keys.clone();
         let setup = Setup {
             support: folder("support"),
             home: folder("home"),
             t3_home: folder("t3home"),
             t3: Some(folder("t3")),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
+            senses: self.pretend.senses(),
+            hotkey: Arc::new(move |new| {
+                let mut keys = keys.lock().unwrap();
+                keys.0 = new.map(String::from).filter(|new| *new != keys.1);
+                new.is_none() || keys.0.is_some()
+            }),
+            second: self.second,
         };
         let changes = self.changes.clone();
         self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));
@@ -888,8 +912,8 @@ async fn typing_tells_nobody_and_a_burst_becomes_a_few_views() {
         world.act(Act::SpeakUp { on: number % 2 == 0 });
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    world.act(Act::Talk);
-    let view = world.wait("the last of them", |view| view.problem.as_deref() == Some(NO_EARS)).await;
+    world.act(Act::Rename { id: "first".into(), name: "Waffle".into() });
+    let view = world.wait("the last of them", |view| view.problem.is_some()).await;
     let most = start.elapsed().as_millis() / 33 + 2;
     assert!(!view.speaks_up && view.has_microphone && view.phase == Phase::Ready);
     assert!(((world.views().len() - before) as u128) <= most);

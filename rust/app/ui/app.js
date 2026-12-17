@@ -33,7 +33,7 @@ export const iconAddress = (bot) => `${address(`icon/${bot.id}`)}?${bot.icon}`;
 /** The last sounds from the microphone, apart from the view so only what shows them redraws. */
 export const levels = { last: window.demo?.levels ?? Array(18).fill(0), watchers: new Set() };
 const hear = (level) => {
-  levels.last = [...levels.last.slice(1), level];
+  levels.last = level === null ? Array(18).fill(0) : [...levels.last.slice(1), level];
   levels.watchers.forEach((tell) => tell(levels.last));
 };
 

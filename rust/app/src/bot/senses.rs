@@ -1,0 +1,31 @@
+//! What the app hears and speaks with. This is the one place where the real ones come from.
+
+use std::{path::Path, sync::Arc};
+
+use futures_util::{FutureExt, future::LocalBoxFuture};
+
+use crate::voice::{Ears, Line, Voice, line};
+
+pub struct Senses {
+    pub line: Arc<dyn Line>,
+    /// Asks to use the microphone, and says whether that's allowed.
+    pub may_listen: fn() -> LocalBoxFuture<'static, bool>,
+    pub load_voice: LoadVoice,
+    pub load_ears: LoadEars,
+}
+
+/// Gets the voice ready with the models in this folder, or says in plain words why it can't. May take minutes.
+pub type LoadVoice = Arc<dyn Fn(&Path) -> Result<Arc<dyn Voice>, String> + Send + Sync>;
+/// The same for the ears, and tells how far along it is, from 0 to 1.
+pub type LoadEars = Arc<dyn Fn(&Path, &(dyn Fn(f64) + Sync)) -> Result<Arc<dyn Ears>, String> + Send + Sync>;
+
+impl Senses {
+    pub fn real() -> Self {
+        Self {
+            line: Arc::new(line::DeviceLine::new()),
+            may_listen: || line::may_listen().boxed_local(),
+            load_voice: Arc::new(|_models| Err("I can't speak in this version yet.".into())),
+            load_ears: Arc::new(|_models, _progress| Err("I can't hear you in this version yet.".into())),
+        }
+    }
+}
