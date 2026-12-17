@@ -16,6 +16,11 @@ enum Snapshot {
         ]
         let small = CGSize(width: 400, height: 420)
         let idle = Bot(demo: .ready)
+        let home = Bot(demo: .ready)
+        home.show("T3Bot", nil, others: ["Chef", "Coach"])
+        let many = Bot(demo: .ready, lines: talk)
+        many.show("T3Bot", nil, others: ["Chef", "Coach", "Research Assistant", "Editor", "Trip Planner", "Atlas",
+                                         "Nova", "Recipe Helper", "Daily Brief", "Designer", "Scout", "Tutor"])
         let speaking = Bot(demo: .speaking, lines: talk)
         let active = Bot(demo: .listening, lines: talk, handsFree: true)
         let muted = Bot(demo: .listening, lines: talk, handsFree: true, muted: true)
@@ -92,6 +97,10 @@ enum Snapshot {
                 }
                 try await capture("empty", MainWindow(bot: idle))
                 try await capture("chat", MainWindow(bot: chat))
+                try await capture("sidebar-home", MainWindow(bot: home))
+                try await capture("sidebar-many", MainWindow(bot: many), size: .init(width: 640, height: 480))
+                try await capture("sidebar-small", MainWindow(bot: chat), size: small)
+                try await capture("sidebar-light", MainWindow(bot: chat), size: .init(width: 760, height: 600), light: true)
                 try await capture("draft", MainWindow(bot: draft), light: true)
                 try await capture("sent", MainWindow(bot: Bot(demo: .ready, lines: sent)))
                 try await capture("inbox", MainWindow(bot: inbox), light: true)

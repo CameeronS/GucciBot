@@ -9,8 +9,22 @@ struct MainWindow: View {
     @State private var showBots = false
     @State private var isMaking = false
     @State private var isDropping = false
+    @SceneStorage("showBotSidebar") private var showSidebar: Bool?
 
     var body: some View {
+        NavigationSplitView(columnVisibility: Binding(
+            get: { (showSidebar ?? (bot.roster.bots.count > 1)) ? .all : .detailOnly },
+            set: { showSidebar = $0 != .detailOnly }
+        )) {
+            BotList(bot: bot, isMaking: $isMaking, inSidebar: true)
+                .navigationSplitViewColumnWidth(min: 140, ideal: 156, max: 230)
+        } detail: {
+            chat
+        }
+        .sheet(isPresented: $isMaking) { NewBotForm(bot: bot) }
+    }
+
+    private var chat: some View {
         VStack(spacing: 0) {
             if bot.lines.isEmpty {
                 Welcome(bot: bot)
@@ -85,7 +99,6 @@ struct MainWindow: View {
                 SettingsLink { Label("Settings", systemImage: "gearshape") }.help("Settings")
             }
         }
-        .sheet(isPresented: $isMaking) { NewBotForm(bot: bot) }
     }
 }
 

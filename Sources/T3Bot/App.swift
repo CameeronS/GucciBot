@@ -44,6 +44,7 @@ struct T3BotApp: App {
         Window("T3Bot", id: "main") { MainWindow(bot: bot, panel: panel) }
             .defaultSize(width: 640, height: 600)
             .windowToolbarStyle(.unified(showsTitle: false))
+            .commands { SidebarCommands() }
         Settings { SettingsPanel(bot: bot) }
         MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot, panel: panel) } label: {
             Image(systemName: icon).accessibilityLabel(bot.name)

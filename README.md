@@ -64,9 +64,13 @@ or use settings, to undo it.
 
 ### Have more than one
 
-Say "make me a new bot called Max that helps me cook", or click the bot's name above the chat and
-choose **New Bot**. Each bot has its own name, job, voice, icon, brain and conversation. Say "let me
-talk to Max" or choose it in the list to switch. Right-click a bot in the list to delete it.
+Say "make me a new bot called Max that helps me cook" or choose **New Bot** from the bot's name
+above the chat. Each bot has its own name, job, voice, icon, brain and conversation.
+
+The sidebar appears when you have more than one bot. Click a face or say "let me talk to Max" to
+switch. Hover over a name to see the bot's job. Choose **New Bot** at the bottom to add one, or
+right-click a bot to delete it. Use the sidebar button beside the window controls to hide or show
+the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
 Bots can also message each other. Try "ask Max what I can make with eggs and rice". Max works it out
 in the background and the bot you asked tells you the answer. The incoming message appears as a note

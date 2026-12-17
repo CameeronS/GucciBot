@@ -106,6 +106,60 @@ struct ChatUITests {
     }
 
     #if DEBUG
+    private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for child in view.subviews {
+            if let match = find(type, in: child) { return match }
+        }
+        return nil
+    }
+
+    @Test func sidebarTracksTheRosterAndPreservesTheDraft() async throws {
+        _ = NSApplication.shared
+        let bot = Bot(demo: .ready)
+        bot.draft.text = "Still writing"
+        let win = NSWindow(contentRect: .init(x: -4000, y: -4000, width: 640, height: 600),
+                           styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.alphaValue = 0
+        win.ignoresMouseEvents = true
+        win.contentViewController = NSHostingController(rootView: MainWindow(bot: bot))
+        win.orderFrontRegardless()
+        defer { win.close() }
+        let view = try #require(win.contentView)
+        view.layoutSubtreeIfNeeded()
+        let split = try #require(find(NSSplitView.self, in: view))
+        let sidebar = try #require(split.arrangedSubviews.first)
+        let editor = try #require(find(MessageField.Editor.self, in: view))
+        func waitForSidebar(visible: Bool) async throws {
+            for _ in 0..<80 {
+                view.layoutSubtreeIfNeeded()
+                if split.isSubviewCollapsed(sidebar) != visible { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            Issue.record("Expected sidebar visibility \(visible)")
+        }
+        try await waitForSidebar(visible: false)
+        let chef = try #require(bot.make("Chef", job: "Suggest recipes"))
+        try await waitForSidebar(visible: true)
+        let table = try #require(find(NSTableView.self, in: sidebar))
+        #expect(table.numberOfRows >= 2)
+        #expect(table.selectedRow >= 0)
+        let controller = try #require(split.delegate as? NSSplitViewController)
+        controller.toggleSidebar(nil)
+        try await waitForSidebar(visible: false)
+        win.setContentSize(.init(width: 400, height: 420))
+        view.layoutSubtreeIfNeeded()
+        #expect(editor.string == "Still writing")
+        #expect(editor === find(MessageField.Editor.self, in: view))
+        win.setContentSize(.init(width: 640, height: 600))
+        controller.toggleSidebar(nil)
+        try await waitForSidebar(visible: true)
+        #expect(bot.draft.text == "Still writing")
+        bot.delete(chef)
+        #expect(bot.roster.bots.count == 1)
+    }
+
     @Test func hostedChatKeepsTheEditorWhenABotStartsTalking() async throws {
         _ = NSApplication.shared
         let bot = Bot(demo: .ready), panel = CallPanel()
@@ -117,22 +171,15 @@ struct ChatUITests {
         win.contentViewController = NSHostingController(rootView: MainWindow(bot: bot, panel: panel))
         win.orderFrontRegardless()
         defer { panel.window?.close(); win.close() }
-        func findEditor(in view: NSView) -> MessageField.Editor? {
-            if let editor = view as? MessageField.Editor { return editor }
-            for child in view.subviews {
-                if let editor = findEditor(in: child) { return editor }
-            }
-            return nil
-        }
         let view = try #require(win.contentView)
         view.layoutSubtreeIfNeeded()
-        let editor = try #require(findEditor(in: view))
+        let editor = try #require(find(MessageField.Editor.self, in: view))
         #expect(panel.window != nil && panel.window?.isVisible == false)
         editor.insertText("Keep this", replacementRange: NSRange(location: 0, length: 0))
         bot.show(.speaking, [.init(isUser: false, text: "Chef replied.")], false)
         try await Task.sleep(for: .milliseconds(50))
         view.layoutSubtreeIfNeeded()
-        #expect(findEditor(in: view) === editor)
+        #expect(find(MessageField.Editor.self, in: view) === editor)
         #expect(editor.string == "Keep this" && bot.draft.text == "Keep this")
         #expect(editor.isEditable && !bot.canSubmit)
         bot.show(.ready, bot.lines, false)
