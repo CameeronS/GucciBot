@@ -115,11 +115,17 @@ async fn a_tap_or_a_recording_without_words_does_nothing() {
     world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
     world.press().await;
     world.pretend.say_as("Ahem", NEAR, COUGH);
-    world.pretend.say_as("", 0.0, 0);
+    world.pretend.feed(&[0.0; crate::voice::BLOCK]);
     world.act(Act::SendRecording);
+    world.ready().await;
+    // How long that one was says nothing about the next, also when both keys arrive at once.
+    world.bot().run(|bots| {
+        bots.talk();
+        bots.send_recording();
+    });
     let view = world.ready().await;
     assert_eq!((view.lines.len(), view.problem, world.sent_to("main").len()), (0, None, 0));
-    assert!(world.pretend.heard().is_empty());
+    assert!(world.pretend.heard().is_empty() && world.pretend.microphone().is_none());
 }
 
 #[tokio::test]

@@ -104,7 +104,7 @@ impl Pretend {
         self.desk().listener.as_ref().map(|(is_call, _)| *is_call)
     }
 
-    fn feed(&self, block: &[f32]) {
+    pub fn feed(&self, block: &[f32]) {
         let mut desk = self.desk();
         let (_, heard) = desk.listener.as_mut().expect("an open microphone");
         // Real ones bring their sound in much smaller pieces.

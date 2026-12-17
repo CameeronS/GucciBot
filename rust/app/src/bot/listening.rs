@@ -175,6 +175,8 @@ impl Bots {
             (view.phase, view.problem) = (Phase::Listening, None);
         }
         self.get_ready();
+        // They may let go before the microphone even starts to open.
+        self.microphone.recorded.take();
         self.start_turn(async move |this| {
             let mut sound = this.microphone.open(false).await?;
             let mut all = vec![];
