@@ -160,6 +160,56 @@ struct ChatUITests {
         #expect(bot.roster.bots.count == 1)
     }
 
+    /// Drives the bar with the events macOS would send. `pointer` stands in for the real mouse.
+    @Test func theCallBarMovesWhenDraggedByAnyPart() async throws {
+        _ = NSApplication.shared
+        let key = "callBarPosition", before = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        let bar = CallPanel.makePanel()
+        defer { bar.close() }
+        var opened = 0
+        bar.alphaValue = 0
+        bar.contentView = NSHostingView(rootView: CallBar(
+            bot: Bot(demo: .listening, handsFree: true), settings: {}, chat: { opened += 1 }))
+        bar.place(on: nil)
+        bar.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(100))
+        let start = bar.frame.origin
+        func mouse(_ type: NSEvent.EventType, _ spot: CGPoint, movedBy move: CGVector = .zero) throws {
+            let origin = bar.frame.origin
+            bar.pointer = { .init(x: start.x + spot.x + move.dx, y: start.y + spot.y + move.dy) }
+            let there = bar.pointer()
+            bar.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: .init(x: there.x - origin.x, y: there.y - origin.y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: bar.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)))
+        }
+        // The chat button is the third from the right.
+        let wave = CGPoint(x: 110, y: 31), chat = CGPoint(x: 227, y: 31)
+        try mouse(.leftMouseDown, chat)
+        try mouse(.leftMouseUp, chat)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(opened == 1 && bar.frame.origin == start)
+        for spot in [wave, chat] {
+            bar.setFrameOrigin(start)
+            try mouse(.leftMouseDown, spot)
+            for step in stride(from: 10.0, through: 120, by: 10) { try mouse(.leftMouseDragged, spot, movedBy: .init(dx: -step, dy: -step)) }
+            try mouse(.leftMouseUp, spot, movedBy: .init(dx: -120, dy: -120))
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(bar.frame.origin == CGPoint(x: start.x - 120, y: start.y - 120))
+        }
+        #expect(opened == 1)
+        let left = bar.frame.origin
+        bar.setFrameOrigin(.zero)
+        bar.place(on: nil)
+        #expect(bar.frame.origin == left)
+        // Far off every screen, it comes back to where it can be reached.
+        UserDefaults.standard.set(NSStringFromPoint(.init(x: 90_000, y: 90_000)), forKey: key)
+        bar.place(on: nil)
+        #expect(NSScreen.screens.contains { $0.visibleFrame.contains(bar.frame) })
+    }
+
     @Test func hostedChatKeepsTheEditorWhenABotStartsTalking() async throws {
         _ = NSApplication.shared
         let bot = Bot(demo: .ready), panel = CallPanel()

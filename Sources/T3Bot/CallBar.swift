@@ -5,8 +5,7 @@ import T3BotCore
 @MainActor final class CallPanel: NSObject, ObservableObject {
     private weak var main: NSWindow?
     private weak var bot: Bot?
-    private var hasPosition = false
-    private(set) var window: NSPanel?
+    private(set) var window: BarWindow?
 
     func attach(to main: NSWindow, bot: Bot, openChat: @escaping () -> Void, settings: @escaping () -> Void) {
         guard main !== self.main else { return }
@@ -33,8 +32,8 @@ import T3BotCore
         if main.isMiniaturized { show() } else { hide() }
     }
 
-    static func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .init(origin: .zero, size: CallBar.size),
+    static func makePanel() -> BarWindow {
+        let panel = BarWindow(contentRect: .init(origin: .zero, size: CallBar.size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "T3Bot Call"
         panel.isOpaque = false
@@ -43,7 +42,6 @@ import T3BotCore
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         return panel
@@ -72,16 +70,71 @@ import T3BotCore
 
     @objc private func show() {
         guard let window else { return }
-        if !hasPosition || !NSScreen.screens.contains(where: { $0.visibleFrame.contains(window.frame) }),
-           let screen = main?.screen ?? NSScreen.main {
-            let frame = screen.visibleFrame
-            window.setFrameOrigin(.init(x: frame.midX - window.frame.width / 2, y: frame.maxY - window.frame.height - 18))
-            hasPosition = true
-        }
+        if !window.isVisible { window.place(on: main?.screen) }
         window.orderFrontRegardless()
     }
 
     @objc private func hide() { window?.orderOut(nil) }
+}
+
+/// Moves when dragged by any part, also by a button, and stays where it was put. SwiftUI's own window
+/// dragging ignores the mouse while another app is in front, which is when this bar is used.
+final class BarWindow: NSPanel {
+    private static let saved = "callBarPosition"
+    /// Where the mouse is on screen. Tests replace it.
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    private var grip: (mouse: CGPoint, origin: CGPoint)?
+    private var isDragging = false
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            (grip, isDragging) = ((pointer(), frame.origin), false)
+        case .leftMouseDragged:
+            guard let grip else { break }
+            let mouse = pointer()
+            let moved = CGVector(dx: mouse.x - grip.mouse.x, dy: mouse.y - grip.mouse.y)
+            // A click often slips a little.
+            if !isDragging, hypot(moved.dx, moved.dy) < 4 { return }
+            isDragging = true
+            setFrameOrigin(.init(x: grip.origin.x + moved.dx, y: grip.origin.y + moved.dy))
+            return
+        case .leftMouseUp:
+            defer { (grip, isDragging) = (nil, false) }
+            guard isDragging else { break }
+            keepOnScreen()
+            UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: Self.saved)
+            // Letting go far outside a button doesn't press it.
+            if let away = NSEvent.mouseEvent(
+                with: .leftMouseUp, location: .init(x: -9999, y: -9999), modifierFlags: event.modifierFlags,
+                timestamp: event.timestamp, windowNumber: windowNumber, context: nil,
+                eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: 0) { super.sendEvent(away) }
+            return
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
+    /// Where the user left it, or at the top of the screen.
+    func place(on screen: NSScreen?) {
+        if let spot = UserDefaults.standard.string(forKey: Self.saved) {
+            setFrameOrigin(NSPointFromString(spot))
+            keepOnScreen()
+        } else if let space = (screen ?? .main)?.visibleFrame {
+            setFrameOrigin(.init(x: space.midX - frame.width / 2, y: space.maxY - frame.height - 18))
+        }
+    }
+
+    /// A screen may be gone since last time, and a bar half off the edge is hard to grab.
+    private func keepOnScreen() {
+        func distance(_ screen: NSScreen) -> CGFloat {
+            hypot(max(screen.frame.minX - frame.midX, 0, frame.midX - screen.frame.maxX),
+                  max(screen.frame.minY - frame.midY, 0, frame.midY - screen.frame.maxY))
+        }
+        guard let space = NSScreen.screens.min(by: { distance($0) < distance($1) })?.visibleFrame else { return }
+        setFrameOrigin(.init(x: min(max(frame.minX, space.minX), space.maxX - frame.width),
+                             y: min(max(frame.minY, space.minY), space.maxY - frame.height)))
+    }
 }
 
 /// SwiftUI owns the main window. Observe just that window, leaving its delegate and other windows alone.
@@ -175,7 +228,6 @@ struct CallBar: View {
                 .frame(height: bot.contact == nil ? 24 : 14)
         }
         .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bot.status)
         .help(bot.problem ?? bot.status)
