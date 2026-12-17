@@ -49,3 +49,17 @@ import Testing
     ])
     #expect(lines.map(\.text) == ["Overlord sent: “Eggs: how many?”", "Two. Zed says hi."])
 }
+
+@Test func workABotStartsGoesWithItsProject() {
+    let bots = Shelf.Group(id: "b", name: "Bots"), potato = Shelf.Group(id: "p", name: "Potato")
+    let app = Shelf.Group(id: "a", name: "T3Bot"), side = Shelf.Group(id: "s", name: "Side")
+    func thread(_ id: String, _ group: Shelf.Group?, by: String = "agent", at: String = "2026-12-17T15:14:36.254Z") -> Shelf.Started {
+        .init(threadId: id, projectId: "x", createdBy: by, createdAt: at, group: group)
+    }
+    let all = [thread("1", bots), thread("2", potato), thread("3", app), thread("4", nil), thread("5", side),
+               thread("6", app), thread("7", bots, by: "user"), thread("8", bots, at: "2026-12-17T14:00:00.000Z")]
+    let since = try! Date("2026-12-17T15:00:00Z", strategy: .iso8601)
+    #expect(Shelf.strays(all, group: "b", bots: ["Potato"], after: since).map(\.threadId) == ["1", "2"])
+    #expect(Shelf.home(all, group: "b", bots: ["Potato"]) == app)
+    #expect(Shelf.home([thread("1", bots), thread("4", nil)], group: "b", bots: []) == nil)
+}

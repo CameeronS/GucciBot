@@ -73,6 +73,7 @@ final class Bot: ObservableObject {
     /// Changes to how bots look in T3 Code, one after the other.
     private var shelving: Task<Void, Never>?
     private var looks: [String: String] = [:]
+    private var filedUntil = Date.distantPast
     /// The bot the user asked for, once the current one is done talking.
     private var putThrough: String?
     private var hotkey: Hotkey?
@@ -275,6 +276,21 @@ final class Bot: ObservableObject {
         }
     }
 
+    /// Puts threads the bots just started with the rest of their project. Only looks a little way back, so
+    /// the user can put them somewhere else later.
+    private func fileWork() {
+        guard !isRehearsal, let connection = client?.connection, let group = UserDefaults.standard.string(forKey: "group") else { return }
+        let last = shelving, names = roster.bots.map(\.name)
+        shelving = Task {
+            await last?.value
+            let since = max(filedUntil, Date().addingTimeInterval(-900)), now = Date()
+            do {
+                try await Shelf(connection, group: group).fileWork(startedAfter: since, by: names)
+                filedUntil = now
+            } catch { NSLog("T3Bot couldn't file a new thread in T3 Code: \(error.localizedDescription)") }
+        }
+    }
+
     private func edit(_ id: String, _ change: (inout Profile) -> Void) {
         guard var bot = roster[id] else { return }
         change(&bot)
@@ -308,7 +324,8 @@ final class Bot: ObservableObject {
         return new.id
     }
 
-    /// Puts the user through to another bot, which says hello so they know who they've got.
+    /// Puts the user through to another bot. It stays quiet: the window shows who they've got, and by voice
+    /// the bot they came from has just said so.
     func switchTo(_ id: String) {
         guard let mouth, brain != nil, id != roster.currentId, let next = roster[id] else { return }
         interrupt(mouth)
@@ -316,11 +333,6 @@ final class Bot: ObservableObject {
         turn = Task {
             do {
                 _ = try await bring(id, mouth)
-                try Task.checkCancellation()
-                phase = .speaking
-                mouth.startReply()
-                mouth.say("Hi, it's \(next.name).")
-                await mouth.finish()
                 try Task.checkCancellation()
                 settle()
             } catch {
@@ -348,7 +360,7 @@ final class Bot: ObservableObject {
             let before = (try? await new.history()) ?? []
             if roster.currentId == id { lines = before }
         }.value
-        // A new bot takes a few seconds to start thinking, so begin while it says hello.
+        // A new bot takes a few seconds to start thinking, so begin right away.
         Task { try? await wake(new) }
         return new
     }
@@ -725,6 +737,7 @@ final class Bot: ObservableObject {
     ) async {
         // A delivery already under way finishes even if the user interrupts or switches
         // bots. Its confirmation must not change the new conversation or resume playback.
+        fileWork()
         let owner = turn
         var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true }
         // An icon right after a new bot is for that bot.

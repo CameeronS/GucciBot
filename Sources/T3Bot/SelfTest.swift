@@ -139,7 +139,8 @@ enum SelfTest {
         let shelf = Shelf(connection, group: saved ?? UUID().uuidString.lowercased())
         try LeanWorkspace.prepare(folder)
         let brain = Brain(client: client, model: model, threadId: nil, title: bot.name, folder: folder)
-        var failed = false
+        let work = URL.cachesDirectory.appending(path: "t3bot-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        var failed = false, started: [String] = []
         do {
             let thread = try await brain.prepare()
             try await shelf.place(thread)
@@ -156,8 +157,31 @@ enum SelfTest {
             let picture = NSImage(size: NSSize(width: 256, height: 256), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
             bot.name = "T3Bot test two"
             try await check("a new icon and name show up too", picture)
+
+            // Work it starts belongs with its project's other threads, not with the bots.
+            let began = Date()
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            try await client.addProject(path: work.path, title: "T3Bot test work")
+            let first = try await client.start(project: work.path, title: "T3Bot test first", model: model, message: "Reply with only: ok")
+            started.append(first.threadId)
+            let home = Shelf(connection, group: UUID().uuidString.lowercased(), name: "T3Bot test group")
+            try await home.place(first.threadId)
+            let outcome = try await brain.ask(
+                "In the project T3Bot test work, start a new thread called T3Bot test second. Its whole message is: Reply with only: ok") { _ in }
+            guard let second = outcome.orders.compactMap({ if case .watch(let thread) = $0 { thread.id } else { nil } }).first else {
+                throw T3Error("the bot didn't start a thread: \(outcome.speech)")
+            }
+            started.append(second)
+            print("T3 Code put it with the bots:", try await shelf.look(at: second)?.isGrouped ?? false)
+            try await shelf.fileWork(startedAfter: began, by: [bot.name])
+            let isHome = try await home.look(at: second)?.isGrouped == true
+            print(isHome ? "PASS" : "FAIL", "a thread the bot starts joins its project's group")
+            if !isHome { failed = true }
         } catch { print("FAIL", error.localizedDescription); failed = true }
         await brain.forgetConversation()
+        for thread in started { await Brain(client: client, model: model, threadId: thread, folder: work).forgetConversation() }
+        try await shelf.putAway(work)
+        try? FileManager.default.removeItem(at: work)
         try await shelf.putAway(folder)
         try FileManager.default.removeItem(at: folder)
         if failed { throw T3Error("the bot doesn't look right in T3 Code") }
