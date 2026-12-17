@@ -118,8 +118,9 @@ import Testing
 /// The bot used to answer that it can't change its voice.
 @Test func aBotKnowsHowToChangeItsVoice() {
     #expect(Brain.instructions(job: "").contains("(voice NAME)"))
-    let reply = Order.read("(voice elodie-rose) Sure.", final: true)
-    #expect(reply.speech == "Sure." && reply.orders.count == 1)
+    #expect(Order.read("(voice elodie-rose) Sure.", final: true) == .init(speech: "Sure.", orders: [.voice("elodie-rose")]))
+    #expect(Voices.named("elodie-rose") == "Elodie-Rose" && Voices.named("the snow queen") == "The Snow Queen")
+    #expect(Voices.named("Bob") == nil)
 }
 
 /// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.

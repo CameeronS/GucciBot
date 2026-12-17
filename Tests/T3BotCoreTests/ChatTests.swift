@@ -229,6 +229,15 @@ struct ChatTests {
         } catch let error as T3Error { #expect(!error.isMissingThread) }
     }
 
+    /// Without this it could pick the voice it already has when asked for another one.
+    @Test func theBotHearsWhichVoiceItHasButTheUserDoesNot() async throws {
+        let bot = try brain()
+        _ = try await bot.ask("Try another voice", voice: "Zoey") { _ in }
+        let sent = try #require(TestServer.requests.last { $0.tool == "t3_thread_send" }?.args["message"] as? String)
+        #expect(sent == "Try another voice\n\n[Your voice]\nZoey")
+        #expect(try await bot.history().first?.text == "Try another voice")
+    }
+
     @Test func theBotHearsWhatWasNotCarriedOutButTheUserDoesNot() async throws {
         let bot = try brain()
         _ = try await bot.report(["(tell gone) had no message after it."]) { _ in }

@@ -24,6 +24,8 @@ public enum Order: Equatable, Sendable {
     case name(String)
     /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
     case icon(String)
+    /// `(voice NAME)`: which of the voices in `Voices` the bot speaks with from now on.
+    case voice(String)
     /// `(new bot NAME: JOB)`: make another bot. The job may be left out.
     case create(name: String, job: String)
     /// `(switch NAME)`: put the user through to another of their bots.
@@ -45,7 +47,7 @@ public enum Order: Equatable, Sendable {
             var said = line
             // The brain sometimes carries on speaking right after an order instead of on a new line.
             if let match = trimmed.prefixMatch(
-                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+)|send ([^()\n]+))\)\s*/#) {
+                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+)|send ([^()\n]+)|voice ([^()\n]+))\)\s*/#) {
                 said = String(trimmed[match.range.upperBound...])
                 if let id = match.3 {
                     let thread = ThreadRef(id: String(id), environment: match.4.map(String.init))
@@ -76,6 +78,8 @@ public enum Order: Equatable, Sendable {
                     reply.orders.append(.switch(name.trimmingCharacters(in: .whitespaces)))
                 } else if let job = match.10 {
                     reply.orders.append(.job(job.trimmingCharacters(in: .whitespaces)))
+                } else if let name = match.12 {
+                    reply.orders.append(.voice(name.trimmingCharacters(in: .whitespaces)))
                 } else { reply.orders.append(.back) }
                 if said.isEmpty { continue }
             }

@@ -8,6 +8,7 @@ import T3BotCore
 final class Mouth {
     static let defaultVoice = "Harper"
     let voices: [String]
+    var voice: String { tts.voice }
     private let tts: Phonon
     private let player = StreamPlayer()
     private var tasks: [Task<Void, Never>] = []
@@ -48,9 +49,12 @@ final class Mouth {
         })
     }
 
+    /// Waits until everything queued has its sound, so another voice no longer changes it.
+    func finishMaking() async { await tasks.last?.value }
+
     /// Waits until everything queued has actually been heard.
     func finish() async {
-        await tasks.last?.value
+        await finishMaking()
         while player.isPlaying, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 

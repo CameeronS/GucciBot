@@ -805,7 +805,7 @@ final class Bot: ObservableObject {
                 try? await wake(other)
                 // Anything else needs the user to be there.
                 let allowed = outcome.orders.filter {
-                    switch $0 { case .watch, .name, .icon, .job: true; default: false }
+                    switch $0 { case .watch, .name, .icon, .voice, .job: true; default: false }
                 }
                 if let mouth { await carryOut(allowed, from: receiver.id, mouth, other, aloud: false) }
                 // Say what it wanted done, so the bot that asked can offer it to the user.
@@ -903,7 +903,7 @@ final class Bot: ObservableObject {
                 + (aloud && isTalking ? " The user hasn't heard about this yet, so tell them." : "")
             undelivered.append(.init(to: speaker, why: why, canRetry: canRetry, input: input, aloud: aloud))
         }
-        // An icon right after a new bot is for that bot.
+        // An icon or voice right after a new bot is for that bot.
         var subject = speaker
         for order in orders {
             switch order {
@@ -936,6 +936,20 @@ final class Bot: ObservableObject {
                 } catch {
                     problem = error.localizedDescription
                     if aloud, !isTalking { mouth.say("Sorry, that picture didn't work.") }
+                }
+            case .voice(let name):
+                guard let new = Voices.named(name) else {
+                    refuse("(voice \(name))", "There's no voice called \(name).", said: "couldn't find that voice")
+                    continue
+                }
+                edit(subject) { $0.voice = new }
+                await mouth.finishMaking()
+                // Another bot gets its voice when the user is put through to it.
+                guard subject == roster.currentId else { continue }
+                try? await mouth.setVoice(new)
+                if aloud, stillHere {
+                    phase = .speaking
+                    mouth.say("How's this?")
                 }
             case .send(let name, let message):
                 guard let sender = roster[speaker], let to = roster.named(Look.tidy(name)), to.id != speaker else {
@@ -1068,11 +1082,11 @@ final class Bot: ObservableObject {
             let name = speaker.name == Look.originalName ? nil : speaker.name
             let report = await overview?.report()
             do {
-                return try await brain.ask(text, input: input, overview: report, talkingTo: contact, named: name, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
+                return try await brain.ask(text, input: input, overview: report, talkingTo: contact, named: name, voice: speaker.voice, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
                 await self.signOut()
                 guard input.images.isEmpty else { throw T3Error("Reconnect to T3 Code in Settings to send images.") }
-                return try await brain.ask(text, input: input, talkingTo: contact, named: name, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
+                return try await brain.ask(text, input: input, talkingTo: contact, named: name, voice: speaker.voice, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
             }
         }
         // Talking over the bot now must not stop a message half way.

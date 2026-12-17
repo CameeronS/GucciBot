@@ -95,7 +95,7 @@ enum SelfTest {
                 switch order {
                 case .back: contact = nil
                 case .name(let new): name = Look.tidy(new)
-                case .icon(Look.originalIcon), .create, .switch, .job, .send: break
+                case .icon(Look.originalIcon), .voice, .create, .switch, .job, .send: break
                 case .icon(let place):
                     let icon = try await Look.icon(from: place)
                     try icon.representation(using: .png, properties: [:])?
@@ -290,6 +290,11 @@ enum SelfTest {
 
         if CommandLine.arguments.contains("--bots") {
             func quiet() async throws { try await until("quiet", 60) { bot.phase == .listening && !mouth.isTalking } }
+            check("the bots know every voice", Set(Voices.all) == Set(mouth.voices))
+            try await say("Why is your voice a woman? Change it to a man.")
+            try await until("a man's voice", 60) { (Voices.americanMen + Voices.britishMen).contains(bot.voice) }
+            try await quiet()
+            check("it speaks with a man's voice now: \(mouth.voice)", mouth.voice == bot.voice)
             let voice = bot.voice
             try await say("Please make me a new bot called Max that helps me cook.")
             try await until("Max", 60) { bot.name == "Max" }

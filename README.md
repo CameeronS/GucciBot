@@ -67,6 +67,8 @@ Say "call yourself Max, and find a fox for your icon". The brain finds a picture
 while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
 or use settings, to undo it.
 
+Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to change how it speaks.
+
 ### Have more than one
 
 Say "make me a new bot called Max that helps me cook" or choose **New Bot** from the bot's name
