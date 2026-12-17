@@ -512,3 +512,43 @@ fn replies_can_be_awaited_anywhere() {
         anywhere(bot.forget_conversation());
     }
 }
+
+/// A stand-in for the `t3` command that starts the thread "new" and answers a look at any other with `look`.
+#[cfg(unix)]
+async fn wake(thread: &str, look: &str, is_connected: bool) -> Result<String, Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let t3 = folder.path().join("t3");
+    let script = format!(
+        r#"#!/bin/sh
+cat > /dev/null
+case "$2" in
+start) echo '{{"threadId": "new", "runId": "turn"}}' ;;
+show) [ "$3" = new ] || {{ echo "{look}" >&2; exit 1; }}
+    echo '{{"thread": {{"status": "completed", "latestRunId": "turn"}}, "messages": []}}' ;;
+esac
+"#
+    );
+    std::fs::write(&t3, script).unwrap();
+    std::fs::set_permissions(&t3, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let server = TestServer::start().await;
+    let bot = make(&server, t3, Some(thread), folder.path().join("bot"));
+    if !is_connected {
+        bot.use_connection(None);
+    }
+    bot.prepare().await
+}
+
+/// It used to start a new conversation whenever it couldn't reach the old one, such as when the sign-in ran out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_conversation_is_only_given_up_when_it_is_gone() {
+    assert_eq!(wake("offline", "", true).await, Err(Error::new("T3 Code answered with error 503.")));
+    assert_eq!(wake("signed-out", "", true).await, Err(Error::SignedOut));
+    let closed = wake("old", "T3 Code isn't running.", false).await;
+    assert_eq!(closed, Err(Error::new("T3 Code said: T3 Code isn't running.")));
+    assert_eq!(wake("gone", "", true).await.as_deref(), Ok("new"));
+    // What the command really prints for a thread that was deleted.
+    let gone = "Thread old is no longer available. Thread ids belong to one environment: for a thread on a linked one, find it.";
+    assert_eq!(wake("old", gone, false).await.as_deref(), Ok("new"));
+}

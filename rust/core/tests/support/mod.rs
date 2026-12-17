@@ -149,6 +149,10 @@ async fn answer(State(shared): State<Arc<Shared>>, uri: Uri, headers: HeaderMap,
             status = 503;
             json!({})
         }
+        Some("signed-out") => {
+            status = 401;
+            json!({})
+        }
         _ => json!({"structuredContent": output}),
     };
     reply(status, "application/json", json!({"result": result}).to_string())
