@@ -41,6 +41,7 @@ Minimizing the chat brings up a floating bar. Drag the waveform to move it. Clic
 bots or threads, the gear for settings, or the speech bubble to reopen chat without ending the call.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
 If you minimize while idle, the green phone starts a call. Minimizing alone keeps the microphone off.
+Right-click the waveform and choose **Hide Bar** to put the idle bar away.
 
 ### Talk to your threads
 

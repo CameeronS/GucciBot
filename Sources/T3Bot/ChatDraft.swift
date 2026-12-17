@@ -9,13 +9,15 @@ import UniformTypeIdentifiers
     @Published var problem: String?
     @Published var isSending = false
     @Published private(set) var isImporting = false
+    /// Remember a draft's thread while a different bot is on screen.
+    var destination: Overview.Contact?
 
     var isEmpty: Bool { images.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canSend: Bool { !isEmpty && !isSending && !isImporting }
     var canAttach: Bool { !isImporting && !isSending && images.count < ChatImage.maxCount }
 
     func clear() {
-        (text, images, problem, isSending) = ("", [], nil, false)
+        (text, images, problem, isSending, destination) = ("", [], nil, false, nil)
     }
 
     func attach(_ files: [URL]) {
@@ -28,9 +30,10 @@ import UniformTypeIdentifiers
 
     /// Keep plain text on the native paste path, including pastes with formatting.
     func pasteImages(from board: NSPasteboard) -> Bool {
-        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            attach(urls)
+        if board.types?.contains(.fileURL) == true,
+           let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !files.isEmpty {
+            attach(files)
             return true
         }
         for type in Self.imageTypes {
@@ -70,8 +73,12 @@ import UniformTypeIdentifiers
             }
         }
         if isFile {
-            guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL,
-                  (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else {
+            guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
+                throw T3Error("Choose an image file.")
+            }
+            let reading = url.startAccessingSecurityScopedResource()
+            defer { if reading { url.stopAccessingSecurityScopedResource() } }
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                 throw T3Error("Choose an image file.")
             }
             return try ChatImage(data: Data(contentsOf: url), name: url.lastPathComponent)

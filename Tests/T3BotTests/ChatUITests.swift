@@ -106,6 +106,42 @@ struct ChatUITests {
     }
 
     #if DEBUG
+    @Test func hostedChatKeepsTheEditorWhenABotStartsTalking() async throws {
+        _ = NSApplication.shared
+        let bot = Bot(demo: .ready), panel = CallPanel()
+        let win = NSWindow(contentRect: .init(x: -4000, y: -4000, width: 640, height: 600),
+                           styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.alphaValue = 0
+        win.ignoresMouseEvents = true
+        win.contentViewController = NSHostingController(rootView: MainWindow(bot: bot, panel: panel))
+        win.orderFrontRegardless()
+        defer { panel.window?.close(); win.close() }
+        func findEditor(in view: NSView) -> MessageField.Editor? {
+            if let editor = view as? MessageField.Editor { return editor }
+            for child in view.subviews {
+                if let editor = findEditor(in: child) { return editor }
+            }
+            return nil
+        }
+        let view = try #require(win.contentView)
+        view.layoutSubtreeIfNeeded()
+        let editor = try #require(findEditor(in: view))
+        #expect(panel.window != nil && panel.window?.isVisible == false)
+        editor.insertText("Keep this", replacementRange: NSRange(location: 0, length: 0))
+        bot.show(.speaking, [.init(isUser: false, text: "Chef replied.")], false)
+        try await Task.sleep(for: .milliseconds(50))
+        view.layoutSubtreeIfNeeded()
+        #expect(findEditor(in: view) === editor)
+        #expect(editor.string == "Keep this" && bot.draft.text == "Keep this")
+        #expect(editor.isEditable && !bot.canSubmit)
+        bot.show(.ready, bot.lines, false)
+        bot.draft.clear()
+        try await Task.sleep(for: .milliseconds(50))
+        view.layoutSubtreeIfNeeded()
+        #expect(editor.string.isEmpty)
+    }
+
     @Test func onlyMinimizingTheChatShowsTheCallBar() throws {
         _ = NSApplication.shared
         let bot = Bot(demo: .ready)
@@ -122,6 +158,8 @@ struct ChatUITests {
         #expect(!bar.isVisible)
         center.post(name: NSWindow.didMiniaturizeNotification, object: main)
         #expect(bar.isVisible && bar.level == .floating && !bar.hidesOnDeactivate)
+        #expect(bar.styleMask.contains(.nonactivatingPanel))
+        #expect(bar.collectionBehavior.contains(.canJoinAllSpaces))
         #expect(!bot.isHandsFree && bot.phase == .ready)
         center.post(name: NSWindow.didDeminiaturizeNotification, object: main)
         #expect(!bar.isVisible)
@@ -130,6 +168,11 @@ struct ChatUITests {
         #expect(bar.isVisible && bot.isHandsFree && bot.isMicrophoneMuted)
         center.post(name: NSWindow.didBecomeKeyNotification, object: main)
         #expect(!bar.isVisible && bot.isHandsFree && bot.isMicrophoneMuted)
+        center.post(name: NSWindow.willCloseNotification, object: main)
+        #expect(bar.isVisible)
+        bot.show(.ready, [], false)
+        center.post(name: NSWindow.willCloseNotification, object: main)
+        #expect(!bar.isVisible)
     }
 
     @Test func draftWaitsThroughBotUpdatesAndManualRecording() {

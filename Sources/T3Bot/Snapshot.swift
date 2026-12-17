@@ -10,9 +10,9 @@ enum Snapshot {
         let directory = URL(fileURLWithPath: folder, isDirectory: true)
         let talk: [Brain.Line] = [
             .init(isUser: true, text: "What’s running right now?"),
-            .init(isUser: false, text: "Bot Builder is adding support for multiple bots. The login screen is ready for review."),
-            .init(isUser: true, text: "Ask Bot Builder to give each bot its own voice."),
-            .init(isUser: false, text: "Sent to Bot Builder: “Give each bot its own voice.”"),
+            .init(isUser: false, text: "The dashboard tests are running. The login screen is ready for review."),
+            .init(isUser: true, text: "Ask Dashboard to add a dark theme."),
+            .init(isUser: false, text: "Sent to Dashboard: “Add a dark theme.”"),
         ]
         let small = CGSize(width: 400, height: 420)
         let idle = Bot(demo: .ready)
@@ -109,6 +109,7 @@ enum Snapshot {
                 try await capture("bots", BotList(bot: chat, isMaking: .constant(false))
                     .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16)),
                     size: .init(width: 254, height: 220), borderless: true)
+                try await capture("new-bot", NewBotForm(bot: chat), size: .init(width: 400, height: 270), light: true)
                 exit(0)
             } catch {
                 print("Couldn’t render snapshots: \(error)")

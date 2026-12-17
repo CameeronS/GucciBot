@@ -90,7 +90,7 @@ public actor Brain {
     public static let notForMe = "(not for me)"
 
     /// Raise this when the instructions change, so conversations already under way hear about it.
-    public static let instructionsVersion = 7
+    public static let instructionsVersion = 8
     static let overviewHeading = "T3 Code right now"
     private static let contactHeading = "Talking to"
     private static let nameHeading = "Your name"
@@ -114,7 +114,10 @@ public actor Brain {
         How to talk:
         - One or two short, plain sentences. No lists, code, links, ids or file paths.
         - Say thread and project names instead. Summarize; never read out long output.
-        - Their words come from speech recognition. If something looks misheard, go with the likely meaning.
+        - For speech, if something looks misheard, go with the likely meaning.
+        - A [Typed message] or [Image message] block means the user sent this in chat. Treat it as \
+        intentional even if it's one word. Preserve typed wording when forwarding. The app forwards \
+        images with (tell) and (send), so only send them to the destination the user asked for.
 
         What to do:
         - Use your T3 Code tools to list projects, and to start, read, rename and check on threads. \

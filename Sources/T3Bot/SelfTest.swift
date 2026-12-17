@@ -244,15 +244,19 @@ enum SelfTest {
             try await until("Max's answer", 90) { bot.lines.count > before && told() }
             try await quiet()
             check("T3Bot passes on Max's answer", bot.lines.last!.text.contains("Max"))
+            let unsent = "Remember the recipe"
+            bot.draft.text = unsent
             try await say("Let me talk to Max.")
             try await until("Max", 60) { bot.name == "Max" }
             try await quiet()
+            check("Max starts with an empty draft", bot.draft.isEmpty)
             check("Max's conversation shows the message", bot.lines.contains { $0.isNote && $0.text.contains("T3Bot sent") && $0.text.lowercased().contains("spinach") })
             bot.lines.forEach { note("\($0.isUser ? "you" : "bot"): \($0.text)") }
             try await say("Put me back to T3 Bot, please.")
             try await until("T3Bot", 60) { bot.name == "T3Bot" }
             try await quiet()
             check("back with T3Bot, and its conversation", bot.lines.contains { $0.text.contains("cook") && $0.isUser })
+            check("the unsent draft stayed with T3Bot", bot.draft.text == unsent)
             bot.toggleMute()
             check("muting keeps the call open", bot.isHandsFree && bot.isMicrophoneMuted && bot.meter.level == 0)
             let question = "What is three plus two?"

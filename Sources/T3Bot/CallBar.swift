@@ -5,6 +5,7 @@ import T3BotCore
 @MainActor final class CallPanel: NSObject, ObservableObject {
     private weak var main: NSWindow?
     private weak var bot: Bot?
+    private var hasPosition = false
     private(set) var window: NSPanel?
 
     func attach(to main: NSWindow, bot: Bot, openChat: @escaping () -> Void, settings: @escaping () -> Void) {
@@ -22,7 +23,12 @@ import T3BotCore
         panel.contentView = NSHostingView(rootView: CallBar(bot: bot, settings: {
             NSApp.activate()
             settings()
-        }, chat: { [weak self] in self?.restore(openChat) }))
+        }, chat: { [weak self] in self?.restore(openChat) },
+           hide: { [weak self] in self?.hide() },
+           ended: { [weak self] in
+               // Closing the window during a call leaves the controls up until hang-up.
+               if self?.main?.isMiniaturized != true { self?.hide() }
+           }))
         window = panel
         if main.isMiniaturized { show() } else { hide() }
     }
@@ -66,10 +72,11 @@ import T3BotCore
 
     @objc private func show() {
         guard let window else { return }
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.contains(window.frame) }),
+        if !hasPosition || !NSScreen.screens.contains(where: { $0.visibleFrame.contains(window.frame) }),
            let screen = main?.screen ?? NSScreen.main {
             let frame = screen.visibleFrame
             window.setFrameOrigin(.init(x: frame.midX - window.frame.width / 2, y: frame.maxY - window.frame.height - 18))
+            hasPosition = true
         }
         window.orderFrontRegardless()
     }
@@ -102,6 +109,8 @@ struct CallBar: View {
     @ObservedObject var bot: Bot
     var settings: () -> Void
     var chat: () -> Void
+    var hide: () -> Void = {}
+    var ended: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 6) {
@@ -152,7 +161,9 @@ struct CallBar: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Color(red: 0.132, green: 0.132, blue: 0.143), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 0.8).allowsHitTesting(false))
+        .clipShape(Capsule())
         .environment(\.colorScheme, .dark)
+        .onChange(of: bot.isHandsFree) { _, active in if !active { ended() } }
     }
 
     private var activity: some View {
@@ -171,6 +182,7 @@ struct CallBar: View {
         .contextMenu {
             if bot.phase == .thinking || bot.phase == .speaking { Button("Stop Reply", action: bot.stopTalking) }
             Button("Open Chat", action: chat)
+            if !bot.isHandsFree { Button("Hide Bar", action: hide) }
         }
     }
 }

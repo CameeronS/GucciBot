@@ -116,7 +116,7 @@ final class Bot: ObservableObject {
         modelId = BrainModel.preferred(from: models, saved: nil)?.id ?? ""
         voices = [voice, "Alfie", "Zoey"]
         contacts = connected ? [
-            .init(thread: .init(id: "1"), name: "Bot Builder", machine: "This Mac"),
+            .init(thread: .init(id: "1"), name: "Dashboard", machine: "This Mac"),
             .init(thread: .init(id: "2"), name: "Login screen", machine: "This Mac"),
             .init(thread: .init(id: "3", environment: "studio"), name: "Release checklist", machine: "Studio"),
         ] : []
@@ -294,7 +294,10 @@ final class Bot: ObservableObject {
     private func bring(_ id: String, _ mouth: Mouth) async throws -> Brain {
         guard let next = roster[id] else { throw T3Error("That bot is gone.") }
         let new = try brain(of: next)
-        (contact, interruption, putThrough, problem) = (nil, nil, nil, nil)
+        if id != roster.currentId, let old = drafts[roster.currentId] {
+            old.destination = old.isEmpty && !old.isImporting ? nil : contact
+        }
+        (contact, interruption, putThrough, problem) = (drafts[id]?.destination, nil, nil, nil)
         roster.choose(id)
         save()
         (brain, lines) = (new, [])
@@ -447,6 +450,7 @@ final class Bot: ObservableObject {
                 try? await Task.sleep(for: .seconds(300))
                 if !Task.isCancelled { endQuietCall() }
             }
+            speakUpWhenQuiet()
         } else {
             call?.cancel()
             openMicrophone(ears, mouth)
@@ -672,11 +676,15 @@ final class Bot: ObservableObject {
         _ orders: [Order], from speaker: String, _ mouth: Mouth, _ brain: Brain,
         input: Brain.Input = .spoken, aloud: Bool
     ) async {
+        // A delivery already under way finishes even if the user interrupts or switches
+        // bots. Its confirmation must not change the new conversation or resume playback.
+        let owner = turn
+        var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true }
         // An icon right after a new bot is for that bot.
         var subject = speaker
         for order in orders {
             switch order {
-            case .back: contact = nil
+            case .back: if stillHere { contact = nil }
             case .watch(let thread): await watcher?.add(thread)
             case .name(let new): rename(new, speaker)
             case .job(let job):
@@ -685,6 +693,7 @@ final class Bot: ObservableObject {
             case .create(let name, let job):
                 if let id = make(name, job: job) { subject = id } else { problem = "You already have a bot called \(name)." }
             case .switch(let name):
+                guard stillHere else { continue }
                 if let next = roster.named(Look.tidy(name)) { putThrough = next.id } else { problem = "There's no bot called \(name)." }
             case .icon(Look.originalIcon): setIcon(nil, subject)
             case .icon(let place):
@@ -706,7 +715,7 @@ final class Bot: ObservableObject {
                     if aloud { mouth.say(warning) } else { problem = warning }
                     return
                 }
-                if roster.currentId == speaker {
+                if stillHere {
                     lines.append(.init(isUser: false, text: Brain.sentLine(message, to: to.name)))
                     if aloud {
                         phase = .speaking
@@ -721,6 +730,7 @@ final class Bot: ObservableObject {
                 let name = to?.name ?? "that thread"
                 do {
                     try await brain.tell(thread, message, input: input)
+                    guard stillHere else { await watcher?.add(thread); continue }
                     talk(to: to ?? .init(thread: thread, name: name, machine: ""))
                     lines.append(.init(isUser: false, text: Brain.sentLine(message, to: name)))
                     if aloud {
@@ -729,6 +739,7 @@ final class Bot: ObservableObject {
                     }
                     await watcher?.add(thread)
                 } catch {
+                    guard stillHere else { continue }
                     problem = error.localizedDescription
                     if aloud { mouth.say("Sorry, I couldn't send that to \(name).") }
                 }
@@ -812,6 +823,7 @@ final class Bot: ObservableObject {
                 return try await brain.ask(text, input: input, overview: report, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
                 await self.signOut()
+                guard input.images.isEmpty else { throw T3Error("Reconnect to T3 Code in Settings to send images.") }
                 return try await brain.ask(text, input: input, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
             }
         }
