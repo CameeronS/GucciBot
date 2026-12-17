@@ -78,6 +78,7 @@ private final class TestServer: URLProtocol, @unchecked Sendable {
             let text = String(decoding: try! JSONSerialization.data(withJSONObject: failure), as: UTF8.self)
             result = ["content": [["type": "text", "text": text]], "isError": true]
         case "offline": status = 503
+        case "signed-out": status = 401
         default: break
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
@@ -236,6 +237,45 @@ struct ChatTests {
         let sent = try #require(TestServer.requests.last { $0.tool == "t3_thread_send" }?.args["message"] as? String)
         #expect(sent == "Try another voice\n\n[Your voice]\nZoey")
         #expect(try await bot.history().first?.text == "Try another voice")
+    }
+
+    /// A stand-in for the `t3` command. It starts the thread "new", and answers a look at a thread with `look`.
+    private func command(look: String) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: "t3-\(UUID().uuidString)")
+        let script = """
+            #!/bin/sh
+            cat > /dev/null
+            case "$2" in
+            start) echo '{"threadId": "new", "runId": "turn"}' ;;
+            show) [ "$3" = new ] || { echo "\(look)" >&2; exit 1; }
+                echo '{"thread": {"status": "completed", "latestRunId": "turn"}, "messages": []}' ;;
+            esac
+            """
+        try Data(script.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        return file
+    }
+
+    private func wake(_ thread: String, look: String = "", connected: Bool) async throws -> String {
+        let file = try command(look: look)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var client = try T3Client(executable: file.path)
+        if connected { client.connection = connection }
+        let model = BrainModel(provider: "local", providerName: "Local", slug: "test", name: "Test", isLegacy: false, fastOption: nil)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return try await Brain(client: client, model: model, threadId: thread, taught: Brain.lesson(job: ""), folder: folder).prepare()
+    }
+
+    /// It used to start a new conversation whenever it couldn't reach the old one, such as when the sign-in ran out.
+    @Test func aConversationIsOnlyGivenUpWhenItIsGone() async throws {
+        await #expect(throws: T3Error.self) { try await wake("offline", connected: true) }
+        await #expect(throws: T3Connection.SignedOut.self) { try await wake("signed-out", connected: true) }
+        await #expect(throws: T3Error.self) { try await wake("old", look: "T3 Code isn't running.", connected: false) }
+        #expect(try await wake("gone", connected: true) == "new")
+        // What the command really prints for a thread that was deleted.
+        let gone = "Thread old is no longer available. Thread ids belong to one environment: for a thread on a linked one, find it."
+        #expect(try await wake("old", look: gone, connected: false) == "new")
     }
 
     @Test func theBotHearsWhatWasNotCarriedOutButTheUserDoesNot() async throws {
