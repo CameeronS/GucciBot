@@ -288,6 +288,7 @@ enum AppPaths {
     static let credential = support.appending(path: "t3-code-sign-in.json")
     static let timings = support.appending(path: "timings.log")
     static let brain = support.appending(path: "brain", directoryHint: .isDirectory)
+    static let bots = support.appending(path: "bots", directoryHint: .isDirectory)
 }
 
 /// How long each step of an answer took, kept on this Mac to find what's slow. Holds no words.

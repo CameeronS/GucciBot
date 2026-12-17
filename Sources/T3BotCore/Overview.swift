@@ -32,7 +32,13 @@ public actor Overview {
         }
     }
 
-    struct Project: Decodable, Sendable { let id: String; let title: String }
+    struct Project: Decodable, Sendable {
+        let id: String
+        let title: String
+        var workspaceRoot: String?
+        /// The bots' own projects, on any machine that runs T3Bot.
+        var isOwn: Bool { workspaceRoot?.contains("/Application Support/T3Bot/") == true }
+    }
     struct State: Sendable { var threads: [Thread]; var projects: [Project]; var checked: Date }
 
     private struct Links: Decodable, Sendable {
@@ -115,7 +121,7 @@ public actor Overview {
 
     /// Leaves out T3Bot's own threads, and helpers inside other threads, which can't be messaged.
     private static func visible(_ state: State) -> [Thread] {
-        let own = Set(state.projects.filter { $0.title == "T3Bot" }.map(\.id))
+        let own = Set(state.projects.filter(\.isOwn).map(\.id))
         return state.threads.filter { !own.contains($0.projectId) && !$0.threadId.hasPrefix("thread:subagent:") }
     }
 
@@ -146,7 +152,7 @@ public actor Overview {
                 text.append("\(fact)\(when) [\(thread.threadId)]")
                 key.append(fact)
             }
-            let projects = state.projects.map { "\($0.title) [\($0.id)]" }.joined(separator: ", ")
+            let projects = state.projects.filter { !$0.isOwn }.map { "\($0.title) [\($0.id)]" }.joined(separator: ", ")
             if !projects.isEmpty { text.append("- projects: \(projects)"); key.append(projects) }
         }
         return Report(text: text.joined(separator: "\n"), key: key.joined(separator: "\n"))

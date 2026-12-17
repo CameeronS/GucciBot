@@ -70,9 +70,8 @@ public actor Brain {
     private var preparing: Task<String, Error>?
     private var isReady = false
     private var lastActive = Date.distantPast
-    /// The chat is archived, which hides it completely but also ends the agent's session.
+    /// The chat is archived, so it has to be reopened before it can hear anything.
     private var isAway = false
-    private var tidying: Task<Void, Never>?
     private var toldOverview: String?
     private var isAnswering = false
 
@@ -90,7 +89,7 @@ public actor Brain {
     public static let notForMe = "(not for me)"
 
     /// Raise this when the instructions change, so conversations already under way hear about it.
-    public static let instructionsVersion = 8
+    public static let instructionsVersion = 9
     static let overviewHeading = "T3 Code right now"
     private static let contactHeading = "Talking to"
     private static let nameHeading = "Your name"
@@ -162,7 +161,7 @@ public actor Brain {
         than yours and they agree, make your whole reply this line, then the message:
         (send NAME)
         Write it in your own words, with everything the other bot needs, because it can't see this conversation. \
-        You share one folder, so you can also name a file in it. To reach several bots, repeat the line with each \
+        To hand over a file, give its full path. To reach several bots, repeat the line with each \
         message. The app says it's sent.
         - A message headed "\(answerHeading)" is what the other bot said back. Tell the user what matters in one \
         or two sentences, starting with its name. Send another message only if the user's request needs it.
@@ -239,7 +238,6 @@ public actor Brain {
                 taught = lesson
             }
             isReady = true
-            hideWhenQuiet()
             return threadId
         }
         isAway = false
@@ -251,11 +249,10 @@ public actor Brain {
         let started: T3Client.Started
         do { started = try await start() } catch {
             // The usual reason is that T3 Code doesn't know the folder yet.
-            try await client.addProject(path: folder.path, title: "T3Bot")
+            try await client.addProject(path: folder.path, title: title)
             started = try await start()
         }
         threadId = started.threadId
-        await hide(started.threadId, "snooze")
         _ = try await follow(started) { _ in }
         taught = lesson
         isReady = true
@@ -348,22 +345,18 @@ public actor Brain {
 
     public func forgetConversation() async {
         _ = try? await preparing?.value
-        if let threadId, !isAway { await hide(threadId, "archive") }
+        if let threadId, !isAway { try? await client.connection?.organize(threadId, "archive") }
         recentImages.removeAllObjects()
         (threadId, isReady, toldOverview) = (nil, false, nil)
     }
 
-    // MARK: Staying out of T3 Code's sidebar
-
-    /// Sends to T3Bot's own chat and keeps it out of T3 Code's sidebar, since it lives in T3Bot's
-    /// window. A message always brings a chat back into view, so it is snoozed again straight away.
     private func send(
         _ thread: String, _ message: String, cuttingIn: Bool = false, images: [ChatImage] = []
     ) async throws -> T3Client.Started {
-        await tidying?.value
         try Task.checkCancellation()
         if isAway {
-            try await client.connection?.organize(thread, "unarchive")
+            // It may have been reopened already. If not, sending says what's wrong.
+            try? await client.connection?.organize(thread, "unarchive")
             isAway = false
         }
         lastActive = Date()
@@ -377,30 +370,7 @@ public actor Brain {
         if !images.isEmpty, let run = sent.runId {
             recentImages.setObject(Images(images), forKey: run as NSString, cost: images.reduce(0) { $0 + $1.data.count })
         }
-        await hide(thread, "snooze")
         return sent
-    }
-
-    /// Being visible is no reason to lose a reply, so failing to hide is ignored.
-    private func hide(_ thread: String, _ how: String) async {
-        try? await client.connection?.organize(thread, how)
-    }
-
-    /// Snoozed chats are still listed under Snoozed, so archive it once T3 Code would have put the
-    /// agent to sleep anyway. Before that, archiving would cut the agent off.
-    private func hideWhenQuiet() {
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.quiet + 5))
-            await self?.archiveIfQuiet()
-        }
-    }
-
-    private func archiveIfQuiet() async {
-        guard let threadId, !isAway, client.connection != nil, Date().timeIntervalSince(lastActive) > Self.quiet
-        else { return }
-        isAway = true
-        tidying = Task { await hide(threadId, "archive") }
-        await tidying?.value
     }
 
     private static let quiet: TimeInterval = 110
@@ -416,7 +386,6 @@ public actor Brain {
     public func wakeIfAsleep() async {
         guard isReady, let threadId, Date().timeIntervalSince(lastActive) > Self.quiet else { return }
         _ = try? await send(threadId, Self.wakeUp)
-        hideWhenQuiet()
     }
 
     /// Sends what the user said and hands back each sentence of the reply as soon as it's written.
@@ -537,7 +506,7 @@ public actor Brain {
             feed.feed(reply.speech, final: ended).forEach { onEvent(.sentence($0)) }
             if reply.isPassingOn, !isPassingOn { isPassingOn = true; onEvent(.passingOn) }
             lastActive = Date()
-            if ended { isAnswering = false; hideWhenQuiet(); return Outcome(text: text, status: snapshot.thread.status, orders: reply.orders) }
+            if ended { isAnswering = false; return Outcome(text: text, status: snapshot.thread.status, orders: reply.orders) }
             // The t3 command takes a third of a second per check, which is pause enough.
             let pause = Date().timeIntervalSince(began) > 15 ? 1000 : client.connection == nil ? 0 : 80
             try await Task.sleep(for: .milliseconds(pause))

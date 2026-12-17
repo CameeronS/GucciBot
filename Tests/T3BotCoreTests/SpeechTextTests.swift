@@ -66,7 +66,7 @@ import Testing
     let now = try Date("2026-12-17T01:05:00Z", strategy: .iso8601)
     let machines = [Overview.Machine(id: nil, name: "This Mac"), .init(id: "e1", name: "PC"), .init(id: "e2", name: "VM")]
     let states = [
-        "This Mac": Overview.State(threads: [try thread("Old", "completed")], projects: [.init(id: "p", title: "App")], checked: now),
+        "This Mac": Overview.State(threads: [try thread("Old", "completed")], projects: [.init(id: "p", title: "App"), .init(id: "b", title: "Max", workspaceRoot: "/Users/me/Library/Application Support/T3Bot/bots/1")], checked: now),
         "PC": Overview.State(
             threads: [try thread("Login", "running"), try thread("Tests", "completed", waiting: true)],
             projects: [], checked: now.addingTimeInterval(-180)),

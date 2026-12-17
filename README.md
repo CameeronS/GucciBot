@@ -37,7 +37,7 @@ Click **Hands-free** to start a call. T3Bot replies when you pause, and you can 
 in. "Mm-hm" and "okay" don't stop it. Hands-free turns off after five quiet minutes and is always off
 when the app starts.
 
-Minimizing the chat brings up a floating bar. Drag the waveform to move it. Click the face to change
+Minimizing the chat brings up a floating bar. Drag it by any part to move it, and it stays where you put it. Click the face to change
 bots or threads, the gear for settings, or the speech bubble to reopen chat without ending the call.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
 If you minimize while idle, the green phone starts a call. Minimizing alone keeps the microphone off.
@@ -105,9 +105,9 @@ memory. After you quit, the chat shows how many images were attached.
   **Microphone Mode…** in settings and pick Voice Isolation, or use the hotkey instead.
 - **It doesn't hear itself.** In hands-free mode macOS removes T3Bot's voice from the microphone. A little can
   still get through, so T3Bot also ignores anything too faint to be you or that matches its own words.
-- **Your chat with T3Bot stays in T3Bot.** It is a T3 Code thread underneath, so T3Bot snoozes it while
-  you talk and archives it after two quiet minutes. You can still find it in T3 Code under Settings,
-  Archive. This needs the direct connection. Without it, the chat shows in T3 Code's sidebar.
+- **Your bots live in T3 Code too.** Each one is a T3 Code thread with its own name and face, in a group
+  called Bots. T3 Code shows a project's icon next to a thread, so each bot gets a small project for it.
+  Move a chat out of the group if you like, and T3Bot leaves it there. This needs the direct connection.
 - **It tidies up speech.** The brain fixes misheard words and identifies forwarded speech as a
   transcription. For typed messages, it is asked to preserve your wording. The chat shows what it sent.
 - **The brain travels light.** Claude loads every plugin and connector each time it wakes, which made

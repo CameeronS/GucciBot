@@ -70,6 +70,9 @@ final class Bot: ObservableObject {
     /// The bots that have been talked to since the app started.
     private var brains: [String: Brain] = [:]
     private var brain: Brain?
+    /// Changes to how bots look in T3 Code, one after the other.
+    private var shelving: Task<Void, Never>?
+    private var looks: [String: String] = [:]
     /// The bot the user asked for, once the current one is done talking.
     private var putThrough: String?
     private var hotkey: Hotkey?
@@ -159,7 +162,6 @@ final class Bot: ObservableObject {
             phase = .loading("Waking up the brain…")
             brains = [:]
             let brain = try brain(of: roster.current)
-            try LeanWorkspace.prepare(AppPaths.brain)
             do { try await wake(brain) } catch is T3Connection.SignedOut {
                 // The approval ran out or was taken back. Carry on the slower way.
                 await signOut()
@@ -173,6 +175,7 @@ final class Bot: ObservableObject {
             }
             phase = .ready
             getReady()
+            roster.bots.forEach { shelve($0.id) }
             await watchThreads(brain)
         } catch { phase = .broken(error.localizedDescription) }
     }
@@ -191,6 +194,7 @@ final class Bot: ObservableObject {
                 guard let connection = credential.connection() else { return }
                 await use(connection)
                 watch(connection)
+                roster.bots.forEach { shelve($0.id) }
                 problem = nil
                 NSApp.activate()
                 getReady()
@@ -233,9 +237,43 @@ final class Bot: ObservableObject {
         // The user may have moved on to another bot by now.
         guard let id = brains.first(where: { $0.value === brain })?.key else { return }
         edit(id) { ($0.thread, $0.taught) = (thread, taught) }
+        shelve(id)
     }
 
     // MARK: Bots
+
+    /// Shows the bot in T3 Code under its own name and face, in the group with the others. It's only for
+    /// looks, so when it fails it waits until the next time.
+    private func shelve(_ id: String) {
+        guard !isRehearsal, let connection = client?.connection, let bot = roster[id], let thread = bot.thread else { return }
+        let last = shelving
+        shelving = Task {
+            await last?.value
+            guard let bot = roster[id] else { return }
+            let group = UserDefaults.standard.string(forKey: "group") ?? UUID().uuidString.lowercased()
+            UserDefaults.standard.set(group, forKey: "group")
+            let shelf = Shelf(connection, group: group)
+            do {
+                if bot.placed != thread {
+                    try await shelf.place(thread)
+                    edit(id) { $0.placed = thread }
+                }
+                // Drawing the face is quick, but not worth doing after every reply.
+                let look = "\(thread) \(bot.name) \(bot.color) \(icons[id].map { "\(ObjectIdentifier($0))" } ?? "")"
+                if looks[id] == look { return }
+                looks[id] = look
+                let face = try Look.saveFace(bot, icons[id])
+                let shown = "\(thread) \(bot.name) \(face)"
+                if bot.shown == shown { return }
+                try await shelf.label(Look.folder(of: id), name: bot.name, icon: face)
+                try await shelf.rename(thread, bot.name)
+                edit(id) { $0.shown = shown }
+            } catch {
+                looks[id] = nil
+                NSLog("T3Bot couldn't tidy up \(bot.name) in T3 Code: \(error.localizedDescription)")
+            }
+        }
+    }
 
     private func edit(_ id: String, _ change: (inout Profile) -> Void) {
         guard var bot = roster[id] else { return }
@@ -250,9 +288,11 @@ final class Bot: ObservableObject {
     private func brain(of bot: Profile) throws -> Brain {
         if let known = brains[bot.id] { return known }
         guard let client, let model = model(for: bot) else { throw T3Error("I can't find a brain for \(bot.name).") }
+        let folder = isRehearsal ? AppPaths.brain : Look.folder(of: bot.id)
+        try LeanWorkspace.prepare(folder)
         let new = Brain(
             client: client, model: model, threadId: bot.thread, taught: bot.taught,
-            title: bot.name, job: bot.job, folder: AppPaths.brain)
+            title: bot.name, job: bot.job, folder: folder)
         brains[bot.id] = new
         return new
     }
@@ -326,7 +366,14 @@ final class Bot: ObservableObject {
         drafts[id] = nil
         if !isRehearsal { try? Look.save(nil, for: id) }
         save()
-        Task { await old?.forgetConversation() }
+        Task { [shelving, isRehearsal, connection = client?.connection] in
+            await old?.forgetConversation()
+            await shelving?.value
+            let folder = Look.folder(of: id)
+            if let connection, !isRehearsal, folder != AppPaths.brain {
+                try? await Shelf(connection, group: "").putAway(folder)
+            }
+        }
     }
 
     // MARK: Talking
@@ -698,7 +745,7 @@ final class Bot: ObservableObject {
             case .icon(Look.originalIcon): setIcon(nil, subject)
             case .icon(let place):
                 do {
-                    let new = try await Look.icon(from: place)
+                    let new = try await Look.icon(from: place, in: Look.folder(of: speaker))
                     setIcon(new, subject)
                 } catch {
                     problem = error.localizedDescription
@@ -940,6 +987,7 @@ final class Bot: ObservableObject {
         if new.isEmpty { return }
         if let other = roster.named(new), other.id != id { problem = "You already have a bot called \(new)."; return }
         edit(id) { $0.name = new }
+        shelve(id)
     }
 
     /// Has the bot read its instructions again, now with another job.
@@ -990,6 +1038,7 @@ final class Bot: ObservableObject {
             image.addRepresentation(rep)
             return image
         }
+        shelve(id)
         showInDock()
     }
 

@@ -11,6 +11,10 @@ public struct Profile: Codable, Identifiable, Equatable, Sendable {
     public var thread: String?
     /// What its thread was last told about how to behave. See `Brain.lesson`.
     public var taught: String?
+    /// The thread that was put in T3 Code's Bots group. After that, where it goes is up to the user.
+    public var placed: String?
+    /// The name and icon T3 Code last got for this bot.
+    public var shown: String?
     /// Which color its own face has, so bots without an icon don't look alike.
     public var color = 0
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import T3BotCore
 
@@ -23,6 +24,29 @@ enum Look {
 
     private static let firstId = "first"
 
+    /// Where a bot thinks and keeps its files. The first one keeps the folder it had when it was the only one.
+    static func folder(of bot: String) -> URL {
+        bot == firstId ? AppPaths.brain : AppPaths.bots.appending(path: bot, directoryHint: .isDirectory)
+    }
+
+    /// A small picture of the bot for T3 Code, saved in its folder. The file name depends on the picture,
+    /// because T3 Code holds on to one it has seen.
+    @MainActor static func saveFace(_ bot: Profile, _ icon: NSImage?) throws -> String {
+        let side = 128.0
+        let face = Face(mood: .awake, icon: icon, color: bot.faceColor, isStill: true).frame(width: side, height: side)
+        guard let image = ImageRenderer(content: face).cgImage,
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw unusable }
+        let folder = folder(of: bot.id)
+        let name = "face-\(SHA256.hash(data: png).prefix(4).map { String(format: "%02x", $0) }.joined()).png"
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("face-") && old.hasSuffix(".png") && old != name {
+            try? files.removeItem(at: folder.appending(path: old))
+        }
+        try png.write(to: folder.appending(path: name), options: .atomic)
+        return name
+    }
+
     /// Brackets would end an order early, and a very long name wouldn't fit anywhere. Empty when nothing is left.
     static func tidy(_ name: String) -> String {
         let words = name.split { $0.isWhitespace || "()[]:\"“”".contains($0) }.joined(separator: " ")
@@ -41,8 +65,8 @@ enum Look {
         try png.write(to: place(bot), options: .atomic)
     }
 
-    /// Gets a picture from a web address, or from a file in the brain's folder, and makes an icon of it.
-    static func icon(from place: String) async throws -> NSBitmapImageRep {
+    /// Gets a picture from a web address, or from a file in the bot's folder, and makes an icon of it.
+    static func icon(from place: String, in folder: URL = AppPaths.brain) async throws -> NSBitmapImageRep {
         let data: Data
         if place.contains("://") {
             guard let url = URL(string: place), url.scheme == "https" else { throw unusable }
@@ -50,7 +74,9 @@ enum Look {
             guard (answer as? HTTPURLResponse)?.statusCode == 200 else { throw unusable }
             data = found
         } else {
-            data = try Data(contentsOf: URL(fileURLWithPath: place, relativeTo: AppPaths.brain))
+            // A bot from before they each had a folder may still be working in the first one's.
+            let files = [folder, AppPaths.brain].map { URL(fileURLWithPath: place, relativeTo: $0) }
+            data = try Data(contentsOf: files.first { FileManager.default.fileExists(atPath: $0.path) } ?? files[0])
         }
         guard data.count < 20_000_000, let picture = NSImage(data: data), picture.isValid,
               picture.size.width > 0, picture.size.height > 0, let icon = draw(picture) else { throw unusable }
