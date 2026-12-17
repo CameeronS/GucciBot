@@ -163,6 +163,46 @@ fn deleting_bots_with_names_of_several_words() {
     }
 }
 
+/// A bot's name can also be a no. When it's not clear which one they mean, the answer must not be yes.
+#[test]
+fn a_no_that_is_also_a_name_deletes_nothing() {
+    for (name, text) in [
+        ("Dr. No", "Okay, no, please."),
+        ("Dr. No", "No."),
+        ("Dr. No", "Yes, delete Dr. No. No!"),
+        ("Keep", "Yes, keep them."),
+        ("Do Not", "Yes, do not delete that bot."),
+        ("Never mind", "Okay, never mind, thanks. Please."),
+        ("Don't", "Okay, don’t do it, please."),
+        ("Stop", "Go ahead and stop."),
+        ("Leave", "Yes, leave them."),
+    ] {
+        assert_eq!(deletion(&[name]).answer(text), Answer::Other, "{name}: {text}");
+    }
+    // They may have changed their mind half way, so the bot asks for a plain yes.
+    for (name, text) in [
+        ("Stop", "Yes, delete. Stop!"),
+        ("Stop", "Yes, delete, stop."),
+        ("wait", "Yes, delete wait."),
+        ("Never mind", "Yes, delete never mind."),
+        ("Dr. No", "Yes, delete dr no"),
+    ] {
+        assert_eq!(deletion(&[name]).answer(text), Answer::Unclear, "{name}: {text}");
+    }
+    for name in ["Dr. No", "Keep", "Not", "Never mind", "Don't", "Don’t", "Wait", "Stop", "Cancel", "But"] {
+        assert_eq!(deletion(&[name]).answer(&format!("Yes, delete {name}.")), Answer::Yes, "{name}");
+        assert_eq!(deletion(&[name, "Max"]).answer(&format!("Yes, delete {name} and Max!")), Answer::Yes, "{name}");
+        assert_eq!(deletion(&[name]).answer("Yes."), Answer::Yes, "{name}");
+    }
+}
+
+#[test]
+fn a_question_in_any_script_is_not_a_yes() {
+    for text in ["Yes？", "Yes؟", "Yes\u{37e}", "¿Yes", "Yes⁇", "Yes⁉️", "Yes❓", "Yes?\u{fe0f}"] {
+        assert_eq!(deletion(&["Max"]).answer(text), Answer::Other, "{text}");
+    }
+}
+
 #[test]
 fn the_question_names_every_bot_and_ends_with_it() {
     assert_eq!(deletion(&["Max", "Chef", "Zed"]).question()[1], "Should I delete Max, Chef, and Zed?");

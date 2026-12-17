@@ -39,6 +39,7 @@ private let said = [
     ",", ".", "?", "!", "...", "-", "'", "started", "start", "build", "İstanbul", "STRASSE", "straße",
 ]
 private let botNames = ["Max", "Chef", "Zed", "Chef Max", "Chef Zed", "Dr. Eggbot", "max", "The Bot", "Yes", "José", "Bot Builder", "Keep", "O’Neil"]
+private let noNames = ["Dr. No", "Keep", "Not", "Never mind", "Don't", "Don’t", "Wait", "Stop", "stop", "Cancel", "But", "Do Not", "Leave", "Max", "José Stop", "Max, No", "NO"]
 private let replies = [
     "yes", "Yes", "yeah", "yep", "sure", "okay", "please", "delete", "remove", "both", "all", "them", "go", "ahead", "for", "it", "do", "and", "the", "bot", "um", "I’m",
     "only", "but", "keep", "not", "no", "don't", "stop", "Dr.", "Eggbot", "Jose\u{301}", "JOSÉ", "o'neil", "?", "?\u{301}", "？", ".", ",",
@@ -207,6 +208,15 @@ private func text<T: Encodable>(_ value: T) throws -> String {
         let all = try! decoded([Shelf.Started].self, threads)
         return ["threads": threads, "strays": Shelf.strays(all, group: "b", bots: ["Potato"], after: now).map(\.threadId),
                 "home": Shelf.home(all, group: "b", bots: ["Potato"])?.id ?? NSNull()]
+    }
+    // Bots whose names can also be a no, written in all kinds of ways.
+    cases("refusal", times: 10) { dice in
+        let names = (0...dice.pick([0, 0, 0, 1, 2])).map { _ in dice.pick(noNames) }
+        let deletion = Deletion(of: names.map { .init(name: $0, voice: "Zoey") }, by: "first")
+        let named = dice.pick([deletion.names, deletion.names, names[0], deletion.names.lowercased(), "them", ""])
+        let said = dice.pick(["Yes, ", "Okay, ", "Go ahead and ", "", "Yes, no, ", "Yes, don't "]) + dice.pick(["delete ", "delete ", "remove ", "delete, ", "Delete. ", "please ", "keep ", ""])
+            + named + dice.pick([".", "!", "", " ", "...", "…", ", please.", " please", ". No!", "\n", "?", "？", "؟", "\u{37E}", "⁉️", "❓"])
+        return ["names": names, "in": said, "question": deletion.question, "answer": "\(deletion.answer(said))"]
     }
     all["instructions"] = ["", "Plan dinner", "Two\nlines"].map { ["job": $0, "out": Brain.instructions(job: $0), "lesson": Brain.lesson(job: $0)] }
     all["sent"] = [["out": Brain.sentLine("Hi."), "to": NSNull()], ["out": Brain.sentLine("Hi.", to: "Max"), "to": "Max"]]

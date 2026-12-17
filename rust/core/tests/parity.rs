@@ -117,7 +117,7 @@ fn replies_from_the_bot_itself() {
 
 #[test]
 fn deleting_bots() {
-    hold("deletion", |case| {
+    let check = |case: &Value| {
         let bots = list::<String>(&case["names"]).iter().map(|name| roster::Profile::new(name, "Zoey")).collect();
         let deletion = Deletion { speaker: "first".into(), bots };
         let answer = match deletion.answer(text(&case["in"])) {
@@ -129,7 +129,9 @@ fn deleting_bots() {
             ("question", json!(deletion.question()), case["question"].clone()),
             ("answer", answer.into(), case["answer"].clone()),
         ]
-    });
+    };
+    hold("deletion", check);
+    hold("refusal", check);
 }
 
 #[test]
