@@ -114,47 +114,86 @@ struct ChatUITests {
         return nil
     }
 
-    @Test func sidebarTracksTheRosterAndPreservesTheDraft() async throws {
+    private func chatWindow(_ bot: Bot, panel: CallPanel? = nil) -> NSWindow {
         _ = NSApplication.shared
-        let bot = Bot(demo: .ready)
-        bot.draft.text = "Still writing"
         let win = NSWindow(contentRect: .init(x: -4000, y: -4000, width: 640, height: 600),
-                           styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                           styleMask: [.titled, .miniaturizable, .resizable, .fullSizeContentView],
+                           backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         win.alphaValue = 0
         win.ignoresMouseEvents = true
-        win.contentViewController = NSHostingController(rootView: MainWindow(bot: bot))
+        win.titleVisibility = .hidden
+        win.toolbarStyle = .unified
+        let host = NSHostingController(rootView: MainWindow(bot: bot, panel: panel))
+        host.sceneBridgingOptions = .all
+        win.contentViewController = host
         win.orderFrontRegardless()
+        return win
+    }
+
+    private func waitForSidebar(in split: NSSplitView, visible: Bool) async throws {
+        let sidebar = try #require(split.arrangedSubviews.first)
+        for _ in 0..<80 {
+            split.layoutSubtreeIfNeeded()
+            if split.isSubviewCollapsed(sidebar) != visible { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("Expected sidebar visibility \(visible)")
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func messagesStopBelowTheHeader(sidebar: Bool, dark: Bool) async throws {
+        let bot = Bot(demo: .ready, lines: (0..<40).map {
+            .init(isUser: $0.isMultiple(of: 2), text: "Message \($0) in a long conversation.")
+        })
+        if sidebar { bot.show("T3Bot", nil, others: ["Chef"]) }
+        let win = chatWindow(bot)
+        defer { win.close() }
+        win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let view = try #require(win.contentView)
+        view.layoutSubtreeIfNeeded()
+        let split = try #require(find(NSSplitView.self, in: view))
+        let detail = try #require(split.arrangedSubviews.last)
+        let chat = try #require(find(NSScrollView.self, in: detail))
+        let document = try #require(chat.documentView)
+        for size in [CGSize(width: 640, height: 600), CGSize(width: sidebar ? 560 : 400, height: 420)] {
+            win.setContentSize(size)
+            try await waitForSidebar(in: split, visible: sidebar)
+            view.layoutSubtreeIfNeeded()
+            document.scroll(.init(x: 0, y: document.bounds.midY))
+            #expect(chat.documentVisibleRect.minY > 0)
+            #expect(win.toolbar?.isVisible == true)
+            #expect(win.contentLayoutRect.maxY < win.frame.height)
+            #expect(chat.convert(chat.bounds, to: nil).maxY <= win.contentLayoutRect.maxY)
+        }
+    }
+
+    @Test func sidebarTracksTheRosterAndPreservesTheDraft() async throws {
+        let bot = Bot(demo: .ready)
+        bot.draft.text = "Still writing"
+        let win = chatWindow(bot)
         defer { win.close() }
         let view = try #require(win.contentView)
         view.layoutSubtreeIfNeeded()
         let split = try #require(find(NSSplitView.self, in: view))
         let sidebar = try #require(split.arrangedSubviews.first)
         let editor = try #require(find(MessageField.Editor.self, in: view))
-        func waitForSidebar(visible: Bool) async throws {
-            for _ in 0..<80 {
-                view.layoutSubtreeIfNeeded()
-                if split.isSubviewCollapsed(sidebar) != visible { return }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            Issue.record("Expected sidebar visibility \(visible)")
-        }
-        try await waitForSidebar(visible: false)
+        try await waitForSidebar(in: split, visible: false)
         let chef = try #require(bot.make("Chef", job: "Suggest recipes"))
-        try await waitForSidebar(visible: true)
+        try await waitForSidebar(in: split, visible: true)
         let table = try #require(find(NSTableView.self, in: sidebar))
         #expect(table.numberOfRows >= 2)
         #expect(table.selectedRow >= 0)
         let controller = try #require(split.delegate as? NSSplitViewController)
         controller.toggleSidebar(nil)
-        try await waitForSidebar(visible: false)
+        try await waitForSidebar(in: split, visible: false)
         win.setContentSize(.init(width: 400, height: 420))
         view.layoutSubtreeIfNeeded()
         #expect(editor.string == "Still writing")
         #expect(editor === find(MessageField.Editor.self, in: view))
         win.setContentSize(.init(width: 640, height: 600))
         controller.toggleSidebar(nil)
-        try await waitForSidebar(visible: true)
+        try await waitForSidebar(in: split, visible: true)
         #expect(bot.draft.text == "Still writing")
         bot.delete(chef)
         #expect(bot.roster.bots.count == 1)
@@ -211,15 +250,8 @@ struct ChatUITests {
     }
 
     @Test func hostedChatKeepsTheEditorWhenABotStartsTalking() async throws {
-        _ = NSApplication.shared
         let bot = Bot(demo: .ready), panel = CallPanel()
-        let win = NSWindow(contentRect: .init(x: -4000, y: -4000, width: 640, height: 600),
-                           styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
-        win.isReleasedWhenClosed = false
-        win.alphaValue = 0
-        win.ignoresMouseEvents = true
-        win.contentViewController = NSHostingController(rootView: MainWindow(bot: bot, panel: panel))
-        win.orderFrontRegardless()
+        let win = chatWindow(bot, panel: panel)
         defer { panel.window?.close(); win.close() }
         let view = try #require(win.contentView)
         view.layoutSubtreeIfNeeded()
