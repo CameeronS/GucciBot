@@ -8,7 +8,27 @@ publish = false
 tauri-build = "2"
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false }
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+percent-encoding = "2.3.2"
+rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 t3bot-core = { path = "../core" }
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSEvent", "NSPanel", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSNotification", "NSOperation", "NSString"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-window-state = "2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

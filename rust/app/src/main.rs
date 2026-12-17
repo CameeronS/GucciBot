@@ -1,14 +1,20 @@
 //! T3Bot's windows. Everything they show comes from `bot`.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod bot;
 #[cfg(debug_assertions)]
 mod demo;
+mod menus;
+mod pictures;
 mod view;
+mod windows;
 
-use tauri::{State, WebviewUrl, WebviewWindowBuilder};
+use rfd::AsyncFileDialog;
+use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 
 use crate::{
-    bot::Bot,
+    bot::{Attachment, Bot, Change},
     view::{Act, View},
 };
 
@@ -22,22 +28,160 @@ fn act(bot: State<Bot>, act: Act) {
     bot.act(act)
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let value = |flag: &str| args.iter().position(|it| it == flag).and_then(|at| args.get(at + 1));
-    if let Some(file) = value("--demos") {
-        std::fs::write(file, serde_json::to_vec(&demo::shots()).unwrap()).unwrap();
-        return;
+#[tauri::command]
+fn open_window(app: AppHandle, what: &str) {
+    if what == "settings" { windows::settings(&app) } else { windows::chat(&app) }
+}
+
+#[tauri::command]
+fn hide_bar(app: AppHandle) {
+    windows::hide_bar(&app)
+}
+
+fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
+    let kinds = ["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"];
+    AsyncFileDialog::new().set_parent(window).add_filter("Images", &kinds)
+}
+
+#[tauri::command]
+async fn pick_images(window: WebviewWindow) {
+    if let Some(files) = pictures_dialog(&window).pick_files().await {
+        window.state::<Bot>().attach(files.into_iter().map(|it| Attachment::File(it.into())).collect());
     }
-    let name = value("--demo").map_or("chat", String::as_str);
-    let bot = Bot::showing(demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name").view);
-    tauri::Builder::default()
-        .manage(bot)
-        .invoke_handler(tauri::generate_handler![view, act])
-        .setup(|app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("main.html".into())).title("T3Bot").build()?;
-            Ok(())
+}
+
+#[tauri::command]
+async fn pick_icon(window: WebviewWindow, bot: String) {
+    if let Some(file) = pictures_dialog(&window).pick_file().await {
+        window.state::<Bot>().choose_icon(bot, file.into());
+    }
+}
+
+#[tauri::command]
+fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
+    bot.attach(vec![Attachment::Pasted { name, data }]);
+}
+
+#[tauri::command]
+fn copy(text: String) -> Result<(), String> {
+    arboard::Clipboard::new().and_then(|mut it| it.set_text(text)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_microphone_settings() {
+    let mac = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+    _ = open::that_detached(if cfg!(target_os = "macos") { mac } else { "ms-settings:privacy-microphone" });
+}
+
+#[tauri::command]
+fn show_microphone_modes() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        #[link(name = "AVFoundation", kind = "framework")]
+        unsafe extern "C" {}
+        const MICROPHONE_MODES: isize = 2;
+        let _: () = objc2::msg_send![objc2::class!(AVCaptureDevice), showSystemUserInterface: MICROPHONE_MODES];
+    }
+}
+
+/// Passes on what happened to the bots.
+fn react(app: &AppHandle, change: Change) {
+    let to = app.clone();
+    _ = app.run_on_main_thread(move || match change {
+        Change::View(view) => {
+            _ = to.emit("view", &*view);
+            _ = menus::show(&to, &view, false);
+            windows::follow_call(&to, view.is_hands_free);
+        }
+        Change::Level(level) => _ = to.emit("level", level),
+        Change::Open(address) => {
+            if let Ok(address) = Url::parse(&address)
+                && matches!(address.scheme(), "https" | "http")
+            {
+                _ = open::that_detached(address.as_str());
+            }
+        }
+        Change::Front => windows::chat(&to),
+    });
+}
+
+fn main() {
+    #[cfg(debug_assertions)]
+    let demo = {
+        let args: Vec<String> = std::env::args().collect();
+        let value = |flag: &str| args.iter().position(|it| it == flag).and_then(|at| args.get(at + 1));
+        if let Some(file) = value("--demos") {
+            std::fs::write(file, serde_json::to_vec(&demo::shots()).unwrap()).unwrap();
+            return;
+        }
+        value("--demo").map(|name| demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name"))
+    };
+    let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
+    #[cfg(windows)]
+    let app = {
+        use tauri_plugin_window_state::{Builder, StateFlags};
+        let flags = StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED;
+        app.plugin(Builder::new().with_state_flags(flags).with_filter(|window| window == "main").build())
+    };
+    let app = app
+        .register_uri_scheme_protocol("t3bot", |context, request| {
+            pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
         })
-        .run(tauri::generate_context!())
+        .invoke_handler(tauri::generate_handler![
+            view,
+            act,
+            open_window,
+            hide_bar,
+            pick_images,
+            pick_icon,
+            paste_image,
+            copy,
+            open_microphone_settings,
+            show_microphone_modes
+        ])
+        .on_menu_event(|app, event| menus::choose(app, &event.id().0))
+        .on_window_event(windows::on_event)
+        .setup(move |app| {
+            let app = app.handle();
+            #[cfg(target_os = "macos")]
+            app.set_menu(menus::menu_bar(app)?)?;
+            #[cfg(debug_assertions)]
+            if let Some(shot) = demo {
+                return show_demo(app, shot);
+            }
+            let to = app.clone();
+            let bot = Bot::start(move |change| react(&to, change));
+            let view = bot.view();
+            app.manage(bot);
+            menus::show(app, &view, false)?;
+            windows::make_bar(app)?;
+            Ok(windows::open_chat(app)?)
+        })
+        .build(tauri::generate_context!())
         .unwrap();
+    app.run(|_app, _event| {
+        // A click on the Dock icon.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            windows::chat(_app);
+        }
+    });
+}
+
+/// Shows one screen in a made-up state.
+#[cfg(debug_assertions)]
+fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error::Error>> {
+    let page = serde_json::to_value(&shot)?;
+    let theme = if page["light"] == true { tauri::Theme::Light } else { tauri::Theme::Dark };
+    app.set_theme(Some(theme));
+    app.manage(Bot::showing(shot.view.clone()));
+    app.manage(windows::Demo(page.clone()));
+    menus::show(app, &shot.view, false)?;
+    windows::make_bar(app)?;
+    match page["page"].as_str() {
+        Some("bar") => windows::show_bar(app),
+        Some("settings") => windows::settings(app),
+        _ => windows::open_chat(app)?,
+    }
+    Ok(())
 }

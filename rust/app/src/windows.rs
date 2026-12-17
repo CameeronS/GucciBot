@@ -1,0 +1,407 @@
+//! The chat, the settings, and the call bar, which floats over other apps while the chat is away.
+//! All of this runs on the main thread.
+
+use std::{
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    thread,
+    time::Duration,
+};
+
+use serde_json::json;
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent, Wry,
+    webview::{Color, NewWindowResponse, PageLoadEvent},
+};
+
+use crate::{
+    bot::{Attachment, Bot},
+    menus,
+    view::{Act, Phase},
+};
+
+type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
+
+/// What a page gets as `window.demo`.
+#[cfg(debug_assertions)]
+pub struct Demo(pub serde_json::Value);
+
+/// A hidden window for the page with the same name, which can't leave for another one.
+fn page<'a>(app: &'a AppHandle, name: &str) -> Builder<'a> {
+    let window = WebviewWindowBuilder::new(app, name, WebviewUrl::App(format!("{name}.html").into()))
+        .visible(false)
+        .browser_accelerator_keys(false)
+        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(debug_assertions)]
+    if let Some(demo) = app.try_state::<Demo>() {
+        return window.initialization_script(format!("window.demo = {}", demo.0));
+    }
+    window
+}
+
+/// Opens a window whose page goes up to its top edge. On a Mac the system's buttons sit on top of the page,
+/// on Windows the page draws them.
+fn open(window: Builder) -> tauri::Result<WebviewWindow> {
+    #[cfg(target_os = "macos")]
+    let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    #[cfg(windows)]
+    let window = window.decorations(false).shadow(true).center();
+    let shown = window.on_page_load(|window, load| {
+        if load.event() == PageLoadEvent::Finished {
+            front(&window);
+        }
+    });
+    let window = shown.build()?;
+    paint(&window, window.theme()?);
+    Ok(window)
+}
+
+/// The color behind the page, seen before it's drawn and at the edges while resizing.
+fn paint(window: &WebviewWindow, theme: Theme) {
+    let color = if theme == Theme::Dark { Color(30, 30, 30, 255) } else { Color(255, 255, 255, 255) };
+    _ = window.set_background_color(Some(color));
+}
+
+fn front(window: &WebviewWindow) {
+    _ = window.unminimize();
+    _ = window.show();
+    _ = window.set_focus();
+}
+
+pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
+    let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., 420.);
+    #[cfg(target_os = "macos")]
+    let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
+    let _chat = open(window)?;
+    // The plugin that remembers its place on Windows would take a full screen for its usual size.
+    #[cfg(target_os = "macos")]
+    {
+        let name = objc2_foundation::ns_string!("chat");
+        ns_window(&_chat).setFrameUsingName(name);
+        ns_window(&_chat).setFrameAutosaveName(name);
+    }
+    Ok(())
+}
+
+/// Brings the chat to the front.
+pub fn chat(app: &AppHandle) {
+    hide_bar(app);
+    match app.get_webview_window("main") {
+        Some(chat) => front(&chat),
+        None => later(app, open_chat),
+    }
+}
+
+pub fn settings(app: &AppHandle) {
+    match app.get_webview_window("settings") {
+        Some(settings) => front(&settings),
+        None => later(app, |app| {
+            let window = page(app, "settings").title("Settings").inner_size(470., 484.);
+            open(window.resizable(false).minimizable(false).maximizable(false)).map(|_| ())
+        }),
+    }
+}
+
+/// Windows can't make a window while it's telling the app about a click.
+fn later(app: &AppHandle, open: fn(&AppHandle) -> tauri::Result<()>) {
+    if cfg!(windows) {
+        let app = app.clone();
+        thread::spawn(move || open(&app));
+    } else {
+        _ = open(app);
+    }
+}
+
+pub fn on_event(window: &Window, event: &WindowEvent) {
+    let app = window.app_handle();
+    match (window.label(), event) {
+        ("main", WindowEvent::CloseRequested { api, .. }) => {
+            // A full-screen window has to close for real, or an empty screen stays behind.
+            if !window.is_fullscreen().unwrap_or(false) {
+                api.prevent_close();
+                _ = window.hide();
+            }
+            let bot = app.state::<Bot>();
+            let view = bot.view();
+            if view.phase == Phase::Dictating {
+                bot.act(Act::FinishDictation);
+            }
+            if view.is_hands_free { show_bar(app) } else { hide_bar(app) }
+        }
+        ("main", WindowEvent::Focused(true)) => hide_bar(app),
+        #[cfg(windows)]
+        ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) => show_bar(app),
+        ("main", WindowEvent::DragDrop(files)) => match files {
+            DragDropEvent::Enter { paths, .. } if !paths.is_empty() => _ = app.emit_to("main", "dropping", true),
+            DragDropEvent::Leave => _ = app.emit_to("main", "dropping", false),
+            DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
+                _ = app.emit_to("main", "dropping", false);
+                app.state::<Bot>().attach(paths.iter().cloned().map(Attachment::File).collect());
+            }
+            _ => {}
+        },
+        ("bar", WindowEvent::ThemeChanged(_)) => _ = menus::show(app, &app.state::<Bot>().view(), true),
+        (name, WindowEvent::ThemeChanged(theme)) => {
+            if let Some(window) = app.get_webview_window(name) {
+                paint(&window, *theme);
+            }
+        }
+        ("bar", WindowEvent::Moved(_)) => follow_drag(app),
+        _ => {}
+    }
+}
+
+/// Makes the bar, hidden. It's there from the start, so it can appear at once.
+pub fn make_bar(app: &AppHandle) -> tauri::Result<()> {
+    let bar = page(app, "bar")
+        .title("T3Bot Call")
+        .inner_size(350., 62.)
+        .decorations(false)
+        .transparent(true)
+        .shadow(cfg!(target_os = "macos"))
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .accept_first_mouse(true)
+        .build()?;
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{ClassType, ffi::object_setClass, msg_send, runtime::NSObjectProtocol, sel};
+        use objc2_app_kit::{NSPanel, NSWindowCollectionBehavior as Behavior, NSWindowStyleMask};
+        let window = ns_window(&bar);
+        // Only a panel takes clicks without bringing its app to the front, and Tauri makes plain windows. A panel
+        // is a window with nothing added, so one can become the other.
+        unsafe { object_setClass((&raw const *window).cast_mut().cast(), NSPanel::class()) };
+        window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        // That style only counts for a new window. This is what it does then.
+        let prevents_activation = sel!(_setPreventsActivation:);
+        if window.respondsToSelector(prevents_activation) {
+            let _: () = unsafe { msg_send![window, _setPreventsActivation: true] };
+        }
+        window.setHidesOnDeactivate(false);
+        window.setCollectionBehavior(Behavior::CanJoinAllSpaces | Behavior::FullScreenAuxiliary | Behavior::IgnoresCycle);
+        when_minimized(app);
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let window = bar.hwnd()?.0;
+        // Tool windows are on every desktop and not in the window switcher.
+        SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_TOOLWINDOW as isize);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn ns_window(window: &WebviewWindow) -> &objc2_app_kit::NSWindow {
+    unsafe { &*window.ns_window().unwrap().cast() }
+}
+
+/// Tauri doesn't tell on a Mac. Only the chat can be minimized.
+#[cfg(target_os = "macos")]
+fn when_minimized(app: &AppHandle) {
+    use objc2_foundation::NSNotificationCenter;
+    let app = app.clone();
+    let show = block2::RcBlock::new(move |_| show_bar(&app));
+    unsafe {
+        let name = objc2_app_kit::NSWindowDidMiniaturizeNotification;
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, None, &show);
+    }
+}
+
+/// Tauri's own way to show a window would take the keyboard from the app the user is typing in.
+pub fn show_bar(app: &AppHandle) {
+    let Some(bar) = app.get_webview_window("bar") else { return };
+    if !bar.is_visible().unwrap_or(false) {
+        place(&bar);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        ns_window(&bar).orderFrontRegardless();
+        ns_window(&bar).invalidateShadow();
+    }
+    #[cfg(windows)]
+    show_window(&bar, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+}
+
+pub fn hide_bar(app: &AppHandle) {
+    let Some(bar) = app.get_webview_window("bar") else { return };
+    #[cfg(target_os = "macos")]
+    ns_window(&bar).orderOut(None);
+    #[cfg(windows)]
+    show_window(&bar, windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE);
+}
+
+#[cfg(windows)]
+fn show_window(window: &WebviewWindow, how: i32) {
+    if let Ok(window) = window.hwnd() {
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(window.0, how) };
+    }
+}
+
+/// Makes room for the call the user started from the menu.
+pub fn call_started(app: &AppHandle) {
+    match app.get_webview_window("main") {
+        Some(chat) if chat.is_visible().unwrap_or(false) => {
+            if !chat.is_fullscreen().unwrap_or(false) {
+                _ = chat.minimize();
+            }
+        }
+        _ => show_bar(app),
+    }
+}
+
+/// After closing the chat during a call, the bar stays until the call ends.
+pub fn follow_call(app: &AppHandle, in_call: bool) {
+    static IN_CALL: AtomicBool = AtomicBool::new(false);
+    let minimized = || app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false));
+    if IN_CALL.swap(in_call, Relaxed) && !in_call && !minimized() {
+        hide_bar(app);
+    }
+}
+
+/// Part of the desktop, in what the system counts in across all screens: points on a Mac, pixels on Windows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Area {
+    fn new(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Self {
+        let scale = if cfg!(target_os = "macos") { scale } else { 1. };
+        let [x, y, width, height] = [at.x.into(), at.y.into(), size.width.into(), size.height.into()].map(|it: f64| it / scale);
+        Self { x, y, width, height }
+    }
+
+    /// Without the menu bar, the Dock or the taskbar.
+    fn usable(screen: &Monitor) -> Self {
+        Self::new(screen.work_area().position, screen.work_area().size, screen.scale_factor())
+    }
+
+    /// The nearest place that's completely on a screen. One may be gone since last time, and a bar that's half
+    /// off the edge is hard to grab.
+    fn kept_on(self, screens: &[Area]) -> Self {
+        let (x, y) = (self.x + self.width / 2., self.y + self.height / 2.);
+        let away = |it: &Area| {
+            let (right, bottom) = (it.x + it.width, it.y + it.height);
+            (it.x - x).max(x - right).max(0.).hypot((it.y - y).max(y - bottom).max(0.))
+        };
+        let Some(screen) = screens.iter().min_by(|a, b| away(a).total_cmp(&away(b))) else { return self };
+        Self {
+            x: self.x.min(screen.x + screen.width - self.width).max(screen.x),
+            y: self.y.min(screen.y + screen.height - self.height).max(screen.y),
+            ..self
+        }
+    }
+}
+
+fn area(window: &WebviewWindow) -> tauri::Result<Area> {
+    Ok(Area::new(window.outer_position()?, window.outer_size()?, window.scale_factor()?))
+}
+
+fn put(bar: &WebviewWindow, to: Area) {
+    let screens: Vec<_> = bar.available_monitors().unwrap_or_default().iter().map(Area::usable).collect();
+    let Area { x, y, .. } = to.kept_on(&screens);
+    #[cfg(target_os = "macos")]
+    let spot = tauri::LogicalPosition::new(x, y);
+    #[cfg(windows)]
+    let spot = PhysicalPosition::new(x, y);
+    _ = bar.set_position(spot);
+}
+
+fn saved(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("bar.json"))
+}
+
+/// Puts the bar where the user left it, or at the top of the chat's screen.
+fn place(bar: &WebviewWindow) {
+    let Ok(now) = area(bar) else { return };
+    let app = bar.app_handle();
+    let left = saved(app).and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok());
+    if let Some((x, y)) = left {
+        return put(bar, Area { x, y, ..now });
+    }
+    let screen = app.get_webview_window("main").and_then(|chat| chat.current_monitor().ok()?);
+    let Some(screen) = screen.or_else(|| bar.primary_monitor().ok()?) else { return };
+    let gap = if cfg!(target_os = "macos") { 18. } else { 18. * screen.scale_factor() };
+    let space = Area::usable(&screen);
+    put(bar, Area { x: space.x + (space.width - now.width) / 2., y: space.y + gap, ..now });
+}
+
+/// The system does the dragging and only tells that the bar moved, not when the user lets go.
+fn follow_drag(app: &AppHandle) {
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
+    if !is_mouse_down() || DRAGGING.swap(true, Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        while is_mouse_down() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        DRAGGING.store(false, Relaxed);
+        app.clone().run_on_main_thread(move || dropped(&app))
+    });
+}
+
+fn dropped(app: &AppHandle) {
+    let Some(bar) = app.get_webview_window("bar") else { return };
+    if let Ok(now) = area(&bar) {
+        put(&bar, now);
+    }
+    if let (Ok(now), Some(file)) = (area(&bar), saved(app)) {
+        _ = std::fs::create_dir_all(file.parent().unwrap());
+        _ = std::fs::write(file, json!([now.x, now.y]).to_string());
+    }
+}
+
+fn is_mouse_down() -> bool {
+    #[cfg(target_os = "macos")]
+    return objc2_app_kit::NSEvent::pressedMouseButtons() != 0;
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        // Either one, as the user may have swapped them.
+        GetAsyncKeyState(VK_LBUTTON.into()) < 0 || GetAsyncKeyState(VK_RBUTTON.into()) < 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area { x, y, width, height }
+    }
+
+    const SCREENS: [Area; 2] = [area(0., 30., 1440., 800.), area(1440., 0., 1920., 1080.)];
+
+    fn kept(x: f64, y: f64, screens: &[Area]) -> (f64, f64) {
+        let bar = area(x, y, 350., 62.).kept_on(screens);
+        (bar.x, bar.y)
+    }
+
+    #[test]
+    fn the_bar_stays_where_it_was_put() {
+        assert_eq!(kept(200., 300., &SCREENS), (200., 300.));
+        assert_eq!(kept(2000., 900., &SCREENS), (2000., 900.));
+    }
+
+    #[test]
+    fn the_bar_comes_back_from_an_edge() {
+        assert_eq!(kept(-100., 0., &SCREENS), (0., 30.));
+        assert_eq!(kept(3300., 1060., &SCREENS), (3010., 1018.));
+    }
+
+    #[test]
+    fn the_bar_comes_back_from_a_screen_that_is_gone() {
+        assert_eq!(kept(2000., 900., &SCREENS[..1]), (1090., 768.));
+        assert_eq!(kept(5., 5., &[]), (5., 5.));
+    }
+}

@@ -1,0 +1,288 @@
+//! The icon in the menu bar or the tray with its menu, and the Mac's own menu bar.
+
+use std::sync::Mutex;
+
+use tauri::{
+    AppHandle, Emitter, Manager, Wry,
+    image::Image,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, SubmenuBuilder},
+    tray::TrayIconBuilder,
+};
+
+use crate::{
+    bot::Bot,
+    view::{Act, Phase, View},
+    windows,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    Status(String),
+    Line,
+    /// What to do, its name and whether it's possible now.
+    Do(&'static str, String, bool),
+    /// The bots to switch to: ID, name and whether it's the current one.
+    Bots(Vec<(String, String, bool)>, bool),
+}
+
+fn items(view: &View) -> Vec<Item> {
+    let item = |id, name: &str| Item::Do(id, name.into(), true);
+    let current = view.roster.current();
+    let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", current.name))];
+    let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), it.name.clone(), it.id == current.id)).collect();
+    if bots.len() > 1 {
+        items.push(Item::Bots(bots, view.is_usable()));
+    }
+    if view.is_dictating() {
+        if view.phase == Phase::Dictating {
+            items.push(item("finishDictation", "Finish Dictation"));
+        }
+        items.push(item("cancelDictation", "Cancel Dictation"));
+    } else if view.is_hands_free {
+        items.push(item("mute", if view.is_muted { "Unmute Microphone" } else { "Mute Microphone" }));
+        items.push(item("hangUp", "End Call"));
+    } else if view.has_microphone {
+        items.push(Item::Do("startCall", "Start Hands-free".into(), view.is_usable()));
+    } else {
+        items.push(item("microphone", "Microphone Settings…"));
+    }
+    if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
+        items.push(item("stop", "Stop"));
+    }
+    items.extend([Item::Line, item("settings", "Settings…"), item("quit", "Quit T3Bot")]);
+    items
+}
+
+fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    for item in items {
+        match item {
+            Item::Status(text) => menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?,
+            Item::Line => menu.append(&PredefinedMenuItem::separator(app)?)?,
+            Item::Do(id, name, on) => menu.append(&MenuItem::with_id(app, id, name, *on, None::<&str>)?)?,
+            Item::Bots(bots, on) => {
+                let talk_to = SubmenuBuilder::new(app, "Talk to").enabled(*on).build()?;
+                for (id, name, is_current) in bots {
+                    let id = format!("bot:{id}");
+                    talk_to.append(&CheckMenuItem::with_id(app, id, name, *on, *is_current, None::<&str>)?)?;
+                }
+                menu.append(&talk_to)?;
+            }
+        }
+    }
+    Ok(menu)
+}
+
+/// What the tray shows now. The view changes with every word of a reply, and the menu rarely does.
+static SHOWN: Mutex<Option<(Vec<Item>, &'static Drawing, bool)>> = Mutex::new(None);
+
+/// Makes the tray show this. `again` is for when the system changed something about it.
+pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
+    let new = (items(view), drawing(view), view.shows_in_tray);
+    let mut shown = SHOWN.lock().unwrap();
+    if !again && shown.as_ref() == Some(&new) {
+        return Ok(());
+    }
+    let tray = match app.tray_by_id("tray") {
+        Some(tray) => tray,
+        None => TrayIconBuilder::with_id("tray").build(app)?,
+    };
+    tray.set_menu(Some(menu(app, &new.0)?))?;
+    tray.set_icon_templated(Some(draw(new.1)))?;
+    tray.set_tooltip(Some(&view.roster.current().name))?;
+    tray.set_visible(new.2)?;
+    *shown = Some(new);
+    Ok(())
+}
+
+/// Does what the user chose in any menu.
+pub fn choose(app: &AppHandle, id: &str) {
+    let bot = app.state::<Bot>();
+    match id {
+        "open" => windows::chat(app),
+        "settings" => windows::settings(app),
+        "quit" => app.exit(0),
+        "microphone" => crate::open_microphone_settings(),
+        "newBot" => {
+            windows::chat(app);
+            _ = app.emit_to("main", "menu", "newBot");
+        }
+        "newConversation" if bot.view().is_usable() => bot.act(Act::NewConversation),
+        "startCall" => {
+            bot.act(Act::StartCall);
+            windows::call_started(app);
+        }
+        "finishDictation" => bot.act(Act::FinishDictation),
+        "cancelDictation" => bot.act(Act::CancelDictation),
+        "mute" => bot.act(Act::ToggleMute),
+        "hangUp" => bot.act(Act::HangUp),
+        "stop" => bot.act(Act::Stop),
+        _ => {
+            if let Some(id) = id.strip_prefix("bot:") {
+                bot.act(Act::SwitchTo { id: id.into() });
+                // The system has already moved the check mark, even if it's the same bot or the switch fails.
+                _ = show(app, &bot.view(), true);
+            }
+        }
+    }
+}
+
+/// The text field only gets copy, paste and undo from here.
+#[cfg(target_os = "macos")]
+pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let item = |id, name, keys| MenuItem::with_id(app, id, name, true, Some(keys));
+    let about =
+        tauri::menu::AboutMetadata { name: Some("T3Bot".into()), icon: app.default_window_icon().cloned(), ..Default::default() };
+    let t3bot = SubmenuBuilder::new(app, "T3Bot")
+        .about_with_text("About T3Bot", Some(about))
+        .separator()
+        .item(&item("settings", "Settings…", "Cmd+,")?)
+        .separator()
+        .services()
+        .separator()
+        .hide_with_text("Hide T3Bot")
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit_with_text("Quit T3Bot")
+        .build()?;
+    let file = SubmenuBuilder::new(app, "File")
+        .item(&item("newConversation", "New Conversation", "Cmd+N")?)
+        .item(&item("newBot", "New Bot…", "Cmd+Shift+N")?)
+        .separator()
+        .close_window()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().fullscreen().build()?;
+    Menu::with_items(app, &[&t3bot, &file, &edit, &window])
+}
+
+/// Lines through points on an 18 by 18 square, each with its width. A negative width rubs out what's below.
+type Drawing = [(f32, &'static [(f32, f32)])];
+
+fn drawing(view: &View) -> &'static Drawing {
+    match view.phase {
+        Phase::Loading(_) => DOTS,
+        Phase::Ready => WAVES,
+        Phase::Listening | Phase::Dictating if view.is_muted => MUTED,
+        Phase::Listening | Phase::Dictating => MICROPHONE,
+        Phase::Transcribing => CURSOR,
+        Phase::Thinking => THOUGHT,
+        Phase::Speaking => SPEAKER,
+        Phase::Broken(_) => WARNING,
+    }
+}
+
+const DOTS: &Drawing = &[(3., &[(3.5, 9.)]), (3., &[(9., 9.)]), (3., &[(14.5, 9.)])];
+const WAVES: &Drawing = &[
+    (1.7, &[(2., 8.), (2., 10.)]),
+    (1.7, &[(5.5, 5.), (5.5, 13.)]),
+    (1.7, &[(9., 2.), (9., 16.)]),
+    (1.7, &[(12.5, 5.5), (12.5, 12.5)]),
+    (1.7, &[(16., 8.), (16., 10.)]),
+];
+const BODY: (f32, &[(f32, f32)]) = (5.6, &[(9., 4.3), (9., 8.2)]);
+const HOLDER: (f32, &[(f32, f32)]) =
+    (1.4, &[(4., 8.), (4.4, 10.), (5.5, 11.8), (7., 12.8), (9., 13.2), (11., 12.8), (12.5, 11.8), (13.6, 10.), (14., 8.)]);
+const FOOT: (f32, &[(f32, f32)]) = (1.4, &[(9., 13.2), (9., 16.), (6.2, 16.), (11.8, 16.)]);
+const MICROPHONE: &Drawing = &[BODY, HOLDER, FOOT];
+const MUTED: &Drawing = &[BODY, HOLDER, FOOT, (-5., &[(3., 2.5), (15.5, 15.5)]), (1.4, &[(3., 2.5), (15.5, 15.5)])];
+const CURSOR: &Drawing = &[
+    (1.5, &[(6., 2.), (8., 2.5), (9., 4.), (9., 14.), (8., 15.5), (6., 16.)]),
+    (1.5, &[(12., 2.), (10., 2.5), (9., 4.), (9., 14.), (10., 15.5), (12., 16.)]),
+];
+const THOUGHT: &Drawing =
+    &[(10., &[(7., 7.), (11.5, 7.)]), (-7., &[(7., 7.), (11.5, 7.)]), (2.6, &[(4.6, 13.6)]), (1.6, &[(2.4, 16.2)])];
+const SPEAKER: &Drawing = &[
+    (1.5, &[(2., 7.), (4.5, 7.), (8.5, 3.5), (8.5, 14.5), (4.5, 11.), (2., 11.), (2., 7.)]),
+    (3.8, &[(3.6, 9.), (6.8, 9.)]),
+    (2.4, &[(5.2, 8.2), (7.4, 6.), (7.4, 12.), (5.2, 9.8)]),
+    (1.5, &[(11.4, 6.6), (12.2, 9.), (11.4, 11.4)]),
+    (1.5, &[(13.8, 4.2), (15.2, 6.4), (15.7, 9.), (15.2, 11.6), (13.8, 13.8)]),
+];
+const WARNING: &Drawing =
+    &[(1.6, &[(9., 2.5), (16.3, 15.), (1.7, 15.), (9., 2.5)]), (1.6, &[(9., 7.), (9., 9.6)]), (1.8, &[(9., 12.4)])];
+
+/// Twice as large as it's shown, for sharp screens, and with the space around it that Mac icons have.
+fn draw(drawing: &Drawing) -> Image<'static> {
+    const EDGE: u32 = if cfg!(target_os = "macos") { 2 } else { 0 };
+    const SIDE: u32 = (18 + 2 * EDGE) * 2;
+    let shade = if is_taskbar_dark() { 255 } else { 0 };
+    let mut pixels = vec![];
+    for at in 0..SIDE * SIDE {
+        let place = |pixel| pixel as f32 / 2. + 0.25 - EDGE as f32;
+        let spot = (place(at % SIDE), place(at / SIDE));
+        let mut ink = 0_f32;
+        for (width, points) in drawing {
+            let ends = points.iter().zip(points.iter().skip(1).chain(points.last()));
+            let away = ends.map(|(from, to)| distance(spot, *from, *to)).fold(f32::MAX, f32::min);
+            let cover = ((width.abs() / 2. - away) * 2. + 0.5).clamp(0., 1.);
+            ink = if *width > 0. { ink.max(cover) } else { ink.min(1. - cover) };
+        }
+        pixels.extend([shade, shade, shade, (ink * 255.) as u8]);
+    }
+    Image::new_owned(pixels, SIDE, SIDE)
+}
+
+/// From a spot to the nearest point of a line.
+fn distance((x, y): (f32, f32), from: (f32, f32), to: (f32, f32)) -> f32 {
+    let (across, down) = (to.0 - from.0, to.1 - from.1);
+    let length = across * across + down * down;
+    let along = if length == 0. { 0. } else { (((x - from.0) * across + (y - from.1) * down) / length).clamp(0., 1.) };
+    (x - from.0 - along * across).hypot(y - from.1 - along * down)
+}
+
+/// A Mac colors the icon itself.
+fn is_taskbar_dark() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::{Win32::System::Registry::*, w};
+        let (mut light, mut size) = (0_u32, 4);
+        let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let (name, to) = (w!("SystemUsesLightTheme"), (&raw mut light).cast());
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, std::ptr::null_mut(), to, &mut size);
+        light == 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    /// The menu as text, with what can't be chosen in brackets.
+    fn menu_of(shot: &str) -> String {
+        let view = crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view;
+        let text = |item| match item {
+            Item::Status(text) => format!("[{text}]"),
+            Item::Line => "-".into(),
+            Item::Do(_, name, on) => {
+                if on {
+                    name
+                } else {
+                    format!("[{name}]")
+                }
+            }
+            Item::Bots(bots, _) => {
+                bots.into_iter().map(|(_, name, on)| if on { format!("✓{name}") } else { name }).collect::<Vec<_>>().join("/")
+            }
+        };
+        items(&view).into_iter().map(text).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn the_menu_follows_what_the_bot_does() {
+        let keys = if cfg!(target_os = "macos") { "⌃⌥Space" } else { "Ctrl+Alt+Space" };
+        let ready = format!("[Hold {keys} to talk], -, Open T3Bot");
+        let end = "-, Settings…, Quit T3Bot";
+        assert_eq!(menu_of("empty"), format!("{ready}, Start Hands-free, {end}"));
+        assert_eq!(menu_of("chat"), format!("{ready}, ✓T3Bot/Chef/Coach, Start Hands-free, {end}"));
+        assert_eq!(menu_of("call"), format!("[Listening…], -, Open T3Bot, Mute Microphone, End Call, {end}"));
+        assert_eq!(menu_of("muted"), format!("[Microphone muted], -, Open T3Bot, Unmute Microphone, End Call, {end}"));
+        assert_eq!(menu_of("dictation"), format!("[Dictating…], -, Open T3Bot, Finish Dictation, Cancel Dictation, {end}"));
+        assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open T3Bot, Start Hands-free, Stop, {end}"));
+        assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open T3Bot, Microphone Settings…, {end}"));
+        assert!(menu_of("broken-small").contains("[Start Hands-free]"));
+    }
+}
