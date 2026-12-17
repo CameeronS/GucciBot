@@ -288,8 +288,43 @@ enum SelfTest {
         }
         func check(_ what: String, _ isTrue: Bool) { print((isTrue ? "PASS  " : "FAIL  ") + what) }
 
+        func quiet() async throws { try await until("quiet", 60) { bot.phase == .listening && !mouth.isTalking } }
+        /// Says something and waits until the bot has finished answering.
+        func ask(_ words: String) async throws -> String {
+            let before = bot.lines.count
+            try await say(words)
+            try await until("an answer", 60) { bot.lines.count > before + 1 && bot.lines.last?.isUser == false }
+            try await quiet()
+            return bot.lines.last?.text ?? ""
+        }
+
+        if CommandLine.arguments.contains("--delete") {
+            // These bots only exist in this test. None has a thread, so nothing in T3 Code goes with them.
+            for name in ["Waffle", "Zebra", "Pumpkin"] { _ = bot.make(name) }
+            func has(_ names: String...) -> Bool { bot.roster.others.map(\.name) == names }
+            var answer = try await ask("Please delete Waffle and Zebra.")
+            check("it asks before deleting two bots: \(answer)", answer.contains("Should I delete Waffle and Zebra?") && has("Waffle", "Zebra", "Pumpkin"))
+            _ = try await ask("No, keep them both.")
+            check("a no keeps them", has("Waffle", "Zebra", "Pumpkin"))
+            // The bot may take this for a stray word and say nothing.
+            try await say("Yes.")
+            try await Task.sleep(for: .seconds(1))
+            try await quiet()
+            check("a yes after that deletes nothing", has("Waffle", "Zebra", "Pumpkin"))
+            _ = try await ask("Actually, do delete Waffle and Zebra.")
+            answer = try await ask("Yes.")
+            check("a yes deletes them, and only them: \(answer)", has("Pumpkin"))
+            answer = try await ask("Now delete Gregory.")
+            check("it doesn't delete a bot that isn't there: \(answer)", has("Pumpkin") && !answer.contains("Should I delete"))
+            answer = try await ask("I meant bumpkin. Delete bumpkin.")
+            check("it knows which bot a misheard name is: \(answer)", answer.contains("Should I delete Pumpkin?") && has("Pumpkin"))
+            _ = try await ask("Yes, go ahead.")
+            check("and deletes it", has())
+            bot.hangUp()
+            return await brain.forgetConversation()
+        }
+
         if CommandLine.arguments.contains("--bots") {
-            func quiet() async throws { try await until("quiet", 60) { bot.phase == .listening && !mouth.isTalking } }
             check("the bots know every voice", Set(Voices.all) == Set(mouth.voices))
             try await say("Why is your voice a woman? Change it to a man.")
             try await until("a man's voice", 60) { (Voices.americanMen + Voices.britishMen).contains(bot.voice) }
