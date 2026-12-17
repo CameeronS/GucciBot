@@ -21,6 +21,7 @@ final class Bot: ObservableObject {
     @Published private(set) var voices: [String] = []
     @Published private(set) var modelId = ""
     @Published private(set) var shortcut = Shortcut.saved
+    @Published private(set) var hasMicrophoneAccess = true
     /// Never saved, so the microphone is never open just because the app started.
     @Published private(set) var isHandsFree = false
     @Published private(set) var isMicrophoneMuted = false
@@ -105,8 +106,10 @@ final class Bot: ObservableObject {
         }
     }
 
-    func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool, muted: Bool = false, connected: Bool = true) {
+    func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool, muted: Bool = false,
+              connected: Bool = true, microphone: Bool = true) {
         (self.phase, self.lines, isHandsFree) = (phase, lines, handsFree)
+        hasMicrophoneAccess = microphone
         isMicrophoneMuted = muted
         isConnected = connected
         models = BrainModel.available()
@@ -139,21 +142,20 @@ final class Bot: ObservableObject {
             }
             modelId = model.id
 
-            guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                throw T3Error("I need the microphone. Allow T3Bot in System Settings, Privacy & Security, Microphone.")
-            }
+            hasMicrophoneAccess = await AVCaptureDevice.requestAccess(for: .audio)
             phase = .loading("Getting the voice ready…")
             let mouth = try await Mouth.load(voice: voice)
             self.mouth = mouth
             voices = mouth.voices
-            phase = .loading("Getting speech recognition ready…")
-            let ears = try await Ears.load { [weak self] fraction in
-                Task { @MainActor in
-                    guard let self, case .loading = self.phase, self.ears == nil, fraction < 1 else { return }
-                    self.phase = .loading("Getting speech recognition ready… \(Int(fraction * 100))%")
+            if hasMicrophoneAccess {
+                phase = .loading("Getting speech recognition ready…")
+                ears = try await Ears.load { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, case .loading = self.phase, self.ears == nil, fraction < 1 else { return }
+                        self.phase = .loading("Getting speech recognition ready… \(Int(fraction * 100))%")
+                    }
                 }
             }
-            self.ears = ears
             phase = .loading("Waking up the brain…")
             brains = [:]
             let brain = try brain(of: roster.current)
@@ -166,7 +168,9 @@ final class Bot: ObservableObject {
             if let connection, T3Credential.load(from: AppPaths.credential) != nil { watch(connection) }
             lines = (try? await brain.history()) ?? []
             self.brain = brain
-            if !register(shortcut) { problem = "macOS wouldn't give me \(shortcut.label). Pick another hotkey in settings." }
+            if hasMicrophoneAccess, !register(shortcut) {
+                problem = "macOS wouldn't give me \(shortcut.label). Pick another hotkey in settings."
+            }
             phase = .ready
             getReady()
             await watchThreads(brain)

@@ -50,7 +50,9 @@ enum Snapshot {
         let narrow = Bot(demo: .ready, lines: talk)
         narrow.show("Another bot with a longer name", nil, others: [])
         narrow.talk(to: .init(thread: .init(id: "long"), name: "Fix the occasional login failure on the main branch", machine: "This Mac"))
-        let broken = Bot(demo: .broken("I need the microphone. Allow T3Bot in System Settings, Privacy & Security, Microphone."))
+        let broken = Bot(demo: .broken("I can’t find a provider that’s ready. Set one up in T3 Code, then try again."))
+        let noMicrophone = Bot(demo: .ready)
+        noMicrophone.show(.ready, [], false, microphone: false)
 
         Task {
             do {
@@ -99,6 +101,7 @@ enum Snapshot {
                 try await capture("renamed", MainWindow(bot: renamed))
                 try await capture("small", MainWindow(bot: narrow), size: small)
                 try await capture("broken-small", MainWindow(bot: broken), size: small, light: true)
+                try await capture("text-only", MainWindow(bot: noMicrophone), size: small, light: true)
                 let settings = CGSize(width: 470, height: 484)
                 try await capture("settings", SettingsPanel(bot: active), size: settings)
                 try await capture("profile", SettingsPanel(bot: chat, page: .bot), size: settings, light: true)

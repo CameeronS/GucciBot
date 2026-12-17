@@ -87,8 +87,10 @@ private struct MenuItems: View {
         if bot.isHandsFree {
             Button(bot.isMicrophoneMuted ? "Unmute Microphone" : "Mute Microphone", action: bot.toggleMute)
             Button("End Call", action: bot.hangUp)
-        } else {
+        } else if bot.hasMicrophoneAccess {
             Button("Start Hands-free") { panel.startCall(bot) }.disabled(!bot.isUsable)
+        } else {
+            MicrophoneAccessButton()
         }
         if bot.phase == .thinking || bot.phase == .speaking { Button("Stop", action: bot.stopTalking) }
         Divider()

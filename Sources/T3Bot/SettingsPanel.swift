@@ -40,7 +40,13 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section("Voice") {
-                LabeledContent("Hold to talk") { ShortcutRecorder(bot: bot) }
+                if bot.hasMicrophoneAccess {
+                    LabeledContent("Hold to talk") { ShortcutRecorder(bot: bot) }
+                } else {
+                    LabeledContent("Microphone off") { MicrophoneAccessButton() }
+                    Text("To talk, allow microphone access in System Settings and reopen T3Bot.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 Picker("Reply after", selection: $bot.pause) {
                     Text("Short pause").tag(Bot.Pause.short)
                     Text("Normal pause").tag(Bot.Pause.normal)
@@ -85,6 +91,19 @@ private struct GeneralSettings: View {
                 Toggle("Show in menu bar", isOn: $showInMenuBar)
             }
         }
+    }
+}
+
+struct MicrophoneAccessButton: View {
+    var body: some View {
+        Button {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+        } label: {
+            Label("Microphone Settings…", systemImage: "mic.slash")
+        }
+        .help("To talk, allow microphone access in System Settings and reopen T3Bot.")
     }
 }
 

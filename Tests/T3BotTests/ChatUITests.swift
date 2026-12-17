@@ -144,6 +144,9 @@ struct ChatUITests {
         bot.show(.listening, [], true, muted: true)
         #expect(bot.canSubmit)
         #expect(bot.status == "Microphone muted")
+        bot.show(.ready, [], false, microphone: false)
+        #expect(bot.canSubmit && !bot.isHandsFree)
+        #expect(bot.status == "Ready to chat")
     }
     #endif
 }

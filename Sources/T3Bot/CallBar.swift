@@ -130,6 +130,8 @@ struct CallBar: View {
             if bot.isHandsFree {
                 MuteButton(bot: bot, diameter: 40)
                 HangUpButton(bot: bot, diameter: 40)
+            } else if !bot.hasMicrophoneAccess && bot.phase == .ready {
+                MicrophoneAccessButton().buttonStyle(RoundControl(diameter: 40))
             } else {
                 Button(action: bot.primaryAction) {
                     switch bot.phase {
@@ -143,7 +145,7 @@ struct CallBar: View {
                 .help(bot.phase == .ready ? "Talk" : bot.phase == .listening ? "Send Recording" : "Stop")
                 Button { bot.setHandsFree(true) } label: { Label("Start Hands-free", systemImage: "phone.fill") }
                     .buttonStyle(RoundControl(diameter: 40, color: Color(red: 0.13, green: 0.71, blue: 0.39)))
-                    .disabled(!bot.isUsable).help("Start a hands-free call")
+                    .disabled(!bot.isUsable || !bot.hasMicrophoneAccess).help("Start a hands-free call")
             }
         }
         .padding(.leading, 14).padding(.trailing, 11)

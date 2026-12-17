@@ -98,10 +98,16 @@ private struct Welcome: View {
                 LiveFace(bot: bot).frame(width: 122, height: 122)
                 if bot.phase == .ready {
                     Text("How can I help?").font(.system(size: 24, weight: .semibold))
-                    HStack(spacing: 5) {
-                        Text("Hold")
-                        HotkeyLabel(shortcut: bot.shortcut)
-                        Text("to talk from anywhere")
+                    Group {
+                        if bot.hasMicrophoneAccess {
+                            HStack(spacing: 5) {
+                                Text("Hold")
+                                HotkeyLabel(shortcut: bot.shortcut)
+                                Text("to talk from anywhere")
+                            }
+                        } else {
+                            Text("Type a message or attach an image")
+                        }
                     }
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                     .accessibilityElement(children: .combine)
@@ -233,7 +239,7 @@ extension Bot {
     var status: String {
         switch phase {
         case .loading(let what), .broken(let what): what
-        case .ready: "Hold \(shortcut.label) to talk"
+        case .ready: hasMicrophoneAccess ? "Hold \(shortcut.label) to talk" : "Ready to chat"
         case .listening: isMicrophoneMuted ? "Microphone muted" : isHearingSpeech ? "Hearing you…" : "Listening…"
         case .thinking: draft.isSending ? "Sending…" : "Thinking…"
         case .speaking: "Speaking…"

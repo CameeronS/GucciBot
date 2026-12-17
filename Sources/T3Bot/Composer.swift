@@ -101,6 +101,8 @@ struct Composer: View {
             Button(action: bot.submit) { Label("Send Message", systemImage: "arrow.up") }
                 .buttonStyle(RoundControl(prominent: true)).disabled(!canSend)
                 .help("Send Message (Return)")
+        } else if !bot.hasMicrophoneAccess {
+            MicrophoneAccessButton().buttonStyle(RoundControl())
         } else if !bot.isHandsFree {
             Button(action: bot.primaryAction) { Label("Talk", systemImage: "mic") }
                 .buttonStyle(RoundControl()).disabled(!bot.isUsable)
