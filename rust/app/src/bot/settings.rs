@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 use t3bot_core::roster::Roster;
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
+use crate::swift::Saved;
 use crate::view::Pause;
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
@@ -64,4 +66,51 @@ pub fn write_whole(file: &Path, data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(file.parent().unwrap_or(file))?;
     let new = file.with_extension(format!("{}.tmp", Uuid::new_v4()));
     fs::write(&new, data).and_then(|()| fs::rename(&new, file)).inspect_err(|_| _ = fs::remove_file(&new))
+}
+
+#[cfg(target_os = "macos")]
+impl Settings {
+    /// Starts from the Swift app's settings while this app has none of its own.
+    pub fn take_over(file: &Path, swift: impl FnOnce() -> Option<Saved>) {
+        if file.exists() {
+            return;
+        }
+        let Some(saved) = swift() else { return };
+        if let Err(error) = Self::from_swift(&saved).save(file) {
+            eprintln!("T3Bot couldn't take over the Swift app's settings: {error}");
+        }
+    }
+
+    /// What doesn't fit is left to the defaults, as the Swift app would have done.
+    fn from_swift(saved: &Saved) -> Self {
+        use t3bot_core::roster::Profile;
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Hotkey {
+            key_code: u32,
+            modifiers: u32,
+        }
+        fn json<T: DeserializeOwned>(saved: &Saved, key: &str) -> Option<T> {
+            serde_json::from_slice(&saved.data(key)?).ok()
+        }
+        // Before there could be several bots, the only one was saved under keys of its own.
+        let first = || {
+            let name = saved.text("name").unwrap_or(super::ORIGINAL_NAME.into());
+            let voice = saved.text("voice").unwrap_or(super::DEFAULT_VOICE.into());
+            let (model, thread) = (saved.text("model"), saved.text("thread"));
+            Roster::new(Profile { id: super::FIRST_ID.into(), model, thread, ..Profile::new(&name, &voice) })
+        };
+        let pauses = [(0.75, Pause::Short), (1., Pause::Normal), (2., Pause::Long)];
+        let seconds = saved.number("replyPause");
+        Self {
+            bots: Some(json(saved, "bots").unwrap_or_else(first)),
+            pause: pauses.into_iter().find(|(known, _)| Some(*known) == seconds).map(|(_, pause)| pause),
+            speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
+            shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
+            shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
+            watches: json(saved, "watches"),
+            group: saved.text("group"),
+        }
+    }
 }

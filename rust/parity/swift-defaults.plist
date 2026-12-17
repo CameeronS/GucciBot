@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bots</key>
+	<data>
+	eyJib3RzIjpbeyJ0aHJlYWQiOiJ0MSIsImNvbG9yIjowLCJzaG93biI6InQxIE92ZXJs
+	b3JkIGZhY2UtMWEyYjNjNGQucG5nIiwiaWQiOiJmaXJzdCIsImpvYiI6IiIsIm1vZGVs
+	IjoiY2xhdWRlQWdlbnRcL2NsYXVkZS1vcHVzLTUtNSIsInBsYWNlZCI6InQxIiwidm9p
+	Y2UiOiJab2V5IiwidGF1Z2h0IjoiMTAgIiwibmFtZSI6Ik92ZXJsb3JkIn0seyJpZCI6
+	IjM0MDk0MkQ5LUIwMjQtNDQ1OC1BODc4LURDMUNGNkQzNjA1NyIsImNvbG9yIjoxLCJ2
+	b2ljZSI6IkFsZmllIiwiam9iIjoiQ29vayIsIm5hbWUiOiJNYXgiLCJtb2RlbCI6ImNs
+	YXVkZUFnZW50XC9jbGF1ZGUtb3B1cy01LTUiLCJ0aHJlYWQiOiJ0MiJ9XSwiY3VycmVu
+	dElkIjoiMzQwOTQyRDktQjAyNC00NDU4LUE4NzgtREMxQ0Y2RDM2MDU3In0=
+	</data>
+	<key>group</key>
+	<string>a-group</string>
+	<key>hotkey</key>
+	<data>
+	eyJrZXlDb2RlIjo0MCwibW9kaWZpZXJzIjo3NjgsImxhYmVsIjoi4oen4oyYSyJ9
+	</data>
+	<key>replyPause</key>
+	<real>2</real>
+	<key>showInMenuBar</key>
+	<false/>
+	<key>speaksUp</key>
+	<false/>
+	<key>watches</key>
+	<data>
+	W3sic2luY2UiOjgxOTI0MDI3Ny4wMzE4MjMsImhhc0Fza2VkIjpmYWxzZSwidGhyZWFk
+	Ijp7ImVudmlyb25tZW50IjoiZTEiLCJpZCI6InQzIn19XQ==
+	</data>
+</dict>
+</plist>

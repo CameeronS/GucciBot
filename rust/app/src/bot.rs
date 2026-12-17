@@ -165,6 +165,8 @@ impl Bot {
             hotkey,
             second: Duration::from_secs(1),
         };
+        #[cfg(target_os = "macos")]
+        Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
         Self::open(setup, tell)
     }
 

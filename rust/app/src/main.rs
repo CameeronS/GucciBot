@@ -7,6 +7,8 @@ mod bot;
 mod demo;
 mod menus;
 mod pictures;
+#[cfg(target_os = "macos")]
+mod swift;
 mod view;
 mod voice;
 mod windows;

@@ -5,6 +5,8 @@ mod pretend;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
+#[cfg(target_os = "macos")]
+mod take_over;
 mod voice;
 
 use std::{

@@ -12,6 +12,9 @@ cargo run --example live -- /tmp/some-folder           # a short talk with the r
 
 `parity/record.sh` runs the Swift code over written and made-up cases and saves its answers in
 `parity/golden.json`. Whatever then fails in Rust is what still has to be carried over.
+`parity/swift-defaults.plist` holds settings as the Swift app saves them, for the tests of taking over from it.
+After the Swift app saves something new, make it again from the top folder with
+`T3BOT_DEFAULTS=$PWD/rust/parity/swift-defaults.plist swift test --filter savedForTheRustApp`.
 
 ## The app
 

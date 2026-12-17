@@ -42,7 +42,7 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["share
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSEvent", "NSImage", "NSPanel", "NSResponder", "NSSound", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSData", "NSNotification", "NSOperation", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSString", "NSUserDefaults", "NSValue"] }
 
 [target.'cfg(windows)'.dependencies]
 bzip2 = "0.6"
