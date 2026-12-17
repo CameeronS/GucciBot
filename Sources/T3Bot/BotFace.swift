@@ -190,10 +190,13 @@ struct Face: View {
     var icon: NSImage?
     var color: Color
     var level: Double = 0
+    var isStill = false
 
     var body: some View {
         if let icon {
             IconFace(icon: icon, color: color, mood: mood, level: level)
+        } else if isStill {
+            BotFace(mood: mood, color: color).face(at: 1)
         } else {
             BotFace(mood: mood, level: level, color: color)
         }

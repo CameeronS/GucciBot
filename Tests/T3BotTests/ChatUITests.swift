@@ -77,6 +77,34 @@ struct ChatUITests {
         #expect(sent == ["First line\nNext"])
     }
 
+    @Test func editorAcceptsTextScreenshotsAndFinderFiles() async throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let draft = ChatDraft(), editor = MessageField.Editor()
+        editor.isRichText = false
+        editor.draft = draft
+        board.setString("Caption", forType: .string)
+        #expect(editor.readSelection(from: board))
+        #expect(draft.text == "Caption")
+        board.clearContents()
+        let data = try imageData()
+        board.setData(data, forType: .png)
+        #expect(editor.readSelection(from: board))
+        try await waitForImport(draft)
+        #expect(draft.images.map(\.data) == [data])
+        board.clearContents()
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try data.write(to: url)
+        board.setString(url.absoluteString, forType: .fileURL)
+        #expect(editor.acceptableDragTypes.contains(.fileURL))
+        #expect(editor.readSelection(from: board))
+        try await waitForImport(draft)
+        #expect(draft.images.map(\.data) == [data, data])
+        #expect(draft.text == "Caption")
+    }
+
     #if DEBUG
     @Test func onlyMinimizingTheChatShowsTheCallBar() throws {
         _ = NSApplication.shared

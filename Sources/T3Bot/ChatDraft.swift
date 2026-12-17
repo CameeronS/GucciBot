@@ -22,6 +22,10 @@ import UniformTypeIdentifiers
         attach(files.map { NSItemProvider(object: $0 as NSURL) })
     }
 
+    static let imageTypes = [UTType.png, .jpeg, .gif, .webP, .heic, .tiff]
+        .map { NSPasteboard.PasteboardType($0.identifier) }
+    static let attachmentTypes = [NSPasteboard.PasteboardType.fileURL] + imageTypes
+
     /// Keep plain text on the native paste path, including pastes with formatting.
     func pasteImages(from board: NSPasteboard) -> Bool {
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -29,10 +33,9 @@ import UniformTypeIdentifiers
             attach(urls)
             return true
         }
-        let types: [UTType] = [.png, .jpeg, .gif, .webP, .heic, .tiff]
-        for type in types {
-            if let data = board.data(forType: .init(type.identifier)) {
-                attach([NSItemProvider(item: data as NSData, typeIdentifier: type.identifier)])
+        for type in Self.imageTypes {
+            if let data = board.data(forType: type) {
+                attach([NSItemProvider(item: data as NSData, typeIdentifier: type.rawValue)])
                 return true
             }
         }

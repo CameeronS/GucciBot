@@ -44,10 +44,20 @@ public actor Brain {
         /// Something that happened, rather than part of what the bot says.
         public var isNote = false
         public let input: Input
-        public init(isUser: Bool, text: String, input: Input = .spoken) {
+        public let imageCount: Int
+        public init(isUser: Bool, text: String, input: Input = .spoken, imageCount: Int? = nil) {
             (self.isUser, self.text, self.input) = (isUser, text, input)
+            self.imageCount = imageCount ?? input.images.count
         }
     }
+
+    // Thread history gives us text and run IDs. Keep recent previews available across bot
+    // switches without saving another copy of a user's photos to disk.
+    private final class Images {
+        let items: [ChatImage]
+        init(_ items: [ChatImage]) { self.items = items }
+    }
+    private let recentImages = NSCache<NSString, Images>()
 
     private var client: T3Client
     private let folder: URL
@@ -73,6 +83,7 @@ public actor Brain {
     ) {
         (self.client, self.model, self.threadId, self.folder) = (client, model, threadId, folder)
         (self.taught, self.title, self.job) = (taught, title, job)
+        recentImages.totalCostLimit = 64 * 1024 * 1024
     }
 
     /// The whole reply when the microphone picked up something that wasn't for the bot.
@@ -85,7 +96,9 @@ public actor Brain {
     private static let nameHeading = "Your name"
     private static let othersHeading = "Other bots"
     private static let cutInHeading = "Cut in"
-    private static let typedHeading = "Typed message"
+    private static let typedMarker = "\n\n[Typed message]\nThe user typed this deliberately."
+    private static let noCaption = "[Image message]\nThe user attached images without a caption."
+    private static let imageMarker = "\n\n[Images attached]\n"
     private static let stillTalking = "[\(cutInHeading)]\nThe user was still talking. This replaces their last message."
     private static let botHeading = "Message from another bot"
     private static let answerHeading = "Answer from another bot"
@@ -251,16 +264,18 @@ public actor Brain {
         guard let threadId else { return [] }
         let messages = try await client.show(threadId, messages: 60).messages
         let hidden = Set(messages.filter {
-            $0.role == "user" && ($0.text.contains(Self.opening) || $0.text == Self.wakeUp)
+            $0.role == "user" && !$0.text.contains(Self.typedMarker) && ($0.text.contains(Self.opening) || $0.text == Self.wakeUp)
         }.map(\.runId))
         // The first message may be a reply whose question was cut off, so start at a question.
-        return Self.lines(messages.filter { !hidden.contains($0.runId) }.drop { $0.role != "user" })
+        return Self.lines(messages.filter { !hidden.contains($0.runId) }.drop { $0.role != "user" }) {
+            recentImages.object(forKey: $0 as NSString)?.items ?? []
+        }
     }
 
     /// The user's own words, without the overview the app added.
     private static func said(_ message: String) -> String {
         if message.hasPrefix("[\(newsHeading)]") || message.hasPrefix("[\(answerHeading)]") { return "" }
-        return [overviewHeading, contactHeading, nameHeading, othersHeading, cutInHeading, typedHeading]
+        return [overviewHeading, contactHeading, nameHeading, othersHeading, cutInHeading]
             .reduce(message) { $0.components(separatedBy: "\n\n[\($1)]")[0] }
     }
 
@@ -269,10 +284,36 @@ public actor Brain {
         "Sent\(name.map { " to \($0)" } ?? ""): “\(message)”"
     }
 
-    static func lines(_ messages: some Sequence<T3Client.Snapshot.Message>) -> [Line] {
+    static func lines(
+        _ messages: some Sequence<T3Client.Snapshot.Message>, images: (String) -> [ChatImage] = { _ in [] }
+    ) -> [Line] {
         messages.reduce(into: []) { lines, message in
             let isUser = message.role == "user"
             guard isUser || message.role == "assistant" else { return }
+            if isUser {
+                var body = message.text
+                var count = 0
+                if let marker = body.range(of: imageMarker, options: .backwards),
+                   let number = Int(body[marker.upperBound...]), (1...ChatImage.maxCount).contains(number) {
+                    count = number
+                    body.removeSubrange(marker.lowerBound...)
+                }
+                let attachments = count > 0 ? message.runId.map(images) ?? [] : []
+                // A typed caption can itself contain text such as "[Your name]" or a bot note.
+                let typed = body.range(of: typedMarker, options: .backwards)
+                if typed != nil || (count > 0 && body.hasPrefix(noCaption)) {
+                    let caption = typed.map { String(body[..<$0.lowerBound]) } ?? ""
+                    lines.append(.init(isUser: true, text: caption, input: .typed(attachments), imageCount: count))
+                    return
+                }
+                if let (name, words) = received(body) {
+                    var note = Line(isUser: false, text: "\(name) sent: “\(words)”",
+                                    input: .typed(attachments), imageCount: count)
+                    note.isNote = true
+                    lines.append(note)
+                    return
+                }
+            }
             let reply = Order.read(message.text, final: true)
             let sent = reply.orders.compactMap { order -> String? in
                 switch order {
@@ -281,17 +322,11 @@ public actor Brain {
                 default: nil
                 }
             }
-            if isUser, let (name, words) = received(message.text) {
-                var note = Line(isUser: false, text: "\(name) sent: “\(words)”")
-                note.isNote = true
-                lines.append(note)
-                return
-            }
             let text = isUser ? said(message.text) : ([SpeechText.spoken(reply.speech)] + sent)
                 .filter { !$0.isEmpty }.joined(separator: " ")
             if text.isEmpty { return }
             if !isUser, text.hasPrefix(notForMe) {
-                if lines.last?.isUser == true { lines.removeLast() }
+                if lines.last?.isUser == true, lines.last?.input == .spoken { lines.removeLast() }
                 return
             }
             if isUser, message.text.contains(stillTalking), lines.last?.isUser == true { lines.removeLast() }
@@ -300,7 +335,7 @@ public actor Brain {
             } else {
                 lines[lines.count - 1].text += " " + text
             }
-        }.filter { !$0.text.isEmpty }
+        }.filter { !$0.text.isEmpty || $0.imageCount > 0 }
     }
 
     public func use(_ newModel: BrainModel) async throws {
@@ -311,6 +346,7 @@ public actor Brain {
     public func forgetConversation() async {
         _ = try? await preparing?.value
         if let threadId, !isAway { await hide(threadId, "archive") }
+        recentImages.removeAllObjects()
         (threadId, isReady, toldOverview) = (nil, false, nil)
     }
 
@@ -328,11 +364,15 @@ public actor Brain {
             isAway = false
         }
         lastActive = Date()
+        let message = images.isEmpty ? message : message + Self.imageMarker + String(images.count)
         let sent: T3Client.Started
         do { sent = try await client.send(thread, message, cuttingIn: cuttingIn, images: images) } catch let error as T3Error {
             // There's nothing to stop yet, or no longer, so let it wait its turn.
             guard cuttingIn, images.isEmpty else { throw error }
             sent = try await client.send(thread, message)
+        }
+        if !images.isEmpty, let run = sent.runId {
+            recentImages.setObject(Images(images), forKey: run as NSString, cost: images.reduce(0) { $0 + $1.data.count })
         }
         await hide(thread, "snooze")
         return sent
@@ -385,8 +425,8 @@ public actor Brain {
         let thread = try await prepare()
         var message = text
         if case .typed(let images) = input {
-            if text.isEmpty { message = images.count == 1 ? "Attached an image." : "Attached \(images.count) images." }
-            message += "\n\n[\(Self.typedHeading)]\nThe user typed this deliberately. Preserve their wording when passing it on."
+            if text.isEmpty { message = Self.noCaption }
+            else { message += Self.typedMarker + " Preserve their wording when passing it on." }
             if !images.isEmpty { message += " The app will include the images with any (tell) or (send) order for this turn." }
         }
         if let overview {

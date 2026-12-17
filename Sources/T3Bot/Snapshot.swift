@@ -24,9 +24,26 @@ enum Snapshot {
         chat.show("T3Bot", nil, others: ["Chef", "Coach"])
         let draft = Bot(demo: .ready, lines: Array(talk.prefix(2)))
         draft.draft.text = "Can we make the call controls look like this?"
+        let crowded = Bot(demo: .ready, connected: false)
+        crowded.draft.text = String(repeating: "Here is an example of a long message. ", count: 10)
+        var sent: [Brain.Line] = []
         if let data = try? Data(contentsOf: directory.appending(path: "image.png")),
            let image = try? ChatImage(data: data, name: "Reference.png") {
             draft.draft.images = [image]
+            crowded.draft.images = [image]
+            sent.append(.init(isUser: true, text: draft.draft.text, input: .typed([image])))
+            sent.append(.init(isUser: false, text: "I’ll use a dark bar with a live waveform, mute and end call."))
+        }
+        var note = Brain.Line(isUser: false, text: "Chef sent: “What’s a good lunch before a run?”")
+        note.isNote = true
+        let inbox = Bot(demo: .ready, lines: [
+            note, .init(isUser: false, text: "A banana and some toast about an hour beforehand."),
+            .init(isUser: true, text: "Tell Chef we have bananas."),
+            .init(isUser: false, text: "Sent to Chef: “We have bananas.”"),
+        ])
+        inbox.show("Coach", nil, others: ["Chef"])
+        if sent.isEmpty {
+            sent = [.init(isUser: true, text: draft.draft.text, input: .typed([]), imageCount: 1)]
         }
         let renamed = Bot(demo: .listening, lines: talk)
         renamed.show("Max", NSImage(contentsOf: directory.appending(path: "icon.png")), others: ["Chef", "Coach"])
@@ -39,10 +56,10 @@ enum Snapshot {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 @MainActor func capture<V: View>(
-                    _ name: String, _ view: V, size: CGSize = CGSize(width: 640, height: 600), light: Bool = false, bar: Bool = false
+                    _ name: String, _ view: V, size: CGSize = CGSize(width: 640, height: 600), light: Bool = false, borderless: Bool = false
                 ) async throws {
                     let window: NSWindow
-                    if bar {
+                    if borderless {
                         window = CallPanel.makePanel()
                         window.contentView = NSHostingView(rootView: view)
                     } else {
@@ -58,9 +75,10 @@ enum Snapshot {
                     window.setContentSize(size)
                     window.setFrameOrigin(.init(x: -4000, y: -4000))
                     window.orderFrontRegardless()
+                    window.makeFirstResponder(nil)
                     defer { window.close() }
                     try await Task.sleep(for: .milliseconds(500))
-                    guard let view = window.contentView?.superview,
+                    guard let view = borderless ? window.contentView : window.contentView?.superview,
                           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                     else { throw CocoaError(.fileWriteUnknown) }
                     view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -68,11 +86,14 @@ enum Snapshot {
                     try png.write(to: directory.appending(path: "\(name).png"))
                 }
                 for (name, bot) in [("standby", idle), ("call", active), ("muted", muted)] {
-                    try await capture(name, CallBar(bot: bot, settings: {}, chat: {}), size: CallBar.size, bar: true)
+                    try await capture(name, CallBar(bot: bot, settings: {}, chat: {}), size: CallBar.size, borderless: true)
                 }
                 try await capture("empty", MainWindow(bot: idle))
                 try await capture("chat", MainWindow(bot: chat))
                 try await capture("draft", MainWindow(bot: draft), light: true)
+                try await capture("sent", MainWindow(bot: Bot(demo: .ready, lines: sent)))
+                try await capture("inbox", MainWindow(bot: inbox), light: true)
+                try await capture("crowded", MainWindow(bot: crowded), size: small)
                 try await capture("talking", MainWindow(bot: speaking))
                 try await capture("hands-free-light", MainWindow(bot: active), light: true)
                 try await capture("renamed", MainWindow(bot: renamed))
@@ -82,7 +103,9 @@ enum Snapshot {
                 try await capture("settings", SettingsPanel(bot: active), size: settings)
                 try await capture("profile", SettingsPanel(bot: chat, page: .bot), size: settings, light: true)
                 try await capture("connection", SettingsPanel(bot: Bot(demo: .ready, connected: false)), size: settings)
-                try await capture("bots", BotList(bot: chat, isMaking: .constant(false)), size: .init(width: 254, height: 220))
+                try await capture("bots", BotList(bot: chat, isMaking: .constant(false))
+                    .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16)),
+                    size: .init(width: 254, height: 220), borderless: true)
                 exit(0)
             } catch {
                 print("Couldn’t render snapshots: \(error)")

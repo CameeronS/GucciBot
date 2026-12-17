@@ -99,7 +99,10 @@ final class Bot: ObservableObject {
     func show(_ name: String, _ icon: NSImage?, others: [String]) {
         roster.current.name = name
         icons[roster.currentId] = icon
-        for other in others { roster.add(name: other, job: "Help the user with what a \(other.lowercased()) knows", voices: []) }
+        for other in others {
+            let job = ["Chef": "Plan meals and recipes", "Coach": "Plan weekly workouts"][other] ?? ""
+            roster.add(name: other, job: job, voices: [])
+        }
     }
 
     func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool, muted: Bool = false, connected: Bool = true) {

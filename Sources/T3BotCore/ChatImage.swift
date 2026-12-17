@@ -20,7 +20,7 @@ public struct ChatImage: Identifiable, Equatable, Sendable {
               CGImageSourceGetCount(source) > 0 else {
             throw T3Error("I couldn’t open \(name) as an image.")
         }
-        let stem = (name as NSString).deletingPathExtension
+        let stem = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         let base = String((stem.isEmpty ? "Image" : stem).prefix(120))
         // Keep supported images intact. Clipboard TIFFs, HEIC photos and large screenshots
         // need a format and size the T3 Code attachment API accepts.

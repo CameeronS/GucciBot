@@ -6,7 +6,16 @@ private struct Reply<T: Decodable>: Decodable {
         struct Content: Decodable { let text: String? }
         let structuredContent: T?
         let content: [Content]?
-        let isError: Bool?
+        private enum CodingKeys: CodingKey { case structuredContent, content, isError }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            let failed = try values.decodeIfPresent(Bool.self, forKey: .isError) == true
+            // An error may have structured content of its own. Show the explanation T3 Code
+            // supplied instead of trying to interpret it as a successful send.
+            structuredContent = failed ? nil : try values.decodeIfPresent(T.self, forKey: .structuredContent)
+            content = try values.decodeIfPresent([Content].self, forKey: .content)
+        }
     }
     let result: Outcome?
     let error: Failure?
@@ -44,7 +53,7 @@ public actor T3Connection {
         }
         let reply = try JSONDecoder().decode(Reply<T>.self, from: data)
         if let error = reply.error { throw T3Error("T3 Code said: \(error.message)") }
-        guard let result = reply.result, result.isError != true, let value = result.structuredContent else {
+        guard let value = reply.result?.structuredContent else {
             throw T3Error("T3 Code said: \(reply.result?.content?.first?.text?.prefix(300) ?? "nothing useful.")")
         }
         return value

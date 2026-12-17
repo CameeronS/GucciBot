@@ -17,8 +17,7 @@ struct Composer: View {
         VStack(spacing: 10) {
             if let problem = draft.problem {
                 Notice(text: problem) { draft.problem = nil }
-            }
-            if needsConnection {
+            } else if needsConnection {
                 HStack {
                     Text("Connect to T3 Code to send images.").foregroundStyle(.secondary)
                     Spacer()
@@ -248,14 +247,28 @@ struct MessageField: NSViewRepresentable {
         // NSTextView normally inserts U+2028 for this command. Send a plain newline to T3 Code.
         override func insertLineBreak(_ sender: Any?) { super.insertNewline(sender) }
 
-        override func paste(_ sender: Any?) {
-            if draft?.pasteImages(from: .general) != true { super.paste(sender) }
+        // Advertise images to AppKit so the Paste command works even with no text on the
+        // clipboard, and a Finder drop over the editor adds the picture instead of its path.
+        override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            ChatDraft.attachmentTypes + super.readablePasteboardTypes
+        }
+
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            ChatDraft.attachmentTypes + super.acceptableDragTypes
+        }
+
+        override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            if ChatDraft.attachmentTypes.contains(type), let draft {
+                return isEditable && draft.pasteImages(from: board)
+            }
+            return super.readSelection(from: board, type: type)
         }
     }
 }
 
 struct ImageStrip: View {
     let images: [ChatImage]
+    var alignment: UnitPoint = .leading
     var remove: ((UUID) -> Void)?
     @State private var preview: ChatImage?
 
@@ -288,7 +301,7 @@ struct ImageStrip: View {
             }
         }
         .scrollIndicators(.hidden)
-        .defaultScrollAnchor(remove == nil ? .trailing : .leading, for: .alignment)
+        .defaultScrollAnchor(alignment, for: .alignment)
         .fixedSize(horizontal: false, vertical: true)
         .popover(item: $preview) { image in
             if let picture = NSImage(data: image.data) {

@@ -38,7 +38,9 @@ struct MainWindow: View {
         .background {
             if let panel {
                 WindowReader { window in
-                    panel.attach(to: window, bot: bot, openChat: { openWindow(id: "main") }, settings: { openSettings() })
+                    panel.attach(to: window, bot: bot,
+                                 openChat: { [openWindow] in openWindow(id: "main") },
+                                 settings: { [openSettings] in openSettings() })
                 }
             }
         }
@@ -91,27 +93,36 @@ private struct Welcome: View {
     @ObservedObject var bot: Bot
 
     var body: some View {
-        VStack(spacing: 12) {
-            LiveFace(bot: bot).frame(width: 122, height: 122)
-            if bot.phase == .ready {
-                Text("How can I help?").font(.system(size: 24, weight: .semibold))
-                HStack(spacing: 5) {
-                    Text("Hold")
-                    HotkeyLabel(shortcut: bot.shortcut)
-                    Text("to talk from anywhere")
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 12) {
+                LiveFace(bot: bot).frame(width: 122, height: 122)
+                if bot.phase == .ready {
+                    Text("How can I help?").font(.system(size: 24, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Text("Hold")
+                        HotkeyLabel(shortcut: bot.shortcut)
+                        Text("to talk from anywhere")
+                    }
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+                } else if bot.isBroken {
+                    Text("Couldn’t start \(bot.name)").font(.title2.weight(.semibold))
+                    Text(bot.status).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: 360)
+                } else {
+                    Text(bot.status).font(.title3.weight(.medium)).contentTransition(.numericText())
                 }
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-                .accessibilityElement(children: .combine)
-            } else if bot.isBroken {
-                Text("Couldn’t start \(bot.name)").font(.title2.weight(.semibold))
-                Text(bot.status).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: 360)
-            } else {
-                Text(bot.status).font(.title3.weight(.medium)).contentTransition(.numericText())
             }
+            .padding(.vertical, 16)
+            HStack(spacing: 10) {
+                LiveFace(bot: bot).frame(width: 50, height: 50)
+                Text(bot.status).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            .padding(.vertical, 12)
+            Color.clear
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
 }
 
@@ -143,9 +154,7 @@ private struct Transcript: View {
                 ForEach(bot.lines) { line in
                     if line.isUser {
                         VStack(alignment: .trailing, spacing: 6) {
-                            if !line.input.images.isEmpty {
-                                ImageStrip(images: line.input.images)
-                            }
+                            attachments(for: line)
                             if !line.text.isEmpty {
                                 Text(line.text)
                                     .textSelection(.enabled)
@@ -157,16 +166,18 @@ private struct Transcript: View {
                         .frame(maxWidth: 490, alignment: .trailing).padding(.leading, 50)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     } else if line.isNote {
-                        Label {
-                            Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "arrow.turn.down.right").frame(width: 31)
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "arrow.turn.down.right").frame(width: 31).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                attachments(for: line)
+                            }
                         }
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         HStack(alignment: .top, spacing: 10) {
-                            Face(mood: .awake, icon: bot.icon, color: bot.color)
+                            Face(mood: .awake, icon: bot.icon, color: bot.color, isStill: true)
                                 .frame(width: 31, height: 31).offset(y: -5)
                             Text(line.text)
                                 .textSelection(.enabled)
@@ -188,6 +199,15 @@ private struct Transcript: View {
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
     }
+
+    @ViewBuilder private func attachments(for line: Brain.Line) -> some View {
+        if !line.input.images.isEmpty {
+            ImageStrip(images: line.input.images, alignment: line.isUser ? .trailing : .leading)
+        } else if line.imageCount > 0 {
+            Label(line.imageCount == 1 ? "1 image attached" : "\(line.imageCount) images attached", systemImage: "photo")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
 }
 
 struct Notice: View {
@@ -197,7 +217,7 @@ struct Notice: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityHidden(true)
-            Text(text).font(.callout).textSelection(.enabled)
+            Text(text).font(.callout).textSelection(.enabled).lineLimit(3).help(text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button(action: dismiss) { Image(systemName: "xmark.circle.fill") }

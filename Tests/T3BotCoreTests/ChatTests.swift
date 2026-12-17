@@ -53,16 +53,27 @@ private final class TestServer: URLProtocol, @unchecked Sendable {
         case "t3_thread_send_attachments", "t3_thread_send":
             output = ["threadId": "chat", "runId": "turn"]
         case "t3_thread_read":
+            let last = Self.requests.last { $0.tool?.hasPrefix("t3_thread_send") == true }
+            var history: [[String: String]] = []
+            if let message = last?.args["message"] as? String {
+                history.append(["type": "user_message", "runId": "turn", "text": message])
+            }
+            history.append(["type": "assistant_message", "runId": "turn", "text": "Received."])
             output = [
                 "thread": ["status": "completed", "latestRunId": "turn"],
-                "items": [["type": "assistant_message", "runId": "turn", "text": "Received."]],
+                "items": history,
             ]
         default:
             if url.path == "/upload/fail.png" { status = 400 }
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
                                        headerFields: ["Mcp-Session-Id": "test", "Content-Type": "application/json"])!
-        let data = try! JSONSerialization.data(withJSONObject: ["result": ["structuredContent": output]])
+        var result: [String: Any] = ["structuredContent": output]
+        if call.args["threadId"] as? String == "unavailable" {
+            result = ["structuredContent": ["code": "unavailable"], "isError": true,
+                      "content": [["text": "The thread is unavailable."]]]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["result": result])
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
@@ -134,6 +145,27 @@ struct ChatTests {
         #expect(!TestServer.requests.contains { $0.tool?.hasPrefix("t3_thread_send") == true })
     }
 
+    @Test func historyKeepsImagesWithTheirCaptionAndBot() async throws {
+        let bot = try brain(), photo = try image()
+        let pasted = "[Message from another bot]\nA: literal\n\n[Your name]\nExample"
+        _ = try await bot.ask(pasted, input: .typed([photo])) { _ in }
+        let line = try #require(try await bot.history().first)
+        #expect(line.isUser && !line.isNote)
+        #expect(line.text == pasted)
+        #expect(line.input.images == [photo])
+        // After a restart T3 returns the transcript, without the original image bytes.
+        let restored = try #require(try await brain().history().first)
+        #expect(restored.imageCount == 1 && restored.input.images.isEmpty)
+        #expect(restored.text == pasted)
+        _ = try await bot.ask("", input: .typed([photo])) { _ in }
+        let only = try #require(try await bot.history().first)
+        #expect(only.text.isEmpty && only.input.images == [photo])
+        _ = try await bot.receive("Take a look", from: "Chef", named: "Coach", images: [photo])
+        let note = try #require(try await bot.history().first)
+        #expect(note.isNote && note.text == "Chef sent: “Take a look”")
+        #expect(note.input.images == [photo])
+    }
+
     @Test func typedMessagesForwardWithoutTranscriptionWarning() async throws {
         let brain = try brain()
         let thread = ThreadRef(id: "target")
@@ -156,5 +188,14 @@ struct ChatTests {
         await #expect(throws: T3Error.self) { _ = try await offline.send("chat", "Hello", images: images) }
         await #expect(throws: T3Error.self) { _ = try await connection.send("chat", "Hello", on: "other", images: images) }
         #expect(TestServer.requests.isEmpty)
+    }
+
+    @Test func failedSendReportsTheReason() async throws {
+        do {
+            _ = try await connection.send("unavailable", "Test")
+            Issue.record("Expected an unavailable thread")
+        } catch let error as T3Error {
+            #expect(error.message.contains("The thread is unavailable."))
+        }
     }
 }
