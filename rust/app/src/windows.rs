@@ -127,7 +127,14 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             if view.phase == Phase::Dictating {
                 bot.act(Act::FinishDictation);
             }
-            if view.is_hands_free { show_bar(app) } else { hide_bar(app) }
+            if view.is_hands_free {
+                show_bar(app)
+            } else if cfg!(windows) && !view.shows_in_tray {
+                // Nothing would be left on the screen to open or quit it with. A Mac has the Dock.
+                app.exit(0)
+            } else {
+                hide_bar(app)
+            }
         }
         ("main", WindowEvent::Focused(true)) => hide_bar(app),
         #[cfg(windows)]
