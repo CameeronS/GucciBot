@@ -13,6 +13,9 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
         var sent: [(thread: String, message: String)] = []
         /// How often the list of threads was asked for.
         var looks = 0
+        /// The sign-in runs out right after the next message was accepted.
+        var isExpiring = false
+        var isSignedOut = false
     }
     static let state = Mutex(State())
     static var sent: [(thread: String, message: String)] { state.withLock { $0.sent } }
@@ -33,11 +36,13 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let params = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["params"] as? [String: Any]
         let args = params?["arguments"] as? [String: Any] ?? [:], thread = args["threadId"] as? String ?? ""
-        let output: [String: Any] = Self.state.withLock { state in
+        let output: [String: Any]? = Self.state.withLock { state in
+            if state.isSignedOut { return nil }
             let messages = state.sent.filter { $0.thread == thread }.map(\.message)
             switch params?["name"] as? String {
             case "t3_thread_send":
                 state.sent.append((thread, args["message"] as? String ?? ""))
+                state.isSignedOut = state.isExpiring
                 return ["threadId": thread, "runId": "\(messages.count + 1)"]
             case "t3_thread_read":
                 let items = messages.enumerated().flatMap { index, message in
@@ -53,10 +58,10 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
             default: return [:]
             }
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+        let response = HTTPURLResponse(url: request.url!, statusCode: output == nil ? 401 : 200, httpVersion: nil,
                                        headerFields: ["Mcp-Session-Id": "test", "Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: ["result": ["structuredContent": output]]))
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: ["result": ["structuredContent": output ?? [:]]]))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -65,8 +70,9 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
 /// and a provider the app uses, so it only runs on a Mac where T3Bot has been opened before.
 @Suite(.serialized, .enabled(if: FileManager.default.fileExists(atPath: AppPaths.support.appending(path: "voice").path)))
 @MainActor
-struct DeleteBotsTests {
+final class DeleteBotsTests {
     private static var mouth: Mouth?
+    private var t3 = URL(filePath: "/")
     private let bot = Bot(demo: .ready)
 
     /// The user is with T3Bot and also has Waffle, Zebra and Pumpkin.
@@ -74,9 +80,19 @@ struct DeleteBotsTests {
         ScriptedBots.state.withLock { $0 = .init(script: script) }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ScriptedBots.self]
-        // Makes a thread for a bot that has none, in place of the real t3 command.
+        // In place of the real t3 command. Makes a thread for a bot that has none, and can carry on a conversation.
         let t3 = FileManager.default.temporaryDirectory.appending(path: "t3-\(UUID())")
-        try "#!/bin/sh\necho '{\"threadId\":\"other\",\"runId\":\"0\"}'\n".write(to: t3, atomically: true, encoding: .utf8)
+        self.t3 = t3
+        try """
+            #!/bin/sh
+            echo "$1 $2 $3" >> "$0.log"
+            case "$2" in
+            send) cat >> "$0.said"; echo '{"threadId":"main","runId":"2"}' ;;
+            show) echo '{"thread":{"status":"completed","latestRunId":"2"},
+                "messages":[{"role":"assistant","runId":"2","text":"Got it the slower way."}]}' ;;
+            *) echo '{"threadId":"other","runId":"0"}' ;;
+            esac
+            """.write(to: t3, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: t3.path)
         var client = try T3Client(executable: t3.path)
         client.connection = T3Connection(origin: URL(string: "https://t3.invalid")!, token: "test", http: URLSession(configuration: config))
@@ -199,6 +215,33 @@ struct DeleteBotsTests {
         #expect(looks == 2)
         bot.draft.text = "Pasted"
         try await wait("another look") { looks == 4 }
+    }
+
+    private func commands(_ kind: String) -> Int {
+        let log = (try? String(contentsOfFile: t3.path + ".log", encoding: .utf8)) ?? ""
+        return log.split(separator: "\n").filter { $0.hasPrefix("thread \(kind)") }.count
+    }
+
+    /// T3 Code has the message already, so only the rest of the answer comes the slower way.
+    @Test func aMessageIsNotSentAgainWhenTheSignInRunsOutHalfWay() async throws {
+        try await start { _, _ in "Quick." }
+        try await type("First")
+        ScriptedBots.state.withLock { $0.isExpiring = true }
+        try await type("Second")
+        #expect(bot.lines.map(\.text) == ["First", "Quick.", "Second", "Got it the slower way."])
+        #expect(ScriptedBots.sent.filter { $0.message.hasPrefix("Second") }.count == 1 && commands("send") == 0)
+        #expect(!bot.isConnected && bot.problem == nil)
+        try await type("Third")
+        #expect(commands("send") == 1)
+    }
+
+    @Test func aMessageThatDidNotArriveIsSentTheSlowerWay() async throws {
+        try await start { _, _ in "Quick." }
+        ScriptedBots.state.withLock { $0.isSignedOut = true }
+        try await type("First")
+        #expect(bot.lines.map(\.text) == ["First", "Got it the slower way."])
+        #expect(ScriptedBots.sent.isEmpty && commands("send") == 1)
+        #expect(!bot.isConnected && bot.problem == nil)
     }
 }
 #endif

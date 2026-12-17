@@ -51,7 +51,7 @@ private final class TestServer: URLProtocol, @unchecked Sendable {
             let id = (call.args["upload"] as? [String: Any])?["name"] as? String ?? "unknown"
             output = ["attachmentId": id, "relativeUrl": "/upload/\(id)?signed=true"]
         case "t3_thread_send_attachments", "t3_thread_send":
-            output = ["threadId": "chat", "runId": "turn"]
+            output = ["threadId": call.args["threadId"] ?? "chat", "runId": "turn"]
         case "t3_thread_read":
             let last = Self.requests.last { $0.tool?.hasPrefix("t3_thread_send") == true }
             var history: [[String: String]] = []
@@ -79,6 +79,11 @@ private final class TestServer: URLProtocol, @unchecked Sendable {
             result = ["content": [["type": "text", "text": text]], "isError": true]
         case "offline": status = 503
         case "signed-out": status = 401
+        // The sign-in runs out after the first bit of the answer.
+        case "expiring" where Self.requests.filter({ $0.args["limit"] as? Int == 40 }).count > 1: status = 401
+        case "expiring" where call.tool == "t3_thread_read":
+            result = ["structuredContent": ["thread": ["status": "running", "latestRunId": "turn"],
+                                            "items": [["type": "assistant_message", "runId": "turn", "text": "One moment. Here"]]]]
         default: break
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
@@ -276,6 +281,76 @@ struct ChatTests {
         // What the command really prints for a thread that was deleted.
         let gone = "Thread old is no longer available. Thread ids belong to one environment: for a thread on a linked one, find it."
         #expect(try await wake("old", look: gone, connected: false) == "new")
+    }
+
+    /// A bot in this thread, and what its `t3` command, which can read the rest of the answer, was asked to do.
+    private func bot(in thread: String, taught: String = Brain.lesson(job: "")) throws -> (Brain, commands: () -> [String]) {
+        let file = FileManager.default.temporaryDirectory.appending(path: "t3-\(UUID().uuidString)")
+        let script = """
+            #!/bin/sh
+            cat > /dev/null
+            echo "$1 $2 $3" >> "$0.log"
+            case "$2" in
+            send) echo '{"threadId": "'$3'", "runId": "turn"}' ;;
+            show) echo '{"thread": {"status": "completed", "latestRunId": "turn"},
+                "messages": [{"role": "assistant", "runId": "turn", "text": "One moment. Here it is."}]}' ;;
+            esac
+            """
+        try Data(script.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        var client = try T3Client(executable: file.path)
+        client.connection = connection
+        let model = BrainModel(provider: "local", providerName: "Local", slug: "test", name: "Test", isLegacy: false, fastOption: nil)
+        let brain = Brain(client: client, model: model, threadId: thread, taught: taught, folder: FileManager.default.temporaryDirectory)
+        return (brain, { ((try? String(contentsOfFile: file.path + ".log", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) })
+    }
+
+    private var sends: Int { TestServer.requests.filter { $0.tool?.hasPrefix("t3_thread_send") == true }.count }
+
+    /// It used to ask again from the start, so the user and the bot saw the message twice.
+    @Test func anAnswerCarriesOnWhenTheSignInRunsOut() async throws {
+        let (brain, commands) = try bot(in: "expiring")
+        let events = Mutex<[String]>([])
+        let answer = try await brain.ask("Look", input: .typed([image()])) { event in
+            switch event {
+            case .submitted: events.withLock { $0.append("sent") }
+            case .sentence(let words): events.withLock { $0.append(words) }
+            case .passingOn: break
+            }
+        }
+        #expect(events.withLock { $0 } == ["sent", "One moment.", "Here it is."])
+        #expect(answer.text == "One moment. Here it is." && answer.status == "completed")
+        #expect(sends == 1 && commands() == ["thread show expiring"])
+        // The app gives up the connection, and what comes next goes the slower way.
+        #expect(await brain.isSignedOut)
+        await brain.use(nil)
+        #expect(await !brain.isSignedOut)
+        _ = try await brain.receive("Hi", from: "Max", named: "T3Bot")
+        #expect(sends == 1 && commands().filter { $0 == "thread send expiring" }.count == 1)
+    }
+
+    @Test func aMessageFromAnotherBotIsNotSentAgainEither() async throws {
+        let (brain, commands) = try bot(in: "expiring")
+        #expect(try await brain.receive("Hi", from: "Max", named: "T3Bot").text == "One moment. Here it is.")
+        #expect(sends == 1 && commands() == ["thread show expiring"])
+    }
+
+    @Test func aMessageThatWasNotAcceptedIsLeftToTheApp() async throws {
+        let (brain, commands) = try bot(in: "signed-out")
+        await #expect(throws: T3Connection.SignedOut.self) { _ = try await brain.ask("Hi") { _ in } }
+        #expect(commands().isEmpty)
+        await brain.use(nil)
+        #expect(try await brain.ask("Hi") { _ in }.status == "completed")
+        #expect(commands().filter { $0 == "thread send signed-out" }.count == 1)
+    }
+
+    /// The app has to hear that the sign-in ran out, without the bot being taught twice.
+    @Test func newInstructionsAreNotSentAgainEither() async throws {
+        let (brain, commands) = try bot(in: "expiring", taught: "old")
+        await #expect(throws: T3Connection.SignedOut.self) { try await brain.prepare() }
+        await brain.use(nil)
+        #expect(try await brain.prepare() == "expiring")
+        #expect(sends == 1 && !commands().contains("thread send expiring"))
     }
 
     @Test func theBotHearsWhatWasNotCarriedOutButTheUserDoesNot() async throws {

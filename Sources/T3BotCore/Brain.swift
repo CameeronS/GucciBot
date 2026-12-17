@@ -79,6 +79,8 @@ public actor Brain {
     private var isAway = false
     private var toldOverview: String?
     private var isAnswering = false
+    /// T3 Code turned the direct connection down while the brain was reading an answer, so the app should give it up.
+    public private(set) var isSignedOut = false
 
     /// `taught` is what `taught` was when the saved thread was last used.
     public init(
