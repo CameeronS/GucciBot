@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 /// A bot's draft survives minimizing, opening settings, switching bots and failed uploads.
 @MainActor final class ChatDraft: ObservableObject {
     @Published var text = ""
+    /// Keep the microphone's provisional words separate until the user accepts them.
+    @Published var dictation: String?
     @Published var images: [ChatImage] = []
     @Published var problem: String?
     @Published var isSending = false
@@ -13,10 +15,17 @@ import UniformTypeIdentifiers
     var destination: Overview.Contact?
 
     var isEmpty: Bool { images.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var canSend: Bool { !isEmpty && !isSending && !isImporting }
+    var canSend: Bool { !isEmpty && !isSending && !isImporting && dictation == nil }
     var canAttach: Bool { !isImporting && !isSending && images.count < ChatImage.maxCount }
 
+    var displayText: String {
+        guard let words = dictation, !words.isEmpty else { return text }
+        let space = text.last.map { !$0.isWhitespace } == true ? " " : ""
+        return text + space + words
+    }
+
     func clear() {
+        dictation = nil
         (text, images, problem, isSending, destination) = ("", [], nil, false, nil)
     }
 

@@ -5,7 +5,6 @@ struct Composer: View {
     @ObservedObject var bot: Bot
     @ObservedObject var draft: ChatDraft
     var isDropping: Bool
-    var startCall: () -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var choosing = false
 
@@ -35,8 +34,8 @@ struct Composer: View {
                     if canSend { bot.submit() }
                 }
                 .overlay(alignment: .topLeading) {
-                    if draft.text.isEmpty {
-                        Text("Message \(bot.contact?.name ?? bot.name)…")
+                    if draft.displayText.isEmpty {
+                        Text(bot.isDictating ? bot.status : "Message \(bot.contact?.name ?? bot.name)…")
                             .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
                             .allowsHitTesting(false)
                     }
@@ -78,61 +77,43 @@ struct Composer: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if bot.isHandsFree {
-            if bot.phase == .listening && !bot.isMicrophoneMuted && draft.isEmpty {
-                SoundLevel(meter: bot.meter, color: .secondary).frame(width: 62, height: 22)
-            }
-            MuteButton(bot: bot)
-            HangUpButton(bot: bot)
-        }
-        if bot.phase == .thinking || bot.phase == .speaking {
+        if bot.isDictating {
+            DictationControls(bot: bot)
+        } else if bot.phase == .thinking || bot.phase == .speaking {
             Button(action: bot.stopTalking) {
                 Label("Stop", systemImage: "stop.fill")
             }
             .buttonStyle(RoundControl(prominent: true))
             .help("Stop reply")
-        } else if bot.phase == .listening && !bot.isHandsFree {
-            SoundLevel(meter: bot.meter, color: .secondary).frame(width: 72, height: 22)
-            Button(action: bot.stopListening) {
-                Label("Send Recording", systemImage: "arrow.up")
+        } else {
+            if bot.canDictate {
+                Button(action: bot.startDictation) { Label("Dictate", systemImage: "mic") }
+                    .buttonStyle(RoundControl())
+                    .help("Dictate into this message")
             }
-            .buttonStyle(RoundControl(prominent: true)).help("Send Recording")
-        } else if !draft.isEmpty {
             Button(action: bot.submit) { Label("Send Message", systemImage: "arrow.up") }
-                .buttonStyle(RoundControl(prominent: true)).disabled(!canSend)
+                .buttonStyle(RoundControl(prominent: canSend)).disabled(!canSend)
                 .help("Send Message (Return)")
-        } else if !bot.hasMicrophoneAccess {
-            MicrophoneAccessButton().buttonStyle(RoundControl())
-        } else if !bot.isHandsFree {
-            Button(action: bot.primaryAction) { Label("Talk", systemImage: "mic") }
-                .buttonStyle(RoundControl()).disabled(!bot.isUsable)
-                .help("Talk or hold \(bot.shortcut.label)")
-            Button(action: startCall) {
-                HStack(spacing: 6) {
-                    Image(systemName: "phone.fill").font(.system(size: 13))
-                    Text("Hands-free").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                }
-                .padding(.horizontal, 14).frame(height: 34)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(CallButtonStyle())
-            .disabled(!bot.isUsable)
-            .help("Start a hands-free call")
         }
     }
 }
 
-private struct CallButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
+struct DictationControls: View {
+    @ObservedObject var bot: Bot
+    var diameter: CGFloat = 34
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(scheme == .dark ? .black : .white)
-            .background(scheme == .dark ? Color.white : Color(white: 0.12), in: Capsule())
-            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.65 : hovering ? 0.86 : 1)
-            .onHover { hovering = $0 }
+    var body: some View {
+        Button(action: bot.cancelDictation) { Label("Cancel Dictation", systemImage: "xmark") }
+            .buttonStyle(RoundControl(diameter: diameter)).help("Cancel Dictation")
+            .keyboardShortcut(.cancelAction)
+        if bot.phase == .dictating {
+            Button(action: bot.finishDictation) { Label("Finish Dictation", systemImage: "checkmark") }
+                .buttonStyle(RoundControl(diameter: diameter, prominent: true))
+                .help("Finish dictation and edit the text")
+        } else {
+            ProgressView().controlSize(.small).frame(width: diameter, height: diameter)
+                .accessibilityLabel("Transcribing")
+        }
     }
 }
 
@@ -217,28 +198,58 @@ struct MessageField: NSViewRepresentable {
         guard let editor = scroll.documentView as? Editor else { return }
         editor.draft = draft
         editor.submit = submit
-        editor.isEditable = !draft.isSending
-        if editor.string != draft.text && !editor.hasMarkedText() {
-            editor.string = draft.text
-            editor.undoManager?.removeAllActions(withTarget: editor)
-        }
+        editor.display(draft)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        let bounds = (draft.text + " ").boundingRect(
+        let bounds = (draft.displayText + " ").boundingRect(
             with: .init(width: width, height: 120), options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: Self.font])
         return CGSize(width: width, height: min(112, max(20, ceil(bounds.height))))
     }
 
-    final class Editor: NSTextView {
-        weak var draft: ChatDraft?
+    final class Editor: NSTextView, NSTextStorageDelegate {
+        weak var draft: ChatDraft? {
+            didSet { if oldValue !== draft { textStorage?.delegate = self } }
+        }
         var submit: (() -> Void)?
+        private var beforeDictation: String?
+        private var updating = false
 
-        override func didChangeText() {
-            super.didChangeText()
-            draft?.text = string
+        func display(_ draft: ChatDraft) {
+            updating = true
+            defer { updating = false }
+            isEditable = !draft.isSending && draft.dictation == nil
+            guard !hasMarkedText() else { return }
+            if draft.dictation != nil {
+                if beforeDictation == nil { beforeDictation = draft.text }
+                if string != draft.displayText { string = draft.displayText }
+                scrollRangeToVisible(NSRange(location: string.utf16.count, length: 0))
+            } else if let original = beforeDictation {
+                beforeDictation = nil
+                string = draft.text.hasPrefix(original) ? original : draft.text
+                let end = NSRange(location: string.utf16.count, length: 0)
+                setSelectedRange(end)
+                // Insert the final words once, so Undo removes the dictation in one step.
+                if draft.text != string {
+                    breakUndoCoalescing()
+                    insertText(String(draft.text.dropFirst(original.count)), replacementRange: end)
+                    breakUndoCoalescing()
+                }
+                window?.makeFirstResponder(self)
+            } else if string != draft.text {
+                string = draft.text
+                undoManager?.removeAllActions(withTarget: self)
+            }
+        }
+
+        // AppKit also edits the storage directly for Undo and Redo.
+        func textStorage(_ storage: NSTextStorage, didProcessEditing actions: NSTextStorageEditActions,
+                         range: NSRange, changeInLength: Int) {
+            guard !updating, actions.contains(.editedCharacters), let draft, draft.dictation == nil,
+                  draft.text != storage.string else { return }
+            draft.text = storage.string
         }
 
         override func insertNewline(_ sender: Any?) {

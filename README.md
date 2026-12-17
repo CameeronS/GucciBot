@@ -19,8 +19,11 @@ The first launch downloads about 550 MB of speech models and asks for microphone
 If you decline, you can still type and attach images. Allow access in System Settings and
 reopen T3Bot when you want to use voice.
 
-- **Hold Control-Option-Space** in any app, talk, then let go. Press the hotkey while T3Bot is
-  speaking to interrupt it. In chat you can also click the microphone, talk and click the up arrow.
+- **Hold Control-Option-Space** in any app to talk directly to T3Bot. Release the keys to send
+  what you said. Press the hotkey while T3Bot is speaking to interrupt it.
+- **Click the microphone in the message box** to dictate. Words appear as you speak. Click the
+  checkmark to keep them in your draft, or × to cancel. T3Bot transcribes on your Mac.
+  Click the up arrow or press Return when you're ready to send.
 - **Type a message** and press Return to send. Shift-Return adds a line. Typed replies appear quietly
   in chat unless you're on a hands-free call. Unsent drafts stay with their bot while you switch.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
@@ -33,8 +36,10 @@ job, icon, brain and voice. Closing the window leaves T3Bot running.
 
 ### Hands-free calls
 
-Click **Hands-free** to start a call. T3Bot replies when you pause, and you can talk over it to cut
-in. "Mm-hm" and "okay" don't stop it. Hands-free turns off after five quiet minutes and is always off
+Click the **Hands-free** phone beside the bot’s name to start a call while keeping the chat open.
+The waveform, mute button and red end-call button appear in the header. You can still type and
+attach images during a call. T3Bot replies when you pause, and you can talk over it to cut in.
+"Mm-hm" and "okay" don't stop it. Hands-free turns off after five quiet minutes and is always off
 when the app starts.
 
 Minimizing the chat brings up a floating bar. Drag it by any part to move it, and it stays where you put it. Click the face to change

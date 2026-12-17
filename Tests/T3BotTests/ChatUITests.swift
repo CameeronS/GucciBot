@@ -106,6 +106,129 @@ struct ChatUITests {
     }
 
     #if DEBUG
+    /// Two different buffers let us tell the interim transcript from the final one.
+    private struct Dictation: DictationInput {
+        func nextPreview() -> [Float]? { [1] }
+        var result: [Float]? = [2]
+        var transcript: @Sendable ([Float]) async throws -> String = { $0 == [1] ? "check" : "check the layout." }
+        func start(onLevel: @escaping @Sendable (Float) -> Void) throws { onLevel(0.75) }
+        func stop() -> [Float]? { result }
+        func words(in audio: [Float]) async throws -> String { try await transcript(audio) }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(condition())
+    }
+
+    @Test func dictationPreviewsInTheEditorAndWaitsForSend() async throws {
+        let bot = Bot(demo: .ready)
+        bot.talk(to: bot.contacts.first)
+        let draft = bot.draft
+        let image = try ChatImage(data: imageData(), name: "Layout.png")
+        draft.images = [image]
+        draft.text = "Please"
+        let win = chatWindow(bot)
+        defer { win.close() }
+        let view = try #require(win.contentView)
+        view.layoutSubtreeIfNeeded()
+        let editor = try #require(find(MessageField.Editor.self, in: view))
+        bot.beginDictation(Dictation())
+        defer { bot.cancelDictation() }
+        bot.stopListening() // A hotkey release must never submit a dictation.
+        #expect(bot.phase == .dictating && !bot.isHandsFree)
+        #expect(!bot.canSubmit && !draft.canSend)
+        try await waitUntil { editor.string == "Please check" }
+        #expect(bot.meter.level == 0.75 && !editor.isEditable && draft.text == "Please")
+        bot.finishDictation()
+        #expect(bot.phase == .transcribing && !bot.canSubmit && bot.meter.level == 0)
+        try await waitUntil { editor.string == "Please check the layout." && editor.isEditable }
+        #expect(bot.phase == .ready && bot.lines.isEmpty && !bot.isHandsFree)
+        #expect(draft.text == editor.string && draft.canSend)
+        #expect(bot.contact?.thread == bot.contacts.first?.thread)
+        #expect(draft.images.map(\.id) == [image.id])
+        #expect(editor.selectedRange().location == editor.string.utf16.count)
+        editor.undoManager?.undo()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(editor.string == "Please")
+        #expect(draft.text == "Please")
+        editor.undoManager?.redo()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(editor.string == "Please check the layout.")
+        #expect(draft.text == "Please check the layout.")
+    }
+
+    @Test func cancellingDictationDiscardsLateWordsAndKeepsTheDraft() async throws {
+        let bot = Bot(demo: .ready)
+        let draft = bot.draft
+        draft.text = "Caption\n"
+        // Hold the final pass until a second recording has started. A running recognizer
+        // can still return a result after the user has cancelled it.
+        let (calls, started) = AsyncStream<CheckedContinuation<String, Never>>.makeStream()
+        defer { started.finish() }
+        bot.beginDictation(Dictation(transcript: { _ in
+            await withCheckedContinuation { started.yield($0) }
+        }))
+        bot.finishDictation()
+        var iterator = calls.makeAsyncIterator()
+        let result = await iterator.next()
+        bot.cancelDictation()
+        #expect(bot.phase == .ready && draft.dictation == nil && draft.text == "Caption\n")
+        bot.beginDictation(Dictation())
+        result?.resume(returning: "stale words")
+        bot.finishDictation()
+        try await waitUntil { bot.phase == .ready }
+        #expect(draft.text == "Caption\ncheck the layout." && bot.lines.isEmpty)
+        bot.beginDictation(Dictation())
+        bot.cancelDictation()
+        #expect(bot.canDictate && draft.canSend && bot.meter.level == 0)
+        #expect(draft.text == "Caption\ncheck the layout.")
+    }
+
+    @Test func silentOrFailedDictationLeavesTheCaptionAlone() async throws {
+        let bot = Bot(demo: .ready)
+        let draft = bot.draft
+        draft.text = "Keep this"
+        for input in [Dictation(result: nil), Dictation(transcript: { _ in "" }),
+                      Dictation(transcript: { _ in throw T3Error("Recognition failed") })] {
+            bot.beginDictation(input)
+            bot.finishDictation()
+            try await waitUntil { bot.phase == .ready }
+            #expect(draft.problem != nil && draft.dictation == nil && draft.text == "Keep this")
+            #expect(bot.canDictate && draft.canSend && bot.lines.isEmpty)
+        }
+    }
+
+    @Test func finishKeepsThePreviewIfTheLastPassFails() async throws {
+        let bot = Bot(demo: .ready)
+        bot.beginDictation(Dictation(transcript: { buffer in
+            if buffer == [1] { return "Check the layout" }
+            throw T3Error("Recognition failed")
+        }))
+        defer { bot.cancelDictation() }
+        try await waitUntil { bot.draft.displayText == "Check the layout" }
+        bot.finishDictation()
+        try await waitUntil { bot.phase == .ready }
+        #expect(bot.draft.text == "Check the layout" && bot.draft.problem != nil)
+        #expect(bot.draft.canSend && bot.lines.isEmpty)
+    }
+
+    @Test func dictationDoesNotCompeteForTheMicrophone() {
+        for bot in [Bot(demo: .listening, handsFree: true), Bot(demo: .listening, handsFree: true, muted: true),
+                    Bot(demo: .listening), Bot(demo: .speaking), Bot(demo: .thinking)] {
+            let phase = bot.phase
+            bot.beginDictation(Dictation())
+            #expect(!bot.canDictate && bot.phase == phase && bot.draft.dictation == nil)
+        }
+        let bot = Bot(demo: .ready)
+        bot.show(.ready, [], false, microphone: false)
+        bot.beginDictation(Dictation())
+        #expect(!bot.canDictate && bot.canSubmit && bot.phase == .ready)
+    }
+
     private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
         if let match = view as? T { return match }
         for child in view.subviews {
@@ -139,6 +262,52 @@ struct ChatUITests {
             try await Task.sleep(for: .milliseconds(20))
         }
         Issue.record("Expected sidebar visibility \(visible)")
+    }
+
+    @Test(arguments: [true, false])
+    func voiceControlsFitBesideTheBotName(sidebar: Bool) async throws {
+        let bot = Bot(demo: .ready, lines: [.init(isUser: true, text: "Hello")])
+        bot.show("Another bot with a much longer name", nil, others: sidebar ? ["Chef"] : [])
+        let win = chatWindow(bot)
+        defer { win.close() }
+        let view = try #require(win.contentView)
+        view.layoutSubtreeIfNeeded()
+        let split = try #require(find(NSSplitView.self, in: view))
+        try await waitForSidebar(in: split, visible: sidebar)
+        let toolbar = try #require(win.toolbar)
+        try await waitUntil { toolbar.visibleItems?.contains(where: { $0.view != nil }) == true }
+        let buttonCount = try #require(toolbar.visibleItems).compactMap(\.view).count
+        win.setContentSize(.init(width: sidebar ? 556 : 400, height: 420))
+        for (phase, muted) in [(Bot.Phase.ready, false), (.listening, false), (.listening, true),
+                               (.dictating, false), (.ready, false)] {
+            bot.show(phase, bot.lines, phase == .listening, muted: muted)
+            try await Task.sleep(for: .milliseconds(120))
+            view.layoutSubtreeIfNeeded()
+            let visible = try #require(toolbar.visibleItems).compactMap(\.view)
+            #expect(visible.count >= buttonCount, "Toolbar items overflowed in \(phase)")
+            let frames = visible.map { $0.convert($0.bounds, to: nil) }.filter { !$0.isEmpty }.sorted { $0.minX < $1.minX }
+            for (a, b) in zip(frames, frames.dropFirst()) {
+                #expect(!a.intersects(b), "Toolbar items overlapped in \(phase)")
+            }
+        }
+    }
+
+    @Test func minimizingKeepsDictationAvailableAndClosingStopsTheMic() async throws {
+        let bot = Bot(demo: .ready), panel = CallPanel()
+        let win = chatWindow(bot, panel: panel)
+        defer { panel.window?.close(); win.close() }
+        win.contentView?.layoutSubtreeIfNeeded()
+        let bar = try #require(panel.window)
+        bar.alphaValue = 0
+        bar.ignoresMouseEvents = true
+        bot.beginDictation(Dictation())
+        defer { bot.cancelDictation() }
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: win)
+        #expect(bar.isVisible && bot.phase == .dictating && !bot.isHandsFree)
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: win)
+        #expect(!bar.isVisible && bot.phase == .transcribing)
+        try await waitUntil { bot.phase == .ready }
+        #expect(bot.lines.isEmpty && bot.draft.text == "check the layout.")
     }
 
     @Test(arguments: [false, true], [false, true])

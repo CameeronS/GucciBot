@@ -5,7 +5,7 @@ import T3BotCore
 /// The whole loop: talk, and hear T3 Code answer.
 @MainActor
 final class Bot: ObservableObject {
-    enum Phase: Equatable { case loading(String), ready, listening, thinking, speaking, broken(String) }
+    enum Phase: Equatable { case loading(String), ready, listening, dictating, transcribing, thinking, speaking, broken(String) }
 
     /// How long a silence means "I'm done talking" in hands-free mode.
     enum Pause: Double, CaseIterable {
@@ -67,6 +67,7 @@ final class Bot: ObservableObject {
     }()
 
     private var ears: Ears?
+    private var dictationInput: (any DictationInput)?
     private var mouth: Mouth?
     private var client: T3Client?
     /// The bots that have been talked to since the app started.
@@ -130,7 +131,8 @@ final class Bot: ObservableObject {
             .init(thread: .init(id: "2"), name: "Login screen", machine: "This Mac"),
             .init(thread: .init(id: "3", environment: "studio"), name: "Release checklist", machine: "Studio"),
         ] : []
-        if phase == .listening && !muted {
+        meter.reset()
+        if (phase == .listening || phase == .dictating) && !muted {
             for value: Float in [0, 0.1, 0.28, 0.6, 0.34, 0.95, 0.53, 0.3, 0.16, 0.32, 0.67, 0.85, 0.4, 0.16, 0.45, 0.3, 0.15, 0] {
                 meter.level = value
             }
@@ -395,12 +397,97 @@ final class Bot: ObservableObject {
         }
     }
 
+    // MARK: Dictation
+
+    var isDictating: Bool { phase == .dictating || phase == .transcribing }
+    var canDictate: Bool { phase == .ready && hasMicrophoneAccess && !isHandsFree && !draft.isSending }
+
+    func startDictation() {
+        if let ears { beginDictation(ears) }
+    }
+
+    /// The chat mic only edits a draft. In particular, releasing the global hotkey must never send it.
+    func beginDictation(_ input: any DictationInput) {
+        guard canDictate else { return }
+        do {
+            try input.start { [weak self] level in
+                Task { @MainActor in
+                    if self?.phase == .dictating { self?.meter.level = level }
+                }
+            }
+        } catch {
+            draft.problem = error.localizedDescription
+            return
+        }
+        dictationInput = input
+        draft.problem = nil
+        draft.dictation = ""
+        phase = .dictating
+        turn = Task { [draft] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(850))
+                guard !Task.isCancelled else { return }
+                guard let audio = input.nextPreview() else { continue }
+                if let words = try? await input.words(in: audio), !Task.isCancelled,
+                   !words.isEmpty, words != draft.dictation {
+                    draft.dictation = words
+                }
+            }
+        }
+    }
+
+    func finishDictation() {
+        guard phase == .dictating, let input = dictationInput else { return }
+        let preview = turn
+        preview?.cancel()
+        dictationInput = nil
+        meter.reset()
+        let audio = input.stop()
+        phase = .transcribing
+        turn = Task { [draft] in
+            var words = ""
+            do {
+                await preview?.value
+                try Task.checkCancellation()
+                words = if let audio { try await input.words(in: audio) } else { "" }
+                try Task.checkCancellation()
+            } catch {
+                if Task.isCancelled { return }
+                draft.problem = error.localizedDescription
+            }
+            if !words.isEmpty {
+                draft.dictation = words
+            } else if draft.dictation?.isEmpty == false {
+                draft.problem = "I couldn’t finish transcribing. Check the preview before sending."
+            } else if draft.problem == nil {
+                draft.problem = "I didn’t hear any words. Try dictating again."
+            }
+            draft.text = draft.displayText
+            draft.dictation = nil
+            settle()
+        }
+    }
+
+    func cancelDictation() {
+        guard isDictating else { return }
+        discardDictation()
+        settle()
+    }
+
+    private func discardDictation() {
+        turn?.cancel()
+        _ = dictationInput?.stop()
+        dictationInput = nil
+        meter.reset()
+        draft.dictation = nil
+    }
+
     // MARK: Talking
 
     /// Starts recording until `stopListening()`. In hands-free mode it's listening already, so this only
     /// makes the bot stop talking.
     func startListening() {
-        guard let ears, let mouth, brain != nil, !(phase == .listening && call == nil) else { return }
+        guard !isDictating, let ears, let mouth, brain != nil, !(phase == .listening && call == nil) else { return }
         if case .loading = phase { return }
         if call != nil { toldEverything() }
         cutIn(mouth)
@@ -445,6 +532,8 @@ final class Bot: ObservableObject {
     func primaryAction() {
         switch phase {
         case .ready: startListening()
+        case .dictating: finishDictation()
+        case .transcribing: break
         case .listening: isHandsFree ? hangUp() : stopListening()
         case .thinking, .speaking: stopTalking()
         case .loading, .broken: break
@@ -467,6 +556,7 @@ final class Bot: ObservableObject {
     }
 
     private func interrupt(_ mouth: Mouth) {
+        if isDictating { discardDictation() }
         turn?.cancel()
         // News or an answer they talked over before it made a sound comes up again later.
         let heard = !mouth.heardOfReply.isEmpty
@@ -498,7 +588,7 @@ final class Bot: ObservableObject {
     // MARK: Hands-free
 
     func setHandsFree(_ on: Bool) {
-        guard let mouth, let ears, brain != nil, on != isHandsFree else { return }
+        guard !isDictating, let mouth, let ears, brain != nil, on != isHandsFree else { return }
         isHandsFree = on
         if on {
             getReady()
@@ -799,14 +889,14 @@ final class Bot: ObservableObject {
         // bots. Its confirmation must not change the new conversation or resume playback.
         fileWork()
         let owner = turn
-        var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true }
+        var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true && !isDictating }
+        var isTalking: Bool { isDictating || (phase == .listening && (call == nil || isHearingSpeech)) }
         /// Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot
         /// that wrote it hears why, so it can try again or tell them.
         func refuse(_ line: String, _ reason: String, said: String, canRetry: Bool = true) {
             let from = roster[speaker]?.name ?? "A bot"
             problem = stillHere ? reason : "\(from): \(reason)"
             // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
-            let isTalking = phase == .listening && (call == nil || isHearingSpeech)
             if aloud, !isTalking { mouth.say("Sorry, \(stillHere ? "I" : from) \(said).") }
             let why = "\(line) wasn't carried out. \(reason)"
                 + (canRetry ? "" : " It may have arrived all the same, so don't send it again unless the user agrees.")
@@ -845,7 +935,7 @@ final class Bot: ObservableObject {
                     setIcon(new, subject)
                 } catch {
                     problem = error.localizedDescription
-                    if aloud { mouth.say("Sorry, that picture didn't work.") }
+                    if aloud, !isTalking { mouth.say("Sorry, that picture didn't work.") }
                 }
             case .send(let name, let message):
                 guard let sender = roster[speaker], let to = roster.named(Look.tidy(name)), to.id != speaker else {
@@ -859,7 +949,7 @@ final class Bot: ObservableObject {
                 }
                 guard exchanges < Self.mostExchanges else {
                     let warning = "We've gone back and forth a lot, so I'll stop here unless you want more."
-                    if aloud { mouth.say(warning) } else { problem = warning }
+                    if aloud, !isTalking { mouth.say(warning) } else { problem = warning }
                     return
                 }
                 if stillHere {

@@ -65,6 +65,7 @@ import T3BotCore
     }
 
     @objc private func closing() {
+        bot?.finishDictation()
         if bot?.isHandsFree == true { show() } else { hide() }
     }
 
@@ -189,7 +190,9 @@ struct CallBar: View {
                 .buttonStyle(RoundControl(diameter: 40)).help("Settings")
             Button(action: chat) { Label("Open Chat", systemImage: "ellipsis.bubble") }
                 .buttonStyle(RoundControl(diameter: 40)).help("Open Chat")
-            if bot.isHandsFree {
+            if bot.isDictating {
+                DictationControls(bot: bot, diameter: 40)
+            } else if bot.isHandsFree {
                 MuteButton(bot: bot, diameter: 40)
                 HangUpButton(bot: bot, diameter: 40)
             } else if !bot.hasMicrophoneAccess && bot.phase == .ready {
@@ -234,7 +237,7 @@ struct CallBar: View {
         .contextMenu {
             if bot.phase == .thinking || bot.phase == .speaking { Button("Stop Reply", action: bot.stopTalking) }
             Button("Open Chat", action: chat)
-            if !bot.isHandsFree { Button("Hide Bar", action: hide) }
+            if !bot.isHandsFree && !bot.isDictating { Button("Hide Bar", action: hide) }
         }
     }
 }

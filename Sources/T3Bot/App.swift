@@ -55,7 +55,8 @@ struct T3BotApp: App {
         switch bot.phase {
         case .loading: "ellipsis.circle"
         case .ready: "waveform"
-        case .listening: bot.isMicrophoneMuted ? "mic.slash.fill" : "mic.fill"
+        case .listening, .dictating: bot.isMicrophoneMuted ? "mic.slash.fill" : "mic.fill"
+        case .transcribing: "text.cursor"
         case .thinking: "brain"
         case .speaking: "speaker.wave.2.fill"
         case .broken: "exclamationmark.triangle"
@@ -85,7 +86,10 @@ private struct MenuItems: View {
             }
             .disabled(!bot.isUsable)
         }
-        if bot.isHandsFree {
+        if bot.isDictating {
+            if bot.phase == .dictating { Button("Finish Dictation", action: bot.finishDictation) }
+            Button("Cancel Dictation", action: bot.cancelDictation)
+        } else if bot.isHandsFree {
             Button(bot.isMicrophoneMuted ? "Unmute Microphone" : "Mute Microphone", action: bot.toggleMute)
             Button("End Call", action: bot.hangUp)
         } else if bot.hasMicrophoneAccess {
