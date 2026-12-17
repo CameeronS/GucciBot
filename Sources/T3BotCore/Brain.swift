@@ -241,10 +241,15 @@ public actor Brain {
         return try await task.value
     }
 
+    /// The saved thread, or nil when it's gone. Not being able to reach it isn't the same, so then this throws.
+    private func look(forSaved thread: String) async throws -> T3Client.Snapshot? {
+        do { return try await client.show(thread, messages: 1) } catch let error as T3Error where error.isMissingThread { return nil }
+    }
+
     private func makeReady() async throws -> String {
         if let threadId, isReady { return threadId }
         let lesson = Self.lesson(job: job), instructions = Self.instructions(job: job)
-        if let threadId, let found = try? await client.show(threadId, messages: 1),
+        if let threadId, let found = try await look(forSaved: threadId),
            // Only the direct connection can reopen an archived chat. Without it, start a new one.
            client.connection != nil || found.thread.archived != true {
             isAway = found.thread.archived == true
