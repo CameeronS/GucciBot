@@ -1,7 +1,8 @@
-# T3Bot's logic in Rust
+# T3Bot in Rust
 
 The start of T3Bot for Mac and Windows. `core` holds everything that has no sound or window: talking to
-T3 Code, the bots and their messages, the sign-in. The Swift app in `Sources` is still the one to use.
+T3 Code, the bots and their messages, the sign-in. `app` is the app itself, made with Tauri. The Swift app in
+`Sources` is still the one to use.
 
 ```sh
 cargo test                                             # in this folder
@@ -11,3 +12,35 @@ cargo run --example live -- /tmp/some-folder           # a short talk with the r
 
 `parity/record.sh` runs the Swift code over written and made-up cases and saves its answers in
 `parity/golden.json`. Whatever then fails in Rust is what still has to be carried over.
+
+## The app
+
+```sh
+cargo run -p t3bot                                     # the real thing
+cargo run -p t3bot -- --demo chat                      # one screen in a made-up state, without T3 Code
+cargo build --release -p t3bot                         # a small program, without the demos
+./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
+```
+
+The demos are in `app/src/demo.rs`. `--demo settings` opens the settings and `--demo call` the call bar, and
+their menus and windows work as usual. Only one T3Bot runs at a time: starting a second one brings the first
+to the front.
+
+`look.sh` can also compare the screens with the Swift ones. First draw those with
+`swift run T3Bot --snapshot /tmp/swift`, then pass that folder and, if you like, the names of some screens:
+`./app/look/look.sh /tmp/look /tmp/swift chat settings`.
+
+- `src/main.rs` starts everything and has the commands the pages can call.
+- `src/windows.rs` has the chat, the settings and the call bar, and `src/menus.rs` the tray and the menu bar.
+- `src/bot.rs` has the bots, and `src/view.rs` what the pages show and what the user can do there.
+- `ui` has the pages. They only get the permissions in `capabilities`.
+
+To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the `PATH`, and run:
+
+```sh
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
+cargo build --release -p t3bot --target x86_64-pc-windows-gnullvm
+```
+
+The program needs the DLLs next to it in the `release` folder.
