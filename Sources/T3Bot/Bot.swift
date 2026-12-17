@@ -102,13 +102,23 @@ final class Bot: ObservableObject {
         for other in others { roster.add(name: other, job: "Help the user with what a \(other.lowercased()) knows", voices: []) }
     }
 
-    func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool) {
+    func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool, muted: Bool = false, connected: Bool = true) {
         (self.phase, self.lines, isHandsFree) = (phase, lines, handsFree)
+        isMicrophoneMuted = muted
+        isConnected = connected
         models = BrainModel.available()
         modelId = BrainModel.preferred(from: models, saved: nil)?.id ?? ""
-        voices = [voice]
-        contacts = [.init(thread: .init(id: "1"), name: "Bot Builder", machine: "This Mac")]
-        contact = lines.isEmpty ? nil : contacts[0]
+        voices = [voice, "Alfie", "Zoey"]
+        contacts = connected ? [
+            .init(thread: .init(id: "1"), name: "Bot Builder", machine: "This Mac"),
+            .init(thread: .init(id: "2"), name: "Login screen", machine: "This Mac"),
+            .init(thread: .init(id: "3", environment: "studio"), name: "Release checklist", machine: "Studio"),
+        ] : []
+        if phase == .listening && !muted {
+            for value: Float in [0, 0.1, 0.28, 0.6, 0.34, 0.95, 0.53, 0.3, 0.16, 0.32, 0.67, 0.85, 0.4, 0.16, 0.45, 0.3, 0.15, 0] {
+                meter.level = value
+            }
+        }
     }
     #endif
 
@@ -328,7 +338,7 @@ final class Bot: ObservableObject {
 
     func stopListening() {
         guard phase == .listening, call == nil, let ears, let mouth, let brain else { return }
-        meter.level = 0
+        meter.reset()
         guard let audio = ears.stop() else { return settle() }
         phase = .thinking
         let began = Timing()
@@ -457,7 +467,7 @@ final class Bot: ObservableObject {
         call = nil
         mouth.lower(false)
         mouth.hangUp()
-        meter.level = 0
+        meter.reset()
         isHearingSpeech = false
     }
 

@@ -170,7 +170,18 @@ private struct Blinks: TimelineSchedule {
 
 /// How loud the microphone is. Kept apart from `Bot` so only the face redraws as it changes.
 @MainActor final class Meter: ObservableObject {
-    @Published var level: Float = 0
+    private(set) var samples = Array(repeating: Float(0), count: 18)
+    @Published var level: Float = 0 {
+        didSet {
+            samples.removeFirst()
+            samples.append(level)
+        }
+    }
+
+    func reset() {
+        samples = Array(repeating: 0, count: samples.count)
+        level = 0
+    }
 }
 
 /// A bot's chosen icon, or its own face without one.

@@ -37,12 +37,15 @@ enum Main {
 struct T3BotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var bot = Bot()
+    @StateObject private var panel = CallPanel()
     @AppStorage("showInMenuBar") private var showInMenuBar = true
 
     var body: some Scene {
-        Window("T3Bot", id: "main") { MainWindow(bot: bot) }
-            .defaultSize(width: 980, height: 620)
-        MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot) } label: {
+        Window("T3Bot", id: "main") { MainWindow(bot: bot, panel: panel) }
+            .defaultSize(width: 640, height: 600)
+            .windowToolbarStyle(.unified(showsTitle: false))
+        Settings { SettingsPanel(bot: bot).frame(width: 480, height: 590) }
+        MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot, panel: panel) } label: {
             Image(systemName: icon).accessibilityLabel(bot.name)
         }
     }
@@ -51,7 +54,7 @@ struct T3BotApp: App {
         switch bot.phase {
         case .loading: "ellipsis.circle"
         case .ready: "waveform"
-        case .listening: "mic.fill"
+        case .listening: bot.isMicrophoneMuted ? "mic.slash.fill" : "mic.fill"
         case .thinking: "brain"
         case .speaking: "speaker.wave.2.fill"
         case .broken: "exclamationmark.triangle"
@@ -66,14 +69,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct MenuItems: View {
     @ObservedObject var bot: Bot
+    let panel: CallPanel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(bot.status)
         Divider()
         Button("Open \(bot.name)") {
-            openWindow(id: "main")
-            NSApp.activate()
+            panel.restore { openWindow(id: "main") }
         }
         if bot.roster.bots.count > 1 {
             Picker("Talk to", selection: Binding(get: { bot.roster.currentId }, set: bot.switchTo)) {
@@ -81,9 +84,15 @@ private struct MenuItems: View {
             }
             .disabled(!bot.isUsable)
         }
-        Toggle("Hands-free", isOn: Binding(get: { bot.isHandsFree }, set: bot.setHandsFree)).disabled(!bot.isUsable)
+        if bot.isHandsFree {
+            Button(bot.isMicrophoneMuted ? "Unmute Microphone" : "Mute Microphone", action: bot.toggleMute)
+            Button("End Call", action: bot.hangUp)
+        } else {
+            Button("Start Hands-free") { panel.startCall(bot) }.disabled(!bot.isUsable)
+        }
         if bot.phase == .thinking || bot.phase == .speaking { Button("Stop", action: bot.stopTalking) }
         Divider()
+        SettingsLink()
         Button("Quit T3Bot") { NSApp.terminate(nil) }
     }
 }
