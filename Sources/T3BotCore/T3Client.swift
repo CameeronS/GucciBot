@@ -55,8 +55,13 @@ public struct T3Client: Sendable {
 
     /// With `cuttingIn`, whatever the agent was doing stops and it answers this instead. The `t3` command
     /// can't do that, so there the message waits its turn.
-    public func send(_ thread: String, _ message: String, cuttingIn: Bool = false) async throws -> Started {
-        if let connection { return try await connection.send(thread, message, mode: cuttingIn ? "restart" : "queue") }
+    public func send(
+        _ thread: String, _ message: String, cuttingIn: Bool = false, images: [ChatImage] = []
+    ) async throws -> Started {
+        if let connection {
+            return try await connection.send(thread, message, mode: cuttingIn ? "restart" : "queue", images: images)
+        }
+        guard images.isEmpty else { throw T3Error("Connect to T3 Code in Settings to send images.") }
         return try await json(["thread", "send", thread, "-"], stdin: message)
     }
 
@@ -66,11 +71,11 @@ public struct T3Client: Sendable {
     }
 
     /// Delivers the user's words to one of their threads. A busy agent sees them while it works.
-    func tell(_ thread: ThreadRef, _ message: String) async throws {
+    func tell(_ thread: ThreadRef, _ message: String, images: [ChatImage] = []) async throws {
         if let connection {
-            _ = try await connection.send(thread.id, message, on: thread.environment, mode: "auto")
+            _ = try await connection.send(thread.id, message, on: thread.environment, mode: "auto", images: images)
         } else if thread.environment == nil {
-            _ = try await send(thread.id, message)
+            _ = try await send(thread.id, message, images: images)
         } else { throw Self.farAway }
     }
 

@@ -1,0 +1,78 @@
+import SwiftUI
+import T3BotCore
+import UniformTypeIdentifiers
+
+/// A bot's draft survives minimizing, opening settings, switching bots and failed uploads.
+@MainActor final class ChatDraft: ObservableObject {
+    @Published var text = ""
+    @Published var images: [ChatImage] = []
+    @Published var problem: String?
+    @Published var isSending = false
+    @Published private(set) var isImporting = false
+
+    var isEmpty: Bool { images.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !isEmpty && !isSending && !isImporting }
+    var canAttach: Bool { !isImporting && !isSending && images.count < ChatImage.maxCount }
+
+    func clear() {
+        (text, images, problem, isSending) = ("", [], nil, false)
+    }
+
+    func attach(_ files: [URL]) {
+        attach(files.map { NSItemProvider(object: $0 as NSURL) })
+    }
+
+    /// Keep plain text on the native paste path, including pastes with formatting.
+    func pasteImages(from board: NSPasteboard) -> Bool {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            attach(urls)
+            return true
+        }
+        let types: [UTType] = [.png, .jpeg, .gif, .webP, .heic, .tiff]
+        for type in types {
+            if let data = board.data(forType: .init(type.identifier)) {
+                attach([NSItemProvider(item: data as NSData, typeIdentifier: type.identifier)])
+                return true
+            }
+        }
+        return false
+    }
+
+    func attach(_ items: [NSItemProvider]) {
+        guard !isSending, !isImporting, !items.isEmpty else { return }
+        guard items.count + images.count <= ChatImage.maxCount else {
+            problem = "Attach up to \(ChatImage.maxCount) images per message."
+            return
+        }
+        isImporting = true
+        problem = nil
+        Task {
+            defer { isImporting = false }
+            for item in items {
+                do { images.append(try await Self.read(item)) }
+                catch { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    /// File dialogs, Finder drops, dragged pictures and clipboard screenshots all go through here.
+    nonisolated private static func read(_ item: NSItemProvider) async throws -> ChatImage {
+        let isFile = item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        let type = isFile ? UTType.fileURL : .image
+        let data: Data = try await withCheckedThrowingContinuation { continuation in
+            item.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+                if let data { continuation.resume(returning: data) }
+                else { continuation.resume(throwing: error ?? T3Error("I couldn’t read that image.")) }
+            }
+        }
+        if isFile {
+            guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL,
+                  (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else {
+                throw T3Error("Choose an image file.")
+            }
+            return try ChatImage(data: Data(contentsOf: url), name: url.lastPathComponent)
+        }
+        return try ChatImage(data: data, name: item.suggestedName ?? "Image")
+    }
+}

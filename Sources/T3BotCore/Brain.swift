@@ -13,6 +13,8 @@ public actor Brain {
     }
 
     public enum Event: Sendable {
+        /// T3 Code has accepted the typed message and all its images. The editor can clear the draft.
+        case submitted
         case sentence(String)
         /// It is writing down a message for a thread, so there will be nothing to say for a moment.
         case passingOn
@@ -26,14 +28,25 @@ public actor Brain {
         case talkedOver(heard: String)
     }
 
-    /// One turn of the conversation, as it was said aloud.
+    public enum Input: Equatable, Sendable {
+        case spoken, typed([ChatImage])
+
+        public var images: [ChatImage] {
+            if case .typed(let images) = self { images } else { [] }
+        }
+    }
+
+    /// One turn of the conversation, without the extra context sent to T3 Code.
     public struct Line: Identifiable, Equatable, Sendable {
         public let id = UUID()
         public let isUser: Bool
         public var text: String
         /// Something that happened, rather than part of what the bot says.
         public var isNote = false
-        public init(isUser: Bool, text: String) { (self.isUser, self.text) = (isUser, text) }
+        public let input: Input
+        public init(isUser: Bool, text: String, input: Input = .spoken) {
+            (self.isUser, self.text, self.input) = (isUser, text, input)
+        }
     }
 
     private var client: T3Client
@@ -72,6 +85,7 @@ public actor Brain {
     private static let nameHeading = "Your name"
     private static let othersHeading = "Other bots"
     private static let cutInHeading = "Cut in"
+    private static let typedHeading = "Typed message"
     private static let stillTalking = "[\(cutInHeading)]\nThe user was still talking. This replaces their last message."
     private static let botHeading = "Message from another bot"
     private static let answerHeading = "Answer from another bot"
@@ -246,7 +260,8 @@ public actor Brain {
     /// The user's own words, without the overview the app added.
     private static func said(_ message: String) -> String {
         if message.hasPrefix("[\(newsHeading)]") || message.hasPrefix("[\(answerHeading)]") { return "" }
-        return [overviewHeading, contactHeading, nameHeading, othersHeading, cutInHeading].reduce(message) { $0.components(separatedBy: "\n\n[\($1)]")[0] }
+        return [overviewHeading, contactHeading, nameHeading, othersHeading, cutInHeading, typedHeading]
+            .reduce(message) { $0.components(separatedBy: "\n\n[\($1)]")[0] }
     }
 
     /// How a message passed on to a thread looks in the conversation.
@@ -303,17 +318,20 @@ public actor Brain {
 
     /// Sends to T3Bot's own chat and keeps it out of T3 Code's sidebar, since it lives in T3Bot's
     /// window. A message always brings a chat back into view, so it is snoozed again straight away.
-    private func send(_ thread: String, _ message: String, cuttingIn: Bool = false) async throws -> T3Client.Started {
+    private func send(
+        _ thread: String, _ message: String, cuttingIn: Bool = false, images: [ChatImage] = []
+    ) async throws -> T3Client.Started {
         await tidying?.value
+        try Task.checkCancellation()
         if isAway {
             try await client.connection?.organize(thread, "unarchive")
             isAway = false
         }
         lastActive = Date()
         let sent: T3Client.Started
-        do { sent = try await client.send(thread, message, cuttingIn: cuttingIn) } catch let error as T3Error {
+        do { sent = try await client.send(thread, message, cuttingIn: cuttingIn, images: images) } catch let error as T3Error {
             // There's nothing to stop yet, or no longer, so let it wait its turn.
-            guard cuttingIn else { throw error }
+            guard cuttingIn, images.isEmpty else { throw error }
             sent = try await client.send(thread, message)
         }
         await hide(thread, "snooze")
@@ -360,12 +378,17 @@ public actor Brain {
 
     /// Sends what the user said and hands back each sentence of the reply as soon as it's written.
     public func ask(
-        _ text: String, overview: Overview.Report? = nil, talkingTo contact: Overview.Contact? = nil,
+        _ text: String, input: Input = .spoken, overview: Overview.Report? = nil, talkingTo contact: Overview.Contact? = nil,
         named name: String? = nil, others: [Profile] = [],
         after interruption: Interruption? = nil, onEvent: @Sendable (Event) -> Void
     ) async throws -> Outcome {
         let thread = try await prepare()
         var message = text
+        if case .typed(let images) = input {
+            if text.isEmpty { message = images.count == 1 ? "Attached an image." : "Attached \(images.count) images." }
+            message += "\n\n[\(Self.typedHeading)]\nThe user typed this deliberately. Preserve their wording when passing it on."
+            if !images.isEmpty { message += " The app will include the images with any (tell) or (send) order for this turn." }
+        }
         if let overview {
             let news = overview.key == toldOverview ? "Nothing changed since the last block." : overview.text
             message += "\n\n[\(Self.overviewHeading)]\n\(news)"
@@ -390,7 +413,8 @@ public actor Brain {
         }
         let sent: T3Client.Started
         do {
-            sent = try await send(thread, message, cuttingIn: interruption != nil && isAnswering)
+            sent = try await send(thread, message, cuttingIn: interruption != nil && isAnswering, images: input.images)
+            if case .typed = input { onEvent(.submitted) }
             if let overview { toldOverview = overview.key }
         } catch {
             isReady = false // The thread may be gone. Look again before the next message.
@@ -400,8 +424,9 @@ public actor Brain {
     }
 
     /// Passes the user's words on to one of their threads.
-    public func tell(_ thread: ThreadRef, _ message: String) async throws {
-        try await client.tell(thread, message + "\n\n" + Self.voiceNote)
+    public func tell(_ thread: ThreadRef, _ message: String, input: Input = .spoken) async throws {
+        let text = input == .spoken ? message + "\n\n" + Self.voiceNote : message
+        try await client.tell(thread, text, images: input.images)
     }
 
     public func look(at thread: ThreadRef) async throws -> T3Client.Snapshot { try await client.show(thread, messages: 6) }
@@ -419,14 +444,16 @@ public actor Brain {
     }
 
     /// Hands over a message from another of the user's bots, and returns the answer for that bot.
-    public func receive(_ message: String, from sender: String, named name: String) async throws -> Outcome {
+    public func receive(
+        _ message: String, from sender: String, named name: String, images: [ChatImage] = []
+    ) async throws -> Outcome {
         let sent = try await send(prepare(), """
             [\(Self.botHeading)]
             \(sender): \(message)
 
             [\(Self.nameHeading)]
             \(name)
-            """)
+            """, images: images)
         return try await follow(sent) { _ in }
     }
 

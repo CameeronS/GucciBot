@@ -18,13 +18,15 @@ public actor T3Connection {
 
     private let endpoint: URL
     private let token: String
+    private let http: URLSession
     private var session: String?
     private var opening: Task<String?, Error>?
     private var lastId = 0
 
-    public init(origin: URL, token: String) {
+    public init(origin: URL, token: String, http: URLSession = .shared) {
         endpoint = origin.appending(path: "mcp")
         self.token = token
+        self.http = http
     }
 
     func call<T: Decodable & Sendable>(
@@ -85,7 +87,7 @@ public actor T3Connection {
         if method != "initialize" { request.setValue("2025-06-18", forHTTPHeaderField: "MCP-Protocol-Version") }
         if let id = given ?? session { request.setValue(id, forHTTPHeaderField: "Mcp-Session-Id") }
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response) = try await http.bytes(for: request)
         let http = response as! HTTPURLResponse
         switch http.statusCode {
         case 200..<300: break
@@ -122,13 +124,60 @@ extension T3Connection {
     }
 
     func send(
-        _ thread: String, _ message: String, on environment: String? = nil, mode: String = "queue"
+        _ thread: String, _ message: String, on environment: String? = nil, mode: String = "queue",
+        images: [ChatImage] = []
     ) async throws -> T3Client.Started {
-        try await call("t3_thread_send", place(environment).merging(
+        if !images.isEmpty {
+            guard environment == nil else { throw T3Error("T3 Code can only send images to threads on this Mac.") }
+            return try await sendImages(images, to: thread, message: message)
+        }
+        return try await call("t3_thread_send", place(environment).merging(
             ["threadId": thread, "message": message, "mode": mode]) { $1 })
     }
 
     private struct Done: Decodable, Sendable {}
+
+    /// Upload first, then submit the whole turn in one call. The upload URL is already signed.
+    private func sendImages(_ images: [ChatImage], to thread: String, message: String) async throws -> T3Client.Started {
+        struct Upload: Decodable, Sendable { let attachmentId: String; let relativeUrl: String }
+        guard images.count <= ChatImage.maxCount else { throw T3Error("Attach up to \(ChatImage.maxCount) images at once.") }
+        var pending: [String] = []
+        var attachments: [[String: any Sendable]] = []
+        do {
+            for image in images {
+                try Task.checkCancellation()
+                var item: [String: any Sendable] = [
+                    "type": "image", "name": image.name, "mimeType": image.mimeType, "sizeBytes": image.data.count,
+                ]
+                let upload: Upload = try await call("t3_attachment_prepare_upload", ["upload": item])
+                pending.append(upload.attachmentId)
+                guard let url = URL(string: upload.relativeUrl, relativeTo: endpoint)?.absoluteURL,
+                      url.scheme == endpoint.scheme, url.host == endpoint.host, url.port == endpoint.port
+                else { throw T3Error("T3 Code returned an invalid upload address.") }
+                var request = URLRequest(url: url, timeoutInterval: 30)
+                request.httpMethod = "POST"
+                request.setValue(image.mimeType, forHTTPHeaderField: "Content-Type")
+                let (_, response) = try await http.upload(for: request, from: image.data)
+                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                    throw T3Error("T3 Code couldn’t upload \(image.name).")
+                }
+                item["id"] = upload.attachmentId
+                attachments.append(item)
+            }
+            try Task.checkCancellation()
+            return try await call("t3_thread_send_attachments", [
+                "threadId": thread, "message": message, "attachments": attachments, "clientRequestId": UUID().uuidString,
+            ])
+        } catch {
+            // Only pending uploads can be discarded. Cancellation must still release them.
+            Task { [pending] in
+                for id in pending {
+                    _ = try? await call("t3_attachment_discard", ["attachmentId": id], as: Done.self)
+                }
+            }
+            throw error
+        }
+    }
 
     /// `archive` or `unarchive`, among others.
     func organize(_ thread: String, _ action: String) async throws {
