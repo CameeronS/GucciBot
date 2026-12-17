@@ -6,9 +6,9 @@ struct MainWindow: View {
     var panel: CallPanel?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var showBots = false
     @State private var isMaking = false
     @State private var isDropping = false
+    @State private var compactHeader = false
     @SceneStorage("showBotSidebar") private var showSidebar: Bool?
 
     var body: some View {
@@ -21,6 +21,7 @@ struct MainWindow: View {
         } detail: {
             chat
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 540 } action: { compactHeader = $0 }
         .sheet(isPresented: $isMaking) { NewBotForm(bot: bot) }
     }
 
@@ -39,11 +40,9 @@ struct MainWindow: View {
                 Button("Try Again") { Task { await bot.load() } }
                     .buttonStyle(.borderedProminent).controlSize(.large).padding(.bottom, 28)
             } else {
-                Composer(bot: bot, draft: bot.draft, isDropping: isDropping) {
-                    if let panel { panel.startCall(bot) } else { bot.setHandsFree(true) }
-                }
-                .id(bot.roster.currentId)
-                .padding(.horizontal, 20).padding(.bottom, 20)
+                Composer(bot: bot, draft: bot.draft, isDropping: isDropping)
+                    .id(bot.roster.currentId)
+                    .padding(.horizontal, 20).padding(.bottom, 20)
             }
         }
         .frame(maxWidth: 760)
@@ -68,27 +67,7 @@ struct MainWindow: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Button { showBots.toggle() } label: {
-                    HStack(spacing: 6) {
-                        if !bot.lines.isEmpty { LiveFace(bot: bot).frame(width: 32, height: 32) }
-                        VStack(spacing: 0) {
-                            Text(bot.name).font(.system(size: 14, weight: .semibold))
-                            if !bot.lines.isEmpty && bot.phase != .ready {
-                                Text(bot.status).font(.system(size: 11)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: 192)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Switch bots, \(bot.name)")
-                .help("Switch bots or create a bot")
-                .popover(isPresented: $showBots) {
-                    BotList(bot: bot, isMaking: $isMaking)
-                }
+                ChatHeader(bot: bot, compact: compactHeader, isMaking: $isMaking)
             }
             ToolbarItemGroup {
                 Button(action: bot.newConversation) {
@@ -99,6 +78,111 @@ struct MainWindow: View {
                 SettingsLink { Label("Settings", systemImage: "gearshape") }.help("Settings")
             }
         }
+    }
+}
+
+private struct ChatHeader: View {
+    @ObservedObject var bot: Bot
+    let compact: Bool
+    @Binding var isMaking: Bool
+    @State private var showBots = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var showLevel: Bool {
+        bot.isHandsFree || bot.phase == .dictating || bot.phase == .listening
+    }
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 12) {
+            botPicker
+            if !compact && showLevel { waveform.frame(width: 64, height: 22) }
+            if bot.isHandsFree {
+                HStack(spacing: 5) {
+                    MuteButton(bot: bot, diameter: 30)
+                    HangUpButton(bot: bot, diameter: 30)
+                }
+            } else if bot.phase == .listening {
+                Button(action: bot.stopListening) { Label("Send Recording", systemImage: "arrow.up") }
+                    .buttonStyle(RoundControl(diameter: 30, prominent: true)).help("Send Recording")
+            } else if !bot.isDictating {
+                if bot.hasMicrophoneAccess { startCall }
+                else { MicrophoneAccessButton().buttonStyle(RoundControl(diameter: 30)) }
+            }
+        }
+        .padding(.horizontal, compact ? 2 : 4)
+        // At minimum width, reserve the full call width so AppKit keeps clear of the sidebar button.
+        .frame(width: compact ? 169 : nil)
+        .fixedSize()
+    }
+
+    private var botPicker: some View {
+        Button { showBots.toggle() } label: {
+            HStack(spacing: compact ? 3 : 5) {
+                if !bot.lines.isEmpty || bot.isHandsFree || bot.isDictating {
+                    LiveFace(bot: bot).frame(width: compact ? 28 : 32, height: compact ? 28 : 32)
+                }
+                VStack(spacing: 1) {
+                    Text(bot.name).font(.system(size: 14, weight: .semibold))
+                        .allowsTightening(true).minimumScaleFactor(0.85)
+                    if compact && showLevel && !bot.isMicrophoneMuted {
+                        waveform.frame(height: 11)
+                    } else if bot.phase != .ready && bot.isUsable {
+                        Text(bot.isMicrophoneMuted && bot.phase == .listening ? "Muted" : bot.status)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).minimumScaleFactor(0.85)
+                    }
+                }
+                .lineLimit(1).truncationMode(.middle)
+                // Keep mute and hang-up in place when the status changes during a call.
+                .frame(width: compact && showLevel ? 51 : nil)
+                .frame(minWidth: !compact && bot.isHandsFree ? 72 : nil)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: compact ? 124 : 134)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Switch bots, \(bot.name)")
+        .accessibilityValue(bot.status)
+        .help("Switch bots or create a bot")
+        .popover(isPresented: $showBots) {
+            BotList(bot: bot, isMaking: $isMaking)
+        }
+    }
+
+    private var startCall: some View {
+        Button { bot.setHandsFree(true) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "phone.fill")
+                if !compact { Text("Hands-free") }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, compact ? 0 : 11)
+            .frame(minWidth: 30, minHeight: 30)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(CallButtonStyle())
+        .accessibilityLabel("Start Hands-free")
+        .disabled(!bot.isUsable)
+        .help("Start a hands-free call")
+    }
+
+    private var waveform: some View {
+        SoundLevel(meter: bot.meter, color: scheme == .dark ? bot.color : .primary)
+            .help(bot.status)
+    }
+}
+
+private struct CallButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(scheme == .dark ? .black : .white)
+            .background(scheme == .dark ? Color.white : Color(white: 0.12), in: Capsule())
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.65 : hovering ? 0.86 : 1)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -255,6 +339,8 @@ extension Bot {
         switch phase {
         case .loading(let what), .broken(let what): what
         case .ready: hasMicrophoneAccess ? "Hold \(shortcut.label) to talk" : "Ready to chat"
+        case .dictating: "Dictating…"
+        case .transcribing: "Transcribing…"
         case .listening: isMicrophoneMuted ? "Microphone muted" : isHearingSpeech ? "Hearing you…" : "Listening…"
         case .thinking: draft.isSending ? "Sending…" : "Thinking…"
         case .speaking: "Speaking…"
@@ -265,6 +351,8 @@ extension Bot {
         switch phase {
         case .loading, .broken: .asleep
         case .ready: .awake
+        case .dictating: .listening
+        case .transcribing: .thinking
         case .listening: isMicrophoneMuted ? .awake : .listening
         case .thinking: .thinking
         case .speaking: .speaking

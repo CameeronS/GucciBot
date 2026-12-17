@@ -24,6 +24,11 @@ enum Snapshot {
         let speaking = Bot(demo: .speaking, lines: talk)
         let active = Bot(demo: .listening, lines: talk, handsFree: true)
         let muted = Bot(demo: .listening, lines: talk, handsFree: true, muted: true)
+        let call = Bot(demo: .listening, lines: talk, handsFree: true)
+        call.show("T3Bot", nil, others: ["Chef", "Coach"])
+        call.draft.text = "Can you check the mobile layout too?"
+        let dictating = Bot(demo: .dictating, lines: talk)
+        dictating.draft.dictation = "Can you check the mobile layout too?"
         let chat = Bot(demo: .ready, lines: talk)
         chat.talk(to: chat.contacts.first)
         chat.show("T3Bot", nil, others: ["Chef", "Coach"])
@@ -97,6 +102,11 @@ enum Snapshot {
                 }
                 try await capture("empty", MainWindow(bot: idle))
                 try await capture("chat", MainWindow(bot: chat))
+                try await capture("hands-free", MainWindow(bot: call))
+                try await capture("hands-free-small", MainWindow(bot: active), size: small)
+                try await capture("hands-free-muted", MainWindow(bot: muted), size: small, light: true)
+                try await capture("dictation", MainWindow(bot: dictating))
+                try await capture("dictation-small", MainWindow(bot: dictating), size: small, light: true)
                 try await capture("sidebar-home", MainWindow(bot: home))
                 try await capture("sidebar-many", MainWindow(bot: many), size: .init(width: 640, height: 480))
                 try await capture("sidebar-small", MainWindow(bot: chat), size: small)

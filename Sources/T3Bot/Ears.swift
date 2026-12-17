@@ -2,9 +2,17 @@ import AVFoundation
 import FluidAudio
 import T3BotCore
 
-/// The microphone while the hotkey is held, and turning sound into text on this Mac.
+/// A recording can be previewed, then finished, without sending anything to a bot.
+protocol DictationInput: Sendable {
+    func start(onLevel: @escaping @Sendable (Float) -> Void) throws
+    func nextPreview() -> [Float]?
+    func stop() -> [Float]?
+    func words(in audio: [Float]) async throws -> String
+}
+
+/// The microphone for dictation and the hotkey, and turning sound into text on this Mac.
 /// All sound here is 16,000 samples a second, which is what the speech models expect.
-final class Ears: @unchecked Sendable {
+final class Ears: DictationInput, @unchecked Sendable {
     static let rate = 16_000.0
 
     private let asr: AsrManager
@@ -14,6 +22,7 @@ final class Ears: @unchecked Sendable {
     private let lock = NSLock()
     private var engine: AVAudioEngine?
     private var samples: [Float] = []
+    private var needsPreview = false
 
     private init(asr: AsrManager, layers: Int, vad: VadManager) { (self.asr, self.layers, self.vad) = (asr, layers, vad) }
 
@@ -28,22 +37,38 @@ final class Ears: @unchecked Sendable {
     /// Records until `stop()`.
     func start(onLevel: @escaping @Sendable (Float) -> Void) throws {
         close()
-        lock.withLock { samples = [] }
+        lock.withLock { samples = []; needsPreview = false }
         // A new engine each time follows whichever microphone is current.
         let engine = AVAudioEngine()
         try Microphone.listen(engine.inputNode) { [weak self] chunk in
-            onLevel(Microphone.level(chunk))
+            let level = Microphone.level(chunk)
+            onLevel(level)
             guard let self else { return }
-            self.lock.withLock { self.samples += chunk }
+            self.lock.withLock {
+                self.samples += chunk
+                if level > 0.05 { self.needsPreview = true }
+            }
         }
         try engine.start()
         self.engine = engine
     }
 
+    /// Skip repeat predictions during quiet pauses. The final pass still gets the entire recording.
+    func nextPreview() -> [Float]? {
+        lock.withLock {
+            guard needsPreview else { return nil }
+            needsPreview = false
+            return samples
+        }
+    }
+
     /// Stops recording and returns what was heard, or nil when the key was only tapped.
     func stop() -> [Float]? {
         close()
-        let recorded = lock.withLock { samples }
+        let recorded = lock.withLock {
+            defer { samples = []; needsPreview = false }
+            return samples
+        }
         return Double(recorded.count) / Self.rate > 0.3 ? recorded : nil
     }
 
@@ -63,8 +88,10 @@ final class Ears: @unchecked Sendable {
         var detector = detector()
         detector.push(audio + [Float](repeating: 0, count: VadManager.chunkSize))
         while detector.voice < TurnDetector.enoughVoice {
+            try Task.checkCancellation()
             if try await detector.next() == nil { return "" }
         }
+        try Task.checkCancellation()
         let text = try await transcribe(audio)
         // There was a voice, so nothing is wrong. Short words sometimes need more quiet before them.
         return text.isEmpty ? try await transcribe([Float](repeating: 0, count: 8_000) + audio) : text
