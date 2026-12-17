@@ -9,11 +9,18 @@ pub enum Error {
     /// The thread isn't there, so trying again won't help. Anything else, such as T3 Code being closed, may pass.
     #[error("{0}")]
     MissingThread(String),
+    /// T3 Code went quiet or couldn't be understood, so what was asked may have happened all the same.
+    #[error("{0}")]
+    NoAnswer(String),
     #[error("{0}")]
     Other(String),
 }
 
 impl Error {
+    pub(crate) fn no_answer(message: impl Into<String>) -> Self {
+        Error::NoAnswer(message.into())
+    }
+
     pub fn new(message: impl Into<String>) -> Self {
         Error::Other(message.into())
     }
