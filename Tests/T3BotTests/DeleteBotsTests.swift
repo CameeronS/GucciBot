@@ -11,6 +11,8 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
     struct State {
         var script: Script = { _, _ in "Okay." }
         var sent: [(thread: String, message: String)] = []
+        /// How often the list of threads was asked for.
+        var looks = 0
     }
     static let state = Mutex(State())
     static var sent: [(thread: String, message: String)] { state.withLock { $0.sent } }
@@ -43,6 +45,11 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
                      ["type": "assistant_message", "runId": "\(index + 1)", "text": state.script(thread, message)]]
                 }
                 return ["thread": ["status": "completed", "latestRunId": "\(messages.count)"], "items": items]
+            case "t3_thread_list":
+                state.looks += 1
+                return ["threads": [["threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
+                                     "updatedAt": "2026-01-01T00:00:00Z"]]]
+            case "t3_project_list": return ["projects": []]
             default: return [:]
             }
         }
@@ -76,7 +83,7 @@ struct DeleteBotsTests {
         let model = BrainModel(provider: "local", providerName: "Local", slug: "test", name: "Test", isLegacy: false, fastOption: nil)
         let brain = Brain(client: client, model: model, threadId: "main", taught: Brain.lesson(job: ""), folder: t3.deletingLastPathComponent())
         if Self.mouth == nil { Self.mouth = try await Mouth.load(voice: Mouth.defaultVoice) }
-        bot.chat(with: brain, Self.mouth!, client)
+        bot.chat(with: brain, Self.mouth!, client, Overview(connection: client.connection!))
         for name in ["Waffle", "Zebra", "Pumpkin"] { _ = bot.make(name) }
     }
 
@@ -174,6 +181,24 @@ struct DeleteBotsTests {
         bot.switchTo(try #require(bot.roster.named("Zebra")).id)
         try await type("Yes")
         #expect(bot.name == "Zebra" && names == everyone)
+    }
+
+    // MARK: Chatting
+
+    /// Only the start of a message looks, however it gets into the draft, so typing on doesn't.
+    @Test func startingToTypeLooksAtTheThreadsAgain() async throws {
+        try await start { _, _ in "Okay." }
+        var looks: Int { ScriptedBots.state.withLock { $0.looks } }
+        #expect(looks == 0)
+        bot.draft.text = "H"
+        try await wait("the threads") { bot.contacts.map(\.name) == ["Dashboard"] }
+        #expect(looks == 2)
+        bot.draft.text = "He"
+        bot.draft.text = ""
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(looks == 2)
+        bot.draft.text = "Pasted"
+        try await wait("another look") { looks == 4 }
     }
 }
 #endif

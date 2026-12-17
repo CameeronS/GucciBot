@@ -143,8 +143,8 @@ final class Bot: ObservableObject {
     }
 
     /// Lets a test chat with a bot for real, without a microphone.
-    func chat(with brain: Brain, _ mouth: Mouth, _ client: T3Client) {
-        (self.brain, self.mouth, self.client) = (brain, mouth, client)
+    func chat(with brain: Brain, _ mouth: Mouth, _ client: T3Client, _ overview: Overview) {
+        (self.brain, self.mouth, self.client, self.overview) = (brain, mouth, client, overview)
         brains[roster.currentId] = brain
         phase = .ready
     }
