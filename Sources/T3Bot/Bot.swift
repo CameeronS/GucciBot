@@ -945,9 +945,23 @@ final class Bot: ObservableObject {
 
     func useOriginalIcon() { setIcon(nil, roster.currentId) }
 
+    func chooseIcon(_ result: Result<URL, Error>, for id: String) {
+        Task {
+            do {
+                let url = try result.get()
+                let reading = url.startAccessingSecurityScopedResource()
+                defer { if reading { url.stopAccessingSecurityScopedResource() } }
+                setIcon(try await Look.icon(from: url.path), id)
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
     private func setIcon(_ new: NSBitmapImageRep?, _ id: String) {
         guard roster[id] != nil else { return }
-        if !isRehearsal { try? Look.save(new, for: id) }
+        if !isRehearsal {
+            do { try Look.save(new, for: id) }
+            catch { problem = error.localizedDescription; return }
+        }
         icons[id] = new.map { rep in
             let image = NSImage(size: rep.size)
             image.addRepresentation(rep)

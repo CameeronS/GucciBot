@@ -156,6 +156,14 @@ private struct Transcript: View {
                         }
                         .frame(maxWidth: 490, alignment: .trailing).padding(.leading, 50)
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else if line.isNote {
+                        Label {
+                            Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "arrow.turn.down.right").frame(width: 31)
+                        }
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         HStack(alignment: .top, spacing: 10) {
                             Face(mood: .awake, icon: bot.icon, color: bot.color)

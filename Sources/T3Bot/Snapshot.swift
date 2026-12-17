@@ -78,7 +78,10 @@ enum Snapshot {
                 try await capture("renamed", MainWindow(bot: renamed))
                 try await capture("small", MainWindow(bot: narrow), size: small)
                 try await capture("broken-small", MainWindow(bot: broken), size: small, light: true)
-                try await capture("settings", SettingsPanel(bot: active), size: .init(width: 480, height: 590))
+                let settings = CGSize(width: 470, height: 484)
+                try await capture("settings", SettingsPanel(bot: active), size: settings)
+                try await capture("profile", SettingsPanel(bot: chat, page: .bot), size: settings, light: true)
+                try await capture("connection", SettingsPanel(bot: Bot(demo: .ready, connected: false)), size: settings)
                 try await capture("bots", BotList(bot: chat, isMaking: .constant(false)), size: .init(width: 254, height: 220))
                 exit(0)
             } catch {
