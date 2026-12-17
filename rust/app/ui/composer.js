@@ -53,7 +53,7 @@ export function Composer({ view, bot, canAttach }) {
 
   const type = (event) => {
     setText(event.target.value);
-    act("type", { text: event.target.value });
+    act("type", { bot: bot.id, text: event.target.value });
   };
   const press = (event) => {
     // In WebKit the Enter that ends a composition comes after it, and only has this old code to tell.

@@ -2,6 +2,8 @@
 
 use std::sync::Mutex;
 
+use serde_json::json;
+use t3bot_core::{orders::ThreadRef, roster::Profile};
 use tauri::{
     AppHandle, Emitter, Manager, Wry,
     image::Image,
@@ -21,6 +23,8 @@ enum Item {
     Line,
     /// What to do, its name and whether it's possible now.
     Do(&'static str, String, bool),
+    /// Something to pick, and whether it's the current one.
+    Pick(String, String, bool),
     /// The bots to switch to: ID, name and whether it's the current one.
     Bots(Vec<(String, String, bool)>, bool),
 }
@@ -60,6 +64,9 @@ fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
             Item::Status(text) => menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?,
             Item::Line => menu.append(&PredefinedMenuItem::separator(app)?)?,
             Item::Do(id, name, on) => menu.append(&MenuItem::with_id(app, id, name, *on, None::<&str>)?)?,
+            Item::Pick(id, name, is_current) => {
+                menu.append(&CheckMenuItem::with_id(app, id, name, true, *is_current, None::<&str>)?)?
+            }
             Item::Bots(bots, on) => {
                 let talk_to = SubmenuBuilder::new(app, "Talk to").enabled(*on).build()?;
                 for (id, name, is_current) in bots {
@@ -71,6 +78,58 @@ fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
         }
     }
     Ok(menu)
+}
+
+/// Whom the user can talk to, for the face on the call bar.
+fn people(view: &View) -> Vec<Item> {
+    let current = view.roster.current();
+    let mut items = vec![];
+    if view.roster.bots().len() > 1 {
+        items.push(Item::Status("Bots".into()));
+        let pick = |bot: &Profile| Item::Pick(format!("bot:{}", bot.id), bot.name.clone(), bot.id == current.id);
+        items.extend(view.roster.bots().iter().map(pick));
+        items.push(Item::Line);
+    }
+    let talk_to = |thread: Option<&ThreadRef>| format!("talk:{}", json!(thread));
+    let name = if view.contact.is_some() { format!("Back to {}", current.name) } else { current.name.clone() };
+    items.push(Item::Pick(talk_to(None), name, view.contact.is_none()));
+    let mut machines: Vec<&str> = vec![];
+    for contact in &view.contacts {
+        if !machines.contains(&contact.machine.as_str()) {
+            machines.push(&contact.machine);
+        }
+    }
+    for machine in machines {
+        items.extend([Item::Line, Item::Status(machine.into())]);
+        for contact in view.contacts.iter().filter(|it| it.machine == machine) {
+            let is_current = view.contact.as_ref().is_some_and(|it| it.thread == contact.thread);
+            items.push(Item::Pick(talk_to(Some(&contact.thread)), contact.name.clone(), is_current));
+        }
+    }
+    items
+}
+
+/// What a right-click on the middle of the call bar gives.
+fn bar_items(view: &View) -> Vec<Item> {
+    let mut items = vec![Item::Do("open", "Open Chat".into(), true)];
+    if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
+        items.insert(0, Item::Do("stop", "Stop Reply".into(), true));
+    }
+    if !view.is_hands_free && !view.is_dictating() {
+        items.push(Item::Do("hideBar", "Hide Bar".into(), true));
+    }
+    items
+}
+
+/// The bar is too small for a page to draw a menu in.
+pub fn open_on_bar(app: &AppHandle, what: &str) -> tauri::Result<()> {
+    let Some(bar) = app.get_webview_window("bar") else { return Ok(()) };
+    let view = app.state::<Bot>().view();
+    if what == "people" {
+        bar.popup_menu_at(&menu(app, &people(&view))?, tauri::LogicalPosition::new(14., 56.))
+    } else {
+        bar.popup_menu(&menu(app, &bar_items(&view))?)
+    }
 }
 
 /// What the tray shows now. The view changes with every word of a reply, and the menu rarely does.
@@ -105,7 +164,9 @@ pub fn choose(app: &AppHandle, id: &str) {
         "microphone" => crate::open_microphone_settings(),
         "newBot" => {
             windows::chat(app);
-            _ = app.emit_to("main", "menu", "newBot");
+            if bot.view().is_usable() {
+                _ = app.emit_to("main", "menu", "newBot");
+            }
         }
         "newConversation" if bot.view().is_usable() => bot.act(Act::NewConversation),
         "startCall" => {
@@ -117,11 +178,14 @@ pub fn choose(app: &AppHandle, id: &str) {
         "mute" => bot.act(Act::ToggleMute),
         "hangUp" => bot.act(Act::HangUp),
         "stop" => bot.act(Act::Stop),
+        "hideBar" => windows::hide_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
                 bot.act(Act::SwitchTo { id: id.into() });
                 // The system has already moved the check mark, even if it's the same bot or the switch fails.
                 _ = show(app, &bot.view(), true);
+            } else if let Some(thread) = id.strip_prefix("talk:").and_then(|it| serde_json::from_str(it).ok()) {
+                bot.act(Act::TalkTo { thread });
             }
         }
     }
@@ -251,12 +315,20 @@ fn is_taskbar_dark() -> bool {
 mod tests {
     use super::*;
 
-    /// The menu as text, with what can't be chosen in brackets.
+    fn view(shot: &str) -> View {
+        crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view
+    }
+
     fn menu_of(shot: &str) -> String {
-        let view = crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view;
+        written(items(&view(shot)))
+    }
+
+    /// The menu as text, with what can't be chosen in brackets.
+    fn written(items: Vec<Item>) -> String {
         let text = |item| match item {
             Item::Status(text) => format!("[{text}]"),
             Item::Line => "-".into(),
+            Item::Pick(_, name, on) => format!("{}{name}", if on { "✓" } else { "" }),
             Item::Do(_, name, on) => {
                 if on {
                     name
@@ -268,7 +340,7 @@ mod tests {
                 bots.into_iter().map(|(_, name, on)| if on { format!("✓{name}") } else { name }).collect::<Vec<_>>().join("/")
             }
         };
-        items(&view).into_iter().map(text).collect::<Vec<_>>().join(", ")
+        items.into_iter().map(text).collect::<Vec<_>>().join(", ")
     }
 
     #[test]
@@ -284,5 +356,31 @@ mod tests {
         assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open T3Bot, Start Hands-free, Stop, {end}"));
         assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open T3Bot, Microphone Settings…, {end}"));
         assert!(menu_of("broken-small").contains("[Start Hands-free]"));
+    }
+
+    #[test]
+    fn the_bar_offers_everyone_to_talk_to() {
+        let contact = |id: &str, name: &str, on: Option<&str>| t3bot_core::overview::Contact {
+            thread: ThreadRef { id: id.into(), environment: on.map(Into::into) },
+            name: name.into(),
+            machine: on.unwrap_or("This Mac").into(),
+        };
+        let mut view = view("chat");
+        view.contacts = vec![contact("a", "Website", None), contact("b", "Game", Some("PC"))];
+        view.contact = None;
+        let bots = "[Bots], ✓T3Bot, Chef, Coach, -";
+        let rest = "-, [This Mac], Website, -, [PC]";
+        assert_eq!(written(people(&view)), format!("{bots}, ✓T3Bot, {rest}, Game"));
+        view.contact = Some(view.contacts[1].clone());
+        assert_eq!(written(people(&view)), format!("{bots}, Back to T3Bot, {rest}, ✓Game"));
+        let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
+        assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
+    }
+
+    #[test]
+    fn a_call_cannot_lose_its_bar() {
+        assert_eq!(written(bar_items(&view("chat"))), "Open Chat, Hide Bar");
+        assert_eq!(written(bar_items(&view("call"))), "Open Chat");
+        assert_eq!(written(bar_items(&view("talking"))), "Stop Reply, Open Chat, Hide Bar");
     }
 }

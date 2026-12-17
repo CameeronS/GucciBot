@@ -72,8 +72,16 @@ fn front(window: &WebviewWindow) {
     _ = window.set_focus();
 }
 
+const LOWEST: f64 = 472.;
+
+/// Makes room for the list of bots next to the conversation.
+pub fn show_sidebar(window: &WebviewWindow, is_shown: bool) {
+    let least = if is_shown { 541. } else { 400. };
+    _ = window.set_min_size(Some(tauri::LogicalSize::new(least, LOWEST)));
+}
+
 pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
-    let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., 420.);
+    let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
     let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
     let _chat = open(window)?;
@@ -137,7 +145,7 @@ pub fn settings(app: &AppHandle) {
     match app.get_webview_window("settings") {
         Some(settings) => front(&settings),
         None => later(app, |app| {
-            let window = page(app, "settings").title("Settings").inner_size(470., 484.);
+            let window = page(app, "settings").title("Settings").inner_size(470., 512.);
             open(window.resizable(false).minimizable(false).maximizable(false)).map(|_| ())
         }),
     }

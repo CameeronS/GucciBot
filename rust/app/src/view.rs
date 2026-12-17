@@ -270,6 +270,8 @@ impl Serialize for View {
 pub enum Act {
     /// The user typed. Nothing comes back for this, so a slow answer can't undo their next key.
     Type {
+        /// The bot they were writing to, which may no longer be the current one.
+        bot: String,
         text: String,
     },
     Submit,

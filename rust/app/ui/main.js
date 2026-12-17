@@ -1,6 +1,6 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, openWindow, pickImages, start } from "./app.js";
+import { act, onNewBot, openWindow, pickImages, showSidebar, start } from "./app.js";
 import { BotMenu, DeleteBot, NewBot, Sidebar } from "./bots.js";
 import { Composer } from "./composer.js";
 import { Face } from "./face.js";
@@ -27,6 +27,13 @@ function Main({ view, open }) {
     const change = () => setCompact(narrow.matches);
     narrow.addEventListener("change", change);
     return () => narrow.removeEventListener("change", change);
+  }, []);
+
+  useEffect(() => void showSidebar(showsSidebar), [showsSidebar]);
+
+  useEffect(() => {
+    const stop = onNewBot(() => setMaking(true));
+    return () => stop?.then((it) => it());
   }, []);
 
   useEffect(() => {

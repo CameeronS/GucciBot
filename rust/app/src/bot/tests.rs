@@ -227,7 +227,8 @@ impl World {
     }
 
     fn submit(&self, text: &str) {
-        self.act(Act::Type { text: text.into() });
+        let bot = self.bot().view().roster.current().id.clone();
+        self.act(Act::Type { bot, text: text.into() });
         self.act(Act::Submit);
     }
 
@@ -473,16 +474,18 @@ async fn switching_mid_reply_keeps_name_lines_and_draft_together() {
     world.act(switch("z"));
     world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
     world.say("Hi Zebra").await;
-    world.act(Act::Type { text: "More for Zebra".into() });
+    world.act(Act::Type { bot: "z".into(), text: "More for Zebra".into() });
     world.act(switch("first"));
     world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    // The window hadn't heard of the switch yet.
+    world.act(Act::Type { bot: "z".into(), text: "One more for Zebra".into() });
 
     world.submit("Slow question");
     world.wait("half an answer", |view| last(view).starts_with("I am T3Bot.")).await;
-    world.act(Act::Type { text: "More for T3Bot".into() });
+    world.act(Act::Type { bot: "first".into(), text: "More for T3Bot".into() });
     world.act(switch("z"));
     let view = world.wait("Zebra again", |view| name(view) == "Zebra" && view.can_submit()).await;
-    assert_eq!((texts(&view), view.draft.text.as_str()), (vec!["Hi Zebra", "Zebra here."], "More for Zebra"));
+    assert_eq!((texts(&view), view.draft.text.as_str()), (vec!["Hi Zebra", "Zebra here."], "One more for Zebra"));
     world.answer(|thread, _| done(if thread == "main" { "I am T3Bot. And that's all." } else { "Zebra here." }));
     world.act(switch("first"));
     let view = world.wait("T3Bot again", |view| name(view) == "T3Bot" && view.can_submit()).await;
@@ -576,9 +579,9 @@ async fn starting_to_type_looks_at_the_threads_again() {
     world.wait("the threads", |view| !view.contacts.is_empty()).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let before = world.threads.looks.load(SeqCst);
-    world.act(Act::Type { text: "H".into() });
+    world.act(Act::Type { bot: "first".into(), text: "H".into() });
     world.until("a new look", || world.threads.looks.load(SeqCst) == before + 2).await;
-    world.act(Act::Type { text: "He".into() });
+    world.act(Act::Type { bot: "first".into(), text: "He".into() });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(world.threads.looks.load(SeqCst), before + 2);
 }
@@ -744,7 +747,7 @@ async fn without_a_brain_it_says_so_until_there_is_one() {
 #[tokio::test]
 async fn a_panic_is_not_a_dead_window() {
     let world = World::start(|_, _| done("Okay.")).await;
-    world.act(Act::Type { text: "Keep this".into() });
+    world.act(Act::Type { bot: "first".into(), text: "Keep this".into() });
     world.bot().run(|bots| bots.start_turn(async |_| panic!("on purpose, in a reply")));
     let view = world.wait("the trouble", |view| matches!(view.phase, Phase::Broken(_))).await;
     assert_eq!(view.draft.text, "Keep this");
@@ -763,7 +766,7 @@ async fn typing_tells_nobody_and_a_burst_becomes_a_few_views() {
     // Let the last views of the start go by.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before = world.views().len();
-    world.act(Act::Type { text: "Hm".into() });
+    world.act(Act::Type { bot: "first".into(), text: "Hm".into() });
     world.until("the text", || world.bot().view().draft.text == "Hm").await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(world.views().len(), before);

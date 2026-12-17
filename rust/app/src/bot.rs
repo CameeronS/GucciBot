@@ -651,13 +651,17 @@ impl Bots {
     fn act(self: &Rc<Self>, act: Act) {
         let current = self.now().current().to_string();
         match act {
-            Act::Type { text } => {
+            Act::Type { bot, text } => {
                 if self.now().view.draft.text.is_empty() {
                     self.get_ready();
                 }
                 // Windows that open later still get it, but nobody hears of it.
-                self.shown.view.lock().unwrap().draft.text = text.clone();
-                self.state.borrow_mut().view.draft.text = text;
+                if bot == current {
+                    self.shown.view.lock().unwrap().draft.text = text.clone();
+                }
+                if let Some(draft) = self.state.borrow_mut().draft_of(&bot) {
+                    draft.text = text;
+                }
             }
             Act::Submit => self.submit(),
             Act::RemoveImage { id } => self.change().view.draft.images.retain(|image| image.id != id),

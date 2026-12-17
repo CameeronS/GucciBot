@@ -34,8 +34,13 @@ fn open_window(app: AppHandle, what: &str) {
 }
 
 #[tauri::command]
-fn hide_bar(app: AppHandle) {
-    windows::hide_bar(&app)
+fn show_sidebar(window: WebviewWindow, is_shown: bool) {
+    windows::show_sidebar(&window, is_shown)
+}
+
+#[tauri::command]
+fn open_bar_menu(app: AppHandle, what: &str) {
+    _ = menus::open_on_bar(&app, what);
 }
 
 fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
@@ -132,7 +137,8 @@ fn main() {
             view,
             act,
             open_window,
-            hide_bar,
+            open_bar_menu,
+            show_sidebar,
             pick_images,
             pick_icon,
             paste_image,

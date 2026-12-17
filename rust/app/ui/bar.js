@@ -1,6 +1,6 @@
 // The small bar that floats over other apps during a call.
 import { html } from "./preact.js";
-import { act, openWindow, start, thisWindow } from "./app.js";
+import { act, openBarMenu, openWindow, start, thisWindow } from "./app.js";
 import { Face } from "./face.js";
 import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
@@ -9,8 +9,8 @@ function Bar({ view }) {
   const isBusy = phase === "thinking" || phase === "speaking";
   useEscape(view.isDictating, () => act("cancelDictation"));
   return html`<div class="bar">
-    <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} disabled=${!view.isUsable} onClick=${() => openWindow("chat")}><${Face} bot=${bot} mood=${view.mood} size=${43} live /></button>
-    <div class="activity" role="img" aria-label=${view.status} title=${view.problem ?? view.status}>
+    <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} aria-haspopup="menu" disabled=${!view.isUsable} onClick=${() => openBarMenu("people")}><${Face} bot=${bot} mood=${view.mood} size=${43} live /></button>
+    <div class="activity" role="img" aria-label=${view.status} title=${view.problem ?? view.status} onContextMenu=${() => openBarMenu("bar")}>
       <strong><${Middle} text=${name} /></strong>
       <${SoundLevel} bot=${bot} />
     </div>

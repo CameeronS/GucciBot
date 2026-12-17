@@ -225,12 +225,10 @@ pub fn face(bot: &Profile) -> &'static [u8] {
 /// A small picture of the bot for T3 Code, saved in its folder. The file name depends on the picture, because T3 Code
 /// holds on to one it has seen.
 pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<String> {
-    let mut png = face(bot).to_vec();
-    if let Some(icon) = icon {
-        let icon = image::load_from_memory(icon).map_err(unusable)?.resize(128, 128, FilterType::CatmullRom);
-        png.clear();
-        icon.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(unusable)?;
-    }
+    let picture = image::load_from_memory(icon.unwrap_or(face(bot))).map_err(unusable)?;
+    let mut png = vec![];
+    let small = picture.resize(128, 128, FilterType::CatmullRom);
+    small.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(unusable)?;
     let name = format!("face-{:08x}.png", mark(&png));
     let cannot_save = |error: std::io::Error| Error::new(error.to_string());
     write_whole(&folder.join(&name), &png).map_err(cannot_save)?;

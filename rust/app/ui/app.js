@@ -8,9 +8,12 @@ export const act = (what, more = {}) => tauri ? tauri.core.invoke("act", { act: 
 
 /** Asks for something only the windows can do, by the name of a command in main.rs. */
 const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : console.log(command, more));
-/** Opens `chat` or `settings`, or hides the `bar`. */
+/** Opens `chat` or `settings`. */
 export const openWindow = (what) => ask("open_window", { what });
-export const hideBar = () => ask("hide_bar");
+/** Opens a menu on the call bar: the `people` to talk to, or what's possible with the `bar`. */
+export const openBarMenu = (what) => ask("open_bar_menu", { what });
+/** Keeps the window wide enough for the list of bots. */
+export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
@@ -36,6 +39,9 @@ const hear = (level) => {
 
 /** Calls back with whether files are being dragged over the window. The app takes them when they're dropped. */
 export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => tell(event.payload));
+
+/** Calls back when the user chooses New Bot in the Mac's menu bar. */
+export const onNewBot = (then) => tauri?.event.listen("menu", then);
 
 /** Keeps `Page` showing what Rust says. `open` is what a demo wants open. */
 export async function start(Page) {

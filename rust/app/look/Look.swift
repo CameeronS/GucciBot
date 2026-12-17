@@ -94,7 +94,7 @@ func bitmap(_ width: Int, _ height: Int, _ draw: () -> Void) -> NSBitmapImageRep
     exit(0)
 }
 
-/// Awake and still, as the Swift app saves them for T3 Code.
+/// Awake and still, and large enough for the Dock.
 @MainActor func drawFaces() async throws {
     let setup = WKWebViewConfiguration()
     setup.setURLSchemeHandler(Files(), forURLScheme: "app")
@@ -105,8 +105,8 @@ func bitmap(_ width: Int, _ height: Int, _ draw: () -> Void) -> NSBitmapImageRep
     for color in 0..<6 {
         let address = try await view.callAsyncJavaScript("""
             const { drawFace, faceColor } = await import("app://ui/face.js");
-            const canvas = Object.assign(document.createElement("canvas"), { width: 128, height: 128 });
-            drawFace(canvas, 128, faceColor({ color }));
+            const canvas = Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+            drawFace(canvas, 256, faceColor({ color }));
             return canvas.toDataURL();
             """, arguments: ["color": color], contentWorld: .page) as! String
         try Data(contentsOf: URL(string: address)!).write(to: folders[2].appending(path: "\(color).png"))
