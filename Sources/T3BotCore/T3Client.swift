@@ -136,7 +136,10 @@ public struct T3Client: Sendable {
 
         guard process.terminationStatus == 0 else {
             let detail = [errorData, data].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
-            throw T3Error("T3 Code said: \(detail.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // The command gives no code, only words.
+            let isMissing = detail.hasPrefix("Thread ") && detail.contains(" is no longer available.")
+            throw T3Error("T3 Code said: \(detail.suffix(300))", code: isMissing ? "thread_not_found" : nil)
         }
         return data
     }

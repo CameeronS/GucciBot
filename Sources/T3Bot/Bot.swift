@@ -181,11 +181,7 @@ final class Bot: ObservableObject {
             phase = .loading("Waking up the brain…")
             brains = [:]
             let brain = try brain(of: roster.current)
-            do { try await wake(brain) } catch is T3Connection.SignedOut {
-                // The approval ran out or was taken back. Carry on the slower way.
-                await signOut()
-                try await wake(brain)
-            }
+            try await wake(brain)
             if let connection, T3Credential.load(from: AppPaths.credential) != nil { watch(connection) }
             lines = (try? await brain.history()) ?? []
             self.brain = brain
@@ -251,7 +247,12 @@ final class Bot: ObservableObject {
     }
 
     private func wake(_ brain: Brain) async throws {
-        let thread = try await brain.prepare()
+        let thread: String
+        do { thread = try await brain.prepare() } catch is T3Connection.SignedOut {
+            // The approval ran out or was taken back. Carry on the slower way.
+            await signOut()
+            thread = try await brain.prepare()
+        }
         let taught = await brain.taught
         // The user may have moved on to another bot by now.
         guard let id = brains.first(where: { $0.value === brain })?.key else { return }
