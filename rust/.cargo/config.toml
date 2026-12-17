@@ -1,0 +1,3 @@
+# What FluidAudio and the Swift app need. Without this Rust aims for a much older macOS.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

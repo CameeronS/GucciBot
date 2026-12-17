@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use futures_util::{FutureExt, future::LocalBoxFuture};
 
-use crate::voice::{Ears, Line, Voice, line};
+use crate::voice::{Ears, Line, Voice, ears, line, speech};
 
 pub struct Senses {
     pub line: Arc<dyn Line>,
@@ -24,8 +24,8 @@ impl Senses {
         Self {
             line: Arc::new(line::DeviceLine::new()),
             may_listen: || line::may_listen().boxed_local(),
-            load_voice: Arc::new(|_models| Err("I can't speak in this version yet.".into())),
-            load_ears: Arc::new(|_models, _progress| Err("I can't hear you in this version yet.".into())),
+            load_voice: Arc::new(|models| speech::load(models, |_| ())),
+            load_ears: Arc::new(|models, progress| ears::load(models, progress)),
         }
     }
 }
