@@ -255,9 +255,15 @@ impl Brain {
             (state.client.clone(), state.thread_id.clone(), state.job.clone())
         };
         let (lesson, instructions) = (lesson(&job), instructions(&job));
-        if let Some(thread) = known
-            && let Ok(found) = client.show(&here(&thread), 1).await
-        {
+        let found = match &known {
+            Some(thread) => match client.show(&here(thread), 1).await {
+                // Only then is it gone. Not being able to reach it isn't the same.
+                Err(Error::MissingThread(_)) => None,
+                found => Some(found?),
+            },
+            None => None,
+        };
+        if let (Some(thread), Some(found)) = (known, found) {
             let is_archived = found.thread.archived == Some(true);
             // Only the direct connection can reopen an archived chat. Without it, start a new one.
             if !is_archived || self.client().connection.is_some() {

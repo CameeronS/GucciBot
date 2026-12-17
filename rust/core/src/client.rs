@@ -167,7 +167,10 @@ impl T3Client {
         let detail = [output.stderr, output.stdout].map(|text| String::from_utf8_lossy(&text).into_owned()).join("\n");
         let detail = detail.trim();
         let start = detail.grapheme_indices(true).rev().nth(299).map_or(0, |(at, _)| at);
-        Err(Error::new(format!("T3 Code said: {}", &detail[start..])))
+        let said = format!("T3 Code said: {}", &detail[start..]);
+        // The command gives no code, only words.
+        let is_missing = detail.starts_with("Thread ") && detail.contains(" is no longer available.");
+        Err(if is_missing { Error::MissingThread(said) } else { Error::Other(said) })
     }
 }
 
