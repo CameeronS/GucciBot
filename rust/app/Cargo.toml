@@ -9,7 +9,7 @@ publish = false
 sherpa = ["dep:sherpa-onnx"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
