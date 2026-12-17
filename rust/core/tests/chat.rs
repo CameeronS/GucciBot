@@ -192,6 +192,7 @@ async fn everything_that_goes_along_with_the_users_words() {
         overview: Some(&Report { text: "This Mac:\n- nothing running".into(), key: "This Mac".into() }),
         talking_to: Some(&contact),
         name: Some("Coach"),
+        voice: Some("Zoey"),
         others: &[&max, &zed],
         undelivered: &["(tell gone): no such thread.".into(), "(send Bob): no such bot.".into()],
         interruption: Some(Interruption::TalkedOver { heard: "I'll start".into() }),
@@ -203,6 +204,7 @@ async fn everything_that_goes_along_with_the_users_words() {
          [T3 Code right now]\nThis Mac:\n- nothing running\n\n\
          [Talking to]\n\"Bot Builder\" [t1 on e1]\n\n\
          [Your name]\nCoach\n\n\
+         [Your voice]\nZoey\n\n\
          [Other bots]\n- Max\n- Zed: {}\n\n\
          [Order not carried out]\n(tell gone): no such thread.\n(send Bob): no such bot.\n\n\
          [Cut in]\nThe user heard your last reply up to: \"I'll start\"\n\n\

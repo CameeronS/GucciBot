@@ -1,10 +1,12 @@
 //! What is said aloud, what is an order, and the manners of a call. The same cases as the Swift tests.
 
 use t3bot_core::{
+    brain,
     manners::{is_cutting_in, is_echo, sounds_unfinished},
     orders::{Order, Reply, ThreadRef, read},
     pending::Pending,
     speech_text::{CODE_NOTICE, SentenceFeed, clean},
+    voices,
 };
 
 fn thread(id: &str) -> ThreadRef {
@@ -69,6 +71,15 @@ fn orders_are_split_from_what_is_said() {
     );
     assert_eq!(read("(icon fox.svg) Better (I think)?", true), said("Better (I think)?", vec![Order::Icon("fox.svg".into())]));
     assert_eq!(read("(not for me)", true), said("(not for me)", vec![]));
+}
+
+/// The bot used to answer that it can't change its voice.
+#[test]
+fn a_bot_knows_how_to_change_its_voice() {
+    assert!(brain::instructions("").contains("(voice NAME)"));
+    assert_eq!(read("(voice elodie-rose) Sure.", true), said("Sure.", vec![Order::Voice("elodie-rose".into())]));
+    assert_eq!(voices::named("elodie-rose"), Some("Elodie-Rose"));
+    assert_eq!(voices::named("Bob"), None);
 }
 
 /// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.

@@ -124,7 +124,7 @@ impl Roster {
 
 /// A name without case or accents, the way Foundation compares them. It only takes a letter apart when its
 /// base is Latin, Greek or Cyrillic: が isn't か.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let is_mark = |c: &char| matches!(c.general_category(), GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark);
     let letters = name.nfc().filter(|c| !is_mark(c));
     letters.map(|c| c.nfd().next().filter(|base| *base < '\u{510}').unwrap_or(c)).map(fold).collect()

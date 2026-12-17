@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use t3bot_core::{
     brain, client, manners,
     orders::{self, Order, ThreadRef},
-    overview, roster, shelf, sign_in, speech_text, watcher,
+    overview, roster, shelf, sign_in, speech_text, voices, watcher,
 };
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
@@ -60,6 +60,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Back => json!({"back": true}),
             Order::Name(name) => json!({"name": name}),
             Order::Icon(place) => json!({"icon": place}),
+            Order::Voice(name) => json!({"voice": name}),
             Order::Create { name, job } => json!({"create": name, "job": job}),
             Order::Switch(name) => json!({"switch": name}),
             Order::Job(job) => json!({"job": job}),
@@ -122,6 +123,11 @@ fn instructions() {
             ("lesson", brain::lesson(text(&case["job"])).into(), case["lesson"].clone()),
         ]
     });
+}
+
+#[test]
+fn voices_by_name() {
+    hold("voices", |case| vec![("voice", json!(voices::named(text(&case["in"]))), case["out"].clone())]);
 }
 
 #[test]

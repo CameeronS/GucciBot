@@ -18,6 +18,7 @@ pub mod roster;
 pub mod shelf;
 pub mod sign_in;
 pub mod speech_text;
+pub mod voices;
 pub mod watcher;
 
 pub use error::{Error, Result};

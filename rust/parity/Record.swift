@@ -31,7 +31,7 @@ private let orders = [
     "(tell t1)", "(tell t1 on e1)", "(tell mcp:launch:ab%3A1 on e-1)", "(tell t1 on )", "(tell )", "(watch t2)", "(watch t2 on e2)", "(back)",
     "(back) ", "(Back)", "(name Max)", "(name )", "(name A (b))", "(icon fox.svg)", "(icon https://a.b/fox_(red).svg?height=512)", "(icon https://a.b/c d)",
     "(new bot Zed)", "(new bot Zed: cook)", "(new bot  Zed :  a: b )", "(new bot Zed:)", "(new bot :x)", "(switch Max)", "(switch  Max )",
-    "(job Plan trips: cheap)", "(send Max)", "(send Dr. Eggbot)", "(send Max", "(tell t1", "(not for me)", "\n(send Max)\n", "\n(tell t1)\n", "\n(watch t1)\n", "\n",
+    "(job Plan trips: cheap)", "(voice Zoey)", "(voice  elodie-rose )", "(voice )", "(send Max)", "(send Dr. Eggbot)", "(send Max", "(tell t1", "(not for me)", "\n(send Max)\n", "\n(tell t1)\n", "\n(watch t1)\n", "\n",
 ]
 private let said = [
     "yeah", "Yeah.", "mm", "Mm-hmm.", "uh", "okay", "Okay.", "right", "stop", "Stop.", "wait", "No.", "but", "what", "the", "and", "um", "like", "that's", "that’s",
@@ -42,7 +42,7 @@ private let blocks = [
     "Tell Bob hi", "Thanks", "yeah", "(not for me)", "(not for me) ok", "Done.", "I'll start [it](t3-thread://x).", "(tell t1)\nHi.", "(tell gone)", "(send Max)\nHow many?",
     "(watch t1)\nStarted.", "(back)\nHere.", "(send Max)", "[News from a thread]\n\"Bob\" [t1]. Its turn ended.", "[Answer from another bot]\nZed answered.",
     "[Order not carried out]\n(tell gone)", "[Message from another bot]\nOverlord: Eggs: how many?\n\n[Your name]\nMax", "[Message from another bot]\nno colon",
-    "\n\n[T3 Code right now]\nThis Mac", "\n\n[Talking to]\n\"Bob\" [t1]", "\n\n[Your name]\nMax", "\n\n[Other bots]\n- Zed", "\n\n[Cut in]\nThe user heard none of your last reply.",
+    "\n\n[T3 Code right now]\nThis Mac", "\n\n[Talking to]\n\"Bob\" [t1]", "\n\n[Your name]\nMax", "\n\n[Your voice]\nZoey", "\n\n[Other bots]\n- Zed", "\n\n[Cut in]\nThe user heard none of your last reply.",
     "\n\n[Cut in]\nThe user was still talking. This replaces their last message.", "\n\n[Order not carried out]\n(tell t2)",
     "\n\n[Typed message]\nThe user typed this deliberately.", " Preserve their wording when passing it on.",
     "[Image message]\nThe user attached images without a caption.", "\n\n[Images attached]\n2", "\n\n[Images attached]\n9", "\n\n[Images attached]\n+3", "", " ", "\n",
@@ -57,6 +57,7 @@ private func object(_ order: Order) -> [String: Any] {
     case .back: ["back": true]
     case .name(let name): ["name": name]
     case .icon(let place): ["icon": place]
+    case .voice(let name): ["voice": name]
     case .create(let name, let job): ["create": name, "job": job]
     case .switch(let name): ["switch": name]
     case .job(let job): ["job": job]
@@ -190,6 +191,7 @@ private func text<T: Encodable>(_ value: T) throws -> String {
     }
     all["instructions"] = ["", "Plan dinner", "Two\nlines"].map { ["job": $0, "out": Brain.instructions(job: $0), "lesson": Brain.lesson(job: $0)] }
     all["sent"] = [["out": Brain.sentLine("Hi."), "to": NSNull()], ["out": Brain.sentLine("Hi.", to: "Max"), "to": "Max"]]
+    all["voices"] = ["elodie-rose", "ÉVERLY", "the snow queen", "Bob", ""].map { ["in": $0, "out": Voices.named($0) as Any? ?? NSNull()] }
     all["form"] = ["x+y/z=&", "café ~_.-", "日本"].map { ["in": $0, "out": T3SignIn.form(["a": $0])] }
 
     // What the Swift app has saved has to open in the Rust one.

@@ -32,6 +32,8 @@ pub enum Order {
     Name(String),
     /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
     Icon(String),
+    /// `(voice NAME)`: which of the voices in `voices` the bot speaks with from now on.
+    Voice(String),
     /// `(new bot NAME: JOB)`: make another bot. The job may be left out.
     Create { name: String, job: String },
     /// `(switch NAME)`: put the user through to another of their bots.
@@ -51,7 +53,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
-        r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+))\)\s*",
+        r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+))\)\s*",
     ))
     .unwrap()
 });
@@ -144,6 +146,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Switch(name)
     } else if let Some(job) = trimmed("job") {
         Order::Job(job)
+    } else if let Some(name) = trimmed("voice") {
+        Order::Voice(name)
     } else {
         Order::Back
     };

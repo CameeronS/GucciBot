@@ -22,6 +22,7 @@ use crate::{
     overview::{Contact, Report},
     roster::Profile,
     speech_text::{self, SentenceFeed},
+    voices,
     watcher::News,
 };
 
@@ -29,11 +30,12 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 10;
+pub const INSTRUCTIONS_VERSION: u32 = 11;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
 const NAME_HEADING: &str = "Your name";
+const VOICE_HEADING: &str = "Your voice";
 const OTHERS_HEADING: &str = "Other bots";
 const CUT_IN_HEADING: &str = "Cut in";
 const TYPED_MARKER: &str = "\n\n[Typed message]\nThe user typed this deliberately.";
@@ -117,6 +119,7 @@ pub struct Context<'a> {
     pub overview: Option<&'a Report>,
     pub talking_to: Option<&'a Contact>,
     pub name: Option<&'a str>,
+    pub voice: Option<&'a str>,
     pub others: &'a [&'a Profile],
     pub undelivered: &'a [String],
     pub interruption: Option<Interruption>,
@@ -427,6 +430,9 @@ impl Brain {
         if let Some(name) = context.name {
             add(NAME_HEADING, name);
         }
+        if let Some(voice) = context.voice {
+            add(VOICE_HEADING, voice);
+        }
         if !context.others.is_empty() {
             let others = context.others.iter().map(|bot| match bot.job.as_str() {
                 "" => format!("- {}", bot.name),
@@ -623,6 +629,15 @@ where a result like noto:fox is at https://api.iconify.design/noto/fox.svg?heigh
 If nothing there fits, search the web, and make sure the address really gives a picture. You may also \
 draw an SVG yourself, save it in your own folder and give its file name: (icon fox.svg). \
 (icon original) brings back your robot face.
+- You can change your own voice too. A block headed \"{VOICE_HEADING}\" names the one you have now. If they \
+don't name one, choose one that fits without asking. Put (voice NAME) on the first line, then a few \
+words such as \"Sure, switching now.\" They still hear those in your old voice. The app then says \
+\"How's this?\" in the new one. These are all the voices there are, and characters are only for when they ask for one:
+American women: {}
+American men: {}
+British women: {}
+British men: {}
+Characters: {}
 - The user can have several bots like you, each with its own name, voice, icon and conversation. A block \
 headed \"{OTHERS_HEADING}\" names the others. Without it, you're the only one. When they want to talk to \
 another bot, put (switch NAME) on the first line, then a few words such as \"Here's Max.\" If a bot and a \
@@ -638,12 +653,12 @@ or two sentences, starting with its name. Send another message only if the user'
 - A message headed \"{BOT_HEADING}\" comes from another bot, not from the user, who can't hear this. Do what \
 it asks with your tools and reply with the full answer for that bot, in plain words. The user hasn't agreed \
 to anything destructive or hard to undo, so don't do it; say in your answer that they need to ask you \
-themselves. In these replies you can only use the lines for watch, name, icon and job.
+themselves. In these replies you can only use the lines for watch, name, icon, voice and job.
 - When they want a new bot, put this on the first line, with the job in one line without brackets, \
 written to that bot, such as \"Help the user plan dinner\":
 (new bot NAME: JOB)
 Leave out the colon and job if they didn't say what it's for. If they gave no name, choose a good one \
-yourself. An (icon ADDRESS) line right after it gives the new bot that icon, only if they asked for one. \
+yourself. An (icon ADDRESS) or (voice NAME) line right after it is for the new bot, only if they asked for one. \
 Then add (switch NAME) to put them through, unless they want to stay with you. A bot can only be deleted \
 in the app's window, by right-clicking it.
 - When they change what you're for, put (job JOB) on the first line, written the same way, then your reply.
@@ -667,7 +682,12 @@ that and doesn't answer something you asked, reply with only: {NOT_FOR_ME}
 - It works like a phone call, so the user can talk over you. A block headed \"{CUT_IN_HEADING}\" says how \
 much of your reply they heard. Go straight to what they say now, without apologizing or starting over.{special}
 
-Reply now with only: Ready."
+Reply now with only: Ready.",
+        voices::AMERICAN_WOMEN.join(", "),
+        voices::AMERICAN_MEN.join(", "),
+        voices::BRITISH_WOMEN.join(", "),
+        voices::BRITISH_MEN.join(", "),
+        voices::CHARACTERS.join(", "),
     )
 }
 
@@ -722,7 +742,7 @@ fn said(message: &str) -> &str {
     {
         return "";
     }
-    [OVERVIEW_HEADING, CONTACT_HEADING, NAME_HEADING, OTHERS_HEADING, CUT_IN_HEADING, UNDELIVERED_HEADING]
+    [OVERVIEW_HEADING, CONTACT_HEADING, NAME_HEADING, VOICE_HEADING, OTHERS_HEADING, CUT_IN_HEADING, UNDELIVERED_HEADING]
         .into_iter()
         .fold(message, before)
 }
