@@ -204,7 +204,7 @@ final class Bot: ObservableObject {
     }
 
     private func signOut() async {
-        try? FileManager.default.removeItem(at: AppPaths.credential)
+        if !isRehearsal { try? FileManager.default.removeItem(at: AppPaths.credential) }
         (overview, isConnected) = (nil, false)
         await use(nil)
     }
@@ -724,6 +724,9 @@ final class Bot: ObservableObject {
                 }
                 send(message, from: sender, to: to, images: input.images, aloud: aloud)
             case .tell(let thread, let message):
+                // A rehearsal only owns the bots it just created. Never route a misheard
+                // test utterance to one of the user's existing T3 Code conversations.
+                guard !isRehearsal else { continue }
                 let isSame = contact?.thread == thread
                 var to = isSame ? contact : contacts.first { $0.thread == thread }
                 if to == nil { to = await overview?.contacts().first { $0.thread == thread } }
@@ -882,7 +885,8 @@ final class Bot: ObservableObject {
                 unasked?()
                 if isSilent { continue }
                 timing.mark("answer written")
-                mouth.say(sentence) { [timing] in
+                mouth.say(sentence) { [timing, isRehearsal] in
+                    guard !isRehearsal else { return }
                     var timing = timing
                     timing.mark("speaking")
                     timing.save()

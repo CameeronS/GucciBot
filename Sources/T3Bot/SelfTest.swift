@@ -48,7 +48,8 @@ enum SelfTest {
         var client = try T3Client()
         let connection = T3Credential.load(from: AppPaths.credential)?.connection()
         client.connection = connection
-        let overview = connection.map { Overview(connection: $0) }
+        // The bots scenario uses its own roster. It doesn't need the user's thread list.
+        let overview = CommandLine.arguments.contains("--bots") ? nil : connection.map { Overview(connection: $0) }
         print("direct connection:", connection != nil)
         try LeanWorkspace.prepare(AppPaths.brain)
         let brain = Brain(client: client, model: model, threadId: nil, folder: AppPaths.brain)
