@@ -115,6 +115,13 @@ import Testing
     #expect(Order.read("(not for me)", final: true) == .init(speech: "(not for me)"))
 }
 
+/// The bot used to answer that it can't change its voice.
+@Test func aBotKnowsHowToChangeItsVoice() {
+    #expect(Brain.instructions(job: "").contains("(voice NAME)"))
+    let reply = Order.read("(voice elodie-rose) Sure.", final: true)
+    #expect(reply.speech == "Sure." && reply.orders.count == 1)
+}
+
 /// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.
 @Test func ordersWithoutAMessageAreKept() {
     #expect(Order.read("(tell mcp:launch:b21de45c-placeholder)", final: true)
