@@ -115,6 +115,16 @@ import Testing
     #expect(Order.read("(not for me)", final: true) == .init(speech: "(not for me)"))
 }
 
+/// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.
+@Test func ordersWithoutAMessageAreKept() {
+    #expect(Order.read("(tell mcp:launch:b21de45c-placeholder)", final: true)
+        == .init(orders: [.tell(.init(id: "mcp:launch:b21de45c-placeholder"), "")], isPassingOn: true))
+    #expect(Order.read("(send Max)\n", final: true) == .init(orders: [.send(to: "Max", "")], isPassingOn: true))
+    #expect(Order.read("(send Max)\nHi.\n(send Chef)", final: true).orders == [.send(to: "Max", "Hi."), .send(to: "Chef", "")])
+    // While the reply is still being written, the message may yet come.
+    #expect(Order.read("(tell t1)\n", final: false).orders.isEmpty)
+}
+
 /// However the reply arrives, no part of an order or its message may be read aloud.
 @Test func ordersAreNeverSpokenWhileTheyArrive() {
     for text in ["(tell t1 on e1)\nFix it. Now.", "(watch t1)\nStarted it. I'll tell you.", "Hm (maybe). Yes."] {
@@ -162,4 +172,15 @@ import Testing
         .init(role: "assistant", runId: "2", text: "Bob says hi back."),
     ])
     #expect(lines.map(\.text) == ["Tell Bob hi", "Sent: “Hi.” Bob says hi back."])
+}
+
+@Test func conversationShowsTheRetryButNotTheReport() {
+    let lines = Brain.lines([
+        .init(role: "user", runId: "1", text: "Tell Bob hi"),
+        .init(role: "assistant", runId: "1", text: "(tell gone)"),
+        .init(role: "user", runId: "2", text: "[Order not carried out]\n(tell gone) had no message after it."),
+        .init(role: "assistant", runId: "2", text: "(tell t1)\nHi."),
+        .init(role: "user", runId: "3", text: "Did it work?\n\n[Order not carried out]\n(tell t2): T3 Code said: no."),
+    ])
+    #expect(lines.map(\.text) == ["Tell Bob hi", "Sent: “Hi.”", "Did it work?"])
 }

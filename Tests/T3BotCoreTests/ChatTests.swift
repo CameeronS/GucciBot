@@ -66,13 +66,22 @@ private final class TestServer: URLProtocol, @unchecked Sendable {
         default:
             if url.path == "/upload/fail.png" { status = 400 }
         }
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
-                                       headerFields: ["Mcp-Session-Id": "test", "Content-Type": "application/json"])!
         var result: [String: Any] = ["structuredContent": output]
-        if call.args["threadId"] as? String == "unavailable" {
+        switch call.args["threadId"] as? String {
+        case "unavailable":
             result = ["structuredContent": ["code": "unavailable"], "isError": true,
                       "content": [["text": "The thread is unavailable."]]]
+        case let id? where id.hasPrefix("gone"):
+            // What T3 Code really answers for a thread id it doesn't know.
+            let failure = ["_tag": "OrchestratorMcpFailure", "code": "thread_not_found",
+                           "message": "Thread \(id) is no longer available."]
+            let text = String(decoding: try! JSONSerialization.data(withJSONObject: failure), as: UTF8.self)
+            result = ["content": [["type": "text", "text": text]], "isError": true]
+        case "offline": status = 503
+        default: break
         }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Mcp-Session-Id": "test", "Content-Type": "application/json"])!
         let data = try! JSONSerialization.data(withJSONObject: ["result": result])
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -196,6 +205,36 @@ struct ChatTests {
             Issue.record("Expected an unavailable thread")
         } catch let error as T3Error {
             #expect(error.message.contains("The thread is unavailable."))
+            #expect(!error.isMissingThread)
         }
+    }
+
+    /// A thread that doesn't exist is worth telling the bot about. Anything else may pass, so it isn't.
+    @Test func missingThreadIsToldApartFromATransientFailure() async throws {
+        let brain = try brain()
+        do {
+            try await brain.tell(ThreadRef(id: "gone:placeholder"), "Hi")
+            Issue.record("Expected a missing thread")
+        } catch let error as T3Error {
+            #expect(error.isMissingThread)
+            #expect(error.message == "T3 Code said: Thread gone:placeholder is no longer available.")
+        }
+        do {
+            _ = try await brain.look(at: ThreadRef(id: "gone"))
+            Issue.record("Expected a missing thread")
+        } catch let error as T3Error { #expect(error.isMissingThread) }
+        do {
+            _ = try await brain.look(at: ThreadRef(id: "offline"))
+            Issue.record("Expected T3 Code to be unreachable")
+        } catch let error as T3Error { #expect(!error.isMissingThread) }
+    }
+
+    @Test func theBotHearsWhatWasNotCarriedOutButTheUserDoesNot() async throws {
+        let bot = try brain()
+        _ = try await bot.report(["(tell gone) had no message after it."]) { _ in }
+        let sent = try #require(TestServer.requests.last { $0.tool == "t3_thread_send" }?.args["message"] as? String)
+        #expect(sent.hasPrefix("[Order not carried out]\n"))
+        #expect(sent.contains("(tell gone) had no message after it."))
+        #expect(try await bot.history().isEmpty)
     }
 }
