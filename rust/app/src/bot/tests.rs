@@ -965,8 +965,8 @@ fn keys_are_written_the_way_this_computer_does() {
 }
 
 #[test]
-fn the_preview_stays_out_of_the_real_apps_folder() {
+fn the_bots_live_where_the_swift_app_kept_them() {
     let support = t3bot_core::place::support();
-    assert!(!cfg!(target_os = "macos") || support.ends_with(Path::new("Application Support/T3Bot/preview")));
+    assert!(!cfg!(target_os = "macos") || support.ends_with(Path::new("Library/Application Support/T3Bot")));
     assert!(t3bot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
 }
