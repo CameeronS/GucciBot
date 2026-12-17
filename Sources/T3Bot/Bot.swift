@@ -967,8 +967,9 @@ final class Bot: ObservableObject {
     ) async {
         // A delivery already under way finishes even if the user interrupts or switches
         // bots. Its confirmation must not change the new conversation or resume playback.
-        fileWork()
         let owner = turn
+        if await brain.isSignedOut { await signOut() }
+        fileWork()
         var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true && !isDictating }
         var isTalking: Bool { isDictating || (phase == .listening && (call == nil || isHearingSpeech)) }
         /// Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot

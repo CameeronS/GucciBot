@@ -269,6 +269,7 @@ public actor Brain {
             if taught != lesson {
                 _ = try await follow(send(threadId, "Your instructions changed.\n\n" + instructions)) { _ in }
                 taught = lesson
+                if isSignedOut { throw T3Connection.SignedOut() }
             }
             isReady = true
             return threadId
@@ -288,6 +289,7 @@ public actor Brain {
         threadId = started.threadId
         _ = try await follow(started) { _ in }
         taught = lesson
+        if isSignedOut { throw T3Connection.SignedOut() }
         isReady = true
         return started.threadId
     }
@@ -411,7 +413,7 @@ public actor Brain {
     /// Switches to a direct connection, or back to the `t3` command when it's nil.
     public func use(_ connection: T3Connection?) {
         client.connection = connection
-        isReady = false
+        (isReady, isSignedOut) = (false, false)
     }
 
     /// T3 Code puts an agent to sleep after two quiet minutes, and waking it takes seconds. Call this
@@ -537,7 +539,14 @@ public actor Brain {
         let began = Date()
         while true {
             try Task.checkCancellation()
-            let snapshot = try await client.show(started.threadId, messages: 40)
+            var client = client
+            if isSignedOut { client.connection = nil }
+            let snapshot: T3Client.Snapshot
+            do { snapshot = try await client.show(started.threadId, messages: 40) } catch is T3Connection.SignedOut {
+                // The message did arrive, so asking again would send it twice. Read the rest the slower way.
+                isSignedOut = true
+                continue
+            }
             run = run ?? snapshot.thread.latestRunId
             let text = snapshot.messages.filter { $0.role == "assistant" && $0.runId == run }
                 .map(\.text).joined(separator: "\n")
