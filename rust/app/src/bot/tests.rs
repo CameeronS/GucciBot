@@ -759,6 +759,77 @@ async fn a_new_conversation_puts_the_old_one_away() {
     assert_eq!(world.sent_to("new-1").len(), 1);
 }
 
+/// Starts over and says hello there. Returns what the new conversation heard.
+async fn start_over(world: &World, thread: &str) -> Vec<String> {
+    world.act(Act::NewConversation);
+    world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
+    world.say("Hello").await;
+    world.sent_to(thread)
+}
+
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_of_the_reply_the_user_stopped() {
+    let world = World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Hi.") }).await;
+    world.submit("Count to ten");
+    world.wait("two numbers", |view| last(view) == "One. Two.").await;
+    world.act(Act::Stop);
+    let heard = start_over(&world, "new-1").await;
+    assert!(heard.len() == 1 && !heard[0].contains("[Cut in]"), "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_of_orders_that_failed_before() {
+    let world = World::start(|_, message| done(if message.starts_with("Hello") { "Hi." } else { "(switch Nobody)" })).await;
+    world.say("Put me through").await;
+    world.wait("the second try", |view| view.can_submit() && world.sent_to("main").len() == 2).await;
+    let heard = start_over(&world, "new-1").await;
+    assert!(heard.len() == 1 && !heard[0].contains("[Order not carried out]"), "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_new_conversation_forgets_a_question_and_what_would_follow_it() {
+    let script =
+        |_: &str, message: &str| done(if message.starts_with("Delete") { "(delete Waffle)\n(switch Zebra)" } else { "Okay." });
+    let world = World::start(script).await;
+    world.say("Delete Waffle and put me through to Zebra").await;
+    let heard = start_over(&world, "new-1").await;
+    assert_eq!((name(&world.view()), names(&world.view())), ("T3Bot", EVERYONE.to_vec()));
+    assert!(heard.len() == 1 && !heard[0].contains("[Order not carried out]"), "{heard:?}");
+}
+
+/// Waffle is done either while the bot is busy with something else or after the user has started over.
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_what_the_old_one_asked() {
+    for is_late in [false, true] {
+        let script = |is_done: bool| {
+            move |thread: &str, message: &str| match thread {
+                "new-1" if is_done => done("Two."),
+                "new-1" => running("Let me see."),
+                _ if message.starts_with("Ask") => done("(send Waffle)\nHow many eggs?"),
+                _ if message.starts_with("Count") => running("One. Two.\n"),
+                _ => done("Okay."),
+            }
+        };
+        let world = World::start(script(false)).await;
+        let is_told = |thread: &str| world.sent_to(thread).iter().any(|it| it.starts_with("[Answer from another bot]"));
+        world.say("Ask Waffle").await;
+        world.until("the question", || !world.sent_to("new-1").is_empty()).await;
+        if !is_late {
+            world.submit("Count to ten");
+            world.wait("two numbers", |view| last(view) == "One. Two.").await;
+            world.answer(script(true));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        start_over(&world, "new-2").await;
+        world.answer(script(true));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!is_told("main") && !is_told("new-2"), "late: {is_late}");
+        // What it asks from now on is answered as usual.
+        world.say("Ask Waffle").await;
+        world.until("the answer", || is_told("new-2")).await;
+    }
+}
+
 #[tokio::test]
 async fn another_job_is_told_right_away() {
     let world = World::start(|_, _| done("Ready.")).await;
