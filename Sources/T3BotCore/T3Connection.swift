@@ -121,13 +121,28 @@ extension T3Connection {
         let items: [Item]
     }
 
-    func send(_ thread: String, _ message: String) async throws -> T3Client.Started {
-        try await call("t3_thread_send", ["threadId": thread, "message": message, "mode": "queue"])
+    func send(
+        _ thread: String, _ message: String, on environment: String? = nil, mode: String = "queue"
+    ) async throws -> T3Client.Started {
+        try await call("t3_thread_send", place(environment).merging(
+            ["threadId": thread, "message": message, "mode": mode]) { $1 })
     }
 
-    func show(_ thread: String, messages: Int) async throws -> T3Client.Snapshot {
+    private struct Done: Decodable, Sendable {}
+
+    /// `archive` or `unarchive`, among others.
+    func organize(_ thread: String, _ action: String) async throws {
+        _ = try await call("t3_thread_organize", ["threadId": thread, "action": action], as: Done.self)
+    }
+
+    private func place(_ environment: String?) -> [String: any Sendable] {
+        environment.map { ["environmentId": $0] } ?? [:]
+    }
+
+    func show(_ thread: String, messages: Int, on environment: String? = nil) async throws -> T3Client.Snapshot {
         let read: ReadResult = try await call(
-            "t3_thread_read", ["threadId": thread, "limit": messages, "runLimit": 1, "maxCharsPerItem": 20_000])
+            "t3_thread_read", place(environment).merging(
+                ["threadId": thread, "limit": messages, "runLimit": 1, "maxCharsPerItem": 20_000]) { $1 })
         return .init(thread: read.thread, messages: read.items.compactMap { item in
             let role = item.type == "user_message" ? "user" : item.type == "assistant_message" ? "assistant" : nil
             return role.map { .init(role: $0, runId: item.runId, text: item.text ?? "") }

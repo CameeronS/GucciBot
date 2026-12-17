@@ -100,3 +100,63 @@ import Testing
 @Test func signInFormsEscapeEverythingUnsafe() {
     #expect(T3SignIn.form(["a": "x+y/z=&"]) == "a=x%2By%2Fz%3D%26")
 }
+
+@Test func ordersAreSplitFromWhatIsSaid() {
+    let far = ThreadRef(id: "mcp:launch:ab%3A1", environment: "e-1")
+    #expect(Order.read("(tell mcp:launch:ab%3A1 on e-1)\nMake it louder.\nAnd bluer.", final: true)
+        == .init(orders: [.tell(far, "Make it louder.\nAnd bluer.")], isPassingOn: true))
+    #expect(Order.read("On it.\n(watch t1)\nStarted.", final: true) == .init(speech: "On it.\nStarted.", orders: [.watch(.init(id: "t1"))]))
+    #expect(Order.read("(back)\nI'm here.", final: true).orders == [.back])
+    #expect(Order.read("(back) I'm here.", final: true) == .init(speech: "I'm here.", orders: [.back]))
+    #expect(Order.read("(tell t1) Hi.\nBye.", final: true).orders == [.tell(.init(id: "t1"), "Hi.\nBye.")])
+    #expect(Order.read("(not for me)", final: true) == .init(speech: "(not for me)"))
+}
+
+/// However the reply arrives, no part of an order or its message may be read aloud.
+@Test func ordersAreNeverSpokenWhileTheyArrive() {
+    for text in ["(tell t1 on e1)\nFix it. Now.", "(watch t1)\nStarted it. I'll tell you.", "Hm (maybe). Yes."] {
+        var feed = SentenceFeed(), spoken: [String] = []
+        for end in text.indices { spoken += feed.feed(Order.read(String(text[..<end]), final: false).speech) }
+        spoken += feed.feed(Order.read(text, final: true).speech, final: true)
+        #expect(spoken == (text.hasPrefix("(tell") ? [] : text.hasPrefix("(watch") ? ["Started it.", "I'll tell you."] : ["Hm (maybe).", "Yes."]))
+    }
+}
+
+@Test func watcherSpeaksUpOnceWhenItMatters() throws {
+    func look(_ status: String, run: String = "r1", requests: Int = 0, background: Int = 0) throws -> T3Client.Snapshot {
+        try JSONDecoder().decode(T3Client.Snapshot.self, from: JSONSerialization.data(withJSONObject: [
+            "thread": ["status": status, "latestRunId": run, "title": "Bob", "pendingRequestCount": requests,
+                       "pendingBackgroundTasks": Array(repeating: [String: String](), count: background)],
+            "messages": [["role": "assistant", "runId": run, "text": "Done \(run)"]],
+        ]))
+    }
+    let now = Date()
+    let start = Watcher.Watch(thread: .init(id: "t1"), since: now)
+    #expect(Watcher.step(start, nil, now: now).0 == start)
+    #expect(Watcher.step(start, try look("running"), now: now) == (start, nil))
+
+    let asked = Watcher.step(start, try look("waiting", requests: 1), now: now)
+    #expect(asked.1?.needsAnswer == true && asked.1?.name == "Bob")
+    #expect(Watcher.step(asked.0!, try look("waiting", requests: 1), now: now).1 == nil)
+
+    let done = Watcher.step(asked.0!, try look("completed"), now: now)
+    #expect(done.0 == nil && done.1?.text == "Done r1" && done.1?.needsAnswer == false)
+
+    // It left something running, so there is more to come.
+    let pausing = Watcher.step(start, try look("completed", background: 1), now: now)
+    #expect(pausing.0 != nil && pausing.1 != nil)
+    #expect(Watcher.step(pausing.0!, try look("completed", background: 1), now: now).1 == nil)
+    let later = Watcher.step(pausing.0!, try look("completed", run: "r2"), now: now)
+    #expect(later.0 == nil && later.1?.text == "Done r2")
+    #expect(Watcher.step(start, try look("running"), now: now.addingTimeInterval(90_000)).0 == nil)
+}
+
+@Test func conversationShowsWhatWasPassedOnButNotTheNewsItself() {
+    let lines = Brain.lines([
+        .init(role: "user", runId: "1", text: "Tell Bob hi\n\n[T3 Code right now]\nThis Mac\n\n[Talking to]\n\"Bob\" [t1]"),
+        .init(role: "assistant", runId: "1", text: "(tell t1)\nHi."),
+        .init(role: "user", runId: "2", text: "[News from a thread]\n\"Bob\" [t1]. Its turn ended."),
+        .init(role: "assistant", runId: "2", text: "Bob says hi back."),
+    ])
+    #expect(lines.map(\.text) == ["Tell Bob hi", "Sent: “Hi.” Bob says hi back."])
+}

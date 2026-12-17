@@ -52,6 +52,8 @@ enum SelfTest {
         let brain = Brain(client: client, model: model, threadId: nil, folder: AppPaths.brain)
         print("thread:", try await timed("wake brain (\(model.id))") { try await brain.prepare() })
 
+        var contact: Overview.Contact?
+        var waitingFor: ThreadRef?
         for (index, question) in questions.enumerated() {
             if let nap = ProcessInfo.processInfo.environment["T3BOT_NAP"].flatMap(Double.init) { try await Task.sleep(for: .seconds(nap)) }
             let audio = try await mouth.render(question)
@@ -63,17 +65,46 @@ enum SelfTest {
             func since() -> String { String(format: "%.2f s", Date().timeIntervalSince(start)) }
             let heard = try await ears.transcribe(audio, rate: Phonon.sampleRate)
             print("\nasked: \(question)\nheard: \(heard) [\(since())]")
-            let (sentences, feed) = AsyncStream.makeStream(of: String.self)
-            let asking = Task { defer { feed.finish() }; return try await brain.ask(heard, overview: await overview?.report()) { feed.yield($0) } }
+            let (events, feed) = AsyncStream.makeStream(of: Brain.Event.self)
+            let asking = Task { [contact] in
+                defer { feed.finish() }
+                return try await brain.ask(heard, overview: await overview?.report(), talkingTo: contact) { feed.yield($0) }
+            }
             var spoken: [Float] = []
-            for await sentence in sentences {
+            for await event in events {
+                guard case .sentence(let sentence) = event else { print("passing on [\(since())]"); continue }
                 let written = since()
                 let audio = try await mouth.render(sentence)
                 print("says: \(sentence) [written \(written), audio ready \(since())]")
                 spoken += audio
             }
-            print("status: \(try await asking.value.status) [\(since())]")
+            let outcome = try await asking.value
+            print("status: \(outcome.status) [\(since())]")
+            for order in outcome.orders {
+                print("order: \(order)")
+                switch order {
+                case .back: contact = nil
+                case .watch(let thread):
+                    waitingFor = thread
+                    print("it is now \(try await brain.look(at: thread).thread.status) [\(since())]")
+                case .tell(let thread, let message):
+                    contact = await overview?.contacts().first { $0.thread == thread }
+                    waitingFor = thread
+                    // Only a thread made for testing gets a real message.
+                    guard contact?.name.hasPrefix("T3Bot test") == true else { print("not sent, this isn't a test thread"); continue }
+                    try await brain.tell(thread, message)
+                    print("sent to \(contact!.name) [\(since())]")
+                }
+            }
             try save(spoken, to: "t3bot-reply-\(index + 1).wav")
+        }
+        guard let waitingFor, CommandLine.arguments.contains("--wait") else { return }
+        let (news, feed) = AsyncStream.makeStream(of: Watcher.News.self)
+        let watcher = Watcher(saved: nil, look: { try await brain.look(at: $0) }, save: { _ in }, tell: { feed.yield($0) })
+        await watcher.add(waitingFor)
+        for await item in news {
+            _ = try await brain.announce(item) { if case .sentence(let sentence) = $0 { print("news: \(sentence)") } }
+            break
         }
     }
 

@@ -24,6 +24,12 @@ final class Bot: ObservableObject {
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     @Published private(set) var isConnected = false
     @Published private(set) var isConnecting = false
+    /// The thread the user's words go to, or nil when they're talking to T3Bot itself.
+    @Published private(set) var contact: Overview.Contact?
+    @Published private(set) var contacts: [Overview.Contact] = []
+    @Published var speaksUp = UserDefaults.standard.object(forKey: "speaksUp") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(speaksUp, forKey: "speaksUp") }
+    }
     let meter = Meter()
     @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "pause")) ?? .normal {
         didSet {
@@ -43,6 +49,9 @@ final class Bot: ObservableObject {
     private var brain: Brain?
     private var hotkey: Hotkey?
     private var overview: Overview?
+    private var watcher: Watcher?
+    private var news: [Watcher.News] = []
+    private var lastPassedOn = Date.distantPast
     private var turn: Task<Void, Never>?
     private var listening: Task<Void, Never>?
 
@@ -54,6 +63,8 @@ final class Bot: ObservableObject {
         models = BrainModel.available()
         modelId = BrainModel.preferred(from: models, saved: nil)?.id ?? ""
         voices = [voice]
+        contacts = [.init(thread: .init(id: "1"), name: "Bot Builder", machine: "This Mac")]
+        contact = lines.isEmpty ? nil : contacts[0]
     }
     #endif
 
@@ -102,6 +113,7 @@ final class Bot: ObservableObject {
             if !register(shortcut) { problem = "macOS wouldn't give me \(shortcut.label). Pick another hotkey in settings." }
             phase = .ready
             getReady()
+            await watchThreads(brain)
         } catch { phase = .broken(error.localizedDescription) }
     }
 
@@ -138,7 +150,14 @@ final class Bot: ObservableObject {
 
     /// Uses the time while someone is talking to wake the brain and look at every machine.
     private func getReady() {
-        Task { [overview] in await overview?.refresh() }
+        Task { [overview] in
+            guard let overview else { return }
+            await overview.refresh()
+            _ = await overview.report(patience: 6)
+            contacts = await overview.contacts()
+            // Pick up a new nickname.
+            if let now = contacts.first(where: { $0.thread == contact?.thread }) { contact = now }
+        }
         Task { [brain] in await brain?.wakeIfAsleep() }
     }
 
@@ -203,6 +222,7 @@ final class Bot: ObservableObject {
     private func settle() {
         closeMicrophone()
         phase = .ready
+        if !news.isEmpty { return announce() }
         if isHandsFree { listenForTurns() }
     }
 
@@ -258,6 +278,71 @@ final class Bot: ObservableObject {
         }
     }
 
+    // MARK: Threads
+
+    /// Sends what the user says next to this thread, or back to T3Bot when it's nil.
+    func talk(to new: Overview.Contact?) {
+        contact = new
+        lastPassedOn = Date()
+    }
+
+    private func watchThreads(_ brain: Brain) async {
+        guard watcher == nil else { return }
+        let watcher = Watcher(
+            saved: UserDefaults.standard.data(forKey: "watches"), look: { try await brain.look(at: $0) },
+            save: { UserDefaults.standard.set($0, forKey: "watches") },
+            tell: { [weak self] in await self?.heard($0) })
+        self.watcher = watcher
+        await watcher.start()
+    }
+
+    private func heard(_ item: Watcher.News) {
+        news.append(item)
+        // Never talk over someone. It waits until they and T3Bot are done.
+        if phase == .ready || listening != nil && !isHearingSpeech { settle() }
+    }
+
+    private func announce() {
+        guard let mouth, let brain, let item = news.first else { return }
+        phase = .thinking
+        turn = Task {
+            do {
+                try await say(mouth, isNews: true) { try await brain.announce(item, onEvent: $0) }
+                await mouth.finish()
+                if isHandsFree { try await Task.sleep(for: .milliseconds(250)) }
+                try Task.checkCancellation()
+                settle()
+            } catch {
+                if !Task.isCancelled { news = []; fail(error) }
+            }
+        }
+    }
+
+    private func carryOut(_ orders: [Order], _ mouth: Mouth, _ brain: Brain) async {
+        for order in orders {
+            switch order {
+            case .back: contact = nil
+            case .watch(let thread): await watcher?.add(thread)
+            case .tell(let thread, let message):
+                let isSame = contact?.thread == thread
+                var to = isSame ? contact : contacts.first { $0.thread == thread }
+                if to == nil { to = await overview?.contacts().first { $0.thread == thread } }
+                let name = to?.name ?? "that thread"
+                do {
+                    try await brain.tell(thread, message)
+                    talk(to: to ?? .init(thread: thread, name: name, machine: ""))
+                    lines.append(.init(isUser: false, text: Brain.sentLine(message, to: name)))
+                    phase = .speaking
+                    mouth.say(isSame ? "Sent." : "Sent to \(name).")
+                    await watcher?.add(thread)
+                } catch {
+                    problem = error.localizedDescription
+                    mouth.say("Sorry, I couldn't send that to \(name).")
+                }
+            }
+        }
+    }
+
     // MARK: Answering
 
     private func reply(to audio: [Float], rate: Double) {
@@ -291,27 +376,41 @@ final class Bot: ObservableObject {
 
     /// Asks the brain and speaks each sentence as soon as it is written.
     private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain, _ started: Timing) async throws {
-        var timing = started
         lines.append(.init(isUser: true, text: text))
-        let question = lines.count - 1
-        var isAnswering = false
-        let (sentences, feed) = AsyncStream.makeStream(of: String.self)
-        let asking = Task { [overview] in
-            defer { feed.finish() }
+        // After a long break they've likely forgotten who they were talking to.
+        if Date().timeIntervalSince(lastPassedOn) > 15 * 60 { contact = nil }
+        let outcome = try await say(mouth, started) { [overview, contact] onEvent in
             let report = await overview?.report()
             do {
-                return try await brain.ask(text, overview: report) { feed.yield($0) }
+                return try await brain.ask(text, overview: report, talkingTo: contact, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
-                signOut()
+                self.signOut()
                 await brain.use(nil)
-                return try await brain.ask(text) { feed.yield($0) }
+                return try await brain.ask(text, talkingTo: contact, onEvent: onEvent)
             }
         }
-        // Cover a slow answer so silence never feels like a crash.
+        await carryOut(outcome.orders, mouth, brain)
+    }
+
+    /// Speaks each sentence of the brain's reply as soon as it is written.
+    @discardableResult
+    private func say(
+        _ mouth: Mouth, _ started: Timing = Timing(), isNews: Bool = false,
+        _ ask: @escaping (@escaping @Sendable (Brain.Event) -> Void) async throws -> Brain.Outcome
+    ) async throws -> Brain.Outcome {
+        var timing = started
+        let question = lines.count - 1
+        let isSilent = isNews && !speaksUp
+        var isAnswering = false
+        let (events, feed) = AsyncStream.makeStream(of: Brain.Event.self)
+        let asking = Task {
+            defer { feed.finish() }
+            return try await ask { feed.yield($0) }
+        }
+        // The sound already told them they were heard, so only speak up about a wait that's truly long.
         let filler = Task {
-            try await Task.sleep(for: .seconds(1.6))
-            mouth.say(["Let me check.", "One sec.", "Let me look."].randomElement()!)
-            try await Task.sleep(for: .seconds(7))
+            if isNews { return }
+            try await Task.sleep(for: .seconds(6))
             mouth.say("Still on it.")
         }
         defer {
@@ -319,10 +418,11 @@ final class Bot: ObservableObject {
             asking.cancel()
         }
         // Ends early when this turn is cancelled, because the stream then finishes.
-        for await sentence in sentences {
+        for await event in events {
             try Task.checkCancellation()
             filler.cancel()
-            if sentence.hasPrefix(Brain.notForMe) {
+            guard case .sentence(let sentence) = event else { continue }
+            if !isNews, sentence.hasPrefix(Brain.notForMe) {
                 lines.remove(at: question)
                 break
             }
@@ -332,6 +432,9 @@ final class Bot: ObservableObject {
             } else {
                 isAnswering = true
                 lines.append(.init(isUser: false, text: sentence))
+                // It's out now, so being interrupted doesn't bring it up again.
+                if isNews { news.removeFirst() }
+                if isSilent { continue }
                 timing.mark("answer written")
                 mouth.say(sentence) { [timing] in
                     var timing = timing
@@ -340,7 +443,7 @@ final class Bot: ObservableObject {
                 }
                 continue
             }
-            mouth.say(sentence)
+            if !isSilent { mouth.say(sentence) }
         }
         try Task.checkCancellation()
         let outcome = try await asking.value
@@ -349,6 +452,8 @@ final class Bot: ObservableObject {
         case "waiting": mouth.say("I need your answer in T3 Code before I can carry on.")
         default: throw T3Error("The brain stopped before it finished. Its thread in T3 Code says why.")
         }
+        if isNews, !isAnswering { news.removeFirst() }
+        return outcome
     }
 
     private func fail(_ error: Error) {
@@ -419,6 +524,7 @@ final class Bot: ObservableObject {
     func newConversation() {
         guard let brain, let mouth else { return }
         interrupt(mouth)
+        contact = nil
         lines = []
         problem = nil
         phase = .loading("Starting a new conversation…")

@@ -62,10 +62,12 @@ public actor Overview {
         }
     }
 
-    /// The latest overview. Gives machines still being checked a moment, then goes with what it has.
+    /// The latest overview. Gives machines it knows nothing recent about a moment, then goes with what
+    /// it has, so one slow machine doesn't hold up every answer.
     public func report(patience: TimeInterval = 0.4) async -> Report? {
         let deadline = Date().addingTimeInterval(patience)
-        while !checking.isEmpty, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        while !checking.isEmpty, Date() < deadline,
+              machines.contains(where: { (states[$0.name]?.checked ?? .distantPast).timeIntervalSinceNow < -60 }) { try? await Task.sleep(for: .milliseconds(20)) }
         // With no facts at all yet, a little longer still beats making the brain look it up.
         while states.isEmpty, !checking.isEmpty, Date() < deadline.addingTimeInterval(2) {
             try? await Task.sleep(for: .milliseconds(20))
@@ -77,7 +79,7 @@ public actor Overview {
         guard checking[machine.name] == nil else { return }
         checking[machine.name] = Task {
             let place: [String: any Sendable] = machine.id.map { ["environmentId": $0] } ?? [:]
-            func with(_ more: [String: any Sendable]) -> [String: any Sendable] { place.merging(more) { $1 } }
+            @Sendable func with(_ more: [String: any Sendable]) -> [String: any Sendable] { place.merging(more) { $1 } }
             let active = ["running", "waiting", "starting", "queued", "preparing"]
             async let busy: Threads = connection.call("t3_thread_list", with(["allProjects": true, "statuses": active, "limit": 30]))
             async let recent: Threads = connection.call("t3_thread_list", with(["allProjects": true, "limit": 8]))
@@ -90,6 +92,31 @@ public actor Overview {
             }
             checking[machine.name] = nil
         }
+    }
+
+    /// A thread the user could talk to.
+    public struct Contact: Equatable, Sendable {
+        public let thread: ThreadRef
+        public let name: String
+        public let machine: String
+        public init(thread: ThreadRef, name: String, machine: String) {
+            (self.thread, self.name, self.machine) = (thread, name, machine)
+        }
+    }
+
+    public func contacts() -> [Contact] {
+        machines.flatMap { machine -> [Contact] in
+            guard let state = states[machine.name] else { return [] }
+            return Self.visible(state).map {
+                Contact(thread: .init(id: $0.threadId, environment: machine.id), name: $0.title, machine: machine.name)
+            }
+        }
+    }
+
+    /// Leaves out T3Bot's own threads, and helpers inside other threads, which can't be messaged.
+    private static func visible(_ state: State) -> [Thread] {
+        let own = Set(state.projects.filter { $0.title == "T3Bot" }.map(\.id))
+        return state.threads.filter { !own.contains($0.projectId) && !$0.threadId.hasPrefix("thread:subagent:") }
     }
 
     static func write(_ machines: [Machine], _ states: [String: State], now: Date) -> Report {
@@ -109,7 +136,7 @@ public actor Overview {
             text.append("\(machine.name)\(machine.id.map { " (environmentId \($0))" } ?? "")\(stale):")
             key.append(machine.name)
             let names = Dictionary(state.projects.map { ($0.id, $0.title) }) { first, _ in first }
-            let threads = state.threads.filter { names[$0.projectId] != "T3Bot" }
+            let threads = visible(state)
             if !threads.contains(where: \.isActive) { text.append("- nothing running") }
             for thread in threads {
                 let title = thread.title.replacingOccurrences(of: "\n", with: " ").prefix(90)

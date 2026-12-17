@@ -54,6 +54,7 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var controls: some View {
+        if bot.contact != nil || !bot.contacts.isEmpty { ContactPicker(bot: bot).disabled(!bot.isUsable) }
         HStack(spacing: 16) {
             if case .broken = bot.phase {
                 Button("Try Again") { Task { await bot.load() } }.buttonStyle(.borderedProminent)
@@ -77,6 +78,33 @@ struct MainWindow: View {
         case .thinking, .speaking: ("Stop", "stop.fill")
         default: ("Talk", "mic.fill")
         }
+    }
+}
+
+/// Shows who hears what you say, and switches with a click.
+private struct ContactPicker: View {
+    @ObservedObject var bot: Bot
+
+    var body: some View {
+        Menu {
+            Button("T3Bot") { bot.talk(to: nil) }
+            ForEach(machines, id: \.self) { machine in
+                Section(machine) {
+                    ForEach(bot.contacts.filter { $0.machine == machine }, id: \.thread) { contact in
+                        Button(contact.name) { bot.talk(to: contact) }
+                    }
+                }
+            }
+        } label: {
+            Text("Talking to \(Text(bot.contact?.name ?? "T3Bot").fontWeight(.semibold))").lineLimit(1)
+        }
+        .menuStyle(.button).buttonStyle(.borderless).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 360)
+        .accessibilityLabel("Talking to \(bot.contact?.name ?? "T3Bot")")
+    }
+
+    private var machines: [String] {
+        bot.contacts.map(\.machine).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 }
 
@@ -120,6 +148,7 @@ struct SettingsPanel: View {
                     Text("Normal pause").tag(Bot.Pause.normal)
                     Text("Long pause").tag(Bot.Pause.long)
                 }
+                Toggle("Speak up when a thread is done", isOn: $bot.speaksUp)
                 Text("Hold the hotkey to talk from any app. In hands-free mode the microphone stays open, and T3Bot replies once you pause.")
                     .font(.callout).foregroundStyle(.secondary)
             }

@@ -27,7 +27,15 @@ public struct T3Client: Sendable {
     public struct Started: Decodable, Sendable { public let threadId: String; public let runId: String? }
 
     public struct Snapshot: Decodable, Sendable {
-        public struct Thread: Decodable, Sendable { public let status: String; public let latestRunId: String? }
+        public struct Thread: Decodable, Sendable {
+            struct Task: Decodable, Sendable {}
+            public let status: String
+            public let latestRunId: String?
+            var title: String?
+            var archived: Bool?
+            var pendingRequestCount: Int?
+            var pendingBackgroundTasks: [Task]?
+        }
         public struct Message: Decodable, Sendable {
             public let role: String
             public let runId: String?
@@ -54,6 +62,23 @@ public struct T3Client: Sendable {
         if let connection { return try await connection.show(thread, messages: messages) }
         return try await json(["thread", "show", thread, "--messages", "\(messages)"])
     }
+
+    /// Delivers the user's words to one of their threads. A busy agent sees them while it works.
+    func tell(_ thread: ThreadRef, _ message: String) async throws {
+        if let connection {
+            _ = try await connection.send(thread.id, message, on: thread.environment, mode: "auto")
+        } else if thread.environment == nil {
+            _ = try await send(thread.id, message)
+        } else { throw Self.farAway }
+    }
+
+    func show(_ thread: ThreadRef, messages: Int) async throws -> Snapshot {
+        if let connection { return try await connection.show(thread.id, messages: messages, on: thread.environment) }
+        guard thread.environment == nil else { throw Self.farAway }
+        return try await show(thread.id, messages: messages)
+    }
+
+    private static let farAway = T3Error("I need the direct connection to reach other machines. Press Connect in settings.")
 
     public func configure(_ thread: String, model: BrainModel) async throws {
         _ = try await run(["thread", "configure", thread] + model.arguments)

@@ -26,6 +26,19 @@ whichever way suits you:
 Press the hotkey while T3Bot is talking to interrupt it. Settings for the brain, voice, hotkey and
 pause length sit beside the conversation. Closing the window leaves T3Bot in the menu bar.
 
+### Talk to your threads
+
+Call a thread by its title, by a nickname, or just describe it: "tell the login thread to add tests".
+T3Bot passes your words on as your own message, and keeps talking to that thread until you say "back to
+T3Bot" or 15 minutes pass. The window always shows who you're talking to, and you can switch there too.
+
+- **Nicknames:** say "call that thread Bob". This changes the thread's title in T3 Code.
+- **Answers:** T3Bot speaks up with a short version when the thread finishes or needs you. Say "let me
+  know when it's done" to wait for any other thread. You can turn speaking up off in settings.
+- **Other machines:** threads on linked machines work the same way, once you've pressed Connect.
+
+### Make it fast
+
 For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
 `t3 auth pairing create --ttl 5m` and pick **Full access**, which T3Bot needs to message its own thread. It
 then talks to T3 Code directly instead of launching the `t3` command for every step, and checks all your
@@ -49,6 +62,11 @@ any message you type in T3 Code, and counts toward that plan's limits.
   mode. T3Bot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
 - **Hands-free hears the whole room.** Everything it picks up goes to the brain as text. The brain is
   told to ignore what isn't meant for it, but it can guess wrong.
+- **Your chat with T3Bot stays in T3Bot.** It is a T3 Code thread underneath, so T3Bot snoozes it while
+  you talk and archives it after two quiet minutes. You can still find it in T3 Code under Settings,
+  Archive. This needs the direct connection. Without it, the chat shows in T3 Code's sidebar.
+- **It tidies up what you said.** Before passing a message on, the brain fixes misheard words. The
+  conversation shows exactly what was sent, and the message says it was spoken.
 - **The brain travels light.** Claude loads every plugin and connector each time it wakes, which made
   replies slow. T3Bot turns them off for its own thread only. Threads it starts for you still have them.
 - **Waking up costs a little.** T3 Code puts a quiet thread to sleep after two minutes. When you start
