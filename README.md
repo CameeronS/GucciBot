@@ -7,13 +7,17 @@ T3Bot is an independent project. It is not made or endorsed by the T3 Code team.
 
 ## Use it
 
-You need an Apple silicon Mac with macOS 15 or later, Xcode 26 or later, and T3 Code running with
-at least one provider set up.
+You need an Apple silicon Mac with macOS 15 or later, Xcode 26 or later, [Rust](https://rustup.rs), and
+T3 Code running with at least one provider set up.
 
 ```sh
 ./scripts/build-app.sh
 open build/T3Bot.app
 ```
+
+That's the app in `rust`, which also runs on Windows. The first Swift app, in `Sources`, still builds with
+`./scripts/build-swift-app.sh`, into the same place. The two keep their bots in the same folder. The Rust app
+starts with the Swift app's settings and keeps its own in that folder's `settings.json`, so you can go back.
 
 The first launch downloads about 550 MB of speech models and asks for microphone access.
 If you decline, you can still type and attach images. Allow access in System Settings and
@@ -123,15 +127,19 @@ memory. After you quit, the chat shows how many images were attached.
   replies slow. T3Bot turns them off for its own thread only. Threads it starts for you still have them.
 - **Waking up costs a little.** T3 Code puts a quiet thread to sleep after two minutes. When you start
   talking again, T3Bot sends it a tiny message so it's awake by the time you finish.
-- `~/Library/Application Support/T3Bot/timings.log` records how long each reply took, never what was said.
+- The Swift app records how long each reply took, never what was said, in
+  `~/Library/Application Support/T3Bot/timings.log`.
 - English only for now.
 - The brain list comes from files T3 Code keeps in `~/.t3/caches`. They aren't a public interface,
   so a T3 Code update could break the list.
 
 ## Develop
 
+The Rust app has its own README in `rust`. For the Swift app:
+
 ```sh
 swift test
+./scripts/build-swift-app.sh
 build/T3Bot.app/Contents/MacOS/T3Bot --self-test "What's running right now?"
 ```
 

@@ -1,8 +1,10 @@
 # T3Bot in Rust
 
-The start of T3Bot for Mac and Windows. `core` holds everything that has no sound or window: talking to
-T3 Code, the bots and their messages, the sign-in. `app` is the app itself, made with Tauri. The Swift app in
-`Sources` is still the one to use.
+T3Bot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
+T3 Code, the bots and their messages, the sign-in. `app` is the app itself, made with Tauri. It took over from
+the Swift app in `Sources`: on a Mac it keeps its bots in the same folder and has the same identifier, and the
+first time it starts it takes that app's settings from UserDefaults. It only reads them, so the Swift app still
+works as before.
 
 ```sh
 cargo test                                             # in this folder
@@ -24,7 +26,7 @@ cargo run -p t3bot -- --demo chat                      # one screen in a made-up
 cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
 cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p t3bot                         # a small program, without the demos
-./app/bundle.sh /tmp                                   # "T3Bot Preview.app", which can use the microphone (Mac)
+./app/bundle.sh /tmp                                   # T3Bot.app, which can use the microphone (Mac)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 ```
 
