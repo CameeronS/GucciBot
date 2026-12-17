@@ -12,6 +12,9 @@ public struct ThreadRef: Codable, Hashable, Sendable {
 public enum Order: Equatable, Sendable {
     /// `(tell THREAD)` or `(tell THREAD on MACHINE)`. Everything after the line is the message.
     case tell(ThreadRef, String)
+    /// `(send NAME)`: pass something on to another of the user's bots. Everything up to the next such
+    /// line is the message.
+    case send(to: String, String)
     /// `(watch THREAD)`: say so when the thread finishes or needs an answer.
     case watch(ThreadRef)
     /// `(back)`: the user is done talking to a thread.
@@ -35,12 +38,13 @@ public enum Order: Equatable, Sendable {
         var reply = Reply()
         var lines = text.components(separatedBy: "\n")
         if !final, let last = lines.last, last.trimmingCharacters(in: .whitespaces).hasPrefix("(") { lines.removeLast() }
-        for (index, line) in lines.enumerated() {
+        var next = 0
+        for (index, line) in lines.enumerated() where index >= next {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             var said = line
             // The brain sometimes carries on speaking right after an order instead of on a new line.
             if let match = trimmed.prefixMatch(
-                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+))\)\s*/#) {
+                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+)|send ([^()\n]+))\)\s*/#) {
                 said = String(trimmed[match.range.upperBound...])
                 if let id = match.3 {
                     let thread = ThreadRef(id: String(id), environment: match.4.map(String.init))
@@ -52,6 +56,15 @@ public enum Order: Equatable, Sendable {
                         break
                     }
                     reply.orders.append(.watch(thread))
+                } else if let name = match.11 {
+                    reply.isPassingOn = true
+                    next = lines[(index + 1)...].firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("(send ") } ?? lines.count
+                    let message = ([said] + lines[(index + 1)..<next]).joined(separator: "\n")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if final, !message.isEmpty {
+                        reply.orders.append(.send(to: name.trimmingCharacters(in: .whitespaces), message))
+                    }
+                    continue
                 } else if let name = match.5 {
                     reply.orders.append(.name(String(name)))
                 } else if let place = match.6 {

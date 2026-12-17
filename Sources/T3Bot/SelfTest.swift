@@ -90,7 +90,7 @@ enum SelfTest {
                 switch order {
                 case .back: contact = nil
                 case .name(let new): name = Look.tidy(new)
-                case .icon(Look.originalIcon), .create, .switch, .job: break
+                case .icon(Look.originalIcon), .create, .switch, .job, .send: break
                 case .icon(let place):
                     let icon = try await Look.icon(from: place)
                     try icon.representation(using: .png, properties: [:])?
@@ -235,6 +235,21 @@ enum SelfTest {
             let answer = bot.lines.map(\.text).joined(separator: " ").lowercased()
             check("Max knows who it is", answer.contains("max") && answer.contains("cook"))
             try await say("Okay, can I talk to T3 Bot again?")
+            try await until("T3Bot", 60) { bot.name == "T3Bot" }
+            try await quiet()
+            func told() -> Bool { bot.lines.last.map { !$0.isUser && !$0.text.hasPrefix("Sent") } ?? false }
+            try await say("Ask Max what I can make with eggs, rice and spinach.")
+            try await until("a message to Max", 60) { bot.lines.last?.text.hasPrefix("Sent to Max") == true }
+            let before = bot.lines.count
+            try await until("Max's answer", 90) { bot.lines.count > before && told() }
+            try await quiet()
+            check("T3Bot passes on Max's answer", bot.lines.last!.text.contains("Max"))
+            try await say("Let me talk to Max.")
+            try await until("Max", 60) { bot.name == "Max" }
+            try await quiet()
+            check("Max's conversation shows the message", bot.lines.contains { $0.isNote && $0.text.contains("T3Bot sent") && $0.text.lowercased().contains("spinach") })
+            bot.lines.forEach { note("\($0.isUser ? "you" : "bot"): \($0.text)") }
+            try await say("Put me back to T3 Bot, please.")
             try await until("T3Bot", 60) { bot.name == "T3Bot" }
             try await quiet()
             check("back with T3Bot, and its conversation", bot.lines.contains { $0.text.contains("cook") && $0.isUser })

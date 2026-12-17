@@ -46,6 +46,8 @@ final class Bot: ObservableObject {
         didSet { UserDefaults.standard.set(pause.rawValue, forKey: "replyPause") }
     }
 
+    private struct Answer { let to: String, from: String, text: String }
+
     private static let heardSound: NSSound? = {
         let sound = NSSound(named: "Pop")
         sound?.volume = 0.35
@@ -64,6 +66,11 @@ final class Bot: ObservableObject {
     private var overview: Overview?
     private var watcher: Watcher?
     private var news: [Watcher.News] = []
+    /// What bots answered each other, until the one who asked can tell the user.
+    private var answers: [Answer] = []
+    /// Messages between bots since the user last spoke. Without a limit they could chat forever.
+    private var exchanges = 0
+    private static let mostExchanges = 6
     private var lastPassedOn = Date.distantPast
     private var turn: Task<Void, Never>?
     /// The open line in hands-free mode. It runs from start to end, alongside every reply.
@@ -284,6 +291,7 @@ final class Bot: ObservableObject {
         let old = brains[id] ?? (bot.thread == nil ? nil : try? brain(of: bot))
         brains[id] = nil
         if putThrough == id { putThrough = nil }
+        answers.removeAll { $0.to == id }
         roster.remove(id)
         icons[id] = nil
         try? Look.save(nil, for: id)
@@ -374,7 +382,7 @@ final class Bot: ObservableObject {
             putThrough = nil
             if roster[id] != nil, id != roster.currentId { return switchTo(id) }
         }
-        if !news.isEmpty { announce() }
+        if answers.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.isEmpty { announce() }
     }
 
     // MARK: Hands-free
@@ -515,7 +523,11 @@ final class Bot: ObservableObject {
 
     private func heard(_ item: Watcher.News) {
         news.append(item)
-        // Never talk over someone. It waits until they and T3Bot are done.
+        speakUpWhenQuiet()
+    }
+
+    /// Never talk over someone. News waits until they and the bot are done.
+    private func speakUpWhenQuiet() {
         if phase == .ready || phase == .listening && call != nil && !isHearingSpeech { settle() }
     }
 
@@ -524,7 +536,7 @@ final class Bot: ObservableObject {
         phase = .thinking
         turn = Task {
             do {
-                try await say(mouth, isNews: true) { try await brain.announce(item, onEvent: $0) }
+                try await say(mouth, aloud: speaksUp, unasked: { self.news.removeFirst() }) { try await brain.announce(item, onEvent: $0) }
                 await mouth.finish()
                 try Task.checkCancellation()
                 settle()
@@ -534,7 +546,56 @@ final class Bot: ObservableObject {
         }
     }
 
-    private func carryOut(_ orders: [Order], from speaker: String, _ mouth: Mouth, _ brain: Brain) async {
+    /// Gives a message to another bot, which thinks about it on its own while the user carries on.
+    private func send(_ message: String, from sender: Profile, to receiver: Profile) {
+        exchanges += 1
+        Task {
+            let answer: String
+            do {
+                let other = try brain(of: receiver)
+                let outcome: Brain.Outcome
+                do { outcome = try await other.receive(message, from: sender.name, named: receiver.name) } catch is T3Connection.SignedOut {
+                    await signOut()
+                    outcome = try await other.receive(message, from: sender.name, named: receiver.name)
+                }
+                try? await wake(other)
+                // Anything else needs the user to be there.
+                let allowed = outcome.orders.filter {
+                    switch $0 { case .watch, .name, .icon, .job: true; default: false }
+                }
+                if let mouth { await carryOut(allowed, from: receiver.id, mouth, other, isQuiet: true) }
+                answer = switch outcome.status {
+                case "completed": outcome.speech.isEmpty || outcome.speech.hasPrefix(Brain.notForMe) ? "It's done, without anything to add." : outcome.speech
+                case "waiting": "It's waiting for the user's answer in its thread in T3 Code."
+                default: "It stopped before it finished."
+                }
+            } catch { answer = "It couldn't be reached: \(error.localizedDescription)" }
+            answers.append(.init(to: sender.id, from: receiver.name, text: answer))
+            // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
+            if roster.currentId == receiver.id, phase == .ready || phase == .listening,
+               let now = try? await brains[receiver.id]?.history(), roster.currentId == receiver.id { lines = now }
+            speakUpWhenQuiet()
+        }
+    }
+
+    private func passOnAnswer() {
+        guard let mouth, let brain, let index = answers.firstIndex(where: { $0.to == roster.currentId }) else { return }
+        let answer = answers.remove(at: index), speaker = roster.currentId
+        phase = .thinking
+        turn = Task {
+            do {
+                let outcome = try await say(mouth, unasked: {}) { try await brain.hear(answer.text, from: answer.from, onEvent: $0) }
+                await Task { await carryOut(outcome.orders, from: speaker, mouth, brain) }.value
+                await mouth.finish()
+                try Task.checkCancellation()
+                settle()
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
+    }
+
+    private func carryOut(_ orders: [Order], from speaker: String, _ mouth: Mouth, _ brain: Brain, isQuiet: Bool = false) async {
         // An icon right after a new bot is for that bot.
         var subject = speaker
         for order in orders {
@@ -556,8 +617,24 @@ final class Bot: ObservableObject {
                     setIcon(new, subject)
                 } catch {
                     problem = error.localizedDescription
-                    mouth.say("Sorry, that picture didn't work.")
+                    if !isQuiet { mouth.say("Sorry, that picture didn't work.") }
                 }
+            case .send(let name, let message):
+                guard let sender = roster[speaker], let to = roster.named(Look.tidy(name)), to.id != speaker else {
+                    problem = "There's no other bot called \(name)."
+                    mouth.say("Sorry, I couldn't find \(name).")
+                    continue
+                }
+                guard exchanges < Self.mostExchanges else {
+                    mouth.say("We've gone back and forth a lot, so I'll stop here unless you want more.")
+                    return
+                }
+                if roster.currentId == speaker {
+                    lines.append(.init(isUser: false, text: Brain.sentLine(message, to: to.name)))
+                    phase = .speaking
+                    mouth.say("Sent to \(to.name).")
+                }
+                send(message, from: sender, to: to)
             case .tell(let thread, let message):
                 let isSame = contact?.thread == thread
                 var to = isSame ? contact : contacts.first { $0.thread == thread }
@@ -608,6 +685,7 @@ final class Bot: ObservableObject {
     /// Asks the brain and speaks each sentence as soon as it is written.
     private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain, _ started: Timing) async throws {
         var text = text
+        exchanges = 0
         let speaker = roster.current, others = roster.others
         let interruption = interruption
         self.interruption = nil
@@ -629,16 +707,17 @@ final class Bot: ObservableObject {
         await Task { await carryOut(outcome.orders, from: speaker.id, mouth, brain) }.value
     }
 
-    /// Speaks each sentence of the brain's reply as soon as it is written.
+    /// Speaks each sentence of the brain's reply as soon as it is written. `unasked` is for what the user
+    /// didn't just ask about, and runs once they've been told.
     @discardableResult
     private func say(
-        _ mouth: Mouth, _ started: Timing = Timing(), isNews: Bool = false,
+        _ mouth: Mouth, _ started: Timing = Timing(), aloud: Bool = true, unasked: (() -> Void)? = nil,
         _ ask: @escaping (@escaping @Sendable (Brain.Event) -> Void) async throws -> Brain.Outcome
     ) async throws -> Brain.Outcome {
         var timing = started
         mouth.startReply()
         let question = lines.count - 1
-        let isSilent = isNews && !speaksUp
+        let isSilent = !aloud, isNews = unasked != nil
         var isAnswering = false
         let (events, feed) = AsyncStream.makeStream(of: Brain.Event.self)
         let asking = Task {
@@ -671,7 +750,7 @@ final class Bot: ObservableObject {
                 isAnswering = true
                 lines.append(.init(isUser: false, text: sentence))
                 // It's out now, so being interrupted doesn't bring it up again.
-                if isNews { news.removeFirst() }
+                unasked?()
                 if isSilent { continue }
                 timing.mark("answer written")
                 mouth.say(sentence) { [timing] in
@@ -690,7 +769,7 @@ final class Bot: ObservableObject {
         case "waiting": mouth.say("I need your answer in T3 Code before I can carry on.")
         default: throw T3Error("The brain stopped before it finished. Its thread in T3 Code says why.")
         }
-        if isNews, !isAnswering { news.removeFirst() }
+        if !isAnswering { unasked?() }
         return outcome
     }
 

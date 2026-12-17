@@ -36,3 +36,16 @@ import Testing
     #expect(Brain.instructions(job: "Plan dinner").contains("Plan dinner"))
     #expect(Brain.instructions(job: "").hasSuffix("Reply now with only: Ready."))
 }
+
+@Test func messagesBetweenBots() {
+    #expect(Order.read("(send Dr. Eggbot)\nHow many eggs?\nThanks.\n(send Max) Hi.", final: true).orders
+        == [.send(to: "Dr. Eggbot", "How many eggs?\nThanks."), .send(to: "Max", "Hi.")])
+    #expect(Order.read("(send Max)\nHow many", final: false) == .init(isPassingOn: true))
+    let lines = Brain.lines([
+        .init(role: "user", runId: "1", text: "[Message from another bot]\nOverlord: Eggs: how many?\n\n[Your name]\nMax"),
+        .init(role: "assistant", runId: "1", text: "Two."),
+        .init(role: "user", runId: "2", text: "[Answer from another bot]\nZed answered your message."),
+        .init(role: "assistant", runId: "2", text: "Zed says hi."),
+    ])
+    #expect(lines.map(\.text) == ["Overlord sent: “Eggs: how many?”", "Two. Zed says hi."])
+}

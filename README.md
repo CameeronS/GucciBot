@@ -49,7 +49,10 @@ or use settings, to undo it.
 
 Say "make me a new bot called Max that helps me cook", or press **New Bot**. Each bot has its own name, job,
 voice, icon, brain and conversation. Say "let me talk to Max", or click it in the list, to switch. You talk to
-one bot at a time, and they can't talk to each other. Right-click a bot to delete it.
+one bot at a time. Right-click a bot to delete it.
+
+Bots can also message each other: "ask Max what I can make with eggs and rice". Max works it out in the background
+and the bot you asked tells you the answer. The message shows up in Max's conversation too.
 
 ### Make it fast
 
