@@ -1,0 +1,184 @@
+// The parts that more than one page or screen uses.
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
+import { act, levels, openMicrophoneSettings, thisWindow } from "./app.js";
+import { faceColor } from "./face.js";
+import { Icon } from "./icons.js";
+
+export const isMac = navigator.platform.startsWith("Mac");
+const root = document.documentElement.classList;
+root.add(isMac ? "mac" : "windows");
+
+// A window the user isn't working in looks calmer.
+const showFront = () => root.toggle("front", document.hasFocus());
+for (const event of ["focus", "blur"]) addEventListener(event, showFront);
+showFront();
+
+// The browser's own menu has nothing for an app, except where there's text to copy or paste.
+addEventListener("contextmenu", (event) => {
+  if (!event.target.closest("input, textarea") && !String(getSelection())) event.preventDefault();
+});
+
+/** The round buttons. `label` is for screen readers, `help` is the tooltip when it says something else. */
+export const Round = ({ icon, label, help = label, size = 34, kind = "", ...more }) => html`
+  <button class=${`round ${kind}`} style=${{ width: size, height: size }} aria-label=${label} title=${help} ...${more}>
+    <${Icon} name=${icon} size=${size * 0.44} line=${kind === "prominent" && icon === "up" ? 1.8 : kind === "prominent" && icon === "check" ? 2 : undefined} />
+  </button>`;
+
+export const MuteButton = ({ view, size }) => html`
+  <${Round} size=${size} icon=${view.isMuted ? "muted" : "micOn"} kind=${view.isMuted ? "prominent" : ""}
+    label=${view.isMuted ? "Unmute Microphone" : "Mute Microphone"} onClick=${() => act("toggleMute")} />`;
+
+export const HangUpButton = ({ size }) => html`
+  <${Round} size=${size} icon="hangUp" kind="red" label="End Call" onClick=${() => act("hangUp")} />`;
+
+export const DictationControls = ({ view, size = 34 }) => html`
+  <${Round} size=${size} icon="cross" label="Cancel Dictation" onClick=${() => act("cancelDictation")} />
+  ${view.phase.is === "dictating"
+    ? html`<${Round} size=${size} icon="check" kind="prominent" label="Finish Dictation" help="Finish dictation and edit the text" onClick=${() => act("finishDictation")} />`
+    : html`<${Spinner} size=${size} label="Transcribing" />`}`;
+
+/** Calls back with Escape while dictating, which no button has to be in focus for. */
+export function useEscape(isOn, then) {
+  useEffect(() => {
+    if (!isOn) return;
+    const press = (event) => event.key === "Escape" && !event.isComposing && then();
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, [isOn]);
+}
+
+export const microphoneHelp = `To talk, allow microphone access in ${isMac ? "System " : ""}Settings and reopen T3Bot.`;
+
+export const MicrophoneButton = ({ size }) => html`
+  <${Round} size=${size} icon="micOff" label="Microphone Settings…" help=${microphoneHelp} onClick=${openMicrophoneSettings} />`;
+
+export const Spinner = ({ size, label }) => html`
+  <span class="spinner" style=${{ width: size, height: size }} role="status" aria-label=${label}>
+    <svg width="16" height="16" viewBox="0 0 16 16">${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => html`<path transform=${`rotate(${i * 45} 8 8)`} opacity=${0.15 + i * 0.09} d="M8 1.2V4" />`)}</svg>
+  </span>`;
+
+export const Notice = ({ text, dismiss }) => html`
+  <div class="notice" role="alert">
+    <${Icon} name="warning" size=${12} />
+    <span title=${text}>${text}</span>
+    <button class="plain" aria-label="Dismiss" onClick=${dismiss}><${Icon} name="dismiss" size=${13} /></button>
+  </div>`;
+
+export const HotkeyLabel = ({ keys }) => html`
+  <span class="keys" role="img" aria-label=${keys.join(" ")}>${keys.map((key) => html`<kbd>${key}</kbd>`)}</span>`;
+
+/** The last sounds from the microphone. */
+export function SoundLevel({ bot, title }) {
+  const [last, setLast] = useState(levels.last);
+  useEffect(() => {
+    levels.watchers.add(setLast);
+    return () => levels.watchers.delete(setLast);
+  }, []);
+  return html`<span class="level" style=${{ "--color": `rgb(${faceColor(bot)})` }} title=${title} aria-hidden="true">
+    ${last.map((level) => html`<i><b class=${level > 0.05 ? "loud" : ""} style=${level > 0.05 ? { height: `${level * 100}%`, opacity: 0.55 + level * 0.45 } : null} /></i>`)}
+  </span>`;
+}
+
+/** Text that gives up its middle, after shrinking a little when it's allowed to. */
+export function Middle({ text, shrinks = false }) {
+  const place = useRef();
+  useLayoutEffect(() => {
+    const [, shown] = place.current.children;
+    const fit = () => {
+      shorten();
+      // What's after it can use this to move up to it.
+      place.current.parentElement.style.setProperty("--spare", `${Math.max(0, place.current.clientWidth - shown.offsetWidth)}px`);
+    };
+    const shorten = () => {
+      const room = place.current.clientWidth, fits = () => shown.offsetWidth <= room + 0.5;
+      shown.style.fontSize = "";
+      shown.textContent = text;
+      if (fits() || !room) return;
+      if (shrinks) {
+        shown.style.fontSize = `${Math.max(0.85, room / shown.offsetWidth - 0.005)}em`;
+        if (fits()) return;
+      }
+      let [most, least] = [text.length - 1, 1];
+      while (least < most) {
+        const keep = Math.ceil((least + most) / 2);
+        shown.textContent = `${text.slice(0, Math.ceil(keep / 2)).trimEnd()}…${text.slice(text.length - Math.floor(keep / 2)).trimStart()}`;
+        if (fits()) least = keep;
+        else most = keep - 1;
+      }
+      shown.textContent = `${text.slice(0, Math.ceil(least / 2)).trimEnd()}…${text.slice(text.length - Math.floor(least / 2)).trimStart()}`;
+    };
+    fit();
+    const watcher = new ResizeObserver(fit);
+    watcher.observe(place.current);
+    return () => watcher.disconnect();
+  }, [text, shrinks]);
+  // The hidden one keeps the place as wide as the whole text wants.
+  return html`<span class="middle" ref=${place}><span>${text}</span><span /></span>`;
+}
+
+/** Something over the page that Escape or a click outside closes. `by` is what it opens next to. */
+export function Dialog({ by, label, onClose, children, ...more }) {
+  const place = useRef();
+  useLayoutEffect(() => {
+    const dialog = place.current;
+    dialog.showModal();
+    if (by) {
+      const from = by.getBoundingClientRect?.() ?? by, { width, height } = dialog.getBoundingClientRect(), gap = 8;
+      const below = from.bottom + 6, fitsBelow = below + height <= innerHeight - gap;
+      dialog.style.left = `${Math.max(gap, Math.min(innerWidth - width - gap, from.left + (from.width - width) / 2))}px`;
+      dialog.style.top = `${Math.max(gap, fitsBelow ? below : from.top - 6 - height)}px`;
+      addEventListener("blur", onClose);
+    }
+    return () => {
+      removeEventListener("blur", onClose);
+      dialog.close();
+      // What was in focus before it was a menu that's gone by now.
+      const { activeElement: focused, body } = document;
+      if (focused === body || dialog.contains(focused)) document.querySelector("main textarea")?.focus({ preventScroll: true });
+    };
+  }, []);
+  // Anything on the dialog itself and not on what's in it is a click outside.
+  return html`<dialog ref=${place} class=${by ? "popover" : "sheet"} aria-label=${label} onCancel=${(event) => (event.preventDefault(), onClose())}
+    onPointerDown=${(event) => by && event.target === place.current && onClose()} ...${more}>${children}</dialog>`;
+}
+
+/** Moves between the rows of a menu with the arrow keys. */
+export const onArrows = (event) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  const rows = [...event.currentTarget.querySelectorAll("button:not(:disabled)")], at = rows.indexOf(document.activeElement);
+  rows[(at + step + rows.length) % rows.length]?.focus();
+  event.preventDefault();
+};
+
+/** A choice in a form. The system draws the menu. */
+export const Choice = ({ label, value, shown, onChange, children }) => html`
+  <label class="row">
+    <span>${label}</span>
+    <span class="choice"><span>${shown}</span><i><${Icon} name="updown" size=${9.5} /></i>
+      <select value=${value} onChange=${(event) => onChange(event.target.value)}>${children}</select>
+    </span>
+  </label>`;
+
+/** A text field in a form. With `lines` it grows along with the text, up to as many. */
+export function Field({ label, value, onInput, lines, ...more }) {
+  const place = useRef();
+  useLayoutEffect(() => lines && grow(place.current, 16 * lines), [value]);
+  const change = (event) => onInput(event.target.value);
+  return html`<label class=${lines ? "row tall" : "row"}><span>${label}</span>
+    ${lines ? html`<textarea ref=${place} rows="1" value=${value} onInput=${change} ...${more} />` : html`<input value=${value} onInput=${change} ...${more} />`}
+  </label>`;
+}
+
+export function grow(text, most) {
+  text.style.height = 0;
+  text.style.height = `${Math.min(most, text.scrollHeight)}px`;
+}
+
+/** The window's own buttons, where the system doesn't draw them. */
+export const WindowButtons = ({ canMaximize = true }) => isMac ? null : html`
+  <div class="window-buttons">
+    <button aria-label="Minimize" onClick=${() => thisWindow?.minimize()}><${Icon} name="minimize" size=${15} /></button>
+    ${canMaximize && html`<button aria-label="Maximize" onClick=${() => thisWindow?.toggleMaximize()}><${Icon} name="maximize" size=${15} /></button>`}
+    <button class="close" aria-label="Close" onClick=${() => thisWindow?.close()}><${Icon} name="close" size=${15} /></button>
+  </div>`;

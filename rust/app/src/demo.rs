@@ -81,8 +81,9 @@ fn demo(phase: Phase, lines: Vec<Line>, name: &str, others: &[&str]) -> View {
 
 pub fn shots() -> Vec<Shot> {
     const USUAL: (u32, u32) = (640, 600);
-    const SMALL: (u32, u32) = (400, 420);
-    const PANEL: (u32, u32) = (470, 484);
+    // With the 52 and the 28 points of their title bars, as the Swift windows come out.
+    const SMALL: (u32, u32) = (400, 524);
+    const PANEL: (u32, u32) = (470, 512);
     const BAR: (u32, u32) = (350, 62);
     let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
     let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
@@ -169,8 +170,8 @@ pub fn shots() -> Vec<Shot> {
     shot("dictation", "main", USUAL, false, None, dictating());
     shot("dictation-small", "main", SMALL, true, None, dictating());
     shot("sidebar-home", "main", USUAL, false, None, ready(vec![], &["Chef", "Coach"]));
-    shot("sidebar-many", "main", (640, 480), false, None, ready(talk(), &many));
-    shot("sidebar-small", "main", SMALL, false, None, chat());
+    shot("sidebar-many", "main", (640, 524), false, None, ready(talk(), &many));
+    shot("sidebar-small", "main", (541, 524), false, None, chat());
     shot("sidebar-light", "main", (760, 600), true, None, chat());
     shot("draft", "main", USUAL, true, None, with_draft(ready(talk()[..2].to_vec(), &[]), question, 1));
     shot("sent", "main", USUAL, false, None, ready(sent, &[]));
