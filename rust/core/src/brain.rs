@@ -156,6 +156,7 @@ struct State {
     is_away: bool,
     told_overview: Option<String>,
     is_answering: bool,
+    is_signed_out: bool,
     recent_images: RecentImages,
 }
 
@@ -205,6 +206,7 @@ impl Brain {
             is_away: false,
             told_overview: None,
             is_answering: false,
+            is_signed_out: false,
             recent_images: RecentImages::default(),
         };
         Self { title: title.into(), folder: Arc::new(folder), state: Arc::new(Mutex::new(state)) }
@@ -221,6 +223,11 @@ impl Brain {
     /// The lesson the thread was last given.
     pub fn taught(&self) -> Option<String> {
         self.state().taught.clone()
+    }
+
+    /// T3 Code turned the direct connection down while the brain was reading an answer, so the app should give it up.
+    pub fn is_signed_out(&self) -> bool {
+        self.state().is_signed_out
     }
 
     /// Gives the bot another job. `is_known` when it was agreed in the conversation, so needn't be repeated there.
@@ -279,6 +286,9 @@ impl Brain {
                     let sent = self.send(&thread, format!("Your instructions changed.\n\n{instructions}"), false, &[]).await?;
                     self.follow(sent, &mut |_| ()).await?;
                     self.state().taught = Some(lesson);
+                    if self.is_signed_out() {
+                        return Err(Error::SignedOut);
+                    }
                 }
                 self.state().is_ready = true;
                 return Ok(thread);
@@ -304,6 +314,9 @@ impl Brain {
         self.follow(started, &mut |_| ()).await?;
         let mut state = self.state();
         state.taught = Some(lesson);
+        if state.is_signed_out {
+            return Err(Error::SignedOut);
+        }
         state.is_ready = true;
         Ok(thread)
     }
@@ -348,7 +361,7 @@ impl Brain {
     pub fn use_connection(&self, connection: Option<T3Connection>) {
         let mut state = self.state();
         state.client.connection = connection;
-        state.is_ready = false;
+        (state.is_ready, state.is_signed_out) = (false, false);
     }
 
     pub async fn forget_conversation(&self) {
@@ -549,7 +562,18 @@ impl Brain {
         self.state().is_answering = true;
         let began = Timestamp::now();
         loop {
-            let Snapshot { thread: now, messages } = self.client().show(&thread, 40).await?;
+            let mut client = self.client();
+            if self.is_signed_out() {
+                client.connection = None;
+            }
+            let Snapshot { thread: now, messages } = match client.show(&thread, 40).await {
+                // The message did arrive, so asking again would send it twice. Read the rest the slower way.
+                Err(Error::SignedOut) => {
+                    self.state().is_signed_out = true;
+                    continue;
+                }
+                snapshot => snapshot?,
+            };
             run = run.or_else(|| now.latest_run_id.clone());
             let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
             let text = written.map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
@@ -565,7 +589,7 @@ impl Brain {
                 let mut state = self.state();
                 state.last_active = Timestamp::now();
                 state.is_answering &= !ended;
-                state.client.connection.is_some()
+                client.connection.is_some()
             };
             if ended {
                 return Ok(Outcome { text, status: now.status, orders: reply.orders });

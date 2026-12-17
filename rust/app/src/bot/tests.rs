@@ -45,6 +45,8 @@ struct Threads {
     is_slow: AtomicBool,
     is_failing: AtomicBool,
     is_signed_out: AtomicBool,
+    /// The sign-in runs out right after this thread accepted a message.
+    expires_with: Mutex<&'static str>,
     /// How often the list of threads was asked for.
     looks: AtomicUsize,
 }
@@ -79,6 +81,9 @@ impl Threads {
                 let mut sent = self.sent.lock().unwrap();
                 sent.push((thread.clone(), args["message"].as_str().unwrap_or_default().into()));
                 let run = sent.iter().filter(|(to, _)| *to == thread).count();
+                if *self.expires_with.lock().unwrap() == thread {
+                    self.is_signed_out.store(true, SeqCst);
+                }
                 json!({"threadId": thread, "runId": run.to_string()})
             }
             "t3_thread_read" => {
@@ -124,11 +129,12 @@ struct World {
 const T3: &str = r#"#!/bin/sh
 echo "$@" >> "$0.log"
 cat >> "$0.said"
+run=$(cat "$0.run" 2> /dev/null || echo t3)
 case "$1 $2" in
 "thread start") echo "{\"threadId\": \"new-$(grep -c 'thread start' "$0.log")\", \"runId\": \"0\"}" ;;
-"thread send") echo '{"threadId": "main", "runId": "t3"}' ;;
-"thread show") echo '{"thread": {"status": "completed", "latestRunId": "t3"},
-    "messages": [{"role": "assistant", "runId": "t3", "text": "Got it the slower way."}]}' ;;
+"thread send") echo '{"threadId": "'$3'", "runId": "'$run'"}' ;;
+"thread show") echo '{"thread": {"status": "completed", "latestRunId": "'$run'"},
+    "messages": [{"role": "assistant", "runId": "'$run'", "text": "Got it the slower way."}]}' ;;
 esac
 "#;
 
@@ -150,6 +156,7 @@ impl World {
             is_slow: false.into(),
             is_failing: false.into(),
             is_signed_out: false.into(),
+            expires_with: Mutex::default(),
             looks: 0.into(),
         });
         let answers = threads.clone();
@@ -513,6 +520,39 @@ async fn a_sign_in_that_runs_out_carries_on_through_the_command() {
     assert!(!world.folder.path().join("support/t3-code-sign-in.json").exists());
 }
 
+/// T3 Code has the message already, so only the rest of the answer comes the slower way.
+#[tokio::test]
+async fn a_sign_in_that_runs_out_half_way_does_not_send_the_message_again() {
+    let world = World::start(|_, _| done("Quick.")).await;
+    world.say("First").await;
+    *world.threads.expires_with.lock().unwrap() = "main";
+    // It may have been woken up first, which counts too.
+    let run = world.threads.sent.lock().unwrap().len() + 1;
+    write(world.folder.path().join("t3.run"), run.to_string());
+    let view = world.say("Second").await;
+    assert_eq!(texts(&view), ["First", "Quick.", "Second", "Got it the slower way."]);
+    assert_eq!(world.sent_to("main").len(), 2);
+    assert!(!world.read("t3.log").contains("thread send"));
+    assert!(!view.is_connected && view.problem.is_none());
+    world.say("Third").await;
+    assert_eq!(world.read("t3.log").matches("thread send").count(), 1);
+}
+
+#[tokio::test]
+async fn a_message_to_another_bot_is_not_sent_again_either() {
+    let script = |_: &str, message: &str| done(if message.starts_with("Ask") { "(send Waffle)\nHow many eggs?" } else { "Two." });
+    let world = World::start(script).await;
+    *world.threads.expires_with.lock().unwrap() = "new-1";
+    write(world.folder.path().join("t3.run"), "1");
+    world.say("Ask Waffle").await;
+    world.wait("the answer", |view| last(view) == "Got it the slower way." && view.can_submit()).await;
+    assert_eq!(world.sent_to("new-1").len(), 1);
+    let (log, said) = (world.read("t3.log"), world.read("t3.said"));
+    assert!(log.contains("thread send main") && !log.contains("thread send new-1"), "{log}");
+    assert!(said.contains("Waffle answered your message.") && said.contains("\nGot it the slower way."), "{said}");
+    assert!(!world.view().is_connected);
+}
+
 #[tokio::test]
 async fn pictures_go_along() {
     let world = World::start(|_, _| done("Nice.")).await;
@@ -717,6 +757,77 @@ async fn a_new_conversation_puts_the_old_one_away() {
     assert!(organized.contains(&json!({"threadId": "main", "action": "archive"})), "{organized:?}");
     world.say("Hello again").await;
     assert_eq!(world.sent_to("new-1").len(), 1);
+}
+
+/// Starts over and says hello there. Returns what the new conversation heard.
+async fn start_over(world: &World, thread: &str) -> Vec<String> {
+    world.act(Act::NewConversation);
+    world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
+    world.say("Hello").await;
+    world.sent_to(thread)
+}
+
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_of_the_reply_the_user_stopped() {
+    let world = World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Hi.") }).await;
+    world.submit("Count to ten");
+    world.wait("two numbers", |view| last(view) == "One. Two.").await;
+    world.act(Act::Stop);
+    let heard = start_over(&world, "new-1").await;
+    assert!(heard.len() == 1 && !heard[0].contains("[Cut in]"), "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_of_orders_that_failed_before() {
+    let world = World::start(|_, message| done(if message.starts_with("Hello") { "Hi." } else { "(switch Nobody)" })).await;
+    world.say("Put me through").await;
+    world.wait("the second try", |view| view.can_submit() && world.sent_to("main").len() == 2).await;
+    let heard = start_over(&world, "new-1").await;
+    assert!(heard.len() == 1 && !heard[0].contains("[Order not carried out]"), "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_new_conversation_forgets_a_question_and_what_would_follow_it() {
+    let script =
+        |_: &str, message: &str| done(if message.starts_with("Delete") { "(delete Waffle)\n(switch Zebra)" } else { "Okay." });
+    let world = World::start(script).await;
+    world.say("Delete Waffle and put me through to Zebra").await;
+    let heard = start_over(&world, "new-1").await;
+    assert_eq!((name(&world.view()), names(&world.view())), ("T3Bot", EVERYONE.to_vec()));
+    assert!(heard.len() == 1 && !heard[0].contains("[Order not carried out]"), "{heard:?}");
+}
+
+/// Waffle is done either while the bot is busy with something else or after the user has started over.
+#[tokio::test]
+async fn a_new_conversation_does_not_hear_what_the_old_one_asked() {
+    for is_late in [false, true] {
+        let script = |is_done: bool| {
+            move |thread: &str, message: &str| match thread {
+                "new-1" if is_done => done("Two."),
+                "new-1" => running("Let me see."),
+                _ if message.starts_with("Ask") => done("(send Waffle)\nHow many eggs?"),
+                _ if message.starts_with("Count") => running("One. Two.\n"),
+                _ => done("Okay."),
+            }
+        };
+        let world = World::start(script(false)).await;
+        let is_told = |thread: &str| world.sent_to(thread).iter().any(|it| it.starts_with("[Answer from another bot]"));
+        world.say("Ask Waffle").await;
+        world.until("the question", || !world.sent_to("new-1").is_empty()).await;
+        if !is_late {
+            world.submit("Count to ten");
+            world.wait("two numbers", |view| last(view) == "One. Two.").await;
+            world.answer(script(true));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        start_over(&world, "new-2").await;
+        world.answer(script(true));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!is_told("main") && !is_told("new-2"), "late: {is_late}");
+        // What it asks from now on is answered as usual.
+        world.say("Ask Waffle").await;
+        world.until("the answer", || is_told("new-2")).await;
+    }
 }
 
 #[tokio::test]

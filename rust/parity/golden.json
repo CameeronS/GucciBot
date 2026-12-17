@@ -177,7 +177,7 @@
       ]
     },
     {
-      "answer" : "yes",
+      "answer" : "other",
       "in" : "Sure, please delete Chef Zed um I’m ?́",
       "names" : [
         "Chef Zed"
@@ -537,7 +537,7 @@
       ]
     },
     {
-      "answer" : "unclear",
+      "answer" : "other",
       "in" : "um ?́ them",
       "names" : [
         "Chef Max",
@@ -910,7 +910,7 @@
       ]
     },
     {
-      "answer" : "yes",
+      "answer" : "other",
       "in" : "Yeah, delete ?́",
       "names" : [
         "José"
@@ -1003,7 +1003,7 @@
       ]
     },
     {
-      "answer" : "yes",
+      "answer" : "other",
       "in" : "Yeah, delete Bot Builder Keep Chef Zed all",
       "names" : [
         "Bot Builder",
@@ -1229,7 +1229,7 @@
       ]
     },
     {
-      "answer" : "yes",
+      "answer" : "other",
       "in" : "Delete Keep José yeah all delete",
       "names" : [
         "Keep",
@@ -1727,7 +1727,7 @@
       ]
     },
     {
-      "answer" : "unclear",
+      "answer" : "other",
       "in" : "Dr. Eggbot Bot Builder ?́",
       "names" : [
         "Dr. Eggbot",
@@ -1753,7 +1753,7 @@
       ]
     },
     {
-      "answer" : "unclear",
+      "answer" : "other",
       "in" : "for ？ them",
       "names" : [
         "max",
@@ -1819,7 +1819,7 @@
       ]
     },
     {
-      "answer" : "yes",
+      "answer" : "other",
       "in" : "delete Yes ?́",
       "names" : [
         "The Bot",
@@ -12699,6 +12699,3479 @@
         }
       ],
       "text" : "This Mac, checked 1 min ago:\n- nothing running\nPC: still being checked.\nVM (environmentId e2), checked 2 h ago:\n- nothing running\n- projects: App [p0], App [p2]"
+    }
+  ],
+  "refusal" : [
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete, . No!",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, Delete. Dr. No❓",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, Delete. Keep, please.",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep But, Leave, and NO...",
+      "names" : [
+        "But",
+        "Leave",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But, Leave, and NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove Keep",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please cancel...",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, ...",
+      "names" : [
+        "Dr. No",
+        "Never mind",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No, Never mind, and Do Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, Delete. dr. no and but",
+      "names" : [
+        "Dr. No",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No and But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Keep？",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, ❓",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete them？",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, them⁉️",
+      "names" : [
+        "Cancel",
+        "Max",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Max, and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Delete. Don't⁉️",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove max...",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and Delete. Wait...",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and delete them...",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, Delete. Never mind!",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please Max, No;",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, remove But؟",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. Dr. No!",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Cancel, Not, and Wait ",
+      "names" : [
+        "Cancel",
+        "Not",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Not, and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. Do Not. No!",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, ？",
+      "names" : [
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete them",
+      "names" : [
+        "Not",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Stop and Do Not？",
+      "names" : [
+        "Stop",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Do Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. cancel!",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep Max, Cancel, and Not?",
+      "names" : [
+        "Max",
+        "Cancel",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Cancel, and Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and delete, Stop...",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. ⁉️",
+      "names" : [
+        "Max",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max and Never mind?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "please them!",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Dr. No",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete them\n",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, don't",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and please Dr. No…",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "But⁉️",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete no and do not...",
+      "names" : [
+        "NO",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't keep Leave and José Stop.",
+      "names" : [
+        "Leave",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete Max, Do Not, and Max, No❓",
+      "names" : [
+        "Max",
+        "Do Not",
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Do Not, and Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete Do Not…",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please Max, No...",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, please ...",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove not and wait...",
+      "names" : [
+        "Not",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Max...",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, Delete. no and do not...",
+      "names" : [
+        "NO",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Do Not?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and please them\n",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep stop. No!",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete, stop and Max please",
+      "names" : [
+        "stop",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop and Max?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete, them...",
+      "names" : [
+        "Do Not",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "delete ❓",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Leave؟",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. José Stop?",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, please no, dr. no, and not. No!",
+      "names" : [
+        "NO",
+        "Dr. No",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO, Dr. No, and Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete Keep?",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. them. No!",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete dr. no, please.",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "please Dr. No؟",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete stop⁉️",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove Don’t ",
+      "names" : [
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Not...",
+      "names" : [
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Cancel؟",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove NO.",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete Cancel…",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't please Not?",
+      "names" : [
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't remove Max...",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Delete. Max, No. No!",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "remove dr. no？",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete, them;",
+      "names" : [
+        "Not",
+        "Don't",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not, Don't, and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete Max, Leave, and José Stop?",
+      "names" : [
+        "Max",
+        "Leave",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Leave, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete,  ",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Cancel？",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please them, please.",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't cancel and but;",
+      "names" : [
+        "Cancel",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel and But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, remove Max, No",
+      "names" : [
+        "Max, No",
+        "Don’t",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, Don’t, and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "remove them;",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete Dr. No⁉️",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete José Stop and Dr. No ",
+      "names" : [
+        "José Stop",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "remove But;",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't keep Max, No!",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete Don't.",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please them?",
+      "names" : [
+        "Stop",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete Keep. No!",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Dr. No?",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, them, please.",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. Cancel, Wait, and Stop",
+      "names" : [
+        "Cancel",
+        "Wait",
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Wait, and Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "them？",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Dr. No؟",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. dr. no, max, and max.",
+      "names" : [
+        "Dr. No",
+        "Max",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No, Max, and Max?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete, them\n",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, remove no❓",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete, ...",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete stop please",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep But❓",
+      "names" : [
+        "But",
+        "Not",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But, Not, and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't NO and Do Not...",
+      "names" : [
+        "NO",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Keep",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and Delete. keep and no ",
+      "names" : [
+        "Keep",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep and NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Keep, Max, No, and But ",
+      "names" : [
+        "Keep",
+        "Max, No",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep, Max, No, and But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete them, please.",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "them.",
+      "names" : [
+        "Keep",
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep and Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, NO⁉️",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Stop…",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep stop and never mind.",
+      "names" : [
+        "Stop",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Never mind?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete, Max, No, NO, and Keep...",
+      "names" : [
+        "Max, No",
+        "NO",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, NO, and Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Leave. No!",
+      "names" : [
+        "Leave",
+        "Max, No",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave, Max, No, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "please Stop？",
+      "names" : [
+        "Stop",
+        "Do Not",
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop, Do Not, and Stop?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and delete Do Not, Wait, and Keep!",
+      "names" : [
+        "Do Not",
+        "Wait",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not, Wait, and Keep?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and Delete. NO...",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete, them.",
+      "names" : [
+        "Max, No",
+        "Dr. No",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, Dr. No, and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, keep Wait",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't please them.",
+      "names" : [
+        "But",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Leave\n",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, them!",
+      "names" : [
+        "Max, No",
+        "Leave",
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, Leave, and stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete NO, please.",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete stop, Don’t, and But please",
+      "names" : [
+        "stop",
+        "Don’t",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop, Don’t, and But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete, them؟",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, remove José Stop;",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, Delete. them⁉️",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. not;",
+      "names" : [
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't remove Don't…",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete José Stop and Not",
+      "names" : [
+        "José Stop",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop and Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep keep⁉️",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and Delete. keep⁉️",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep don't, don’t, and max, no;",
+      "names" : [
+        "Don't",
+        "Don’t",
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't, Don’t, and Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "delete stop",
+      "names" : [
+        "stop",
+        "Don't",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop, Don't, and Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Max, No؟",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, delete Don't, please.",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. Keep❓",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. ",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and Delete. NO؟",
+      "names" : [
+        "NO",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Do Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. But ",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete Max, No…",
+      "names" : [
+        "Max, No",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No and Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep Do Not\n",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Do Not\n",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "delete no. No!",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete Do Not…",
+      "names" : [
+        "Do Not",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete, Max, No",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete NO, Dr. No, and stop, please.",
+      "names" : [
+        "NO",
+        "Dr. No",
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO, Dr. No, and stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete leave⁉️",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove Do Not, Leave, and Leave❓",
+      "names" : [
+        "Do Not",
+        "Leave",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not, Leave, and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep dr. no and don’t?",
+      "names" : [
+        "Dr. No",
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No and Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please never mind, keep, and wait\n",
+      "names" : [
+        "Never mind",
+        "Keep",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind, Keep, and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete, Do Not؟",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep Stop. No!",
+      "names" : [
+        "Stop",
+        "stop",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop, stop, and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "max, no?",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "please Never mind⁉️",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, ？",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete, José Stop؟",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Max and Don't please",
+      "names" : [
+        "Max",
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max and Don't?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, them…",
+      "names" : [
+        "Never mind",
+        "Never mind",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind, Never mind, and Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete, cancel.",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep Do Not and Cancel？",
+      "names" : [
+        "Do Not",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. them\n",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete, Wait and Max please",
+      "names" : [
+        "Wait",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait and Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Wait.",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete Don't⁉️",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't keep wait⁉️",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete ;",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. don't please",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete  please",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Delete. them;",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete But？",
+      "names" : [
+        "But",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, keep ...",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, ?",
+      "names" : [
+        "But",
+        "Stop",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But, Stop, and Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Delete. Max, No？",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete, , please.",
+      "names" : [
+        "Dr. No",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete wait, please.",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep Leave. No!",
+      "names" : [
+        "Leave",
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave and Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and please Keep and Max, No…",
+      "names" : [
+        "Keep",
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep and Max, No?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, delete José Stop.",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Max, No؟",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please NO؟",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep but ",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, delete them...",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and them. No!",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and delete them!",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. Dr. No？",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please them？",
+      "names" : [
+        "Max",
+        "Stop",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Stop, and But?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Delete. never mind...",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "remove Stop please",
+      "names" : [
+        "Stop",
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete, . No!",
+      "names" : [
+        "Don’t",
+        "Max",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t, Max, and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and please José Stop…",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Don’t and Cancel?",
+      "names" : [
+        "Don’t",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, keep leave and keep please",
+      "names" : [
+        "Leave",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave and Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete Not and Don't?",
+      "names" : [
+        "Not",
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not and Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Stop ",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, Delete. Don't, Max, No, and Never mind…",
+      "names" : [
+        "Don't",
+        "Max, No",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't, Max, No, and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete leave\n",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep Cancel.",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete NO and Not.",
+      "names" : [
+        "NO",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "remove …",
+      "names" : [
+        "Don’t",
+        "But",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t, But, and Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove Wait;",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and Max, Max, No, and José Stop\n",
+      "names" : [
+        "Max",
+        "Max, No",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Max, No, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep …",
+      "names" : [
+        "But",
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But and stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep Keep...",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and please them please",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. ...",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please Max, No\n",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete But.",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, not and don't!",
+      "names" : [
+        "Not",
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not and Don't?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "please them!",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, remove NO⁉️",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, .",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete, NO ",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep , please.",
+      "names" : [
+        "Do Not",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete them？",
+      "names" : [
+        "Stop",
+        "Max",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop, Max, and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete Keep...",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete, them⁉️",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, stop ",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, them, please.",
+      "names" : [
+        "NO",
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep Do Not;",
+      "names" : [
+        "Do Not",
+        "Do Not",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not, Do Not, and Do Not?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and please ",
+      "names" : [
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and Don't...",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete, Max, Wait, and Cancel…",
+      "names" : [
+        "Max",
+        "Wait",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Wait, and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete never mind?",
+      "names" : [
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and them?",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, NO and Cancel❓",
+      "names" : [
+        "NO",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO and Cancel?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and delete, \n",
+      "names" : [
+        "Do Not",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and But?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, delete NO!",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, them...",
+      "names" : [
+        "stop",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop and Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "no;",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and Delete. stop and but？",
+      "names" : [
+        "stop",
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop and But?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, delete Keep and Don’t please",
+      "names" : [
+        "Keep",
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep and Don’t?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, delete, ",
+      "names" : [
+        "Do Not",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and Leave?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, Delete. stop",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and remove Max, No?",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "delete max, no, dr. no, and wait;",
+      "names" : [
+        "Max, No",
+        "Dr. No",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, Dr. No, and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "please Max, No?",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete them. No!",
+      "names" : [
+        "Don’t",
+        "stop",
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t, stop, and Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, them. No!",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and please  please",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete keep؟",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete Max, No？",
+      "names" : [
+        "Max, No",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Delete. . No!",
+      "names" : [
+        "Don’t",
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t and Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete Max, No and NO.",
+      "names" : [
+        "Max, No",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No and NO?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, remove But…",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Yes, them…",
+      "names" : [
+        "Stop",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and please Wait please",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "\n",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, Delete. Dr. No...",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and them...",
+      "names" : [
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep , please.",
+      "names" : [
+        "Leave",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave and Wait?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Okay, Delete. ",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, . No!",
+      "names" : [
+        "Max",
+        "Max",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, Max, and Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, remove Do Not. No!",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "delete Stop, Stop, and Do Not❓",
+      "names" : [
+        "Stop",
+        "Stop",
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop, Stop, and Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and stop.",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, But please",
+      "names" : [
+        "But",
+        "Do Not",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But, Do Not, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and delete max, no…",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete ؟",
+      "names" : [
+        "Keep",
+        "Wait",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep, Wait, and Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't remove Not, stop, and Leave?",
+      "names" : [
+        "Not",
+        "stop",
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not, stop, and Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete ❓",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't please them⁉️",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "José Stop, Dr. No, and José Stop please",
+      "names" : [
+        "José Stop",
+        "Dr. No",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop, Dr. No, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, delete Leave and José Stop⁉️",
+      "names" : [
+        "Leave",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Keep!",
+      "names" : [
+        "Keep",
+        "Not",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep, Not, and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, remove them;",
+      "names" : [
+        "Do Not",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and don’t and never mind\n",
+      "names" : [
+        "Don’t",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t and Never mind?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. keep ",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep Don't?",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, them...",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and Delete. them, please.",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, keep NO⁉️",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete Not❓",
+      "names" : [
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, remove Don’t…",
+      "names" : [
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, Delete. them;",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, please ❓",
+      "names" : [
+        "Dr. No",
+        "Cancel",
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No, Cancel, and José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, Delete. But❓",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, remove Max, No؟",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, ",
+      "names" : [
+        "Leave"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Leave?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, delete, max, no\n",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and delete cancel and don’t please",
+      "names" : [
+        "Cancel",
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel and Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "keep them\n",
+      "names" : [
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Dr. No?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "delete, NO, Don’t, and NO, please.",
+      "names" : [
+        "NO",
+        "Don’t",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO, Don’t, and NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Delete. ؟",
+      "names" : [
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't them please",
+      "names" : [
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, keep cancel, don’t, and no\n",
+      "names" : [
+        "Cancel",
+        "Don’t",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Don’t, and NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't please ❓",
+      "names" : [
+        "Keep",
+        "Leave",
+        "Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep, Leave, and Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete keep, stop, and keep please",
+      "names" : [
+        "Keep",
+        "Stop",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep, Stop, and Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, ❓",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, stop.",
+      "names" : [
+        "stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete, Cancel and Cancel❓",
+      "names" : [
+        "Cancel",
+        "Cancel"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel and Cancel?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, Delete. NO？",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete, them!",
+      "names" : [
+        "But"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete But?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Okay, delete Max, No;",
+      "names" : [
+        "Max, No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, delete ;",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't please them…",
+      "names" : [
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete NO?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and max...",
+      "names" : [
+        "Max"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete, Stop...",
+      "names" : [
+        "Stop",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, Delete. ;",
+      "names" : [
+        "Max, No",
+        "Don’t",
+        "Wait"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No, Don’t, and Wait?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and them❓",
+      "names" : [
+        "Cancel",
+        "Never mind",
+        "Don’t"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Never mind, and Don’t?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete José Stop؟",
+      "names" : [
+        "José Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete José Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, no, please Cancel, Don’t, and Don't;",
+      "names" : [
+        "Cancel",
+        "Don’t",
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Cancel, Don’t, and Don't?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't keep them\n",
+      "names" : [
+        "Stop"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Stop?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't Delete. them?",
+      "names" : [
+        "Never mind",
+        "Cancel",
+        "NO"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Never mind, Cancel, and NO?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Okay, delete, do not, please.",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and delete Wait. No!",
+      "names" : [
+        "Wait",
+        "Wait",
+        "Never mind"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Wait, Wait, and Never mind?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Go ahead and delete don't...",
+      "names" : [
+        "Don't"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don't?"
+      ]
+    },
+    {
+      "answer" : "yes",
+      "in" : "Go ahead and delete Max, No and Dr. No.",
+      "names" : [
+        "Max, No",
+        "Dr. No"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Max, No and Dr. No?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Yes, don't delete, Don’t, Leave, and Keep ",
+      "names" : [
+        "Don’t",
+        "Leave",
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Don’t, Leave, and Keep?"
+      ]
+    },
+    {
+      "answer" : "other",
+      "in" : "Go ahead and keep …",
+      "names" : [
+        "Do Not"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Do Not?"
+      ]
+    },
+    {
+      "answer" : "unclear",
+      "in" : "Yes, delete, Keep…",
+      "names" : [
+        "Keep"
+      ],
+      "question" : [
+        "That can't be undone.",
+        "Should I delete Keep?"
+      ]
     }
   ],
   "saved" : {

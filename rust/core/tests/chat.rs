@@ -571,3 +571,84 @@ async fn a_conversation_is_only_given_up_when_it_is_gone() {
     let gone = "Thread old is no longer available. Thread ids belong to one environment: for a thread on a linked one, find it.";
     assert_eq!(wake("old", gone, false).await.as_deref(), Ok("new"));
 }
+
+/// The sign-in runs out after the first bit of an answer. The `t3` command can read the rest, and its log says what
+/// it was asked to do.
+#[cfg(unix)]
+async fn expiring() -> (TestServer, std::path::PathBuf, tempfile::TempDir) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let t3 = folder.path().join("t3");
+    let script = r#"#!/bin/sh
+cat > /dev/null
+echo "$1 $2 $3" >> "$0.log"
+case "$2" in
+send) echo '{"threadId": "chat", "runId": "turn"}' ;;
+show) echo '{"thread": {"status": "completed", "latestRunId": "turn"},
+    "messages": [{"role": "assistant", "runId": "turn", "text": "One moment. Here it is."}]}' ;;
+esac
+"#;
+    std::fs::write(&t3, script).unwrap();
+    std::fs::set_permissions(&t3, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let looks = AtomicUsize::new(0);
+    let server = TestServer::scripted(move |request| {
+        if !is_following(request) {
+            return None;
+        }
+        let is_first = looks.fetch_add(1, Ordering::SeqCst) == 0;
+        if is_first { reply("running", "One moment. Here") } else { Some((401, "text/plain", "".into())) }
+    })
+    .await;
+    (server, t3, folder)
+}
+
+#[cfg(unix)]
+fn commands(t3: &std::path::Path) -> Vec<String> {
+    let log = std::fs::read_to_string(t3.with_extension("log")).unwrap_or_default();
+    log.lines().map(String::from).collect()
+}
+
+/// It used to ask again from the start, so the user and the bot saw the message twice.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_answer_carries_on_when_the_sign_in_runs_out() {
+    let (server, t3, folder) = expiring().await;
+    let bot = make(&server, t3.clone(), Some("chat"), folder.path().into());
+    let mut events = vec![];
+    let input = Input::Typed(vec![image("one")]);
+    let answer = bot.ask("Look", &input, Context::default(), |event| events.push(event)).await.unwrap();
+    let sentence = |text: &str| Event::Sentence(text.into());
+    assert_eq!(events, [Event::Submitted, sentence("One moment."), sentence("Here it is.")]);
+    assert_eq!((answer.text.as_str(), answer.status.as_str()), ("One moment. Here it is.", "completed"));
+    assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
+    // The app gives up the connection, and what comes next goes the slower way.
+    assert!(bot.is_signed_out());
+    bot.use_connection(None);
+    assert!(!bot.is_signed_out());
+    bot.receive("Hi", "Max", "T3Bot", &[]).await.unwrap();
+    assert_eq!(server.sends().len(), 1);
+    assert_eq!(commands(&t3).iter().filter(|command| *command == "thread send chat").count(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_message_from_another_bot_is_not_sent_again_either() {
+    let (server, t3, folder) = expiring().await;
+    let bot = make(&server, t3.clone(), Some("chat"), folder.path().into());
+    assert_eq!(bot.receive("Hi", "Max", "T3Bot", &[]).await.unwrap().text, "One moment. Here it is.");
+    assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
+}
+
+/// The app has to hear that the sign-in ran out, without the bot being taught twice.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_instructions_are_not_sent_again_either() {
+    let (server, t3, folder) = expiring().await;
+    let bot = make(&server, t3.clone(), Some("chat"), folder.path().into());
+    bot.change_job("Cook", false);
+    assert_eq!(bot.prepare().await, Err(Error::SignedOut));
+    bot.use_connection(None);
+    assert_eq!(bot.prepare().await.as_deref(), Ok("chat"));
+    assert_eq!(server.sends().len(), 1);
+    assert!(!commands(&t3).contains(&"thread send chat".into()));
+}

@@ -4,7 +4,9 @@ import UniformTypeIdentifiers
 
 /// A bot's draft survives minimizing, opening settings, switching bots and failed uploads.
 @MainActor final class ChatDraft: ObservableObject {
-    @Published var text = ""
+    @Published var text = "" { didSet { if oldValue.isEmpty, !text.isEmpty { onStart?() } } }
+    /// Runs when the user starts a message, whether they type, paste or dictate it.
+    var onStart: (() -> Void)?
     /// Keep the microphone's provisional words separate until the user accepts them.
     @Published var dictation: String?
     @Published var images: [ChatImage] = []

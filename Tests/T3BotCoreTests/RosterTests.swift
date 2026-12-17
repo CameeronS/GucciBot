@@ -113,6 +113,38 @@ func onlyAnAnswerOfItsOwnBringsTheUserBackToTheBot(reply: String, isOwn: Bool) {
         #expect(deletion("Chef", "Max", "Zed").answer("Yes, both.") == .other)
     }
 
+    /// A bot's name can also be a no. When it's not clear which one they mean, the answer must not be yes.
+    @Test(arguments: [
+        ("Dr. No", "Okay, no, please."), ("Dr. No", "No."), ("Dr. No", "Yes... no."), ("Dr. No", "No, don't delete Dr. No."),
+        ("Dr. No", "Yes, delete Dr. No. No!"), ("Dr. No", "Yes, no, delete Dr. No."), ("Keep", "Yes, keep them."), ("Keep", "Keep."),
+        ("Keep Max", "Yes, keep Max."), ("Not", "Yes, do not delete it."), ("Do Not", "Yes, do not delete that bot."),
+        ("Never mind", "Okay, never mind, thanks. Please."), ("Don't", "Okay, don’t do it, please."), ("Don’t", "Yes, don't."),
+        ("Wait", "Yes, wait."), ("Stop", "Go ahead and stop."), ("Cancel", "Okay, cancel that, please."), ("But", "Yes, but."),
+        ("Leave", "Yes, leave them."), ("Nah", "Okay, nah, please."), ("Max, Stop", "Yes, stop. Delete Max."),
+    ])
+    func aNoThatIsAlsoAName(name: String, words: String) { #expect(deletion(name).answer(words) == .other) }
+
+    /// They may have changed their mind half way, so the bot asks for a plain yes.
+    @Test(arguments: [
+        ("Stop", "Yes, delete. Stop!"), ("Stop", "Yes, delete, stop."), ("Stop", "Yes, delete... Stop."), ("Wait", "Yes, delete wait."),
+        ("wait", "Yes, delete wait."), ("No", "Sure, delete\nNo"), ("Never mind", "Yes, delete never mind."), ("Dr. No", "Yes, delete dr no"),
+        ("Keep", "YES DELETE KEEP"),
+    ])
+    func aNameThatMayBeANo(name: String, words: String) { #expect(deletion(name).answer(words) == .unclear) }
+
+    @Test(arguments: ["Dr. No", "Keep", "Not", "Never mind", "Don't", "Don’t", "Wait", "Stop", "Cancel", "But"])
+    func aNameThatIsWrittenLikeInTheQuestion(name: String) {
+        #expect(deletion(name).answer("Yes, delete \(name).") == .yes)
+        #expect(deletion(name).answer("Okay, please remove \(name)") == .yes)
+        #expect(deletion(name).answer("Yes.") == .yes)
+        #expect(deletion(name, "Max").answer("Yes, delete \(name) and Max!") == .yes)
+        #expect(deletion(name, "Max").answer("Yes, delete Max.") == .other)
+        #expect(deletion(name).answer("Yes, delete \(name)?") == .other)
+    }
+
+    @Test(arguments: ["Yes？", "Yes؟", "Yes, delete Max\u{37E}", "¿Yes", "Yes⁇", "Yes⁉️", "Yes❓", "Yes?\u{FE0F}"])
+    func aQuestionInAnyScript(_ words: String) { #expect(deletion("Max").answer(words) == .other) }
+
     @Test func theQuestionNamesEveryBotAndEndsWithIt() {
         #expect(deletion("Max", "Chef", "Zed").question.last == "Should I delete Max, Chef, and Zed?")
     }

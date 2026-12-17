@@ -49,12 +49,16 @@ fn sound(word: String) -> String {
     if hard.graphemes(true).count() < 3 { word } else { hard }
 }
 
-/// In one Unicode form, since Swift takes "é" and "e" with an accent after it for the same.
 pub(crate) fn words(text: &str) -> Vec<String> {
     // Not `str::to_lowercase`, which writes a sigma at the end of a word in its own way.
-    let lower: String = text.chars().flat_map(char::to_lowercase).collect();
+    split(&text.chars().flat_map(char::to_lowercase).collect::<String>())
+}
+
+/// The words the way they were written, but in one Unicode form, since Swift takes "é" and "e" with an accent after
+/// it for the same.
+pub(crate) fn split(text: &str) -> Vec<String> {
     let mut words = vec![String::new()];
-    for c in lower.graphemes(true) {
+    for c in text.graphemes(true) {
         match c {
             "'" | "’" => words.last_mut().unwrap().push('\''),
             _ if c.starts_with(char::is_alphanumeric) => *words.last_mut().unwrap() += c,
@@ -67,7 +71,7 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 pub(crate) const NODS: &[&str] = &[
     "yeah", "yep", "yes", "yup", "uh", "huh", "mm", "mhm", "hm", "hmm", "um", "ah", "oh", "okay", "ok", "right", "cool", "sure",
 ];
-const CUTS: &[&str] = &[
+pub(crate) const CUTS: &[&str] = &[
     "stop", "wait", "no", "nope", "hey", "hold", "hang", "enough", "quiet", "shut", "actually", "sorry", "yo", "but", "pause",
     "what", "why", "who", "how", "where", "when", "next", "skip", "repeat", "louder", "slower", "faster", "never", "don't",
     "not", "cancel", "keep",
