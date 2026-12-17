@@ -1,8 +1,6 @@
 import SwiftUI
 import T3BotCore
 
-/// T3Bot's face. It shows what the bot is doing at a glance: it blinks while it waits, widens its
-/// eyes when you talk, looks around while it thinks and moves its mouth when it speaks.
 struct BotFace: View {
     enum Mood { case asleep, awake, listening, thinking, speaking }
 
@@ -11,72 +9,146 @@ struct BotFace: View {
     var color = Self.shell
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let shell = Color(red: 1.0, green: 0.42, blue: 0.24)
+    static let shell = Color(red: 0.02, green: 0.98, blue: 1)
     /// The first is the app's own color. The rest tell the user's other bots apart.
-    static let colors = [shell] + [(0.25, 0.55, 1.0), (0.2, 0.72, 0.45), (0.62, 0.42, 0.98), (0.96, 0.36, 0.62), (0.1, 0.68, 0.74)]
+    static let colors = [shell] + [(1.0, 0.72, 0.32), (0.32, 0.98, 0.61), (0.76, 0.55, 1.0), (1.0, 0.45, 0.7), (0.36, 0.72, 1.0)]
         .map { Color(red: $0.0, green: $0.1, blue: $0.2) }
-    private static let visor = Color(red: 0.10, green: 0.09, blue: 0.12)
-    private static let glow = Color(red: 1.0, green: 0.95, blue: 0.86)
 
     var body: some View {
         Group {
-            // Only redraw when something moves: this is on screen all day.
-            switch mood {
-            case .thinking where !reduceMotion, .speaking where !reduceMotion:
-                TimelineView(.animation(minimumInterval: 1 / 30)) { face(at: $0.date.timeIntervalSinceReferenceDate) }
-            case .awake where !reduceMotion:
-                TimelineView(Blinks()) { face(at: $0.date.timeIntervalSinceReferenceDate) }
-            default:
-                face(at: 1)
+            if reduceMotion {
+                BotFace(mood: mood, color: color).face(at: 1)
+            } else {
+                switch mood {
+                case .thinking, .speaking:
+                    TimelineView(.animation(minimumInterval: 1 / 30)) {
+                        face(at: $0.date.timeIntervalSinceReferenceDate)
+                    }
+                case .awake:
+                    TimelineView(Blinks()) { face(at: $0.date.timeIntervalSinceReferenceDate) }
+                case .listening, .asleep:
+                    face(at: 1)
+                }
             }
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityHidden(true)
     }
 
+    /// The same deterministic pose is used by the app icon renderer.
     func face(at time: Double) -> some View {
-        GeometryReader { space in
-            let size = min(space.size.width, space.size.height)
-            ZStack {
-                RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                    .fill(color.opacity(0.22))
-                    .scaleEffect(mood == .listening ? 0.92 + level * 0.16 : 0.86)
-                    .animation(.easeOut(duration: 0.12), value: level)
-                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                    .fill(color.gradient)
-                    .frame(width: size * 0.84, height: size * 0.84)
-                RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
-                    .fill(Self.visor)
-                    .frame(width: size * 0.66, height: size * 0.5)
-                VStack(spacing: size * 0.06) {
-                    HStack(spacing: size * 0.16) {
-                        eye(size, time)
-                        eye(size, time)
-                    }
-                    .frame(height: size * 0.16)
-                    mouth(size, time)
-                }
-                .offset(x: mood == .thinking ? sin(time * 2.2) * size * 0.05 : 0)
+        let volume = mood == .listening ? min(1, max(0, level)) : 0
+        let gaze = mood == .thinking ? tanh(2 * sin(time * 2.3)) : 0
+        let nod = mood == .speaking ? sin(time * 5) : 0
+        return ZStack {
+            Canvas { context, size in
+                Self.normalize(&context, size)
+                Self.drawGlass(in: &context)
             }
-            .frame(width: space.size.width, height: space.size.height)
-        }
-    }
-
-    private func eye(_ size: Double, _ time: Double) -> some View {
-        let isBlinking = mood == .asleep || (mood != .listening && time.truncatingRemainder(dividingBy: Blinks.every) < Blinks.length)
-        let height = isBlinking ? 0.025 : mood == .listening ? 0.16 : 0.13
-        return Capsule().fill(Self.glow).frame(width: size * (mood == .asleep ? 0.12 : 0.095), height: size * height)
-    }
-
-    private func mouth(_ size: Double, _ time: Double) -> some View {
-        HStack(spacing: size * 0.018) {
-            ForEach(0..<5, id: \.self) { bar in
-                let wave = abs(sin(time * 9 + Double(bar) * 1.3)) * abs(sin(time * 3.1 + Double(bar)))
-                Capsule().fill(Self.glow.opacity(mood == .asleep ? 0.35 : 0.85))
-                    .frame(width: size * 0.03, height: size * (mood == .speaking ? 0.03 + wave * 0.09 : 0.03))
+            Canvas { context, size in
+                Self.normalize(&context, size)
+                context.translateBy(x: 48 * gaze, y: (mood == .thinking ? -57 : 0) + nod * 9)
+                drawExpression(in: &context, time: time, volume: volume, small: size.width <= 32)
             }
         }
-        .frame(height: size * 0.12)
+        .rotation3DEffect(.degrees(gaze * 9), axis: (0, 1, 0), perspective: 0.35)
+        .scaleEffect(1 + volume * 0.055 + nod * 0.008)
+        .animation(.easeOut(duration: 0.1), value: volume)
+    }
+
+    private static func normalize(_ context: inout GraphicsContext, _ size: CGSize) {
+        let side = min(size.width, size.height)
+        context.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
+        context.scaleBy(x: side / 1000, y: side / 1000)
+    }
+
+    private static func drawGlass(in context: inout GraphicsContext) {
+        let bounds = CGRect(x: 60, y: 155, width: 880, height: 690)
+        func bezel(_ inset: Double) -> Path {
+            Path(roundedRect: bounds.insetBy(dx: inset, dy: inset),
+                 cornerRadius: 317 - inset, style: .continuous)
+        }
+        let violet = Color(red: 0.61, green: 0.13, blue: 1)
+        let blue = Color(red: 0.02, green: 0.53, blue: 1)
+        let ink = Color(red: 0.01, green: 0.012, blue: 0.045)
+        func band(_ inset: Double, _ colors: [Color]) {
+            context.fill(bezel(inset), with: .linearGradient(Gradient(colors: colors),
+                startPoint: CGPoint(x: 75, y: 650), endPoint: CGPoint(x: 925, y: 350)))
+        }
+        band(0, [violet, .white, violet, .white, blue, .cyan])
+        band(5, [violet, ink, .indigo, ink, blue])
+        band(15, [.black, ink, .black])
+        band(20, [violet, .white, blue])
+        band(23, [ink, .black, ink])
+
+        // Reflected light on the curved edges fades into the black display.
+        context.clip(to: bezel(23))
+        func light(_ x: Double, _ y: Double, _ radius: Double, _ color: Color) {
+            context.fill(Path(bounds), with: .radialGradient(Gradient(colors: [color, color.opacity(0)]),
+                center: CGPoint(x: x, y: y), startRadius: 0, endRadius: radius))
+        }
+        var rim = context
+        rim.addFilter(.blur(radius: 29))
+        rim.stroke(bezel(12), with: .linearGradient(Gradient(colors: [
+            violet, ink, .indigo, ink, blue
+        ]), startPoint: CGPoint(x: 90, y: 500), endPoint: CGPoint(x: 910, y: 500)), lineWidth: 49)
+        light(750, 110, 306, .indigo.opacity(0.5))
+        light(250, 122, 325, violet.opacity(0.5))
+        var reflection = Path()
+        reflection.move(to: CGPoint(x: 106, y: 383))
+        reflection.addCurve(to: CGPoint(x: 905, y: 355),
+                            control1: CGPoint(x: 245, y: 273), control2: CGPoint(x: 690, y: 235))
+        reflection.addLine(to: CGPoint(x: 890, y: 140))
+        reflection.addLine(to: CGPoint(x: 120, y: 140))
+        reflection.closeSubpath()
+        context.clip(to: reflection)
+        light(280, 136, 310, .white)
+        light(530, 22, 305, .white.opacity(0.67))
+    }
+
+    private func drawExpression(in context: inout GraphicsContext, time: Double, volume: Double, small: Bool) {
+        let sleeping = mood == .asleep
+        let closed = sleeping || (mood == .awake && time.truncatingRemainder(dividingBy: Blinks.every) < Blinks.length)
+        let alert = mood == .listening
+        let height = closed ? 32.0 : alert ? 282 + 42 * volume : 254
+        let width = alert ? 166.0 : 148
+        var features = Path()
+        for x in [316.0, 684.0] {
+            var eye = Path(roundedRect: CGRect(x: x - width / 2, y: 500 - height / 2,
+                                               width: width, height: height), cornerRadius: min(height, width) / 2)
+            if x < 500 && !closed && !alert {
+                var lid = Path()
+                lid.move(to: CGPoint(x: 195, y: 414))
+                lid.addLine(to: CGPoint(x: 411, y: 465))
+                eye = eye.intersection(Path { mask in
+                    mask.move(to: CGPoint(x: 195, y: 414))
+                    mask.addLine(to: CGPoint(x: 411, y: 465))
+                    mask.addLine(to: CGPoint(x: 411, y: 660))
+                    mask.addLine(to: CGPoint(x: 195, y: 660))
+                    mask.closeSubpath()
+                })
+                eye = eye.union(lid.strokedPath(.init(lineWidth: small ? 52 : 35, lineCap: .round)))
+            }
+            features.addPath(eye)
+        }
+
+        var mouth = Path()
+        if mood == .speaking {
+            let opening = 33 + 85 * abs(sin(time * 10) * cos(time * 3.8))
+            mouth.move(to: CGPoint(x: 428, y: 615))
+            mouth.addQuadCurve(to: CGPoint(x: 572, y: 605), control: CGPoint(x: 500, y: 635))
+            mouth.addQuadCurve(to: CGPoint(x: 428, y: 615), control: CGPoint(x: 505, y: 640 + opening * 1.6))
+            mouth.closeSubpath()
+        } else {
+            mouth.move(to: CGPoint(x: 440, y: 632))
+            mouth.addQuadCurve(to: CGPoint(x: 560, y: alert || sleeping ? 632 : 596),
+                               control: CGPoint(x: 512, y: sleeping ? 635 : 665))
+        }
+        let outline = mouth.strokedPath(.init(lineWidth: small ? 53 : 32, lineCap: .round, lineJoin: .round))
+        features.addPath(mood == .speaking ? mouth.union(outline) : outline)
+        context.opacity = sleeping ? 0.5 : 1
+        context.addFilter(.shadow(color: color.opacity(0.65), radius: 16, x: 0, y: 0))
+        context.fill(features, with: .color(color))
     }
 }
 
