@@ -1,11 +1,67 @@
 //! The bots and their conversations, as one thing the screens can watch and talk to.
+//!
+//! One thread of its own does all of it. Between two awaits nothing else runs there, and much of the code
+//! leans on that.
+
+mod answering;
+mod bots;
+mod draft;
+mod icon;
+mod ordering;
+mod settings;
+mod shortcut;
+// They need a stand-in for the `t3` command, which is a shell script.
+#[cfg(all(test, unix))]
+mod tests;
 
 use std::{
+    cell::{Cell, Ref, RefCell, RefMut},
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex},
+    thread,
+    time::Duration,
 };
 
-use crate::view::{Act, View};
+use futures_util::FutureExt;
+use jiff::Timestamp;
+use serde_json::Value;
+use t3bot_core::{
+    Error, Result,
+    brain::{self, Brain, Interruption},
+    brain_model::BrainModel,
+    chat_image::ChatImage,
+    client::T3Client,
+    connection::T3Connection,
+    deletion::Deletion,
+    orders::ThreadRef,
+    overview::{Contact, Overview},
+    pending::Pending,
+    place::{self, COMPUTER},
+    roster::{Profile, Roster},
+    sign_in::{self, T3Credential},
+    voices,
+    watcher::{News, Watcher},
+};
+use tokio::{
+    sync::{Notify, mpsc, oneshot},
+    task::{AbortHandle, LocalSet, spawn_local},
+    time::sleep,
+};
+use uuid::Uuid;
+
+use self::{ordering::Undelivered, settings::Settings};
+use crate::view::{Act, Draft, Line, Model, Phase, Picture, View};
+
+const ORIGINAL_NAME: &str = "T3Bot";
+const DEFAULT_VOICE: &str = "Harper";
+const FIRST_ID: &str = "first";
+const NO_EARS: &str = "I can't hear you in this version yet. Type to me instead.";
+
+/// The shortest time between two views. The last change always gets there.
+const FRAME: Duration = Duration::from_millis(33);
 
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
@@ -28,47 +84,656 @@ pub enum Attachment {
 /// The same bots however often it's cloned. Nothing here waits, so it's safe to call from any window.
 #[derive(Clone)]
 pub struct Bot {
-    view: Arc<Mutex<View>>,
+    shown: Arc<Shown>,
+    jobs: mpsc::UnboundedSender<Job>,
+}
+
+/// Something to do on the bots' own thread.
+type Job = Box<dyn FnOnce(&Rc<Bots>) + Send>;
+
+/// What any thread may look at.
+struct Shown {
+    view: Mutex<View>,
+    /// The pictures in the messages and drafts, by id.
+    images: Mutex<HashMap<String, ChatImage>>,
+    /// The chosen icons by bot. A bot without one wears its own face.
+    icons: Mutex<HashMap<String, Arc<[u8]>>>,
+}
+
+/// Where everything is. Tests have a place of their own.
+struct Setup {
+    support: PathBuf,
+    home: PathBuf,
+    t3_home: PathBuf,
+    /// The `t3` command, or none to look for it.
+    t3: Option<PathBuf>,
+    connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
+}
+
+impl Setup {
+    fn settings(&self) -> PathBuf {
+        self.support.join("settings.json")
+    }
+
+    fn sign_in(&self) -> PathBuf {
+        self.support.join("t3-code-sign-in.json")
+    }
+
+    /// Where a bot thinks and keeps its files.
+    fn folder(&self, bot: &str) -> PathBuf {
+        if bot == FIRST_ID { self.support.join("brain") } else { self.support.join("bots").join(bot) }
+    }
+
+    fn icon(&self, bot: &str) -> PathBuf {
+        self.support.join(if bot == FIRST_ID { "icon.png".into() } else { format!("icon-{bot}.png") })
+    }
 }
 
 impl Bot {
     /// Wakes the bots up. `tell` hears of every change, from any thread.
     pub fn start(tell: impl Fn(Change) + Send + Sync + 'static) -> Self {
-        _ = tell;
-        todo!()
+        let (support, home, t3_home) = (place::support(), place::home(), place::t3_home());
+        Self::open(Setup { support, home, t3_home, t3: None, connect: |_, credential| credential.connection() }, tell)
+    }
+
+    fn open(setup: Setup, tell: impl Fn(Change) + Send + 'static) -> Self {
+        let saved = Settings::load(&setup.settings());
+        let first = || Roster::new(Profile { id: FIRST_ID.into(), ..Profile::new(ORIGINAL_NAME, DEFAULT_VOICE) });
+        let mut view = View::new(saved.bots.unwrap_or_else(first));
+        let keys = saved.shortcut.and_then(|keys| Some((shortcut::labels(&keys)?, keys)));
+        let (labels, shortcut) = keys.unwrap_or_else(|| (view.shortcut.clone(), shortcut::STANDARD.into()));
+        view.shortcut = labels;
+        view.pause = saved.pause.unwrap_or_default();
+        view.speaks_up = saved.speaks_up.unwrap_or(true);
+        view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
+        let mut icons = HashMap::new();
+        for bot in view.roster.bots() {
+            if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
+                view.icons.push((bot.id.clone(), icon::mark(&icon).into()));
+                icons.insert(bot.id.clone(), icon.into());
+            }
+        }
+
+        let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
+        let bot = Self { shown: Arc::new(Shown::new(view.clone(), icons)), jobs };
+        let (shown, later) = (bot.shown.clone(), bot.jobs.downgrade());
+        let work = move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let state = State { shortcut, watches: saved.watches, group: saved.group, ..State::new(view) };
+            let state = RefCell::new(state);
+            let bots =
+                Bots { setup, tell: Box::new(tell), shown, later, changed: Notify::new(), state, shelf: Default::default() };
+            let bots = Rc::new(bots);
+            LocalSet::new().block_on(&runtime, async move {
+                let publisher = bots.clone();
+                spawn_local(async move {
+                    while AssertUnwindSafe(publisher.publish()).catch_unwind().await.is_err() {
+                        publisher.break_down();
+                        sleep(FRAME).await;
+                    }
+                });
+                bots.load();
+                while let Some(job) = inbox.recv().await {
+                    if catch_unwind(AssertUnwindSafe(|| job(&bots))).is_err() {
+                        bots.break_down();
+                    }
+                }
+            });
+        };
+        thread::Builder::new().name("bots".into()).spawn(work).expect("a thread for the bots");
+        bot
     }
 
     /// Only shows this, for trying out the screens.
     #[cfg(debug_assertions)]
     pub fn showing(view: View) -> Self {
-        Self { view: Arc::new(Mutex::new(view)) }
+        Self { shown: Arc::new(Shown::new(view, HashMap::new())), jobs: mpsc::unbounded_channel().0 }
     }
 
     pub fn view(&self) -> View {
-        self.view.lock().unwrap().clone()
+        self.shown.view.lock().unwrap().clone()
     }
 
     pub fn act(&self, act: Act) {
-        _ = act;
+        self.run(move |bots| bots.act(act));
     }
 
     pub fn attach(&self, files: Vec<Attachment>) {
-        _ = files;
+        self.run(move |bots| bots.attach(files));
     }
 
     pub fn choose_icon(&self, bot: String, file: PathBuf) {
-        _ = (bot, file);
+        self.run(move |bots| bots.choose_icon(bot, file));
     }
 
     /// A picture in a message or a draft, and its type.
     pub fn image(&self, id: &str) -> Option<(&'static str, Arc<[u8]>)> {
-        _ = id;
-        None
+        self.shown.images.lock().unwrap().get(id).map(|image| (image.mime_type, image.data.clone()))
     }
 
     /// A bot's own icon, as a PNG.
     pub fn icon(&self, id: &str) -> Option<Arc<[u8]>> {
-        _ = id;
-        None
+        self.shown.icons.lock().unwrap().get(id).cloned()
+    }
+
+    fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
+        _ = self.jobs.send(Box::new(job));
+    }
+}
+
+impl Shown {
+    fn new(view: View, icons: HashMap<String, Arc<[u8]>>) -> Self {
+        Self { view: Mutex::new(view), images: Mutex::default(), icons: Mutex::new(icons) }
+    }
+}
+
+/// What a bot said to another, until the one who asked can tell the user.
+struct Answer {
+    to: String,
+    from: String,
+    text: String,
+}
+
+/// What the bot is doing for the user right now.
+#[derive(Clone)]
+struct Turn {
+    task: AbortHandle,
+    is_stopped: Rc<Cell<bool>>,
+}
+
+struct State {
+    /// What the screens show. The draft in it is the current bot's.
+    view: View,
+    /// The other bots' unsent messages, and the threads they're for.
+    drafts: HashMap<String, (Draft, Option<Contact>)>,
+    shortcut: String,
+    watches: Option<Value>,
+    group: Option<String>,
+    client: Option<T3Client>,
+    models: Vec<BrainModel>,
+    /// The bots that have been talked to since the app started.
+    brains: HashMap<String, Brain>,
+    /// The current bot's, once the app has started.
+    brain: Option<Brain>,
+    looks: HashMap<String, String>,
+    filed_until: Timestamp,
+    /// The bot the user asked for, once the current one is done talking.
+    put_through: Option<String>,
+    overview: Option<Overview>,
+    /// Along with the brain that looks at the threads for it.
+    watcher: Option<(Watcher, Brain)>,
+    news: Pending<News>,
+    answers: Pending<Answer>,
+    /// Messages between bots since the user last spoke. Without a limit they could chat forever.
+    exchanges: usize,
+    undelivered: Vec<Undelivered>,
+    /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't go
+    /// round in circles. After that it hears what failed along with the user's next words.
+    has_retried: bool,
+    /// What the app has asked the user to say yes to.
+    deletion: Option<Deletion>,
+    waiting_for_answer: Option<AbortHandle>,
+    turn: Option<Turn>,
+    interruption: Option<Interruption>,
+    last_line: u64,
+}
+
+impl State {
+    fn new(view: View) -> Self {
+        Self {
+            view,
+            drafts: HashMap::new(),
+            shortcut: String::new(),
+            watches: None,
+            group: None,
+            client: None,
+            models: vec![],
+            brains: HashMap::new(),
+            brain: None,
+            looks: HashMap::new(),
+            filed_until: Timestamp::MIN,
+            put_through: None,
+            overview: None,
+            watcher: None,
+            news: Pending::default(),
+            answers: Pending::default(),
+            exchanges: 0,
+            undelivered: vec![],
+            has_retried: false,
+            deletion: None,
+            waiting_for_answer: None,
+            turn: None,
+            interruption: None,
+            last_line: 0,
+        }
+    }
+
+    fn current(&self) -> &str {
+        &self.view.roster.current().id
+    }
+
+    fn connection(&self) -> Option<T3Connection> {
+        self.client.as_ref()?.connection.clone()
+    }
+
+    fn draft_of(&mut self, bot: &str) -> Option<&mut Draft> {
+        if bot == self.current() { Some(&mut self.view.draft) } else { self.drafts.get_mut(bot).map(|(draft, _)| draft) }
+    }
+
+    fn all_drafts(&mut self) -> impl Iterator<Item = &mut Draft> {
+        self.drafts.values_mut().map(|(draft, _)| draft).chain([&mut self.view.draft])
+    }
+
+    /// Returns the new line's id.
+    fn add_line(&mut self, is_user: bool, text: &str, images: Vec<Picture>) -> u64 {
+        self.last_line += 1;
+        let (id, image_count) = (self.last_line, images.len());
+        self.view.lines.push(Line { id, is_user, is_note: false, text: text.into(), images, image_count });
+        id
+    }
+
+    fn choose_model(&mut self, id: String) {
+        let shown = self.models.iter().filter(|model| !model.is_legacy || model.id() == id);
+        self.view.models =
+            shown.map(|it| Model { id: it.id(), name: it.name.clone(), provider: it.provider_name.clone() }).collect();
+        self.view.model = id;
+    }
+
+    fn model_for(&self, bot: &Profile) -> Option<&BrainModel> {
+        BrainModel::preferred(&self.models, bot.model.as_deref())
+    }
+}
+
+/// Everything behind a `Bot`, on its own thread.
+struct Bots {
+    setup: Setup,
+    tell: Box<dyn Fn(Change)>,
+    shown: Arc<Shown>,
+    /// Does something here from another thread. It's weak, so the thread ends along with the last `Bot`.
+    later: mpsc::WeakUnboundedSender<Job>,
+    changed: Notify,
+    state: RefCell<State>,
+    /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
+    shelf: tokio::sync::Mutex<()>,
+}
+
+/// Runs heavy work without holding up anything else.
+async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| resume_unwind(stopped.into_panic()))
+}
+
+impl Bots {
+    /// For looking. Never keep this, or what `change` gives, across an await.
+    fn now(&self) -> Ref<'_, State> {
+        self.state.borrow()
+    }
+
+    /// For changing something, which the screens then hear about.
+    fn change(&self) -> RefMut<'_, State> {
+        self.changed.notify_one();
+        self.state.borrow_mut()
+    }
+
+    async fn publish(&self) {
+        loop {
+            self.changed.notified().await;
+            let view = {
+                let state = self.now();
+                let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
+                let pictures = state.view.lines.iter().map(|line| &line.images).chain(drafts.map(|draft| &draft.images));
+                let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
+                self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
+                state.view.clone()
+            };
+            *self.shown.view.lock().unwrap() = view.clone();
+            (self.tell)(Change::View(Box::new(view)));
+            sleep(FRAME).await;
+        }
+    }
+
+    // MARK: Tasks
+
+    fn spawn(self: &Rc<Self>, work: impl Future<Output = ()> + 'static) -> AbortHandle {
+        let this = self.clone();
+        let task = async move {
+            if AssertUnwindSafe(work).catch_unwind().await.is_err() {
+                this.break_down();
+            }
+        };
+        spawn_local(task).abort_handle()
+    }
+
+    /// Does this to the end, even when whoever waits for it is stopped.
+    async fn see_through<T: 'static>(self: &Rc<Self>, work: impl Future<Output = T> + 'static) -> T {
+        let (done, result) = oneshot::channel();
+        self.spawn(async move { _ = done.send(work.await) });
+        match result.await {
+            Ok(result) => result,
+            // It broke down, and the user has been told.
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    /// Has the bot do this until it's done or the user cuts in.
+    fn start_turn(self: &Rc<Self>, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) {
+        let this = self.clone();
+        let task = self.spawn(async move {
+            if let Err(error) = work(&this).await {
+                this.fail(error);
+            }
+        });
+        self.change().turn = Some(Turn { task, is_stopped: Rc::default() });
+    }
+
+    fn stop_turn(&self) {
+        if let Some(turn) = &self.now().turn {
+            turn.is_stopped.set(true);
+            turn.task.abort();
+        }
+    }
+
+    /// Something panicked, so what's left can't be trusted. Say so, and let them start over.
+    fn break_down(&self) {
+        self.stop_turn();
+        self.set_deletion(None);
+        let state = &mut *self.change();
+        state.brain = None;
+        state.all_drafts().for_each(|draft| (draft.is_sending, draft.is_importing) = (false, false));
+        state.view.phase = Phase::Broken("Something went wrong inside T3Bot. Try again to start over.".into());
+    }
+
+    fn fail(self: &Rc<Self>, error: Error) {
+        self.change().view.problem = Some(error.to_string());
+        self.settle();
+    }
+
+    // MARK: Starting
+
+    fn load(self: &Rc<Self>) {
+        self.change().view.phase = Phase::Loading("Starting up…".into());
+        let this = self.clone();
+        self.spawn(async move {
+            if let Err(error) = this.wake_up().await {
+                this.change().view.phase = Phase::Broken(error.to_string());
+            }
+        });
+    }
+
+    async fn wake_up(self: &Rc<Self>) -> Result<()> {
+        let mut client = T3Client::new(self.setup.t3.clone())?;
+        client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+        let current = {
+            let state = &mut *self.change();
+            (state.client, state.brains) = (Some(client), HashMap::new());
+            state.models = BrainModel::available(&self.setup.t3_home.join("caches"));
+            let current = state.view.roster.current().clone();
+            let Some(model) = state.model_for(&current).map(BrainModel::id) else {
+                return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
+            };
+            state.choose_model(model);
+            state.view.voices = voices::all().map(String::from).collect();
+            state.view.voices.sort();
+            state.view.phase = Phase::Loading("Waking up the brain…".into());
+            current
+        };
+        let brain = self.brain_of(&current)?;
+        self.wake(&current.id, &brain).await?;
+        // It's gone by now if the approval ran out.
+        let connection = self.now().connection();
+        if let Some(connection) = connection {
+            self.watch(connection);
+        }
+        let lines = self.history(&brain).await;
+        {
+            let state = &mut *self.change();
+            state.view.lines = lines;
+            state.brain = Some(brain.clone());
+            state.view.phase = Phase::Ready;
+        }
+        self.get_ready();
+        self.shelve_all();
+        self.watch_threads(brain);
+        Ok(())
+    }
+
+    /// What was said before, or nothing when T3 Code can't say. Put it in the view before the next await, or its
+    /// pictures get lost.
+    async fn history(&self, brain: &Brain) -> Vec<Line> {
+        let history = brain.history().await.unwrap_or_default();
+        let mut lines = vec![];
+        for brain::Line { is_user, text, is_note, input, image_count } in history {
+            let images = input.images().iter().map(|image| self.keep(image.clone())).collect();
+            let id = {
+                let mut state = self.state.borrow_mut();
+                state.last_line += 1;
+                state.last_line
+            };
+            lines.push(Line { id, is_user, is_note, text, images, image_count });
+        }
+        lines
+    }
+
+    /// Lets the page show this picture for as long as a message or draft has it.
+    fn keep(&self, image: ChatImage) -> Picture {
+        let picture = Picture { id: Uuid::new_v4().to_string(), name: image.name.clone() };
+        self.shown.images.lock().unwrap().insert(picture.id.clone(), image);
+        picture
+    }
+
+    fn save(&self) {
+        let settings = {
+            let state = self.now();
+            Settings {
+                bots: Some(state.view.roster.clone()),
+                pause: Some(state.view.pause),
+                speaks_up: Some(state.view.speaks_up),
+                shows_in_tray: Some(state.view.shows_in_tray),
+                shortcut: Some(state.shortcut.clone()),
+                watches: state.watches.clone(),
+                group: state.group.clone(),
+            }
+        };
+        if let Err(error) = settings.save(&self.setup.settings()) {
+            eprintln!("T3Bot couldn't save its settings: {error}");
+        }
+    }
+
+    // MARK: Connection
+
+    /// Asks the user, in the browser, to let T3Bot talk to T3 Code directly.
+    fn connect(self: &Rc<Self>) {
+        if self.now().view.is_connecting || self.now().brain.is_none() {
+            return;
+        }
+        self.change().view.is_connecting = true;
+        let this = self.clone();
+        self.spawn(async move {
+            let result = this.sign_in().await;
+            let state = &mut *this.change();
+            state.view.is_connecting = false;
+            if let Err(error) = result {
+                state.view.problem = Some(error.to_string());
+            }
+        });
+    }
+
+    async fn sign_in(self: &Rc<Self>) -> Result<()> {
+        let server = sign_in::local_server(&self.setup.t3_home)
+            .ok_or_else(|| Error::new(format!("T3 Code isn't running on this {COMPUTER}.")))?;
+        let credential = sign_in::run(&server, |page| (self.tell)(Change::Open(page.to_string()))).await?;
+        credential.save(&self.setup.sign_in())?;
+        let Some(connection) = (self.setup.connect)(&self.setup, &credential) else { return Ok(()) };
+        self.use_connection(Some(connection.clone()));
+        self.watch(connection);
+        self.shelve_all();
+        self.change().view.problem = None;
+        (self.tell)(Change::Front);
+        self.get_ready();
+        Ok(())
+    }
+
+    fn watch(&self, connection: T3Connection) {
+        let state = &mut *self.change();
+        state.overview = Some(Overview::new(connection));
+        state.view.is_connected = true;
+    }
+
+    fn sign_out(&self) {
+        _ = std::fs::remove_file(self.setup.sign_in());
+        {
+            let state = &mut *self.change();
+            (state.overview, state.view.is_connected) = (None, false);
+        }
+        self.use_connection(None);
+    }
+
+    fn use_connection(&self, connection: Option<T3Connection>) {
+        let state = &mut *self.change();
+        if let Some(client) = &mut state.client {
+            client.connection = connection.clone();
+        }
+        for brain in state.brains.values().chain(state.watcher.as_ref().map(|(_, brain)| brain)) {
+            brain.use_connection(connection.clone());
+        }
+    }
+
+    /// Uses the time before the user's next words to wake the brain and look at every machine.
+    fn get_ready(self: &Rc<Self>) {
+        let (overview, brain) = (self.now().overview.clone(), self.now().brain.clone());
+        if let Some(overview) = overview {
+            let this = self.clone();
+            self.spawn(async move {
+                overview.refresh();
+                overview.report(Duration::from_secs(6)).await;
+                let view = &mut this.change().view;
+                view.contacts = overview.contacts();
+                // Pick up a new nickname.
+                let thread = view.contact.as_ref().map(|contact| &contact.thread);
+                if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
+                    view.contact = Some(now.clone());
+                }
+            });
+        }
+        if let Some(brain) = brain {
+            self.spawn(async move { brain.wake_if_asleep().await });
+        }
+    }
+
+    async fn wake(self: &Rc<Self>, id: &str, brain: &Brain) -> Result<()> {
+        let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
+        self.see_through(async move {
+            let thread = match brain.prepare().await {
+                // The approval ran out or was taken back. Carry on the slower way.
+                Err(Error::SignedOut) => {
+                    this.sign_out();
+                    brain.prepare().await?
+                }
+                thread => thread?,
+            };
+            this.edit(&id, |bot| (bot.thread, bot.taught) = (Some(thread), brain.taught()));
+            this.shelve(&id);
+            Ok(())
+        })
+        .await
+    }
+
+    // MARK: Acting
+
+    fn act(self: &Rc<Self>, act: Act) {
+        let current = self.now().current().to_string();
+        match act {
+            Act::Type { text } => {
+                // Windows that open later still get it, but nobody hears of it.
+                self.shown.view.lock().unwrap().draft.text = text.clone();
+                self.state.borrow_mut().view.draft.text = text;
+            }
+            Act::Submit => self.submit(),
+            Act::RemoveImage { id } => self.change().view.draft.images.retain(|image| image.id != id),
+            Act::DismissDraftProblem => self.change().view.draft.problem = None,
+            Act::Stop => self.stop(),
+            Act::Talk | Act::StartDictation | Act::StartCall => self.change().view.problem = Some(NO_EARS.into()),
+            // There's nothing to end without a microphone.
+            Act::SendRecording | Act::FinishDictation | Act::CancelDictation | Act::HangUp | Act::ToggleMute => {}
+            Act::TalkTo { thread } => self.talk_to(thread),
+            Act::SwitchTo { id } => self.switch_to(&id),
+            Act::Make { name, job, voice } => {
+                let voice = Some(voice.as_str()).filter(|voice| !voice.is_empty());
+                match self.make(&name, &job, voice) {
+                    Some(id) => self.switch_to(&id),
+                    None => self.say_taken(&name),
+                }
+            }
+            Act::Delete { id } => self.delete(&id),
+            Act::Rename { id, name } => self.rename(&id, &name),
+            Act::ChangeJob { id, job } => self.change_job(&id, &job),
+            Act::UseOriginalIcon => self.set_icon(None, &current),
+            Act::ChooseModel { id } => self.choose_model(id),
+            Act::ChooseVoice { name } => {
+                if self.now().view.voices.contains(&name) {
+                    self.edit(&current, |bot| bot.voice = name);
+                }
+            }
+            // The keys aren't listened to yet.
+            Act::PauseHotkey => {}
+            Act::ChooseShortcut { keys } => {
+                let Some((labels, keys)) = keys.and_then(|keys| Some((shortcut::labels(&keys)?, keys))) else { return };
+                {
+                    let state = &mut *self.change();
+                    (state.view.shortcut, state.shortcut, state.view.problem) = (labels, keys, None);
+                }
+                self.save();
+            }
+            Act::ChoosePause { pause } => {
+                self.change().view.pause = pause;
+                self.save();
+            }
+            Act::SpeakUp { on } => {
+                self.change().view.speaks_up = on;
+                self.save();
+            }
+            Act::ShowInTray { on } => {
+                self.change().view.shows_in_tray = on;
+                self.save();
+            }
+            Act::Connect => self.connect(),
+            Act::NewConversation => self.new_conversation(),
+            Act::DismissProblem => self.change().view.problem = None,
+            Act::TryAgain => {
+                if matches!(self.now().view.phase, Phase::Broken(_)) {
+                    self.load();
+                }
+            }
+        }
+    }
+
+    /// Sends what the user says next to this thread, or back to the bot without one.
+    fn talk_to(&self, thread: Option<ThreadRef>) {
+        let view = &mut self.change().view;
+        view.contact = view.contacts.iter().chain(&view.contact).find(|it| Some(&it.thread) == thread.as_ref()).cloned();
+    }
+
+    fn choose_model(self: &Rc<Self>, id: String) {
+        let found = {
+            let state = self.now();
+            let model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
+            model.zip(state.brain.clone())
+        };
+        let Some((model, brain)) = found else { return };
+        let previous = self.now().view.model.clone();
+        let bot = self.now().current().to_string();
+        self.change().choose_model(id.clone());
+        let this = self.clone();
+        self.spawn(async move {
+            if brain.use_model(model).await.is_ok() {
+                this.edit(&bot, |bot| bot.model = Some(id));
+                this.change().view.problem = None;
+                return;
+            }
+            let state = &mut *this.change();
+            if state.current() == bot {
+                state.choose_model(previous);
+            }
+            state.view.problem = Some("I couldn't switch brains. If it's busy, try again when it's done.".into());
+        });
     }
 }
