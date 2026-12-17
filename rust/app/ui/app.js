@@ -1,0 +1,54 @@
+// The one place that talks to Rust. Without it, as in `look.sh`, the pages draw `window.demo` instead.
+import { html, render, useEffect, useState } from "./preact.js";
+
+const tauri = window.__TAURI__;
+
+/** Sends something the user did, such as `act("switchTo", { id })`. See `Act` in view.rs. */
+export const act = (what, more = {}) => tauri ? tauri.core.invoke("act", { act: { do: what, ...more } }) : console.log(what, more);
+
+/** Asks for something only the windows can do, by the name of a command in main.rs. */
+const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : console.log(command, more));
+/** Opens `chat` or `settings`, or hides the `bar`. */
+export const openWindow = (what) => ask("open_window", { what });
+export const hideBar = () => ask("hide_bar");
+export const pickImages = () => ask("pick_images");
+export const pickIcon = (bot) => ask("pick_icon", { bot });
+/** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
+export const pasteImage = async (file) => ask("paste_image", { name: file.name, data: [...new Uint8Array(await file.arrayBuffer())] });
+export const openMicrophoneSettings = () => ask("open_microphone_settings");
+/** The choice between Voice Isolation and the others, on a Mac. */
+export const showMicrophoneModes = () => ask("show_microphone_modes");
+export const copy = (text) => ask("copy", { text });
+/** Minimizes, zooms or closes this window, for where the system's own buttons aren't shown. */
+export const thisWindow = tauri?.window.getCurrentWindow();
+
+/** The address of a message's image, or of a bot's icon. */
+const address = (path) => (tauri ? tauri.core.convertFileSrc(path, "t3bot") : `t3bot://localhost/${encodeURIComponent(path)}`);
+export const imageAddress = (image) => address(`image/${image.id}`);
+export const iconAddress = (bot) => `${address(`icon/${bot.id}`)}?${bot.icon}`;
+
+/** The last sounds from the microphone, apart from the view so only what shows them redraws. */
+export const levels = { last: window.demo?.levels ?? Array(18).fill(0), watchers: new Set() };
+const hear = (level) => {
+  levels.last = [...levels.last.slice(1), level];
+  levels.watchers.forEach((tell) => tell(levels.last));
+};
+
+/** Calls back with whether files are being dragged over the window. The app takes them when they're dropped. */
+export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => tell(event.payload));
+
+/** Keeps `Page` showing what Rust says. `open` is what a demo wants open. */
+export async function start(Page) {
+  const Root = ({ first }) => {
+    const [view, setView] = useState(first);
+    useEffect(() => {
+      if (!tauri) return;
+      const stops = [tauri.event.listen("view", (event) => setView(event.payload)), tauri.event.listen("level", (event) => hear(event.payload))];
+      tauri.core.invoke("view").then(setView);
+      return () => stops.forEach((stop) => stop.then((it) => it()));
+    }, []);
+    return html`<${Page} view=${view} open=${window.demo?.open} />`;
+  };
+  const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
+  render(html`<${Root} first=${first} />`, document.body);
+}
