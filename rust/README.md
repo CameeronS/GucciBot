@@ -45,6 +45,8 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## Windows
+
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the `PATH`, and run:
 
@@ -55,6 +57,19 @@ cargo build --release -p t3bot --target x86_64-pc-windows-gnullvm
 
 The program needs three DLLs from the `release` folder next to it: `WebView2Loader.dll`, `sherpa-onnx-c-api.dll`
 and `onnxruntime.dll`.
+
+The installer, `T3Bot_<version>_x64-setup.exe` in `target/release/bundle/nsis`, comes from `./app/installer.sh`. It
+needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Windows" workflow, when started
+by hand or for a tag `v*`, which also puts it in a release. On a Mac, with the above and `brew install makensis`,
+run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64-pc-windows-gnullvm/release/bundle/nsis`.
+
+The installer needs no administrator. It puts the program in `%LOCALAPPDATA%\T3Bot`, adds it to the Start menu and to
+the apps Windows can uninstall, and installs WebView2 if the PC doesn't have it. The app keeps its bots, sign-in and
+speech models in `%APPDATA%\T3Bot`, its window places in `%APPDATA%\dev.t3bot.app` and the pages' data in
+`%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless "Delete the application data" is ticked.
+
+It isn't signed, so SmartScreen says "Windows protected your PC" the first time; "More info" and then "Run anyway"
+runs it.
 
 ## The speech models
 
