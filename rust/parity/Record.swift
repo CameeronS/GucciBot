@@ -31,12 +31,17 @@ private let orders = [
     "(tell t1)", "(tell t1 on e1)", "(tell mcp:launch:ab%3A1 on e-1)", "(tell t1 on )", "(tell )", "(watch t2)", "(watch t2 on e2)", "(back)",
     "(back) ", "(Back)", "(name Max)", "(name )", "(name A (b))", "(icon fox.svg)", "(icon https://a.b/fox_(red).svg?height=512)", "(icon https://a.b/c d)",
     "(new bot Zed)", "(new bot Zed: cook)", "(new bot  Zed :  a: b )", "(new bot Zed:)", "(new bot :x)", "(switch Max)", "(switch  Max )",
-    "(job Plan trips: cheap)", "(voice Zoey)", "(voice  elodie-rose )", "(voice )", "(send Max)", "(send Dr. Eggbot)", "(send Max", "(tell t1", "(not for me)", "\n(send Max)\n", "\n(tell t1)\n", "\n(watch t1)\n", "\n",
+    "(job Plan trips: cheap)", "(voice Zoey)", "(voice  elodie-rose )", "(voice )", "(send Max)", "(send Dr. Eggbot)", "(send Max", "(delete Max)", "(delete  Dr. Eggbot ) ", "(delete )", "(delete Max", "\n(delete Max)\n", "(tell t1", "(not for me)", "\n(send Max)\n", "\n(tell t1)\n", "\n(watch t1)\n", "\n",
 ]
 private let said = [
     "yeah", "Yeah.", "mm", "Mm-hmm.", "uh", "okay", "Okay.", "right", "stop", "Stop.", "wait", "No.", "but", "what", "the", "and", "um", "like", "that's", "that’s",
     "I", "Merritt", "Marit", "Codex", "thread", "threads", "fixed", "login", "bug", "called", "café", "CAFÉ", "don't", "don’t", "3", "42", "日本", "a", "Bot Builder",
     ",", ".", "?", "!", "...", "-", "'", "started", "start", "build", "İstanbul", "STRASSE", "straße",
+]
+private let botNames = ["Max", "Chef", "Zed", "Chef Max", "Chef Zed", "Dr. Eggbot", "max", "The Bot", "Yes", "José", "Bot Builder", "Keep", "O’Neil"]
+private let replies = [
+    "yes", "Yes", "yeah", "yep", "sure", "okay", "please", "delete", "remove", "both", "all", "them", "go", "ahead", "for", "it", "do", "and", "the", "bot", "um", "I’m",
+    "only", "but", "keep", "not", "no", "don't", "stop", "Dr.", "Eggbot", "Jose\u{301}", "JOSÉ", "o'neil", "?", "?\u{301}", "？", ".", ",",
 ]
 private let blocks = [
     "Tell Bob hi", "Thanks", "yeah", "(not for me)", "(not for me) ok", "Done.", "I'll start [it](t3-thread://x).", "(tell t1)\nHi.", "(tell gone)", "(send Max)\nHow many?",
@@ -61,6 +66,7 @@ private func object(_ order: Order) -> [String: Any] {
     case .create(let name, let job): ["create": name, "job": job]
     case .switch(let name): ["switch": name]
     case .job(let job): ["job": job]
+    case .delete(let name): ["delete": name]
     }
 }
 
@@ -109,6 +115,19 @@ private func text<T: Encodable>(_ value: T) throws -> String {
     cases("orders", times: 3) { dice in
         let s = dice.join(orders + orders + bits, most: 6)
         return ["in": s, "partial": object(Order.read(s, final: false)), "final": object(Order.read(s, final: true))]
+    }
+    cases("forBot", times: 2) { dice in
+        let s = dice.up(to: 2) == 0 ? dice.join(blocks, most: 2) : dice.join(orders + orders + bits, most: 4)
+        return ["in": s, "out": Brain.Outcome(text: s, status: "", orders: Order.read(s, final: true).orders).isForBot]
+    }
+    cases("deletion", times: 5) { dice in
+        let names = (0...dice.up(to: 3)).map { _ in dice.pick(botNames) }
+        // Often an agreeing start and all the names, since words picked blindly rarely make a yes.
+        var words = dice.up(to: 1) == 0 ? [dice.pick(["Yes,", "Yeah, delete", "Sure, please delete", "Go ahead and delete", "Delete", "Okay,"])] : []
+        if dice.up(to: 1) == 0 { words += names.prefix(dice.pick([1, 4, 4, 4])) }
+        words += (0..<dice.up(to: 3)).map { _ in dice.pick(replies + names) }
+        let said = words.joined(separator: " "), deletion = Deletion(of: names.map { .init(name: $0, voice: "Zoey") }, by: "first")
+        return ["names": names, "in": said, "question": deletion.question, "answer": "\(deletion.answer(said))"]
     }
     cases("manners", times: 2) { dice in
         func words(_ most: Int) -> String { (0...dice.up(to: most)).map { _ in dice.pick(said) }.joined(separator: " ") }

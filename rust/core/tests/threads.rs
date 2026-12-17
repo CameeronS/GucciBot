@@ -18,6 +18,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     client::Snapshot,
+    deletion::{Answer, Deletion},
     lean_workspace,
     orders::ThreadRef,
     overview::{self, Contact, Machine, Overview},
@@ -96,6 +97,75 @@ fn names_match_whatever_their_case_and_accents() {
     for (one, other) in [("Max", "Ma"), ("Øre", "ore"), ("Işık", "isik"), ("が", "か"), ("Ａ", "a"), ("각", "가")] {
         assert!(!is_same(one, other), "{one} isn't {other}");
     }
+}
+
+fn deletion(names: &[&str]) -> Deletion {
+    Deletion { speaker: "first".into(), bots: names.iter().map(|name| Profile::new(name, "Zoey")).collect() }
+}
+
+#[test]
+fn only_a_clear_yes_deletes_bots() {
+    let yes = [
+        "Yes.",
+        "yes",
+        "Yes, please.",
+        "Yes, delete Max and Chef.",
+        "Yeah, delete them both.",
+        "Um, yes.",
+        "Yep, do it.",
+        "Go ahead and delete them.",
+        "Do it.",
+        "Sure, go for it.",
+        "Okay, please do.",
+    ];
+    // A noise often comes through as one of these, and the bot's own question could come back as an echo.
+    let unclear = [
+        "Yeah.",
+        "Okay. Yeah.",
+        "Mm-hmm, sure.",
+        "Delete Max and Chef.",
+        "Uh.",
+        "Oh, please.",
+        "Okay, go.",
+        "Huh, delete Max and Chef.",
+    ];
+    let other = [
+        "",
+        "No.",
+        "No, don't do it.",
+        "Yes, but keep Max.",
+        "Yes, delete Max.",
+        "Yes, only Chef.",
+        "Yes?",
+        "Do not delete them.",
+        "Yes, delete Zed.",
+        "Wait, yes or no?",
+        "Yeah, so what's the weather?",
+        "Okay, that's it, stop.",
+    ];
+    for (all, answer) in [(&yes[..], Answer::Yes), (&unclear, Answer::Unclear), (&other, Answer::Other)] {
+        for text in all {
+            assert_eq!(deletion(&["Max", "Chef"]).answer(text), answer, "{text}");
+        }
+    }
+}
+
+#[test]
+fn deleting_bots_with_names_of_several_words() {
+    for (names, text, answer) in [
+        (&["Chef Max", "Chef Zed"][..], "Yes, delete Chef Max.", Answer::Other),
+        (&["Chef Max", "Chef Zed"], "Yes, delete Chef Max and Chef Zed.", Answer::Yes),
+        (&["Dr. Eggbot"], "Yes, delete Eggbot.", Answer::Yes),
+        (&["Chef", "Chef Max"], "Yes, delete Chef Max.", Answer::Other),
+        (&["Chef", "Max", "Zed"], "Yes, both.", Answer::Other),
+    ] {
+        assert_eq!(deletion(names).answer(text), answer, "{names:?}: {text}");
+    }
+}
+
+#[test]
+fn the_question_names_every_bot_and_ends_with_it() {
+    assert_eq!(deletion(&["Max", "Chef", "Zed"]).question()[1], "Should I delete Max, Chef, and Zed?");
 }
 
 #[test]

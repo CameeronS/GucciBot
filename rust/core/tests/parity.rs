@@ -7,7 +7,9 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use t3bot_core::{
-    brain, client, manners,
+    brain, client,
+    deletion::{Answer, Deletion},
+    manners,
     orders::{self, Order, ThreadRef},
     overview, roster, shelf, sign_in, speech_text, voices, watcher,
 };
@@ -64,6 +66,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Create { name, job } => json!({"create": name, "job": job}),
             Order::Switch(name) => json!({"switch": name}),
             Order::Job(job) => json!({"job": job}),
+            Order::Delete(name) => json!({"delete": name}),
         })
         .collect();
     json!({"speech": reply.speech, "orders": orders, "passingOn": reply.is_passing_on})
@@ -99,6 +102,32 @@ fn orders_in_replies() {
         vec![
             ("so far", reply(orders::read(text(&case["in"]), false)), case["partial"].clone()),
             ("complete", reply(orders::read(text(&case["in"]), true)), case["final"].clone()),
+        ]
+    });
+}
+
+#[test]
+fn replies_from_the_bot_itself() {
+    hold("forBot", |case| {
+        let reply = text(&case["in"]);
+        let outcome = brain::Outcome { text: reply.into(), status: String::new(), orders: orders::read(reply, true).orders };
+        vec![("for bot", outcome.is_for_bot().into(), case["out"].clone())]
+    });
+}
+
+#[test]
+fn deleting_bots() {
+    hold("deletion", |case| {
+        let bots = list::<String>(&case["names"]).iter().map(|name| roster::Profile::new(name, "Zoey")).collect();
+        let deletion = Deletion { speaker: "first".into(), bots };
+        let answer = match deletion.answer(text(&case["in"])) {
+            Answer::Yes => "yes",
+            Answer::Unclear => "unclear",
+            Answer::Other => "other",
+        };
+        vec![
+            ("question", json!(deletion.question()), case["question"].clone()),
+            ("answer", answer.into(), case["answer"].clone()),
         ]
     });
 }

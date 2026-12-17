@@ -7,6 +7,7 @@ pub mod brain_model;
 pub mod chat_image;
 pub mod client;
 pub mod connection;
+pub mod deletion;
 pub mod error;
 pub mod lean_workspace;
 pub mod manners;

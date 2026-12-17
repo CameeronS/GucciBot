@@ -142,6 +142,15 @@ fn each_bot_gets_its_own_message() {
 }
 
 #[test]
+fn bots_are_deleted_by_name() {
+    let delete = |name: &str| Order::Delete(name.into());
+    assert_eq!(read("(delete Dr. Eggbot)\n(delete Max) Sure.", true), said("Sure.", vec![delete("Dr. Eggbot"), delete("Max")]));
+    assert!(read("(delete Ma", false).speech.is_empty());
+    assert_eq!(read("(send Max)\nThanks.\n(delete Chef)", true).orders, [send("Max", "Thanks."), delete("Chef")]);
+    assert!(brain::instructions("").contains("(delete NAME)"));
+}
+
+#[test]
 fn pauses_mid_sentence_are_not_the_end() {
     for text in ["Can you check the", "Start a thread and.", "So", "Um just", "I want, um", ""] {
         assert!(sounds_unfinished(text), "{text}");
@@ -156,7 +165,7 @@ fn nods_do_not_interrupt_but_cutting_in_does() {
     for text in ["Mm. Yeah.", "Okay.", "Mm-hmm. Yeah, right.", "", "Old Martyr"] {
         assert!(!is_cutting_in(text), "{text}");
     }
-    for text in ["Stop.", "Yeah, but wait.", "No.", "Yeah, do that now.", "Wait.", "Can you also"] {
+    for text in ["Stop.", "Yeah, but wait.", "No.", "Yeah, do that now.", "Don't.", "Wait.", "Can you also"] {
         assert!(is_cutting_in(text), "{text}");
     }
 }

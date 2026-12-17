@@ -12,7 +12,7 @@ use t3bot_core::{
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{Message, T3Client},
-    orders::{Order, ThreadRef},
+    orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
     roster::Profile,
     watcher::News,
@@ -378,6 +378,25 @@ async fn a_failed_start_is_tried_again() {
     assert!(bot.prepare().await.is_err());
     std::fs::remove_file(closed).unwrap();
     assert_eq!(bot.prepare().await, Ok("chat".into()));
+}
+
+/// The floating bar names the bot again as soon as it answers for itself, without waiting for "(back)".
+#[test]
+fn only_an_answer_of_its_own_brings_the_user_back_to_the_bot() {
+    for (reply, is_own) in [
+        ("Thanks, man. We're cooking.", true),
+        ("(send Potato)\nPlease fix the voice bug.", true),
+        ("(watch t1)\nI'll tell you when it's done.", true),
+        ("(tell t1)\nMake the button bigger.", false),
+        ("Sure.\n(tell t1)\nMake the button bigger.", false),
+        ("(tell t1)", false),
+        ("(not for me)", false),
+        ("", false),
+    ] {
+        let orders = orders::read(reply, true).orders;
+        let outcome = brain::Outcome { text: reply.into(), status: "completed".into(), orders };
+        assert_eq!(outcome.is_for_bot(), is_own, "{reply}");
+    }
 }
 
 #[test]

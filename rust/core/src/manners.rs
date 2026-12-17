@@ -50,7 +50,7 @@ fn sound(word: String) -> String {
 }
 
 /// In one Unicode form, since Swift takes "é" and "e" with an accent after it for the same.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     // Not `str::to_lowercase`, which writes a sigma at the end of a word in its own way.
     let lower: String = text.chars().flat_map(char::to_lowercase).collect();
     let mut words = vec![String::new()];
@@ -64,12 +64,13 @@ fn words(text: &str) -> Vec<String> {
     words.iter().filter(|word| !word.is_empty()).map(|word| word.nfc().collect()).collect()
 }
 
-const NODS: &[&str] = &[
+pub(crate) const NODS: &[&str] = &[
     "yeah", "yep", "yes", "yup", "uh", "huh", "mm", "mhm", "hm", "hmm", "um", "ah", "oh", "okay", "ok", "right", "cool", "sure",
 ];
 const CUTS: &[&str] = &[
     "stop", "wait", "no", "nope", "hey", "hold", "hang", "enough", "quiet", "shut", "actually", "sorry", "yo", "but", "pause",
-    "what", "why", "who", "how", "where", "when", "next", "skip", "repeat", "louder", "slower", "faster", "never",
+    "what", "why", "who", "how", "where", "when", "next", "skip", "repeat", "louder", "slower", "faster", "never", "don't",
+    "not", "cancel", "keep",
 ];
 const TRAILING: &[&str] = &[
     "um", "uh", "and", "but", "or", "so", "because", "like", "the", "a", "an", "to", "of", "for", "with", "in", "on", "at",

@@ -22,7 +22,7 @@ pub enum Order {
     /// sometimes leaves it out, and then the app says it couldn't send it.
     Tell(ThreadRef, String),
     /// `(send NAME)`: pass something on to another of the user's bots. Everything up to the next such
-    /// line is the message, which may be empty like a tell's.
+    /// line, or one that deletes, is the message, which may be empty like a tell's.
     Send { to: String, message: String },
     /// `(watch THREAD)`: say so when the thread finishes or needs an answer.
     Watch(ThreadRef),
@@ -40,6 +40,8 @@ pub enum Order {
     Switch(String),
     /// `(job JOB)`: what this bot is for from now on.
     Job(String),
+    /// `(delete NAME)`: delete another of the user's bots, once they say yes to the app. See `Deletion`.
+    Delete(String),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,7 +55,8 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
-        r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+))\)\s*",
+        r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
+        r"|delete (?<delete>[^()\n]+))\)\s*",
     ))
     .unwrap()
 });
@@ -86,9 +89,8 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                 Order::Send { to, .. } => {
                     reply.is_passing_on = true;
                     let start = next;
-                    while next < lines.len() && !has_prefix(trim_spaces(lines[next]), "(send ") {
-                        next += 1;
-                    }
+                    let is_next = |line: &&str| ["(send ", "(delete "].iter().any(|order| has_prefix(trim_spaces(line), order));
+                    next = lines[start..].iter().position(is_next).map_or(lines.len(), |count| start + count);
                     if is_final {
                         reply.orders.push(Order::Send { to, message: message(said, &lines[start..next]) });
                     }
@@ -148,6 +150,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Job(job)
     } else if let Some(name) = trimmed("voice") {
         Order::Voice(name)
+    } else if let Some(name) = trimmed("delete") {
+        Order::Delete(name)
     } else {
         Order::Back
     };
