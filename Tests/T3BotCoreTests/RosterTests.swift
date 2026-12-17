@@ -31,6 +31,22 @@ import Testing
     #expect(Order.read("(new bot Max: Help the", final: false).speech.isEmpty)
 }
 
+/// The floating bar names the bot again as soon as it answers for itself, without waiting for "(back)".
+@Test(arguments: [
+    ("Thanks, man. We're cooking.", true),
+    ("(send Potato)\nPlease fix the voice bug.", true),
+    ("(watch t1)\nI'll tell you when it's done.", true),
+    ("(tell t1)\nMake the button bigger.", false),
+    ("Sure.\n(tell t1)\nMake the button bigger.", false),
+    ("(tell t1)", false),
+    ("(not for me)", false),
+    ("", false),
+])
+func onlyAnAnswerOfItsOwnBringsTheUserBackToTheBot(reply: String, isOwn: Bool) {
+    let outcome = Brain.Outcome(text: reply, status: "completed", orders: Order.read(reply, final: true).orders)
+    #expect(outcome.isForBot == isOwn)
+}
+
 @Test func aNewJobIsTaughtAgain() {
     #expect(Brain.lesson(job: "Cook") != Brain.lesson(job: ""))
     #expect(Brain.instructions(job: "Plan dinner").contains("Plan dinner"))

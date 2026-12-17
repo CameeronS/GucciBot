@@ -224,11 +224,9 @@ struct CallBar: View {
 
     private var activity: some View {
         VStack(spacing: 3) {
-            if let contact = bot.contact {
-                Text(contact.name).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-            }
+            Text(bot.contact?.name ?? bot.name).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
             SoundLevel(meter: bot.meter, color: bot.color)
-                .frame(height: bot.contact == nil ? 24 : 14)
+                .frame(height: 14)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
