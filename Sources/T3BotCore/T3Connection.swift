@@ -1,0 +1,136 @@
+import Foundation
+
+private struct Reply<T: Decodable>: Decodable {
+    struct Failure: Decodable { let message: String }
+    struct Outcome: Decodable {
+        struct Content: Decodable { let text: String? }
+        let structuredContent: T?
+        let content: [Content]?
+        let isError: Bool?
+    }
+    let result: Outcome?
+    let error: Failure?
+}
+
+/// A direct line to T3 Code's MCP server, for when launching the `t3` command is too slow.
+public actor T3Connection {
+    public struct SignedOut: Error {}
+
+    private let endpoint: URL
+    private let token: String
+    private var session: String?
+    private var opening: Task<String?, Error>?
+    private var lastId = 0
+
+    public init(origin: URL, token: String) {
+        endpoint = origin.appending(path: "mcp")
+        self.token = token
+    }
+
+    func call<T: Decodable & Sendable>(
+        _ tool: String, _ arguments: [String: any Sendable], timeout: TimeInterval = 15, as type: T.Type = T.self
+    ) async throws -> T {
+        func attempt() async throws -> Data {
+            if session == nil { session = try await open() }
+            return try await post("tools/call", ["name": tool, "arguments": arguments], timeout: timeout).body
+        }
+        let data: Data
+        do { data = try await attempt() } catch is SessionEnded {
+            // T3 Code restarted, so introduce ourselves again.
+            session = nil
+            data = try await attempt()
+        }
+        let reply = try JSONDecoder().decode(Reply<T>.self, from: data)
+        if let error = reply.error { throw T3Error("T3 Code said: \(error.message)") }
+        guard let result = reply.result, result.isError != true, let value = result.structuredContent else {
+            throw T3Error("T3 Code said: \(reply.result?.content?.first?.text?.prefix(300) ?? "nothing useful.")")
+        }
+        return value
+    }
+
+    // MARK: Protocol
+
+    private struct SessionEnded: Error {}
+
+    /// Several calls may arrive before the first one has connected. They share one session.
+    private func open() async throws -> String? {
+        if let opening { return try await opening.value }
+        let task = Task { () -> String? in
+            let hello = try await post("initialize", [
+                "protocolVersion": "2025-06-18", "capabilities": [String: String](),
+                "clientInfo": ["name": "T3Bot", "version": "0.3.0"],
+            ], timeout: 10)
+            _ = try await post("notifications/initialized", nil, timeout: 10, session: hello.session)
+            return hello.session
+        }
+        opening = task
+        defer { opening = nil }
+        return try await task.value
+    }
+
+    private func post(
+        _ method: String, _ params: [String: any Sendable]?, timeout: TimeInterval, session given: String? = nil
+    ) async throws -> (body: Data, session: String?) {
+        var message: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        if let params { message["params"] = params }
+        let isNotification = method.hasPrefix("notifications/")
+        if !isNotification { lastId += 1; message["id"] = lastId }
+
+        var request = URLRequest(url: endpoint, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: message)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        if method != "initialize" { request.setValue("2025-06-18", forHTTPHeaderField: "MCP-Protocol-Version") }
+        if let id = given ?? session { request.setValue(id, forHTTPHeaderField: "Mcp-Session-Id") }
+
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let http = response as! HTTPURLResponse
+        switch http.statusCode {
+        case 200..<300: break
+        case 401: throw SignedOut()
+        case 400, 404: throw SessionEnded()
+        default: throw T3Error("T3 Code answered with error \(http.statusCode).")
+        }
+        let newSession = http.value(forHTTPHeaderField: "Mcp-Session-Id")
+        if isNotification { return (Data(), newSession) }
+
+        // A reply is either plain JSON or a stream of events that may carry progress first.
+        let isStream = http.value(forHTTPHeaderField: "Content-Type")?.contains("event-stream") == true
+        var body = ""
+        for try await line in bytes.lines {
+            if !isStream { body += line; continue }
+            guard line.hasPrefix("data:") else { continue }
+            let event = Data(line.dropFirst(5).utf8)
+            let fields = try? JSONSerialization.jsonObject(with: event) as? [String: Any]
+            if fields?["result"] != nil || fields?["error"] != nil { return (event, newSession) }
+        }
+        return (Data(body.utf8), newSession)
+    }
+}
+
+extension T3Connection {
+    private struct ReadResult: Decodable, Sendable {
+        struct Item: Decodable, Sendable {
+            let type: String
+            let runId: String?
+            let text: String?
+        }
+        let thread: T3Client.Snapshot.Thread
+        let items: [Item]
+    }
+
+    func send(_ thread: String, _ message: String) async throws -> T3Client.Started {
+        try await call("t3_thread_send", ["threadId": thread, "message": message, "mode": "queue"])
+    }
+
+    func show(_ thread: String, messages: Int) async throws -> T3Client.Snapshot {
+        let read: ReadResult = try await call(
+            "t3_thread_read", ["threadId": thread, "limit": messages, "runLimit": 1, "maxCharsPerItem": 20_000])
+        return .init(thread: read.thread, messages: read.items.compactMap { item in
+            let role = item.type == "user_message" ? "user" : item.type == "assistant_message" ? "assistant" : nil
+            return role.map { .init(role: $0, runId: item.runId, text: item.text ?? "") }
+        })
+    }
+}

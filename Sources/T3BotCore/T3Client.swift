@@ -7,8 +7,10 @@ public struct T3Error: LocalizedError {
 }
 
 /// Drives T3 Code through its `t3` command, which already knows how to reach the running app.
+/// Once the user has approved a direct connection, the calls every reply needs go that way instead.
 public struct T3Client: Sendable {
     let executable: String
+    public var connection: T3Connection?
 
     public init() throws {
         let home = NSHomeDirectory()
@@ -44,11 +46,13 @@ public struct T3Client: Sendable {
     }
 
     public func send(_ thread: String, _ message: String) async throws -> Started {
-        try await json(["thread", "send", thread, "-"], stdin: message)
+        if let connection { return try await connection.send(thread, message) }
+        return try await json(["thread", "send", thread, "-"], stdin: message)
     }
 
     public func show(_ thread: String, messages: Int) async throws -> Snapshot {
-        try await json(["thread", "show", thread, "--messages", "\(messages)"])
+        if let connection { return try await connection.show(thread, messages: messages) }
+        return try await json(["thread", "show", thread, "--messages", "\(messages)"])
     }
 
     public func configure(_ thread: String, model: BrainModel) async throws {

@@ -15,12 +15,14 @@ public actor Brain {
         public init(isUser: Bool, text: String) { (self.isUser, self.text) = (isUser, text) }
     }
 
-    private let client: T3Client
+    private var client: T3Client
     private let folder: URL
     private var threadId: String?
     private var model: BrainModel
     private let knownInstructions: Int
     private var isReady = false
+    private var lastActive = Date.distantPast
+    private var toldOverview: String?
 
     /// `knownInstructions` is the version of the instructions the saved thread was last given.
     public init(client: T3Client, model: BrainModel, threadId: String?, knownInstructions: Int = 0, folder: URL) {
@@ -32,7 +34,9 @@ public actor Brain {
     public static let notForMe = "(not for me)"
 
     /// Raise this when the instructions change, so conversations already under way hear about it.
-    public static let instructionsVersion = 2
+    public static let instructionsVersion = 3
+    static let overviewHeading = "T3 Code right now"
+    private static let wakeUp = "(The user just started talking. Reply with only: ok)"
     private static let opening = "You are T3Bot, a voice assistant that runs T3 Code"
 
     static let instructions = """
@@ -47,6 +51,11 @@ public actor Brain {
         What to do:
         - Use your T3 Code tools to list projects, and to start, message, read and check on threads. \
         If you can't tell which project they mean, ask.
+        - A message may end with a block headed "\(overviewHeading)". The app adds it, fresh, so the user \
+        doesn't wait for you to look things up. They can't hear it. Answer from it straight away, and use \
+        its ids, instead of calling tools for the same facts. Call tools only for details it lacks, such \
+        as what a thread has actually done. If it says nothing changed, the last block still holds. Don't bring \
+        up what's in it unless they ask or it answers their question.
         - Hand coding work to a new thread with t3_thread_launch, using the provider or model they ask for. \
         Give it a clear, complete prompt. Don't wait for it to finish, and don't edit files or write code yourself.
         - Before anything destructive or hard to undo, such as deleting, stopping or archiving work, \
@@ -91,16 +100,23 @@ public actor Brain {
     public func history() async throws -> [Line] {
         guard let threadId else { return [] }
         let messages = try await client.show(threadId, messages: 60).messages
-        let hidden = Set(messages.filter { $0.role == "user" && $0.text.contains(Self.opening) }.map(\.runId))
+        let hidden = Set(messages.filter {
+            $0.role == "user" && ($0.text.contains(Self.opening) || $0.text == Self.wakeUp)
+        }.map(\.runId))
         // The first message may be a reply whose question was cut off, so start at a question.
         return Self.lines(messages.filter { !hidden.contains($0.runId) }.drop { $0.role != "user" })
+    }
+
+    /// The user's own words, without the overview the app added.
+    private static func said(_ message: String) -> String {
+        message.components(separatedBy: "\n\n[\(overviewHeading)]")[0]
     }
 
     static func lines(_ messages: some Sequence<T3Client.Snapshot.Message>) -> [Line] {
         messages.reduce(into: []) { lines, message in
             let isUser = message.role == "user"
             guard isUser || message.role == "assistant" else { return }
-            let text = isUser ? message.text : SpeechText.spoken(message.text)
+            let text = isUser ? said(message.text) : SpeechText.spoken(message.text)
             if !isUser, text.hasPrefix(notForMe) {
                 if lines.last?.isUser == true { lines.removeLast() }
                 return
@@ -118,13 +134,35 @@ public actor Brain {
         model = newModel
     }
 
-    public func forgetConversation() { (threadId, isReady) = (nil, false) }
+    public func forgetConversation() { (threadId, isReady, toldOverview) = (nil, false, nil) }
+
+    /// Switches to a direct connection, or back to the `t3` command when it's nil.
+    public func use(_ connection: T3Connection?) { client.connection = connection }
+
+    /// T3 Code puts an agent to sleep after two quiet minutes, and waking it takes seconds. Call this
+    /// when the user starts talking, so it wakes while they speak instead of while they wait.
+    public func wakeIfAsleep() async {
+        let sleepsAfter: TimeInterval = model.provider == "antigravity" ? 29 * 60 : 110
+        guard isReady, let threadId, Date().timeIntervalSince(lastActive) > sleepsAfter else { return }
+        lastActive = Date()
+        _ = try? await client.send(threadId, Self.wakeUp)
+    }
 
     /// Sends what the user said and hands back each sentence of the reply as soon as it's written.
-    public func ask(_ text: String, onSentence: @Sendable (String) -> Void) async throws -> Outcome {
+    public func ask(
+        _ text: String, overview: Overview.Report? = nil, onSentence: @Sendable (String) -> Void
+    ) async throws -> Outcome {
         let thread = try await prepare()
+        var message = text
+        if let overview {
+            let news = overview.key == toldOverview ? "Nothing changed since the last block." : overview.text
+            message += "\n\n[\(Self.overviewHeading)]\n\(news)"
+        }
         let sent: T3Client.Started
-        do { sent = try await client.send(thread, text) } catch {
+        do {
+            sent = try await client.send(thread, message)
+            if let overview { toldOverview = overview.key }
+        } catch {
             isReady = false // The thread may be gone. Look again before the next message.
             throw error
         }
@@ -144,9 +182,11 @@ public actor Brain {
             let ended = snapshot.thread.latestRunId == run
                 && ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(snapshot.thread.status)
             feed.feed(text, final: ended).forEach(onSentence)
+            lastActive = Date()
             if ended { return Outcome(text: text, status: snapshot.thread.status) }
-            // Each check takes about a third of a second, so only slow down for long jobs.
-            if Date().timeIntervalSince(began) > 15 { try await Task.sleep(for: .seconds(1)) }
+            // The t3 command takes a third of a second per check, which is pause enough.
+            let pause = Date().timeIntervalSince(began) > 15 ? 1000 : client.connection == nil ? 0 : 80
+            try await Task.sleep(for: .milliseconds(pause))
         }
     }
 }

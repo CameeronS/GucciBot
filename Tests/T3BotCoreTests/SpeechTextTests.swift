@@ -54,3 +54,49 @@ import Testing
     #expect(lines.map(\.text) == ["Start it", "I'll start it. Done.", "Thanks"])
     #expect(lines.map(\.isUser) == [true, false, true])
 }
+
+@Test func overviewSaysWhatIsRunningWhere() throws {
+    func thread(_ title: String, _ status: String, waiting: Bool = false) throws -> Overview.Thread {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "threadId": "t-\(title)", "projectId": "p", "title": title, "status": status, "waitingForInput": waiting,
+            "pendingBackgroundTasks": [], "updatedAt": "2026-12-17T01:00:00.000Z",
+        ])
+        return try JSONDecoder().decode(Overview.Thread.self, from: data)
+    }
+    let now = try Date("2026-12-17T01:05:00Z", strategy: .iso8601)
+    let machines = [Overview.Machine(id: nil, name: "This Mac"), .init(id: "e1", name: "PC"), .init(id: "e2", name: "VM")]
+    let states = [
+        "This Mac": Overview.State(threads: [try thread("Old", "completed")], projects: [.init(id: "p", title: "App")], checked: now),
+        "PC": Overview.State(
+            threads: [try thread("Login", "running"), try thread("Tests", "completed", waiting: true)],
+            projects: [], checked: now.addingTimeInterval(-180)),
+    ]
+    let report = Overview.write(machines, states, now: now)
+    #expect(report.text == """
+        This Mac:
+        - nothing running
+        - completed: "Old" in App, 5 min ago [t-Old]
+        - projects: App [p]
+        PC (environmentId e1), checked 3 min ago:
+        - running: "Login", 5 min ago [t-Login]
+        - needs the user's answer: "Tests", 5 min ago [t-Tests]
+        VM: still being checked.
+        """)
+    // Time passing alone isn't news.
+    #expect(Overview.write(machines, states, now: now.addingTimeInterval(600)).key == report.key)
+}
+
+@Test func brainFolderTurnsOffWhatTheUserHasInstalled() throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    try FileManager.default.createDirectory(at: home.appending(path: ".claude"), withIntermediateDirectories: true)
+    try Data(#"{"enabledPlugins":{"a@b":true}}"#.utf8).write(to: home.appending(path: ".claude/settings.json"))
+    try Data(#"{"mcpServers":{"slow":{"env":{"KEY":"hidden"}}}}"#.utf8).write(to: home.appending(path: ".claude.json"))
+    try LeanWorkspace.prepare(home.appending(path: "brain"), home: home)
+    let written = try String(contentsOf: home.appending(path: "brain/.claude/settings.json"), encoding: .utf8)
+    #expect(written.contains(#""a@b" : false"#) && written.contains(#""serverName" : "slow""#) && !written.contains("hidden"))
+}
+
+@Test func signInFormsEscapeEverythingUnsafe() {
+    #expect(T3SignIn.form(["a": "x+y/z=&"]) == "a=x%2By%2Fz%3D%26")
+}

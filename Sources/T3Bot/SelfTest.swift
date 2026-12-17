@@ -25,6 +25,10 @@ enum SelfTest {
         let mouth = try await timed("load voice") { try await Mouth.load(voice: Mouth.defaultVoice) }
         mouth.isMuted = true
         await timed("play a sentence, muted") { mouth.say("This sentence plays silently."); await mouth.finish() }
+        await timed("change speakers mid-sentence, should take about as long") {
+            mouth.say("This sentence plays silently.") { Task { @MainActor in mouth.simulateSpeakerChange() } }
+            await mouth.finish()
+        }
         await timed("interrupt a long sentence") {
             mouth.say("This is a much longer sentence, and it should be cut off well before it gets to the end of everything it has to say.")
             mouth.say("This one should never start.")
@@ -39,17 +43,28 @@ enum SelfTest {
         print("brains:", models.filter { !$0.isLegacy }.map(\.id).joined(separator: ", "))
         let wanted = ProcessInfo.processInfo.environment["T3BOT_MODEL"]
         guard let model = BrainModel.preferred(from: models, saved: wanted) else { throw T3Error("no provider is ready") }
-        let brain = Brain(client: try T3Client(), model: model, threadId: nil, folder: AppPaths.brain)
+        var client = try T3Client()
+        let connection = T3Credential.load(from: AppPaths.credential)?.connection()
+        client.connection = connection
+        let overview = connection.map { Overview(connection: $0) }
+        print("direct connection:", connection != nil)
+        try LeanWorkspace.prepare(AppPaths.brain)
+        let brain = Brain(client: client, model: model, threadId: nil, folder: AppPaths.brain)
         print("thread:", try await timed("wake brain (\(model.id))") { try await brain.prepare() })
 
         for (index, question) in questions.enumerated() {
+            if let nap = ProcessInfo.processInfo.environment["T3BOT_NAP"].flatMap(Double.init) { try await Task.sleep(for: .seconds(nap)) }
             let audio = try await mouth.render(question)
+            // The app gets ready while someone talks, so allow for the time the question takes to say.
+            Task { await overview?.refresh() }
+            Task { await brain.wakeIfAsleep() }
+            try await Task.sleep(for: .seconds(Double(audio.count) / Phonon.sampleRate))
             let start = Date()
             func since() -> String { String(format: "%.2f s", Date().timeIntervalSince(start)) }
             let heard = try await ears.transcribe(audio, rate: Phonon.sampleRate)
             print("\nasked: \(question)\nheard: \(heard) [\(since())]")
             let (sentences, feed) = AsyncStream.makeStream(of: String.self)
-            let asking = Task { defer { feed.finish() }; return try await brain.ask(heard) { feed.yield($0) } }
+            let asking = Task { defer { feed.finish() }; return try await brain.ask(heard, overview: await overview?.report()) { feed.yield($0) } }
             var spoken: [Float] = []
             for await sentence in sentences {
                 let written = since()

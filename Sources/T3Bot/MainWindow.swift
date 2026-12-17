@@ -107,6 +107,7 @@ private struct Conversation: View {
 }
 
 struct SettingsPanel: View {
+    private static let codeCommand = "t3 auth pairing create --ttl 5m"
     @ObservedObject var bot: Bot
     @AppStorage("showInMenuBar") private var showInMenuBar = true
 
@@ -134,6 +135,31 @@ struct SettingsPanel: View {
                 }
                 Picker("Voice", selection: Binding(get: { bot.voice }, set: bot.choose(voice:))) {
                     ForEach(bot.voices, id: \.self) { Text($0) }
+                }
+            }
+            .disabled(!bot.isUsable)
+            Section("T3 Code") {
+                LabeledContent("Direct connection") {
+                    if bot.isConnected {
+                        Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button(bot.isConnecting ? "Waiting…" : "Connect…", action: bot.connect).disabled(bot.isConnecting)
+                    }
+                }
+                if bot.isConnecting {
+                    Text("On the page that just opened, paste a sign-in code and pick **Full access**. To get a code, run this in Terminal:")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Text(Self.codeCommand).font(.callout.monospaced()).textSelection(.enabled)
+                        Spacer()
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Self.codeCommand, forType: .string)
+                        }
+                    }
+                } else if !bot.isConnected {
+                    Text("Makes T3Bot answer faster and lets it check all your machines while you talk. You approve it once in your browser.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
             .disabled(!bot.isUsable)

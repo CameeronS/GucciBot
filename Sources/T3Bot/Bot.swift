@@ -21,6 +21,9 @@ final class Bot: ObservableObject {
     /// Never saved, so the microphone is never open just because the app started.
     @Published private(set) var isHandsFree = false
     @Published private(set) var isHearingSpeech = false
+    /// Whether T3 Code has approved a direct connection, which makes everything quicker.
+    @Published private(set) var isConnected = false
+    @Published private(set) var isConnecting = false
     let meter = Meter()
     @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "pause")) ?? .normal {
         didSet {
@@ -29,10 +32,17 @@ final class Bot: ObservableObject {
         }
     }
 
+    private static let heardSound: NSSound? = {
+        let sound = NSSound(named: "Pop")
+        sound?.volume = 0.35
+        return sound
+    }()
+
     private var ears: Ears?
     private var mouth: Mouth?
     private var brain: Brain?
     private var hotkey: Hotkey?
+    private var overview: Overview?
     private var turn: Task<Void, Never>?
     private var listening: Task<Void, Never>?
 
@@ -50,7 +60,9 @@ final class Bot: ObservableObject {
     func load() async {
         phase = .loading("Starting up…")
         do {
-            let client = try T3Client()
+            var client = try T3Client()
+            let connection = T3Credential.load(from: AppPaths.credential)?.connection()
+            client.connection = connection
             models = BrainModel.available()
             guard let model = BrainModel.preferred(from: models, saved: UserDefaults.standard.string(forKey: "model")) else {
                 throw T3Error("I can't find a provider that's ready in T3 Code. Set one up there, then try again.")
@@ -77,12 +89,57 @@ final class Bot: ObservableObject {
             let brain = Brain(
                 client: client, model: model, threadId: UserDefaults.standard.string(forKey: "thread"),
                 knownInstructions: UserDefaults.standard.integer(forKey: "instructions"), folder: AppPaths.brain)
-            try await wake(brain)
+            try LeanWorkspace.prepare(AppPaths.brain)
+            do { try await wake(brain) } catch is T3Connection.SignedOut {
+                // The approval ran out or was taken back. Carry on the slower way.
+                signOut()
+                await brain.use(nil)
+                try await wake(brain)
+            }
+            if let connection, T3Credential.load(from: AppPaths.credential) != nil { watch(connection) }
             lines = (try? await brain.history()) ?? []
             self.brain = brain
             if !register(shortcut) { problem = "macOS wouldn't give me \(shortcut.label). Pick another hotkey in settings." }
             phase = .ready
+            getReady()
         } catch { phase = .broken(error.localizedDescription) }
+    }
+
+    // MARK: Connection
+
+    /// Asks the user, in the browser, to let T3Bot talk to T3 Code directly.
+    func connect() {
+        guard !isConnecting, let brain else { return }
+        isConnecting = true
+        Task {
+            defer { isConnecting = false }
+            do {
+                let credential = try await T3SignIn.run { NSWorkspace.shared.open($0) }
+                try credential.save(to: AppPaths.credential)
+                guard let connection = credential.connection() else { return }
+                await brain.use(connection)
+                watch(connection)
+                problem = nil
+                NSApp.activate()
+                getReady()
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func watch(_ connection: T3Connection) {
+        overview = Overview(connection: connection)
+        isConnected = true
+    }
+
+    private func signOut() {
+        try? FileManager.default.removeItem(at: AppPaths.credential)
+        (overview, isConnected) = (nil, false)
+    }
+
+    /// Uses the time while someone is talking to wake the brain and look at every machine.
+    private func getReady() {
+        Task { [overview] in await overview?.refresh() }
+        Task { [brain] in await brain?.wakeIfAsleep() }
     }
 
     private func wake(_ brain: Brain) async throws {
@@ -102,6 +159,7 @@ final class Bot: ObservableObject {
             try ears.start()
             problem = nil
             phase = .listening
+            getReady()
         } catch { fail(error) }
     }
 
@@ -153,6 +211,7 @@ final class Bot: ObservableObject {
     func setHandsFree(_ on: Bool) {
         guard brain != nil, on != isHandsFree else { return }
         isHandsFree = on
+        if on { getReady() }
         // A turn already under way finishes first, then settles into the new mode.
         if phase == .ready || listening != nil { settle() }
     }
@@ -169,7 +228,10 @@ final class Bot: ObservableObject {
                 do {
                     for await chunk in sound {
                         switch try await detector.add(chunk) {
-                        case .started: if !Task.isCancelled { isHearingSpeech = true }
+                        case .started:
+                            if Task.isCancelled { return }
+                            isHearingSpeech = true
+                            getReady()
                         case .finished(let audio):
                             if Task.isCancelled { return }
                             // The microphone stays shut while it answers, so it never hears itself.
@@ -201,13 +263,17 @@ final class Bot: ObservableObject {
     private func reply(to audio: [Float], rate: Double) {
         guard let ears, let mouth, let brain else { return }
         phase = .thinking
+        var timing = Timing()
         turn = Task {
             do {
                 let text = try await ears.transcribe(audio, rate: rate)
                 try Task.checkCancellation()
                 if !text.isEmpty {
                     problem = nil
-                    try await converse(text, mouth, brain)
+                    // Tell them straight away that they were heard.
+                    Self.heardSound?.play()
+                    timing.mark("heard")
+                    try await converse(text, mouth, brain, timing)
                     try await wake(brain)
                     await mouth.finish()
                     // Let the room go quiet so an open microphone doesn't catch the last word.
@@ -224,19 +290,29 @@ final class Bot: ObservableObject {
     }
 
     /// Asks the brain and speaks each sentence as soon as it is written.
-    private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain) async throws {
+    private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain, _ started: Timing) async throws {
+        var timing = started
         lines.append(.init(isUser: true, text: text))
         let question = lines.count - 1
         var isAnswering = false
         let (sentences, feed) = AsyncStream.makeStream(of: String.self)
-        let asking = Task {
+        let asking = Task { [overview] in
             defer { feed.finish() }
-            return try await brain.ask(text) { feed.yield($0) }
+            let report = await overview?.report()
+            do {
+                return try await brain.ask(text, overview: report) { feed.yield($0) }
+            } catch is T3Connection.SignedOut {
+                signOut()
+                await brain.use(nil)
+                return try await brain.ask(text) { feed.yield($0) }
+            }
         }
-        // Cover a slow start so silence never feels like a crash.
+        // Cover a slow answer so silence never feels like a crash.
         let filler = Task {
-            try await Task.sleep(for: .seconds(2.5))
-            mouth.say("One sec.")
+            try await Task.sleep(for: .seconds(1.6))
+            mouth.say(["Let me check.", "One sec.", "Let me look."].randomElement()!)
+            try await Task.sleep(for: .seconds(7))
+            mouth.say("Still on it.")
         }
         defer {
             filler.cancel()
@@ -256,6 +332,13 @@ final class Bot: ObservableObject {
             } else {
                 isAnswering = true
                 lines.append(.init(isUser: false, text: sentence))
+                timing.mark("answer written")
+                mouth.say(sentence) { [timing] in
+                    var timing = timing
+                    timing.mark("speaking")
+                    timing.save()
+                }
+                continue
             }
             mouth.say(sentence)
         }

@@ -26,6 +26,12 @@ whichever way suits you:
 Press the hotkey while T3Bot is talking to interrupt it. Settings for the brain, voice, hotkey and
 pause length sit beside the conversation. Closing the window leaves T3Bot in the menu bar.
 
+For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
+`t3 auth pairing create --ttl 5m` and pick **Full access**, which T3Bot needs to message its own thread. It
+then talks to T3 Code directly instead of launching the `t3` command for every step, and checks all your
+linked machines while you're still talking. The approval lasts 30 days. You can remove it in T3 Code
+under Settings, Sharing & access. Without it T3Bot still works, only slower.
+
 ## How it works
 
 | Part | What does it | Where it runs |
@@ -43,6 +49,11 @@ any message you type in T3 Code, and counts toward that plan's limits.
   mode. T3Bot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
 - **Hands-free hears the whole room.** Everything it picks up goes to the brain as text. The brain is
   told to ignore what isn't meant for it, but it can guess wrong.
+- **The brain travels light.** Claude loads every plugin and connector each time it wakes, which made
+  replies slow. T3Bot turns them off for its own thread only. Threads it starts for you still have them.
+- **Waking up costs a little.** T3 Code puts a quiet thread to sleep after two minutes. When you start
+  talking again, T3Bot sends it a tiny message so it's awake by the time you finish.
+- `~/Library/Application Support/T3Bot/timings.log` records how long each reply took, never what was said.
 - English only for now.
 - The brain list comes from files T3 Code keeps in `~/.t3/caches`. They aren't a public interface,
   so a T3 Code update could break the list.

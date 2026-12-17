@@ -61,60 +61,76 @@ final class Mouth {
         set { player.isMuted = newValue }
     }
 
+    func simulateSpeakerChange() { player.simulateChange() }
+
     /// The same speech as samples, for the self-test.
     func render(_ text: String) async throws -> [Float] { try await tts.synthesize(text) }
 }
 
-/// Plays audio as it arrives and keeps working when headphones come and go.
+/// Plays audio as it arrives. When the speakers change, as they do when headphones come and go or a
+/// headset's microphone closes, it carries on with whatever hasn't been heard yet.
 final class StreamPlayer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "t3bot.player")
     private let format = AVAudioFormat(standardFormatWithSampleRate: Phonon.sampleRate, channels: 1)!
     private var engine: AVAudioEngine?
     private var node = AVAudioPlayerNode()
-    private var pending = 0
+    private var unheard: [AVAudioPCMBuffer] = []
     private var generation = 0
     private var observer: NSObjectProtocol?
     var isMuted = false
 
-    var isPlaying: Bool { queue.sync { pending > 0 } }
+    var isPlaying: Bool { queue.sync { !unheard.isEmpty } }
 
     func enqueue(_ samples: [Float]) {
         queue.async { [self] in
-            guard !samples.isEmpty, start(),
+            guard !samples.isEmpty,
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
             else { return }
             buffer.frameLength = AVAudioFrameCount(samples.count)
             samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-            pending += 1
-            let scheduled = generation
-            node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [self] _ in
-                queue.async { if scheduled == self.generation { self.pending -= 1 } }
-            }
+            if engine?.isRunning != true, !restart() { return }
+            unheard.append(buffer)
+            schedule(buffer)
         }
     }
 
-    func stop() { queue.async { self.reset() } }
+    func stop() { queue.async { self.unheard = []; self.close() } }
 
-    private func start() -> Bool {
-        if engine?.isRunning == true { return true }
-        reset()
+    /// Acts as if the speakers had just changed, for the self-test.
+    func simulateChange() { queue.async { self.speakersChanged() } }
+
+    private func schedule(_ buffer: AVAudioPCMBuffer) {
+        let scheduled = generation
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [self] _ in
+            queue.async { if scheduled == self.generation, !self.unheard.isEmpty { self.unheard.removeFirst() } }
+        }
+    }
+
+    private func speakersChanged() {
+        close()
+        // With nothing left to say, the next sentence opens the new speakers.
+        if !unheard.isEmpty, !restart() { unheard = [] }
+    }
+
+    private func restart() -> Bool {
+        close()
         let new = AVAudioEngine()
         node = AVAudioPlayerNode()
         new.attach(node)
         new.connect(node, to: new.mainMixerNode, format: format)
         new.mainMixerNode.outputVolume = isMuted ? 0 : 1
         do { try new.start() } catch { NSLog("T3Bot could not open the speakers: \(error)"); return false }
-        node.play()
         engine = new
+        unheard.forEach(schedule)
+        node.play()
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: new, queue: nil
-        ) { [weak self] _ in self?.stop() }
+        ) { [weak self] _ in self?.queue.async { self?.speakersChanged() } }
         return true
     }
 
-    private func reset() {
+    private func close() {
         generation += 1
-        pending = 0
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         node.stop()
@@ -151,5 +167,24 @@ enum VoiceModel {
 
 enum AppPaths {
     static let support = URL.applicationSupportDirectory.appending(path: "T3Bot", directoryHint: .isDirectory)
+    static let credential = support.appending(path: "t3-code-sign-in.json")
+    static let timings = support.appending(path: "timings.log")
     static let brain = support.appending(path: "brain", directoryHint: .isDirectory)
+}
+
+/// How long each step of an answer took, kept on this Mac to find what's slow. Holds no words.
+struct Timing: Sendable {
+    private let start = Date()
+    private var marks: [String] = []
+
+    mutating func mark(_ step: String) {
+        marks.append(String(format: "%@ %.2fs", step, Date().timeIntervalSince(start)))
+    }
+
+    func save() {
+        let line = Data("\(start.formatted(.iso8601))  \(marks.joined(separator: ", "))\n".utf8)
+        var log = (try? Data(contentsOf: AppPaths.timings)) ?? Data()
+        if log.count > 100_000 { log = log.suffix(50_000) }
+        try? (log + line).write(to: AppPaths.timings, options: .atomic)
+    }
 }

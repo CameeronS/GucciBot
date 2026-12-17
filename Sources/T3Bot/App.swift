@@ -12,11 +12,25 @@ enum Main {
         #endif
         if arguments.contains("--self-test") {
             SelfTest.run()
+        } else if arguments.contains("--connect") {
+            connect()
         } else if let flag = arguments.firstIndex(of: "--make-icon"), flag + 1 < arguments.count {
             try IconMaker.run(folder: arguments[flag + 1])
         } else {
             T3BotApp.main()
         }
+    }
+
+    /// The same approval as the Connect button, for use from a terminal.
+    private static func connect() {
+        Task {
+            do {
+                try await T3SignIn.run { NSWorkspace.shared.open($0) }.save(to: AppPaths.credential)
+                print("Connected.")
+                exit(0)
+            } catch { print("Not connected: \(error.localizedDescription)"); exit(1) }
+        }
+        dispatchMain()
     }
 }
 
