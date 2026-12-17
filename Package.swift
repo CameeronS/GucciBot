@@ -21,6 +21,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "T3BotCoreTests", dependencies: ["T3BotCore"]),
+        .testTarget(name: "T3BotTests", dependencies: ["T3Bot", "T3BotCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

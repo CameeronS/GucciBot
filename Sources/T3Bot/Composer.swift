@@ -245,6 +245,9 @@ struct MessageField: NSViewRepresentable {
             else { submit?() }
         }
 
+        // NSTextView normally inserts U+2028 for this command. Send a plain newline to T3 Code.
+        override func insertLineBreak(_ sender: Any?) { super.insertNewline(sender) }
+
         override func paste(_ sender: Any?) {
             if draft?.pasteImages(from: .general) != true { super.paste(sender) }
         }

@@ -12,9 +12,10 @@ public struct T3Client: Sendable {
     let executable: String
     public var connection: T3Connection?
 
-    public init() throws {
+    public init(executable override: String? = nil) throws {
         let home = NSHomeDirectory()
         let candidates = [
+            override,
             ProcessInfo.processInfo.environment["T3BOT_T3"],
             "\(home)/.t3/bin/t3", "/opt/homebrew/bin/t3", "/usr/local/bin/t3",
         ].compactMap { $0 }

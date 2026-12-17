@@ -157,7 +157,8 @@ extension T3Connection {
                 var request = URLRequest(url: url, timeoutInterval: 30)
                 request.httpMethod = "POST"
                 request.setValue(image.mimeType, forHTTPHeaderField: "Content-Type")
-                let (_, response) = try await http.upload(for: request, from: image.data)
+                request.httpBody = image.data
+                let (_, response) = try await http.data(for: request)
                 guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
                     throw T3Error("T3 Code couldn’t upload \(image.name).")
                 }

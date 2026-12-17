@@ -757,7 +757,7 @@ final class Bot: ObservableObject {
         problem = nil
         var timing = began
         // Tell them straight away that they were heard.
-        if input == .spoken { Self.heardSound?.play() }
+        if input == .spoken && !isRehearsal { Self.heardSound?.play() }
         timing.mark("heard")
         turn = Task { [timing] in
             do {

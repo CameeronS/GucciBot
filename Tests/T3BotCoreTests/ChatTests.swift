@@ -1,0 +1,160 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import T3BotCore
+
+/// A private URLSession stands in for T3 Code, including the signed upload step.
+private final class TestServer: URLProtocol, @unchecked Sendable {
+    struct Request: Sendable {
+        let url: URL
+        let body: Data
+        let token: String?
+        let contentType: String?
+        var params: [String: Any] {
+            let decoded = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+            return decoded?["params"] as? [String: Any] ?? [:]
+        }
+        var tool: String? { params["name"] as? String }
+        var args: [String: Any] { params["arguments"] as? [String: Any] ?? [:] }
+    }
+
+    static let log = Mutex<[Request]>([])
+    static var requests: [Request] { log.withLock { $0 } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    private var body: Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 4096), data = Data()
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { return data }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
+    override func startLoading() {
+        let url = request.url!
+        let call = Request(url: url, body: body,
+                           token: request.value(forHTTPHeaderField: "Authorization"),
+                           contentType: request.value(forHTTPHeaderField: "Content-Type"))
+        Self.log.withLock { $0.append(call) }
+        var output: [String: Any] = [:]
+        var status = 200
+        switch call.tool {
+        case "t3_attachment_prepare_upload":
+            let id = (call.args["upload"] as? [String: Any])?["name"] as? String ?? "unknown"
+            output = ["attachmentId": id, "relativeUrl": "/upload/\(id)?signed=true"]
+        case "t3_thread_send_attachments", "t3_thread_send":
+            output = ["threadId": "chat", "runId": "turn"]
+        case "t3_thread_read":
+            output = [
+                "thread": ["status": "completed", "latestRunId": "turn"],
+                "items": [["type": "assistant_message", "runId": "turn", "text": "Received."]],
+            ]
+        default:
+            if url.path == "/upload/fail.png" { status = 400 }
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Mcp-Session-Id": "test", "Content-Type": "application/json"])!
+        let data = try! JSONSerialization.data(withJSONObject: ["result": ["structuredContent": output]])
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@Suite(.serialized)
+struct ChatTests {
+    private let connection: T3Connection
+
+    init() {
+        TestServer.log.withLock { $0 = [] }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TestServer.self]
+        connection = T3Connection(origin: URL(string: "https://t3.invalid")!, token: "test", http: URLSession(configuration: config))
+    }
+
+    private func image(_ name: String = "one") throws -> ChatImage {
+        let data = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        return try ChatImage(data: data, name: name)
+    }
+
+    private func brain() throws -> Brain {
+        var client = try T3Client(executable: "/usr/bin/false")
+        client.connection = connection
+        let model = BrainModel(provider: "local", providerName: "Local", slug: "test", name: "Test", isLegacy: false, fastOption: nil)
+        return Brain(client: client, model: model, threadId: "chat", taught: Brain.lesson(job: ""),
+                     folder: FileManager.default.temporaryDirectory)
+    }
+
+    @Test func typedTextAndImagesAreOneTurn() async throws {
+        let first = try image("one.jpeg"), second = try image("two")
+        let events = Mutex<[String]>([])
+        let answer = try await brain().ask("Compare these", input: .typed([first, second])) { event in
+            switch event {
+            case .submitted: events.withLock { $0.append("sent") }
+            case .sentence(let words): events.withLock { $0.append(words) }
+            case .passingOn: break
+            }
+        }
+        #expect(events.withLock { $0 } == ["sent", "Received."])
+        #expect(answer.status == "completed")
+        let uploads = TestServer.requests.filter { $0.url.path.hasPrefix("/upload") }
+        #expect(uploads.map(\.body) == [first.data, second.data])
+        #expect(uploads.allSatisfy { $0.contentType == "image/png" && $0.token == nil && $0.url.query == "signed=true" })
+        let sends = TestServer.requests.filter { $0.tool?.hasPrefix("t3_thread_send") == true }
+        try #require(sends.count == 1)
+        let send = sends[0]
+        #expect(send.tool == "t3_thread_send_attachments")
+        #expect(send.token == "Bearer test")
+        let attachments = try #require(send.args["attachments"] as? [[String: Any]])
+        #expect(attachments.compactMap { $0["id"] as? String } == ["one.png", "two.png"])
+        #expect(attachments.allSatisfy { $0["sizeBytes"] as? Int == first.data.count && $0["type"] as? String == "image" })
+        let message = try #require(send.args["message"] as? String)
+        #expect(message.hasPrefix("Compare these\n\n[Typed message]"))
+        #expect(Brain.lines([.init(role: "user", runId: "turn", text: message)]).map(\.text) == ["Compare these"])
+    }
+
+    @Test func failedUploadDiscardsTheBatchWithoutSendingTheCaption() async throws {
+        await #expect(throws: T3Error.self) {
+            _ = try await connection.send("chat", "My caption", images: [image(), image("fail")])
+        }
+        for _ in 0..<100 {
+            if TestServer.requests.filter({ $0.tool == "t3_attachment_discard" }).count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let discarded = TestServer.requests.filter { $0.tool == "t3_attachment_discard" }
+        #expect(discarded.compactMap { $0.args["attachmentId"] as? String } == ["one.png", "fail.png"])
+        #expect(!TestServer.requests.contains { $0.tool?.hasPrefix("t3_thread_send") == true })
+    }
+
+    @Test func typedMessagesForwardWithoutTranscriptionWarning() async throws {
+        let brain = try brain()
+        let thread = ThreadRef(id: "target")
+        try await brain.tell(thread, "First\nsecond", input: .typed([]))
+        try await brain.tell(thread, "Voice")
+        try await brain.tell(thread, "Image", input: .typed([image()]))
+        let sent = TestServer.requests.filter { $0.tool?.hasPrefix("t3_thread_send") == true }
+        let texts = sent.compactMap { $0.args["message"] as? String }
+        try #require(texts.count == 3)
+        #expect(texts[0] == "First\nsecond")
+        #expect(texts[1].hasPrefix("Voice\n\n(Spoken by the user."))
+        #expect(texts[2] == "Image")
+        #expect(sent[2].tool == "t3_thread_send_attachments")
+        #expect(sent.allSatisfy { $0.args["threadId"] as? String == "target" })
+    }
+
+    @Test func unsupportedImageDestinationsFailBeforeUpload() async throws {
+        let images = [try image()]
+        let offline = try T3Client(executable: "/usr/bin/false")
+        await #expect(throws: T3Error.self) { _ = try await offline.send("chat", "Hello", images: images) }
+        await #expect(throws: T3Error.self) { _ = try await connection.send("chat", "Hello", on: "other", images: images) }
+        #expect(TestServer.requests.isEmpty)
+    }
+}

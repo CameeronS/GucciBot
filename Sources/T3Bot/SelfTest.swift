@@ -253,6 +253,16 @@ enum SelfTest {
             try await until("T3Bot", 60) { bot.name == "T3Bot" }
             try await quiet()
             check("back with T3Bot, and its conversation", bot.lines.contains { $0.text.contains("cook") && $0.isUser })
+            bot.toggleMute()
+            check("muting keeps the call open", bot.isHandsFree && bot.isMicrophoneMuted && bot.meter.level == 0)
+            let question = "What is three plus two?"
+            bot.draft.text = question
+            bot.submit()
+            try await quiet()
+            check("typing works while muted", bot.isMicrophoneMuted && bot.draft.isEmpty
+                  && bot.lines.last(where: \.isUser)?.text == question && bot.lines.last?.isUser == false)
+            bot.hangUp()
+            check("hanging up resets the call", !bot.isHandsFree && !bot.isMicrophoneMuted && bot.phase == .ready)
             return
         }
         try await say("Tell me a story about a lighthouse, in about ten sentences.")
