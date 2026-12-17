@@ -1,0 +1,350 @@
+import AVFoundation
+import SwiftUI
+import T3BotCore
+
+/// The whole loop: talk, and hear T3 Code answer.
+@MainActor
+final class Bot: ObservableObject {
+    enum Phase: Equatable { case loading(String), ready, listening, thinking, speaking, broken(String) }
+
+    /// How long a silence means "I'm done talking" in hands-free mode.
+    enum Pause: Double, CaseIterable { case short = 0.7, normal = 1.2, long = 2.0 }
+
+    @Published private(set) var phase = Phase.loading("Starting up…")
+    @Published private(set) var lines: [Brain.Line] = []
+    @Published private(set) var problem: String?
+    @Published private(set) var models: [BrainModel] = []
+    @Published private(set) var voices: [String] = []
+    @Published private(set) var modelId = ""
+    @Published private(set) var voice = UserDefaults.standard.string(forKey: "voice") ?? Mouth.defaultVoice
+    @Published private(set) var shortcut = Shortcut.saved
+    /// Never saved, so the microphone is never open just because the app started.
+    @Published private(set) var isHandsFree = false
+    @Published private(set) var isHearingSpeech = false
+    let meter = Meter()
+    @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "pause")) ?? .normal {
+        didSet {
+            UserDefaults.standard.set(pause.rawValue, forKey: "pause")
+            if listening != nil { settle() } // Open the microphone again with the new setting.
+        }
+    }
+
+    private var ears: Ears?
+    private var mouth: Mouth?
+    private var brain: Brain?
+    private var hotkey: Hotkey?
+    private var turn: Task<Void, Never>?
+    private var listening: Task<Void, Never>?
+
+    init(loading: Bool = true) { if loading { Task { await load() } } }
+
+    #if DEBUG
+    func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool) {
+        (self.phase, self.lines, isHandsFree) = (phase, lines, handsFree)
+        models = BrainModel.available()
+        modelId = BrainModel.preferred(from: models, saved: nil)?.id ?? ""
+        voices = [voice]
+    }
+    #endif
+
+    func load() async {
+        phase = .loading("Starting up…")
+        do {
+            let client = try T3Client()
+            models = BrainModel.available()
+            guard let model = BrainModel.preferred(from: models, saved: UserDefaults.standard.string(forKey: "model")) else {
+                throw T3Error("I can't find a provider that's ready in T3 Code. Set one up there, then try again.")
+            }
+            modelId = model.id
+
+            guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                throw T3Error("I need the microphone. Allow T3Bot in System Settings, Privacy & Security, Microphone.")
+            }
+            phase = .loading("Getting the voice ready…")
+            let mouth = try await Mouth.load(voice: voice)
+            self.mouth = mouth
+            voices = mouth.voices
+            phase = .loading("Getting speech recognition ready…")
+            let ears = try await Ears.load { [weak self] fraction in
+                Task { @MainActor in
+                    guard let self, case .loading = self.phase, self.ears == nil, fraction < 1 else { return }
+                    self.phase = .loading("Getting speech recognition ready… \(Int(fraction * 100))%")
+                }
+            }
+            ears.onLevel = { [meter] level in Task { @MainActor in meter.level = level } }
+            self.ears = ears
+            phase = .loading("Waking up the brain…")
+            let brain = Brain(
+                client: client, model: model, threadId: UserDefaults.standard.string(forKey: "thread"),
+                knownInstructions: UserDefaults.standard.integer(forKey: "instructions"), folder: AppPaths.brain)
+            try await wake(brain)
+            lines = (try? await brain.history()) ?? []
+            self.brain = brain
+            if !register(shortcut) { problem = "macOS wouldn't give me \(shortcut.label). Pick another hotkey in settings." }
+            phase = .ready
+        } catch { phase = .broken(error.localizedDescription) }
+    }
+
+    private func wake(_ brain: Brain) async throws {
+        UserDefaults.standard.set(try await brain.prepare(), forKey: "thread")
+        UserDefaults.standard.set(Brain.instructionsVersion, forKey: "instructions")
+    }
+
+    // MARK: Talking
+
+    /// Starts recording until `stopListening()`. Talking over the bot stops its voice, but work it
+    /// already started in T3 Code carries on.
+    func startListening() {
+        guard let ears, let mouth, brain != nil, !(phase == .listening && listening == nil) else { return }
+        if case .loading = phase { return }
+        interrupt(mouth)
+        do {
+            try ears.start()
+            problem = nil
+            phase = .listening
+        } catch { fail(error) }
+    }
+
+    func stopListening() {
+        guard phase == .listening, listening == nil, let ears else { return }
+        guard let (audio, rate) = ears.stop() else { return settle() }
+        reply(to: audio, rate: rate)
+    }
+
+    func stopTalking() {
+        guard let mouth else { return }
+        interrupt(mouth)
+        settle()
+    }
+
+    /// The one big button: talk, send, or stop, whichever makes sense now.
+    func primaryAction() {
+        switch phase {
+        case .ready: startListening()
+        case .listening: listening == nil ? stopListening() : setHandsFree(false)
+        case .thinking, .speaking: stopTalking()
+        case .loading, .broken: break
+        }
+    }
+
+    private func interrupt(_ mouth: Mouth) {
+        turn?.cancel()
+        closeMicrophone()
+        mouth.stop()
+    }
+
+    private func closeMicrophone() {
+        listening?.cancel()
+        listening = nil
+        ears?.close()
+        isHearingSpeech = false
+        meter.level = 0
+    }
+
+    /// Nothing is going on: wait for the hotkey, or open the microphone in hands-free mode.
+    private func settle() {
+        closeMicrophone()
+        phase = .ready
+        if isHandsFree { listenForTurns() }
+    }
+
+    // MARK: Hands-free
+
+    func setHandsFree(_ on: Bool) {
+        guard brain != nil, on != isHandsFree else { return }
+        isHandsFree = on
+        // A turn already under way finishes first, then settles into the new mode.
+        if phase == .ready || listening != nil { settle() }
+    }
+
+    private func listenForTurns() {
+        guard let ears else { return }
+        do {
+            let (sound, found) = try ears.listen(pause: pause.rawValue)
+            var detector = found
+            let rate = detector.rate
+            phase = .listening
+            listening = Task {
+                let opened = Date()
+                do {
+                    for await chunk in sound {
+                        switch try await detector.add(chunk) {
+                        case .started: if !Task.isCancelled { isHearingSpeech = true }
+                        case .finished(let audio):
+                            if Task.isCancelled { return }
+                            // The microphone stays shut while it answers, so it never hears itself.
+                            closeMicrophone()
+                            return reply(to: audio, rate: rate)
+                        case nil:
+                            if !isHearingSpeech, !Task.isCancelled, Date().timeIntervalSince(opened) > 300 {
+                                problem = "I turned hands-free off after five quiet minutes."
+                                return setHandsFree(false)
+                            }
+                        }
+                    }
+                    // The microphone changed, for example when headphones were plugged in.
+                    try await Task.sleep(for: .milliseconds(500))
+                    settle()
+                } catch is CancellationError {
+                } catch {
+                    if !Task.isCancelled { isHandsFree = false; fail(error) }
+                }
+            }
+        } catch {
+            isHandsFree = false
+            fail(error)
+        }
+    }
+
+    // MARK: Answering
+
+    private func reply(to audio: [Float], rate: Double) {
+        guard let ears, let mouth, let brain else { return }
+        phase = .thinking
+        turn = Task {
+            do {
+                let text = try await ears.transcribe(audio, rate: rate)
+                try Task.checkCancellation()
+                if !text.isEmpty {
+                    problem = nil
+                    try await converse(text, mouth, brain)
+                    try await wake(brain)
+                    await mouth.finish()
+                    // Let the room go quiet so an open microphone doesn't catch the last word.
+                    if isHandsFree { try await Task.sleep(for: .milliseconds(250)) }
+                    try Task.checkCancellation()
+                }
+                settle()
+            } catch is CancellationError {
+                // Someone interrupted, and owns the state now.
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
+    }
+
+    /// Asks the brain and speaks each sentence as soon as it is written.
+    private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain) async throws {
+        lines.append(.init(isUser: true, text: text))
+        let question = lines.count - 1
+        var isAnswering = false
+        let (sentences, feed) = AsyncStream.makeStream(of: String.self)
+        let asking = Task {
+            defer { feed.finish() }
+            return try await brain.ask(text) { feed.yield($0) }
+        }
+        // Cover a slow start so silence never feels like a crash.
+        let filler = Task {
+            try await Task.sleep(for: .seconds(2.5))
+            mouth.say("One sec.")
+        }
+        defer {
+            filler.cancel()
+            asking.cancel()
+        }
+        // Ends early when this turn is cancelled, because the stream then finishes.
+        for await sentence in sentences {
+            try Task.checkCancellation()
+            filler.cancel()
+            if sentence.hasPrefix(Brain.notForMe) {
+                lines.remove(at: question)
+                break
+            }
+            phase = .speaking
+            if isAnswering {
+                lines[lines.count - 1].text += " " + sentence
+            } else {
+                isAnswering = true
+                lines.append(.init(isUser: false, text: sentence))
+            }
+            mouth.say(sentence)
+        }
+        try Task.checkCancellation()
+        let outcome = try await asking.value
+        switch outcome.status {
+        case "completed": break
+        case "waiting": mouth.say("I need your answer in T3 Code before I can carry on.")
+        default: throw T3Error("The brain stopped before it finished. Its thread in T3 Code says why.")
+        }
+    }
+
+    private func fail(_ error: Error) {
+        problem = error.localizedDescription
+        mouth?.say("Sorry, something went wrong.")
+        // Stay out of hands-free, or a lasting fault would repeat itself out loud.
+        isHandsFree = false
+        settle()
+    }
+
+    // MARK: Settings
+
+    func choose(model id: String) {
+        guard let model = models.first(where: { $0.id == id }), let brain, id != modelId else { return }
+        let previous = modelId
+        modelId = id
+        Task {
+            do {
+                try await brain.use(model)
+                UserDefaults.standard.set(id, forKey: "model")
+                problem = nil
+            } catch {
+                modelId = previous
+                problem = "I couldn't switch brains. If it's busy, try again when it's done."
+            }
+        }
+    }
+
+    func choose(voice name: String) {
+        guard let mouth, name != voice else { return }
+        voice = name
+        UserDefaults.standard.set(name, forKey: "voice")
+        interrupt(mouth)
+        phase = .speaking
+        turn = Task {
+            try? await mouth.setVoice(name)
+            if Task.isCancelled { return }
+            mouth.say("Hi, I'm \(name).")
+            await mouth.finish()
+            if !Task.isCancelled { settle() }
+        }
+    }
+
+    /// Let go of the hotkey while a new one is being recorded, so pressing it doesn't start a turn.
+    func pauseHotkey() { hotkey = nil }
+
+    func choose(shortcut new: Shortcut?) {
+        guard let new, new != shortcut else { _ = register(shortcut); return }
+        if register(new) {
+            shortcut = new
+            Shortcut.saved = new
+            problem = nil
+        } else {
+            _ = register(shortcut)
+            problem = "macOS wouldn't give me \(new.label), so I kept \(shortcut.label)."
+        }
+    }
+
+    private func register(_ shortcut: Shortcut) -> Bool {
+        hotkey = nil
+        hotkey = Hotkey(
+            shortcut,
+            onPress: { [weak self] in MainActor.assumeIsolated { self?.startListening() } },
+            onRelease: { [weak self] in MainActor.assumeIsolated { self?.stopListening() } })
+        return hotkey != nil
+    }
+
+    func newConversation() {
+        guard let brain, let mouth else { return }
+        interrupt(mouth)
+        lines = []
+        problem = nil
+        phase = .loading("Starting a new conversation…")
+        turn = Task {
+            await brain.forgetConversation()
+            do {
+                try await wake(brain)
+                settle()
+            } catch { fail(error) }
+        }
+    }
+}

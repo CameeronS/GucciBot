@@ -1,0 +1,69 @@
+import SwiftUI
+import T3BotCore
+
+@main
+enum Main {
+    @MainActor static func main() throws {
+        let arguments = CommandLine.arguments
+        #if DEBUG
+        if let flag = arguments.firstIndex(of: "--snapshot"), flag + 1 < arguments.count {
+            return Snapshot.run(folder: arguments[flag + 1])
+        }
+        #endif
+        if arguments.contains("--self-test") {
+            SelfTest.run()
+        } else if let flag = arguments.firstIndex(of: "--make-icon"), flag + 1 < arguments.count {
+            try IconMaker.run(folder: arguments[flag + 1])
+        } else {
+            T3BotApp.main()
+        }
+    }
+}
+
+struct T3BotApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var bot = Bot()
+    @AppStorage("showInMenuBar") private var showInMenuBar = true
+
+    var body: some Scene {
+        Window("T3Bot", id: "main") { MainWindow(bot: bot) }
+            .defaultSize(width: 820, height: 600)
+        MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot) } label: {
+            Image(systemName: icon).accessibilityLabel("T3Bot")
+        }
+    }
+
+    private var icon: String {
+        switch bot.phase {
+        case .loading: "ellipsis.circle"
+        case .ready: "waveform"
+        case .listening: "mic.fill"
+        case .thinking: "brain"
+        case .speaking: "speaker.wave.2.fill"
+        case .broken: "exclamationmark.triangle"
+        }
+    }
+}
+
+/// Closing the window leaves T3Bot running, so the hotkey still works.
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+private struct MenuItems: View {
+    @ObservedObject var bot: Bot
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(bot.status)
+        Divider()
+        Button("Open T3Bot") {
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+        Toggle("Hands-free", isOn: Binding(get: { bot.isHandsFree }, set: bot.setHandsFree)).disabled(!bot.isUsable)
+        if bot.phase == .thinking || bot.phase == .speaking { Button("Stop", action: bot.stopTalking) }
+        Divider()
+        Button("Quit T3Bot") { NSApp.terminate(nil) }
+    }
+}

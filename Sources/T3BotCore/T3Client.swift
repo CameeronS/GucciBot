@@ -1,0 +1,102 @@
+import Foundation
+
+public struct T3Error: LocalizedError {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+
+/// Drives T3 Code through its `t3` command, which already knows how to reach the running app.
+public struct T3Client: Sendable {
+    let executable: String
+
+    public init() throws {
+        let home = NSHomeDirectory()
+        let candidates = [
+            ProcessInfo.processInfo.environment["T3BOT_T3"],
+            "\(home)/.t3/bin/t3", "/opt/homebrew/bin/t3", "/usr/local/bin/t3",
+        ].compactMap { $0 }
+        guard let found = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw T3Error("I can't find the t3 command. Install it from T3 Code, then reopen T3Bot.")
+        }
+        executable = found
+    }
+
+    public struct Started: Decodable, Sendable { public let threadId: String; public let runId: String? }
+
+    public struct Snapshot: Decodable, Sendable {
+        public struct Thread: Decodable, Sendable { public let status: String; public let latestRunId: String? }
+        public struct Message: Decodable, Sendable {
+            public let role: String
+            public let runId: String?
+            public let text: String
+        }
+        public let thread: Thread
+        public let messages: [Message]
+    }
+
+    public func addProject(path: String, title: String) async throws {
+        _ = try await run(["project", "add", path, "--title", title])
+    }
+
+    public func start(project: String, title: String, model: BrainModel, message: String) async throws -> Started {
+        try await json(["thread", "start", project, "-", "--title", title] + model.arguments, stdin: message)
+    }
+
+    public func send(_ thread: String, _ message: String) async throws -> Started {
+        try await json(["thread", "send", thread, "-"], stdin: message)
+    }
+
+    public func show(_ thread: String, messages: Int) async throws -> Snapshot {
+        try await json(["thread", "show", thread, "--messages", "\(messages)"])
+    }
+
+    public func configure(_ thread: String, model: BrainModel) async throws {
+        _ = try await run(["thread", "configure", thread] + model.arguments)
+    }
+
+    private func json<T: Decodable>(_ args: [String], stdin: String? = nil) async throws -> T {
+        let data = try await run(args + ["--json"], stdin: stdin)
+        do { return try JSONDecoder().decode(T.self, from: data) } catch {
+            throw T3Error("T3 Code gave an answer I couldn't read.")
+        }
+    }
+
+    func run(_ args: [String], stdin: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                done.resume(with: Result { try runSync(args, stdin: stdin, timeout: timeout) })
+            }
+        }
+    }
+
+    private func runSync(_ args: [String], stdin: String?, timeout: TimeInterval) throws -> Data {
+        let process = Process()
+        let (input, output, errors) = (Pipe(), Pipe(), Pipe())
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = args
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = errors
+        try process.run()
+        let killer = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+        defer { killer.cancel() }
+
+        // Drain stderr alongside stdout, or a chatty command could fill the pipe and hang.
+        var errorData = Data()
+        let drained = DispatchGroup()
+        DispatchQueue.global().async(group: drained) { errorData = errors.fileHandleForReading.readDataToEndOfFile() }
+        if let stdin { try? input.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) }
+        try? input.fileHandleForWriting.close()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        drained.wait()
+
+        guard process.terminationStatus == 0 else {
+            let detail = [errorData, data].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
+            throw T3Error("T3 Code said: \(detail.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))")
+        }
+        return data
+    }
+}
