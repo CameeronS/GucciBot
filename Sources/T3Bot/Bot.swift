@@ -90,6 +90,8 @@ final class Bot: ObservableObject {
     private var exchanges = 0
     private static let mostExchanges = 6
     private var undelivered: [Undelivered] = []
+    /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
+    private var restarts: [String: Int] = [:]
     /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't
     /// go round in circles. After that it hears what failed along with the user's next words.
     private var hasRetried = false
@@ -870,6 +872,7 @@ final class Bot: ObservableObject {
     /// Gives a message to another bot, which thinks about it on its own while the user carries on.
     private func send(_ message: String, from sender: Profile, to receiver: Profile, images: [ChatImage], aloud: Bool) {
         exchanges += 1
+        let before = restarts[sender.id]
         Task {
             let answer: String
             do {
@@ -906,7 +909,9 @@ final class Bot: ObservableObject {
                 default: "It stopped before it finished."
                 }
             } catch { answer = "It couldn't be reached: \(error.localizedDescription)" }
-            answers.add(.init(to: sender.id, from: receiver.name, text: answer, aloud: aloud))
+            if restarts[sender.id] == before {
+                answers.add(.init(to: sender.id, from: receiver.name, text: answer, aloud: aloud))
+            }
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
             if roster.currentId == receiver.id, phase == .ready || phase == .listening,
                let now = try? await brains[receiver.id]?.history(), roster.currentId == receiver.id,
@@ -967,7 +972,7 @@ final class Bot: ObservableObject {
     ) async {
         // A delivery already under way finishes even if the user interrupts or switches
         // bots. Its confirmation must not change the new conversation or resume playback.
-        let owner = turn
+        let owner = turn, before = restarts[speaker]
         if await brain.isSignedOut { await signOut() }
         fileWork()
         var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true && !isDictating }
@@ -982,6 +987,7 @@ final class Bot: ObservableObject {
             let why = "\(line) wasn't carried out. \(reason)"
                 + (canRetry ? "" : " It may have arrived all the same, so don't send it again unless the user agrees.")
                 + (aloud && isTalking ? " The user hasn't heard about this yet, so tell them." : "")
+            if restarts[speaker] != before { return }
             undelivered.append(.init(to: speaker, why: why, canRetry: canRetry, input: input, aloud: aloud))
         }
         // An icon or voice right after a new bot is for that bot.
@@ -1099,7 +1105,7 @@ final class Bot: ObservableObject {
         }
         let asked = Deletion(of: bots, by: speaker)
         if stillHere, !isTalking { return talk(about: asked, asked.question, mouth, aloud: aloud) }
-        report(asked, "The user was busy, so they haven't been asked.")
+        if restarts[speaker] == before { report(asked, "The user was busy, so they haven't been asked.") }
     }
 
     // MARK: Answering
@@ -1410,6 +1416,12 @@ final class Bot: ObservableObject {
         guard let brain, let mouth else { return }
         (contact, deletion) = (nil, nil)
         interrupt(mouth)
+        // Nothing of the old conversation belongs in the new one.
+        let id = roster.currentId
+        (interruption, putThrough) = (nil, nil)
+        restarts[id, default: 0] += 1
+        answers.removeAll { $0.to == id }
+        undelivered.removeAll { $0.to == id }
         lines = []
         problem = nil
         phase = .loading("Starting a new conversation…")
