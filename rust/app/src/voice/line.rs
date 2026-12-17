@@ -396,6 +396,7 @@ pub fn try_out() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{devices::*, *};
+    use crate::voice::RATE;
 
     /// Made-up devices that can be changed, unplugged and broken. They only move when a test says so.
     #[derive(Clone, Default)]

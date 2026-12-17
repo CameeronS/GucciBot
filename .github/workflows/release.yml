@@ -10,6 +10,22 @@ permissions:
   contents: write
 
 jobs:
+  # Next to the installer build rather than before it, so the two take as long as the slower one.
+  windows-tests:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          cache-on-failure: true
+      - run: cargo test
+
   windows:
     runs-on: windows-latest
     defaults:
@@ -22,8 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      # In release mode, so the installer below reuses what the tests built.
-      - run: cargo test --release
+          cache-on-failure: true
       # Tauri's ready-made copy, checked against a known hash: building it from source took longer than the app.
       - name: Get tauri-cli
         run: |
@@ -49,6 +64,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          cache-on-failure: true
       - run: ./scripts/build-app.sh
       - run: ditto -c -k --keepParent build/T3Bot.app T3Bot-mac.zip
       - uses: actions/upload-artifact@v4
@@ -59,7 +75,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, mac]
+    needs: [windows-tests, windows, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
