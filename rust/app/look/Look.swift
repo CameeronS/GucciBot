@@ -1,12 +1,15 @@
 // Draws the web screens in their demo states without opening the app, and compares them with the Swift ones.
 //   Look UI_FOLDER SHOTS.json OUT_FOLDER [REFERENCE_FOLDER] [NAME…]
+// Or makes the pictures of the bots' own faces.
+//   Look UI_FOLDER --faces OUT_FOLDER
 import AppKit
 import WebKit
 
 struct Shot: Decodable { let name: String, page: String, width: Double, height: Double, light: Bool, open: String? }
 let arguments = Array(CommandLine.arguments[1...])
 let folders = arguments.prefix(4).map { URL(filePath: $0) }, only = Set(arguments.dropFirst(4))
-let data = try Data(contentsOf: folders[1]), raw = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+let facesOnly = arguments[1] == "--faces"
+let data = facesOnly ? Data("[]".utf8) : try Data(contentsOf: folders[1]), raw = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
 let shots = try JSONDecoder().decode([Shot].self, from: data)
 let reference = folders.count > 3 ? folders[3] : nil
 
@@ -91,6 +94,26 @@ func bitmap(_ width: Int, _ height: Int, _ draw: () -> Void) -> NSBitmapImageRep
     exit(0)
 }
 
+/// Awake and still, as the Swift app saves them for T3 Code.
+@MainActor func drawFaces() async throws {
+    let setup = WKWebViewConfiguration()
+    setup.setURLSchemeHandler(Files(), forURLScheme: "app")
+    let view = WKWebView(frame: .zero, configuration: setup)
+    view.appearance = NSAppearance(named: .aqua)
+    view.loadHTMLString("", baseURL: URL(string: "app://ui/")!)
+    while view.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+    for color in 0..<6 {
+        let address = try await view.callAsyncJavaScript("""
+            const { drawFace, faceColor } = await import("app://ui/face.js");
+            const canvas = Object.assign(document.createElement("canvas"), { width: 128, height: 128 });
+            drawFace(canvas, 128, faceColor({ color }));
+            return canvas.toDataURL();
+            """, arguments: ["color": color], contentWorld: .page) as! String
+        try Data(contentsOf: URL(string: address)!).write(to: folders[2].appending(path: "\(color).png"))
+    }
+    exit(0)
+}
+
 NSApplication.shared.setActivationPolicy(.accessory)
-Task { do { try await draw() } catch { print("Couldn't draw the screens: \(error)"); exit(1) } }
+Task { do { try await facesOnly ? drawFaces() : draw() } catch { print("Couldn't draw the screens: \(error)"); exit(1) } }
 NSApplication.shared.run()
