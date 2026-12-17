@@ -2,6 +2,7 @@
 //! reached T3 Code.
 
 mod pretend;
+mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
 mod voice;
@@ -24,7 +25,7 @@ use t3bot_core::{brain::lesson, connection::T3Connection, orders::ThreadRef, sig
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
-use super::{Attachment, Bot, Change, Setup};
+use super::{Attachment, Bot, Change, Setup, senses::Senses};
 use crate::view::{Act, Pause, Phase, View};
 
 /// What a thread answers to a message, and whether that's all of it.
@@ -203,6 +204,10 @@ impl World {
 
     /// Starts the app, again if it's running already.
     fn open(&mut self) {
+        self.open_with(self.pretend.senses());
+    }
+
+    fn open_with(&mut self, senses: Senses) {
         self.bot = None;
         self.changes.lock().unwrap().clear();
         let folder = |name: &str| self.folder.path().join(name);
@@ -213,7 +218,7 @@ impl World {
             t3_home: folder("t3home"),
             t3: Some(folder("t3")),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
-            senses: self.pretend.senses(),
+            senses,
             hotkey: Arc::new(move |new| {
                 let mut keys = keys.lock().unwrap();
                 keys.0 = new.map(String::from).filter(|new| *new != keys.1);

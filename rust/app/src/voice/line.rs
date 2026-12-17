@@ -2,7 +2,7 @@
 
 mod devices;
 mod echo;
-mod resampler;
+pub mod resampler;
 mod speaker;
 
 use std::{

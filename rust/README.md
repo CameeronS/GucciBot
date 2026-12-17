@@ -19,6 +19,7 @@ cargo run --example live -- /tmp/some-folder           # a short talk with the r
 cargo run -p t3bot                                     # the real thing
 cargo run -p t3bot -- --demo chat                      # one screen in a made-up state, without T3 Code
 cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
+cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p t3bot                         # a small program, without the demos
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 ```
@@ -33,6 +34,8 @@ to the front.
 
 - `src/main.rs` starts everything and has the commands the pages can call.
 - `src/windows.rs` has the chat, the settings and the call bar, and `src/menus.rs` the tray and the menu bar.
+- `src/voice.rs` is about sound: the microphone and speakers, the ears and the voice. `src/bot/senses.rs` is where the
+  bots get the real ones from.
 - `src/bot.rs` has the bots, and `src/view.rs` what the pages show and what the user can do there.
 - `ui` has the pages. They only get the permissions in `capabilities`.
 
