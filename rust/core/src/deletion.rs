@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{
-    manners::{NODS, words},
+    manners::{CUTS, NODS, split, words},
     roster::Profile,
 };
 
@@ -44,11 +44,20 @@ impl Deletion {
         let (said, named) = (words(text), telling(text));
         let has = |word: &str| said.iter().any(|said| said == word);
         if said.is_empty()
-            || text.graphemes(true).any(|c| c == "?")
+            || text.contains(QUESTION_MARKS)
             || !named.iter().all(|word| names.iter().any(|name| name.contains(word)))
             || has("both") && self.bots.len() != 2
         {
             return Answer::Other;
+        }
+        if said.iter().any(|word| is_refusing(word)) {
+            // It's part of a name, or that word wouldn't have come this far. But it may still be a no.
+            if !self.is_naming(&said) {
+                return Answer::Other;
+            }
+            if !self.is_written_out(text) {
+                return Answer::Unclear;
+            }
         }
         if !named.is_empty() && self.bots.len() > 1 {
             // "Yes, delete Max" says nothing about the others, and may not mean Max's namesake Chef Max.
@@ -67,12 +76,40 @@ impl Deletion {
         // Noise often comes through as "yeah", so that alone isn't enough.
         if has("yes") || is_go_ahead || is_sure { Answer::Yes } else { Answer::Unclear }
     }
+
+    /// Whether the words that could be a no are only in "delete" with all the names right after it.
+    fn is_naming(&self, said: &[String]) -> bool {
+        let all = words(&self.names());
+        let is_delete = |at: &usize| ["delete", "remove"].contains(&said[*at].as_str()) && said[at + 1..].starts_with(&all);
+        let Some(delete) = (0..said.len()).find(is_delete) else { return false };
+        !said[..delete].iter().chain(&said[delete + 1 + all.len()..]).any(|word| is_refusing(word))
+    }
+
+    /// Whether it ends with the names just like the question has them. "Yes, delete Stop." does, but "Yes, delete,
+    /// stop." may be someone who changed their mind. So may any name written like an ordinary word.
+    fn is_written_out(&self, text: &str) -> bool {
+        let tidy = |text: &str| text.replace('’', "'").nfc().collect::<String>();
+        let (text, names) = (tidy(text.trim_end_matches(|c: char| c.is_whitespace() || ".!".contains(c))), tidy(&self.names()));
+        let before = text.strip_suffix(&names).unwrap_or_default();
+        !split(&names).iter().any(|word| is_refusing(word)) && (before.ends_with("delete ") || before.ends_with("remove "))
+    }
+}
+
+fn is_refusing(word: &str) -> bool {
+    [CUTS, REFUSING].iter().any(|words| words.contains(&word))
 }
 
 fn is_agreeing(word: &str) -> bool {
     [NODS, ASKING, AGREEING].iter().any(|words| words.contains(&word))
 }
 
+/// Also those of other scripts, and the ones that are pictures.
+const QUESTION_MARKS: [char; 15] = ['?', '？', '؟', '\u{37e}', '¿', '⸮', '՞', '፧', '﹖', '⁇', '⁈', '⁉', '‽', '❓', '❔'];
+/// Along with `CUTS`, words that could mean no, or not all of it, when they aren't a name.
+const REFUSING: &[&str] = &[
+    "nah", "can't", "won't", "dont", "leave", "save", "spare", "abort", "quit", "undo", "except", "only", "just", "without",
+    "instead", "later", "maybe", "if", "unless", "until", "nothing", "none", "forget",
+];
 const ASKING: &[&str] = &["delete", "remove", "please", "definitely", "absolutely"];
 const AGREEING: &[&str] = &[
     "go", "ahead", "do", "for", "it", "that", "them", "both", "all", "of", "the", "bot", "bots", "and", "now", "i'm", "correct",
