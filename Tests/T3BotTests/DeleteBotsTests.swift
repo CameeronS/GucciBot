@@ -16,6 +16,8 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
         /// The sign-in runs out right after the next message was accepted.
         var isExpiring = false
         var isSignedOut = false
+        /// The threads that are still working on their last message.
+        var busy: Set<String> = []
     }
     static let state = Mutex(State())
     static var sent: [(thread: String, message: String)] { state.withLock { $0.sent } }
@@ -49,7 +51,7 @@ private final class ScriptedBots: URLProtocol, @unchecked Sendable {
                     [["type": "user_message", "runId": "\(index + 1)", "text": message],
                      ["type": "assistant_message", "runId": "\(index + 1)", "text": state.script(thread, message)]]
                 }
-                return ["thread": ["status": "completed", "latestRunId": "\(messages.count)"], "items": items]
+                return ["thread": ["status": state.busy.contains(thread) && !messages.isEmpty ? "running" : "completed", "latestRunId": "\(messages.count)"], "items": items]
             case "t3_thread_list":
                 state.looks += 1
                 return ["threads": [["threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
@@ -90,7 +92,8 @@ final class DeleteBotsTests {
             send) cat >> "$0.said"; echo '{"threadId":"main","runId":"2"}' ;;
             show) echo '{"thread":{"status":"completed","latestRunId":"2"},
                 "messages":[{"role":"assistant","runId":"2","text":"Got it the slower way."}]}' ;;
-            *) echo '{"threadId":"other","runId":"0"}' ;;
+            start) n=$(grep -c "thread start" "$0.log"); [ $n = 1 ] && n=
+                echo '{"threadId":"other'$n'","runId":"0"}' ;;
             esac
             """.write(to: t3, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: t3.path)
@@ -215,6 +218,69 @@ final class DeleteBotsTests {
         #expect(looks == 2)
         bot.draft.text = "Pasted"
         try await wait("another look") { looks == 4 }
+    }
+
+    /// Starts over and says hello there. Returns the thread the bot is in now and what it heard.
+    private func startOver() async throws -> (thread: String, heard: [String]) {
+        bot.newConversation()
+        try await type("Hello")
+        let thread = ScriptedBots.sent.last { $0.message.hasPrefix("Hello") }!.thread
+        return (thread, ScriptedBots.sent.filter { $0.thread == thread }.map(\.message))
+    }
+
+    @Test func aNewConversationDoesNotHearOfTheReplyTheUserStopped() async throws {
+        try await start { _, _ in "One. Two." }
+        ScriptedBots.state.withLock { $0.busy = ["main"] }
+        bot.draft.text = "Count to ten"
+        bot.submit()
+        try await wait("a number") { bot.lines.last?.text == "One." }
+        bot.stopTalking()
+        let (thread, heard) = try await startOver()
+        #expect(thread == "other" && heard.count == 1)
+        #expect(!heard[0].contains("[Cut in]"))
+    }
+
+    @Test func aNewConversationDoesNotHearOfOrdersThatFailedBefore() async throws {
+        try await start { _, message in message.hasPrefix("Hello") ? "Hi." : "(switch Nobody)" }
+        try await type("Put me through")
+        try await wait("the second try") { ScriptedBots.sent.count == 2 && bot.canSubmit }
+        let (_, heard) = try await startOver()
+        #expect(heard.count == 1 && !heard[0].contains("[Order not carried out]"))
+    }
+
+    /// Waffle is done either before or after the user starts over.
+    @Test(arguments: [false, true])
+    func aNewConversationDoesNotHearWhatTheOldOneAsked(isLate: Bool) async throws {
+        try await start { thread, message in message.hasPrefix("Ask") ? "(send Waffle)\nHow many eggs?" : thread == "other" ? "Two." : "Okay." }
+        ScriptedBots.state.withLock { $0.busy = ["other"] }
+        try await type("Ask Waffle")
+        try await wait("the question") { ScriptedBots.sent.contains { $0.thread == "other" } }
+        func finish() { ScriptedBots.state.withLock { $0.busy.remove("other") } }
+        if !isLate {
+            // The bot is busy with something else when the answer comes.
+            ScriptedBots.state.withLock { _ = $0.busy.insert("main") }
+            bot.draft.text = "Count to ten"
+            bot.submit()
+            try await wait("the count") { ScriptedBots.sent.contains { $0.message.hasPrefix("Count") } }
+            finish()
+            try await Task.sleep(for: .milliseconds(1500))
+        }
+        let (thread, _) = try await startOver()
+        finish()
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(thread == "other2")
+        #expect(!ScriptedBots.sent.contains { $0.message.hasPrefix("[Answer from another bot]") })
+        // What it asks from now on is answered as usual.
+        try await type("Ask Waffle")
+        try await wait("the answer") { ScriptedBots.sent.contains { $0.thread == thread && $0.message.hasPrefix("[Answer from another bot]") } }
+    }
+
+    @Test func aNewConversationForgetsAQuestionAndWhatWouldFollowIt() async throws {
+        try await start { _, message in message.hasPrefix("Delete") ? "(delete Waffle)\n(switch Zebra)" : "Okay." }
+        try await type("Delete Waffle and put me through to Zebra")
+        let (thread, heard) = try await startOver()
+        #expect(bot.name == "T3Bot" && names == everyone)
+        #expect(thread == "other" && heard.count == 1 && !heard[0].contains("[Order not carried out]"))
     }
 
     private func commands(_ kind: String) -> Int {
