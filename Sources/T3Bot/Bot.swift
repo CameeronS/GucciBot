@@ -1078,6 +1078,7 @@ final class Bot: ObservableObject {
         // After a long break they've likely forgotten who they were talking to.
         if input == .spoken, Date().timeIntervalSince(lastPassedOn) > 15 * 60 { contact = nil }
         let aloud = input == .spoken || isHandsFree
+        let addressed = contact?.thread
         let outcome = try await say(mouth, started, aloud: aloud, line: line) { [overview, contact, text] onEvent in
             let name = speaker.name == Look.originalName ? nil : speaker.name
             let report = await overview?.report()
@@ -1089,6 +1090,9 @@ final class Bot: ObservableObject {
                 return try await brain.ask(text, input: input, talkingTo: contact, named: name, voice: speaker.voice, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
             }
         }
+        // Bots rarely say (back), so one that answers for itself has the user back. They may have picked
+        // another thread or bot while it was thinking.
+        if outcome.isForBot, roster.currentId == speaker.id, contact?.thread == addressed { contact = nil }
         // Talking over the bot now must not stop a message half way.
         await Task { await carryOut(outcome.orders, from: speaker.id, mouth, brain, input: input, aloud: aloud) }.value
     }

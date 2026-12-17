@@ -6,6 +6,11 @@ public actor Brain {
         public let text: String
         public let status: String
         public let orders: [Order]
+        /// Whether the bot took the user's words as meant for itself, instead of for a thread or for nobody.
+        public var isForBot: Bool {
+            !text.isEmpty && !speech.hasPrefix(Brain.notForMe)
+                && !orders.contains { if case .tell = $0 { true } else { false } }
+        }
         /// The reply without its orders.
         public var speech: String {
             Order.read(text, final: true).speech.trimmingCharacters(in: .whitespacesAndNewlines)

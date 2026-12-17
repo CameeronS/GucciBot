@@ -51,8 +51,8 @@ Right-click the waveform and choose **Hide Bar** to put the idle bar away.
 ### Talk to your threads
 
 Call a thread by its title, by a nickname, or just describe it. Try "tell the login thread to add tests".
-T3Bot passes your words on as your own message, and keeps talking to that thread until you say "back to
-T3Bot" or 15 minutes pass between voice turns. Pick **Threads** in the composer to change destinations
+T3Bot passes your words on as your own message, and keeps talking to that thread until you talk to
+T3Bot itself again or 15 minutes pass between voice turns. The floating bar names whoever you're talking to. Pick **Threads** in the composer to change destinations
 or return to your bot. If you send a message with images to a thread, the images go with it.
 
 - **Nicknames:** say "call that thread Bob". This changes the thread's title in T3 Code.
