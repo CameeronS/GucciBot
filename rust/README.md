@@ -70,7 +70,7 @@ The program needs three DLLs from the `release` folder next to it: `WebView2Load
 and `onnxruntime.dll`.
 
 The installer, `T3Bot_<version>_x64-setup.exe` in `target/release/bundle/nsis`, comes from `./app/installer.sh`. It
-needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Windows" workflow, when started
+needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Release" workflow, when started
 by hand or for a tag `v*`, which also puts it in a release. On a Mac, with the above and `brew install makensis`,
 run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64-pc-windows-gnullvm/release/bundle/nsis`.
 
