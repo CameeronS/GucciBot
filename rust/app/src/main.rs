@@ -8,6 +8,7 @@ mod demo;
 mod menus;
 mod pictures;
 mod view;
+mod voice;
 mod windows;
 
 use rfd::AsyncFileDialog;
