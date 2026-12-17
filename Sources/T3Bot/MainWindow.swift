@@ -5,12 +5,20 @@ import T3BotCore
 struct MainWindow: View {
     @ObservedObject var bot: Bot
     @AppStorage("showSettings") private var showSettings = true
+    @State private var isMaking = false
 
     var body: some View {
+        NavigationSplitView {
+            BotList(bot: bot, isMaking: $isMaking).navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 280)
+        } detail: { conversation }
+            .sheet(isPresented: $isMaking) { NewBotForm(bot: bot) }
+    }
+
+    private var conversation: some View {
         VStack(spacing: 0) {
             if bot.lines.isEmpty {
                 Spacer()
-                LiveFace(mood: bot.mood, icon: bot.icon, meter: bot.meter).frame(width: 150)
+                LiveFace(bot: bot).frame(width: 150)
                 Text(bot.status).font(.title2.weight(.semibold)).padding(.top, 16).padding(.horizontal, 32)
                 if bot.phase == .ready {
                     Text("Try “What's running right now?” or “Start a thread in my app project.”")
@@ -19,7 +27,7 @@ struct MainWindow: View {
                 Spacer()
             } else {
                 HStack(spacing: 14) {
-                    LiveFace(mood: bot.mood, icon: bot.icon, meter: bot.meter).frame(width: 64)
+                    LiveFace(bot: bot).frame(width: 64)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bot.name).font(.title3.weight(.semibold))
                         Text(bot.status).foregroundStyle(.secondary)
@@ -28,7 +36,7 @@ struct MainWindow: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 Divider()
-                Conversation(lines: bot.lines, name: bot.name)
+                Conversation(lines: bot.lines, name: bot.name, color: bot.color)
             }
             if let problem = bot.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -39,7 +47,7 @@ struct MainWindow: View {
         }
         .navigationTitle(bot.name)
         .multilineTextAlignment(.center)
-        .frame(minWidth: 400, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .frame(minWidth: 340, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .inspector(isPresented: $showSettings) {
             SettingsPanel(bot: bot).inspectorColumnWidth(min: 270, ideal: 290, max: 360)
         }
@@ -69,7 +77,7 @@ struct MainWindow: View {
             }
         }
         .controlSize(.large)
-        .tint(BotFace.shell)
+        .tint(bot.color)
         .disabled(!bot.isUsable && !bot.isBroken)
         .padding(16)
     }
@@ -113,6 +121,7 @@ private struct ContactPicker: View {
 private struct Conversation: View {
     let lines: [Brain.Line]
     let name: String
+    let color: Color
 
     var body: some View {
         ScrollView {
@@ -123,7 +132,7 @@ private struct Conversation: View {
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 13).padding(.vertical, 8)
                         .background(
-                            line.isUser ? AnyShapeStyle(BotFace.shell.opacity(0.2)) : AnyShapeStyle(.quaternary),
+                            line.isUser ? AnyShapeStyle(color.opacity(0.2)) : AnyShapeStyle(.quaternary),
                             in: .rect(cornerRadius: 16, style: .continuous))
                         .frame(maxWidth: 460, alignment: line.isUser ? .trailing : .leading)
                         .frame(maxWidth: .infinity, alignment: line.isUser ? .trailing : .leading)
@@ -141,6 +150,10 @@ struct SettingsPanel: View {
     private static let codeCommand = "t3 auth pairing create --ttl 5m"
     @ObservedObject var bot: Bot
     @State private var newName = ""
+    @State private var newJob = ""
+    /// Whose job is being edited. Clicking another bot ends the editing too, and must not save it there.
+    @State private var editedBot = ""
+    @FocusState private var isEditingJob: Bool
     @AppStorage("showInMenuBar") private var showInMenuBar = true
 
     var body: some View {
@@ -167,6 +180,16 @@ struct SettingsPanel: View {
                 TextField("Name", text: $newName)
                     .onSubmit { bot.rename(newName); newName = bot.name }
                     .onChange(of: bot.name, initial: true) { newName = bot.name }
+                // Saving makes the bot read its instructions again, so wait until they're done typing.
+                TextField("What it does", text: $newJob, prompt: Text("Anything"), axis: .vertical)
+                    .lineLimit(1...6).focused($isEditingJob)
+                    .onSubmit { bot.change(job: newJob, of: editedBot) }
+                    .onChange(of: isEditingJob) { if !isEditingJob { bot.change(job: newJob, of: editedBot) } }
+                    .onChange(of: bot.roster.current, initial: true) { old, new in
+                        if old != new, old.id == new.id, old.job == new.job { return }
+                        if isEditingJob { bot.change(job: newJob, of: editedBot) }
+                        (newJob, editedBot) = (new.job, new.id)
+                    }
                 LabeledContent("Icon") {
                     if bot.icon == nil { Text("Original").foregroundStyle(.secondary) } else {
                         Button("Use Original", action: bot.useOriginalIcon)

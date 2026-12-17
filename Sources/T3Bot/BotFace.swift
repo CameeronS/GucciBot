@@ -1,4 +1,5 @@
 import SwiftUI
+import T3BotCore
 
 /// T3Bot's face. It shows what the bot is doing at a glance: it blinks while it waits, widens its
 /// eyes when you talk, looks around while it thinks and moves its mouth when it speaks.
@@ -7,9 +8,13 @@ struct BotFace: View {
 
     var mood: Mood
     var level: Double = 0
+    var color = Self.shell
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let shell = Color(red: 1.0, green: 0.42, blue: 0.24)
+    /// The first is the app's own color. The rest tell the user's other bots apart.
+    static let colors = [shell] + [(0.25, 0.55, 1.0), (0.2, 0.72, 0.45), (0.62, 0.42, 0.98), (0.96, 0.36, 0.62), (0.1, 0.68, 0.74)]
+        .map { Color(red: $0.0, green: $0.1, blue: $0.2) }
     private static let visor = Color(red: 0.10, green: 0.09, blue: 0.12)
     private static let glow = Color(red: 1.0, green: 0.95, blue: 0.86)
 
@@ -34,11 +39,11 @@ struct BotFace: View {
             let size = min(space.size.width, space.size.height)
             ZStack {
                 RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                    .fill(Self.shell.opacity(0.22))
+                    .fill(color.opacity(0.22))
                     .scaleEffect(mood == .listening ? 0.92 + level * 0.16 : 0.86)
                     .animation(.easeOut(duration: 0.12), value: level)
                 RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                    .fill(Self.shell.gradient)
+                    .fill(color.gradient)
                     .frame(width: size * 0.84, height: size * 0.84)
                 RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
                     .fill(Self.visor)
@@ -96,18 +101,36 @@ private struct Blinks: TimelineSchedule {
     @Published var level: Float = 0
 }
 
-struct LiveFace: View {
+/// A bot's chosen icon, or its own face without one.
+struct Face: View {
     var mood: BotFace.Mood
     var icon: NSImage?
-    @ObservedObject var meter: Meter
+    var color: Color
+    var level: Double = 0
 
     var body: some View {
         if let icon {
-            IconFace(icon: icon, mood: mood, level: Double(meter.level))
+            IconFace(icon: icon, color: color, mood: mood, level: level)
         } else {
-            BotFace(mood: mood, level: Double(meter.level))
+            BotFace(mood: mood, level: level, color: color)
         }
     }
+}
+
+/// The face of the bot the user is talking to, moving along with the microphone.
+struct LiveFace: View {
+    @ObservedObject var bot: Bot
+    @ObservedObject var meter: Meter
+
+    init(bot: Bot) { (self.bot, meter) = (bot, bot.meter) }
+
+    var body: some View {
+        Face(mood: bot.mood, icon: bot.icon, color: bot.color, level: Double(meter.level))
+    }
+}
+
+extension Profile {
+    var faceColor: Color { BotFace.colors[color % BotFace.colors.count] }
 }
 
 /// `T3Bot --make-icon folder.iconset` draws the app icon, so the icon and the bot always match.

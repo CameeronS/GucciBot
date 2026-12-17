@@ -45,6 +45,12 @@ Say "call yourself Max, and find a fox for your icon". The brain finds a picture
 while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
 or use settings, to undo it.
 
+### Have more than one
+
+Say "make me a new bot called Max that helps me cook", or press **New Bot**. Each bot has its own name, job,
+voice, icon, brain and conversation. Say "let me talk to Max", or click it in the list, to switch. You talk to
+one bot at a time, and they can't talk to each other. Right-click a bot to delete it.
+
 ### Make it fast
 
 For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
@@ -96,7 +102,8 @@ build/T3Bot.app/Contents/MacOS/T3Bot --self-test "What's running right now?"
 
 The self-test runs the whole loop with no microphone or sound, using a real T3 Code thread. Set
 `T3BOT_MODEL=codex/gpt-6.1-terra` to try another brain, or add `--no-brain` to test only the speech parts.
-`--call` plays a whole hands-free call, with interruptions, over a pretend line. `--line` is the one test
+`--call` plays a whole hands-free call, with interruptions, over a pretend line, and `--call --bots` makes and
+switches bots in one. `--line` is the one test
 that uses the real microphone and speakers: it talks out loud and checks that it doesn't interrupt itself.
 `swift run T3Bot --snapshot some/folder` draws the window in a few states.
 

@@ -34,7 +34,11 @@ public actor Brain {
     private let folder: URL
     private var threadId: String?
     private var model: BrainModel
-    private let knownInstructions: Int
+    private let title: String
+    private var job: String
+    /// The lesson the thread was last given.
+    public private(set) var taught: String?
+    private var preparing: Task<String, Error>?
     private var isReady = false
     private var lastActive = Date.distantPast
     /// The chat is archived, which hides it completely but also ends the agent's session.
@@ -43,20 +47,24 @@ public actor Brain {
     private var toldOverview: String?
     private var isAnswering = false
 
-    /// `knownInstructions` is the version of the instructions the saved thread was last given.
-    public init(client: T3Client, model: BrainModel, threadId: String?, knownInstructions: Int = 0, folder: URL) {
+    /// `taught` is what `taught` was when the saved thread was last used.
+    public init(
+        client: T3Client, model: BrainModel, threadId: String?, taught: String? = nil,
+        title: String = "T3Bot", job: String = "", folder: URL
+    ) {
         (self.client, self.model, self.threadId, self.folder) = (client, model, threadId, folder)
-        self.knownInstructions = knownInstructions
+        (self.taught, self.title, self.job) = (taught, title, job)
     }
 
     /// The whole reply when the microphone picked up something that wasn't for the bot.
     public static let notForMe = "(not for me)"
 
     /// Raise this when the instructions change, so conversations already under way hear about it.
-    public static let instructionsVersion = 5
+    public static let instructionsVersion = 6
     static let overviewHeading = "T3 Code right now"
     private static let contactHeading = "Talking to"
     private static let nameHeading = "Your name"
+    private static let othersHeading = "Other bots"
     private static let cutInHeading = "Cut in"
     private static let stillTalking = "[\(cutInHeading)]\nThe user was still talking. This replaces their last message."
     private static let newsHeading = "News from a thread"
@@ -108,6 +116,18 @@ public actor Brain {
         If nothing there fits, search the web, and make sure the address really gives a picture. You may also \
         draw an SVG yourself, save it in your own folder and give its file name: (icon fox.svg). \
         (icon original) brings back your robot face.
+        - The user can have several bots like you, each with its own name, voice, icon and conversation. A block \
+        headed "\(othersHeading)" names the others. Without it, you're the only one. When they want to talk to \
+        another bot, put (switch NAME) on the first line, then a few words such as "Here's Max." If a bot and a \
+        thread both fit, ask. You can't pass messages to other bots, only put the user through.
+        - When they want a new bot, put this on the first line, with the job in one line without brackets, \
+        written to that bot, such as "Help the user plan dinner":
+        (new bot NAME: JOB)
+        Leave out the colon and job if they didn't say what it's for. If they gave no name, choose a good one \
+        yourself. An (icon ADDRESS) line right after it gives the new bot that icon, only if they asked for one. \
+        Then add (switch NAME) to put them through, unless they want to stay with you. A bot can only be deleted \
+        in the app's window, by right-clicking it.
+        - When they change what you're for, put (job JOB) on the first line, written the same way, then your reply.
         - To tell the user later that a thread finished or needs them, put (watch THREAD_ID) on the first \
         line, with "on ENVIRONMENT_ID" for another machine, then your reply. Do it for every thread you \
         start and whenever they ask to be told. The app already does it for threads they talk to.
@@ -123,20 +143,50 @@ public actor Brain {
         that and doesn't answer something you asked, reply with only: \(notForMe)
         - It works like a phone call, so the user can talk over you. A block headed "\(cutInHeading)" says how \
         much of your reply they heard. Go straight to what they say now, without apologizing or starting over.
-
-        Reply now with only: Ready.
         """
+
+    /// The instructions for a bot with this job.
+    static func instructions(job: String) -> String {
+        let special = job.isEmpty ? "" : """
+
+
+            Your own job, set by the user. It decides what you focus on and how you come across, but the rules \
+            above still hold:
+            \(job)
+            """
+        return instructions + special + "\n\nReply now with only: Ready."
+    }
+
+    /// Stands for everything in the instructions, so a thread is told again when any of it changes.
+    static func lesson(job: String) -> String { "\(instructionsVersion) \(job)" }
+
+    /// Gives the bot another job. `isKnown` when it was agreed in the conversation, so needn't be repeated there.
+    public func change(job new: String, isKnown: Bool) {
+        job = new
+        if isKnown { taught = Self.lesson(job: new) } else { isReady = false }
+    }
 
     /// Makes sure the thread exists, and returns its id so the app can come back to it later.
     @discardableResult
     public func prepare() async throws -> String {
+        // Two at once would start two threads.
+        if let preparing { return try await preparing.value }
+        let task = Task { try await makeReady() }
+        preparing = task
+        defer { preparing = nil }
+        return try await task.value
+    }
+
+    private func makeReady() async throws -> String {
         if let threadId, isReady { return threadId }
+        let lesson = Self.lesson(job: job), instructions = Self.instructions(job: job)
         if let threadId, let found = try? await client.show(threadId, messages: 1),
            // Only the direct connection can reopen an archived chat. Without it, start a new one.
            client.connection != nil || found.thread.archived != true {
             isAway = found.thread.archived == true
-            if knownInstructions != Self.instructionsVersion {
-                _ = try await follow(send(threadId, "Your instructions changed.\n\n" + Self.instructions)) { _ in }
+            if taught != lesson {
+                _ = try await follow(send(threadId, "Your instructions changed.\n\n" + instructions)) { _ in }
+                taught = lesson
             }
             isReady = true
             hideWhenQuiet()
@@ -146,7 +196,7 @@ public actor Brain {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func start() async throws -> T3Client.Started {
             try await client.start(
-                project: folder.path, title: "T3Bot", model: model, message: Self.instructions)
+                project: folder.path, title: title, model: model, message: instructions)
         }
         let started: T3Client.Started
         do { started = try await start() } catch {
@@ -157,6 +207,7 @@ public actor Brain {
         threadId = started.threadId
         await hide(started.threadId, "snooze")
         _ = try await follow(started) { _ in }
+        taught = lesson
         isReady = true
         return started.threadId
     }
@@ -175,7 +226,7 @@ public actor Brain {
     /// The user's own words, without the overview the app added.
     private static func said(_ message: String) -> String {
         if message.hasPrefix("[\(newsHeading)]") { return "" }
-        return [overviewHeading, contactHeading, nameHeading, cutInHeading].reduce(message) { $0.components(separatedBy: "\n\n[\($1)]")[0] }
+        return [overviewHeading, contactHeading, nameHeading, othersHeading, cutInHeading].reduce(message) { $0.components(separatedBy: "\n\n[\($1)]")[0] }
     }
 
     /// How a message passed on to a thread looks in the conversation.
@@ -211,6 +262,7 @@ public actor Brain {
     }
 
     public func forgetConversation() async {
+        _ = try? await preparing?.value
         if let threadId, !isAway { await hide(threadId, "archive") }
         (threadId, isReady, toldOverview) = (nil, false, nil)
     }
@@ -277,7 +329,7 @@ public actor Brain {
     /// Sends what the user said and hands back each sentence of the reply as soon as it's written.
     public func ask(
         _ text: String, overview: Overview.Report? = nil, talkingTo contact: Overview.Contact? = nil,
-        named name: String? = nil,
+        named name: String? = nil, others: [Profile] = [],
         after interruption: Interruption? = nil, onEvent: @Sendable (Event) -> Void
     ) async throws -> Outcome {
         let thread = try await prepare()
@@ -291,6 +343,11 @@ public actor Brain {
             message += "\n\n[\(Self.contactHeading)]\n\"\(contact.name)\" [\(contact.thread.id)\(place)]"
         }
         if let name { message += "\n\n[\(Self.nameHeading)]\n\(name)" }
+        if !others.isEmpty {
+            message += "\n\n[\(Self.othersHeading)]\n" + others.map { bot in
+                "- \(bot.name)" + (bot.job.isEmpty ? "" : ": \(bot.job.prefix(120))")
+            }.joined(separator: "\n")
+        }
         switch interruption {
         case .stillTalking: message += "\n\n" + Self.stillTalking
         case .talkedOver(let heard):

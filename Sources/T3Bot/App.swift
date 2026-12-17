@@ -41,7 +41,7 @@ struct T3BotApp: App {
 
     var body: some Scene {
         Window("T3Bot", id: "main") { MainWindow(bot: bot) }
-            .defaultSize(width: 820, height: 600)
+            .defaultSize(width: 980, height: 620)
         MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot) } label: {
             Image(systemName: icon).accessibilityLabel(bot.name)
         }
@@ -75,9 +75,15 @@ private struct MenuItems: View {
             openWindow(id: "main")
             NSApp.activate()
         }
+        if bot.roster.bots.count > 1 {
+            Picker("Talk to", selection: Binding(get: { bot.roster.currentId }, set: bot.switchTo)) {
+                ForEach(bot.roster.bots) { Text($0.name).tag($0.id) }
+            }
+            .disabled(!bot.isUsable)
+        }
         Toggle("Hands-free", isOn: Binding(get: { bot.isHandsFree }, set: bot.setHandsFree)).disabled(!bot.isUsable)
         if bot.phase == .thinking || bot.phase == .speaking { Button("Stop", action: bot.stopTalking) }
         Divider()
-        Button("Quit \(bot.name)") { NSApp.terminate(nil) }
+        Button("Quit T3Bot") { NSApp.terminate(nil) }
     }
 }

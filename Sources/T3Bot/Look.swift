@@ -1,29 +1,44 @@
 import SwiftUI
 import T3BotCore
 
-/// The name and icon the bot was given. Without them it's T3Bot, with its own animated face.
+/// How the bots look and what they're called. The first one starts out as T3Bot, with its own animated face.
 enum Look {
     static let originalName = "T3Bot"
     static let originalIcon = "original"
 
-    static var name: String {
-        get { UserDefaults.standard.string(forKey: "name") ?? originalName }
-        set { UserDefaults.standard.set(newValue == originalName ? nil : newValue, forKey: "name") }
+    /// The saved bots. Before there could be several, the only one was saved under separate keys.
+    @MainActor static func savedRoster() -> Roster {
+        let saved = UserDefaults.standard
+        if let roster = saved.data(forKey: "bots").flatMap({ try? JSONDecoder().decode(Roster.self, from: $0) }) { return roster }
+        var first = Profile(
+            id: firstId, name: saved.string(forKey: "name") ?? originalName, voice: saved.string(forKey: "voice") ?? Mouth.defaultVoice)
+        first.model = saved.string(forKey: "model")
+        first.thread = saved.string(forKey: "thread")
+        return Roster(first)
     }
 
-    /// Brackets would end an order early, and a very long name wouldn't fit anywhere.
+    static func save(_ roster: Roster) {
+        if let data = try? JSONEncoder().encode(roster) { UserDefaults.standard.set(data, forKey: "bots") }
+    }
+
+    private static let firstId = "first"
+
+    /// Brackets would end an order early, and a very long name wouldn't fit anywhere. Empty when nothing is left.
     static func tidy(_ name: String) -> String {
-        let words = name.split { $0.isWhitespace || "()[]\"“”".contains($0) }.joined(separator: " ")
-        let short = String(words.prefix(30)).trimmingCharacters(in: .whitespaces)
-        return short.isEmpty ? originalName : short
+        let words = name.split { $0.isWhitespace || "()[]:\"“”".contains($0) }.joined(separator: " ")
+        return String(words.prefix(30)).trimmingCharacters(in: .whitespaces)
     }
 
-    static func savedIcon() -> NSImage? { NSImage(contentsOf: AppPaths.icon) }
+    private static func place(_ bot: String) -> URL {
+        AppPaths.support.appending(path: bot == firstId ? "icon.png" : "icon-\(bot).png")
+    }
 
-    static func save(_ icon: NSBitmapImageRep?) throws {
-        guard let icon else { try? FileManager.default.removeItem(at: AppPaths.icon); return }
+    static func savedIcon(of bot: String) -> NSImage? { NSImage(contentsOf: place(bot)) }
+
+    static func save(_ icon: NSBitmapImageRep?, for bot: String) throws {
+        guard let icon else { try? FileManager.default.removeItem(at: place(bot)); return }
         guard let png = icon.representation(using: .png, properties: [:]) else { throw unusable }
-        try png.write(to: AppPaths.icon, options: .atomic)
+        try png.write(to: place(bot), options: .atomic)
     }
 
     /// Gets a picture from a web address, or from a file in the brain's folder, and makes an icon of it.
@@ -80,6 +95,7 @@ enum Look {
 /// A chosen icon. A picture can't blink or talk, so it moves as a whole to show what the bot is doing.
 struct IconFace: View {
     let icon: NSImage
+    var color = BotFace.shell
     var mood: BotFace.Mood
     var level: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,7 +117,7 @@ struct IconFace: View {
             let size = min(space.size.width, space.size.height)
             ZStack {
                 RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                    .fill(BotFace.shell.opacity(mood == .listening ? 0.4 : 0))
+                    .fill(color.opacity(mood == .listening ? 0.4 : 0))
                     .scaleEffect(0.92 + level * 0.16)
                     .animation(.easeOut(duration: 0.12), value: level)
                 Image(nsImage: icon).resizable().interpolation(.high)

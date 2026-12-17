@@ -1,0 +1,38 @@
+import Foundation
+import Testing
+@testable import T3BotCore
+
+@Test func newBotsLookAndSoundDifferent() throws {
+    var first = Profile(id: "first", name: "Overlord", voice: "Zoey")
+    first.model = "claudeAgent/x"
+    var roster = Roster(first)
+    let max = roster.add(name: "Max", job: "Cook", voices: ["Alfie", "Zoey"])
+    let zed = roster.add(name: "Zed", voices: ["Alfie", "Zoey"])
+    #expect(max.voice == "Alfie" && max.model == "claudeAgent/x")
+    #expect(Set(roster.bots.map(\.color)).count == 3)
+    #expect(roster.current.id == "first" && roster.others.map(\.name) == ["Max", "Zed"])
+    #expect(roster.named("max")?.id == max.id && roster.named("Ma") == nil)
+    roster.choose(zed.id)
+    #expect(try JSONDecoder().decode(Roster.self, from: JSONEncoder().encode(roster)) == roster)
+    roster.remove(zed.id)
+    #expect(roster.current.id == "first")
+    roster.remove(max.id)
+    roster.remove("first")
+    #expect(roster.bots.map(\.id) == ["first"])
+}
+
+@Test func ordersForBots() {
+    #expect(Order.read("(new bot Chef Max: Help the user cook, quickly)\n(icon https://a.b/c.svg)\n(switch Chef Max)\nHere's Max.", final: true)
+        == .init(speech: "Here's Max.", orders: [
+            .create(name: "Chef Max", job: "Help the user cook, quickly"), .icon("https://a.b/c.svg"), .switch("Chef Max"),
+        ]))
+    #expect(Order.read("(new bot Zed) Made it.", final: true) == .init(speech: "Made it.", orders: [.create(name: "Zed", job: "")]))
+    #expect(Order.read("(job Plan trips: cheap ones)\nOkay.", final: true).orders == [.job("Plan trips: cheap ones")])
+    #expect(Order.read("(new bot Max: Help the", final: false).speech.isEmpty)
+}
+
+@Test func aNewJobIsTaughtAgain() {
+    #expect(Brain.lesson(job: "Cook") != Brain.lesson(job: ""))
+    #expect(Brain.instructions(job: "Plan dinner").contains("Plan dinner"))
+    #expect(Brain.instructions(job: "").hasSuffix("Reply now with only: Ready."))
+}

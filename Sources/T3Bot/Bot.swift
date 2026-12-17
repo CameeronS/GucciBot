@@ -20,7 +20,6 @@ final class Bot: ObservableObject {
     @Published private(set) var models: [BrainModel] = []
     @Published private(set) var voices: [String] = []
     @Published private(set) var modelId = ""
-    @Published private(set) var voice = UserDefaults.standard.string(forKey: "voice") ?? Mouth.defaultVoice
     @Published private(set) var shortcut = Shortcut.saved
     /// Never saved, so the microphone is never open just because the app started.
     @Published private(set) var isHandsFree = false
@@ -34,9 +33,14 @@ final class Bot: ObservableObject {
     @Published var speaksUp = UserDefaults.standard.object(forKey: "speaksUp") as? Bool ?? true {
         didSet { UserDefaults.standard.set(speaksUp, forKey: "speaksUp") }
     }
-    @Published private(set) var name = Look.name
-    /// Nil when the bot wears its own face.
-    @Published private(set) var icon = Look.savedIcon()
+    /// Every bot the user has. Only the current one hears them, and the rest below is about that one.
+    @Published private(set) var roster: Roster
+    /// The chosen icons by bot. A bot without one wears its own face.
+    @Published private(set) var icons: [String: NSImage]
+    var name: String { roster.current.name }
+    var voice: String { roster.current.voice }
+    var icon: NSImage? { icons[roster.currentId] }
+    var color: Color { roster.current.faceColor }
     let meter = Meter()
     @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "replyPause")) ?? .normal {
         didSet { UserDefaults.standard.set(pause.rawValue, forKey: "replyPause") }
@@ -50,7 +54,12 @@ final class Bot: ObservableObject {
 
     private var ears: Ears?
     private var mouth: Mouth?
+    private var client: T3Client?
+    /// The bots that have been talked to since the app started.
+    private var brains: [String: Brain] = [:]
     private var brain: Brain?
+    /// The bot the user asked for, once the current one is done talking.
+    private var putThrough: String?
     private var hotkey: Hotkey?
     private var overview: Overview?
     private var watcher: Watcher?
@@ -62,10 +71,20 @@ final class Bot: ObservableObject {
     private var interruption: Brain.Interruption?
     private var isRehearsal = false
 
-    init(loading: Bool = true) { if loading { Task { await load() } } }
+    init(loading: Bool = true) {
+        let saved = loading ? Look.savedRoster() : Roster(Profile(name: Look.originalName, voice: Mouth.defaultVoice))
+        roster = saved
+        icons = Dictionary(uniqueKeysWithValues: saved.bots.compactMap { bot in Look.savedIcon(of: bot.id).map { (bot.id, $0) } })
+        isRehearsal = !loading
+        if loading { Task { await load() } }
+    }
 
     #if DEBUG
-    func show(_ name: String, _ icon: NSImage?) { (self.name, self.icon) = (name, icon) }
+    func show(_ name: String, _ icon: NSImage?, others: [String]) {
+        roster.current.name = name
+        icons[roster.currentId] = icon
+        for other in others { roster.add(name: other, job: "Help the user with what a \(other.lowercased()) knows", voices: []) }
+    }
 
     func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool) {
         (self.phase, self.lines, isHandsFree) = (phase, lines, handsFree)
@@ -79,13 +98,14 @@ final class Bot: ObservableObject {
 
     func load() async {
         phase = .loading("Starting up…")
-        NSApp.applicationIconImage = icon
+        showInDock()
         do {
             var client = try T3Client()
             let connection = T3Credential.load(from: AppPaths.credential)?.connection()
             client.connection = connection
+            self.client = client
             models = BrainModel.available()
-            guard let model = BrainModel.preferred(from: models, saved: UserDefaults.standard.string(forKey: "model")) else {
+            guard let model = model(for: roster.current) else {
                 throw T3Error("I can't find a provider that's ready in T3 Code. Set one up there, then try again.")
             }
             modelId = model.id
@@ -106,14 +126,12 @@ final class Bot: ObservableObject {
             }
             self.ears = ears
             phase = .loading("Waking up the brain…")
-            let brain = Brain(
-                client: client, model: model, threadId: UserDefaults.standard.string(forKey: "thread"),
-                knownInstructions: UserDefaults.standard.integer(forKey: "instructions"), folder: AppPaths.brain)
+            brains = [:]
+            let brain = try brain(of: roster.current)
             try LeanWorkspace.prepare(AppPaths.brain)
             do { try await wake(brain) } catch is T3Connection.SignedOut {
                 // The approval ran out or was taken back. Carry on the slower way.
-                signOut()
-                await brain.use(nil)
+                await signOut()
                 try await wake(brain)
             }
             if let connection, T3Credential.load(from: AppPaths.credential) != nil { watch(connection) }
@@ -130,7 +148,7 @@ final class Bot: ObservableObject {
 
     /// Asks the user, in the browser, to let T3Bot talk to T3 Code directly.
     func connect() {
-        guard !isConnecting, let brain else { return }
+        guard !isConnecting, brain != nil else { return }
         isConnecting = true
         Task {
             defer { isConnecting = false }
@@ -138,7 +156,7 @@ final class Bot: ObservableObject {
                 let credential = try await T3SignIn.run { NSWorkspace.shared.open($0) }
                 try credential.save(to: AppPaths.credential)
                 guard let connection = credential.connection() else { return }
-                await brain.use(connection)
+                await use(connection)
                 watch(connection)
                 problem = nil
                 NSApp.activate()
@@ -152,9 +170,15 @@ final class Bot: ObservableObject {
         isConnected = true
     }
 
-    private func signOut() {
+    private func signOut() async {
         try? FileManager.default.removeItem(at: AppPaths.credential)
         (overview, isConnected) = (nil, false)
+        await use(nil)
+    }
+
+    private func use(_ connection: T3Connection?) async {
+        client?.connection = connection
+        for brain in brains.values { await brain.use(connection) }
     }
 
     /// Uses the time while someone is talking to wake the brain and look at every machine.
@@ -172,9 +196,99 @@ final class Bot: ObservableObject {
 
     private func wake(_ brain: Brain) async throws {
         let thread = try await brain.prepare()
-        if isRehearsal { return }
-        UserDefaults.standard.set(thread, forKey: "thread")
-        UserDefaults.standard.set(Brain.instructionsVersion, forKey: "instructions")
+        let taught = await brain.taught
+        // The user may have moved on to another bot by now.
+        guard let id = brains.first(where: { $0.value === brain })?.key else { return }
+        edit(id) { ($0.thread, $0.taught) = (thread, taught) }
+    }
+
+    // MARK: Bots
+
+    private func edit(_ id: String, _ change: (inout Profile) -> Void) {
+        guard var bot = roster[id] else { return }
+        change(&bot)
+        if bot != roster[id] { roster[id] = bot; save() }
+    }
+
+    private func save() { if !isRehearsal { Look.save(roster) } }
+
+    private func model(for bot: Profile) -> BrainModel? { BrainModel.preferred(from: models, saved: bot.model) }
+
+    private func brain(of bot: Profile) throws -> Brain {
+        if let known = brains[bot.id] { return known }
+        guard let client, let model = model(for: bot) else { throw T3Error("I can't find a brain for \(bot.name).") }
+        let new = Brain(
+            client: client, model: model, threadId: bot.thread, taught: bot.taught,
+            title: bot.name, job: bot.job, folder: AppPaths.brain)
+        brains[bot.id] = new
+        return new
+    }
+
+    /// Makes a bot and returns its id, or nil when there's already one with that name.
+    func make(_ name: String, job: String = "", voice: String? = nil) -> String? {
+        let name = Look.tidy(name)
+        guard !name.isEmpty, roster.named(name) == nil else { return nil }
+        // Ogres and pirates are fun to pick, but not to get by surprise.
+        let everyday = voices.filter { !$0.contains(" ") && $0 != "Azgorath" }
+        let new = roster.add(name: name, job: job.trimmingCharacters(in: .whitespacesAndNewlines), voice: voice, voices: everyday)
+        save()
+        return new.id
+    }
+
+    /// Puts the user through to another bot, which says hello so they know who they've got.
+    func switchTo(_ id: String) {
+        guard let mouth, brain != nil, id != roster.currentId, let next = roster[id] else { return }
+        interrupt(mouth)
+        phase = .loading("Getting \(next.name)…")
+        turn = Task {
+            do {
+                _ = try await bring(id, mouth)
+                try Task.checkCancellation()
+                phase = .speaking
+                mouth.startReply()
+                mouth.say("Hi, it's \(next.name).")
+                await mouth.finish()
+                try Task.checkCancellation()
+                settle()
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
+    }
+
+    /// Makes this the current bot. Finishes even when the turn that asked for it is cancelled, so
+    /// the name, voice and conversation always belong together.
+    private func bring(_ id: String, _ mouth: Mouth) async throws -> Brain {
+        guard let next = roster[id] else { throw T3Error("That bot is gone.") }
+        let new = try brain(of: next)
+        (contact, interruption, putThrough, problem) = (nil, nil, nil, nil)
+        roster.choose(id)
+        save()
+        (brain, lines) = (new, [])
+        modelId = model(for: next)?.id ?? ""
+        showInDock()
+        await Task {
+            try? await mouth.setVoice(next.voice)
+            let before = (try? await new.history()) ?? []
+            if roster.currentId == id { lines = before }
+        }.value
+        // A new bot takes a few seconds to start thinking, so begin while it says hello.
+        Task { try? await wake(new) }
+        return new
+    }
+
+    func delete(_ id: String) {
+        guard roster.bots.count > 1, let bot = roster[id] else { return }
+        if id == roster.currentId, let other = roster.others.first { switchTo(other.id) }
+        // Without a thread there's nothing to put away.
+        let old = brains[id] ?? (bot.thread == nil ? nil : try? brain(of: bot))
+        brains[id] = nil
+        if putThrough == id { putThrough = nil }
+        roster.remove(id)
+        icons[id] = nil
+        try? Look.save(nil, for: id)
+        save()
+        Task { await old?.forgetConversation() }
     }
 
     // MARK: Talking
@@ -256,6 +370,10 @@ final class Bot: ObservableObject {
     private func settle() {
         isHearingSpeech = false
         phase = call == nil ? .ready : .listening
+        if let id = putThrough {
+            putThrough = nil
+            if roster[id] != nil, id != roster.currentId { return switchTo(id) }
+        }
         if !news.isEmpty { announce() }
     }
 
@@ -291,9 +409,13 @@ final class Bot: ObservableObject {
     }
 
     /// Takes a call over a pretend line, for the self-test.
-    func takeCall(from sound: AsyncStream<[Float]>, _ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?) {
+    func takeCall(from sound: AsyncStream<[Float]>, _ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?, _ client: T3Client) {
+        self.client = client
+        models = BrainModel.available()
         (self.ears, self.mouth, self.brain, self.overview) = (ears, mouth, brain, overview)
-        (isHandsFree, phase, isRehearsal) = (true, .listening, true)
+        (isHandsFree, phase) = (true, .listening)
+        voices = mouth.voices
+        brains[roster.currentId] = brain
         call = Task {
             do { try await listen(to: sound, ears, mouth) } catch { if !Task.isCancelled { fail(error) } }
         }
@@ -412,18 +534,26 @@ final class Bot: ObservableObject {
         }
     }
 
-    private func carryOut(_ orders: [Order], _ mouth: Mouth, _ brain: Brain) async {
+    private func carryOut(_ orders: [Order], from speaker: String, _ mouth: Mouth, _ brain: Brain) async {
+        // An icon right after a new bot is for that bot.
+        var subject = speaker
         for order in orders {
             switch order {
             case .back: contact = nil
             case .watch(let thread): await watcher?.add(thread)
-            case .name(let new): rename(new)
-            case .icon(Look.originalIcon): useOriginalIcon()
+            case .name(let new): rename(new, speaker)
+            case .job(let job):
+                edit(speaker) { $0.job = job }
+                await brain.change(job: job, isKnown: true)
+            case .create(let name, let job):
+                if let id = make(name, job: job) { subject = id } else { problem = "You already have a bot called \(name)." }
+            case .switch(let name):
+                if let next = roster.named(Look.tidy(name)) { putThrough = next.id } else { problem = "There's no bot called \(name)." }
+            case .icon(Look.originalIcon): setIcon(nil, subject)
             case .icon(let place):
                 do {
                     let new = try await Look.icon(from: place)
-                    try Look.save(new)
-                    show(Look.savedIcon())
+                    setIcon(new, subject)
                 } catch {
                     problem = error.localizedDescription
                     mouth.say("Sorry, that picture didn't work.")
@@ -459,6 +589,10 @@ final class Bot: ObservableObject {
         timing.mark("heard")
         turn = Task { [timing] in
             do {
+                var brain = brain
+                // They started talking before the last bot had put them through.
+                if let id = putThrough, id != roster.currentId, roster[id] != nil { brain = try await bring(id, mouth) }
+                try Task.checkCancellation()
                 try await converse(text, mouth, brain, timing)
                 try await wake(brain)
                 await mouth.finish()
@@ -474,25 +608,25 @@ final class Bot: ObservableObject {
     /// Asks the brain and speaks each sentence as soon as it is written.
     private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain, _ started: Timing) async throws {
         var text = text
+        let speaker = roster.current, others = roster.others
         let interruption = interruption
         self.interruption = nil
         if case .stillTalking = interruption, let before = lines.popLast() { text = before.text + " " + text }
         lines.append(.init(isUser: true, text: text))
         // After a long break they've likely forgotten who they were talking to.
         if Date().timeIntervalSince(lastPassedOn) > 15 * 60 { contact = nil }
-        let outcome = try await say(mouth, started) { [overview, contact, name, text] onEvent in
-            let name = name == Look.originalName ? nil : name
+        let outcome = try await say(mouth, started) { [overview, contact, text] onEvent in
+            let name = speaker.name == Look.originalName ? nil : speaker.name
             let report = await overview?.report()
             do {
-                return try await brain.ask(text, overview: report, talkingTo: contact, named: name, after: interruption, onEvent: onEvent)
+                return try await brain.ask(text, overview: report, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
-                self.signOut()
-                await brain.use(nil)
-                return try await brain.ask(text, talkingTo: contact, named: name, after: interruption, onEvent: onEvent)
+                await self.signOut()
+                return try await brain.ask(text, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
             }
         }
         // Talking over the bot now must not stop a message half way.
-        await Task { await carryOut(outcome.orders, mouth, brain) }.value
+        await Task { await carryOut(outcome.orders, from: speaker.id, mouth, brain) }.value
     }
 
     /// Speaks each sentence of the brain's reply as soon as it is written.
@@ -573,41 +707,79 @@ final class Bot: ObservableObject {
 
     func choose(model id: String) {
         guard let model = models.first(where: { $0.id == id }), let brain, id != modelId else { return }
-        let previous = modelId
+        let previous = modelId, bot = roster.currentId
         modelId = id
         Task {
             do {
                 try await brain.use(model)
-                UserDefaults.standard.set(id, forKey: "model")
+                edit(bot) { $0.model = id }
                 problem = nil
             } catch {
-                modelId = previous
+                if roster.currentId == bot { modelId = previous }
                 problem = "I couldn't switch brains. If it's busy, try again when it's done."
             }
         }
     }
 
-    func rename(_ new: String) {
-        name = Look.tidy(new)
-        Look.name = name
+    func rename(_ new: String, _ id: String? = nil) {
+        let id = id ?? roster.currentId, new = Look.tidy(new)
+        if new.isEmpty { return }
+        if let other = roster.named(new), other.id != id { problem = "You already have a bot called \(new)."; return }
+        edit(id) { $0.name = new }
     }
 
-    func useOriginalIcon() {
-        try? Look.save(nil)
-        show(nil)
+    /// Has the bot read its instructions again, now with another job.
+    func change(job new: String, of id: String) {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let bot = roster[id], new != bot.job else { return }
+        edit(id) { $0.job = new }
+        guard id == roster.currentId, isUsable, let brain, let mouth else {
+            // It hears about it the next time the user talks to it.
+            Task { [brain = brains[id]] in await brain?.change(job: new, isKnown: false) }
+            return
+        }
+        interrupt(mouth)
+        phase = .loading("Telling \(bot.name)…")
+        turn = Task {
+            await brain.change(job: new, isKnown: false)
+            do {
+                try await wake(brain)
+                try Task.checkCancellation()
+                settle()
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
     }
 
-    /// The Dock shows the new icon while the app is open. The one in Finder is part of the app's
+    func useOriginalIcon() { setIcon(nil, roster.currentId) }
+
+    private func setIcon(_ new: NSBitmapImageRep?, _ id: String) {
+        guard roster[id] != nil else { return }
+        if !isRehearsal { try? Look.save(new, for: id) }
+        icons[id] = new.map { rep in
+            let image = NSImage(size: rep.size)
+            image.addRepresentation(rep)
+            return image
+        }
+        showInDock()
+    }
+
+    /// The Dock shows the current bot while the app is open. The icon in Finder is part of the app's
     /// signature, so it stays.
-    private func show(_ new: NSImage?) {
-        icon = new
-        NSApp.applicationIconImage = new
+    private func showInDock() {
+        if isRehearsal { return }
+        var image = icon
+        if image == nil, color != BotFace.shell {
+            let side = 512.0
+            image = ImageRenderer(content: BotFace(mood: .awake, color: color).face(at: 1).frame(width: side, height: side)).nsImage
+        }
+        NSApp.applicationIconImage = image
     }
 
     func choose(voice name: String) {
         guard let mouth, name != voice else { return }
-        voice = name
-        UserDefaults.standard.set(name, forKey: "voice")
+        edit(roster.currentId) { $0.voice = name }
         interrupt(mouth)
         phase = .speaking
         turn = Task {

@@ -287,7 +287,6 @@ enum AppPaths {
     static let support = URL.applicationSupportDirectory.appending(path: "T3Bot", directoryHint: .isDirectory)
     static let credential = support.appending(path: "t3-code-sign-in.json")
     static let timings = support.appending(path: "timings.log")
-    static let icon = support.appending(path: "icon.png")
     static let brain = support.appending(path: "brain", directoryHint: .isDirectory)
 }
 

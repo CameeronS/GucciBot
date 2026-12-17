@@ -16,12 +16,12 @@ enum Snapshot {
         ]
         let fox = try? NSImage(data: Data(contentsOf: URL(fileURLWithPath: folder).appending(path: "icon.png")))
         let renamed = Bot(demo: .listening, lines: talk)
-        renamed.show("Max", fox)
+        renamed.show("Max", fox, others: ["Chef", "Coach"])
         let states: [(String, Bot, CGSize, NSAppearance.Name)] = [
-            ("empty", Bot(demo: .ready, lines: []), .init(width: 820, height: 600), .darkAqua),
-            ("talking", Bot(demo: .speaking, lines: talk), .init(width: 820, height: 600), .darkAqua),
-            ("hands-free-light", Bot(demo: .listening, lines: talk, handsFree: true), .init(width: 820, height: 600), .aqua),
-            ("renamed", renamed, .init(width: 820, height: 600), .darkAqua),
+            ("empty", Bot(demo: .ready, lines: []), .init(width: 980, height: 620), .darkAqua),
+            ("talking", Bot(demo: .speaking, lines: talk), .init(width: 980, height: 620), .darkAqua),
+            ("hands-free-light", Bot(demo: .listening, lines: talk, handsFree: true), .init(width: 980, height: 620), .aqua),
+            ("renamed", renamed, .init(width: 980, height: 620), .darkAqua),
             ("broken-small", Bot(demo: .broken("I need the microphone. Allow T3Bot in System Settings, Privacy & Security, Microphone."), lines: []), .init(width: 671, height: 420), .aqua),
         ]
         Task {

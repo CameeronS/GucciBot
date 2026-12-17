@@ -54,7 +54,7 @@ enum SelfTest {
         let brain = Brain(client: client, model: model, threadId: nil, folder: AppPaths.brain)
         print("thread:", try await timed("wake brain (\(model.id))") { try await brain.prepare() })
 
-        if CommandLine.arguments.contains("--call") { return try await call(ears, mouth, brain, overview) }
+        if CommandLine.arguments.contains("--call") { return try await call(ears, mouth, brain, overview, client) }
 
         var contact: Overview.Contact?
         var waitingFor: ThreadRef?
@@ -90,7 +90,7 @@ enum SelfTest {
                 switch order {
                 case .back: contact = nil
                 case .name(let new): name = Look.tidy(new)
-                case .icon(Look.originalIcon): break
+                case .icon(Look.originalIcon), .create, .switch, .job: break
                 case .icon(let place):
                     let icon = try await Look.icon(from: place)
                     try icon.representation(using: .png, properties: [:])?
@@ -167,7 +167,7 @@ enum SelfTest {
 
     /// A whole phone call over a pretend line, in real time and without sound: what happens when someone
     /// talks over the bot, hums along, or the microphone picks up the bot or a noise.
-    @MainActor private static func call(_ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?) async throws {
+    @MainActor private static func call(_ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?, _ client: T3Client) async throws {
         let bot = Bot(loading: false)
         let (sound, feed) = AsyncStream.makeStream(of: [Float].self)
         var toSay: [Float] = []
@@ -193,7 +193,7 @@ enum SelfTest {
             }
         }
         defer { line.cancel(); mouth.stop() }
-        bot.takeCall(from: sound, ears, mouth, brain, overview)
+        bot.takeCall(from: sound, ears, mouth, brain, overview, client)
         var seen = (phase: bot.phase, lines: 0, last: "")
         let watching = Task {
             while !Task.isCancelled {
@@ -221,6 +221,25 @@ enum SelfTest {
         }
         func check(_ what: String, _ isTrue: Bool) { print((isTrue ? "PASS  " : "FAIL  ") + what) }
 
+        if CommandLine.arguments.contains("--bots") {
+            func quiet() async throws { try await until("quiet", 60) { bot.phase == .listening && !mouth.isTalking } }
+            let voice = bot.voice
+            try await say("Please make me a new bot called Max that helps me cook.")
+            try await until("Max", 60) { bot.name == "Max" }
+            try await quiet()
+            check("made Max, with a voice and color of its own: “\(bot.roster.current.job)”",
+                  bot.roster.bots.count == 2 && bot.voice != voice && bot.roster.current.color == 1)
+            try await say("Hey, who are you, and what do you do?")
+            try await until("an answer", 60) { bot.lines.last?.isUser == false }
+            try await quiet()
+            let answer = bot.lines.map(\.text).joined(separator: " ").lowercased()
+            check("Max knows who it is", answer.contains("max") && answer.contains("cook"))
+            try await say("Okay, can I talk to T3 Bot again?")
+            try await until("T3Bot", 60) { bot.name == "T3Bot" }
+            try await quiet()
+            check("back with T3Bot, and its conversation", bot.lines.contains { $0.text.contains("cook") && $0.isUser })
+            return
+        }
         try await say("Tell me a story about a lighthouse, in about ten sentences.")
         try await until("a reply") { mouth.isTalking }
         try await Task.sleep(for: .seconds(2))
