@@ -5,6 +5,7 @@ mod pretend;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
+mod sync;
 #[cfg(target_os = "macos")]
 mod take_over;
 mod voice;
@@ -55,6 +56,8 @@ struct Threads {
     expires_with: Mutex<&'static str>,
     /// How often the list of threads was asked for.
     looks: AtomicUsize,
+    /// The projects in the T3 Code of the user's Mac, once there is one.
+    mac: Mutex<Option<Value>>,
 }
 
 impl Threads {
@@ -113,9 +116,15 @@ impl Threads {
                     "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"});
                 json!({"threads": [thread]})
             }
-            "t3_project_list" => json!({"projects": []}),
+            "t3_project_list" => match (&*self.mac.lock().unwrap(), args["environmentId"].as_str()) {
+                (Some(projects), Some("mac")) => projects.clone(),
+                _ => json!({"projects": []}),
+            },
             "t3_project_create" => json!({"id": "its project"}),
-            "t3_environment_links" => json!({"links": []}),
+            "t3_environment_links" => match &*self.mac.lock().unwrap() {
+                Some(_) => json!({"links": [{"environmentId": "mac", "label": "Mac", "status": "reachable"}]}),
+                None => json!({"links": []}),
+            },
             _ => return None,
         };
         Some((200, JSON, json!({"result": {"structuredContent": output}}).to_string()))
@@ -133,6 +142,7 @@ struct World {
     /// The keys the system listens for, and the ones it won't.
     keys: Arc<Mutex<(Option<String>, String)>>,
     second: Duration,
+    sync_every: Duration,
 }
 
 /// Makes a thread for a bot that has none, as the real command would. It can also carry on a conversation.
@@ -168,6 +178,7 @@ impl World {
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
             looks: 0.into(),
+            mac: Mutex::default(),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
@@ -180,6 +191,8 @@ impl World {
             pretend: Pretend::default(),
             keys: Arc::default(),
             second: Duration::from_secs(1),
+            // Once at the start, and then not while a test runs.
+            sync_every: Duration::from_secs(3600),
         };
         let file = |name: &str| world.folder.path().join(name);
         write(file("t3"), T3);
@@ -227,6 +240,7 @@ impl World {
                 new.is_none() || keys.0.is_some()
             }),
             second: self.second,
+            sync_every: self.sync_every,
         };
         let changes = self.changes.clone();
         self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));
@@ -253,6 +267,11 @@ impl World {
             assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    async fn wait_for<T>(&self, what: &str, found: impl Fn() -> Option<T>) -> T {
+        self.until(what, || found().is_some()).await;
+        found().unwrap()
     }
 
     async fn wait(&self, what: &str, is_true: impl Fn(&View) -> bool) -> View {

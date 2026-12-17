@@ -50,6 +50,20 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## The same bots on every computer
+
+A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
+bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and reads those of the other computers
+over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
+(Connect in settings) on each computer, and the computers linked in T3 Code.
+
+Name, job, voice, color and icon go everywhere; the icon as a copy of at most 256 pixels. Each part keeps the latest
+change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
+Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
+same name: the younger one gets a number. Conversations don't move: a bot has a thread, folder and model of its own
+on each computer, and the bot the user is talking to stays each computer's own. `core/src/sync.rs` has the rules,
+`app/src/bot/sync.rs` what the app does with them.
+
 ## Releases
 
 `.github/workflows/release.yml` builds the Windows installer and the Mac app on GitHub. Run it by hand from the
