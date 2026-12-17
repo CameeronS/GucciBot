@@ -45,6 +45,8 @@ struct Threads {
     is_slow: AtomicBool,
     is_failing: AtomicBool,
     is_signed_out: AtomicBool,
+    /// The sign-in runs out right after this thread accepted a message.
+    expires_with: Mutex<&'static str>,
     /// How often the list of threads was asked for.
     looks: AtomicUsize,
 }
@@ -79,6 +81,9 @@ impl Threads {
                 let mut sent = self.sent.lock().unwrap();
                 sent.push((thread.clone(), args["message"].as_str().unwrap_or_default().into()));
                 let run = sent.iter().filter(|(to, _)| *to == thread).count();
+                if *self.expires_with.lock().unwrap() == thread {
+                    self.is_signed_out.store(true, SeqCst);
+                }
                 json!({"threadId": thread, "runId": run.to_string()})
             }
             "t3_thread_read" => {
@@ -124,11 +129,12 @@ struct World {
 const T3: &str = r#"#!/bin/sh
 echo "$@" >> "$0.log"
 cat >> "$0.said"
+run=$(cat "$0.run" 2> /dev/null || echo t3)
 case "$1 $2" in
 "thread start") echo "{\"threadId\": \"new-$(grep -c 'thread start' "$0.log")\", \"runId\": \"0\"}" ;;
-"thread send") echo '{"threadId": "main", "runId": "t3"}' ;;
-"thread show") echo '{"thread": {"status": "completed", "latestRunId": "t3"},
-    "messages": [{"role": "assistant", "runId": "t3", "text": "Got it the slower way."}]}' ;;
+"thread send") echo '{"threadId": "'$3'", "runId": "'$run'"}' ;;
+"thread show") echo '{"thread": {"status": "completed", "latestRunId": "'$run'"},
+    "messages": [{"role": "assistant", "runId": "'$run'", "text": "Got it the slower way."}]}' ;;
 esac
 "#;
 
@@ -150,6 +156,7 @@ impl World {
             is_slow: false.into(),
             is_failing: false.into(),
             is_signed_out: false.into(),
+            expires_with: Mutex::default(),
             looks: 0.into(),
         });
         let answers = threads.clone();
@@ -511,6 +518,39 @@ async fn a_sign_in_that_runs_out_carries_on_through_the_command() {
     let said = world.read("t3.said");
     assert!(said.starts_with("Second") && said.matches("Second").count() == 1, "{said}");
     assert!(!world.folder.path().join("support/t3-code-sign-in.json").exists());
+}
+
+/// T3 Code has the message already, so only the rest of the answer comes the slower way.
+#[tokio::test]
+async fn a_sign_in_that_runs_out_half_way_does_not_send_the_message_again() {
+    let world = World::start(|_, _| done("Quick.")).await;
+    world.say("First").await;
+    *world.threads.expires_with.lock().unwrap() = "main";
+    // It may have been woken up first, which counts too.
+    let run = world.threads.sent.lock().unwrap().len() + 1;
+    write(world.folder.path().join("t3.run"), run.to_string());
+    let view = world.say("Second").await;
+    assert_eq!(texts(&view), ["First", "Quick.", "Second", "Got it the slower way."]);
+    assert_eq!(world.sent_to("main").len(), 2);
+    assert!(!world.read("t3.log").contains("thread send"));
+    assert!(!view.is_connected && view.problem.is_none());
+    world.say("Third").await;
+    assert_eq!(world.read("t3.log").matches("thread send").count(), 1);
+}
+
+#[tokio::test]
+async fn a_message_to_another_bot_is_not_sent_again_either() {
+    let script = |_: &str, message: &str| done(if message.starts_with("Ask") { "(send Waffle)\nHow many eggs?" } else { "Two." });
+    let world = World::start(script).await;
+    *world.threads.expires_with.lock().unwrap() = "new-1";
+    write(world.folder.path().join("t3.run"), "1");
+    world.say("Ask Waffle").await;
+    world.wait("the answer", |view| last(view) == "Got it the slower way." && view.can_submit()).await;
+    assert_eq!(world.sent_to("new-1").len(), 1);
+    let (log, said) = (world.read("t3.log"), world.read("t3.said"));
+    assert!(log.contains("thread send main") && !log.contains("thread send new-1"), "{log}");
+    assert!(said.contains("Waffle answered your message.") && said.contains("\nGot it the slower way."), "{said}");
+    assert!(!world.view().is_connected);
 }
 
 #[tokio::test]

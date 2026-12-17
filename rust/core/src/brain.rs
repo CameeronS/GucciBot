@@ -156,6 +156,7 @@ struct State {
     is_away: bool,
     told_overview: Option<String>,
     is_answering: bool,
+    is_signed_out: bool,
     recent_images: RecentImages,
 }
 
@@ -205,6 +206,7 @@ impl Brain {
             is_away: false,
             told_overview: None,
             is_answering: false,
+            is_signed_out: false,
             recent_images: RecentImages::default(),
         };
         Self { title: title.into(), folder: Arc::new(folder), state: Arc::new(Mutex::new(state)) }
@@ -221,6 +223,11 @@ impl Brain {
     /// The lesson the thread was last given.
     pub fn taught(&self) -> Option<String> {
         self.state().taught.clone()
+    }
+
+    /// T3 Code turned the direct connection down while the brain was reading an answer, so the app should give it up.
+    pub fn is_signed_out(&self) -> bool {
+        self.state().is_signed_out
     }
 
     /// Gives the bot another job. `is_known` when it was agreed in the conversation, so needn't be repeated there.
