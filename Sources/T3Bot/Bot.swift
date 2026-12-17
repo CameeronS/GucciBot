@@ -49,6 +49,7 @@ final class Bot: ObservableObject {
     var draft: ChatDraft {
         if let saved = drafts[roster.currentId] { return saved }
         let new = ChatDraft()
+        new.onStart = { [weak self] in self?.getReady() }
         drafts[roster.currentId] = new
         return new
     }
@@ -233,7 +234,7 @@ final class Bot: ObservableObject {
         for brain in brains.values { await brain.use(connection) }
     }
 
-    /// Uses the time while someone is talking to wake the brain and look at every machine.
+    /// Uses the time while someone is talking or typing to wake the brain and look at every machine.
     private func getReady() {
         Task { [overview] in
             guard let overview else { return }
