@@ -50,6 +50,12 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## Releases
+
+`.github/workflows/release.yml` builds the Windows installer and the Mac app on GitHub. Run it by hand from the
+Actions tab for a test build, or push a tag such as `v0.3.0` to publish both as a release, which the install prompt
+in the top README downloads.
+
 ## Windows
 
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put

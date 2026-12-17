@@ -1,0 +1,63 @@
+name: Release
+
+# Run by hand for a test build, or push a tag such as v0.3.0 to publish one.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo test
+      - run: cargo install tauri-cli --version 2.13.1 --locked
+      - run: app/installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: T3Bot-windows
+          path: rust/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  mac:
+    # Building the Swift part needs Xcode 26. The tests already run on a Mac before each release, and Mac minutes
+    # cost ten times as much here, so this only builds.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: ./scripts/build-app.sh
+      - run: ditto -c -k --keepParent build/T3Bot.app T3Bot-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: T3Bot-mac
+          path: T3Bot-mac.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -5,6 +5,39 @@ threads, checks on your agents and tells you what's going on.
 
 T3Bot is an independent project. It is not made or endorsed by the T3 Code team.
 
+## Install it with your coding agent
+
+Paste this into Claude Code, T3 Code or another coding agent on the computer where you want T3Bot:
+
+```text
+Install T3Bot for me from the latest release of https://github.com/CameeronS/t3bot. Ask before you install
+anything, and never click, type or approve anything in my place: tell me what to do instead.
+
+1. Check this computer: T3Bot runs on an Apple silicon Mac with macOS 15 or later, and on 64-bit Windows 10 or 11.
+   If it's neither, stop and tell me.
+2. Check that T3 Code is installed and its `t3` command works (`t3 --version`; on a Mac it may be in ~/.t3/bin).
+   If not, stop and tell me to install T3 Code from https://github.com/pingdotgg/t3code and set up a provider first.
+3. Check that the GitHub CLI `gh` is installed and signed in with access to CameeronS/t3bot, which is private.
+   If not, tell me to run `gh auth login` (or to ask the owner for access) and stop.
+4. Tell me which version you'll install and where, and wait for my OK. If T3Bot is running, ask me to quit it.
+5. In a new empty temporary folder, download the newest release:
+   - Mac: gh release download --repo CameeronS/t3bot --pattern 'T3Bot-mac.zip'
+   - Windows: gh release download --repo CameeronS/t3bot --pattern '*-setup.exe'
+6. Install it:
+   - Mac: unzip with `ditto -x -k T3Bot-mac.zip .`, move T3Bot.app to /Applications (replacing an older one),
+     then `xattr -dr com.apple.quarantine /Applications/T3Bot.app`, because the app isn't notarized by Apple yet.
+     Open it with `open /Applications/T3Bot.app`.
+   - Windows: run the installer with `Start-Process -Wait` in PowerShell. It installs for this user only, without
+     administrator rights. If Windows shows "Windows protected your PC", tell me to click "More info" and then
+     "Run anyway", because the installer isn't signed yet. Then start T3Bot through Explorer, so it stays open
+     after your command ends: explorer.exe "$env:LOCALAPPDATA\T3Bot\t3bot.exe"
+7. Delete the downloaded files, then tell me what to expect: the first start downloads a few hundred MB of speech
+   models, then T3Bot asks for the microphone (I should allow it) and says how to hold the hotkey to talk
+   (Control-Option-Space on a Mac, Ctrl+Alt+Space on Windows). Typing works without a microphone.
+```
+
+To build it yourself instead, see below.
+
 ## Use it
 
 You need an Apple silicon Mac with macOS 15 or later, Xcode 26 or later, [Rust](https://rustup.rs), and
