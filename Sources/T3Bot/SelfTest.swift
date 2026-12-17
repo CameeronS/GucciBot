@@ -95,7 +95,7 @@ enum SelfTest {
                 switch order {
                 case .back: contact = nil
                 case .name(let new): name = Look.tidy(new)
-                case .icon(Look.originalIcon), .voice, .create, .switch, .job, .send: break
+                case .icon(Look.originalIcon), .voice, .create, .switch, .job, .delete, .send: break
                 case .icon(let place):
                     let icon = try await Look.icon(from: place)
                     try icon.representation(using: .png, properties: [:])?
@@ -272,8 +272,8 @@ enum SelfTest {
         }
         defer { watching.cancel() }
         let speaker = try await Mouth.load(voice: "Alfie")
-        @Sendable @MainActor func say(_ words: String) async throws {
-            let audio = try await ears.resample(speaker.render(words), from: Phonon.sampleRate)
+        @Sendable @MainActor func say(_ words: String, volume: Float = 1) async throws {
+            let audio = try await ears.resample(speaker.render(words), from: Phonon.sampleRate).map { $0 * volume }
             note("> saying “\(words)”")
             toSay += audio
             while !toSay.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
@@ -311,15 +311,28 @@ enum SelfTest {
             try await Task.sleep(for: .seconds(1))
             try await quiet()
             check("a yes after that deletes nothing", has("Waffle", "Zebra", "Pumpkin"))
+            _ = try await ask("Delete all three of them.")
+            try await say("Yes, please.")
+            try await until("a goodbye") { mouth.isTalking }
+            try await say("Wait, stop. Keep them.")
+            try await quiet()
+            check("they can still stop it after a yes", has("Waffle", "Zebra", "Pumpkin"))
             _ = try await ask("Actually, do delete Waffle and Zebra.")
+            try await say("Yes.", volume: 0.2)
+            try await Task.sleep(for: .seconds(3))
+            check("a quiet yes, as from a TV, deletes nothing", has("Waffle", "Zebra", "Pumpkin") && bot.lines.last?.isUser == false)
             answer = try await ask("Yes.")
             check("a yes deletes them, and only them: \(answer)", has("Pumpkin"))
             answer = try await ask("Now delete Gregory.")
             check("it doesn't delete a bot that isn't there: \(answer)", has("Pumpkin") && !answer.contains("Should I delete"))
             answer = try await ask("I meant bumpkin. Delete bumpkin.")
             check("it knows which bot a misheard name is: \(answer)", answer.contains("Should I delete Pumpkin?") && has("Pumpkin"))
+            try await Task.sleep(for: .seconds(32))
             _ = try await ask("Yes, go ahead.")
-            check("and deletes it", has())
+            check("a yes that comes too late only brings the question back", has("Pumpkin"))
+            if bot.lines.last?.text.contains("Should I delete Pumpkin?") != true { _ = try await ask("Delete Pumpkin.") }
+            _ = try await ask("Yes, go ahead.")
+            check("and then it does delete it", has())
             bot.hangUp()
             return await brain.forgetConversation()
         }

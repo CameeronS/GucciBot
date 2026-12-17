@@ -14,7 +14,7 @@ public enum Order: Equatable, Sendable {
     /// sometimes leaves it out, and then the app says it couldn't send it.
     case tell(ThreadRef, String)
     /// `(send NAME)`: pass something on to another of the user's bots. Everything up to the next such
-    /// line is the message, which may be empty like a tell's.
+    /// line, or one that deletes, is the message, which may be empty like a tell's.
     case send(to: String, String)
     /// `(watch THREAD)`: say so when the thread finishes or needs an answer.
     case watch(ThreadRef)
@@ -32,6 +32,8 @@ public enum Order: Equatable, Sendable {
     case `switch`(String)
     /// `(job JOB)`: what this bot is for from now on.
     case job(String)
+    /// `(delete NAME)`: delete another of the user's bots, once they say yes to the app. See `Deletion`.
+    case delete(String)
 
     struct Reply: Equatable { var speech = ""; var orders: [Order] = []; var isPassingOn = false }
 
@@ -47,7 +49,7 @@ public enum Order: Equatable, Sendable {
             var said = line
             // The brain sometimes carries on speaking right after an order instead of on a new line.
             if let match = trimmed.prefixMatch(
-                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+)|send ([^()\n]+)|voice ([^()\n]+))\)\s*/#) {
+                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+)|new bot ([^():\n]+)(?::([^()\n]*))?|switch ([^()\n]+)|job ([^()\n]+)|send ([^()\n]+)|voice ([^()\n]+)|delete ([^()\n]+))\)\s*/#) {
                 said = String(trimmed[match.range.upperBound...])
                 if let id = match.3 {
                     let thread = ThreadRef(id: String(id), environment: match.4.map(String.init))
@@ -61,7 +63,9 @@ public enum Order: Equatable, Sendable {
                     reply.orders.append(.watch(thread))
                 } else if let name = match.11 {
                     reply.isPassingOn = true
-                    next = lines[(index + 1)...].firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("(send ") } ?? lines.count
+                    next = lines[(index + 1)...].firstIndex { line in
+                        ["(send ", "(delete "].contains { line.trimmingCharacters(in: .whitespaces).hasPrefix($0) }
+                    } ?? lines.count
                     let message = ([said] + lines[(index + 1)..<next]).joined(separator: "\n")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     if final { reply.orders.append(.send(to: name.trimmingCharacters(in: .whitespaces), message)) }
@@ -80,6 +84,8 @@ public enum Order: Equatable, Sendable {
                     reply.orders.append(.job(job.trimmingCharacters(in: .whitespaces)))
                 } else if let name = match.12 {
                     reply.orders.append(.voice(name.trimmingCharacters(in: .whitespaces)))
+                } else if let name = match.13 {
+                    reply.orders.append(.delete(name.trimmingCharacters(in: .whitespaces)))
                 } else { reply.orders.append(.back) }
                 if said.isEmpty { continue }
             }

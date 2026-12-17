@@ -92,6 +92,9 @@ final class Bot: ObservableObject {
     /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't
     /// go round in circles. After that it hears what failed along with the user's next words.
     private var hasRetried = false
+    /// What the app has asked, or is asking, the user to say yes to.
+    private var deletion: Deletion? { didSet { waitingForAnswer?.cancel(); waitingForAnswer = nil } }
+    private var waitingForAnswer: Task<Void, Never>?
     private var lastPassedOn = Date.distantPast
     private var turn: Task<Void, Never>?
     /// The open line in hands-free mode. It runs from start to end, alongside every reply.
@@ -137,6 +140,13 @@ final class Bot: ObservableObject {
                 meter.level = value
             }
         }
+    }
+
+    /// Lets a test chat with a bot for real, without a microphone.
+    func chat(with brain: Brain, _ mouth: Mouth, _ client: T3Client) {
+        (self.brain, self.mouth, self.client) = (brain, mouth, client)
+        brains[roster.currentId] = brain
+        phase = .ready
     }
     #endif
 
@@ -354,6 +364,7 @@ final class Bot: ObservableObject {
     private func bring(_ id: String, _ mouth: Mouth) async throws -> Brain {
         guard let next = roster[id] else { throw T3Error("That bot is gone.") }
         let new = try brain(of: next)
+        callOffDeletion("The user moved on to another bot.")
         if id != roster.currentId, let old = drafts[roster.currentId] {
             old.destination = old.isEmpty && !old.isImporting ? nil : contact
         }
@@ -558,6 +569,8 @@ final class Bot: ObservableObject {
     private func interrupt(_ mouth: Mouth) {
         if isDictating { discardDictation() }
         turn?.cancel()
+        // Until the bot is done talking, they may not know what they'd be saying yes to.
+        if phase == .thinking || phase == .speaking || mouth.isTalking { callOffDeletion("The user cut in.") }
         // News or an answer they talked over before it made a sound comes up again later.
         let heard = !mouth.heardOfReply.isEmpty
         news.stopped(heard: heard)
@@ -577,12 +590,75 @@ final class Bot: ObservableObject {
     private func settle() {
         isHearingSpeech = false
         phase = call == nil ? .ready : .listening
+        // Anything else said now could make their yes mean something else.
+        if deletion != nil { return waitForAnswer() }
         if let id = putThrough {
             putThrough = nil
             if roster[id] != nil, id != roster.currentId { return switchTo(id) }
         }
         if !hasRetried, undelivered.contains(where: { $0.to == roster.currentId && $0.canRetry }) { retry() }
         else if answers.waiting.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.waiting.isEmpty { announce() }
+    }
+
+    // MARK: Deleting by voice
+
+    /// Says something in the app's own words, such as the question whether to delete these bots.
+    private func talk(about asked: Deletion, _ sentences: [String], _ mouth: Mouth, aloud: Bool) {
+        deletion = asked
+        lines.append(.init(isUser: false, text: sentences.joined(separator: " ")))
+        if aloud {
+            phase = .speaking
+            sentences.forEach { mouth.say($0) }
+        }
+    }
+
+    /// A yes long after the question is probably about something else.
+    private func waitForAnswer() {
+        if waitingForAnswer != nil { return }
+        waitingForAnswer = Task {
+            do {
+                try await Task.sleep(for: .seconds(30))
+                // They may be answering right now.
+                while phase != .ready, phase != .listening || call == nil || isHearingSpeech { try await Task.sleep(for: .seconds(1)) }
+            } catch { return }
+            callOffDeletion("The user didn't answer.")
+            settle()
+        }
+    }
+
+    private func callOffDeletion(_ reason: String) {
+        guard let asked = deletion else { return }
+        deletion = nil
+        report(asked, reason)
+    }
+
+    private func report(_ asked: Deletion, _ reason: String) {
+        undelivered.append(.init(to: asked.speaker, why: "Deleting \(asked.names) wasn't carried out. \(reason)", canRetry: false, input: .spoken, aloud: false))
+    }
+
+    /// Takes the user's words when they answer the question, and returns whether they did.
+    private func answer(_ text: String, _ mouth: Mouth, _ input: Brain.Input) -> Bool {
+        guard let asked = deletion, asked.speaker == roster.currentId, input.images.isEmpty else { return false }
+        let answer = asked.answer(text), aloud = input == .spoken || isHandsFree
+        if answer == .other { return false }
+        problem = nil
+        phase = .thinking
+        lines.append(.init(isUser: true, text: text, input: input))
+        if input != .spoken { draft.clear() }
+        turn = Task {
+            mouth.startReply()
+            let words = answer == .yes ? "Okay, deleting \(asked.names)." : "Please say yes if I should delete \(asked.names)."
+            talk(about: asked, [words], mouth, aloud: aloud)
+            await mouth.finish()
+            // They can still stop it while the bot says so.
+            if Task.isCancelled { return }
+            if answer == .yes {
+                deletion = nil
+                asked.bots.forEach { delete($0.id) }
+            }
+            settle()
+        }
+        return true
     }
 
     // MARK: Hands-free
@@ -682,7 +758,8 @@ final class Bot: ObservableObject {
         // that loud can cut in. A TV across the room is quieter, and what leaks through of the bot's own
         // voice is far quieter still.
         var usual: Float = 0.25
-        var isFaint: Bool { (mouth.isTalking || phase == .thinking) && detector.loudness < max(0.08, usual * 0.7) }
+        // A yes from the TV must not delete anything either.
+        var isFaint: Bool { (mouth.isTalking || phase == .thinking || deletion != nil) && detector.loudness < max(0.08, usual * 0.7) }
         func forget() {
             detector.reset()
             (text, isSure, isHearingSpeech) = ("", false, false)
@@ -814,6 +891,7 @@ final class Bot: ObservableObject {
                     case .tell(let thread, let words): "to pass on to thread \(thread.id): “\(words)”"
                     case .send(let name, let words): "to send a message to \(name): “\(words)”"
                     case .switch(let name): "to put the user through to \(name)"
+                    case .delete(let name): "to delete \(name)"
                     default: nil
                     }
                 }
@@ -917,6 +995,7 @@ final class Bot: ObservableObject {
                 } catch {}
                 await watcher?.add(thread)
             case .name(let new): rename(new, speaker)
+            case .delete: break // All at once below, as one question.
             case .job(let job):
                 edit(speaker) { $0.job = job }
                 await brain.change(job: job, isKnown: true)
@@ -1004,6 +1083,20 @@ final class Bot: ObservableObject {
                 }
             }
         }
+        let doomed = orders.compactMap { if case .delete(let name) = $0 { name } else { nil } }
+        if doomed.isEmpty { return }
+        let line = doomed.map { "(delete \($0))" }.joined(separator: " ")
+        var bots: [Profile] = []
+        for name in doomed {
+            guard let bot = roster.named(Look.tidy(name)) else {
+                return refuse(line, "There's no bot called \(name).", said: "couldn't find \(name)")
+            }
+            if bot.id == speaker { return refuse(line, "A bot can't delete itself.", said: "can't delete myself") }
+            if !bots.contains(bot) { bots.append(bot) }
+        }
+        let asked = Deletion(of: bots, by: speaker)
+        if stillHere, !isTalking { return talk(about: asked, asked.question, mouth, aloud: aloud) }
+        report(asked, "The user was busy, so they haven't been asked.")
     }
 
     // MARK: Answering
@@ -1030,6 +1123,8 @@ final class Bot: ObservableObject {
     private func reply(
         to text: String, _ mouth: Mouth, _ brain: Brain, _ began: Timing, input: Brain.Input = .spoken
     ) {
+        if answer(text, mouth, input) { return }
+        callOffDeletion("The user didn't say yes.")
         phase = .thinking
         problem = nil
         var timing = began
@@ -1306,8 +1401,8 @@ final class Bot: ObservableObject {
 
     func newConversation() {
         guard let brain, let mouth else { return }
+        (contact, deletion) = (nil, nil)
         interrupt(mouth)
-        contact = nil
         lines = []
         problem = nil
         phase = .loading("Starting a new conversation…")

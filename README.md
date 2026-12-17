@@ -76,7 +76,8 @@ above the chat. Each bot has its own name, job, voice, icon, brain and conversat
 
 The sidebar appears when you have more than one bot. Click a face or say "let me talk to Max" to
 switch. Hover over a name to see the bot's job. Choose **New Bot** at the bottom to add one, or
-right-click a bot to delete it. Use the sidebar button beside the window controls to hide or show
+right-click a bot to delete it. You can also say "delete Max and Chef". T3Bot asks whether you're sure and
+deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
 Bots can also message each other. Try "ask Max what I can make with eggs and rice". Max works it out
@@ -107,6 +108,7 @@ memory. After you quit, the chat shows how many images were attached.
 
 - **The brain has full access.** Threads started by the `t3` command run in T3 Code's full access
   mode. T3Bot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
+  Deleting bots by voice is stricter: the app itself asks you, and a message from another bot can't answer for you.
 - **Hands-free hears the whole room.** Speech from a TV or another person goes to the brain as text too. The
   brain is told to ignore what isn't meant for it, but it can guess wrong. With a TV on, press
   **Microphone Mode…** in settings and pick Voice Isolation, or use the hotkey instead.

@@ -63,3 +63,41 @@ import Testing
     #expect(Shelf.home(all, group: "b", bots: ["Potato"]) == app)
     #expect(Shelf.home([thread("1", bots), thread("4", nil)], group: "b", bots: []) == nil)
 }
+
+@Test func anOrderToDeleteBots() {
+    #expect(Order.read("(delete Dr. Eggbot)\n(delete Max) Sure.", final: true)
+        == .init(speech: "Sure.", orders: [.delete("Dr. Eggbot"), .delete("Max")]))
+    #expect(Order.read("(delete Ma", final: false).speech.isEmpty)
+    #expect(Order.read("(send Max)\nThanks.\n(delete Chef)", final: true).orders == [.send(to: "Max", "Thanks."), .delete("Chef")])
+    #expect(Brain.instructions(job: "").contains("(delete NAME)"))
+}
+
+@Suite struct DeletionTests {
+    private func deletion(_ names: String...) -> Deletion {
+        .init(of: names.map { .init(name: $0, voice: "Zoey") }, by: "first")
+    }
+
+    @Test(arguments: ["Yes.", "yes", "Yes, please.", "Yes, delete Max and Chef.", "Yeah, delete them both.", "Um, yes.", "Yep, do it.",
+                      "Go ahead and delete them.", "Do it.", "Sure, go for it.", "Okay, please do."])
+    func aClearYes(_ words: String) { #expect(deletion("Max", "Chef").answer(words) == .yes) }
+
+    /// A noise often comes through as one of these, and the bot's own question could come back as an echo.
+    @Test(arguments: ["Yeah.", "Okay. Yeah.", "Mm-hmm, sure.", "Delete Max and Chef.", "Uh.", "Oh, please.", "Okay, go.", "Huh, delete Max and Chef."])
+    func tooVague(_ words: String) { #expect(deletion("Max", "Chef").answer(words) == .unclear) }
+
+    @Test(arguments: ["", "No.", "No, don't do it.", "Yes, but keep Max.", "Yes, delete Max.", "Yes, only Chef.", "Yes?", "Do not delete them.",
+                      "Yes, delete Zed.", "Wait, yes or no?", "Yeah, so what's the weather?", "Okay, that's it, stop."])
+    func notAYes(_ words: String) { #expect(deletion("Max", "Chef").answer(words) == .other) }
+
+    @Test func namesOfSeveralWords() {
+        #expect(deletion("Chef Max", "Chef Zed").answer("Yes, delete Chef Max.") == .other)
+        #expect(deletion("Chef Max", "Chef Zed").answer("Yes, delete Chef Max and Chef Zed.") == .yes)
+        #expect(deletion("Dr. Eggbot").answer("Yes, delete Eggbot.") == .yes)
+        #expect(deletion("Chef", "Chef Max").answer("Yes, delete Chef Max.") == .other)
+        #expect(deletion("Chef", "Max", "Zed").answer("Yes, both.") == .other)
+    }
+
+    @Test func theQuestionNamesEveryBotAndEndsWithIt() {
+        #expect(deletion("Max", "Chef", "Zed").question.last == "Should I delete Max, Chef, and Zed?")
+    }
+}

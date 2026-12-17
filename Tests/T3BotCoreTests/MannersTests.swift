@@ -8,7 +8,7 @@ import Testing
 
 @Test func nodsAndEchoesDoNotInterrupt() {
     for text in ["Mm. Yeah.", "Okay.", "Mm-hmm. Yeah, right.", ""] { #expect(!Manners.isCuttingIn(text)) }
-    for text in ["Stop.", "Yeah, but wait.", "No.", "Yeah, do that now."] { #expect(Manners.isCuttingIn(text)) }
+    for text in ["Stop.", "Yeah, but wait.", "No.", "Yeah, do that now.", "Don't."] { #expect(Manners.isCuttingIn(text)) }
     #expect(Manners.isCuttingIn("Wait.") && Manners.isCuttingIn("Can you also") && !Manners.isCuttingIn("Old Martyr"))
     let spoken = "I started a thread called Fix login bug, using Codex."
     #expect(Manners.isEcho("a thread called fixed login bug", of: spoken) && Manners.isEcho("Codex.", of: spoken))
