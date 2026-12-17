@@ -14,13 +14,13 @@ pub fn t3_home() -> PathBuf {
     std::env::var_os("T3CODE_HOME").map_or_else(|| home().join(".t3"), PathBuf::from)
 }
 
-/// Where T3Bot keeps its bots and its sign-in. On a Mac it's the folder the Swift app uses.
+/// Where T3Bot keeps its bots and its sign-in. On a Mac the Swift app uses the folder around this one. Until this
+/// app replaces it, the two must never share bots or a sign-in.
 pub fn support() -> PathBuf {
-    let base = if cfg!(target_os = "macos") {
-        home().join("Library/Application Support")
-    } else {
-        std::env::var_os("APPDATA").map_or_else(|| home().join("AppData").join("Roaming"), PathBuf::from)
-    };
+    if cfg!(target_os = "macos") {
+        return home().join("Library/Application Support/T3Bot/preview");
+    }
+    let base = std::env::var_os("APPDATA").map_or_else(|| home().join("AppData").join("Roaming"), PathBuf::from);
     base.join("T3Bot")
 }
 
