@@ -31,14 +31,17 @@ public enum Manners {
         return hard.count < 3 ? word : hard
     }
 
-    static func words(_ text: String) -> [String] {
-        text.lowercased().replacing("’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+    static func words(_ text: String) -> [String] { split(text.lowercased()) }
+
+    /// The words the way they were written.
+    static func split(_ text: String) -> [String] {
+        text.replacing("’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
     }
 
     static let nods: Set = [
         "yeah", "yep", "yes", "yup", "uh", "huh", "mm", "mhm", "hm", "hmm", "um", "ah", "oh", "okay", "ok", "right", "cool", "sure",
     ]
-    private static let cuts: Set = [
+    static let cuts: Set = [
         "stop", "wait", "no", "nope", "hey", "hold", "hang", "enough", "quiet", "shut", "actually", "sorry", "yo", "but", "pause",
         "what", "why", "who", "how", "where", "when", "next", "skip", "repeat", "louder", "slower", "faster", "never",
         "don't", "not", "cancel", "keep",
