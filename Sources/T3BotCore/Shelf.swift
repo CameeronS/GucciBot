@@ -4,7 +4,7 @@ import Foundation
 /// bot's own name and face. T3 Code shows a project's icon next to a thread, so every bot has a project.
 public struct Shelf: Sendable {
     private struct Projects: Decodable, Sendable {
-        struct Project: Decodable, Sendable { let id: String; let workspaceRoot: String }
+        struct Project: Decodable, Sendable { let id: String; let workspaceRoot: String; let title: String?; let faviconPath: String? }
         let projects: [Project]
         let nextCursor: Int?
     }
@@ -12,7 +12,7 @@ public struct Shelf: Sendable {
     private struct Found: Decodable, Sendable {
         struct Thread: Decodable, Sendable {
             struct Group: Decodable, Sendable { let id: String }
-            let title: String?, archived: Bool?, snoozed: Bool?, group: Group?
+            let title: String?, projectId: String?, archived: Bool?, snoozed: Bool?, group: Group?
         }
         let thread: Thread
     }
@@ -40,11 +40,22 @@ public struct Shelf: Sendable {
         _ = try await connection.call("t3_project_update", ["projectId": project, "archived": true], as: Done.self)
     }
 
+    /// What T3 Code shows next to a chat: its project's folder, name and icon, and whether it's in the group.
+    public func look(at thread: String) async throws -> (folder: String, name: String?, icon: String?, isGrouped: Bool)? {
+        let found: Found = try await connection.call("t3_thread_read", ["threadId": thread, "limit": 1])
+        guard let project = try await first(where: { $0.id == found.thread.projectId }) else { return nil }
+        return (project.workspaceRoot, project.title, project.faviconPath, found.thread.group?.id == group)
+    }
+
     private func find(_ folder: URL) async throws -> String? {
+        try await first { $0.workspaceRoot == folder.path }?.id
+    }
+
+    private func first(where fits: (Projects.Project) -> Bool) async throws -> Projects.Project? {
         var cursor: Int? = 0
         while let from = cursor {
             let page: Projects = try await connection.call("t3_project_list", ["limit": 100, "cursor": from])
-            if let found = page.projects.first(where: { $0.workspaceRoot == folder.path }) { return found.id }
+            if let found = page.projects.first(where: fits) { return found }
             cursor = page.nextCursor
         }
         return nil

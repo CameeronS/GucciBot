@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import FluidAudio
 import PhononTTS
@@ -10,10 +11,13 @@ enum SelfTest {
         Task {
             do { try await go(); exit(0) } catch { print("FAILED: \(error.localizedDescription) (\(error))"); exit(1) }
         }
+        // Drawing a face needs the same kind of main loop as the app has.
+        if CommandLine.arguments.contains("--shelf") { RunLoop.main.run() }
         dispatchMain()
     }
 
     @MainActor private static func go() async throws {
+        if CommandLine.arguments.contains("--shelf") { return try await shelf() }
         let given = CommandLine.arguments.drop { $0 != "--self-test" }.dropFirst().filter { !$0.hasPrefix("--") }
         let questions = given.isEmpty ? ["Hey, are you there?", "How many projects do I have in T3 Code?"] : Array(given)
         func timed<T>(_ label: String, _ work: () async throws -> T) async rethrows -> T {
@@ -119,6 +123,44 @@ enum SelfTest {
             _ = try await brain.announce(item) { if case .sentence(let sentence) = $0 { print("news: \(sentence)") } }
             break
         }
+    }
+
+    /// Makes a bot in the real T3 Code the way the app does, and checks that its chat shows the bot's own
+    /// name and icon without anyone moving it, also after the icon changes. Puts everything away afterwards.
+    @MainActor private static func shelf() async throws {
+        guard let connection = T3Credential.load(from: AppPaths.credential)?.connection() else { throw T3Error("not connected") }
+        guard let model = BrainModel.preferred(from: BrainModel.available(), saved: nil) else { throw T3Error("no provider is ready") }
+        var client = try T3Client()
+        client.connection = connection
+        var bot = Profile(id: "test-\(UUID().uuidString)", name: "T3Bot test", voice: Mouth.defaultVoice)
+        bot.color = 3
+        let folder = Look.folder(of: bot.id)
+        let saved = UserDefaults.standard.string(forKey: "group") ?? UserDefaults(suiteName: "dev.t3bot.app")?.string(forKey: "group")
+        let shelf = Shelf(connection, group: saved ?? UUID().uuidString.lowercased())
+        try LeanWorkspace.prepare(folder)
+        let brain = Brain(client: client, model: model, threadId: nil, title: bot.name, folder: folder)
+        var failed = false
+        do {
+            let thread = try await brain.prepare()
+            try await shelf.place(thread)
+            func check(_ what: String, _ icon: NSImage?) async throws {
+                let face = try Look.saveFace(bot, icon)
+                try await shelf.label(folder, name: bot.name, icon: face)
+                let now = try await shelf.look(at: thread)
+                let good = now.map { $0.folder == folder.path && $0.name == bot.name && $0.isGrouped
+                    && $0.icon == folder.appending(path: face).path && NSImage(contentsOfFile: $0.icon ?? "") != nil } ?? false
+                print(good ? "PASS" : "FAIL", what, good ? "" : "\(String(describing: now))")
+                if !good { failed = true }
+            }
+            try await check("a new bot's chat is in the group, under its own name and face", nil)
+            let picture = NSImage(size: NSSize(width: 256, height: 256), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+            bot.name = "T3Bot test two"
+            try await check("a new icon and name show up too", picture)
+        } catch { print("FAIL", error.localizedDescription); failed = true }
+        await brain.forgetConversation()
+        try await shelf.putAway(folder)
+        try FileManager.default.removeItem(at: folder)
+        if failed { throw T3Error("the bot doesn't look right in T3 Code") }
     }
 
     /// Opens the real microphone and speakers, tells a story out loud, and counts how often the bot would
