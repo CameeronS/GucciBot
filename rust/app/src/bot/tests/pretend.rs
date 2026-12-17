@@ -36,8 +36,9 @@ pub struct Desk {
     pub heard: Vec<String>,
     /// What was made into sound, and with which voice.
     pub made: Vec<(String, String)>,
-    /// How many blocks of silence with a mark in them were looked at.
-    marks: usize,
+    /// Silence can have a mark in it, numbered so one that's looked at again doesn't count. The last one made and
+    /// the last one looked at.
+    marks: (usize, usize),
     pub no_microphone: Option<String>,
     pub no_ears: Option<String>,
     pub no_voice: Option<String>,
@@ -127,11 +128,15 @@ impl Pretend {
     pub async fn quiet(&self, blocks: usize) {
         let mut block = vec![0.0; BLOCK];
         (1..blocks).for_each(|_| self.feed(&block));
-        block[2] = 0.001;
-        let before = self.desk().marks;
+        let mark = {
+            let marks = &mut self.desk().marks;
+            marks.0 += 1;
+            marks.0
+        };
+        block[2] = mark as f32 / 10_000.0;
         self.feed(&block);
         let start = std::time::Instant::now();
-        while self.desk().marks == before {
+        while self.desk().marks.1 < mark {
             assert!(start.elapsed().as_secs() < 15, "nobody listens");
             tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
@@ -230,8 +235,10 @@ impl Ears for Pretend {
 
 impl Sense for Pretend {
     fn voice(&mut self, block: &[f32]) -> f32 {
-        if block[2] == 0.001 {
-            self.desk().marks += 1;
+        let is_silent = block[0] == 0.0;
+        if is_silent && block[2] > 0.0 {
+            let marks = &mut self.desk().marks;
+            marks.1 = marks.1.max((block[2] * 10_000.0).round() as usize);
         }
         block[0] * 10_000.0
     }

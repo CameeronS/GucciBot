@@ -904,6 +904,8 @@ async fn a_panic_is_not_a_dead_window() {
 async fn typing_tells_nobody_and_a_burst_becomes_a_few_views() {
     let world = World::start(|_, _| done("Okay.")).await;
     // Let the last views of the start go by.
+    let is_tidy = |view: &View| !view.contacts.is_empty() && view.roster.current().shown.is_some();
+    world.wait("the threads and the bot's face", is_tidy).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before = world.views().len();
     world.act(Act::Type { bot: "first".into(), text: "Hm".into() });
