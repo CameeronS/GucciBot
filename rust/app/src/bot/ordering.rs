@@ -34,6 +34,9 @@ impl Bots {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
         let owner = self.now().turn.clone();
         async move {
+            if brain.is_signed_out() {
+                this.sign_out();
+            }
             this.file_work();
             let is_still_here = || this.now().current() == speaker && owner.as_ref().is_none_or(|turn| !turn.is_stopped.get());
             // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
