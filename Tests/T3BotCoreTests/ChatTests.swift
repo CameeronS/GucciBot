@@ -235,6 +235,7 @@ struct ChatTests {
         let sent = try #require(TestServer.requests.last { $0.tool == "t3_thread_send" }?.args["message"] as? String)
         #expect(sent.hasPrefix("[Order not carried out]\n"))
         #expect(sent.contains("(tell gone) had no message after it."))
-        #expect(try await bot.history().isEmpty)
+        // What the bot says or does about it shows, like its answer to news.
+        #expect(try await bot.history().map(\.text) == ["Received."])
     }
 }

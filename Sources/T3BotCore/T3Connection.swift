@@ -21,6 +21,9 @@ private struct Reply<T: Decodable>: Decodable {
     let error: Failure?
 }
 
+/// A tool's failure comes as JSON in its text, with a code saying what kind it is.
+private struct ToolFailure: Decodable { let code: String; let message: String }
+
 /// A direct line to T3 Code's MCP server, for when launching the `t3` command is too slow.
 public actor T3Connection {
     public struct SignedOut: Error {}
@@ -54,7 +57,10 @@ public actor T3Connection {
         let reply = try JSONDecoder().decode(Reply<T>.self, from: data)
         if let error = reply.error { throw T3Error("T3 Code said: \(error.message)") }
         guard let value = reply.result?.structuredContent else {
-            throw T3Error("T3 Code said: \(reply.result?.content?.first?.text?.prefix(300) ?? "nothing useful.")")
+            let text = reply.result?.content?.first?.text
+            let failure = text.flatMap { try? JSONDecoder().decode(ToolFailure.self, from: Data($0.utf8)) }
+            let said = failure?.message ?? text
+            throw T3Error("T3 Code said: \(said?.prefix(300) ?? "nothing useful.")", code: failure?.code)
         }
         return value
     }

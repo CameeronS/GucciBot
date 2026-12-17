@@ -57,6 +57,8 @@ final class Bot: ObservableObject {
     }
 
     private struct Answer { let to: String, from: String, text: String, aloud: Bool }
+    /// An order that couldn't be carried out, until the bot that wrote it hears why.
+    private struct Undelivered { let to: String, why: String, input: Brain.Input, aloud: Bool }
 
     private static let heardSound: NSSound? = {
         let sound = NSSound(named: "Pop")
@@ -85,6 +87,10 @@ final class Bot: ObservableObject {
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     private var exchanges = 0
     private static let mostExchanges = 6
+    private var undelivered: [Undelivered] = []
+    /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't
+    /// go round in circles. After that it hears what failed along with the user's next words.
+    private var hasRetried = false
     private var lastPassedOn = Date.distantPast
     private var turn: Task<Void, Never>?
     /// The open line in hands-free mode. It runs from start to end, alongside every reply.
@@ -373,6 +379,7 @@ final class Bot: ObservableObject {
         brains[id] = nil
         if putThrough == id { putThrough = nil }
         answers.removeAll { $0.to == id }
+        undelivered.removeAll { $0.to == id }
         roster.remove(id)
         icons[id] = nil
         drafts[id] = nil
@@ -472,7 +479,8 @@ final class Bot: ObservableObject {
             putThrough = nil
             if roster[id] != nil, id != roster.currentId { return switchTo(id) }
         }
-        if answers.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.isEmpty { announce() }
+        if !hasRetried, undelivered.contains(where: { $0.to == roster.currentId }) { retry() }
+        else if answers.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.isEmpty { announce() }
     }
 
     // MARK: Hands-free
@@ -697,8 +705,20 @@ final class Bot: ObservableObject {
                     switch $0 { case .watch, .name, .icon, .job: true; default: false }
                 }
                 if let mouth { await carryOut(allowed, from: receiver.id, mouth, other, aloud: false) }
+                // Say what it wanted done, so the bot that asked can offer it to the user.
+                let wanted = outcome.orders.compactMap { order -> String? in
+                    switch order {
+                    case .tell(let thread, let words): "to pass on to thread \(thread.id): “\(words)”"
+                    case .send(let name, let words): "to send a message to \(name): “\(words)”"
+                    case .switch(let name): "to put the user through to \(name)"
+                    default: nil
+                    }
+                }
+                let more = wanted.isEmpty ? "" : "It wanted \(wanted.joined(separator: ", and ")), which it can only do when the user asks it."
+                let said = [outcome.speech.hasPrefix(Brain.notForMe) ? "" : outcome.speech, more]
+                    .filter { !$0.isEmpty }.joined(separator: " ")
                 answer = switch outcome.status {
-                case "completed": outcome.speech.isEmpty || outcome.speech.hasPrefix(Brain.notForMe) ? "It's done, without anything to add." : outcome.speech
+                case "completed": said.isEmpty ? "It's done, without anything to add." : said
                 case "waiting": "It's waiting for the user's answer in its thread in T3 Code."
                 default: "It stopped before it finished."
                 }
@@ -731,6 +751,31 @@ final class Bot: ObservableObject {
         }
     }
 
+    /// Tells the bot which of its orders didn't work, and carries out what it does instead.
+    private func retry() {
+        guard let mouth, let brain else { return }
+        let speaker = roster.currentId, failed = undelivered.filter { $0.to == speaker }
+        guard let first = failed.first else { return }
+        undelivered.removeAll { $0.to == speaker }
+        hasRetried = true
+        let aloud = failed.contains { $0.aloud }
+        phase = .thinking
+        turn = Task {
+            do {
+                let outcome = try await say(mouth, aloud: aloud, unasked: {}) {
+                    try await brain.report(failed.map(\.why), onEvent: $0)
+                }
+                // It's still the same request, so images go with whatever it sends now.
+                await Task { await carryOut(outcome.orders, from: speaker, mouth, brain, input: first.input, aloud: aloud) }.value
+                await mouth.finish()
+                try Task.checkCancellation()
+                settle()
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
+    }
+
     private func carryOut(
         _ orders: [Order], from speaker: String, _ mouth: Mouth, _ brain: Brain,
         input: Brain.Input = .spoken, aloud: Bool
@@ -740,12 +785,27 @@ final class Bot: ObservableObject {
         fileWork()
         let owner = turn
         var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true }
+        /// Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot
+        /// that wrote it hears why, so it can try again or tell them.
+        func refuse(_ line: String, _ reason: String, said: String) {
+            let from = roster[speaker]?.name ?? "A bot"
+            problem = stillHere ? reason : "\(from): \(reason)"
+            if aloud { mouth.say("Sorry, \(stillHere ? "I" : from) \(said).") }
+            undelivered.append(.init(to: speaker, why: "\(line) wasn't carried out. \(reason)", input: input, aloud: aloud))
+        }
         // An icon right after a new bot is for that bot.
         var subject = speaker
         for order in orders {
             switch order {
             case .back: if stillHere { contact = nil }
-            case .watch(let thread): await watcher?.add(thread)
+            case .watch(let thread):
+                // Look once, so a wrong id isn't watched in silence for a day. A thread that can't be
+                // reached right now may still be there, so it's watched all the same.
+                do { _ = try await brain.look(at: thread) } catch let error as T3Error where error.isMissingThread {
+                    refuse("(watch \(thread.id))", error.message, said: "couldn't find that thread to keep an eye on")
+                    continue
+                } catch {}
+                await watcher?.add(thread)
             case .name(let new): rename(new, speaker)
             case .job(let job):
                 edit(speaker) { $0.job = job }
@@ -753,8 +813,11 @@ final class Bot: ObservableObject {
             case .create(let name, let job):
                 if let id = make(name, job: job) { subject = id } else { problem = "You already have a bot called \(name)." }
             case .switch(let name):
-                guard stillHere else { continue }
-                if let next = roster.named(Look.tidy(name)) { putThrough = next.id } else { problem = "There's no bot called \(name)." }
+                guard let next = roster.named(Look.tidy(name)) else {
+                    refuse("(switch \(name))", "There's no bot called \(name).", said: "couldn't find \(name)")
+                    continue
+                }
+                if stillHere { putThrough = next.id }
             case .icon(Look.originalIcon): setIcon(nil, subject)
             case .icon(let place):
                 do {
@@ -766,8 +829,12 @@ final class Bot: ObservableObject {
                 }
             case .send(let name, let message):
                 guard let sender = roster[speaker], let to = roster.named(Look.tidy(name)), to.id != speaker else {
-                    problem = "There's no other bot called \(name)."
-                    if aloud { mouth.say("Sorry, I couldn't find \(name).") }
+                    refuse("(send \(name))", "There's no other bot called \(name).", said: "couldn't find \(name)")
+                    continue
+                }
+                guard !message.isEmpty else {
+                    refuse("(send \(name))", "There was no message after the line to send to \(to.name).",
+                           said: "couldn't send that to \(to.name)")
                     continue
                 }
                 guard exchanges < Self.mostExchanges else {
@@ -791,6 +858,11 @@ final class Bot: ObservableObject {
                 var to = isSame ? contact : contacts.first { $0.thread == thread }
                 if to == nil { to = await overview?.contacts().first { $0.thread == thread } }
                 let name = to?.name ?? "that thread"
+                let line = "(tell \(thread.id)\(thread.environment.map { " on \($0)" } ?? ""))"
+                guard !message.isEmpty else {
+                    refuse(line, "There was no message after the line to send to \(name).", said: "couldn't send that to \(name)")
+                    continue
+                }
                 do {
                     try await brain.tell(thread, message, input: input)
                     guard stillHere else { await watcher?.add(thread); continue }
@@ -802,9 +874,7 @@ final class Bot: ObservableObject {
                     }
                     await watcher?.add(thread)
                 } catch {
-                    guard stillHere else { continue }
-                    problem = error.localizedDescription
-                    if aloud { mouth.say("Sorry, I couldn't send that to \(name).") }
+                    refuse(line, error.localizedDescription, said: "couldn't send that to \(name)")
                 }
             }
         }
@@ -870,7 +940,10 @@ final class Bot: ObservableObject {
     ) async throws {
         var text = text
         exchanges = 0
+        hasRetried = false
         let speaker = roster.current, others = roster.others
+        let failed = undelivered.filter { $0.to == speaker.id }.map(\.why)
+        undelivered.removeAll { $0.to == speaker.id }
         let interruption = interruption
         self.interruption = nil
         if case .stillTalking = interruption, input == .spoken, let before = lines.popLast() { text = before.text + " " + text }
@@ -883,11 +956,11 @@ final class Bot: ObservableObject {
             let name = speaker.name == Look.originalName ? nil : speaker.name
             let report = await overview?.report()
             do {
-                return try await brain.ask(text, input: input, overview: report, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
+                return try await brain.ask(text, input: input, overview: report, talkingTo: contact, named: name, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
                 await self.signOut()
                 guard input.images.isEmpty else { throw T3Error("Reconnect to T3 Code in Settings to send images.") }
-                return try await brain.ask(text, input: input, talkingTo: contact, named: name, others: others, after: interruption, onEvent: onEvent)
+                return try await brain.ask(text, input: input, talkingTo: contact, named: name, others: others, undelivered: failed, after: interruption, onEvent: onEvent)
             }
         }
         // Talking over the bot now must not stop a message half way.

@@ -10,10 +10,11 @@ public struct ThreadRef: Codable, Hashable, Sendable {
 /// Something the brain asks the app to do, written on a line of its own that is never read aloud.
 /// The app sends the user's words itself, so they reach a thread as the user's and not an agent's.
 public enum Order: Equatable, Sendable {
-    /// `(tell THREAD)` or `(tell THREAD on MACHINE)`. Everything after the line is the message.
+    /// `(tell THREAD)` or `(tell THREAD on MACHINE)`. Everything after the line is the message. The brain
+    /// sometimes leaves it out, and then the app says it couldn't send it.
     case tell(ThreadRef, String)
     /// `(send NAME)`: pass something on to another of the user's bots. Everything up to the next such
-    /// line is the message.
+    /// line is the message, which may be empty like a tell's.
     case send(to: String, String)
     /// `(watch THREAD)`: say so when the thread finishes or needs an answer.
     case watch(ThreadRef)
@@ -52,7 +53,7 @@ public enum Order: Equatable, Sendable {
                         reply.isPassingOn = true
                         let message = ([said] + lines[(index + 1)...]).joined(separator: "\n")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if final, !message.isEmpty { reply.orders.append(.tell(thread, message)) }
+                        if final { reply.orders.append(.tell(thread, message)) }
                         break
                     }
                     reply.orders.append(.watch(thread))
@@ -61,9 +62,7 @@ public enum Order: Equatable, Sendable {
                     next = lines[(index + 1)...].firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("(send ") } ?? lines.count
                     let message = ([said] + lines[(index + 1)..<next]).joined(separator: "\n")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if final, !message.isEmpty {
-                        reply.orders.append(.send(to: name.trimmingCharacters(in: .whitespaces), message))
-                    }
+                    if final { reply.orders.append(.send(to: name.trimmingCharacters(in: .whitespaces), message)) }
                     continue
                 } else if let name = match.5 {
                     reply.orders.append(.name(String(name)))

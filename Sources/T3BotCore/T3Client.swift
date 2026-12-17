@@ -2,8 +2,12 @@ import Foundation
 
 public struct T3Error: LocalizedError {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// What T3 Code calls the problem, when it says.
+    let code: String?
+    public init(_ message: String, code: String? = nil) { (self.message, self.code) = (message, code) }
     public var errorDescription: String? { message }
+    /// The thread isn't there, so trying again won't help. Anything else, such as T3 Code being closed, may pass.
+    public var isMissingThread: Bool { code == "thread_not_found" }
 }
 
 /// Drives T3 Code through its `t3` command, which already knows how to reach the running app.
