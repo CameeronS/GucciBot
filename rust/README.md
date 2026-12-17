@@ -18,6 +18,7 @@ cargo run --example live -- /tmp/some-folder           # a short talk with the r
 ```sh
 cargo run -p t3bot                                     # the real thing
 cargo run -p t3bot -- --demo chat                      # one screen in a made-up state, without T3 Code
+cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
 cargo build --release -p t3bot                         # a small program, without the demos
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 ```

@@ -5,5 +5,6 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-platform_version,macos,11.0,15.0");
     }
     println!("cargo:rerun-if-changed=icons");
+    println!("cargo:rerun-if-changed=Info.plist");
     tauri_build::build()
 }

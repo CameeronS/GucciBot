@@ -2,6 +2,8 @@
 //! the `Voice`. Everything else works the same on top of them, also with made-up ones in the tests.
 //! All sound that's heard is one channel of 16,000 samples a second, which is what the speech models expect.
 
+pub mod line;
+
 use std::sync::Arc;
 
 pub const RATE: usize = 16_000;

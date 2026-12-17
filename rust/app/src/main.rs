@@ -121,6 +121,9 @@ fn main() {
             std::fs::write(file, serde_json::to_vec(&demo::shots()).unwrap()).unwrap();
             return;
         }
+        if args.iter().any(|it| it == "--try-line") {
+            return voice::line::try_out().unwrap_or_else(|error| println!("{error}"));
+        }
         value("--demo").map(|name| demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name"))
     };
     let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
