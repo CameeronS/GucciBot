@@ -190,5 +190,6 @@ fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error
         Some("settings") => windows::settings(app),
         _ => windows::open_chat(app)?,
     }
+    windows::show_icon(app, &shot.view);
     Ok(())
 }

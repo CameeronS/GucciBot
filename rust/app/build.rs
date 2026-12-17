@@ -4,5 +4,6 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
         println!("cargo:rustc-link-arg-bins=-Wl,-platform_version,macos,11.0,15.0");
     }
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::build()
 }
