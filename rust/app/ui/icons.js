@@ -37,6 +37,7 @@ const shapes = {
   // For Windows, which has no buttons of its own on our windows.
   minimize: { line: 1, paths: html`<path d="M7 12H17" />` },
   maximize: { line: 1, paths: html`<rect x="7.5" y="7.5" width="9" height="9" rx="1.2" />` },
+  restore: { line: 1, paths: html`<rect x="7" y="9.5" width="7.5" height="7.5" rx="1.2" /><path d="M9.6 7.4A1.6 1.6 0 0 1 10.6 7H15A2 2 0 0 1 17 9V13.4A1.6 1.6 0 0 1 16.6 14.4" />` },
   close: { line: 1, paths: html`<path d="M7.5 7.5L16.5 16.5M16.5 7.5L7.5 16.5" />` },
 };
 

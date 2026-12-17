@@ -8,7 +8,7 @@ use tauri::{
     AppHandle, Emitter, Manager, Wry,
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, SubmenuBuilder},
-    tray::TrayIconBuilder,
+    tray::{TrayIcon, TrayIconBuilder},
 };
 
 use crate::{
@@ -132,6 +132,19 @@ pub fn open_on_bar(app: &AppHandle, what: &str) -> tauri::Result<()> {
     }
 }
 
+/// On Windows a click opens the chat and a right-click the menu. A Mac has the menu for both.
+fn make_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
+    let tray = TrayIconBuilder::with_id("tray");
+    #[cfg(windows)]
+    let tray = tray.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
+        use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            windows::chat(tray.app_handle());
+        }
+    });
+    tray.build(app)
+}
+
 /// What the tray shows now. The view changes with every word of a reply, and the menu rarely does.
 static SHOWN: Mutex<Option<(Vec<Item>, &'static Drawing, bool)>> = Mutex::new(None);
 
@@ -144,7 +157,7 @@ pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
     }
     let tray = match app.tray_by_id("tray") {
         Some(tray) => tray,
-        None => TrayIconBuilder::with_id("tray").build(app)?,
+        None => make_tray(app)?,
     };
     tray.set_menu(Some(menu(app, &new.0)?))?;
     tray.set_icon_templated(Some(draw(new.1)))?;

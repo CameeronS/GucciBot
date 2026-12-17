@@ -14,7 +14,7 @@ function Settings({ view, open }) {
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
   return html`
     <div class="settings form">
-      <header data-tauri-drag-region><${WindowButtons} canMaximize=${false} /></header>
+      <header data-tauri-drag-region><${WindowButtons} canResize=${false} /></header>
       <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
       <div class="scroll">${page === "general" ? html`<${General} view=${view} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} />`}</div>

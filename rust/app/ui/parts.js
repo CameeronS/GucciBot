@@ -175,10 +175,22 @@ export function grow(text, most) {
   text.style.height = `${Math.min(most, text.scrollHeight)}px`;
 }
 
-/** The window's own buttons, where the system doesn't draw them. */
-export const WindowButtons = ({ canMaximize = true }) => isMac ? null : html`
-  <div class="window-buttons">
+function SizeButtons() {
+  const [isMaximized, setMaximized] = useState(false), name = isMaximized ? "Restore" : "Maximize";
+  useEffect(() => {
+    const look = () => thisWindow?.isMaximized().then(setMaximized);
+    look();
+    addEventListener("resize", look);
+    return () => removeEventListener("resize", look);
+  }, []);
+  return html`
     <button aria-label="Minimize" onClick=${() => thisWindow?.minimize()}><${Icon} name="minimize" size=${15} /></button>
-    ${canMaximize && html`<button aria-label="Maximize" onClick=${() => thisWindow?.toggleMaximize()}><${Icon} name="maximize" size=${15} /></button>`}
+    <button aria-label=${name} onClick=${() => thisWindow?.toggleMaximize()}><${Icon} name=${name.toLowerCase()} size=${15} /></button>`;
+}
+
+/** The window's own buttons, where the system doesn't draw them. */
+export const WindowButtons = ({ canResize = true }) => isMac ? null : html`
+  <div class="window-buttons">
+    ${canResize && html`<${SizeButtons} />`}
     <button class="close" aria-label="Close" onClick=${() => thisWindow?.close()}><${Icon} name="close" size=${15} /></button>
   </div>`;

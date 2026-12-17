@@ -123,11 +123,19 @@ pub fn show_icon(app: &AppHandle, view: &View) {
     #[cfg(windows)]
     if let Some(chat) = app.get_webview_window("main") {
         let picture = icon.and_then(|png| image::load_from_memory(&png).ok());
-        // Larger ones only take memory.
-        let own = picture.map(|it| it.resize(256, 256, image::imageops::FilterType::CatmullRom).into_rgba8());
+        // Windows makes it smaller itself, but not well when it's much too large.
+        let own = picture.map(|it| it.resize(64, 64, image::imageops::FilterType::CatmullRom).into_rgba8());
         let own = own.map(|it| tauri::image::Image::new_owned(it.to_vec(), it.width(), it.height()));
         if let Some(icon) = own.or_else(|| app.default_window_icon().cloned().map(|it| it.to_owned())) {
             _ = chat.set_icon(icon);
+            // That's only the small one, and the taskbar wants a large one.
+            if let Ok(window) = chat.hwnd() {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, SendMessageW, WM_GETICON, WM_SETICON};
+                unsafe {
+                    let icon = SendMessageW(window.0, WM_GETICON, ICON_SMALL as usize, 0);
+                    SendMessageW(window.0, WM_SETICON, ICON_BIG as usize, icon);
+                }
+            }
         }
     }
 }
