@@ -17,6 +17,7 @@ mod tests;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::HashMap,
+    mem,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
     rc::Rc,
@@ -216,6 +217,11 @@ impl Bot {
         self.shown.icons.lock().unwrap().get(id).cloned()
     }
 
+    /// How the app looks while this is the current bot, as a PNG. None for the app's own look.
+    pub fn app_icon(&self, bot: &Profile) -> Option<Arc<[u8]>> {
+        self.icon(&bot.id).or_else(|| (bot.color > 0).then(|| icon::face(bot).into()))
+    }
+
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
         _ = self.jobs.send(Box::new(job));
     }
@@ -385,7 +391,10 @@ impl Bots {
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 state.view.clone()
             };
-            *self.shown.view.lock().unwrap() = view.clone();
+            let before = mem::replace(&mut *self.shown.view.lock().unwrap(), view.clone());
+            if view == before {
+                continue;
+            }
             (self.tell)(Change::View(Box::new(view)));
             sleep(FRAME).await;
         }
@@ -643,6 +652,9 @@ impl Bots {
         let current = self.now().current().to_string();
         match act {
             Act::Type { text } => {
+                if self.now().view.draft.text.is_empty() {
+                    self.get_ready();
+                }
                 // Windows that open later still get it, but nobody hears of it.
                 self.shown.view.lock().unwrap().draft.text = text.clone();
                 self.state.borrow_mut().view.draft.text = text;

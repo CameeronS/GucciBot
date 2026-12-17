@@ -89,7 +89,7 @@ pub struct Model {
     pub provider: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub phase: Phase,
     /// The current bot's conversation.

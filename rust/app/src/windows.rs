@@ -2,7 +2,10 @@
 //! All of this runs on the main thread.
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     thread,
     time::Duration,
 };
@@ -17,7 +20,7 @@ use tauri::{
 use crate::{
     bot::{Attachment, Bot},
     menus,
-    view::{Act, Phase},
+    view::{Act, Phase, View},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -74,6 +77,11 @@ pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
     let _chat = open(window)?;
+    // A new window starts with the app's own icon.
+    #[cfg(windows)]
+    {
+        *WORN.lock().unwrap() = None;
+    }
     // The plugin that remembers its place on Windows would take a full screen for its usual size.
     #[cfg(target_os = "macos")]
     {
@@ -82,6 +90,38 @@ pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
         ns_window(&_chat).setFrameAutosaveName(name);
     }
     Ok(())
+}
+
+/// The bot the icon shows, and which icon of its own it has.
+static WORN: Mutex<Option<(String, Option<u64>)>> = Mutex::new(None);
+
+/// The Dock and the taskbar show the current bot while the app is open.
+pub fn show_icon(app: &AppHandle, view: &View) {
+    let bot = view.roster.current();
+    let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
+    let new = Some((bot.id.clone(), own));
+    if std::mem::replace(&mut *WORN.lock().unwrap(), new.clone()) == new {
+        return;
+    }
+    let icon = app.state::<Bot>().app_icon(bot);
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{AnyThread, MainThreadMarker};
+        use objc2_app_kit::{NSApplication, NSImage};
+        let Some(main) = MainThreadMarker::new() else { return };
+        let icon = icon.and_then(|png| NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(&png)));
+        NSApplication::sharedApplication(main).setApplicationIconImage(icon.as_deref());
+    }
+    #[cfg(windows)]
+    if let Some(chat) = app.get_webview_window("main") {
+        let picture = icon.and_then(|png| image::load_from_memory(&png).ok());
+        // Larger ones only take memory.
+        let own = picture.map(|it| it.resize(256, 256, image::imageops::FilterType::CatmullRom).into_rgba8());
+        let own = own.map(|it| tauri::image::Image::new_owned(it.to_vec(), it.width(), it.height()));
+        if let Some(icon) = own.or_else(|| app.default_window_icon().cloned().map(|it| it.to_owned())) {
+            _ = chat.set_icon(icon);
+        }
+    }
 }
 
 /// Brings the chat to the front.

@@ -217,10 +217,15 @@ pub fn mark(png: &[u8]) -> u32 {
     u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]])
 }
 
+/// The bot's own face.
+pub fn face(bot: &Profile) -> &'static [u8] {
+    FACES[bot.color % COLORS]
+}
+
 /// A small picture of the bot for T3 Code, saved in its folder. The file name depends on the picture, because T3 Code
 /// holds on to one it has seen.
 pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<String> {
-    let mut png = FACES[bot.color % COLORS].to_vec();
+    let mut png = face(bot).to_vec();
     if let Some(icon) = icon {
         let icon = image::load_from_memory(icon).map_err(unusable)?.resize(128, 128, FilterType::CatmullRom);
         png.clear();

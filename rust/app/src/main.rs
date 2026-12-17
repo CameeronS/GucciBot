@@ -91,6 +91,7 @@ fn react(app: &AppHandle, change: Change) {
         Change::View(view) => {
             _ = to.emit("view", &*view);
             _ = menus::show(&to, &view, false);
+            windows::show_icon(&to, &view);
             windows::follow_call(&to, view.is_hands_free);
         }
         Change::Level(level) => _ = to.emit("level", level),

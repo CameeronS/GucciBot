@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -45,6 +45,8 @@ struct Threads {
     is_slow: AtomicBool,
     is_failing: AtomicBool,
     is_signed_out: AtomicBool,
+    /// How often the list of threads was asked for.
+    looks: AtomicUsize,
 }
 
 impl Threads {
@@ -95,6 +97,7 @@ impl Threads {
                 json!({"thread": state, "items": items})
             }
             "t3_thread_list" => {
+                self.looks.fetch_add(1, SeqCst);
                 let thread = json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
                     "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"});
                 json!({"threads": [thread]})
@@ -147,6 +150,7 @@ impl World {
             is_slow: false.into(),
             is_failing: false.into(),
             is_signed_out: false.into(),
+            looks: 0.into(),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
@@ -564,6 +568,19 @@ async fn words_for_a_thread_get_there_and_its_news_comes_back() {
     world.wait("the thread", |view| view.contact.is_some()).await;
     world.act(Act::TalkTo { thread: None });
     world.wait("the bot", |view| view.contact.is_none()).await;
+}
+
+#[tokio::test]
+async fn starting_to_type_looks_at_the_threads_again() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    world.wait("the threads", |view| !view.contacts.is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = world.threads.looks.load(SeqCst);
+    world.act(Act::Type { text: "H".into() });
+    world.until("a new look", || world.threads.looks.load(SeqCst) == before + 2).await;
+    world.act(Act::Type { text: "He".into() });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(world.threads.looks.load(SeqCst), before + 2);
 }
 
 #[tokio::test]
