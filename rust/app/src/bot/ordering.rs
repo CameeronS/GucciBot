@@ -32,7 +32,7 @@ impl Bots {
         self: &Rc<Self>, orders: Vec<Order>, speaker: &str, brain: &Brain, input: Input,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
-        let owner = self.now().turn.clone();
+        let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
         async move {
             if brain.is_signed_out() {
                 this.sign_out();
@@ -50,7 +50,9 @@ impl Bots {
                 if !can_retry {
                     why += " It may have arrived all the same, so don't send it again unless the user agrees.";
                 }
-                state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() });
+                if state.restarts.get(&speaker).copied() == before {
+                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() });
+                }
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
             // An icon or voice right after a new bot is for that bot.
@@ -179,22 +181,28 @@ impl Bots {
             if is_still_here() {
                 let question = asked.question().join(" ");
                 this.ask_about(asked, &question);
-            } else {
+            } else if this.restarts_of(&speaker) == before {
                 this.report(&asked, "The user was busy, so they haven't been asked.");
             }
         }
     }
 
+    fn restarts_of(&self, bot: &str) -> Option<usize> {
+        self.now().restarts.get(bot).copied()
+    }
+
     /// Gives a message to another bot, which thinks about it on its own while the user carries on.
     fn send(self: &Rc<Self>, message: String, sender: Profile, receiver: Profile, input: Input) {
         self.change().exchanges += 1;
-        let this = self.clone();
+        let (this, before) = (self.clone(), self.restarts_of(&sender.id));
         self.spawn(async move {
             let text = match this.ask_another(&message, &sender, &receiver, &input).await {
                 Ok(answer) => answer,
                 Err(error) => format!("It couldn't be reached: {error}"),
             };
-            this.change().answers.add(Answer { to: sender.id, from: receiver.name, text });
+            if this.restarts_of(&sender.id) == before {
+                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text });
+            }
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
             let is_here = || this.now().current() == receiver.id && this.now().view.phase == Phase::Ready;
             let brain = this.now().brains.get(&receiver.id).cloned().filter(|_| is_here());

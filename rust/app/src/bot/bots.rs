@@ -216,7 +216,13 @@ impl Bots {
             let state = &mut *self.change();
             (state.view.contact, state.view.problem, state.view.lines) = (None, None, vec![]);
             state.view.phase = Phase::Loading("Starting a new conversation…".into());
-            state.current().to_string()
+            // Nothing of the old conversation belongs in the new one.
+            let id = state.current().to_string();
+            (state.interruption, state.put_through) = (None, None);
+            *state.restarts.entry(id.clone()).or_default() += 1;
+            state.answers.remove_all(|answer| answer.to == id);
+            state.undelivered.retain(|order| order.to != id);
+            id
         };
         self.start_turn(async move |this| {
             let bots = this.clone();

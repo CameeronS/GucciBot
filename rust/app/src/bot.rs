@@ -273,6 +273,8 @@ struct State {
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
     undelivered: Vec<Undelivered>,
+    /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
+    restarts: HashMap<String, usize>,
     /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't go
     /// round in circles. After that it hears what failed along with the user's next words.
     has_retried: bool,
@@ -305,6 +307,7 @@ impl State {
             answers: Pending::default(),
             exchanges: 0,
             undelivered: vec![],
+            restarts: HashMap::new(),
             has_retried: false,
             deletion: None,
             waiting_for_answer: None,
