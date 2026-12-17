@@ -21,6 +21,7 @@ cargo run -p t3bot -- --demo chat                      # one screen in a made-up
 cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
 cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p t3bot                         # a small program, without the demos
+./app/bundle.sh /tmp                                   # "T3Bot Preview.app", which can use the microphone (Mac)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 ```
 
