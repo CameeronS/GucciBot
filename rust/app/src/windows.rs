@@ -90,10 +90,11 @@ pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
     {
         *WORN.lock().unwrap() = None;
     }
-    // The plugin that remembers its place on Windows would take a full screen for its usual size.
+    // The plugin that remembers its place on Windows would take a full screen for its usual size. The name is the
+    // Swift app's, so the chat opens where that one was.
     #[cfg(target_os = "macos")]
     {
-        let name = objc2_foundation::ns_string!("chat");
+        let name = objc2_foundation::ns_string!("main");
         ns_window(&_chat).setFrameUsingName(name);
         ns_window(&_chat).setFrameAutosaveName(name);
     }
@@ -382,13 +383,18 @@ fn saved(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("bar.json"))
 }
 
-/// Puts the bar where the user left it, or at the top of the chat's screen.
+/// Puts the bar where the user left it, here or in the Swift app, or at the top of the chat's screen.
 fn place(bar: &WebviewWindow) {
     let Ok(now) = area(bar) else { return };
     let app = bar.app_handle();
     let left = saved(app).and_then(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok());
     if let Some((x, y)) = left {
         return put(bar, Area { x, y, ..now });
+    }
+    #[cfg(target_os = "macos")]
+    if let Some((x, y)) = crate::swift::call_bar() {
+        ns_window(bar).setFrameOrigin(objc2_foundation::NSPoint::new(x, y));
+        return put(bar, area(bar).unwrap_or(now));
     }
     let screen = app.get_webview_window("main").and_then(|chat| chat.current_monitor().ok()?);
     let Some(screen) = screen.or_else(|| bar.primary_monitor().ok()?) else { return };

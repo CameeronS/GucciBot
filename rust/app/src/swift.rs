@@ -41,3 +41,10 @@ impl Saved {
         Some(self.get(key)?.downcast::<NSNumber>().ok()?.doubleValue())
     }
 }
+
+/// Where the user left the call bar: its bottom left corner, the way AppKit counts from the bottom of the main screen.
+pub fn call_bar() -> Option<(f64, f64)> {
+    let spot = Saved::read(DOMAIN)?.text("callBarPosition")?;
+    let (x, y) = spot.trim_matches(['{', '}']).split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
