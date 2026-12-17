@@ -1,6 +1,11 @@
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, client::Snapshot, orders::ThreadRef};
@@ -34,25 +39,128 @@ pub type Save = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 pub type Tell = Arc<dyn Fn(News) -> Later<()> + Send + Sync>;
 
 /// Keeps an eye on threads the user is waiting for, and says when one finishes or needs an answer.
+/// Copies watch the same threads.
 #[derive(Clone)]
-pub struct Watcher {}
+pub struct Watcher {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    look: Look,
+    save: Save,
+    tell: Tell,
+    state: Mutex<State>,
+}
+
+struct State {
+    watches: Vec<Watch>,
+    is_watching: bool,
+}
 
 impl Watcher {
-    /// `saved` is what `save` was last given, so a wait survives restarting the app.
-    pub fn new(_saved: Option<&[u8]>, _look: Look, _save: Save, _tell: Tell) -> Self {
-        todo!()
+    /// `saved` is what `save` was last given, so a wait survives restarting the app. `save` must not call back here.
+    pub fn new(saved: Option<&[u8]>, look: Look, save: Save, tell: Tell) -> Self {
+        let watches = saved.and_then(|data| serde_json::from_slice(data).ok()).unwrap_or_default();
+        Self { shared: Arc::new(Shared { look, save, tell, state: Mutex::new(State { watches, is_watching: false }) }) }
     }
 
-    pub fn add(&self, _thread: ThreadRef) {
-        todo!()
+    pub fn add(&self, thread: ThreadRef) {
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            state.watches.retain(|watch| watch.thread != thread);
+            state.watches.push(Watch { thread, since: Timestamp::now(), told: None, has_asked: false });
+            self.shared.store(&state);
+        }
+        self.start();
     }
 
     pub fn start(&self) {
-        todo!()
+        let mut state = self.shared.state.lock().unwrap();
+        if state.is_watching || state.watches.is_empty() {
+            return;
+        }
+        state.is_watching = true;
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                shared.check().await;
+                // One lock for both, so a watch added right now either keeps this going or starts it again.
+                let mut state = shared.state.lock().unwrap();
+                if state.watches.is_empty() {
+                    state.is_watching = false;
+                    return;
+                }
+            }
+        });
+    }
+}
+
+impl Shared {
+    async fn check(&self) {
+        let watches = self.state.lock().unwrap().watches.clone();
+        for watch in watches {
+            let snapshot = (self.look)(watch.thread.clone()).await.ok();
+            if let Some(news) = self.update(&watch, snapshot.as_ref()) {
+                (self.tell)(news).await;
+            }
+        }
+    }
+
+    fn update(&self, watch: &Watch, snapshot: Option<&Snapshot>) -> Option<News> {
+        let mut state = self.state.lock().unwrap();
+        // It may have been replaced or dropped while we were looking.
+        let index = state.watches.iter().position(|other| other == watch)?;
+        let (next, news) = step(watch, snapshot, Timestamp::now());
+        match next {
+            Some(next) if next == *watch => return None,
+            Some(next) => state.watches[index] = next,
+            None => {
+                state.watches.remove(index);
+            }
+        }
+        self.store(&state);
+        news
+    }
+
+    /// Takes the locked state, so that saves happen in the order things changed.
+    fn store(&self, state: &State) {
+        if let Ok(data) = serde_json::to_vec(&state.watches) {
+            (self.save)(data);
+        }
     }
 }
 
 /// What one look means: the watch to carry on with, if any, and anything worth saying.
-pub fn step(_watch: &Watch, _snapshot: Option<&Snapshot>, _now: Timestamp) -> (Option<Watch>, Option<News>) {
-    todo!()
+pub fn step(watch: &Watch, snapshot: Option<&Snapshot>, now: Timestamp) -> (Option<Watch>, Option<News>) {
+    if now.duration_since(watch.since) > SignedDuration::from_hours(24) {
+        return (None, None);
+    }
+    let mut next = watch.clone();
+    let Some(Snapshot { thread, messages }) = snapshot else { return (Some(next), None) };
+    let news = |needs_answer| {
+        let last = messages.iter().rfind(|message| message.role == "assistant" && message.run_id == thread.latest_run_id);
+        News {
+            thread: watch.thread.clone(),
+            name: thread.title.clone().unwrap_or_else(|| "That thread".into()),
+            needs_answer,
+            status: thread.status.clone(),
+            text: last.map(|message| message.text.clone()).unwrap_or_default(),
+        }
+    };
+    if thread.pending_request_count.unwrap_or(0) > 0 {
+        next.has_asked = true;
+        return (Some(next), (!watch.has_asked).then(|| news(true)));
+    }
+    next.has_asked = false;
+    if !["completed", "failed", "interrupted", "cancelled", "rolled_back", "idle"].contains(&thread.status.as_str()) {
+        return (Some(next), None);
+    }
+    // Work left running in the background will wake the thread again, so stay for that.
+    let is_done = thread.pending_background_tasks.as_ref().is_none_or(Vec::is_empty);
+    if thread.latest_run_id.is_some() && thread.latest_run_id == watch.told {
+        return ((!is_done).then_some(next), None);
+    }
+    next.told = thread.latest_run_id.clone();
+    ((!is_done).then_some(next), Some(news(false)))
 }

@@ -1,4 +1,7 @@
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use uuid::Uuid;
 
 /// One of the user's bots: who it is, and the T3 Code thread it thinks in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,8 +31,19 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn new(_name: &str, _voice: &str) -> Self {
-        todo!()
+    pub fn new(name: &str, voice: &str) -> Self {
+        Self {
+            id: format!("{:X}", Uuid::new_v4().hyphenated()),
+            name: name.into(),
+            job: String::new(),
+            voice: voice.into(),
+            model: None,
+            thread: None,
+            taught: None,
+            placed: None,
+            shown: None,
+            color: 0,
+        }
     }
 }
 
@@ -44,8 +58,8 @@ pub struct Roster {
 }
 
 impl Roster {
-    pub fn new(_first: Profile) -> Self {
-        todo!()
+    pub fn new(first: Profile) -> Self {
+        Self { current_id: first.id.clone(), bots: vec![first] }
     }
 
     pub fn bots(&self) -> &[Profile] {
@@ -53,41 +67,74 @@ impl Roster {
     }
 
     pub fn current(&self) -> &Profile {
-        todo!()
+        self.get(&self.current_id).unwrap_or(&self.bots[0])
     }
 
     pub fn current_mut(&mut self) -> &mut Profile {
-        todo!()
+        let index = self.bots.iter().position(|bot| bot.id == self.current_id).unwrap_or(0);
+        &mut self.bots[index]
     }
 
-    pub fn get(&self, _id: &str) -> Option<&Profile> {
-        todo!()
+    pub fn get(&self, id: &str) -> Option<&Profile> {
+        self.bots.iter().find(|bot| bot.id == id)
     }
 
-    pub fn get_mut(&mut self, _id: &str) -> Option<&mut Profile> {
-        todo!()
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Profile> {
+        self.bots.iter_mut().find(|bot| bot.id == id)
     }
 
     pub fn others(&self) -> Vec<&Profile> {
-        todo!()
+        self.bots.iter().filter(|bot| bot.id != self.current_id).collect()
     }
 
     /// The bot with this name, whatever its case or accents.
-    pub fn named(&self, _name: &str) -> Option<&Profile> {
-        todo!()
+    pub fn named(&self, name: &str) -> Option<&Profile> {
+        let name = plain(name);
+        self.bots.iter().find(|bot| plain(&bot.name) == name)
     }
 
-    pub fn choose(&mut self, _id: &str) {
-        todo!()
+    pub fn choose(&mut self, id: &str) {
+        if self.get(id).is_some() {
+            self.current_id = id.into();
+        }
     }
 
     /// Adds a bot that thinks with the same model as the current one, and looks and sounds like none of the others.
-    pub fn add(&mut self, _name: &str, _job: &str, _voice: Option<&str>, _voices: &[&str]) -> &Profile {
-        todo!()
+    pub fn add(&mut self, name: &str, job: &str, voice: Option<&str>, voices: &[&str]) -> &Profile {
+        let free = voices.iter().copied().find(|voice| self.bots.iter().all(|bot| bot.voice != *voice));
+        let mut new = Profile::new(name, voice.or(free).unwrap_or(&self.current().voice));
+        new.job = job.into();
+        new.model = self.current().model.clone();
+        new.color = (0..COLORS).find(|color| self.bots.iter().all(|bot| bot.color != *color)).unwrap_or(self.bots.len() % COLORS);
+        self.bots.push(new);
+        &self.bots[self.bots.len() - 1]
     }
 
     /// The last bot always stays.
-    pub fn remove(&mut self, _id: &str) {
-        todo!()
+    pub fn remove(&mut self, id: &str) {
+        if self.bots.len() < 2 {
+            return;
+        }
+        self.bots.retain(|bot| bot.id != id);
+        if self.current_id == id {
+            self.current_id = self.bots[0].id.clone();
+        }
     }
+}
+
+/// A name without case or accents, the way Foundation compares them. It only takes a letter apart when its
+/// base is Latin, Greek or Cyrillic: が isn't か.
+fn plain(name: &str) -> String {
+    let is_mark = |c: &char| matches!(c.general_category(), GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark);
+    let letters = name.nfc().filter(|c| !is_mark(c));
+    letters.map(|c| c.nfd().next().filter(|base| *base < '\u{510}').unwrap_or(c)).map(fold).collect()
+}
+
+/// Down, up and down again, so that ẞ, ß and SS all end as ss.
+fn fold(letter: char) -> String {
+    // Its capital is I, but it isn't an i.
+    if letter == 'ı' {
+        return letter.into();
+    }
+    letter.to_lowercase().collect::<String>().to_uppercase().to_lowercase()
 }

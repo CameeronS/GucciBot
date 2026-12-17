@@ -211,9 +211,18 @@ fn sign_in_form() {
 /// What the Swift app has saved opens here, and what is saved here opens there.
 #[test]
 fn saved_files() {
+    // 1 and 1.0 are the same number in JSON, but not to serde.
+    fn plain(value: Value) -> Value {
+        match value {
+            Value::Number(number) => number.as_f64().into(),
+            Value::Array(all) => all.into_iter().map(plain).collect(),
+            Value::Object(all) => all.into_iter().map(|(name, value)| (name, plain(value))).collect(),
+            other => other,
+        }
+    }
     fn back_and_forth<T: DeserializeOwned + serde::Serialize>(saved: &Value) -> T {
         let value: T = serde_json::from_str(text(saved)).unwrap();
-        assert_eq!(serde_json::to_value(&value).unwrap(), serde_json::from_str::<Value>(text(saved)).unwrap());
+        assert_eq!(plain(serde_json::to_value(&value).unwrap()), plain(serde_json::from_str(text(saved)).unwrap()));
         value
     }
     let saved = &GOLDEN["saved"];
