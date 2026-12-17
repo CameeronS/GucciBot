@@ -109,6 +109,9 @@ import Testing
     #expect(Order.read("(back)\nI'm here.", final: true).orders == [.back])
     #expect(Order.read("(back) I'm here.", final: true) == .init(speech: "I'm here.", orders: [.back]))
     #expect(Order.read("(tell t1) Hi.\nBye.", final: true).orders == [.tell(.init(id: "t1"), "Hi.\nBye.")])
+    #expect(Order.read("(name Captain Max)\n(icon https://a.b/fox_(red).svg?height=512)\nBetter?", final: true)
+        == .init(speech: "Better?", orders: [.name("Captain Max"), .icon("https://a.b/fox_(red).svg?height=512")]))
+    #expect(Order.read("(icon fox.svg) Better (I think)?", final: true) == .init(speech: "Better (I think)?", orders: [.icon("fox.svg")]))
     #expect(Order.read("(not for me)", final: true) == .init(speech: "(not for me)"))
 }
 

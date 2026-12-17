@@ -20,10 +20,11 @@ whichever way suits you:
 
 - **Hotkey:** hold **Control-Option-Space** in any app, talk, and let go. You can change it in settings.
 - **Button:** click **Talk**, then **Send**.
-- **Hands-free:** turn it on and just talk. T3Bot replies once you pause, and closes the microphone
-  while it answers. It turns itself off after five quiet minutes, and is always off when the app starts.
+- **Hands-free:** turn it on and talk like you're on the phone. T3Bot replies once you pause, and you can
+  talk over it to cut in. "Mm-hm" and "okay" don't stop it. It turns itself off after five quiet minutes,
+  and is always off when the app starts.
 
-Press the hotkey while T3Bot is talking to interrupt it. Settings for the brain, voice, hotkey and
+The hotkey also interrupts T3Bot while it's talking. Settings for the brain, voice, hotkey and
 pause length sit beside the conversation. Closing the window leaves T3Bot in the menu bar.
 
 ### Talk to your threads
@@ -36,6 +37,13 @@ T3Bot" or 15 minutes pass. The window always shows who you're talking to, and yo
 - **Answers:** T3Bot speaks up with a short version when the thread finishes or needs you. Say "let me
   know when it's done" to wait for any other thread. You can turn speaking up off in settings.
 - **Other machines:** threads on linked machines work the same way, once you've pressed Connect.
+
+### Make it yours
+
+Say "call yourself Max, and find a fox for your icon". The brain finds a picture, usually on
+[Iconify](https://iconify.design) or elsewhere on the web, or draws one, and T3Bot wears it in its window and in the Dock
+while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
+or use settings, to undo it.
 
 ### Make it fast
 
@@ -60,8 +68,11 @@ any message you type in T3 Code, and counts toward that plan's limits.
 
 - **The brain has full access.** Threads started by the `t3` command run in T3 Code's full access
   mode. T3Bot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
-- **Hands-free hears the whole room.** Everything it picks up goes to the brain as text. The brain is
-  told to ignore what isn't meant for it, but it can guess wrong.
+- **Hands-free hears the whole room.** Speech from a TV or another person goes to the brain as text too. The
+  brain is told to ignore what isn't meant for it, but it can guess wrong. With a TV on, press
+  **Microphone Mode…** in settings and pick Voice Isolation, or use the hotkey instead.
+- **It doesn't hear itself.** In hands-free mode macOS removes T3Bot's voice from the microphone. A little can
+  still get through, so T3Bot also ignores anything too faint to be you or that matches its own words.
 - **Your chat with T3Bot stays in T3Bot.** It is a T3 Code thread underneath, so T3Bot snoozes it while
   you talk and archives it after two quiet minutes. You can still find it in T3 Code under Settings,
   Archive. This needs the direct connection. Without it, the chat shows in T3 Code's sidebar.
@@ -85,6 +96,8 @@ build/T3Bot.app/Contents/MacOS/T3Bot --self-test "What's running right now?"
 
 The self-test runs the whole loop with no microphone or sound, using a real T3 Code thread. Set
 `T3BOT_MODEL=codex/gpt-6.1-terra` to try another brain, or add `--no-brain` to test only the speech parts.
+`--call` plays a whole hands-free call, with interruptions, over a pretend line. `--line` is the one test
+that uses the real microphone and speakers: it talks out loud and checks that it doesn't interrupt itself.
 `swift run T3Bot --snapshot some/folder` draws the window in a few states.
 
 ## License

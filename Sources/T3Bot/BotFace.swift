@@ -98,9 +98,16 @@ private struct Blinks: TimelineSchedule {
 
 struct LiveFace: View {
     var mood: BotFace.Mood
+    var icon: NSImage?
     @ObservedObject var meter: Meter
 
-    var body: some View { BotFace(mood: mood, level: Double(meter.level)) }
+    var body: some View {
+        if let icon {
+            IconFace(icon: icon, mood: mood, level: Double(meter.level))
+        } else {
+            BotFace(mood: mood, level: Double(meter.level))
+        }
+    }
 }
 
 /// `T3Bot --make-icon folder.iconset` draws the app icon, so the icon and the bot always match.

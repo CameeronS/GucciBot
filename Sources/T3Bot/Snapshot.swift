@@ -14,10 +14,14 @@ enum Snapshot {
             .init(isUser: true, text: "Start a thread in my app project to fix the login bug, and use Codex."),
             .init(isUser: false, text: "I started a thread called Fix login bug in your app project, using Codex. I'll leave it running, so ask me about it whenever you like."),
         ]
+        let fox = try? NSImage(data: Data(contentsOf: URL(fileURLWithPath: folder).appending(path: "icon.png")))
+        let renamed = Bot(demo: .listening, lines: talk)
+        renamed.show("Max", fox)
         let states: [(String, Bot, CGSize, NSAppearance.Name)] = [
             ("empty", Bot(demo: .ready, lines: []), .init(width: 820, height: 600), .darkAqua),
             ("talking", Bot(demo: .speaking, lines: talk), .init(width: 820, height: 600), .darkAqua),
             ("hands-free-light", Bot(demo: .listening, lines: talk, handsFree: true), .init(width: 820, height: 600), .aqua),
+            ("renamed", renamed, .init(width: 820, height: 600), .darkAqua),
             ("broken-small", Bot(demo: .broken("I need the microphone. Allow T3Bot in System Settings, Privacy & Security, Microphone."), lines: []), .init(width: 671, height: 420), .aqua),
         ]
         Task {

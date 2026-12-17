@@ -11,6 +11,8 @@ final class Mouth {
     private let tts: Phonon
     private let player = StreamPlayer()
     private var tasks: [Task<Void, Never>] = []
+    private var sentences: [String] = []
+    private var replyStart = 0
 
     private init(tts: Phonon) {
         self.tts = tts
@@ -30,6 +32,8 @@ final class Mouth {
 
     func say(_ sentence: String, onStart: (@Sendable () -> Void)? = nil) {
         let previous = tasks.last
+        let number = sentences.count
+        sentences.append(sentence)
         tasks.append(Task { [tts, player] in
             await previous?.value
             if Task.isCancelled { return }
@@ -38,7 +42,7 @@ final class Mouth {
                 for try await chunk in tts.stream(sentence) {
                     if Task.isCancelled { return }
                     if !started { started = true; onStart?() }
-                    player.enqueue(chunk)
+                    player.enqueue(chunk, of: number)
                 }
             } catch { NSLog("T3Bot could not speak: \(error)") }
         })
@@ -49,6 +53,32 @@ final class Mouth {
         await tasks.last?.value
         while player.isPlaying, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
+
+    /// Whether it's talking or about to.
+    var isTalking: Bool { player.isPlaying }
+
+    func startReply() { replyStart = sentences.count }
+
+    /// The sentences of this reply that were heard, including the one being said now.
+    var heardOfReply: String {
+        let reached = min(player.reached + 1, sentences.count)
+        return reached > replyStart ? sentences[replyStart..<reached].joined(separator: " ") : ""
+    }
+
+    /// What it's saying now, with the sentences around it, to tell its own voice from someone else's.
+    var recentWords: String {
+        let now = player.reached
+        return sentences.indices.filter { (now - 2...now + 1).contains($0) }.map { sentences[$0] }.joined(separator: " ")
+    }
+
+    /// Opens the microphone on the same line as the voice, which is what lets macOS remove the voice
+    /// from what the microphone hears. It stays open, through every reply, until `hangUp()`.
+    func answer(_ onSound: @escaping @Sendable ([Float]) -> Void) async throws { try await player.openLine(onSound) }
+
+    func hangUp() { player.closeLine() }
+
+    /// Talks softly while it works out whether someone is cutting in.
+    func lower(_ isLow: Bool) { player.setLow(isLow) }
 
     func stop() {
         tasks.forEach { $0.cancel() }
@@ -74,14 +104,38 @@ final class StreamPlayer: @unchecked Sendable {
     private let format = AVAudioFormat(standardFormatWithSampleRate: Phonon.sampleRate, channels: 1)!
     private var engine: AVAudioEngine?
     private var node = AVAudioPlayerNode()
-    private var unheard: [AVAudioPCMBuffer] = []
+    private var unheard: [(buffer: AVAudioPCMBuffer, sentence: Int)] = []
+    private var lastReached = -1
+    private var onSound: (@Sendable ([Float]) -> Void)?
+    private var isLow = false
+    private var devices: [AudioDeviceID] = []
     private var generation = 0
     private var observer: NSObjectProtocol?
-    var isMuted = false
+    var isMuted = false { didSet { queue.async { self.engine?.mainMixerNode.outputVolume = self.isMuted ? 0 : 1 } } }
 
     var isPlaying: Bool { queue.sync { !unheard.isEmpty } }
 
-    func enqueue(_ samples: [Float]) {
+    /// The number of the sentence being heard, or of the last one that was.
+    var reached: Int { queue.sync { lastReached } }
+
+    func openLine(_ onSound: @escaping @Sendable ([Float]) -> Void) async throws {
+        try await withCheckedThrowingContinuation { done in
+            queue.async { [self] in
+                self.onSound = onSound
+                done.resume(with: Result {
+                    do { try start() } catch { self.onSound = nil; throw error }
+                })
+            }
+        }
+    }
+
+    func closeLine() { queue.async { self.onSound = nil; if self.unheard.isEmpty { self.close() } else { self.speakersChanged() } } }
+
+    func setLow(_ low: Bool) { queue.async { self.isLow = low; self.node.volume = self.volume } }
+
+    private var volume: Float { isLow ? 0.3 : 1 }
+
+    func enqueue(_ samples: [Float], of sentence: Int) {
         queue.async { [self] in
             guard !samples.isEmpty,
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
@@ -89,44 +143,107 @@ final class StreamPlayer: @unchecked Sendable {
             buffer.frameLength = AVAudioFrameCount(samples.count)
             samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
             if engine?.isRunning != true, !restart() { return }
-            unheard.append(buffer)
-            schedule(buffer)
+            unheard.append((buffer, sentence))
+            schedule(buffer, sentence)
         }
     }
 
-    func stop() { queue.async { self.unheard = []; self.close() } }
+    func stop() {
+        queue.async { [self] in
+            unheard = []
+            isLow = false
+            guard onSound != nil, engine?.isRunning == true else { return close() }
+            // Stay on the line.
+            generation += 1
+            node.stop()
+            node.volume = volume
+            node.play()
+        }
+    }
 
     /// Acts as if the speakers had just changed, for the self-test.
     func simulateChange() { queue.async { self.speakersChanged() } }
 
-    private func schedule(_ buffer: AVAudioPCMBuffer) {
+    private func schedule(_ buffer: AVAudioPCMBuffer, _ sentence: Int) {
         let scheduled = generation
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [self] _ in
-            queue.async { if scheduled == self.generation, !self.unheard.isEmpty { self.unheard.removeFirst() } }
+            queue.async {
+                guard scheduled == self.generation, !self.unheard.isEmpty else { return }
+                self.unheard.removeFirst()
+                if let now = self.unheard.first { self.lastReached = now.sentence }
+            }
         }
+        if unheard.count <= 1 { lastReached = sentence }
     }
 
     private func speakersChanged() {
+        if onSound != nil, devices == Self.currentDevices(), resume() { return }
         close()
         // With nothing left to say, the next sentence opens the new speakers.
-        if !unheard.isEmpty, !restart() { unheard = [] }
+        if !unheard.isEmpty || onSound != nil, !restart() { unheard = [] }
+    }
+
+    /// Starting echo removal makes macOS rearrange its audio, which stops the line it just opened. Building
+    /// a new one would set that off again, so pick the same one back up.
+    private func resume() -> Bool {
+        guard let engine, (try? engine.start()) != nil else { return false }
+        generation += 1
+        node.stop()
+        unheard.forEach { schedule($0.buffer, $0.sentence) }
+        node.play()
+        return true
+    }
+
+    private static func currentDevices() -> [AudioDeviceID] {
+        [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice].map { which in
+            var address = AudioObjectPropertyAddress(
+                mSelector: which, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var device = AudioDeviceID(), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+            return device
+        }
     }
 
     private func restart() -> Bool {
+        do { try start(); return true } catch { NSLog("T3Bot could not open the speakers: \(error)"); return false }
+    }
+
+    private func start() throws {
         close()
         let new = AVAudioEngine()
         node = AVAudioPlayerNode()
+        var speakers: AVAudioFormat?
+        if let onSound {
+            do {
+                try new.inputNode.setVoiceProcessingEnabled(true)
+                // Turning up quiet moments is how noise starts to sound like words.
+                new.inputNode.isVoiceProcessingAGCEnabled = false
+                new.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+                // Ask now: once the engine has been put together, this comes back empty.
+                let format = new.outputNode.outputFormat(forBus: 0)
+                if format.sampleRate > 0, format.channelCount > 0 { speakers = format }
+            } catch { NSLog("T3Bot has no echo removal here: \(error)") }
+            try Microphone.listen(new.inputNode, onSound)
+        }
         new.attach(node)
         new.connect(node, to: new.mainMixerNode, format: format)
+        // Echo removal won't start on the connection the engine makes by itself.
+        if let speakers { new.connect(new.mainMixerNode, to: new.outputNode, format: speakers) }
         new.mainMixerNode.outputVolume = isMuted ? 0 : 1
-        do { try new.start() } catch { NSLog("T3Bot could not open the speakers: \(error)"); return false }
+        devices = Self.currentDevices()
+        try new.start()
         engine = new
-        unheard.forEach(schedule)
+        node.volume = volume
+        unheard.forEach { schedule($0.buffer, $0.sentence) }
         node.play()
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: new, queue: nil
-        ) { [weak self] _ in self?.queue.async { self?.speakersChanged() } }
-        return true
+        ) { [weak self, weak new] _ in
+            self?.queue.async {
+                // macOS also sends this while echo removal settles in, when nothing has stopped.
+                if let self, let new, new === self.engine, !new.isRunning { self.speakersChanged() }
+            }
+        }
     }
 
     private func close() {
@@ -134,6 +251,7 @@ final class StreamPlayer: @unchecked Sendable {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         node.stop()
+        if onSound != nil { engine?.inputNode.removeTap(onBus: 0) }
         engine?.stop()
         engine = nil
     }
@@ -169,6 +287,7 @@ enum AppPaths {
     static let support = URL.applicationSupportDirectory.appending(path: "T3Bot", directoryHint: .isDirectory)
     static let credential = support.appending(path: "t3-code-sign-in.json")
     static let timings = support.appending(path: "timings.log")
+    static let icon = support.appending(path: "icon.png")
     static let brain = support.appending(path: "brain", directoryHint: .isDirectory)
 }
 

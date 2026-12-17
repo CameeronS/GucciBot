@@ -8,7 +8,11 @@ final class Bot: ObservableObject {
     enum Phase: Equatable { case loading(String), ready, listening, thinking, speaking, broken(String) }
 
     /// How long a silence means "I'm done talking" in hands-free mode.
-    enum Pause: Double, CaseIterable { case short = 0.7, normal = 1.2, long = 2.0 }
+    enum Pause: Double, CaseIterable {
+        case short = 0.75, normal = 1, long = 2
+        /// Wait longer when they stopped mid-sentence.
+        var midSentence: TimeInterval { rawValue + 1 }
+    }
 
     @Published private(set) var phase = Phase.loading("Starting up…")
     @Published private(set) var lines: [Brain.Line] = []
@@ -30,12 +34,12 @@ final class Bot: ObservableObject {
     @Published var speaksUp = UserDefaults.standard.object(forKey: "speaksUp") as? Bool ?? true {
         didSet { UserDefaults.standard.set(speaksUp, forKey: "speaksUp") }
     }
+    @Published private(set) var name = Look.name
+    /// Nil when the bot wears its own face.
+    @Published private(set) var icon = Look.savedIcon()
     let meter = Meter()
-    @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "pause")) ?? .normal {
-        didSet {
-            UserDefaults.standard.set(pause.rawValue, forKey: "pause")
-            if listening != nil { settle() } // Open the microphone again with the new setting.
-        }
+    @Published var pause = Pause(rawValue: UserDefaults.standard.double(forKey: "replyPause")) ?? .normal {
+        didSet { UserDefaults.standard.set(pause.rawValue, forKey: "replyPause") }
     }
 
     private static let heardSound: NSSound? = {
@@ -53,11 +57,16 @@ final class Bot: ObservableObject {
     private var news: [Watcher.News] = []
     private var lastPassedOn = Date.distantPast
     private var turn: Task<Void, Never>?
-    private var listening: Task<Void, Never>?
+    /// The open line in hands-free mode. It runs from start to end, alongside every reply.
+    private var call: Task<Void, Never>?
+    private var interruption: Brain.Interruption?
+    private var isRehearsal = false
 
     init(loading: Bool = true) { if loading { Task { await load() } } }
 
     #if DEBUG
+    func show(_ name: String, _ icon: NSImage?) { (self.name, self.icon) = (name, icon) }
+
     func show(_ phase: Phase, _ lines: [Brain.Line], _ handsFree: Bool) {
         (self.phase, self.lines, isHandsFree) = (phase, lines, handsFree)
         models = BrainModel.available()
@@ -70,6 +79,7 @@ final class Bot: ObservableObject {
 
     func load() async {
         phase = .loading("Starting up…")
+        NSApp.applicationIconImage = icon
         do {
             var client = try T3Client()
             let connection = T3Credential.load(from: AppPaths.credential)?.connection()
@@ -94,7 +104,6 @@ final class Bot: ObservableObject {
                     self.phase = .loading("Getting speech recognition ready… \(Int(fraction * 100))%")
                 }
             }
-            ears.onLevel = { [meter] level in Task { @MainActor in meter.level = level } }
             self.ears = ears
             phase = .loading("Waking up the brain…")
             let brain = Brain(
@@ -162,20 +171,23 @@ final class Bot: ObservableObject {
     }
 
     private func wake(_ brain: Brain) async throws {
-        UserDefaults.standard.set(try await brain.prepare(), forKey: "thread")
+        let thread = try await brain.prepare()
+        if isRehearsal { return }
+        UserDefaults.standard.set(thread, forKey: "thread")
         UserDefaults.standard.set(Brain.instructionsVersion, forKey: "instructions")
     }
 
     // MARK: Talking
 
-    /// Starts recording until `stopListening()`. Talking over the bot stops its voice, but work it
-    /// already started in T3 Code carries on.
+    /// Starts recording until `stopListening()`. In hands-free mode it's listening already, so this only
+    /// makes the bot stop talking.
     func startListening() {
-        guard let ears, let mouth, brain != nil, !(phase == .listening && listening == nil) else { return }
+        guard let ears, let mouth, brain != nil, !(phase == .listening && call == nil) else { return }
         if case .loading = phase { return }
-        interrupt(mouth)
+        cutIn(mouth)
+        if call != nil { return settle() }
         do {
-            try ears.start()
+            try ears.start { [meter] level in Task { @MainActor in meter.level = level } }
             problem = nil
             phase = .listening
             getReady()
@@ -183,14 +195,28 @@ final class Bot: ObservableObject {
     }
 
     func stopListening() {
-        guard phase == .listening, listening == nil, let ears else { return }
-        guard let (audio, rate) = ears.stop() else { return settle() }
-        reply(to: audio, rate: rate)
+        guard phase == .listening, call == nil, let ears, let mouth, let brain else { return }
+        meter.level = 0
+        guard let audio = ears.stop() else { return settle() }
+        phase = .thinking
+        let began = Timing()
+        turn = Task {
+            do {
+                let text = try await ears.words(in: audio)
+                try Task.checkCancellation()
+                if text.isEmpty { return settle() }
+                reply(to: text, mouth, brain, began)
+            } catch {
+                if !Task.isCancelled { fail(error) }
+            }
+        }
     }
 
     func stopTalking() {
         guard let mouth else { return }
-        interrupt(mouth)
+        cutIn(mouth)
+        // Whatever comes next is a new thought.
+        if case .stillTalking = interruption { interruption = .talkedOver(heard: "") }
         settle()
     }
 
@@ -198,83 +224,152 @@ final class Bot: ObservableObject {
     func primaryAction() {
         switch phase {
         case .ready: startListening()
-        case .listening: listening == nil ? stopListening() : setHandsFree(false)
+        case .listening: call == nil ? stopListening() : setHandsFree(false)
         case .thinking, .speaking: stopTalking()
         case .loading, .broken: break
         }
     }
 
+    /// Stops a reply part way, and remembers how far it got so the brain knows too.
+    private func cutIn(_ mouth: Mouth) {
+        switch phase {
+        case .thinking where lines.last?.isUser == true: interruption = .stillTalking
+        case .thinking, .speaking:
+            let heard = mouth.heardOfReply
+            interruption = .talkedOver(heard: heard)
+            if let last = lines.last, !last.isUser, !heard.isEmpty, heard.count < last.text.count, last.text.hasPrefix(heard) {
+                lines[lines.count - 1].text = heard + " …"
+            }
+        default: break
+        }
+        interrupt(mouth)
+    }
+
     private func interrupt(_ mouth: Mouth) {
         turn?.cancel()
-        closeMicrophone()
-        mouth.stop()
-    }
-
-    private func closeMicrophone() {
-        listening?.cancel()
-        listening = nil
         ears?.close()
+        mouth.stop()
         isHearingSpeech = false
-        meter.level = 0
     }
 
-    /// Nothing is going on: wait for the hotkey, or open the microphone in hands-free mode.
+    /// Nothing is going on: wait for the hotkey, or for someone to talk in hands-free mode.
     private func settle() {
-        closeMicrophone()
-        phase = .ready
-        if !news.isEmpty { return announce() }
-        if isHandsFree { listenForTurns() }
+        isHearingSpeech = false
+        phase = call == nil ? .ready : .listening
+        if !news.isEmpty { announce() }
     }
 
     // MARK: Hands-free
 
     func setHandsFree(_ on: Bool) {
-        guard brain != nil, on != isHandsFree else { return }
+        guard let mouth, let ears, brain != nil, on != isHandsFree else { return }
         isHandsFree = on
-        if on { getReady() }
-        // A turn already under way finishes first, then settles into the new mode.
-        if phase == .ready || listening != nil { settle() }
-    }
-
-    private func listenForTurns() {
-        guard let ears else { return }
-        do {
-            let (sound, found) = try ears.listen(pause: pause.rawValue)
-            var detector = found
-            let rate = detector.rate
-            phase = .listening
-            listening = Task {
-                let opened = Date()
+        if on {
+            getReady()
+            // A hotkey recording under way makes way for the open line.
+            if phase == .listening { interrupt(mouth) }
+            call = Task {
                 do {
-                    for await chunk in sound {
-                        switch try await detector.add(chunk) {
-                        case .started:
-                            if Task.isCancelled { return }
-                            isHearingSpeech = true
-                            getReady()
-                        case .finished(let audio):
-                            if Task.isCancelled { return }
-                            // The microphone stays shut while it answers, so it never hears itself.
-                            closeMicrophone()
-                            return reply(to: audio, rate: rate)
-                        case nil:
-                            if !isHearingSpeech, !Task.isCancelled, Date().timeIntervalSince(opened) > 300 {
-                                problem = "I turned hands-free off after five quiet minutes."
-                                return setHandsFree(false)
-                            }
-                        }
-                    }
-                    // The microphone changed, for example when headphones were plugged in.
-                    try await Task.sleep(for: .milliseconds(500))
-                    settle()
-                } catch is CancellationError {
+                    let (sound, feed) = AsyncStream.makeStream(of: [Float].self)
+                    defer { feed.finish() }
+                    try await mouth.answer { feed.yield($0) }
+                    if Task.isCancelled { return }
+                    if phase == .ready || phase == .listening { settle() }
+                    try await listen(to: sound, ears, mouth)
                 } catch {
-                    if !Task.isCancelled { isHandsFree = false; fail(error) }
+                    if !Task.isCancelled { fail(error) }
                 }
             }
-        } catch {
-            isHandsFree = false
-            fail(error)
+        } else {
+            call?.cancel()
+            call = nil
+            mouth.lower(false)
+            mouth.hangUp()
+            meter.level = 0
+            if phase == .listening { settle() }
+        }
+    }
+
+    /// Takes a call over a pretend line, for the self-test.
+    func takeCall(from sound: AsyncStream<[Float]>, _ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?) {
+        (self.ears, self.mouth, self.brain, self.overview) = (ears, mouth, brain, overview)
+        (isHandsFree, phase, isRehearsal) = (true, .listening, true)
+        call = Task {
+            do { try await listen(to: sound, ears, mouth) } catch { if !Task.isCancelled { fail(error) } }
+        }
+    }
+
+    /// Listens for as long as the line is open, also while the bot thinks and talks.
+    private func listen(to sound: AsyncStream<[Float]>, _ ears: Ears, _ mouth: Mouth) async throws {
+        var detector = ears.detector()
+        var lastHeard = Date()
+        var text = ""
+        // How much voice it takes before the next check, and how much of it came while the bot talked.
+        var checkAt = TurnDetector.enoughVoice, overlap: Float = 0
+        // Whether what we're hearing is really someone talking to the bot.
+        var isSure = false
+        // How loud the last person to say something was. While the bot thinks or talks, only a voice about
+        // that loud can cut in. A TV across the room is quieter, and what leaks through of the bot's own
+        // voice is far quieter still.
+        var usual: Float = 0.25
+        var isFaint: Bool { (mouth.isTalking || phase == .thinking) && detector.loudness < max(0.08, usual * 0.7) }
+        func forget() {
+            detector.reset()
+            (text, isSure, isHearingSpeech) = ("", false, false)
+            mouth.lower(false)
+        }
+        /// Words from someone other than the bot. While it talks, they also have to be worth stopping for.
+        func words() async throws -> String {
+            if isFaint { return "" }
+            let heard = try await ears.words(in: detector.turn)
+            // Once the bot is quiet, a voice is a person, even if they repeat what it just said.
+            let isItself = detector.voice - overlap < TurnDetector.enoughVoice && Manners.isEcho(heard, of: mouth.recentWords)
+            return isItself || mouth.isTalking && !Manners.isCuttingIn(heard) ? "" : heard
+        }
+        for await chunk in sound {
+            meter.level = Microphone.level(chunk)
+            detector.push(chunk)
+            while let step = try await detector.next() {
+                try Task.checkCancellation()
+                if step == .started { (checkAt, overlap) = (TurnDetector.enoughVoice, 0) }
+                if mouth.isTalking { overlap = detector.voice }
+                switch step {
+                case .silence: break
+                case .started, .talking:
+                    if !isFaint { mouth.lower(true) }
+                    // Keep checking, until it's clear that they mean it.
+                    if !isSure, detector.silence == 0, detector.voice >= checkAt {
+                        checkAt = detector.voice + 0.9
+                        isSure = try await !words().isEmpty
+                    }
+                case .paused:
+                    text = try await words()
+                    if text.isEmpty { forget() } else { isSure = true }
+                }
+                if isSure, !isHearingSpeech {
+                    lastHeard = Date()
+                    if case .loading = phase { forget(); continue }
+                    cutIn(mouth)
+                    problem = nil
+                    isHearingSpeech = true
+                    phase = .listening
+                    getReady()
+                }
+                let wait = Manners.soundsUnfinished(text) ? pause.midSentence : pause.rawValue
+                // Two minutes is plenty for one turn, and stops a noisy room from going on forever.
+                let isTooLong = Double(detector.turn.count) > Ears.rate * 120
+                if isSure, detector.isTalking, detector.silence >= wait || isTooLong {
+                    if isTooLong { text = try await words() }
+                    let said = text
+                    if !said.isEmpty { usual = detector.loudness }
+                    forget()
+                    if let brain, !said.isEmpty { reply(to: said, mouth, brain, Timing()) } else { settle() }
+                }
+            }
+            if phase == .listening, !detector.isTalking, Date().timeIntervalSince(lastHeard) > 300 {
+                problem = "I turned hands-free off after five quiet minutes."
+                return setHandsFree(false)
+            }
         }
     }
 
@@ -299,7 +394,7 @@ final class Bot: ObservableObject {
     private func heard(_ item: Watcher.News) {
         news.append(item)
         // Never talk over someone. It waits until they and T3Bot are done.
-        if phase == .ready || listening != nil && !isHearingSpeech { settle() }
+        if phase == .ready || phase == .listening && call != nil && !isHearingSpeech { settle() }
     }
 
     private func announce() {
@@ -309,7 +404,6 @@ final class Bot: ObservableObject {
             do {
                 try await say(mouth, isNews: true) { try await brain.announce(item, onEvent: $0) }
                 await mouth.finish()
-                if isHandsFree { try await Task.sleep(for: .milliseconds(250)) }
                 try Task.checkCancellation()
                 settle()
             } catch {
@@ -323,6 +417,17 @@ final class Bot: ObservableObject {
             switch order {
             case .back: contact = nil
             case .watch(let thread): await watcher?.add(thread)
+            case .name(let new): rename(new)
+            case .icon(Look.originalIcon): useOriginalIcon()
+            case .icon(let place):
+                do {
+                    let new = try await Look.icon(from: place)
+                    try Look.save(new)
+                    show(Look.savedIcon())
+                } catch {
+                    problem = error.localizedDescription
+                    mouth.say("Sorry, that picture didn't work.")
+                }
             case .tell(let thread, let message):
                 let isSame = contact?.thread == thread
                 var to = isSame ? contact : contacts.first { $0.thread == thread }
@@ -345,30 +450,22 @@ final class Bot: ObservableObject {
 
     // MARK: Answering
 
-    private func reply(to audio: [Float], rate: Double) {
-        guard let ears, let mouth, let brain else { return }
+    private func reply(to text: String, _ mouth: Mouth, _ brain: Brain, _ began: Timing) {
         phase = .thinking
-        var timing = Timing()
-        turn = Task {
+        problem = nil
+        var timing = began
+        // Tell them straight away that they were heard.
+        Self.heardSound?.play()
+        timing.mark("heard")
+        turn = Task { [timing] in
             do {
-                let text = try await ears.transcribe(audio, rate: rate)
+                try await converse(text, mouth, brain, timing)
+                try await wake(brain)
+                await mouth.finish()
                 try Task.checkCancellation()
-                if !text.isEmpty {
-                    problem = nil
-                    // Tell them straight away that they were heard.
-                    Self.heardSound?.play()
-                    timing.mark("heard")
-                    try await converse(text, mouth, brain, timing)
-                    try await wake(brain)
-                    await mouth.finish()
-                    // Let the room go quiet so an open microphone doesn't catch the last word.
-                    if isHandsFree { try await Task.sleep(for: .milliseconds(250)) }
-                    try Task.checkCancellation()
-                }
                 settle()
-            } catch is CancellationError {
-                // Someone interrupted, and owns the state now.
             } catch {
+                // When someone interrupted, they own the state now.
                 if !Task.isCancelled { fail(error) }
             }
         }
@@ -376,20 +473,26 @@ final class Bot: ObservableObject {
 
     /// Asks the brain and speaks each sentence as soon as it is written.
     private func converse(_ text: String, _ mouth: Mouth, _ brain: Brain, _ started: Timing) async throws {
+        var text = text
+        let interruption = interruption
+        self.interruption = nil
+        if case .stillTalking = interruption, let before = lines.popLast() { text = before.text + " " + text }
         lines.append(.init(isUser: true, text: text))
         // After a long break they've likely forgotten who they were talking to.
         if Date().timeIntervalSince(lastPassedOn) > 15 * 60 { contact = nil }
-        let outcome = try await say(mouth, started) { [overview, contact] onEvent in
+        let outcome = try await say(mouth, started) { [overview, contact, name, text] onEvent in
+            let name = name == Look.originalName ? nil : name
             let report = await overview?.report()
             do {
-                return try await brain.ask(text, overview: report, talkingTo: contact, onEvent: onEvent)
+                return try await brain.ask(text, overview: report, talkingTo: contact, named: name, after: interruption, onEvent: onEvent)
             } catch is T3Connection.SignedOut {
                 self.signOut()
                 await brain.use(nil)
-                return try await brain.ask(text, talkingTo: contact, onEvent: onEvent)
+                return try await brain.ask(text, talkingTo: contact, named: name, after: interruption, onEvent: onEvent)
             }
         }
-        await carryOut(outcome.orders, mouth, brain)
+        // Talking over the bot now must not stop a message half way.
+        await Task { await carryOut(outcome.orders, mouth, brain) }.value
     }
 
     /// Speaks each sentence of the brain's reply as soon as it is written.
@@ -399,6 +502,7 @@ final class Bot: ObservableObject {
         _ ask: @escaping (@escaping @Sendable (Brain.Event) -> Void) async throws -> Brain.Outcome
     ) async throws -> Brain.Outcome {
         var timing = started
+        mouth.startReply()
         let question = lines.count - 1
         let isSilent = isNews && !speaksUp
         var isAnswering = false
@@ -460,7 +564,8 @@ final class Bot: ObservableObject {
         problem = error.localizedDescription
         mouth?.say("Sorry, something went wrong.")
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
-        isHandsFree = false
+        phase = .thinking
+        setHandsFree(false)
         settle()
     }
 
@@ -480,6 +585,23 @@ final class Bot: ObservableObject {
                 problem = "I couldn't switch brains. If it's busy, try again when it's done."
             }
         }
+    }
+
+    func rename(_ new: String) {
+        name = Look.tidy(new)
+        Look.name = name
+    }
+
+    func useOriginalIcon() {
+        try? Look.save(nil)
+        show(nil)
+    }
+
+    /// The Dock shows the new icon while the app is open. The one in Finder is part of the app's
+    /// signature, so it stays.
+    private func show(_ new: NSImage?) {
+        icon = new
+        NSApp.applicationIconImage = new
     }
 
     func choose(voice name: String) {

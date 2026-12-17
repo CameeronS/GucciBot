@@ -43,7 +43,7 @@ struct T3BotApp: App {
         Window("T3Bot", id: "main") { MainWindow(bot: bot) }
             .defaultSize(width: 820, height: 600)
         MenuBarExtra(isInserted: $showInMenuBar) { MenuItems(bot: bot) } label: {
-            Image(systemName: icon).accessibilityLabel("T3Bot")
+            Image(systemName: icon).accessibilityLabel(bot.name)
         }
     }
 
@@ -71,13 +71,13 @@ private struct MenuItems: View {
     var body: some View {
         Text(bot.status)
         Divider()
-        Button("Open T3Bot") {
+        Button("Open \(bot.name)") {
             openWindow(id: "main")
             NSApp.activate()
         }
         Toggle("Hands-free", isOn: Binding(get: { bot.isHandsFree }, set: bot.setHandsFree)).disabled(!bot.isUsable)
         if bot.phase == .thinking || bot.phase == .speaking { Button("Stop", action: bot.stopTalking) }
         Divider()
-        Button("Quit T3Bot") { NSApp.terminate(nil) }
+        Button("Quit \(bot.name)") { NSApp.terminate(nil) }
     }
 }

@@ -53,8 +53,10 @@ public struct T3Client: Sendable {
         try await json(["thread", "start", project, "-", "--title", title] + model.arguments, stdin: message)
     }
 
-    public func send(_ thread: String, _ message: String) async throws -> Started {
-        if let connection { return try await connection.send(thread, message) }
+    /// With `cuttingIn`, whatever the agent was doing stops and it answers this instead. The `t3` command
+    /// can't do that, so there the message waits its turn.
+    public func send(_ thread: String, _ message: String, cuttingIn: Bool = false) async throws -> Started {
+        if let connection { return try await connection.send(thread, message, mode: cuttingIn ? "restart" : "queue") }
         return try await json(["thread", "send", thread, "-"], stdin: message)
     }
 

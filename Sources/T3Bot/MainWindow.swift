@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import T3BotCore
 
@@ -9,7 +10,7 @@ struct MainWindow: View {
         VStack(spacing: 0) {
             if bot.lines.isEmpty {
                 Spacer()
-                LiveFace(mood: bot.mood, meter: bot.meter).frame(width: 150)
+                LiveFace(mood: bot.mood, icon: bot.icon, meter: bot.meter).frame(width: 150)
                 Text(bot.status).font(.title2.weight(.semibold)).padding(.top, 16).padding(.horizontal, 32)
                 if bot.phase == .ready {
                     Text("Try “What's running right now?” or “Start a thread in my app project.”")
@@ -18,16 +19,16 @@ struct MainWindow: View {
                 Spacer()
             } else {
                 HStack(spacing: 14) {
-                    LiveFace(mood: bot.mood, meter: bot.meter).frame(width: 64)
+                    LiveFace(mood: bot.mood, icon: bot.icon, meter: bot.meter).frame(width: 64)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("T3Bot").font(.title3.weight(.semibold))
+                        Text(bot.name).font(.title3.weight(.semibold))
                         Text(bot.status).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 Divider()
-                Conversation(lines: bot.lines)
+                Conversation(lines: bot.lines, name: bot.name)
             }
             if let problem = bot.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -36,6 +37,7 @@ struct MainWindow: View {
             }
             controls
         }
+        .navigationTitle(bot.name)
         .multilineTextAlignment(.center)
         .frame(minWidth: 400, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .inspector(isPresented: $showSettings) {
@@ -87,7 +89,7 @@ private struct ContactPicker: View {
 
     var body: some View {
         Menu {
-            Button("T3Bot") { bot.talk(to: nil) }
+            Button(bot.name) { bot.talk(to: nil) }
             ForEach(machines, id: \.self) { machine in
                 Section(machine) {
                     ForEach(bot.contacts.filter { $0.machine == machine }, id: \.thread) { contact in
@@ -96,11 +98,11 @@ private struct ContactPicker: View {
                 }
             }
         } label: {
-            Text("Talking to \(Text(bot.contact?.name ?? "T3Bot").fontWeight(.semibold))").lineLimit(1)
+            Text("Talking to \(Text(bot.contact?.name ?? bot.name).fontWeight(.semibold))").lineLimit(1)
         }
         .menuStyle(.button).buttonStyle(.borderless).fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 360)
-        .accessibilityLabel("Talking to \(bot.contact?.name ?? "T3Bot")")
+        .accessibilityLabel("Talking to \(bot.contact?.name ?? bot.name)")
     }
 
     private var machines: [String] {
@@ -110,6 +112,7 @@ private struct ContactPicker: View {
 
 private struct Conversation: View {
     let lines: [Brain.Line]
+    let name: String
 
     var body: some View {
         ScrollView {
@@ -124,7 +127,7 @@ private struct Conversation: View {
                             in: .rect(cornerRadius: 16, style: .continuous))
                         .frame(maxWidth: 460, alignment: line.isUser ? .trailing : .leading)
                         .frame(maxWidth: .infinity, alignment: line.isUser ? .trailing : .leading)
-                        .accessibilityLabel("\(line.isUser ? "You" : "T3Bot"): \(line.text)")
+                        .accessibilityLabel("\(line.isUser ? "You" : name): \(line.text)")
                 }
             }
             .padding(20)
@@ -137,6 +140,7 @@ private struct Conversation: View {
 struct SettingsPanel: View {
     private static let codeCommand = "t3 auth pairing create --ttl 5m"
     @ObservedObject var bot: Bot
+    @State private var newName = ""
     @AppStorage("showInMenuBar") private var showInMenuBar = true
 
     var body: some View {
@@ -149,10 +153,27 @@ struct SettingsPanel: View {
                     Text("Long pause").tag(Bot.Pause.long)
                 }
                 Toggle("Speak up when a thread is done", isOn: $bot.speaksUp)
-                Text("Hold the hotkey to talk from any app. In hands-free mode the microphone stays open, and T3Bot replies once you pause.")
+                Text("Hold the hotkey to talk from any app. Hands-free works like a phone call: just talk, and talk over \(bot.name) to cut in.")
                     .font(.callout).foregroundStyle(.secondary)
+                if bot.isHandsFree {
+                    // macOS only offers this while the microphone is open, and only the user can change it.
+                    LabeledContent("TV or people nearby?") {
+                        Button("Microphone Mode…") { AVCaptureDevice.showSystemUserInterface(.microphoneModes) }
+                    }
+                    Text("Pick **Voice Isolation** to keep other sounds out.").font(.callout).foregroundStyle(.secondary)
+                }
             }
             Section("Bot") {
+                TextField("Name", text: $newName)
+                    .onSubmit { bot.rename(newName); newName = bot.name }
+                    .onChange(of: bot.name, initial: true) { newName = bot.name }
+                LabeledContent("Icon") {
+                    if bot.icon == nil { Text("Original").foregroundStyle(.secondary) } else {
+                        Button("Use Original", action: bot.useOriginalIcon)
+                    }
+                }
+                Text("Or just ask: “Call yourself Max, and find a fox for your icon.”")
+                    .font(.callout).foregroundStyle(.secondary)
                 Picker("Brain", selection: Binding(get: { bot.modelId }, set: bot.choose(model:))) {
                     ForEach(providers, id: \.self) { provider in
                         Section(provider) {

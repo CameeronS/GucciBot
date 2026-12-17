@@ -36,7 +36,9 @@ enum SelfTest {
             mouth.stop()
             await mouth.finish()
         }
+        if CommandLine.arguments.contains("--line") { return try await line(mouth) }
         let ears = try await timed("load speech recognition") { try await Ears.load { _ in } }
+        try await tooShort(ears, mouth)
         try await handsFree(ears, mouth)
         if CommandLine.arguments.contains("--no-brain") { return }
         let models = BrainModel.available()
@@ -52,8 +54,11 @@ enum SelfTest {
         let brain = Brain(client: client, model: model, threadId: nil, folder: AppPaths.brain)
         print("thread:", try await timed("wake brain (\(model.id))") { try await brain.prepare() })
 
+        if CommandLine.arguments.contains("--call") { return try await call(ears, mouth, brain, overview) }
+
         var contact: Overview.Contact?
         var waitingFor: ThreadRef?
+        var name: String?
         for (index, question) in questions.enumerated() {
             if let nap = ProcessInfo.processInfo.environment["T3BOT_NAP"].flatMap(Double.init) { try await Task.sleep(for: .seconds(nap)) }
             let audio = try await mouth.render(question)
@@ -63,12 +68,12 @@ enum SelfTest {
             try await Task.sleep(for: .seconds(Double(audio.count) / Phonon.sampleRate))
             let start = Date()
             func since() -> String { String(format: "%.2f s", Date().timeIntervalSince(start)) }
-            let heard = try await ears.transcribe(audio, rate: Phonon.sampleRate)
+            let heard = try await ears.words(in: ears.resample(audio, from: Phonon.sampleRate))
             print("\nasked: \(question)\nheard: \(heard) [\(since())]")
             let (events, feed) = AsyncStream.makeStream(of: Brain.Event.self)
-            let asking = Task { [contact] in
+            let asking = Task { [contact, name] in
                 defer { feed.finish() }
-                return try await brain.ask(heard, overview: await overview?.report(), talkingTo: contact) { feed.yield($0) }
+                return try await brain.ask(heard, overview: await overview?.report(), talkingTo: contact, named: name) { feed.yield($0) }
             }
             var spoken: [Float] = []
             for await event in events {
@@ -84,6 +89,13 @@ enum SelfTest {
                 print("order: \(order)")
                 switch order {
                 case .back: contact = nil
+                case .name(let new): name = Look.tidy(new)
+                case .icon(Look.originalIcon): break
+                case .icon(let place):
+                    let icon = try await Look.icon(from: place)
+                    try icon.representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: "t3bot-icon-\(index + 1).png"))
+                    print("made an icon [\(since())]")
                 case .watch(let thread):
                     waitingFor = thread
                     print("it is now \(try await brain.look(at: thread).thread.status) [\(since())]")
@@ -108,18 +120,201 @@ enum SelfTest {
         }
     }
 
+    /// Opens the real microphone and speakers, tells a story out loud, and counts how often the bot would
+    /// have interrupted itself. Nothing is kept, and what the microphone hears is never printed.
+    @MainActor private static func line(_ mouth: Mouth) async throws {
+        let ears = try await Ears.load { _ in }
+        let (sound, feed) = AsyncStream.makeStream(of: [Float].self)
+        let start = Date()
+        try await mouth.answer { feed.yield($0) }
+        let listening = Task { @MainActor in
+            var detector = ears.detector(), first: Date?
+            var (heard, leaks, faint, echoes, stops, loudest) = (0, 0, 0, 0, 0, Float(0))
+            for await chunk in sound {
+                if first == nil { first = Date() }
+                heard += chunk.count
+                if mouth.isTalking { loudest = max(loudest, Microphone.level(chunk)) }
+                detector.push(chunk)
+                while let step = try await detector.next() {
+                    if step == .started, mouth.isTalking { leaks += 1 }
+                    if step == .paused {
+                        let words = try await ears.words(in: detector.turn)
+                        if mouth.isTalking, detector.loudness < 0.15 { faint += 1 } else if mouth.isTalking, Manners.isEcho(words, of: mouth.recentWords) { echoes += 1 } else if
+                            mouth.isTalking, Manners.isCuttingIn(words) { stops += 1 }
+                        detector.reset()
+                    }
+                }
+            }
+            print(String(format: "microphone ready after %.2f s, heard %.1f s of %.1f s", first?.timeIntervalSince(start) ?? -1,
+                         Double(heard) / Ears.rate, Date().timeIntervalSince(first ?? start)))
+            print("while talking: \(leaks) sounds like a voice, \(faint) too faint to be someone, \(echoes) known as echo, \(stops) would have stopped it, loudest \(loudest)")
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        mouth.isMuted = CommandLine.arguments.contains("--quiet")
+        for sentence in [
+            "Hi, this is a longer sound check, so here's a little story.", "Old Marta kept the lighthouse on a rock so small that the gulls had to take turns.",
+            "Every evening she climbed ninety steps, lit the lamp, and said goodnight to the sea.", "One winter a storm cracked the great lens, just as a fishing boat was coming home.",
+            "She had no spare glass, only a drawer full of old spoons.", "So she polished every one of them and hung them around the flame.",
+            "The light went out over the water in a hundred little pieces.", "And the boat followed them home.", "That's the end. Thanks for listening.",
+        ] { mouth.say(sentence) }
+        await mouth.finish()
+        try await Task.sleep(for: .seconds(1))
+        mouth.stop()
+        mouth.hangUp()
+        feed.finish()
+        try await listening.value
+    }
+
+    /// A whole phone call over a pretend line, in real time and without sound: what happens when someone
+    /// talks over the bot, hums along, or the microphone picks up the bot or a noise.
+    @MainActor private static func call(_ ears: Ears, _ mouth: Mouth, _ brain: Brain, _ overview: Overview?) async throws {
+        let bot = Bot(loading: false)
+        let (sound, feed) = AsyncStream.makeStream(of: [Float].self)
+        var toSay: [Float] = []
+        var tv: [Float] = [], tvAt = 0
+        if CommandLine.arguments.contains("--tv") {
+            let presenter = try await Mouth.load(voice: "Zoey")
+            for line in ["Welcome back to the show, tonight we're looking at houses by the sea.", "This one has four bedrooms and a lovely garden.",
+                         "But wait until you see the kitchen, because it's really something else.", "What do you think it costs?"] {
+                tv += try await ears.resample(presenter.render(line), from: Phonon.sampleRate)
+            }
+        }
+        let began = Date()
+        func note(_ text: String) { print(String(format: "%6.2f  ", Date().timeIntervalSince(began)) + text) }
+        let line = Task {
+            while !Task.isCancelled {
+                let now = toSay.prefix(800)
+                toSay.removeFirst(now.count)
+                // `--tv` has someone else talking non-stop in the background, about 12 dB quieter.
+                var sound = Array(now) + (now.count..<800).map { _ in .random(in: -0.001...0.001) }
+                if !tv.isEmpty { for i in sound.indices { sound[i] += tv[(tvAt + i) % tv.count] * 0.25 }; tvAt += 800 }
+                feed.yield(sound)
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { line.cancel(); mouth.stop() }
+        bot.takeCall(from: sound, ears, mouth, brain, overview)
+        var seen = (phase: bot.phase, lines: 0, last: "")
+        let watching = Task {
+            while !Task.isCancelled {
+                if bot.phase != seen.phase { seen.phase = bot.phase; note("· \(bot.phase) \(bot.problem ?? "")") }
+                let last = bot.lines.last.map { ($0.isUser ? "you: " : "bot: ") + $0.text } ?? ""
+                if last != seen.last { seen.last = last; note(last) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        defer { watching.cancel() }
+        let speaker = try await Mouth.load(voice: "Alfie")
+        @Sendable @MainActor func say(_ words: String) async throws {
+            let audio = try await ears.resample(speaker.render(words), from: Phonon.sampleRate)
+            note("> saying “\(words)”")
+            toSay += audio
+            while !toSay.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            note("> said it")
+        }
+        func until(_ what: String, _ limit: Double = 40, _ isTrue: () -> Bool) async throws {
+            let start = Date()
+            while !isTrue() {
+                if Date().timeIntervalSince(start) > limit { throw T3Error("waited too long for: \(what)") }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        func check(_ what: String, _ isTrue: Bool) { print((isTrue ? "PASS  " : "FAIL  ") + what) }
+
+        try await say("Tell me a story about a lighthouse, in about ten sentences.")
+        try await until("a reply") { mouth.isTalking }
+        try await Task.sleep(for: .seconds(2))
+        try await say("Okay. Yeah.")
+        try await Task.sleep(for: .seconds(1.5))
+        check("a nod doesn't stop it", bot.phase == .speaking && mouth.isTalking)
+        let echo = try await ears.resample(mouth.render(String(mouth.heardOfReply.suffix(60))), from: Phonon.sampleRate).map { $0 * 0.15 }
+        // The real microphone lets through a scrap like this now and then. `--line` shows how much.
+        for _ in 0..<3 {
+            let from = Int.random(in: 0..<max(1, echo.count - 9600))
+            toSay += echo[from..<min(echo.count, from + 9600)] + [Float](repeating: 0, count: 12_000)
+        }
+        note("> scraps of its own voice come back")
+        while !toSay.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .seconds(1))
+        check("its own echo doesn't stop it", bot.phase == .speaking && mouth.isTalking)
+        let asked = Date()
+        async let cut: Void = say("Wait, stop. What is two plus two?")
+        try await until("it to stop") { !mouth.isTalking }
+        check(String(format: "talking over it stops it, after %.2f s", Date().timeIntervalSince(asked)), bot.phase == .listening)
+        try await cut
+        let done = Date()
+        try await until("the next reply") { mouth.isTalking }
+        check(String(format: "it answers the new question, %.2f s after the last word", Date().timeIntervalSince(done)),
+              bot.lines.last?.text.localizedCaseInsensitiveContains("four") == true)
+        try await until("quiet") { bot.phase == .listening }
+        let count = bot.lines.count
+        toSay += (0..<4000).map { .random(in: -0.4...0.4) * exp(-Float($0) / 900) }
+        try await Task.sleep(for: .seconds(3))
+        check("a thump says nothing", bot.lines.count == count)
+        try await say("How many projects do I have on")
+        try await Task.sleep(for: .seconds(1.2))
+        try await say("this Mac?")
+        try await until("a reply") { mouth.isTalking }
+        check("a pause mid-sentence stays one question: \(bot.lines.last { $0.isUser }?.text ?? "")",
+              bot.lines.last { $0.isUser }?.text.localizedCaseInsensitiveContains("mac") == true)
+        try await until("quiet") { bot.phase == .listening }
+        try await say("Ask me if you should count my projects. Don't count them yet.")
+        try await until("a question") { mouth.isTalking }
+        try await until("the end of it") { !mouth.isTalking }
+        try await say("Yes, you should count my projects.")
+        try await until("a reply") { mouth.isTalking }
+        check("repeating its words back is an answer, not echo", bot.lines.last { $0.isUser }?.text.contains("Yes") == true)
+        try await until("quiet") { bot.phase == .listening }
+        try await say("What's the capital of France?")
+        try await until("thinking") { bot.phase == .thinking }
+        try await say("And of Spain too?")
+        try await until("a reply", 40) { bot.phase == .speaking && bot.lines.last?.isUser == false }
+        try await until("quiet") { bot.phase == .listening }
+        let last = bot.lines.last?.text ?? ""
+        check("adding something while it thinks counts", last.contains("Madrid"))
+    }
+
+    /// Tapping the hotkey in a quiet room must give nothing, and a real one-word answer must get through.
+    @MainActor private static func tooShort(_ ears: Ears, _ mouth: Mouth) async throws {
+        func noise(_ count: Int, _ level: Float) -> [Float] {
+            var last: Float = 0
+            return (0..<count).map { _ in last = last * 0.9 + .random(in: -level...level); return last }
+        }
+        var made = 0
+        for level: Float in [0.0005, 0.002, 0.01, 0.04] {
+            for _ in 0..<25 {
+                let heard = try await ears.words(in: noise(.random(in: 5000...24_000), level))
+                if !heard.isEmpty { made += 1; print("made up “\(heard)”") }
+            }
+        }
+        var missed = 0
+        let answers = ["Yeah.", "No.", "Yes.", "Stop.", "Okay."]
+        for answer in answers {
+            let audio = try await ears.resample(mouth.render(answer), from: Phonon.sampleRate)
+            for _ in 0..<5 {
+                let around = noise(.random(in: 1000...9000), 0.002) + audio + noise(3000, 0.002)
+                if try await ears.words(in: around).isEmpty { missed += 1; print("missed “\(answer)”") }
+            }
+        }
+        print("hotkey: \(made) of 100 quiet taps made up words, \(missed) of \(answers.count * 5) short answers were missed")
+    }
+
     /// Two turns in one recording, the first with a pause for thought that shouldn't split it.
     @MainActor private static func handsFree(_ ears: Ears, _ mouth: Mouth) async throws {
         func quiet(_ seconds: Double) -> [Float] { (0..<Int(seconds * Phonon.sampleRate)).map { _ in .random(in: -0.002...0.002) } }
-        let sound = try await quiet(1.5) + mouth.render("Start a new thread in my app project,") + quiet(0.6)
+        let sound = try await quiet(1.5) + mouth.render("Start a new thread in my app project,") + quiet(0.3)
             + mouth.render("and call it login fix.") + quiet(2) + mouth.render("What's running right now?") + quiet(2)
-        var detector = ears.detector(rate: Phonon.sampleRate, pause: Bot.Pause.normal.rawValue)
-        var turns: [String] = []
-        for start in stride(from: 0, to: sound.count, by: 1024) {
-            if case .finished(let audio) = try await detector.add(Array(sound[start..<min(start + 1024, sound.count)])) {
-                turns.append(try await ears.transcribe(audio, rate: Phonon.sampleRate))
-                print(String(format: "hands-free turn, closed at %.1f s of %.1f s: ", Double(start) / Phonon.sampleRate,
-                             Double(sound.count) / Phonon.sampleRate) + turns.last!)
+        let heard = try ears.resample(sound, from: Phonon.sampleRate)
+        var detector = ears.detector(), turns: [String] = [], text = ""
+        for start in stride(from: 0, to: heard.count, by: 1024) {
+            detector.push(Array(heard[start..<min(start + 1024, heard.count)]))
+            while let step = try await detector.next() {
+                if step == .paused { text = try await ears.words(in: detector.turn) }
+                let wait = Manners.soundsUnfinished(text) ? Bot.Pause.normal.midSentence : Bot.Pause.normal.rawValue
+                guard detector.isTalking, detector.silence >= wait else { continue }
+                turns.append(text)
+                detector.reset()
+                print(String(format: "hands-free turn, closed at %.1f s of %.1f s: ", Double(start) / Ears.rate, Double(heard.count) / Ears.rate) + text)
             }
         }
         guard turns.count == 2 else { throw T3Error("hands-free heard \(turns.count) turns instead of 2") }

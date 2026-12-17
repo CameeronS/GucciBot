@@ -16,6 +16,10 @@ public enum Order: Equatable, Sendable {
     case watch(ThreadRef)
     /// `(back)`: the user is done talking to a thread.
     case back
+    /// `(name NEW NAME)`: what the bot is called from now on.
+    case name(String)
+    /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
+    case icon(String)
 
     struct Reply: Equatable { var speech = ""; var orders: [Order] = []; var isPassingOn = false }
 
@@ -29,7 +33,8 @@ public enum Order: Equatable, Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             var said = line
             // The brain sometimes carries on speaking right after an order instead of on a new line.
-            if let match = trimmed.prefixMatch(of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?)\)\s*/#) {
+            if let match = trimmed.prefixMatch(
+                of: #/\((?:(back)|(tell|watch) (\S+)(?: on (\S+))?|name ([^()\n]+)|icon (https:\S+|[^()\n]+))\)\s*/#) {
                 said = String(trimmed[match.range.upperBound...])
                 if let id = match.3 {
                     let thread = ThreadRef(id: String(id), environment: match.4.map(String.init))
@@ -41,10 +46,14 @@ public enum Order: Equatable, Sendable {
                         break
                     }
                     reply.orders.append(.watch(thread))
+                } else if let name = match.5 {
+                    reply.orders.append(.name(String(name)))
+                } else if let place = match.6 {
+                    reply.orders.append(.icon(String(place)))
                 } else { reply.orders.append(.back) }
                 if said.isEmpty { continue }
             }
-            reply.speech += (index == 0 ? "" : "\n") + said
+            reply.speech += (reply.speech.isEmpty ? "" : "\n") + said
         }
         return reply
     }
