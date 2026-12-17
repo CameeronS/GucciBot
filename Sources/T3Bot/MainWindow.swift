@@ -213,10 +213,12 @@ private struct Transcript: View {
                 }
             }
             .font(.system(size: 15)).lineSpacing(3)
-            .padding(.horizontal, 25).padding(.vertical, 24)
+            .padding(.horizontal, 25).padding(.vertical, 16)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
+        // Keep part of the spacing outside the scroll view so it stops below the transparent toolbar.
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private func attachments(for line: Brain.Line) -> some View {
