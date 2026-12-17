@@ -182,8 +182,8 @@ public actor Brain {
         line, with "on ENVIRONMENT_ID" for another machine, then your reply. Do it for every thread you \
         start and whenever they ask to be told. The app already does it for threads they talk to.
         - A block or message headed "\(undeliveredHeading)" comes from the app: a line of yours didn't work, and \
-        the user has been told. When it's the whole message, try once more with an id from the "\(overviewHeading)" \
-        block or a name from "\(othersHeading)", and the message right after the line. If there's none that fits, \
+        the user has been told, unless it says otherwise. When it's the whole message, try once more with an id \
+        from the "\(overviewHeading)" block or a name from "\(othersHeading)", and the message right after the line. If there's none that fits, \
         tell the user in one sentence instead. When it ends the user's message, answer them first.
         - A message headed "\(newsHeading)" comes from the app, not the user. Tell them what matters \
         in one or two sentences, starting with the thread's name. If it asks them something, say what.

@@ -58,7 +58,7 @@ final class Bot: ObservableObject {
 
     private struct Answer { let to: String, from: String, text: String, aloud: Bool }
     /// An order that couldn't be carried out, until the bot that wrote it hears why.
-    private struct Undelivered { let to: String, why: String, input: Brain.Input, aloud: Bool }
+    private struct Undelivered { let to: String, why: String, canRetry: Bool, input: Brain.Input, aloud: Bool }
 
     private static let heardSound: NSSound? = {
         let sound = NSSound(named: "Pop")
@@ -81,9 +81,9 @@ final class Bot: ObservableObject {
     private var hotkey: Hotkey?
     private var overview: Overview?
     private var watcher: Watcher?
-    private var news: [Watcher.News] = []
+    private var news = Pending<Watcher.News>()
     /// What bots answered each other, until the one who asked can tell the user.
-    private var answers: [Answer] = []
+    private var answers = Pending<Answer>()
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     private var exchanges = 0
     private static let mostExchanges = 6
@@ -402,6 +402,7 @@ final class Bot: ObservableObject {
     func startListening() {
         guard let ears, let mouth, brain != nil, !(phase == .listening && call == nil) else { return }
         if case .loading = phase { return }
+        if call != nil { toldEverything() }
         cutIn(mouth)
         if call != nil { return settle() }
         do {
@@ -432,6 +433,8 @@ final class Bot: ObservableObject {
 
     func stopTalking() {
         guard let mouth else { return }
+        // They asked for quiet and can read it, so don't start over.
+        toldEverything()
         cutIn(mouth)
         // Whatever comes next is a new thought.
         if case .stillTalking = interruption { interruption = .talkedOver(heard: "") }
@@ -465,10 +468,19 @@ final class Bot: ObservableObject {
 
     private func interrupt(_ mouth: Mouth) {
         turn?.cancel()
+        // News or an answer they talked over before it made a sound comes up again later.
+        let heard = !mouth.heardOfReply.isEmpty
+        news.stopped(heard: heard)
+        answers.stopped(heard: heard)
         draft.isSending = false
         ears?.close()
         mouth.stop()
         isHearingSpeech = false
+    }
+
+    private func toldEverything() {
+        news.stopped(heard: true)
+        answers.stopped(heard: true)
     }
 
     /// Nothing is going on: wait for the hotkey, or for someone to talk in hands-free mode.
@@ -479,8 +491,8 @@ final class Bot: ObservableObject {
             putThrough = nil
             if roster[id] != nil, id != roster.currentId { return switchTo(id) }
         }
-        if !hasRetried, undelivered.contains(where: { $0.to == roster.currentId }) { retry() }
-        else if answers.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.isEmpty { announce() }
+        if !hasRetried, undelivered.contains(where: { $0.to == roster.currentId && $0.canRetry }) { retry() }
+        else if answers.waiting.contains(where: { $0.to == roster.currentId }) { passOnAnswer() } else if !news.waiting.isEmpty { announce() }
     }
 
     // MARK: Hands-free
@@ -661,7 +673,7 @@ final class Bot: ObservableObject {
     }
 
     private func heard(_ item: Watcher.News) {
-        news.append(item)
+        news.add(item)
         speakUpWhenQuiet()
     }
 
@@ -671,16 +683,17 @@ final class Bot: ObservableObject {
     }
 
     private func announce() {
-        guard let mouth, let brain, let item = news.first else { return }
+        guard let mouth, let brain, let item = news.waiting.first else { return }
         phase = .thinking
         turn = Task {
             do {
-                try await say(mouth, aloud: speaksUp, unasked: { self.news.removeFirst() }) { try await brain.announce(item, onEvent: $0) }
+                try await say(mouth, aloud: speaksUp, unasked: { self.news.written(aloud: self.speaksUp) }) { try await brain.announce(item, onEvent: $0) }
                 await mouth.finish()
                 try Task.checkCancellation()
+                toldEverything()
                 settle()
             } catch {
-                if !Task.isCancelled { news = []; fail(error) }
+                if !Task.isCancelled { news.removeAll(); fail(error) }
             }
         }
     }
@@ -723,7 +736,7 @@ final class Bot: ObservableObject {
                 default: "It stopped before it finished."
                 }
             } catch { answer = "It couldn't be reached: \(error.localizedDescription)" }
-            answers.append(.init(to: sender.id, from: receiver.name, text: answer, aloud: aloud))
+            answers.add(.init(to: sender.id, from: receiver.name, text: answer, aloud: aloud))
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
             if roster.currentId == receiver.id, phase == .ready || phase == .listening,
                let now = try? await brains[receiver.id]?.history(), roster.currentId == receiver.id,
@@ -733,20 +746,22 @@ final class Bot: ObservableObject {
     }
 
     private func passOnAnswer() {
-        guard let mouth, let brain, let index = answers.firstIndex(where: { $0.to == roster.currentId }) else { return }
-        let answer = answers.remove(at: index), speaker = roster.currentId
+        guard let mouth, let brain, let answer = answers.waiting.first(where: { $0.to == roster.currentId }) else { return }
+        let speaker = roster.currentId
         phase = .thinking
         turn = Task {
             do {
-                let outcome = try await say(mouth, aloud: answer.aloud, unasked: {}) {
+                let outcome = try await say(mouth, aloud: answer.aloud, unasked: { self.answers.written(aloud: answer.aloud) { $0.to == speaker } }) {
                     try await brain.hear(answer.text, from: answer.from, onEvent: $0)
                 }
                 await Task { await carryOut(outcome.orders, from: speaker, mouth, brain, aloud: answer.aloud) }.value
                 await mouth.finish()
                 try Task.checkCancellation()
+                toldEverything()
                 settle()
             } catch {
-                if !Task.isCancelled { fail(error) }
+                // Drop it, or a lasting fault would bring it up forever.
+                if !Task.isCancelled { answers.removeAll { $0.to == speaker }; fail(error) }
             }
         }
     }
@@ -754,9 +769,9 @@ final class Bot: ObservableObject {
     /// Tells the bot which of its orders didn't work, and carries out what it does instead.
     private func retry() {
         guard let mouth, let brain else { return }
-        let speaker = roster.currentId, failed = undelivered.filter { $0.to == speaker }
+        let speaker = roster.currentId, failed = undelivered.filter { $0.to == speaker && $0.canRetry }
         guard let first = failed.first else { return }
-        undelivered.removeAll { $0.to == speaker }
+        undelivered.removeAll { $0.to == speaker && $0.canRetry }
         hasRetried = true
         let aloud = failed.contains { $0.aloud }
         phase = .thinking
@@ -787,11 +802,16 @@ final class Bot: ObservableObject {
         var stillHere: Bool { roster.currentId == speaker && owner?.isCancelled != true }
         /// Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot
         /// that wrote it hears why, so it can try again or tell them.
-        func refuse(_ line: String, _ reason: String, said: String) {
+        func refuse(_ line: String, _ reason: String, said: String, canRetry: Bool = true) {
             let from = roster[speaker]?.name ?? "A bot"
             problem = stillHere ? reason : "\(from): \(reason)"
-            if aloud { mouth.say("Sorry, \(stillHere ? "I" : from) \(said).") }
-            undelivered.append(.init(to: speaker, why: "\(line) wasn't carried out. \(reason)", input: input, aloud: aloud))
+            // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
+            let isTalking = phase == .listening && (call == nil || isHearingSpeech)
+            if aloud, !isTalking { mouth.say("Sorry, \(stillHere ? "I" : from) \(said).") }
+            let why = "\(line) wasn't carried out. \(reason)"
+                + (canRetry ? "" : " It may have arrived all the same, so don't send it again unless the user agrees.")
+                + (aloud && isTalking ? " The user hasn't heard about this yet, so tell them." : "")
+            undelivered.append(.init(to: speaker, why: why, canRetry: canRetry, input: input, aloud: aloud))
         }
         // An icon right after a new bot is for that bot.
         var subject = speaker
@@ -874,7 +894,9 @@ final class Bot: ObservableObject {
                     }
                     await watcher?.add(thread)
                 } catch {
-                    refuse(line, error.localizedDescription, said: "couldn't send that to \(name)")
+                    // Anything but a missing thread, such as a timeout, could mean it did arrive.
+                    refuse(line, error.localizedDescription, said: "couldn't send that to \(name)",
+                           canRetry: (error as? T3Error)?.isMissingThread == true)
                 }
             }
         }
