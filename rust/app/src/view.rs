@@ -110,6 +110,8 @@ pub struct View {
     /// The hold-to-talk keys the way this computer writes them, such as ⌃ ⌥ Space or Ctrl Alt Space.
     pub shortcut: Vec<String>,
     pub has_microphone: bool,
+    /// Whether the system tells T3Bot about the hold-to-talk keys.
+    pub has_hotkey: bool,
     pub is_hands_free: bool,
     pub is_muted: bool,
     pub is_hearing_speech: bool,
@@ -139,6 +141,7 @@ impl View {
                 .map(String::from)
                 .to_vec(),
             has_microphone: true,
+            has_hotkey: true,
             is_hands_free: false,
             is_muted: false,
             is_hearing_speech: false,
@@ -169,7 +172,7 @@ impl View {
     pub fn status(&self) -> String {
         match &self.phase {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
-            Phase::Ready if self.has_microphone => {
+            Phase::Ready if self.has_microphone && self.has_hotkey => {
                 return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
             Phase::Ready => "Ready to chat",
@@ -231,7 +234,7 @@ impl Serialize for View {
             .iter()
             .map(|it| Bot { id: &it.id, name: &it.name, job: &it.job, voice: &it.voice, color: it.color, icon: bot(it) })
             .collect();
-        let mut view = to.serialize_struct("View", 27)?;
+        let mut view = to.serialize_struct("View", 28)?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -251,6 +254,7 @@ impl Serialize for View {
         view.serialize_field("voices", &self.voices)?;
         view.serialize_field("shortcut", &self.shortcut)?;
         view.serialize_field("hasMicrophone", &self.has_microphone)?;
+        view.serialize_field("hasHotkey", &self.has_hotkey)?;
         view.serialize_field("isHandsFree", &self.is_hands_free)?;
         view.serialize_field("isMuted", &self.is_muted)?;
         view.serialize_field("isHearingSpeech", &self.is_hearing_speech)?;

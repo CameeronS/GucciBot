@@ -746,8 +746,15 @@ async fn the_hotkey_is_the_one_the_system_gives() {
     world.open();
     let problem = world.see("the start", View::can_submit).await.problem.unwrap();
     let standard = label(shortcut::STANDARD);
-    assert_eq!(problem, format!("{system} wouldn't give me {standard}. Pick another hotkey in settings."));
+    let refusal =
+        format!("{system} wouldn't give me {standard}. Close the app that uses it, or pick another hotkey in settings.");
+    assert_eq!(problem, refusal);
+    assert!(!world.now().await.has_hotkey && world.now().await.status() == "Ready to chat");
+    // The other app let go of them, and the user picks the same keys again.
     world.keys.lock().unwrap().1.clear();
+    world.act(Act::ChooseShortcut { keys: Some(shortcut::STANDARD.into()) });
+    let view = world.see("the keys", |view| view.has_hotkey).await;
+    assert_eq!((keys(&world).as_deref(), view.problem), (Some(shortcut::STANDARD), None));
 
     let choose = |keys: &str| world.act(Act::ChooseShortcut { keys: Some(keys.into()) });
     choose("Control+Alt+KeyK");

@@ -16,15 +16,23 @@ impl Bots {
     }
 
     pub(super) async fn start_hotkey(&self) {
-        if !self.now().view.has_microphone {
-            return;
+        if self.now().view.has_microphone {
+            let _turn = self.keys.lock().await;
+            self.listen_for_saved().await;
         }
-        let _turn = self.keys.lock().await;
+    }
+
+    /// Listens for the saved keys again. Another app may have let go of them by now.
+    async fn listen_for_saved(&self) {
         let keys = self.now().shortcut.clone();
-        if !self.listen_for(Some(keys)).await {
-            let view = &mut self.change().view;
-            let label = joined(&view.shortcut);
-            view.problem = Some(format!("{SYSTEM} wouldn't give me {label}. Pick another hotkey in settings."));
+        let is_given = self.listen_for(Some(keys)).await;
+        let view = &mut self.change().view;
+        let refusal = format!("{SYSTEM} wouldn't give me {}.", joined(&view.shortcut));
+        view.has_hotkey = is_given;
+        if !is_given {
+            view.problem = Some(format!("{refusal} Close the app that uses it, or pick another hotkey in settings."));
+        } else if view.problem.as_ref().is_some_and(|problem| problem.starts_with(&refusal)) {
+            view.problem = None;
         }
     }
 
@@ -44,18 +52,19 @@ impl Bots {
             let old = this.now().shortcut.clone();
             let new = keys.and_then(|keys| Some((labels(&keys)?, keys))).filter(|(_, keys)| *keys != old);
             let Some((labels, keys)) = new else {
-                this.listen_for(Some(old)).await;
-                return;
+                return this.listen_for_saved().await;
             };
             if this.listen_for(Some(keys.clone())).await {
                 {
                     let state = &mut *this.change();
                     (state.view.shortcut, state.shortcut, state.view.problem) = (labels, keys, None);
+                    state.view.has_hotkey = true;
                 }
                 return this.save();
             }
-            this.listen_for(Some(old)).await;
+            let is_given = this.listen_for(Some(old)).await;
             let view = &mut this.change().view;
+            view.has_hotkey = is_given;
             let (new, old) = (joined(&labels), joined(&view.shortcut));
             view.problem = Some(format!("{SYSTEM} wouldn't give me {new}, so I kept {old}."));
         });

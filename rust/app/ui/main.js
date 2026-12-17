@@ -120,7 +120,7 @@ function Welcome({ view, bot, isBroken }) {
     ${height >= (ready || isBroken ? 230 : 186) ? html`
       <${Face} bot=${bot} mood=${view.mood} size=${122} live />
       ${ready ? html`<h1>How can I help?</h1>
-          <p class="hint">${view.hasMicrophone ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Type a message or attach an image"}</p>`
+          <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>`
         : isBroken ? html`<h2>Couldn’t start ${bot.name}</h2><p class="selectable">${view.status}</p>`
         : html`<h3 role="status">${view.status}</h3>`}`
     : height >= 74 && html`<div class="short"><${Face} bot=${bot} mood=${view.mood} size=${50} live /><span class="selectable">${view.status}</span></div>`}
