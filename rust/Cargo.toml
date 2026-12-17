@@ -8,3 +8,23 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Except for the voice, which is a third faster this way and only 0.4 MB bigger.
+[profile.release.package.ptts]
+opt-level = 3
+
+[profile.release.package.xn]
+opt-level = 3
+
+# Otherwise it takes longer to make speech than to say it.
+[profile.dev.package.ptts]
+opt-level = 3
+
+[profile.dev.package.xn]
+opt-level = 3
+
+[profile.dev.package.xn-gemm-common]
+opt-level = 3
+
+[profile.dev.package.xn-gemm-f32]
+opt-level = 3

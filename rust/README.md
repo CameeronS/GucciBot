@@ -33,7 +33,12 @@ to the front.
 - `src/main.rs` starts everything and has the commands the pages can call.
 - `src/windows.rs` has the chat, the settings and the call bar, and `src/menus.rs` the tray and the menu bar.
 - `src/bot.rs` has the bots, and `src/view.rs` what the pages show and what the user can do there.
+- `src/voice.rs` has hearing and speaking, and `src/voice` the speech models and their downloads.
+- `mac` has the only Swift: FluidAudio's speech to text as a few C functions.
 - `ui` has the pages. They only get the permissions in `capabilities`.
+
+On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
+minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the `PATH`, and run:
@@ -43,4 +48,19 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
 cargo build --release -p t3bot --target x86_64-pc-windows-gnullvm
 ```
 
-The program needs the DLLs next to it in the `release` folder.
+The program needs three DLLs from the `release` folder next to it: `WebView2Loader.dll`, `sherpa-onnx-c-api.dll`
+and `onnxruntime.dll`.
+
+## The speech models
+
+Phonon speaks on both systems. A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
+the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try
+the real models without a microphone or any sound you can hear:
+
+```sh
+export T3BOT_MODELS=/tmp/models                        # they're downloaded here, about 200 MB
+cargo test --release -p t3bot trial -- --ignored --nocapture --test-threads 1
+```
+
+It says sentences, turns them back into words, and compares voices with clicks, coughs and noise. With
+`--features sherpa` a Mac also tries the ears for Windows.
