@@ -29,7 +29,7 @@ use tempfile::TempDir;
 
 use self::pretend::Pretend;
 use super::{Attachment, Bot, Change, Setup, senses::Senses};
-use crate::view::{Act, Pause, Phase, View};
+use crate::view::{Act, Pause, Phase, Theme, View};
 
 /// What a thread answers to a message, and whether that's all of it.
 type Reply = (String, &'static str);
@@ -863,6 +863,8 @@ async fn settings_survive_a_restart() {
     world.act(Act::ChoosePause { pause: Pause::Long });
     world.act(Act::SpeakUp { on: false });
     world.act(Act::ShowInTray { on: false });
+    assert_eq!(world.bot().view().theme, Theme::System);
+    world.act(Act::ChooseTheme { theme: Theme::Dark });
     world.act(Act::ChooseShortcut { keys: Some("Control+Shift+KeyK".into()) });
     world.act(Act::Delete { id: "p".into() });
     let settled = |view: &View| !view.icons.is_empty() && view.roster.current().model.is_some() && !view.shows_in_tray;
@@ -877,7 +879,7 @@ async fn settings_survive_a_restart() {
     let (max, waffle) = (view.roster.current(), view.roster.named("Waffle").unwrap());
     assert_eq!((max.voice.as_str(), max.thread.as_deref(), waffle.job.as_str()), ("Alfie", Some("main"), "Breakfast"));
     assert_eq!((view.model.as_str(), view.models.len()), ("claudeAgent/claude-opus-5-5", 2));
-    assert_eq!((view.pause, view.speaks_up, view.shows_in_tray), (Pause::Long, false, false));
+    assert_eq!((view.pause, view.speaks_up, view.shows_in_tray, view.theme), (Pause::Long, false, false, Theme::Dark));
     let keys = if cfg!(target_os = "macos") { ["⌃", "⇧", "K"] } else { ["Ctrl", "Shift", "K"] };
     assert_eq!((view.shortcut, view.icons), (keys.map(String::from).to_vec(), first.icons));
     assert_eq!(max.appearance(), appearance);
@@ -892,13 +894,13 @@ async fn settings_survive_a_restart() {
 async fn broken_settings_are_kept_aside() {
     let mut world = World::new(|_, _| done("Okay.")).await;
     let support = world.folder.path().join("support");
-    write(support.join("settings.json"), "{\"bots\": {\"bots\": 3}, \"speaksUp\": false}");
+    write(support.join("settings.json"), "{\"bots\": {\"bots\": 3}, \"speaksUp\": false, \"theme\": \"sepia\"}");
     world.open();
     let view = world.wait("the start", View::can_submit).await;
-    assert_eq!((names(&view), view.speaks_up), (vec!["T3Bot"], false));
+    assert_eq!((names(&view), view.speaks_up, view.theme), (vec!["T3Bot"], false, Theme::System));
     let files = fs::read_dir(&support).unwrap().map(|file| file.unwrap().path());
     let aside: Vec<_> = files.filter(|file| file.to_string_lossy().contains("broken")).collect();
-    assert_eq!(fs::read_to_string(&aside[0]).unwrap(), "{\"bots\": {\"bots\": 3}, \"speaksUp\": false}");
+    assert_eq!(fs::read_to_string(&aside[0]).unwrap(), "{\"bots\": {\"bots\": 3}, \"speaksUp\": false, \"theme\": \"sepia\"}");
     assert!(world.read("support/settings.json").contains("T3Bot"));
 }
 

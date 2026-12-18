@@ -44,6 +44,16 @@ pub enum Pause {
     Long,
 }
 
+/// Light or dark for the chat and Settings. The call bar is always dark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// A picture the page gets from `t3bot://image/ID`, so it isn't sent along with every change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Picture {
@@ -121,6 +131,7 @@ pub struct View {
     pub pause: Pause,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
+    pub theme: Theme,
 }
 
 impl View {
@@ -150,6 +161,7 @@ impl View {
             pause: Pause::default(),
             speaks_up: true,
             shows_in_tray: true,
+            theme: Theme::default(),
         }
     }
 
@@ -254,7 +266,7 @@ impl Serialize for View {
                 icon: bot(it),
             })
             .collect();
-        let mut view = to.serialize_struct("View", 28)?;
+        let mut view = to.serialize_struct("View", 29)?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -283,6 +295,7 @@ impl Serialize for View {
         view.serialize_field("pause", &self.pause)?;
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
+        view.serialize_field("theme", &self.theme)?;
         view.end()
     }
 }
@@ -359,6 +372,9 @@ pub enum Act {
     ChoosePause {
         pause: Pause,
     },
+    ChooseTheme {
+        theme: Theme,
+    },
     SpeakUp {
         on: bool,
     },
@@ -399,5 +415,13 @@ mod tests {
         assert_eq!(view["bots"][0]["color"], 9);
         assert_eq!(Icon::for_bot(&bot, Some(99)), Icon::Picture(99));
         assert_eq!(Icon::for_bot(&bot, None), Icon::Face(appearance));
+    }
+
+    #[test]
+    fn the_page_chooses_a_theme_and_starts_with_the_systems() {
+        let choose = json!({"do":"chooseTheme", "theme":"light"});
+        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseTheme { theme: Theme::Light });
+        let view = json!(View::new(Roster::new(Profile::new("Max", "Alfie"))));
+        assert_eq!(view["theme"], "system");
     }
 }

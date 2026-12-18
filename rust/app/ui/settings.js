@@ -7,6 +7,7 @@ import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, Wind
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
+const themes = { system: "System", light: "Light", dark: "Dark" };
 const speechModels = {
   eleven_flash_v2_5: "Flash v2.5 · Fast",
   eleven_multilingual_v2: "Multilingual v2 · Natural",
@@ -58,6 +59,9 @@ const General = ({ view, version, speech }) => html`
   </section>
   <h5>App</h5>
   <section>
+    <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
+      ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+    </${Choice}>
     ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
