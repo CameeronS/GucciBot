@@ -1,7 +1,7 @@
 //! Speaks sentences in order, starting each one while it's still being made.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, Weak,
@@ -11,11 +11,16 @@ use std::{
     time::Duration,
 };
 
+use t3bot_core::speed::Speed;
 use tokio::time::sleep;
 
 use crate::{
     elevenlabs::{Credentials, ElevenLabs},
-    voice::{Line, Voice, elevenlabs::Stream},
+    voice::{
+        Line, Voice,
+        elevenlabs::{Stream, native},
+        stretch::Stretch,
+    },
 };
 
 pub struct Mouth {
@@ -33,6 +38,8 @@ struct Sentence {
     /// The voice from when it was queued, so another one only changes what comes after.
     /// Omitted for an ElevenLabs sample so it never previews the wrong voice.
     voice: Option<String>,
+    /// Like the voice, from when it was queued.
+    speed: Speed,
     /// Queuing speech must neither keep a discarded key alive nor authorize a later key to speak it.
     remote: Option<Weak<Credentials>>,
 }
@@ -48,6 +55,7 @@ struct Progress {
 #[derive(Default)]
 struct Said {
     voice: String,
+    speed: Speed,
     sentences: Vec<String>,
     reply_start: usize,
 }
@@ -73,6 +81,11 @@ impl Mouth {
         }
     }
 
+    /// For what's said from now on, samples included.
+    pub fn set_speed(&self, speed: Speed) {
+        self.said.borrow_mut().speed = speed;
+    }
+
     pub fn say(&self, text: &str) {
         let voice = self.said.borrow().voice.clone();
         self.enqueue(text, Some(voice), self.remote());
@@ -94,7 +107,8 @@ impl Mouth {
 
     fn enqueue(&self, text: &str, voice: Option<String>, remote: Option<Weak<Credentials>>) {
         let said = &mut *self.said.borrow_mut();
-        _ = self.queue.send(Sentence { number: said.sentences.len(), text: text.into(), voice, remote });
+        let sentence = Sentence { number: said.sentences.len(), text: text.into(), voice, speed: said.speed, remote };
+        _ = self.queue.send(sentence);
         said.sentences.push(text.into());
     }
 
@@ -151,22 +165,34 @@ fn speak(
     sentences: Receiver<Sentence>, maker: &dyn Voice, line: &dyn Line, progress: &Mutex<Progress>, mut stream: Option<Stream>,
 ) {
     let rate = maker.rate();
-    for Sentence { number, text, voice, remote } in sentences {
+    for Sentence { number, text, voice, speed, remote } in sentences {
         let wanted = || number >= progress.lock().unwrap().stopped;
+        // Each sentence is sped up or slowed down on its own, at the rate its first sound comes at. ElevenLabs
+        // does as much of it as it can itself.
+        let stretch = RefCell::new(None);
+        let tempo = Cell::new(speed.get());
         let play = |sound: &[f32], rate| {
             let progress = progress.lock().unwrap();
             let is_wanted = number >= progress.stopped;
             if is_wanted {
-                line.play(sound, rate, number);
+                let mut stretch = stretch.borrow_mut();
+                let (stretch, rate) = stretch.get_or_insert_with(|| (Stretch::new(tempo.get(), rate), rate));
+                let sound = stretch.push(sound);
+                if !sound.is_empty() {
+                    line.play(&sound, *rate, number);
+                }
             }
             is_wanted
         };
         let say = || {
             if let Some(stream) = &mut stream
                 && let Some(active) = remote.and_then(|it| it.upgrade())
-                && stream.speak(&active, &text, wanted, play)
             {
-                return Ok(());
+                tempo.set((f64::from(speed) / native(speed)) as f32);
+                if stream.speak(&active, &text, speed, wanted, play) {
+                    return Ok(());
+                }
+                tempo.set(speed.get());
             }
             if let Some(voice) = voice
                 && wanted()
@@ -181,7 +207,16 @@ fn speak(
             Ok(Err(error)) => eprintln!("T3Bot could not speak: {error}"),
             Err(_) => eprintln!("T3Bot's voice broke down."),
         }
-        progress.lock().unwrap().made = number + 1;
+        let progress = &mut *progress.lock().unwrap();
+        if let Some((mut stretch, rate)) = stretch.into_inner()
+            && number >= progress.stopped
+        {
+            let rest = stretch.finish();
+            if !rest.is_empty() {
+                line.play(&rest, rate, number);
+            }
+        }
+        progress.made = number + 1;
     }
 }
 
@@ -204,6 +239,8 @@ mod elevenlabs {
         },
         time::timeout,
     };
+
+    use t3bot_core::speed::Speed;
 
     use super::{Mouth, Mutex, Voice};
     use crate::{
@@ -254,7 +291,7 @@ mod elevenlabs {
         mouth: Mouth,
         settings: Arc<ElevenLabs>,
         local: Arc<Local>,
-        requests: UnboundedReceiver<(String, oneshot::Sender<Response>)>,
+        requests: UnboundedReceiver<(serde_json::Value, oneshot::Sender<Response>)>,
         pieces: UnboundedReceiver<Piece>,
     }
 
@@ -281,7 +318,7 @@ mod elevenlabs {
                     }
                 );
                 let (reply, response) = oneshot::channel();
-                send.send((body["text"].as_str().unwrap().to_owned(), reply)).unwrap();
+                send.send((body, reply)).unwrap();
                 response.await.unwrap()
             };
             let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -296,10 +333,11 @@ mod elevenlabs {
             Self { mouth, settings, local, requests, pieces }
         }
 
-        async fn reply(&mut self, expected: &str, response: impl IntoResponse) {
-            let (text, reply) = timeout(Duration::from_secs(3), self.requests.recv()).await.unwrap().unwrap();
-            assert_eq!(text, expected);
+        async fn reply(&mut self, expected: &str, response: impl IntoResponse) -> serde_json::Value {
+            let (body, reply) = timeout(Duration::from_secs(3), self.requests.recv()).await.unwrap().unwrap();
+            assert_eq!(body["text"], expected);
             reply.send(response.into_response()).unwrap();
+            body
         }
 
         async fn streaming(&mut self, expected: &str) -> UnboundedSender<Vec<u8>> {
@@ -417,6 +455,35 @@ mod elevenlabs {
         assert!(!talk.mouth.preview_elevenlabs());
         assert!(talk.pieces.is_empty());
         assert_eq!(talk.local.0.lock().unwrap().len(), 1);
+    }
+
+    /// ElevenLabs goes as fast as it can itself, and the rest is stretched without changing the voice.
+    #[tokio::test]
+    async fn faster_and_slower_speech_asks_elevenlabs_for_its_own_pace_first() {
+        let mut talk = Talk::new().await;
+        // Half a second of sound, in 16-bit samples.
+        let sound = [0u8, 32].repeat(12_000);
+        for (speed, native, length) in [(1.0, None, 12_000), (0.85, Some(0.85), 12_000), (1.5, Some(1.2), 9_600)]
+            .map(|(speed, native, length)| (Speed::try_from(speed).unwrap(), native, length))
+        {
+            talk.mouth.set_speed(speed);
+            talk.mouth.say("Hello.");
+            let body = talk.reply("Hello.", sound.clone()).await;
+            assert_eq!(body.get("voice_settings"), native.map(|native| serde_json::json!({"speed": native})).as_ref());
+            timeout(Duration::from_secs(2), talk.mouth.finish()).await.unwrap();
+            let mut heard = vec![];
+            while let Ok((_, rate, piece)) = talk.pieces.try_recv() {
+                assert_eq!(rate, 24_000);
+                heard.extend(piece);
+            }
+            assert_eq!(heard.len(), length, "{speed:?}");
+            // The very end fades into the silence after it.
+            assert!(heard[..length * 9 / 10].iter().all(|it| (it - 0.25).abs() < 1e-4), "{speed:?}");
+        }
+        talk.mouth.set_speed(Speed::try_from(0.7).unwrap());
+        talk.mouth.preview_local("Harper");
+        timeout(Duration::from_secs(2), talk.mouth.finish()).await.unwrap();
+        assert_eq!(talk.local.0.lock().unwrap().as_slice(), [("Hi, I'm Harper.".into(), "Harper".into())]);
     }
 
     #[tokio::test]

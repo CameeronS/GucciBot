@@ -8,6 +8,7 @@ use t3bot_core::{
     deletion::{self, Deletion},
     place::COMPUTER,
     roster::Profile,
+    speed::Speed,
 };
 use tokio::{sync::mpsc, time::sleep};
 
@@ -114,10 +115,15 @@ impl Bots {
             let brain = self.choose(&id)?;
             self.recall(&id, &brain).await;
         }
-        let (brain, speaker, others, waiting, contact, overview, undelivered, interruption) = {
+        let (brain, speaker, voice, others, waiting, contact, overview, undelivered, interruption) = {
             let state = &mut *self.state.borrow_mut();
             (state.exchanges, state.has_retried) = (0, false);
             let speaker = state.view.roster.current().clone();
+            // So "a bit faster" goes on from where it is.
+            let voice = match state.view.speed_of(&speaker) {
+                Speed::NORMAL => speaker.voice.clone(),
+                speed => format!("{}, at {speed}× speed", speaker.voice),
+            };
             let others: Vec<Profile> = state.view.roster.others().into_iter().cloned().collect();
             let waiting = state.view.waiting(&speaker.id);
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker.id);
@@ -137,7 +143,7 @@ impl Bots {
                 }
             }
             let (contact, overview) = (state.view.contact.clone(), state.overview.clone());
-            (brain, speaker, others, waiting, contact, overview, failed, interruption)
+            (brain, speaker, voice, others, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
         let message = &*message;
@@ -153,7 +159,7 @@ impl Bots {
                 overview: None,
                 talking_to: contact.as_ref(),
                 name: Some(speaker.name.as_str()).filter(|name| *name != ORIGINAL_NAME),
-                voice: Some(&speaker.voice),
+                voice: Some(&voice),
                 others: &others,
                 undelivered: &undelivered,
                 waiting: &waiting,

@@ -8,6 +8,10 @@ import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, Wind
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
+/** The speeds the app offers, as multiples of a voice's own pace. */
+const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
+const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
+const speedOptions = () => speeds.map((it) => html`<option value=${it}>${speedName(it)}</option>`);
 const alerts = { on: "On", quiet: "Badges only", off: "Off" };
 const speechModels = {
   eleven_flash_v2_5: "Flash v2.5 · Fast",
@@ -45,6 +49,9 @@ const General = ({ view, version, speech }) => html`
       <div class="row about">${microphoneHelp}</div>`}
     <${Choice} label="Reply after" value=${view.pause} shown=${pauses[view.pause]} onChange=${(pause) => act("choosePause", { pause })}>
       ${Object.entries(pauses).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+    </${Choice}>
+    <${Choice} label="Speech speed" value=${view.speed} shown=${speedName(view.speed)} onChange=${(speed) => act("chooseSpeed", { speed: Number(speed) })}>
+      ${speedOptions()}
     </${Choice}>
     <${Switch} label="Announce thread updates" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
     <${Choice} label="Bot alerts" value=${view.alerts} shown=${alerts[view.alerts]} onChange=${(alerts) => act("chooseAlerts", { alerts })}>
@@ -210,6 +217,11 @@ function Profile({ view, bot, speech }) {
         <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
           ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}
         </${Choice}>`}
+      <${Choice} label="Speech speed" value=${bot.speed ?? ""} shown=${bot.speed == null ? `Default (${speedName(view.speed)})` : speedName(bot.speed)}
+        onChange=${(speed) => act("chooseBotSpeed", { speed: speed === "" ? null : Number(speed) })}>
+        <option value="">Default (${speedName(view.speed)})</option>
+        ${speedOptions()}
+      </${Choice}>
       ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
     </section>
   </fieldset>`;

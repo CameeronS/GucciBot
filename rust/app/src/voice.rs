@@ -5,8 +5,11 @@
 pub mod ears;
 pub mod elevenlabs;
 pub mod line;
+#[cfg(test)]
+mod measure;
 pub mod models;
 pub mod speech;
+pub mod stretch;
 
 use std::{ops::Range, sync::Arc};
 
