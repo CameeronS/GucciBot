@@ -191,11 +191,8 @@ impl Bots {
         {
             brain.change_job(&bot.job, false);
         }
-        if before.voice != bot.voice
-            && bot.id == self.now().current()
-            && let Ok(mouth) = &self.now().mouth
-        {
-            mouth.set_voice(&bot.voice);
+        if bot.id == self.now().current() {
+            self.now().tune();
         }
         if before.name != bot.name || before.appearance() != bot.appearance() {
             self.shelve(&bot.id);

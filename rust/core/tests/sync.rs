@@ -9,6 +9,7 @@ use support::TestServer;
 use t3bot_core::{
     orders::ThreadRef,
     roster::{Appearance, Profile, Roster},
+    speed::Speed,
     sync::{Conversation, Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
 
@@ -49,7 +50,7 @@ impl Computer {
             for stamp in [&mut card.name.stamp, &mut card.job.stamp, &mut card.voice.stamp, &mut card.color.stamp] {
                 *stamp = zero.clone();
             }
-            card.shape = Default::default();
+            (card.shape, card.speed) = Default::default();
             card.icon.stamp = zero.clone();
         }
         computer.is_old = true;
@@ -210,6 +211,27 @@ fn faces_sync_on_creation_and_change_even_with_older_cards() {
     pc.edit(&id, |bot| bot.choose_appearance(changed));
     meet(&mut mac, &mut pc);
     assert_eq!(mac.roster.get(&id).unwrap().appearance(), changed);
+}
+
+#[test]
+fn a_speed_goes_everywhere_and_cards_from_before_speeds_still_read() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let amy = mac.make("Amy", "");
+    let fast = Speed::try_from(1.3).ok();
+    mac.edit(&amy, |bot| bot.speed = fast);
+    meet(&mut mac, &mut pc);
+    assert_eq!(pc.roster.get(&amy).unwrap().speed, fast);
+
+    let mut old = serde_json::to_value(pc.page()).unwrap();
+    for card in old["cards"].as_array_mut().unwrap() {
+        card.as_object_mut().unwrap().remove("speed");
+    }
+    let old: Page = serde_json::from_value(old).unwrap();
+    assert!(old.cards.iter().all(|card| card.speed.value.is_none()));
+    assert!(!mac.ledger.merge(&old), "a computer that knows no speeds doesn't undo one");
+    pc.edit(&amy, |bot| bot.speed = None);
+    meet(&mut mac, &mut pc);
+    assert_eq!(mac.roster.get(&amy).unwrap().speed, None);
 }
 
 #[test]

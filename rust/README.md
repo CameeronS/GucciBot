@@ -57,7 +57,7 @@ bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and 
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
 (Connect in settings) on each computer, and the computers linked in T3 Code.
 
-Name, job, local voice, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
+Name, job, local voice, speech speed, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
 The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
 Older profiles without a shape get one based on their color. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
@@ -148,6 +148,16 @@ in Keychain or Windows Credential Manager. The voice ID, model, format, enable s
 are saved in `elevenlabs.json`. A failed request pauses streaming
 until the user retries, saves or restarts. A sentence that hasn't started playing falls back to Phonon.
 The streaming tests use a loopback server and dummy credentials.
+
+Bots can talk from 0.7 to 1.5 times as fast as usual, in six steps. Settings has a speed for all bots, a bot's
+profile can have its own, and a bot changes its own with `(speed N)`. ElevenLabs makes speech at up to 0.7 to
+1.2 times its pace itself. Whatever is left, and all of it for Phonon, goes through `src/voice/stretch.rs`, which
+stretches or squeezes the sound without changing its pitch while it streams. At normal speed nothing is changed.
+To hear and measure it with the real voice, which saves WAV clips and prints their length, pitch, peaks and clicks:
+
+```sh
+T3BOT_MODELS=/tmp/models T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_the_real_voice -- --ignored --nocapture
+```
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try

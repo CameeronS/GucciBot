@@ -34,6 +34,8 @@ pub enum Order {
     Icon(String),
     /// `(voice NAME)`: which of the voices in `voices` the bot speaks with from now on.
     Voice(String),
+    /// `(speed N)`: how fast the bot talks from now on, as a `Speed` would read it. The app says when it isn't one.
+    Speed(String),
     /// `(new bot NAME: JOB)`: make another bot. The job may be left out.
     Create { name: String, job: String },
     /// `(switch NAME)`: put the user through to another of their bots.
@@ -58,7 +60,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
-        r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+))\)\s*",
+        r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+))\)\s*",
     ))
     .unwrap()
 });
@@ -152,6 +154,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Job(job)
     } else if let Some(name) = trimmed("voice") {
         Order::Voice(name)
+    } else if let Some(speed) = trimmed("speed") {
+        Order::Speed(speed)
     } else if let Some(name) = trimmed("delete") {
         Order::Delete(name)
     } else if let Some(name) = trimmed("read") {

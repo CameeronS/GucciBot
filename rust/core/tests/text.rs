@@ -82,6 +82,14 @@ fn a_bot_knows_how_to_change_its_voice() {
     assert_eq!(voices::named("Bob"), None);
 }
 
+#[test]
+fn a_bot_knows_how_to_change_its_speed() {
+    assert!(brain::instructions("").contains("(speed N)"));
+    assert_eq!(read("(speed 1.3) Sure.", true), said("Sure.", vec![Order::Speed("1.3".into())]));
+    assert_eq!(read("(speed normal)\nBack to normal.", true), said("Back to normal.", vec![Order::Speed("normal".into())]));
+    assert_eq!(read("(speed 1.5x)", true).orders, [Order::Speed("1.5x".into())]);
+}
+
 /// An order with nothing to pass on still reaches the app, which says it couldn't be carried out.
 #[test]
 fn orders_without_a_message_are_kept() {

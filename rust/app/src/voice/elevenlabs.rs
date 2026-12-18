@@ -4,6 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use nanomp3_core::{Channels, DecodeError, Decoder, MAX_SAMPLES_PER_FRAME};
 use reqwest::{Client, Response, header::CONTENT_TYPE, redirect::Policy};
+use t3bot_core::speed::Speed;
 use tokio::{
     runtime::{Builder, Runtime},
     time::sleep,
@@ -17,6 +18,12 @@ const UNAVAILABLE: &str = "Couldn’t start the ElevenLabs network client. Resta
 const TIMED_OUT: &str = "ElevenLabs took too long to respond. Retry, then select Test voice.";
 const INTERRUPTED: &str = "ElevenLabs stopped sending audio.";
 const INVALID: &str = "ElevenLabs returned invalid audio.";
+
+/// How fast ElevenLabs itself makes the voice go: as close to `speed` as it can, from 0.7 to 1.2. Its own pace
+/// sounds more natural than stretching what it made, so only the rest is left to `Stretch`.
+pub fn native(speed: Speed) -> f64 {
+    f64::from(speed).clamp(0.7, 1.2)
+}
 
 pub struct Stream {
     pub settings: Arc<ElevenLabs>,
@@ -36,7 +43,8 @@ impl Stream {
 
     /// Once the first samples are queued, replaying the sentence locally would repeat words.
     pub fn speak(
-        &mut self, active: &Arc<Credentials>, text: &str, wanted: impl Fn() -> bool, play: impl Fn(&[f32], u32) -> bool,
+        &mut self, active: &Arc<Credentials>, text: &str, speed: Speed, wanted: impl Fn() -> bool,
+        play: impl Fn(&[f32], u32) -> bool,
     ) -> bool {
         let current = || wanted() && self.settings.active().is_some_and(|it| Arc::ptr_eq(&it, active));
         if !current() {
@@ -60,7 +68,7 @@ impl Stream {
             tokio::select! {
                 biased;
                 _ = cancel => Ok(()),
-                result = stream(client, &self.endpoint, active, text, |samples, rate| {
+                result = stream(client, &self.endpoint, active, text, speed, |samples, rate| {
                     if !current() {
                         return false;
                     }
@@ -92,7 +100,7 @@ fn connect() -> Result<(Runtime, Client), ()> {
 }
 
 async fn stream(
-    client: &Client, endpoint: &str, active: &Credentials, text: &str, mut play: impl FnMut(&[f32], u32) -> bool,
+    client: &Client, endpoint: &str, active: &Credentials, text: &str, speed: Speed, mut play: impl FnMut(&[f32], u32) -> bool,
 ) -> Result<(), &'static str> {
     let voice = &active.voice_id;
     let format = match active.playback.format {
@@ -100,7 +108,11 @@ async fn stream(
         Format::Pcm => format!("pcm_{PCM_RATE}"),
     };
     let url = format!("{endpoint}/v1/text-to-speech/{voice}/stream?output_format={format}");
-    let body = serde_json::json!({"model_id": active.playback.model, "text": text});
+    let mut body = serde_json::json!({"model_id": active.playback.model, "text": text});
+    // Left out at normal speed, so the voice's own settings are all that count.
+    if speed != Speed::NORMAL {
+        body["voice_settings"] = serde_json::json!({"speed": native(speed)});
+    }
     let mut response = client
         .post(url)
         .header("xi-api-key", active.key.clone())
@@ -213,7 +225,7 @@ mod tests {
         let endpoint = format!("http://{}", socket.local_addr().unwrap());
         let client = Client::builder().no_proxy().read_timeout(Duration::from_millis(100)).build().unwrap();
         let active = ElevenLabs::testing("dummy", "sample", Default::default()).active().unwrap();
-        let result = stream(&client, &endpoint, &active, "Test", |_, _| panic!("unexpected audio")).await;
+        let result = stream(&client, &endpoint, &active, "Test", Speed::NORMAL, |_, _| panic!("unexpected audio")).await;
         assert_eq!(result, Err(TIMED_OUT));
     }
 }

@@ -24,7 +24,7 @@ use std::{
 
 use serde_json::{Value, json};
 use support::{Request, TestServer};
-use t3bot_core::{brain::lesson, connection::T3Connection, orders::ThreadRef, sign_in};
+use t3bot_core::{brain::lesson, connection::T3Connection, orders::ThreadRef, sign_in, speed::Speed};
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
@@ -861,6 +861,8 @@ async fn settings_survive_a_restart() {
     world.act(Act::Rename { id: "first".into(), name: "Max".into() });
     world.act(Act::ChangeJob { id: "w".into(), job: "Breakfast".into() });
     world.act(Act::ChoosePause { pause: Pause::Long });
+    world.act(Act::ChooseSpeed { speed: Speed::try_from(1.3).unwrap() });
+    world.act(Act::ChooseBotSpeed { speed: Speed::try_from(0.85).ok() });
     world.act(Act::SpeakUp { on: false });
     world.act(Act::ShowInTray { on: false });
     assert_eq!(world.bot().view().theme, Theme::System);
@@ -883,6 +885,7 @@ async fn settings_survive_a_restart() {
     let keys = if cfg!(target_os = "macos") { ["⌃", "⇧", "K"] } else { ["Ctrl", "Shift", "K"] };
     assert_eq!((view.shortcut, view.icons), (keys.map(String::from).to_vec(), first.icons));
     assert_eq!(max.appearance(), appearance);
+    assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
     let custom = world.bot().icon("first").unwrap();
     assert_eq!(world.bot().app_icon(max).unwrap(), custom);
     world.act(Act::UseOriginalIcon);
