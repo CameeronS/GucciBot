@@ -4,7 +4,7 @@ description: Release a new version of T3Bot. Raises the version, tags it and pus
 disable-model-invocation: true
 ---
 
-Merging into `main` builds nothing. A release happens only when a version tag such as `v0.3.1` is pushed: then `.github/workflows/build.yml` builds the Windows installer and the Mac app and publishes both on the repo's Releases page. `scripts/release.sh` does the tagging and holds every check, so the job is: dry run, release, watch.
+Merging into `main` releases nothing. A release happens only when a version tag such as `v0.3.1` is pushed: then `.github/workflows/build.yml` builds the Windows installer and the Mac app and publishes both on the repo's Releases page. `scripts/release.sh` does the tagging and holds every check, so the job is: dry run, release, watch.
 
 Run it from the repo root with `bash`. On Windows, use Git Bash's `bash` (normally `C:\Program Files\Git\bin\bash.exe`).
 
