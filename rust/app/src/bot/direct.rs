@@ -100,7 +100,7 @@ impl Bots {
         {
             let state = &mut *self.change();
             (state.view.is_hands_free, state.view.is_muted, state.view.is_connected) = (false, false, false);
-            (state.view.contact, state.view.contacts, state.view.lines) = (None, vec![], vec![]);
+            (state.view.contact, state.view.contacts, state.view.lines, state.view.glance) = (None, vec![], vec![], None);
             state.view.problem = None;
             state.view.attention.clear();
             state.drafts.values_mut().for_each(|(_, contact)| *contact = None);

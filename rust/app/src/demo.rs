@@ -9,7 +9,7 @@ use t3bot_core::{
 
 #[cfg(feature = "direct")]
 use crate::view::{Agents, Approval};
-use crate::view::{Attention, Line, Model, Phase, Picture, Theme, View};
+use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
 #[derive(Serialize)]
@@ -154,6 +154,14 @@ pub fn shots() -> Vec<Shot> {
         }
         view
     };
+    // On a call with T3Bot, while the window shows what Chef had for them.
+    let glance = || {
+        let mut view = call(&["Chef", "Coach"]);
+        let chef = view.roster.others()[0].id.clone();
+        let lines = [(1, line(true, "Find me a quick dinner.")), (2, line(false, "Done: tomato pasta, ready in 20 minutes."))];
+        view.glance = Some(Glance { bot: chef, lines: Some(lines.map(|(id, line)| Line { id, ..line }).to_vec()) });
+        view
+    };
     let broken = || {
         let what = "I can’t find a provider that’s ready. Set one up in T3 Code, then try again.";
         demo(Phase::Broken(what.into()), vec![], "T3Bot", &[])
@@ -169,6 +177,7 @@ pub fn shots() -> Vec<Shot> {
     shot("standby", "bar", BAR, false, None, ready(vec![], &[]));
     shot("call", "bar", BAR, false, None, call(&[]));
     shot("muted", "bar", BAR, false, None, muted());
+    shot("glance-bar", "bar", BAR, false, None, glance());
     shot("recording", "bar", BAR, false, None, locked());
     shot("empty", "main", USUAL, false, None, ready(vec![], &[]));
     shot("chat", "main", USUAL, false, None, chat());
@@ -180,6 +189,9 @@ pub fn shots() -> Vec<Shot> {
         None,
         with_draft(call(&["Chef", "Coach"]), "Can you check the mobile layout too?", 0),
     );
+    shot("glance", "main", USUAL, false, None, glance());
+    shot("glance-light", "main", USUAL, true, None, glance());
+    shot("glance-small", "main", SMALL, true, None, glance());
     shot("hands-free-small", "main", SMALL, false, None, call(&[]));
     shot("hands-free-muted", "main", SMALL, true, None, muted());
     shot("dictation", "main", USUAL, false, None, dictating());

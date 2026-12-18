@@ -316,6 +316,7 @@ impl Bots {
                     this.change().view.lines = now;
                 }
             }
+            this.look_again();
             this.speak_up_when_quiet();
         });
     }
@@ -334,6 +335,7 @@ impl Bots {
                 this.notice(&speaker, Attention::Message);
                 this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation, aloud });
             }
+            this.look_again();
             this.speak_up_when_quiet();
         });
     }

@@ -300,6 +300,10 @@ async fn a_call_with_the_real_ears_and_voice() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     it.check("a thump says nothing", count() == before);
 
+    // From here on they look at Waffle's chat, and the call goes on as before.
+    it.world.act(switch("w"));
+    it.world.wait("Waffle's chat", |view| view.shown().name == "Waffle").await;
+
     it.say("How many projects do I have on").await;
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     it.say("this Mac?").await;
@@ -324,6 +328,7 @@ async fn a_call_with_the_real_ears_and_voice() {
     it.check("adding something while it thinks counts", said.contains("france") && said.contains("spain"));
     it.quiet().await;
 
+    it.check("opening another chat leaves the call with the bot they talk to", name(&it.world.view()) == "T3Bot");
     it.world.act(Act::HangUp);
     it.until("the microphone to close", || it.room.air().listener.is_none()).await;
     it.world.wait("the end of the call", |view| view.phase == Phase::Ready && !view.is_hands_free).await;
