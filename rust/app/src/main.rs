@@ -15,11 +15,17 @@ mod view;
 mod voice;
 mod windows;
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc, Mutex, OnceLock,
+        mpsc::{Sender, channel},
+    },
+    thread,
+};
 
 use rfd::AsyncFileDialog;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 
 use crate::{
     bot::{Attachment, Bot, Change},
@@ -107,6 +113,8 @@ fn react(app: &AppHandle, change: Change) {
             windows::show_icon(&to, &view);
             windows::follow_call(&to, view.is_hands_free);
             windows::follow_theme(&to, view.theme);
+            windows::follow_locked(&to, &view);
+            follow_recording(&to, view.is_recording());
         }
         Change::Level(level) => _ = to.emit("level", level),
         Change::Heard => play_heard(),
@@ -135,7 +143,45 @@ fn play_heard() {
 fn listen_for(app: &AppHandle, keys: Option<&str>) -> bool {
     let hotkey = app.global_shortcut();
     _ = hotkey.unregister_all();
-    keys.is_none_or(|keys| hotkey.register(keys).is_ok())
+    let is_given = keys.is_none_or(|keys| hotkey.register(keys).is_ok());
+    *HOTKEY.lock().unwrap() = keys.filter(|_| is_given).unwrap_or_default().into();
+    is_given
+}
+
+static HOTKEY: Mutex<String> = Mutex::new(String::new());
+
+/// While recording, Escape calls it off from any app. The rest of the time other apps need that key.
+fn follow_recording(app: &AppHandle, is_recording: bool) {
+    static CHANGES: OnceLock<Sender<bool>> = OnceLock::new();
+    // Not on the main thread, which registering waits for, and on only one, so the last change wins.
+    let changes = CHANGES.get_or_init(|| {
+        let (changes, changed) = channel();
+        let app = app.clone();
+        thread::spawn(move || {
+            let mut taken = vec![];
+            for is_recording in changed {
+                if is_recording != taken.is_empty() {
+                    continue;
+                }
+                let keys = app.global_shortcut();
+                taken.drain(..).for_each(|key: String| _ = keys.unregister(key.as_str()));
+                if is_recording {
+                    taken = escapes(&HOTKEY.lock().unwrap().clone());
+                    taken.retain(|key| keys.register(key.as_str()).is_ok());
+                }
+            }
+        });
+        changes
+    });
+    _ = changes.send(is_recording);
+}
+
+/// Escape by itself, and together with what's held down for the hotkey.
+fn escapes(hotkey: &str) -> Vec<String> {
+    let (held, key) = hotkey.rsplit_once('+').unwrap_or_default();
+    let keys = if held.is_empty() { vec!["Escape".into()] } else { vec!["Escape".into(), format!("{held}+Escape")] };
+    // Someone may have Escape in the hotkey itself.
+    if key == "Escape" { vec![] } else { keys }
 }
 
 fn main() {
@@ -153,8 +199,14 @@ fn main() {
         value("--demo").map(|name| demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name"))
     };
     let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
-    let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
-        app.state::<Bot>().act(if event.state == ShortcutState::Pressed { Act::Talk } else { Act::SendRecording });
+    let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, keys, event| {
+        let is_escape = keys.key == Code::Escape && !HOTKEY.lock().unwrap().ends_with("Escape");
+        app.state::<Bot>().act(match event.state {
+            ShortcutState::Pressed if is_escape => Act::CancelRecording,
+            ShortcutState::Released if is_escape => return,
+            ShortcutState::Pressed => Act::Talk,
+            ShortcutState::Released => Act::SendRecording,
+        });
     });
     let app = app.plugin(hotkey.build()).plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
@@ -232,4 +284,14 @@ fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error
     windows::show_icon(app, &shot.view);
     windows::follow_call(app, shot.view.is_hands_free);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn escape_also_counts_while_the_hotkey_is_held() {
+        assert_eq!(super::escapes("Control+Alt+Space"), ["Escape", "Control+Alt+Escape"]);
+        assert_eq!(super::escapes("F5"), ["Escape"]);
+        assert!(super::escapes("Control+Escape").is_empty());
+    }
 }

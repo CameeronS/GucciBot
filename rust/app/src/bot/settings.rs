@@ -21,6 +21,8 @@ pub struct Settings {
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
+    /// Whether the microphone stays open between recordings.
+    pub keeps_ready: Option<bool>,
     pub alerts: Option<Alerts>,
     /// What each bot has that the user hasn't seen yet, by bot.
     pub attention: Option<BTreeMap<String, Attention>>,
@@ -51,6 +53,7 @@ impl Settings {
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
+            keeps_ready: take(&mut saved, "keepsReady", &mut is_whole),
             alerts: take(&mut saved, "alerts", &mut is_whole),
             attention: take(&mut saved, "attention", &mut is_whole),
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
@@ -123,6 +126,7 @@ impl Settings {
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
             shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
+            keeps_ready: None,
             alerts: None,
             attention: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),

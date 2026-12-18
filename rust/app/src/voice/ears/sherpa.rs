@@ -11,7 +11,8 @@ const LONGEST: usize = RATE * 40;
 
 pub struct Sherpa {
     parakeet: OfflineRecognizer,
-    silero: Arc<Silero>,
+    /// Without it, `TurnDetector` goes by how loud it is.
+    silero: Option<Arc<Silero>>,
 }
 
 impl Sherpa {
@@ -27,9 +28,8 @@ impl Sherpa {
         config.model_config.tokens = path("tokens.txt");
         config.model_config.model_type = Some("nemo_transducer".into());
         config.model_config.num_threads = 4;
-        let loaded = OfflineRecognizer::create(&config).zip(Silero::load(&silero));
-        let (parakeet, silero) = loaded.ok_or("I couldn't load what turns your voice into words.")?;
-        Ok(Self { parakeet, silero: Arc::new(silero) })
+        let parakeet = OfflineRecognizer::create(&config).ok_or("I couldn't load what turns your voice into words.")?;
+        Ok(Self { parakeet, silero: Silero::load(&silero).map(Arc::new) })
     }
 }
 
@@ -49,7 +49,19 @@ impl Ears for Sherpa {
     }
 
     fn sense(&self) -> Box<dyn Sense> {
-        Box::new(Stream::new(self.silero.clone()))
+        match &self.silero {
+            Some(silero) => Box::new(Stream::new(silero.clone())),
+            None => Box::new(Lost),
+        }
+    }
+}
+
+/// Stands in for a model that can't be read.
+struct Lost;
+
+impl Sense for Lost {
+    fn voice(&mut self, _: &[f32]) -> Option<f32> {
+        None
     }
 }
 

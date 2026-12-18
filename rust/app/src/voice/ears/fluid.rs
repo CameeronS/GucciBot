@@ -58,8 +58,8 @@ impl Ears for Fluid {
 struct Stream(Object);
 
 impl Sense for Stream {
-    fn voice(&mut self, block: &[f32]) -> f32 {
-        unsafe { ears_voice(self.0.0, block.as_ptr(), block.len()) }
+    fn voice(&mut self, block: &[f32]) -> Option<f32> {
+        Some(unsafe { ears_voice(self.0.0, block.as_ptr(), block.len()) }).filter(|chance| *chance >= 0.0)
     }
 }
 

@@ -8,6 +8,7 @@ function Bar({ view }) {
   const bot = view.bots.find((it) => it.id === view.current), phase = view.phase.is, name = view.contact?.name ?? bot.name;
   const isBusy = phase === "thinking" || phase === "speaking";
   useEscape(view.isDictating, () => act("cancelDictation"));
+  useEscape(view.isRecording, () => act("cancelRecording"));
   return html`<div class="bar">
     <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} aria-haspopup="menu" disabled=${!view.isUsable} onClick=${() => openBarMenu("people")}><${Face} bot=${bot} mood=${view.mood} size=${43} live /></button>
     <div class="activity" role="img" aria-label=${view.status} title=${view.problem ?? view.status} onContextMenu=${() => openBarMenu("bar")}>
@@ -23,7 +24,8 @@ function Bar({ view }) {
         ${isBusy ? html`<${Round} size=${40} icon="stop" label="Stop" onClick=${() => act("stop")} />`
           : phase === "listening" ? html`<${Round} size=${40} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
           : html`<${Round} size=${40} icon="mic" label="Talk" disabled=${!view.isUsable} onClick=${() => act("talk")} />`}
-        <${Round} size=${40} icon="phone" kind="green" label="Start Hands-free" help="Start a hands-free call" disabled=${!view.isUsable || !view.hasMicrophone} onClick=${() => act("startCall")} />`}
+        ${view.isRecording ? html`<${Round} size=${40} icon="cross" label="Cancel Recording" help="Cancel recording (Esc)" onClick=${() => act("cancelRecording")} />`
+          : html`<${Round} size=${40} icon="phone" kind="green" label="Start Hands-free" help="Start a hands-free call" disabled=${!view.isUsable || !view.hasMicrophone} onClick=${() => act("startCall")} />`}`}
   </div>`;
 }
 

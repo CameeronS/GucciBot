@@ -319,7 +319,16 @@ impl World {
     }
 
     fn act(&self, act: Act) {
+        let is_end = matches!(act, Act::SendRecording | Act::FinishDictation);
         self.bot().act(act);
+        if is_end {
+            let pretend = self.pretend.clone();
+            self.bot().run(move |bots| {
+                if matches!(bots.now().view.phase, Phase::Thinking | Phase::Transcribing) {
+                    pretend.hush();
+                }
+            });
+        }
     }
 
     fn submit(&self, text: &str) {

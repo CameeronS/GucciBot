@@ -25,6 +25,9 @@ pub struct Desk {
     /// What was ever said, by the user or the bot. A sound has the number of its words in here.
     words: Vec<String>,
     listener: Option<(bool, Heard)>,
+    pub stands_by: bool,
+    /// What it hears right before the next recording while it stands by.
+    before: Vec<f32>,
     /// What the speakers still have to play, by number of the sentence.
     queue: VecDeque<(usize, String)>,
     last_heard: Option<usize>,
@@ -120,11 +123,29 @@ impl Pretend {
     }
 
     pub fn say_as(&self, words: &str, loudness: f32, blocks: usize) {
+        // All at once, as the app may close the microphone on hearing the first of it.
+        self.feed(&self.block(words, loudness).repeat(blocks));
+    }
+
+    fn block(&self, words: &str, loudness: f32) -> Vec<f32> {
         let number = self.desk().number(words);
         let mut block = vec![loudness; BLOCK];
         // Small enough to leave the loudness alone.
         (block[0], block[1]) = (0.9 / 10_000.0, number);
-        (0..blocks).for_each(|_| self.feed(&block));
+        block
+    }
+
+    /// The user starts with this just before they press the key.
+    pub fn say_early(&self, words: &str) {
+        let block = self.block(words, NEAR);
+        self.desk().before = block;
+    }
+
+    /// The room goes on for a moment after the key was let go.
+    pub fn hush(&self) {
+        if self.microphone().is_some() {
+            self.feed(&[0.0; BLOCK]);
+        }
     }
 
     /// The user is quiet for this many quarter seconds. Returns once the app has looked at all of it.
@@ -179,13 +200,17 @@ impl Pretend {
 }
 
 impl Line for Pretend {
-    fn listen(&self, is_call: bool, heard: Heard) -> Result<(), String> {
+    fn listen(&self, is_call: bool, heard: Heard) -> Result<Vec<f32>, String> {
         let desk = &mut *self.desk();
         if let Some(why) = desk.no_microphone.clone() {
             return Err(why);
         }
         desk.listener = Some((is_call, heard));
-        Ok(())
+        Ok(if desk.stands_by { std::mem::take(&mut desk.before) } else { vec![] })
+    }
+
+    fn stand_by(&self, is_on: bool) {
+        self.desk().stands_by = is_on;
     }
 
     fn stop_listening(&self) {
@@ -253,13 +278,13 @@ impl Ears for Pretend {
 }
 
 impl Sense for Pretend {
-    fn voice(&mut self, block: &[f32]) -> f32 {
+    fn voice(&mut self, block: &[f32]) -> Option<f32> {
         let is_silent = block[0] == 0.0;
         if is_silent && block[2] > 0.0 {
             let marks = &mut self.desk().marks;
             marks.1 = marks.1.max((block[2] * 10_000.0).round() as usize);
         }
-        block[0] * 10_000.0
+        Some(block[0] * 10_000.0)
     }
 }
 

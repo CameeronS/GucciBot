@@ -41,7 +41,10 @@ const Switch = ({ label, isOn, onChange }) => html`
 const General = ({ view, version, speech }) => html`
   <h5>Voice</h5>
   <section>
-    ${view.hasMicrophone ? html`<${Row} label="Hold to talk"><${Recorder} keys=${view.shortcut} /></${Row}>` : html`
+    ${view.hasMicrophone ? html`<${Row} label="Hold to talk"><${Recorder} keys=${view.shortcut} /></${Row}>
+      <div class="row about">Tap twice to talk without holding. Tap again to send, or press Esc to cancel.</div>
+      <${Switch} label="Keep microphone ready" isOn=${view.keepsReady} onChange=${(on) => act("keepReady", { on })} />
+      <div class="row about">Starts at once and catches your first word. Your computer shows the microphone as in use.</div>` : html`
       <${Row} label="Microphone off"><button class="push" title=${microphoneHelp} onClick=${openMicrophoneSettings}><${Icon} name="micOff" size=${12} />Microphone Settings…</button></${Row}>
       <div class="row about">${microphoneHelp}</div>`}
     <${Choice} label="Reply after" value=${view.pause} shown=${pauses[view.pause]} onChange=${(pause) => act("choosePause", { pause })}>

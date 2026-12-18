@@ -87,6 +87,7 @@ pub fn shots() -> Vec<Shot> {
     const BAR: (u32, u32) = (350, 62);
     let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
     let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
+    let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "T3Bot", &[]) };
     let with_draft = |mut view: View, text: &str, images: usize| {
         view.draft.text = text.into();
         view.draft.images = vec![Picture { id: "sample".into(), name: "Reference.png".into() }; images];
@@ -166,6 +167,7 @@ pub fn shots() -> Vec<Shot> {
     shot("standby", "bar", BAR, false, None, ready(vec![], &[]));
     shot("call", "bar", BAR, false, None, call(&[]));
     shot("muted", "bar", BAR, false, None, muted());
+    shot("recording", "bar", BAR, false, None, locked());
     shot("empty", "main", USUAL, false, None, ready(vec![], &[]));
     shot("chat", "main", USUAL, false, None, chat());
     shot(
