@@ -92,7 +92,7 @@ impl Direct {
 
 impl Provider for Direct {
     fn can(&self) -> Capabilities {
-        Capabilities { archives: true, other_computers: false, is_quick: true }
+        Capabilities { archives: true, other_computers: false, is_quick: true, images: true, asks_here: true }
     }
 
     fn start<'a>(&'a self, _new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {

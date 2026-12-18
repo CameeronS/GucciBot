@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[cfg(feature = "direct")]
+use crate::direct::threads::Direct;
 use crate::{Result, connection::T3Connection, orders::ThreadRef, place};
 
 /// Every status of a thread that is doing something.
@@ -129,10 +131,17 @@ pub struct Contact {
 
 /// What is going on across all the user's machines, gathered while they are still talking so the
 /// brain can answer without looking anything up. Copies share what they know.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Overview {
-    connection: T3Connection,
+    source: Source,
     known: Arc<Mutex<Known>>,
+}
+
+#[derive(Clone)]
+enum Source {
+    T3(T3Connection),
+    #[cfg(feature = "direct")]
+    Direct(Arc<Direct>),
 }
 
 #[derive(Debug)]
@@ -148,9 +157,19 @@ const LINKS: &str = "links";
 
 impl Overview {
     pub fn new(connection: T3Connection) -> Self {
+        Self::of(Source::T3(connection))
+    }
+
+    /// Only of the threads T3Bot runs itself, which are all on this computer.
+    #[cfg(feature = "direct")]
+    pub fn direct(direct: Arc<Direct>) -> Self {
+        Self::of(Source::Direct(direct))
+    }
+
+    fn of(source: Source) -> Self {
         let this = Machine { id: None, name: format!("This {}", place::COMPUTER) };
         let known = Known { machines: vec![this], states: HashMap::new(), checking: HashSet::new() };
-        Self { connection, known: Arc::new(Mutex::new(known)) }
+        Self { source, known: Arc::new(Mutex::new(known)) }
     }
 
     /// Starts checking every machine at once. Machines still being checked are left to finish.
@@ -159,12 +178,14 @@ impl Overview {
         for machine in &known.machines {
             self.check(&mut known.checking, machine);
         }
+        #[cfg_attr(not(feature = "direct"), expect(irrefutable_let_patterns))]
+        let Source::T3(connection) = &self.source else { return };
         if !known.checking.insert(LINKS.into()) {
             return;
         }
-        let this = self.clone();
+        let (this, connection) = (self.clone(), connection.clone());
         tokio::spawn(async move {
-            let found: Result<Links> = this.connection.call("t3_environment_links", json!({})).await;
+            let found: Result<Links> = connection.call("t3_environment_links", json!({})).await;
             let known = &mut *this.known.lock().unwrap();
             if let Ok(found) = found {
                 let reachable = found.links.into_iter().filter(|link| link.status == "reachable");
@@ -224,6 +245,11 @@ impl Overview {
 
     /// The threads on a machine, and its projects if it would say.
     async fn look(&self, machine: Option<&str>) -> Result<(Vec<Thread>, Option<Vec<Project>>)> {
+        let connection = match &self.source {
+            Source::T3(connection) => connection,
+            #[cfg(feature = "direct")]
+            Source::Direct(direct) => return Ok((direct.threads(), Some(direct.projects()))),
+        };
         let on_machine = |mut arguments: Value| {
             if let Some(id) = machine {
                 arguments["environmentId"] = id.into();
@@ -233,9 +259,9 @@ impl Overview {
         let busy = json!({"allProjects": true, "statuses": ACTIVE, "limit": 30});
         let recent = json!({"allProjects": true, "limit": 8});
         let (busy, recent, projects) = tokio::try_join!(
-            self.connection.call::<Threads>("t3_thread_list", on_machine(busy)),
-            self.connection.call::<Threads>("t3_thread_list", on_machine(recent)),
-            async { Ok(self.connection.call::<Projects>("t3_project_list", on_machine(json!({"limit": 50}))).await.ok()) },
+            connection.call::<Threads>("t3_thread_list", on_machine(busy)),
+            connection.call::<Threads>("t3_thread_list", on_machine(recent)),
+            async { Ok(connection.call::<Projects>("t3_project_list", on_machine(json!({"limit": 50}))).await.ok()) },
         )?;
         let mut threads = busy.threads;
         let known: HashSet<_> = threads.iter().map(|thread| thread.thread_id.clone()).collect();

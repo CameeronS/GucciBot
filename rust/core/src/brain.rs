@@ -20,7 +20,7 @@ use crate::{
     connection::{Mode, T3Connection},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
-    provider::{NewThread, Provider},
+    provider::{Capabilities, NewThread, Provider},
     roster::Profile,
     speech_text::{self, SentenceFeed},
     voices,
@@ -50,7 +50,7 @@ const CONVERSATION_HEADING: &str = "Another bot's conversation";
 const UNDELIVERED_HEADING: &str = "Order not carried out";
 const VOICE_NOTE: &str = "(Spoken by the user. T3Bot wrote it down and passed it on, so a word may be wrong.)";
 const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
-const OPENING: &str = "You are T3Bot, a voice assistant that runs T3 Code";
+const OPENING: &str = "You are T3Bot, a voice assistant that runs";
 
 const UNREACHABLE: &str = "This bot's conversation is on another computer, which isn't reachable right now.";
 const CLOSED: &str = "This bot's conversation on another computer was closed there.";
@@ -334,6 +334,19 @@ impl Brain {
         self.state.lock().unwrap()
     }
 
+    /// What works right now with whatever runs this bot's thread.
+    pub fn can(&self) -> Capabilities {
+        self.client().can()
+    }
+
+    /// Says where threads and their requests are, when that isn't in T3 Code.
+    fn in_place(&self, text: String) -> String {
+        if !self.can().asks_here {
+            return text;
+        }
+        text.replace("runs T3 Code", "runs coding agents").replace("T3 Code tools", "tools").replace("in T3 Code", "in T3Bot")
+    }
+
     fn client(&self) -> Arc<dyn Provider> {
         self.state().client.clone()
     }
@@ -390,7 +403,7 @@ impl Brain {
             }
             (state.client.clone(), state.thread_id.clone(), state.job.clone(), state.is_elsewhere)
         };
-        let (lesson, instructions) = (lesson(&job), instructions(&job));
+        let (lesson, instructions) = (lesson(&job), self.in_place(instructions(&job)));
         let found = match &known {
             Some(thread) => match client.show(&self.at(thread), 1).await {
                 // Only then is it gone. Not being able to reach it isn't the same.
@@ -488,7 +501,7 @@ impl Brain {
     /// What the thread is waiting for the user to answer, in words, with what it takes to answer it.
     pub async fn question(&self, thread: &ThreadRef) -> String {
         let questions = self.client().questions(thread).await.unwrap_or_default();
-        asking(thread, &questions)
+        self.in_place(asking(thread, &questions))
     }
 
     pub async fn use_model(&self, model: BrainModel) -> Result<()> {
@@ -811,7 +824,7 @@ pub fn instructions(job: &str) -> String {
     };
     format!(
         "\
-{OPENING} for the user. They talk to you and hear \
+{OPENING} T3 Code for the user. They talk to you and hear \
 your replies read aloud, so this thread is a spoken conversation.
 
 How to talk:

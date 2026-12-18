@@ -49,6 +49,10 @@ pub struct Capabilities {
     pub other_computers: bool,
     /// Tell how a thread is doing in no time, so it can be asked many times a second.
     pub is_quick: bool,
+    /// Take pictures along with a message.
+    pub images: bool,
+    /// Have the user answer and approve in T3Bot, and not in an app of the provider's own.
+    pub asks_here: bool,
 }
 
 pub struct NewThread<'a> {
