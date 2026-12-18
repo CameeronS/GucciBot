@@ -229,5 +229,6 @@ fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error
         _ => windows::open_chat(app)?,
     }
     windows::show_icon(app, &shot.view);
+    windows::follow_call(app, shot.view.is_hands_free);
     Ok(())
 }

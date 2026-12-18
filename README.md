@@ -97,7 +97,8 @@ attach images during a call. T3Bot replies when you pause, and you can talk over
 "Mm-hm" and "okay" don't stop it. Hands-free turns off after five quiet minutes and is always off
 when the app starts.
 
-Minimizing the chat brings up a floating bar. Drag it by any part to move it, and it stays where you put it. Click the face to change
+A floating bar stays on top of every app, Space and full-screen window during a hands-free call, and whenever the
+chat is minimized. Drag it by any part to move it, and it stays where you put it. Click the face to change
 bots or threads, the gear for settings, or the speech bubble to reopen chat without ending the call.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
 If you minimize while idle, the green phone starts a call. Minimizing alone keeps the microphone off.

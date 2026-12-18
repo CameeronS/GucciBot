@@ -1,4 +1,4 @@
-//! The chat, the settings, and the call bar, which floats over other apps while the chat is away.
+//! The chat, the settings, and the call bar, which floats over every app during a call and while the chat is away.
 //! All of this runs on the main thread.
 
 use std::{
@@ -169,7 +169,7 @@ pub fn show_icon(app: &AppHandle, view: &View) {
 
 /// Brings the chat to the front.
 pub fn chat(app: &AppHandle) {
-    hide_bar(app);
+    chat_is_back(app);
     match app.get_webview_window("main") {
         Some(chat) => front(&chat),
         None => later(app, open_chat),
@@ -219,7 +219,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 hide_bar(app)
             }
         }
-        ("main", WindowEvent::Focused(true)) => hide_bar(app),
+        ("main", WindowEvent::Focused(true)) => chat_is_back(app),
         #[cfg(windows)]
         ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) => show_bar(app),
         ("main", WindowEvent::DragDrop(files)) => match files {
@@ -325,6 +325,14 @@ pub fn hide_bar(app: &AppHandle) {
     show_window(&bar, windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE);
 }
 
+/// The bar stays for the whole call, also next to the chat: going to another app or desktop can leave the chat in
+/// view, and the system doesn't always tell.
+fn chat_is_back(app: &AppHandle) {
+    if !app.state::<Bot>().view().is_hands_free {
+        hide_bar(app);
+    }
+}
+
 #[cfg(windows)]
 fn show_window(window: &WebviewWindow, how: i32) {
     if let Ok(window) = window.hwnd() {
@@ -344,11 +352,16 @@ pub fn call_started(app: &AppHandle) {
     }
 }
 
-/// After closing the chat during a call, the bar stays until the call ends.
+/// The bar is there for the whole call. After it, it only stays while the chat is minimized.
 pub fn follow_call(app: &AppHandle, in_call: bool) {
     static IN_CALL: AtomicBool = AtomicBool::new(false);
     let minimized = || app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false));
-    if IN_CALL.swap(in_call, Relaxed) && !in_call && !minimized() {
+    if IN_CALL.swap(in_call, Relaxed) == in_call {
+        return;
+    }
+    if in_call {
+        show_bar(app);
+    } else if !minimized() {
         hide_bar(app);
     }
 }
