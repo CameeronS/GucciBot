@@ -62,7 +62,7 @@ pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
 use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
 use crate::{
-    view::{Act, Draft, Line, Model, Phase, Picture, View},
+    view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::Ears,
 };
 
@@ -86,6 +86,8 @@ pub enum Change {
     Open(String),
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
     Front,
+    /// A bot has something new while the user is away.
+    Alert,
 }
 
 pub enum Attachment {
@@ -466,6 +468,17 @@ impl Bots {
     fn change(&self) -> RefMut<'_, State> {
         self.changed.notify_one();
         self.state.borrow_mut()
+    }
+
+    /// Marks a bot as having this for the user, and catches their eye when it's new and alerts are on.
+    fn notice(&self, bot: &str, what: Attention) {
+        let (is_new, alerts) = {
+            let view = &mut self.change().view;
+            (view.notice(bot, what), view.alerts)
+        };
+        if is_new && alerts == Alerts::On {
+            (self.tell)(Change::Alert);
+        }
     }
 
     async fn publish(&self) {

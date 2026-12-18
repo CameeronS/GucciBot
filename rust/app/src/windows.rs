@@ -12,8 +12,8 @@ use std::{
 
 use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent, Wry,
+    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, UserAttentionType, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
     webview::{Color, NewWindowResponse, PageLoadEvent},
 };
 
@@ -176,6 +176,14 @@ pub fn chat(app: &AppHandle) {
     }
 }
 
+/// Flashes the taskbar button or bounces the Dock icon, while the chat is open behind other windows.
+pub fn flash(app: &AppHandle) {
+    let Some(chat) = app.get_webview_window("main") else { return };
+    if chat.is_visible().unwrap_or(false) && !chat.is_focused().unwrap_or(true) {
+        _ = chat.request_user_attention(Some(UserAttentionType::Informational));
+    }
+}
+
 pub fn settings(app: &AppHandle) {
     match app.get_webview_window("settings") {
         Some(settings) => front(&settings),
@@ -206,6 +214,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 _ = window.hide();
             }
             let bot = app.state::<Bot>();
+            bot.act(Act::Look { on: false });
             let view = bot.view();
             if view.phase == Phase::Dictating {
                 bot.act(Act::FinishDictation);
@@ -219,7 +228,12 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 hide_bar(app)
             }
         }
-        ("main", WindowEvent::Focused(true)) => chat_is_back(app),
+        ("main", WindowEvent::Focused(on)) => {
+            if *on {
+                chat_is_back(app);
+            }
+            app.state::<Bot>().act(Act::Look { on: *on });
+        }
         #[cfg(windows)]
         ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) => show_bar(app),
         ("main", WindowEvent::DragDrop(files)) => match files {
