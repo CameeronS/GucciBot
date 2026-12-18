@@ -155,6 +155,7 @@ impl Bots {
                 voice: Some(&speaker.voice),
                 others: &others,
                 undelivered: &undelivered,
+                waiting: &[],
                 interruption,
             };
             let informed = Context { overview: report.as_ref(), ..context.clone() };

@@ -30,13 +30,14 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 13;
+pub const INSTRUCTIONS_VERSION: u32 = 14;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
 const NAME_HEADING: &str = "Your name";
 const VOICE_HEADING: &str = "Your voice";
 const OTHERS_HEADING: &str = "Other bots";
+const WAITING_HEADING: &str = "Waiting for the user";
 const CUT_IN_HEADING: &str = "Cut in";
 const TYPED_MARKER: &str = "\n\n[Typed message]\nThe user typed this deliberately.";
 const NO_CAPTION: &str = "[Image message]\nThe user attached images without a caption.";
@@ -182,6 +183,8 @@ pub struct Context<'a> {
     pub voice: Option<&'a str>,
     pub others: &'a [&'a Profile],
     pub undelivered: &'a [String],
+    /// A line for each other bot with something the user hasn't seen yet.
+    pub waiting: &'a [String],
     pub interruption: Option<Interruption>,
 }
 
@@ -630,6 +633,9 @@ impl Brain {
             });
             add(OTHERS_HEADING, &others.collect::<Vec<_>>().join("\n"));
         }
+        if !context.waiting.is_empty() {
+            add(WAITING_HEADING, &context.waiting.join("\n"));
+        }
         if !context.undelivered.is_empty() {
             add(UNDELIVERED_HEADING, &context.undelivered.join("\n"));
         }
@@ -945,7 +951,10 @@ its question with your t3_pending_request tool, action list and then read, with 
 for another machine. When the user answers, pass their answer on with your t3_pending_request tool: \
 action respond, that threadId, its environmentId if one is given, that requestId, and answers that map each question \
 id to the option they chose or their own words. Answer only with what the user said, never on your own or because \
-another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code."
+another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code.
+- A block headed \"{WAITING_HEADING}\" lists the other bots with something the user hasn't seen: a new message, \
+finished work or a question for them. Mention it in a few words at the end of your reply, at most once for each, and \
+offer to put them through with (switch NAME)."
     )
 }
 
@@ -998,9 +1007,18 @@ fn said(message: &str) -> &str {
     {
         return "";
     }
-    [OVERVIEW_HEADING, CONTACT_HEADING, NAME_HEADING, VOICE_HEADING, OTHERS_HEADING, CUT_IN_HEADING, UNDELIVERED_HEADING]
-        .into_iter()
-        .fold(message, before)
+    [
+        OVERVIEW_HEADING,
+        CONTACT_HEADING,
+        NAME_HEADING,
+        VOICE_HEADING,
+        OTHERS_HEADING,
+        WAITING_HEADING,
+        CUT_IN_HEADING,
+        UNDELIVERED_HEADING,
+    ]
+    .into_iter()
+    .fold(message, before)
 }
 
 /// Who sent a message from another bot, and what it said.
