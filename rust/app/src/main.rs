@@ -126,6 +126,7 @@ fn react(app: &AppHandle, change: Change) {
             }
         }
         Change::Front => windows::chat(&to),
+        Change::Alert => windows::flash(&to),
     });
 }
 

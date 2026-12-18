@@ -12,8 +12,8 @@ use std::{
 
 use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent, Wry,
+    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, UserAttentionType, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
     webview::{Color, NewWindowResponse, PageLoadEvent},
 };
 
@@ -176,6 +176,28 @@ pub fn chat(app: &AppHandle) {
     }
 }
 
+/// Flashes the taskbar button or bounces the Dock icon, while the chat is open behind other windows.
+pub fn flash(app: &AppHandle) {
+    let Some(chat) = app.get_webview_window("main") else { return };
+    if chat.is_visible().unwrap_or(false) && !is_looking(&chat.as_ref().window()) {
+        _ = chat.request_user_attention(Some(UserAttentionType::Informational));
+    }
+}
+
+/// Whether the user can see the chat: shown, not minimized, and the window they're using.
+fn is_looking(chat: &Window) -> bool {
+    if !chat.is_visible().unwrap_or(false) || chat.is_minimized().unwrap_or(true) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        chat.hwnd().is_ok_and(|it| unsafe { GetForegroundWindow() } == it.0)
+    }
+    #[cfg(not(windows))]
+    chat.is_focused().unwrap_or(false)
+}
+
 pub fn settings(app: &AppHandle) {
     match app.get_webview_window("settings") {
         Some(settings) => front(&settings),
@@ -198,6 +220,11 @@ fn later(app: &AppHandle, open: fn(&AppHandle) -> tauri::Result<()>) {
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
+    // Worked out afresh rather than taken from the event: on Windows the page inside has the focus, so the window
+    // hears it lost it while it's still in front, and minimizing may say nothing at all.
+    if window.label() == "main" && matches!(event, WindowEvent::Focused(_) | WindowEvent::Resized(_)) {
+        app.state::<Bot>().act(Act::Look { on: is_looking(window) });
+    }
     match (window.label(), event) {
         ("main", WindowEvent::CloseRequested { api, .. }) => {
             // A full-screen window has to close for real, or an empty screen stays behind.
@@ -206,6 +233,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 _ = window.hide();
             }
             let bot = app.state::<Bot>();
+            bot.act(Act::Look { on: false });
             let view = bot.view();
             if view.phase == Phase::Dictating {
                 bot.act(Act::FinishDictation);

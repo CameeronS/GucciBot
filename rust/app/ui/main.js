@@ -1,7 +1,7 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
-import { BotMenu, DeleteBot, NewBot, Sidebar } from "./bots.js";
+import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
@@ -77,7 +77,8 @@ function Main({ view, open }) {
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
-      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} appearance=${appearance} onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
+      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
+          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
@@ -98,17 +99,20 @@ function Main({ view, open }) {
     </div>`;
 }
 
-function Header({ view, bot, compact, open, appearance, onMake, onCancel, onDelete, onSidebar, children }) {
+/** `alert` is what the hidden bots have for the user, shown on the button that brings them back. */
+function Header({ view, bot, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening";
   useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
   const choose = (event) => setMenu(event.currentTarget);
-  const label = compact ? "Show bots" : "Toggle Sidebar";
+  const label = (compact ? "Show bots" : "Toggle Sidebar") + (alert ? ", another bot has something for you" : "");
 
   return html`
     <header data-tauri-drag-region>
-      <button class="tool toggle" aria-label=${label} title=${label} aria-haspopup=${compact ? "dialog" : null} onClick=${compact ? choose : onSidebar}><${Icon} name="sidebar" size=${17} /></button>
+      <button class="tool toggle" aria-label=${label} title=${label} aria-haspopup=${compact ? "dialog" : null} onClick=${compact ? choose : onSidebar}>
+        <${Icon} name="sidebar" size=${17} /><${Alert} kind=${alert} hidden />
+      </button>
       ${appearance ? html`
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
       ` : html`

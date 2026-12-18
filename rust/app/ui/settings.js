@@ -8,6 +8,7 @@ import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, Wind
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
+const alerts = { on: "On", quiet: "Badges only", off: "Off" };
 const speechModels = {
   eleven_flash_v2_5: "Flash v2.5 · Fast",
   eleven_multilingual_v2: "Multilingual v2 · Natural",
@@ -46,6 +47,9 @@ const General = ({ view, version, speech }) => html`
       ${Object.entries(pauses).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
     <${Switch} label="Announce thread updates" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
+    <${Choice} label="Bot alerts" value=${view.alerts} shown=${alerts[view.alerts]} onChange=${(alerts) => act("chooseAlerts", { alerts })}>
+      ${Object.entries(alerts).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+    </${Choice}>
     ${isMac && view.isHandsFree && !view.isMuted && html`
       <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
     <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />

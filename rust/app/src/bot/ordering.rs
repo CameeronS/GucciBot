@@ -14,7 +14,7 @@ use t3bot_core::{
 };
 
 use super::{Answer, Bots, bots::tidy, icon};
-use crate::view::Phase;
+use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
 
@@ -287,6 +287,7 @@ impl Bots {
                 Err(error) => format!("It couldn't be reached: {error}"),
             };
             if this.restarts_of(&sender.id) == before {
+                this.notice(&sender.id, Attention::Message);
                 this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer, aloud });
             }
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
@@ -314,6 +315,7 @@ impl Bots {
             };
             let text = found.unwrap_or_else(|error| format!("Its conversation couldn't be read: {error}"));
             if this.restarts_of(&speaker) == before {
+                this.notice(&speaker, Attention::Message);
                 this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation, aloud });
             }
             this.speak_up_when_quiet();
@@ -371,6 +373,13 @@ impl Bots {
             said += &format!("{gap}It wanted {}, which it can only do when the user asks it.", wanted.join(", and "));
         }
         let gap = if said.is_empty() { "" } else { "\n\n" };
+        // What it did is in its own conversation too, for the user to see there.
+        let news = match outcome.ending {
+            Ending::Finished => Attention::Finished,
+            Ending::Asking => Attention::Question,
+            Ending::Working | Ending::Stopped => Attention::Message,
+        };
+        self.notice(&receiver.id, news);
         Ok(match outcome.ending {
             Ending::Finished if said.is_empty() => "It's done, without anything to add.".into(),
             Ending::Finished => said,

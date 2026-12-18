@@ -62,7 +62,7 @@ pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
 use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
 use crate::{
-    view::{Act, Draft, Line, Model, Phase, Picture, View},
+    view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::Ears,
 };
 
@@ -86,6 +86,8 @@ pub enum Change {
     Open(String),
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
     Front,
+    /// A bot has something new while the user is away.
+    Alert,
 }
 
 pub enum Attachment {
@@ -188,6 +190,8 @@ impl Bot {
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
         view.keeps_ready = saved.keeps_ready.unwrap_or(true);
+        view.alerts = saved.alerts.unwrap_or_default();
+        view.remember(saved.attention.unwrap_or_default());
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -468,6 +472,22 @@ impl Bots {
         self.state.borrow_mut()
     }
 
+    /// Marks a bot as having this for the user, and catches their eye when it's new and alerts are on.
+    fn notice(&self, bot: &str, what: Attention) {
+        let (is_new, alerts) = {
+            let view = &mut self.change().view;
+            (view.notice(bot, what), view.alerts)
+        };
+        if !is_new {
+            return;
+        }
+        // It stays until they open the bot, even across a restart.
+        self.save();
+        if alerts == Alerts::On {
+            (self.tell)(Change::Alert);
+        }
+    }
+
     async fn publish(&self) {
         loop {
             self.changed.notified().await;
@@ -705,6 +725,8 @@ impl Bots {
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
                 keeps_ready: Some(state.view.keeps_ready),
+                alerts: Some(state.view.alerts),
+                attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 group: state.group.clone(),
@@ -885,6 +907,15 @@ impl Bots {
             Act::ChooseTheme { theme } => {
                 self.change().view.theme = theme;
                 self.save();
+            }
+            Act::ChooseAlerts { alerts } => {
+                self.change().view.choose_alerts(alerts);
+                self.save();
+            }
+            Act::Look { on } => {
+                if self.change().view.look(on) {
+                    self.save();
+                }
             }
             Act::SpeakUp { on } => {
                 self.change().view.speaks_up = on;
