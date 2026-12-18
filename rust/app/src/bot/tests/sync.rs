@@ -545,3 +545,69 @@ async fn a_thread_that_finishes_starting_here_after_the_move_is_put_away() {
     assert_eq!(view.roster.current().thread.as_deref(), Some("ham-on-mac"));
     assert_eq!(last(&world.say("Hi").await), "Here, on the Mac.");
 }
+
+#[tokio::test]
+async fn the_first_bot_stays_here_until_the_age_of_its_thread_is_known() {
+    let (mut world, mut mac) = mac_and_pc(PCS[0]).await;
+    // Here the first bot's thread is older than the Mac's, but T3 Code doesn't say so at first.
+    mac.ledger.since = Some("2026-12-18T12:00:00.000Z".into());
+    world.threads.undated.lock().unwrap().push("main".into());
+    mac.publish(&world).await;
+    world.open();
+    world.wait("the others moved", |view| view.roster.get("egg").is_some_and(|bot| bot.home.is_some())).await;
+    let looks = world.server.calls("t3_environment_links").len();
+    world.until("two more looks", || world.server.calls("t3_environment_links").len() > looks + 2).await;
+    let first = |world: &World| world.view().roster.get("first").map(|bot| (bot.thread.clone(), bot.home.clone()));
+    assert_eq!(first(&world), Some((Some("main".into()), None)));
+    assert!(archived(&world).iter().all(|it| it["threadId"] != "main"));
+
+    world.threads.undated.lock().unwrap().clear();
+    let (mut page, _) = world.wait_for("the PC's claim", || told(&world).filter(|(page, _)| page.since.is_some())).await;
+    assert_eq!(page.since.as_deref(), Some("2026-12-18T00:00:00.000Z"));
+    assert_eq!(first(&world), Some((Some("main".into()), None)));
+    assert!(archived(&world).iter().all(|it| it["threadId"] != "main"));
+    // So the Mac comes here.
+    page.found = Some(Machine { environment: "pc".into(), label: "PC".into() });
+    mac.hear(&page);
+    let there = mac.roster.get("first").unwrap();
+    assert_eq!((there.thread.as_deref(), there.home.as_deref()), (Some("main"), Some("pc")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tidy_up_that_waited_for_a_move_leaves_the_old_thread_put_away() {
+    let (mut world, mac) = mac_and_pc(PCS[0]).await;
+    world.threads.held_archive.lock().unwrap().push("egg-on-pc".into());
+    mac.publish(&world).await;
+    world.open();
+    world.until("archiving", || archived(&world).iter().any(|it| it["threadId"] == "egg-on-pc")).await;
+    // Renamed meanwhile, which tidies it up in T3 Code after that.
+    world.act(Act::Rename { id: "egg".into(), name: "Eggbert".into() });
+    world.wait("the new name", |view| view.roster.get("egg").is_some_and(|bot| bot.name == "Eggbert")).await;
+    let before = world.server.requests().len();
+    world.threads.held_archive.lock().unwrap().clear();
+    world.wait("the move", |view| view.roster.get("egg").is_some_and(|bot| bot.home.as_deref() == Some("mac"))).await;
+    world.until("put away", || put_away(&world).len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let requests = world.server.requests();
+    let touched: Vec<_> = requests[before..].iter().map(Request::args).filter(|it| it["threadId"] == "egg-on-pc").collect();
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+#[tokio::test]
+async fn a_mac_set_up_again_is_heard_under_its_new_name_and_nothing_is_put_away() {
+    let (world, mut mac) = moved(PCS[0]).await;
+    world.until("put away", || put_away(&world).len() == 2).await;
+    let before = archived(&world).len();
+    // Its T3Bot signs with a new name now, in the same T3 Code, and Overlord's conversation there is a new one.
+    mac.ledger.machine = "4e5f6a7b".into();
+    mac.ledger.since = Some("2026-12-18T05:00:00.000Z".into());
+    mac.roster.get_mut("first").unwrap().thread = Some("overlord-again-on-mac".into());
+    mac.save();
+    mac.publish(&world).await;
+    let is_there = |view: &View| view.roster.current().thread.as_deref() == Some("overlord-again-on-mac");
+    world.wait("the new one", |view| is_there(view) && view.can_submit()).await;
+    assert_eq!(last(&world.say("Hello").await), "Here, on the Mac.");
+    assert_eq!(world.view().roster.get("egg").unwrap().thread.as_deref(), Some("egg-on-mac"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(archived(&world).len(), before);
+}

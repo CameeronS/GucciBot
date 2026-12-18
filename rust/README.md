@@ -68,7 +68,10 @@ computer writes the thread's id on its page. The others talk to the bot in that 
 types or says goes there, and the replies are read and spoken from there. Every computer's first bot is one bot, and
 its home is the computer whose own first-bot thread is the oldest: each computer writes on its page when its thread
 was started. One that had no thread, or that was untouched when the computer started syncing, claims nothing, and
-neither does a computer still on 0.4.0.
+neither does a computer still on 0.4.0. A computer whose first bot could claim keeps it until it has read how old
+its own thread is, so a T3 Code hiccup never puts away what may be the real one. A computer whose T3Bot was set up
+again signs with a new name; once only that name's page is in its T3 Code, the old name's claim and threads are
+forgotten, and nothing is archived for it.
 
 A bot moves to its home's thread only once the home's page tells of it. Until then it keeps talking where it did, so
 a bot whose home is gone (made under an old machine id) or still on 0.4.0 carries on here. When it moves, the

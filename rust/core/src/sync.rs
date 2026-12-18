@@ -365,6 +365,28 @@ impl Ledger {
         is_changed
     }
 
+    /// A computer whose T3Bot was set up again signs with a new name, over the same T3 Code. What the old name said
+    /// is of no use then: its claim to the first bot and its threads. That's only sure once its page is gone from
+    /// there, as two pages in one T3 Code don't say which is newer. `pages` are all that were read this time.
+    pub fn forget_replaced<'a>(&mut self, pages: impl IntoIterator<Item = &'a Page>) {
+        let mut read: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for page in pages {
+            if let Some(found) = &page.found {
+                read.entry(found.environment.as_str()).or_default().insert(page.machine.as_str());
+            }
+        }
+        let is_replaced = |(machine, known): (&String, &Machine)| {
+            read.get(known.environment.as_str()).is_some_and(|there| !there.contains(machine.as_str()))
+        };
+        let replaced: Vec<String> =
+            self.machines.iter().filter(|it| is_replaced(*it)).map(|(machine, _)| machine.clone()).collect();
+        for machine in replaced {
+            self.machines.remove(&machine);
+            self.claims.remove(&machine);
+            self.homes.remove(&machine);
+        }
+    }
+
     /// The computer a bot's conversation lives on, unless that's this one. That's the computer that made it, and
     /// for the first bot the one with the oldest claim. Without any claim, every computer keeps its own.
     pub fn home(&self, bot: &str) -> Option<&str> {
@@ -390,6 +412,14 @@ impl Ledger {
         }
         self.since = Some(since.into());
         true
+    }
+
+    /// Whether this computer's own first bot, `here`, can claim to be the first bot's home and hasn't yet, as the
+    /// age of its thread isn't known. Until it is, nobody can tell whose thread is the oldest.
+    pub fn may_claim(&self, here: Option<&Profile>) -> bool {
+        let is_used = self.first.as_ref().is_some_and(|first| first.at >= 0);
+        let has_thread = here.is_some_and(|bot| bot.id == FIRST_ID && bot.home.is_none() && bot.thread.is_some());
+        is_used && has_thread && self.since.is_none()
     }
 
     /// This computer talks to the first bot on another computer now, so it isn't home to it any more.
@@ -473,6 +503,10 @@ impl Ledger {
 
     /// Where a bot that's here, or about to be, has to talk, if that isn't where it does.
     fn place(&self, id: &str, here: Option<&Profile>) -> Option<Step> {
+        // Its thread here may be the oldest, and moving would put it away for good.
+        if id == FIRST_ID && self.may_claim(here) {
+            return None;
+        }
         let now = here.map(|bot| (bot.thread.clone(), bot.home.clone())).unwrap_or_default();
         let Some(machine) = self.home(id) else {
             return now.1.is_some().then(|| Step::Return(id.into()));

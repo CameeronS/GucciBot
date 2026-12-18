@@ -66,6 +66,10 @@ struct Threads {
     closed: Mutex<Vec<String>>,
     /// Reading these threads waits until they're taken out.
     held: Mutex<Vec<String>>,
+    /// Archiving these threads waits until they're taken out.
+    held_archive: Mutex<Vec<String>>,
+    /// T3 Code doesn't say when these threads were started.
+    undated: Mutex<Vec<String>>,
 }
 
 impl Threads {
@@ -87,6 +91,14 @@ impl Threads {
             return Some((200, JSON, json!({"result": failure}).to_string()));
         }
         let thread = args["threadId"].as_str().unwrap_or_default().to_string();
+        let held = if tool == "t3_thread_read" { &self.held } else { &self.held_archive };
+        if ["t3_thread_read", "t3_thread_organize"].contains(&tool.as_str()) {
+            // Not for ever, so a test that fails while holding one still ends.
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while held.lock().unwrap().contains(&thread) && std::time::Instant::now() < until {
+                tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
+            }
+        }
         let output = match tool.as_str() {
             "t3_thread_send" | "t3_thread_send_attachments" => {
                 if self.is_slow.load(SeqCst) {
@@ -108,9 +120,6 @@ impl Threads {
                 json!({"threadId": thread, "runId": run.to_string()})
             }
             "t3_thread_read" => {
-                while self.held.lock().unwrap().contains(&thread) {
-                    tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
-                }
                 let messages: Vec<_> = {
                     let sent = self.sent.lock().unwrap();
                     sent.iter().filter(|(to, _)| *to == thread).map(|(_, message)| message.clone()).collect()
@@ -123,8 +132,11 @@ impl Threads {
                     items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
                 }
                 let is_closed = self.closed.lock().unwrap().contains(&thread);
-                let state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard",
-                    "archived": is_closed, "createdAt": "2026-12-18T00:00:00.000Z"});
+                let mut state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard",
+                    "archived": is_closed});
+                if !self.undated.lock().unwrap().contains(&thread) {
+                    state["createdAt"] = json!("2026-12-18T00:00:00.000Z");
+                }
                 json!({"thread": state, "items": items})
             }
             "t3_thread_list" => {
@@ -204,6 +216,8 @@ impl World {
             projects: Mutex::default(),
             closed: Mutex::default(),
             held: Mutex::default(),
+            held_archive: Mutex::default(),
+            undated: Mutex::default(),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;

@@ -338,7 +338,9 @@ impl Bots {
     }
 
     async fn tidy_up(&self, id: &str, connection: T3Connection, thread: &str) -> Result<()> {
-        let Some(bot) = self.now().view.roster.get(id).cloned() else { return Ok(()) };
+        // It may have moved to its home computer while this waited, and then its thread here was put away.
+        let bot = self.now().view.roster.get(id).cloned();
+        let Some(bot) = bot.filter(|bot| bot.home.is_none() && bot.thread.as_deref() == Some(thread)) else { return Ok(()) };
         let known = self.now().group.clone();
         let group = known.unwrap_or_else(|| {
             let new = Uuid::new_v4().to_string();
@@ -396,8 +398,9 @@ impl Bots {
     /// conversations stays here.
     pub(super) fn away(&self, bot: &str) -> Option<String> {
         let state = self.now();
-        let machine = state.ledger.home(bot);
-        let has_moved = state.view.roster.get(bot).is_some_and(|bot| bot.home.is_some());
+        let here = state.view.roster.get(bot);
+        let machine = state.ledger.home(bot).filter(|_| !state.ledger.may_claim(here));
+        let has_moved = here.is_some_and(|bot| bot.home.is_some());
         let is_away = has_moved || machine.is_some_and(|machine| state.ledger.tells_homes(machine));
         is_away.then(|| machine.and_then(|machine| state.ledger.label(machine)).unwrap_or("another computer").into())
     }

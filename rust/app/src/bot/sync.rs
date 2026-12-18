@@ -69,12 +69,13 @@ impl Bots {
         }
     }
 
-    /// Claims the first bot's home with the age of its thread here, once. See `Ledger::claim`.
+    /// Claims the first bot's home with the age of its thread here, once. See `Ledger::claim`. When the thread
+    /// can't be read now, it's tried again the next time, and the first bot stays here meanwhile.
     async fn claim_first(&self, connection: &T3Connection) {
         let thread = {
             let state = self.now();
-            let first = state.view.roster.get(super::FIRST_ID).filter(|bot| bot.home.is_none());
-            first.and_then(|bot| bot.thread.clone()).filter(|_| state.ledger.since.is_none())
+            let first = state.view.roster.get(super::FIRST_ID).filter(|bot| state.ledger.may_claim(Some(bot)));
+            first.and_then(|bot| bot.thread.clone())
         };
         let Some(thread) = thread else { return };
         let found = connection.show(&thread, 1, None).await;
@@ -92,7 +93,9 @@ impl Bots {
         let steps = {
             let state = &mut *self.state.borrow_mut();
             let machine = state.ledger.machine.clone();
-            for page in pages.iter().filter(|page| page.machine != machine) {
+            let others = || pages.iter().filter(|page| page.machine != machine);
+            state.ledger.forget_replaced(others());
+            for page in others() {
                 state.ledger.merge(page);
             }
             state.ledger.plan(&state.view.roster)

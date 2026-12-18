@@ -22,6 +22,8 @@ struct Computer {
     now: i64,
     /// It runs T3Bot 0.4.0, from before bots had a home: every computer talks to every bot itself.
     is_old: bool,
+    /// What the others' T3 Code calls this computer.
+    t3_code: String,
 }
 
 impl Computer {
@@ -30,7 +32,9 @@ impl Computer {
         let mut bot = Profile::new(first, "Harper");
         bot.id = "first".into();
         let ledger = Ledger { machine: machine.into(), ..Ledger::new() };
-        let mut computer = Self { roster: Roster::new(bot), ledger, pictures: HashMap::new(), now: 1_000, is_old: false };
+        let t3_code = format!("{machine} in T3 Code");
+        let mut computer =
+            Self { roster: Roster::new(bot), ledger, pictures: HashMap::new(), now: 1_000, is_old: false, t3_code };
         computer.save();
         computer
     }
@@ -94,15 +98,17 @@ impl Computer {
     fn page(&self) -> Page {
         let mut page = self.ledger.page();
         page.conversations = (!self.is_old).then(|| self.ledger.conversations(&self.roster));
-        let machine = &self.ledger.machine;
-        page.found = Some(Machine { environment: format!("{machine} in T3 Code"), label: format!("the {machine}") });
+        let label = format!("the {}", self.ledger.machine);
+        page.found = Some(Machine { environment: self.t3_code.clone(), label });
         page
     }
 
     /// Reads what the other one wrote, and does what that takes. Returns the steps.
     fn hear(&mut self, other: &Computer) -> Vec<Step> {
         self.save();
-        self.ledger.merge(&other.page());
+        let page = other.page();
+        self.ledger.forget_replaced([&page]);
+        self.ledger.merge(&page);
         let mut steps = self.ledger.plan(&self.roster);
         if self.is_old {
             steps.retain(|step| !matches!(step, Step::Move { .. } | Step::Return(_)));
@@ -276,6 +282,65 @@ fn the_first_bot_lives_where_its_thread_is_oldest_whichever_upgrades_first() {
         assert_eq!((mac.ledger.home("first"), pc.ledger.home("first")), (None, Some(MAC)), "{pc_id}");
         assert_eq!((talks_in(&mac, "first"), talks_in(&pc, "first")), ((Some("overlord".into()), None), overlord()));
     }
+}
+
+/// The Mac upgrades after the PC, and the first time it can't read how old its thread is.
+#[test]
+fn a_first_bot_with_a_thread_here_stays_until_this_computers_claim_is_known() {
+    for pc_id in PCS {
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "T3Bot", "pc-first"));
+        meet(&mut mac, &mut pc);
+        pc.upgrade(TODAY);
+        meet(&mut mac, &mut pc);
+        (mac.is_old, mac.ledger.since) = (false, None);
+        mac.save();
+        assert!(mac.ledger.may_claim(mac.roster.get("first")));
+        assert_eq!(mac.hear(&pc), [], "{pc_id}");
+        assert_eq!(talks_in(&mac, "first"), (Some("overlord".into()), None));
+        // Read the next time, it's the oldest.
+        assert!(mac.ledger.claim(LONG_AGO));
+        meet(&mut mac, &mut pc);
+        assert_eq!((talks_in(&mac, "first"), talks_in(&pc, "first")), ((Some("overlord".into()), None), overlord()));
+    }
+    // Once it's known and newer, it moves.
+    let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "T3Bot", "pc-first"));
+    pc.upgrade(LONG_AGO);
+    mac.upgrade(TODAY);
+    meet(&mut mac, &mut pc);
+    assert_eq!(talks_in(&mac, "first"), on(&format!("{} in T3 Code", PCS[0]), "pc-first"));
+    assert!(!mac.ledger.may_claim(mac.roster.get("first")), "it gave up");
+}
+
+/// The Mac's T3Bot was set up again: it signs with a new name, from the same T3 Code.
+#[test]
+fn a_computer_set_up_again_counts_only_under_its_new_name() {
+    let again = "4e5f6a7b";
+    let both = || {
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "T3Bot", "pc-first"));
+        mac.upgrade(LONG_AGO);
+        pc.upgrade(TODAY);
+        meet(&mut mac, &mut pc);
+        assert_eq!(talks_in(&pc, "first"), overlord());
+        (mac, pc)
+    };
+    // Its first bot is in use, with a new thread: the PC talks there.
+    let (mac, mut pc) = both();
+    let mut mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::old(again, "Overlord", "overlord-again") };
+    mac_again.upgrade("2026-12-18T05:00:00.000Z");
+    let steps = pc.hear(&mac_again);
+    let thread = ThreadRef { id: "overlord-again".into(), environment: Some(mac.t3_code.clone()) };
+    assert!(steps.contains(&Step::Move { bot: "first".into(), thread, taught: None }), "{steps:?}");
+    assert!(!pc.ledger.claims.contains_key(MAC) && !pc.ledger.homes.contains_key(MAC) && !pc.ledger.machines.contains_key(MAC));
+    // Its first bot is untouched, so nobody claims it, and each computer keeps its own again.
+    let (mac, mut pc) = both();
+    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "T3Bot") };
+    assert_eq!(pc.hear(&mac_again), [Step::Return("first".into())]);
+    // While its old page is still there too, which one is newer isn't known, so nothing is forgotten.
+    let (mac, mut pc) = both();
+    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "T3Bot") };
+    let (old, new) = (mac.page(), mac_again.page());
+    pc.ledger.forget_replaced([&old, &new]);
+    assert!(pc.ledger.claims.contains_key(MAC) && pc.ledger.homes.contains_key(MAC));
 }
 
 #[test]
