@@ -1,0 +1,28 @@
+> {"type": "user", "message": {"role": "user", "content": "Use the Agent tool once with subagent_type general-purpose, model sonnet, run_in_background true, prompt: 'Run exactly with Bash: touch sub.txt . Then say only sub-done.' Then say only 'sent' and end your turn."}, "parent_tool_use_id": null}
+< {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "default"}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-1", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tool-2", "name": "Agent", "input": {}}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-1", "type": "message", "role": "assistant", "content": [{"type": "tool_use", "id": "tool-2", "name": "Agent", "input": {"description": "Touch sub.txt", "model": "sonnet", "run_in_background": true, "prompt": "Run exactly with Bash: touch sub.txt . Then say only sub-done."}}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-3"}
+< {"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "task-4", "task_type": "local_agent", "description": "Touch sub.txt"}]}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-5", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "sent"}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-5", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "sent"}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-6"}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"stop_reason": "end_turn", "terminal_reason": "completed", "is_error": false, "subtype": "success", "result": "sent", "type": "result"}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-7", "type": "message", "role": "assistant", "content": [{"type": "tool_use", "id": "tool-8", "name": "Bash", "input": {"command": "touch sub.txt"}}], "stop_reason": null}, "parent_tool_use_id": "tool-2", "agent_id": "task-4", "request_id": "request-9"}
+< {"type": "control_request", "request_id": "request-10", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash", "input": {"command": "touch sub.txt"}, "description": "touch sub.txt", "tool_use_id": "tool-8", "agent_id": "task-4"}}
+> {"type": "control_response", "response": {"subtype": "success", "request_id": "request-10", "response": {"behavior": "allow", "updatedInput": {"command": "touch sub.txt"}}}}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-11", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "sub-done"}], "stop_reason": null}, "parent_tool_use_id": "tool-2", "agent_id": "task-4", "request_id": "request-12"}
+< {"type": "system", "subtype": "task_notification", "task_id": "task-4", "tool_use_id": "tool-2", "status": "completed"}
+< {"type": "system", "subtype": "background_tasks_changed", "tasks": []}
+< {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "default"}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-13", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The background agent finished and"}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " reported \""}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "sub-done\"."}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-13", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "The background agent finished and reported \"sub-done\"."}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-14"}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"stop_reason": "end_turn", "terminal_reason": "completed", "is_error": false, "subtype": "success", "result": "The background agent finished and reported \"sub-done\".", "type": "result"}

@@ -1,0 +1,2 @@
+> {"type": "control_request", "request_id": "hello", "request": {"subtype": "initialize", "hooks": null}}
+< {"type": "result", "subtype": "error_during_execution", "is_error": true, "stop_reason": null, "errors": ["No conversation found with session ID: 00000000-0000-4000-8000-000000000000"], "startup_failure_reason": "resume_target_not_found"}
