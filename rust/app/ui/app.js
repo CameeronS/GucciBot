@@ -43,6 +43,15 @@ export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => t
 /** Calls back when the user chooses New Bot in the Mac's menu bar. */
 export const onNewBot = (then) => tauri?.event.listen("menu", then);
 
+/** The version of the running app, for Settings. */
+export function useVersion() {
+  const [version, setVersion] = useState(window.demo?.version);
+  useEffect(() => {
+    tauri?.app.getVersion().then(setVersion).catch(console.error);
+  }, []);
+  return version;
+}
+
 /** The downloaded update waiting to be put in place, as `{ version, isInstalling }`, or null. */
 export function useUpdate() {
   const [update, setUpdate] = useState(null);

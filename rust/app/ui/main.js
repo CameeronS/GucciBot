@@ -16,6 +16,7 @@ function Main({ view, open }) {
   const [compact, setCompact] = useState(narrow.matches);
   const [isMaking, setMaking] = useState(open === "newBot");
   const [leaving, setLeaving] = useState(null);
+  const update = useUpdate();
   const showsSidebar = sidebar === null ? view.bots.length > 1 : sidebar === "true";
   const toggleSidebar = () => {
     localStorage.setItem("showBotSidebar", !showsSidebar);
@@ -52,10 +53,16 @@ function Main({ view, open }) {
     return () => removeEventListener("keydown", press);
   });
 
+  const updateLabel = update && `Restart to update to ${update.version}`;
+  const updateButton = update && html`<button class="start update" aria-label=${updateLabel} title=${updateLabel} disabled=${update.isInstalling} onClick=${installUpdate}>
+    ${update.isInstalling ? "Updating…" : "Update"}
+  </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${view} onMake=${() => setMaking(true)} onDelete=${setLeaving} />`}
-      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} onMake=${() => setMaking(true)} onDelete=${setLeaving} onSidebar=${toggleSidebar} />
+      ${showsSidebar && html`<${Sidebar} view=${view} onMake=${() => setMaking(true)} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} onMake=${() => setMaking(true)} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
+        ${!showsSidebar && updateButton}
+      </${Header}>
       <main>
         ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
         ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
@@ -68,9 +75,9 @@ function Main({ view, open }) {
     </div>`;
 }
 
-function Header({ view, bot, compact, open, onMake, onDelete, onSidebar }) {
+function Header({ view, bot, compact, open, onMake, onDelete, onSidebar, children }) {
   const [showsBots, setShowsBots] = useState(false);
-  const picker = useRef(), phase = view.phase.is, update = useUpdate();
+  const picker = useRef(), phase = view.phase.is;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening";
   const isTalking = view.lines.length > 0 || view.isHandsFree || view.isDictating;
   useEffect(() => setShowsBots(open === "bots"), []);
@@ -98,7 +105,7 @@ function Header({ view, bot, compact, open, onMake, onDelete, onSidebar }) {
             : html`<button class="start" aria-label="Start Hands-free" title="Start a hands-free call" disabled=${!view.isUsable} onClick=${() => act("startCall")}><${Icon} name="phone" size=${12} />${!compact && "Hands-free"}</button>`}
         </div>
       </div>
-      ${update && html`<button class="start update" aria-label=${`Restart to update to ${update.version}`} title=${`Restart to update to ${update.version}`} disabled=${update.isInstalling} onClick=${installUpdate}>${update.isInstalling ? "Updating…" : "Update"}</button>`}
+      ${children}
       <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
       <button class="tool" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>
       <${WindowButtons} />

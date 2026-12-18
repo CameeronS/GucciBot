@@ -1,6 +1,6 @@
 // The settings window: how the app listens and connects, and the current bot's profile.
 import { html, useEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, showMicrophoneModes, start } from "./app.js";
+import { act, copy, openMicrophoneSettings, pickIcon, showMicrophoneModes, start, useVersion } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Choice, Field, HotkeyLabel, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
@@ -9,6 +9,7 @@ const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 
 function Settings({ view, open }) {
+  const version = useVersion();
   const [page, setPage] = useState(open === "profile" ? "bot" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
@@ -17,7 +18,7 @@ function Settings({ view, open }) {
       <header data-tauri-drag-region><${WindowButtons} canResize=${false} /></header>
       <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll">${page === "general" ? html`<${General} view=${view} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} />`}</div>
+      <div class="scroll">${page === "general" ? html`<${General} view=${view} version=${version} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} />`}</div>
     </div>`;
 }
 
@@ -25,7 +26,7 @@ const Row = ({ label, title, children }) => html`<div class="row" title=${title}
 const Switch = ({ label, isOn, onChange }) => html`
   <label class="row"><span>${label}</span><input type="checkbox" role="switch" checked=${isOn} onChange=${(event) => onChange(event.target.checked)} /></label>`;
 
-const General = ({ view }) => html`
+const General = ({ view, version }) => html`
   <h5>Voice</h5>
   <section>
     ${view.hasMicrophone ? html`<${Row} label="Hold to talk"><${Recorder} keys=${view.shortcut} /></${Row}>` : html`
@@ -49,7 +50,10 @@ const General = ({ view }) => html`
       : !view.isConnected && html`<div class="row about">Connect for image attachments, faster replies and access to linked\u00a0machines.</div>`}
   </section>
   <h5>App</h5>
-  <section><${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} /></section>`;
+  <section>
+    ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
+    <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
+  </section>`;
 
 function Profile({ view, bot }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
