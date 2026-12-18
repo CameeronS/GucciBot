@@ -7,7 +7,7 @@ use t3bot_core::{
     roster::{Profile, Roster},
 };
 
-use crate::view::{Line, Model, Phase, Picture, Theme, View};
+use crate::view::{Attention, Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
 #[derive(Serialize)]
@@ -141,6 +141,16 @@ pub fn shots() -> Vec<Shot> {
         let to = contact("long", None, "Fix the occasional login failure on the main branch", "This Mac");
         View { contact: Some(to), ..demo(Phase::Ready, talk(), "Another bot with a longer name", &[]) }
     };
+    // The same bots with and without something for the user, to compare.
+    let quiet = || ready(talk(), &["Chef", "Coach", "Scout"]);
+    let alerts = || {
+        let mut view = quiet();
+        let others: Vec<_> = view.roster.others().iter().map(|bot| bot.id.clone()).collect();
+        for (bot, what) in others.iter().zip([Attention::Question, Attention::Finished, Attention::Message]) {
+            view.notice(bot, what);
+        }
+        view
+    };
     let broken = || {
         let what = "I can’t find a provider that’s ready. Set one up in T3 Code, then try again.";
         demo(Phase::Broken(what.into()), vec![], "T3Bot", &[])
@@ -174,6 +184,10 @@ pub fn shots() -> Vec<Shot> {
     shot("sidebar-many", "main", (640, 524), false, None, ready(talk(), &many));
     shot("sidebar-small", "main", (541, 524), false, None, chat());
     shot("sidebar-light", "main", (760, 600), true, None, chat());
+    shot("alerts", "main", (760, 600), true, None, alerts());
+    shot("alerts-dark", "main", (760, 600), false, None, alerts());
+    shot("alerts-cleared", "main", (760, 600), true, None, quiet());
+    shot("alerts-small", "main", SMALL, true, None, alerts());
     shot("draft", "main", USUAL, true, None, with_draft(ready(talk()[..2].to_vec(), &[]), question, 1));
     shot("sent", "main", USUAL, false, None, ready(sent, &[]));
     shot("inbox", "main", USUAL, true, None, demo(Phase::Ready, inbox, "Coach", &["Chef"]));

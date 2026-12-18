@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 use crate::swift::Saved;
-use crate::view::{Pause, Theme};
+use crate::view::{Alerts, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
 #[derive(Debug, Default, Serialize)]
@@ -19,6 +19,9 @@ pub struct Settings {
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
+    pub alerts: Option<Alerts>,
+    /// What each bot has that the user hasn't seen yet, by bot.
+    pub attention: Option<BTreeMap<String, Attention>>,
     /// The hold-to-talk keys, such as "Control+Alt+Space".
     pub shortcut: Option<String>,
     /// The threads the user is waiting for, the way `Watcher` saves them.
@@ -45,6 +48,8 @@ impl Settings {
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
+            alerts: take(&mut saved, "alerts", &mut is_whole),
+            attention: take(&mut saved, "attention", &mut is_whole),
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
@@ -114,6 +119,8 @@ impl Settings {
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
             shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
+            alerts: None,
+            attention: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
             group: saved.text("group"),
@@ -136,5 +143,75 @@ mod tests {
         fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+
+    #[test]
+    fn the_alerts_survive_a_restart_and_unknown_ones_are_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).alerts, None);
+        Settings { alerts: Some(Alerts::Quiet), ..Settings::default() }.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).alerts, Some(Alerts::Quiet));
+        fs::write(&file, r#"{"alerts": "loud", "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.alerts, saved.speaks_up), (None, Some(false)));
+    }
+
+    /// Opens the app's settings the way a restart does, with the dots the bots had.
+    fn restart(file: &Path) -> crate::view::View {
+        let saved = Settings::load(file);
+        let mut view = crate::view::View::new(saved.bots.unwrap());
+        view.alerts = saved.alerts.unwrap_or_default();
+        view.remember(saved.attention.unwrap_or_default());
+        view
+    }
+
+    fn save(view: &crate::view::View, file: &Path) {
+        let settings = Settings {
+            bots: Some(view.roster.clone()),
+            alerts: Some(view.alerts),
+            attention: Some(view.attention.clone()),
+            ..Settings::default()
+        };
+        settings.save(file).unwrap();
+    }
+
+    #[test]
+    fn a_dot_stays_across_restarts_until_the_user_opens_that_bot() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        let mut roster = Roster::new(t3bot_core::roster::Profile::new("Max", "Alfie"));
+        let chef = roster.add("Chef", "", None, &[]).id.clone();
+        let coach = roster.add("Coach", "", None, &[]).id.clone();
+        let mut view = crate::view::View::new(roster);
+        view.notice(&chef, Attention::Question);
+        view.notice(&coach, Attention::Finished);
+        save(&view, &file);
+
+        let mut view = restart(&file);
+        assert_eq!(view.attention, BTreeMap::from([(chef.clone(), Attention::Question), (coach.clone(), Attention::Finished)]));
+        assert!(view.read(&chef));
+        save(&view, &file);
+        assert_eq!(restart(&file).attention, BTreeMap::from([(coach, Attention::Finished)]));
+    }
+
+    #[test]
+    fn dots_of_gone_bots_and_unreadable_ones_are_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).attention, None);
+        let roster = Roster::new(t3bot_core::roster::Profile::new("Max", "Alfie"));
+        let max = roster.current().id.clone();
+        let bots = serde_json::to_value(&roster).unwrap();
+        let saved = serde_json::json!({"bots": bots, "attention": {max.clone(): "message", "gone": "question"}});
+        fs::write(&file, saved.to_string()).unwrap();
+        assert_eq!(restart(&file).attention, BTreeMap::from([(max.clone(), Attention::Message)]));
+        // With alerts off nothing comes back.
+        let off = serde_json::json!({"bots": bots, "alerts": "off", "attention": {max: "message"}});
+        fs::write(&file, off.to_string()).unwrap();
+        assert!(restart(&file).attention.is_empty());
+        fs::write(&file, r#"{"attention": {"first": "loud"}, "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.attention, saved.speaks_up), (None, Some(false)));
     }
 }
