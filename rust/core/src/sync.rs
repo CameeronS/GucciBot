@@ -5,8 +5,9 @@
 //! newest of each part, so a computer that was off catches up when it's back. A deleted bot stays written down
 //! as deleted, so it can't come back from a computer that missed it. Deleting wins over any change.
 //!
-//! What a bot is goes everywhere: its name, job, voice, color and icon. How it thinks stays on each computer:
-//! there it has a thread, a folder and a model of its own, as the providers differ from computer to computer.
+//! What a bot is goes everywhere: its name, job, voice, color and icon. Its conversation is in one place: a
+//! thread on the computer that made it, its home. That one writes the thread on its page, and the others talk to
+//! the bot there, over the same links. Two conversations with one bot would each miss half of what was said.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -22,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     Result,
     connection::T3Connection,
+    orders::ThreadRef,
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster, plain},
 };
 
@@ -89,6 +91,30 @@ pub struct Worn {
     pub name: String,
 }
 
+/// Whether `a` names the computer that made a bot rather than `b`. That's the earlier one, but a first bot as a
+/// new computer makes it, stamped before any other, loses to a real one.
+fn is_older(a: &Stamp, b: &Stamp) -> bool {
+    (a.at < 0, a.at, &a.by) < (b.at < 0, b.at, &b.by)
+}
+
+/// A bot's thread on its home computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub thread: String,
+    /// What the thread was last told about how to behave, so the others don't tell it again. See `brain::lesson`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taught: Option<String>,
+}
+
+/// Another of the user's computers, as T3 Code here reaches it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    pub environment: String,
+    /// What T3 Code calls it, for telling the user.
+    #[serde(default)]
+    pub label: String,
+}
+
 /// What this computer knows of all the bots, saved along with its settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
@@ -100,6 +126,17 @@ pub struct Ledger {
     /// By bot. Only this computer's.
     #[serde(default)]
     pub worn: HashMap<String, Worn>,
+    /// How this computer's own first bot was first written down. It may lose that stamp to another computer's
+    /// first bot, and then wins it back if it's the older one. See `is_older`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<Stamp>,
+    /// The other computers, by the name they sign with. Each T3 Code has its own ids for them, so it's this
+    /// computer's own.
+    #[serde(default)]
+    pub machines: HashMap<String, Machine>,
+    /// The threads of the bots whose home is another computer, as that one last said, by bot.
+    #[serde(default)]
+    pub conversations: HashMap<String, Conversation>,
 }
 
 /// What a computer tells the others.
@@ -108,9 +145,15 @@ pub struct Page {
     pub version: u32,
     pub machine: String,
     pub cards: Vec<Card>,
+    /// The threads of the bots whose home this computer is, by bot.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conversations: BTreeMap<String, Conversation>,
     /// The pictures it can hand on, by name, as PNG.
     #[serde(skip)]
     pub pictures: BTreeMap<String, Vec<u8>>,
+    /// Where the reader found it.
+    #[serde(skip)]
+    pub found: Option<Machine>,
 }
 
 pub const VERSION: u32 = 1;
@@ -128,11 +171,28 @@ pub enum Step {
         picture: Option<String>,
     },
     Delete(String),
+    /// Its conversation is on another computer, so from now on it talks in that thread, and the one it may
+    /// have here is done with.
+    Move {
+        bot: String,
+        thread: ThreadRef,
+        taught: Option<String>,
+    },
+    /// Its home is this computer after all, so it starts a conversation of its own here.
+    Return(String),
 }
 
 impl Ledger {
     pub fn new() -> Self {
-        Self { machine: Uuid::new_v4().to_string(), clock: 0, cards: vec![], worn: HashMap::new() }
+        Self {
+            machine: Uuid::new_v4().to_string(),
+            clock: 0,
+            cards: vec![],
+            worn: HashMap::new(),
+            first: None,
+            machines: HashMap::new(),
+            conversations: HashMap::new(),
+        }
     }
 
     pub fn card(&self, id: &str) -> Option<&Card> {
@@ -154,6 +214,13 @@ impl Ledger {
                 })
                 .clone()
         };
+        // A ledger from before this was kept: it can only have lost its first bot's stamp to an untouched one.
+        if self.first.is_none()
+            && let Some(card) = self.card(FIRST_ID)
+        {
+            let at = if card.made.by == self.machine { card.made.at } else { card.made.at.max(0) };
+            self.first = Some(Stamp { at, by: self.machine.clone() });
+        }
         let mut is_changed = false;
         for bot in roster.bots() {
             let file = pictures.get(&bot.id).copied();
@@ -164,6 +231,9 @@ impl Ledger {
                 let is_untouched = bot.id == FIRST_ID && bot.name == ORIGINAL_NAME && bot.job.is_empty() && file.is_none();
                 let stamp = if is_first && is_untouched { Stamp { at: -1, by: self.machine.clone() } } else { next(self) };
                 let picture = file.map(|file| self.wear(&bot.id, file, name_of(file)));
+                if bot.id == FIRST_ID && self.first.is_none() {
+                    self.first = Some(stamp.clone());
+                }
                 self.cards.push(Card {
                     id: bot.id.clone(),
                     name: Part::new(bot.name.clone(), &stamp),
@@ -213,6 +283,13 @@ impl Ledger {
             }
             is_changed = true;
         }
+        if let Some(own) = self.first.clone()
+            && let Some(card) = self.cards.iter_mut().find(|card| card.id == FIRST_ID && card.is_alive())
+            && is_older(&own, &card.made)
+        {
+            card.made = own;
+            is_changed = true;
+        }
         let here: HashSet<_> = roster.bots().iter().map(|bot| bot.id.as_str()).collect();
         let gone: Vec<_> =
             (0..self.cards.len()).filter(|i| self.cards[*i].is_alive() && !here.contains(self.cards[*i].id.as_str())).collect();
@@ -252,7 +329,7 @@ impl Ledger {
             is_changed |= ours.voice.take_newer(&theirs.voice);
             is_changed |= ours.color.take_newer(&theirs.color);
             is_changed |= ours.icon.take_newer(&theirs.icon);
-            if theirs.made < ours.made {
+            if is_older(&theirs.made, &ours.made) {
                 ours.made = theirs.made.clone();
                 is_changed = true;
             }
@@ -264,7 +341,34 @@ impl Ledger {
         if is_changed {
             self.part_namesakes();
         }
+        // Only this computer needs these, so they're no change for the others.
+        if let Some(found) = &page.found {
+            self.machines.insert(page.machine.clone(), found.clone());
+        }
+        let homed: Vec<_> = page.conversations.iter().filter(|(bot, _)| self.home(bot) == Some(page.machine.as_str())).collect();
+        for (bot, conversation) in homed {
+            self.conversations.insert(bot.clone(), conversation.clone());
+        }
         is_changed
+    }
+
+    /// The computer a bot's conversation lives on, unless that's this one: the computer that made it.
+    pub fn home(&self, bot: &str) -> Option<&str> {
+        let card = self.card(bot)?;
+        (card.made.by != self.machine).then_some(card.made.by.as_str())
+    }
+
+    /// What T3 Code calls that computer, if this one has reached it.
+    pub fn label(&self, machine: &str) -> Option<&str> {
+        self.machines.get(machine).map(|machine| machine.label.as_str()).filter(|label| !label.is_empty())
+    }
+
+    /// The threads this computer has for the bots it is home to, for the others to talk to them there.
+    pub fn conversations(&self, roster: &Roster) -> BTreeMap<String, Conversation> {
+        let is_ours = |bot: &&Profile| bot.home.is_none() && self.card(&bot.id).is_none_or(|card| card.is_alive());
+        let ours = roster.bots().iter().filter(is_ours).filter(|bot| self.home(&bot.id).is_none());
+        let threads = ours.filter_map(|bot| Some((bot.id.clone(), bot.thread.clone()?, bot.taught.clone())));
+        threads.map(|(bot, thread, taught)| (bot, Conversation { thread, taught })).collect()
     }
 
     /// Two computers may each have made a bot with the same name. Then the younger one gets a number, the same
@@ -312,6 +416,9 @@ impl Ledger {
                 }
                 (Some(_), true) => {}
             }
+            if card.is_alive() {
+                steps.extend(self.place(&card.id, here));
+            }
             let worn = self.worn.get(&card.id).map(|worn| &worn.name);
             if card.is_alive() && worn != card.icon.value.as_ref() {
                 steps.push(Step::Wear { bot: card.id.clone(), picture: card.icon.value.clone() });
@@ -320,9 +427,23 @@ impl Ledger {
         steps
     }
 
-    /// What this computer tells the others. The app adds the pictures.
+    /// Where a bot that's here, or about to be, has to talk, if that isn't where it does.
+    fn place(&self, id: &str, here: Option<&Profile>) -> Option<Step> {
+        let now = here.map(|bot| (bot.thread.clone(), bot.home.clone())).unwrap_or_default();
+        let Some(machine) = self.home(id) else {
+            return now.1.is_some().then(|| Step::Return(id.into()));
+        };
+        // Until that computer has been reached, and has a thread for it, there's nowhere to talk to the bot.
+        let conversation = self.conversations.get(id)?;
+        let environment = self.machines.get(machine)?.environment.clone();
+        let thread = ThreadRef { id: conversation.thread.clone(), environment: Some(environment) };
+        let is_there = now == (Some(thread.id.clone()), thread.environment.clone());
+        (!is_there).then(|| Step::Move { bot: id.into(), thread, taught: conversation.taught.clone() })
+    }
+
+    /// What this computer tells the others. The app adds the pictures and the threads.
     pub fn page(&self) -> Page {
-        Page { version: VERSION, machine: self.machine.clone(), cards: self.cards.clone(), pictures: BTreeMap::new() }
+        Page { version: VERSION, machine: self.machine.clone(), cards: self.cards.clone(), ..Page::default() }
     }
 
     /// The pictures this computer has the file of, by bot.
@@ -394,6 +515,8 @@ struct Links {
 #[serde(rename_all = "camelCase")]
 struct Link {
     environment_id: String,
+    #[serde(default)]
+    label: String,
     status: String,
 }
 
@@ -441,7 +564,8 @@ impl Post {
         for link in links.links.iter().filter(|link| link.status == "reachable") {
             // One that can't be read now is read next time.
             let Ok(projects) = self.projects(Some(&link.environment_id)).await else { continue };
-            pages.extend(projects.iter().filter_map(read));
+            let found = Machine { environment: link.environment_id.clone(), label: link.label.clone() };
+            pages.extend(projects.iter().filter_map(read).map(|page| Page { found: Some(found.clone()), ..page }));
         }
         Ok(pages)
     }

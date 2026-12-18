@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::Timestamp;
 use t3bot_core::{
     roster::{Profile, Roster},
-    sync::{Ledger, Page, Post, Step, name_of},
+    sync::{Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
 
 use super::*;
@@ -49,6 +49,11 @@ impl Mac {
                 }
                 Step::Delete(id) => self.roster.remove(&id),
                 Step::Wear { .. } => {}
+                Step::Move { bot, thread, taught } => {
+                    let here = self.roster.get_mut(&bot).unwrap();
+                    (here.thread, here.home, here.taught) = (Some(thread.id), thread.environment, taught);
+                }
+                Step::Return(bot) => self.roster.get_mut(&bot).unwrap().home = None,
             }
         }
         self.save();
@@ -67,6 +72,7 @@ impl Mac {
         .await;
         let mut page = self.ledger.page();
         page.pictures = self.pngs.clone();
+        page.conversations = self.ledger.conversations(&self.roster);
         Post::new(its_t3_code.connection(), "/mac/sync".as_ref()).publish(&page).await.unwrap();
         let scripts = its_t3_code.calls("t3_project_update")[0].args()["scripts"].clone();
         let project = json!({"id": "sync", "workspaceRoot": "/mac/sync", "scripts": scripts});
@@ -114,10 +120,13 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     // The first bot was on both from before, and is the same one.
     assert_eq!(view.roster.bots().iter().filter(|bot| bot.name == "T3Bot").count(), 1);
 
-    // Talking to her starts a conversation of her own on this computer.
+    // Her conversation is on the Mac, so that's where the user talks to her.
+    mac.roster.get_mut(&amy).unwrap().thread = Some("amy".into());
+    mac.publish(&world).await;
     world.act(switch(&amy));
-    let has_own = |view: &View| view.roster.current().thread.as_ref().is_some_and(|thread| thread.starts_with("new-"));
-    world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit() && has_own(view)).await;
+    let is_there = |view: &View| view.roster.current().thread.as_deref() == Some("amy");
+    let view = world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit() && is_there(view)).await;
+    assert_eq!(view.roster.current().home.as_deref(), Some("mac"));
 
     world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new() });
     let (page, _) = world.wait_for("Max there", || told(&world).filter(|(page, _)| has(page, "Max"))).await;
@@ -125,8 +134,9 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     let mut names: Vec<_> = mac.roster.bots().iter().map(|bot| bot.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["Amy", "Max", "Pumpkin", "T3Bot", "Waffle", "Zebra"]);
-    // What the bot thinks in stays here.
+    // Only the bots whose home this is have their threads written down.
     assert!(page.cards.iter().all(|card| !serde_json::to_string(card).unwrap().contains("new-")));
+    assert!(!page.conversations.contains_key(&amy) && page.conversations.contains_key("first"));
 }
 
 #[tokio::test]
@@ -209,4 +219,206 @@ async fn bots_made_apart_with_the_same_name_are_told_apart() {
     mac.publish(&world).await;
     let view = world.wait("both", |view| names(view).contains(&"Max") && names(view).contains(&"max 2")).await;
     assert_eq!(view.roster.named("max 2").unwrap().job, "Cleans");
+}
+
+// MARK: One conversation per bot
+
+/// The user's Mac and PC as they were before bots had one conversation: Overlord, Dr. Eggbot and Potato were made
+/// on the Mac and have their threads there, and the PC started threads of its own for them. Both wrote down
+/// the first bot's stamp when the earliest always won, so they say the PC's untouched one is the first bot.
+async fn mac_and_pc() -> (World, Mac) {
+    let mut world = World::new(|thread, _| done(if thread.ends_with("on-mac") { "Here, on the Mac." } else { "Okay." })).await;
+    world.sync_every = Duration::from_millis(60);
+    let mut mac = Mac::new();
+    mac.roster.get_mut("first").unwrap().name = "Overlord".into();
+    mac.roster.get_mut("first").unwrap().thread = Some("overlord-on-mac".into());
+    for (id, name) in [("egg", "Dr. Eggbot"), ("potato", "Potato")] {
+        mac.roster.adopt(Profile { id: id.into(), thread: Some(format!("{id}-on-mac")), ..Profile::new(name, "Alfie") });
+    }
+    // The Mac taught them all already, so the PC doesn't have to.
+    let lesson = t3bot_core::brain::lesson("");
+    mac.roster.bots().iter().map(|bot| bot.id.clone()).collect::<Vec<_>>().iter().for_each(|id| {
+        mac.roster.get_mut(id).unwrap().taught = Some(lesson.clone());
+    });
+    mac.save();
+
+    let bot = |id: &str, name: &str, thread: &str| {
+        let mut bot = Profile { id: id.into(), thread: Some(thread.into()), ..Profile::new(name, "Alfie") };
+        (bot.placed, bot.shown) = (Some(thread.into()), Some(format!("{thread} {name}")));
+        bot
+    };
+    let mut first = bot("first", "T3Bot", "main");
+    first.taught = Some(t3bot_core::brain::lesson(""));
+    let mut roster = Roster::new(first);
+    roster.adopt(bot("w", "Waffle", "waffle-on-pc"));
+    let mut pc = Ledger { machine: "pc".into(), ..Ledger::new() };
+    pc.observe(&roster, &HashMap::new(), 10);
+    let mut potato = bot("potato", "Potato", "potato-on-pc");
+    potato.placed = Some("potato-placed".into());
+    roster.adopt(bot("egg", "Dr. Eggbot", "egg-on-pc"));
+    roster.adopt(potato);
+    let mut page = mac.ledger.page();
+    page.cards.retain(|card| card.id != "first");
+    pc.merge(&page);
+    let untouched = Stamp { at: -1, by: "pc".into() };
+    for ledger in [&mut pc, &mut mac.ledger] {
+        ledger.cards.iter_mut().find(|card| card.id == "first").unwrap().made = untouched.clone();
+        ledger.first = None;
+    }
+    pc.machines.insert("mac".into(), Machine { environment: "mac".into(), label: "Mac".into() });
+    write(world.folder.path().join("support/settings.json"), json!({"bots": roster, "sync": pc}).to_string());
+    let support = world.folder.path().join("support");
+    let project = |folder: &str, id: &str| json!({"id": id, "workspaceRoot": support.join(folder).to_string_lossy()});
+    *world.threads.projects.lock().unwrap() =
+        vec![project("brain", "brain project"), project("bots/egg", "egg project"), project("bots/potato", "potato project")];
+    mac.save();
+    (world, mac)
+}
+
+fn archived(world: &World) -> Vec<Value> {
+    let calls = world.server.calls("t3_thread_organize").into_iter().map(|call| call.args());
+    calls.filter(|it| it["action"] == "archive").collect()
+}
+
+fn put_away(world: &World) -> Vec<String> {
+    let updates = world.server.calls("t3_project_update").into_iter().map(|call| call.args());
+    updates
+        .filter(|it| it["archived"] == true && it["title"].is_null())
+        .map(|it| it["projectId"].as_str().unwrap().into())
+        .collect()
+}
+
+/// The PC once it has heard from the Mac, talking to Overlord in the Mac's thread.
+async fn moved() -> (World, Mac) {
+    let (mut world, mac) = mac_and_pc().await;
+    mac.publish(&world).await;
+    world.open();
+    let in_mac_thread = |view: &View| view.roster.bots().iter().filter(|bot| bot.home.as_deref() == Some("mac")).count() == 3;
+    world.wait("the move", |view| view.can_submit() && in_mac_thread(view) && name(view) == "Overlord").await;
+    (world, mac)
+}
+
+#[tokio::test]
+async fn bots_from_the_mac_talk_in_its_threads_and_what_the_pc_made_for_them_is_put_away_once() {
+    let (world, mut mac) = moved().await;
+    let view = world.view();
+    let on_mac = |id: &str| view.roster.get(id).map(|bot| (bot.thread.clone().unwrap_or_default(), bot.home.clone()));
+    assert_eq!(on_mac("first"), Some(("overlord-on-mac".into(), Some("mac".into()))), "the Mac's first bot is the real one");
+    assert_eq!(on_mac("egg"), Some(("egg-on-mac".into(), Some("mac".into()))));
+    assert_eq!(on_mac("w"), Some(("waffle-on-pc".into(), None)), "Waffle was made here");
+    world.until("put away", || put_away(&world).len() == 2).await;
+    let mut threads: Vec<_> = archived(&world).iter().map(|it| it["threadId"].as_str().unwrap().to_string()).collect();
+    threads.sort();
+    assert_eq!(threads, ["egg-on-pc", "main", "potato-on-pc", "potato-placed"]);
+    assert!(archived(&world).iter().all(|it| it["environmentId"].is_null()));
+    let mut projects = put_away(&world);
+    projects.sort();
+    assert_eq!(projects, ["egg project", "potato project"], "the brain stays");
+
+    // The PC tells the Mac only of the bots it is home to, and the Mac takes no thread from it.
+    let (page, _) = world.wait_for("the PC's page", || told(&world).filter(|(page, _)| !page.conversations.is_empty())).await;
+    assert_eq!(page.conversations.keys().collect::<Vec<_>>(), ["w"]);
+    let mut page = page;
+    page.found = Some(Machine { environment: "pc".into(), label: "PC".into() });
+    mac.hear(&page);
+    assert_eq!(
+        (mac.roster.get("first").unwrap().thread.as_deref(), mac.roster.get("first").unwrap().home.as_deref()),
+        (Some("overlord-on-mac"), None)
+    );
+    assert_eq!(mac.roster.get("w").unwrap().home.as_deref(), Some("pc"));
+
+    // Later looks put nothing more away.
+    let looks = world.server.calls("t3_environment_links").len();
+    world.until("two more looks", || world.server.calls("t3_environment_links").len() > looks + 2).await;
+    assert_eq!((archived(&world).len(), put_away(&world).len()), (4, 2));
+}
+
+#[tokio::test]
+async fn the_pc_talks_and_listens_in_the_macs_thread() {
+    let (world, _) = moved().await;
+    world.say("Hello").await;
+    let view = world.view();
+    assert_eq!(texts(&view)[texts(&view).len() - 2..], ["Hello", "Here, on the Mac."]);
+    assert_eq!(world.sent_to("overlord-on-mac").len(), 1);
+    assert!(world.sent_to("main").is_empty());
+    let sends = world.server.sends();
+    let to_mac: Vec<_> = sends.iter().map(Request::args).filter(|it| it["threadId"] == "overlord-on-mac").collect();
+    assert!(to_mac.iter().all(|it| it["environmentId"] == "mac"), "{to_mac:?}");
+    let reads = world.server.calls("t3_thread_read").into_iter().map(|call| call.args());
+    assert!(reads.filter(|it| it["threadId"] == "overlord-on-mac").all(|it| it["environmentId"] == "mac"));
+
+    // Spoken, and the reply is spoken.
+    world.act(Act::Talk);
+    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    world.pretend.say("What's up");
+    world.act(Act::SendRecording);
+    world.until("the spoken reply", || world.pretend.has_heard("Here, on the Mac.")).await;
+    assert_eq!(world.sent_to("overlord-on-mac").len(), 2);
+
+    // Nothing that belongs to the Mac happens here.
+    world.act(Act::NewConversation);
+    let problem = "Overlord's conversation lives on Mac, so start a new one there.";
+    world.wait("the refusal", |view| view.problem.as_deref() == Some(problem)).await;
+    assert!(archived(&world).iter().all(|it| it["threadId"] != "overlord-on-mac"));
+}
+
+#[tokio::test]
+async fn a_mac_that_cannot_be_reached_is_said_so_and_the_draft_stays() {
+    let (world, _) = moved().await;
+    world.threads.is_mac_off.store(true, SeqCst);
+    world.submit("Are you there?");
+    let words = "Overlord lives on Mac, which isn't reachable right now.";
+    let view = world.wait("the problem", |view| view.problem.as_deref() == Some(words) && view.can_submit()).await;
+    assert_eq!((view.draft.text.as_str(), view.draft.is_sending), ("Are you there?", false));
+    assert_eq!(view.roster.current().thread.as_deref(), Some("overlord-on-mac"), "no conversation of its own here");
+    world.act(Act::Talk);
+    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    world.pretend.say("Hello?");
+    world.act(Act::SendRecording);
+    world.until("the words out loud", || world.pretend.has_heard(words)).await;
+    // The others are still there to talk to.
+    world.act(switch("w"));
+    world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
+    assert_eq!(last(&world.say("Hi").await), "Okay.");
+    assert!(world.sent_to("main").is_empty() && !world.read("t3.log").contains("thread start"));
+}
+
+#[tokio::test]
+async fn deleting_puts_away_only_on_the_bots_home() {
+    let (world, mut mac) = moved().await;
+    world.until("put away", || put_away(&world).len() == 2).await;
+    let before = archived(&world).len();
+    // Deleted on the Mac.
+    mac.roster.remove("potato");
+    mac.save();
+    mac.publish(&world).await;
+    world.wait("no Potato", |view| !names(view).contains(&"Potato")).await;
+    // Deleted here, of the Mac's and of the PC's own.
+    world.act(Act::Delete { id: "egg".into() });
+    world.act(Act::Delete { id: "w".into() });
+    world.wait("no Dr. Eggbot or Waffle", |view| names(view) == ["Overlord"]).await;
+    world.until("Waffle put away", || archived(&world).len() > before).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let new: Vec<_> = archived(&world)[before..].iter().map(|it| it["threadId"].as_str().unwrap().to_string()).collect();
+    assert_eq!(new, ["waffle-on-pc"]);
+    let (page, _) = world.wait_for("the deletion told", || told(&world).filter(|(page, _)| !has(page, "Dr. Eggbot"))).await;
+    mac.hear(&page);
+    assert!(mac.roster.get("egg").is_none());
+}
+
+#[tokio::test]
+async fn a_bot_made_on_the_pc_lives_there_and_the_mac_talks_to_it_there() {
+    let (world, mut mac) = moved().await;
+    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new() });
+    let view = world.wait("Max", |view| name(view) == "Max" && view.can_submit() && view.roster.current().thread.is_some()).await;
+    let max = view.roster.current().clone();
+    assert_eq!(max.home, None);
+    let (page, _) =
+        world.wait_for("Max's thread", || told(&world).filter(|(page, _)| page.conversations.contains_key(&max.id))).await;
+    let mut page = page;
+    page.found = Some(Machine { environment: "pc".into(), label: "PC".into() });
+    mac.hear(&page);
+    assert_eq!(mac.ledger.home(&max.id), Some("pc"));
+    let there = mac.roster.get(&max.id).unwrap();
+    assert_eq!((there.thread.as_ref(), there.home.as_deref()), (max.thread.as_ref(), Some("pc")));
 }

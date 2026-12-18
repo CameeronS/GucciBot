@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use support::TestServer;
 use t3bot_core::{
+    orders::ThreadRef,
     roster::{Profile, Roster},
-    sync::{Ledger, Page, Post, Step, name_of},
+    sync::{Conversation, Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
 
 /// One of the user's computers, with what the app would do there.
@@ -54,10 +55,19 @@ impl Computer {
         self.save();
     }
 
+    /// What this one tells the others, as the reader finds it.
+    fn page(&self) -> Page {
+        let mut page = self.ledger.page();
+        page.conversations = self.ledger.conversations(&self.roster);
+        let machine = &self.ledger.machine;
+        page.found = Some(Machine { environment: format!("{machine} in T3 Code"), label: format!("the {machine}") });
+        page
+    }
+
     /// Reads what the other one wrote, and does what that takes. Returns the steps.
     fn hear(&mut self, other: &Computer) -> Vec<Step> {
         self.save();
-        self.ledger.merge(&other.ledger.page());
+        self.ledger.merge(&other.page());
         let steps = self.ledger.plan(&self.roster);
         for step in &steps {
             match step {
@@ -73,6 +83,14 @@ impl Computer {
                 Step::Wear { bot, picture: None } => {
                     self.pictures.remove(bot);
                     self.ledger.worn.remove(bot);
+                }
+                Step::Move { bot, thread, taught } => {
+                    let here = self.roster.get_mut(bot).unwrap();
+                    (here.thread, here.home, here.taught) = (Some(thread.id.clone()), thread.environment.clone(), taught.clone());
+                }
+                Step::Return(bot) => {
+                    let here = self.roster.get_mut(bot).unwrap();
+                    (here.thread, here.home, here.taught) = (None, None, None);
                 }
             }
         }
@@ -126,17 +144,94 @@ fn what_stays_on_each_computer_isnt_touched() {
     let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
     let amy = mac.make("Amy", "");
     meet(&mut mac, &mut pc);
-    pc.edit(&amy, |bot| {
-        (bot.thread, bot.model, bot.taught) = (Some("pc-thread".into()), Some("codex/x".into()), Some("12".into()))
-    });
+    pc.edit(&amy, |bot| (bot.model, bot.placed) = (Some("codex/x".into()), Some("pc-thread".into())));
     assert!(!pc.save());
     mac.edit(&amy, |bot| (bot.thread, bot.placed) = (Some("mac-thread".into()), Some("mac-thread".into())));
     mac.edit(&amy, |bot| bot.name = "Amelia".into());
     meet(&mut mac, &mut pc);
     let (on_mac, on_pc) = (mac.roster.get(&amy).unwrap(), pc.roster.get(&amy).unwrap());
     assert_eq!((on_mac.name.as_str(), on_pc.name.as_str()), ("Amelia", "Amelia"));
-    assert_eq!((on_mac.thread.as_deref(), on_pc.thread.as_deref()), (Some("mac-thread"), Some("pc-thread")));
     assert_eq!((on_mac.model.as_deref(), on_pc.model.as_deref()), (None, Some("codex/x")));
+    assert_eq!((on_mac.placed.as_deref(), on_pc.placed.as_deref()), (Some("mac-thread"), Some("pc-thread")));
+}
+
+// MARK: One conversation per bot
+
+fn on(environment: &str, thread: &str) -> (Option<String>, Option<String>) {
+    (Some(thread.into()), Some(environment.into()))
+}
+
+fn talks_in(computer: &Computer, bot: &str) -> (Option<String>, Option<String>) {
+    let bot = computer.roster.get(bot).unwrap();
+    (bot.thread.clone(), bot.home.clone())
+}
+
+#[test]
+fn a_bot_lives_on_the_computer_that_made_it_and_the_others_talk_to_it_there() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let amy = mac.make("Amy", "Plans meals");
+    let bugsy = pc.make("Bugsy", "Tracks bugs");
+    meet(&mut mac, &mut pc);
+    assert_eq!((mac.ledger.home(&amy), pc.ledger.home(&amy)), (None, Some("mac")));
+    assert_eq!((mac.ledger.home(&bugsy), pc.ledger.home(&bugsy)), (Some("pc"), None));
+    // Nowhere to talk to them until their home has a thread.
+    assert_eq!((talks_in(&pc, &amy), talks_in(&mac, &bugsy)), ((None, None), (None, None)));
+
+    mac.edit(&amy, |bot| (bot.thread, bot.taught) = (Some("amy-on-mac".into()), Some("12 Plans meals".into())));
+    pc.edit(&bugsy, |bot| bot.thread = Some("bugsy-on-pc".into()));
+    let steps = pc.hear(&mac);
+    let thread = ThreadRef { id: "amy-on-mac".into(), environment: Some("mac in T3 Code".into()) };
+    assert_eq!(steps, [Step::Move { bot: amy.clone(), thread, taught: Some("12 Plans meals".into()) }]);
+    meet(&mut mac, &mut pc);
+    assert_eq!(talks_in(&pc, &amy), on("mac in T3 Code", "amy-on-mac"));
+    assert_eq!(talks_in(&mac, &bugsy), on("pc in T3 Code", "bugsy-on-pc"));
+    assert_eq!(pc.ledger.label("mac"), Some("the mac"));
+    // Each tells only of its own, and nothing moves twice.
+    assert_eq!(pc.page().conversations.keys().collect::<Vec<_>>(), [&bugsy]);
+    assert!(pc.hear(&mac).is_empty() && mac.hear(&pc).is_empty());
+
+    // A new conversation at home is where the others talk from then on.
+    mac.edit(&amy, |bot| bot.thread = Some("amy-again".into()));
+    pc.hear(&mac);
+    assert_eq!(talks_in(&pc, &amy), on("mac in T3 Code", "amy-again"));
+    let expected = Conversation { thread: "amy-again".into(), taught: Some("12 Plans meals".into()) };
+    assert_eq!(pc.ledger.conversations.get(&amy), Some(&expected));
+}
+
+#[test]
+fn the_first_bot_lives_where_it_is_the_real_one() {
+    for mac_hears_first in [true, false] {
+        let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+        mac.edit("first", |bot| bot.thread = Some("overlord".into()));
+        pc.edit("first", |bot| bot.thread = Some("pc-first".into()));
+        if mac_hears_first {
+            mac.hear(&pc);
+        }
+        meet(&mut mac, &mut pc);
+        assert_eq!((mac.ledger.home("first"), pc.ledger.home("first")), (None, Some("mac")));
+        assert_eq!(talks_in(&pc, "first"), on("mac in T3 Code", "overlord"));
+        assert_eq!(talks_in(&mac, "first"), (Some("overlord".into()), None));
+    }
+    // Two new computers agree on one.
+    let (mut one, mut two) = (Computer::new("one", "T3Bot"), Computer::new("two", "T3Bot"));
+    meet(&mut one, &mut two);
+    assert_eq!((one.ledger.home("first"), two.ledger.home("first")), (None, Some("one")));
+}
+
+#[test]
+fn a_first_bot_that_lost_its_stamp_before_this_was_kept_wins_it_back() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+    meet(&mut mac, &mut pc);
+    // What both wrote down when the earliest stamp always won.
+    let untouched = Stamp { at: -1, by: "pc".into() };
+    for computer in [&mut mac, &mut pc] {
+        computer.ledger.cards.iter_mut().find(|card| card.id == "first").unwrap().made = untouched.clone();
+        computer.ledger.first = None;
+    }
+    assert!(mac.save());
+    meet(&mut mac, &mut pc);
+    assert_eq!((mac.ledger.home("first"), pc.ledger.home("first")), (None, Some("mac")));
+    assert_eq!(pc.ledger.first, Some(untouched));
 }
 
 #[test]

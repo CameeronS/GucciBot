@@ -50,6 +50,8 @@ const VOICE_NOTE: &str = "(Spoken by the user. T3Bot wrote it down and passed it
 const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
 const OPENING: &str = "You are T3Bot, a voice assistant that runs T3 Code";
 
+const UNREACHABLE: &str = "This bot's conversation is on another computer, which isn't reachable right now.";
+
 const QUIET: SignedDuration = SignedDuration::from_secs(110);
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -153,7 +155,11 @@ struct State {
     is_ready: bool,
     last_active: Timestamp,
     /// The chat is archived, so it has to be reopened before it can hear anything.
-    is_away: bool,
+    is_archived: bool,
+    /// The conversation is on another of the user's computers. See `elsewhere`.
+    is_elsewhere: bool,
+    /// That machine, as T3 Code here knows it.
+    environment: Option<String>,
     told_overview: Option<String>,
     is_answering: bool,
     is_signed_out: bool,
@@ -203,13 +209,54 @@ impl Brain {
             preparing: None,
             is_ready: false,
             last_active: Timestamp::MIN,
-            is_away: false,
+            is_archived: false,
+            is_elsewhere: false,
+            environment: None,
             told_overview: None,
             is_answering: false,
             is_signed_out: false,
             recent_images: RecentImages::default(),
         };
         Self { title: title.into(), folder: Arc::new(folder), state: Arc::new(Mutex::new(state)) }
+    }
+
+    /// The conversation is on another of the user's computers, in the thread given to `new`, which is on
+    /// `environment`, or not known yet. Then this brain never starts a thread of its own, as that would split the
+    /// conversation in two.
+    pub fn elsewhere(self, environment: Option<String>) -> Self {
+        {
+            let mut state = self.state();
+            (state.is_elsewhere, state.environment) = (true, environment);
+        }
+        self
+    }
+
+    pub fn is_elsewhere(&self) -> bool {
+        self.state().is_elsewhere
+    }
+
+    /// Whether this is a copy of that brain.
+    pub fn is_same(&self, other: &Brain) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
+
+    /// The thread with this id, wherever the conversation is.
+    fn at(&self, thread: &str) -> ThreadRef {
+        ThreadRef { id: thread.into(), environment: self.state().environment.clone() }
+    }
+
+    /// Anything that goes wrong reaching a conversation on another computer means that computer can't be
+    /// reached, as far as the user can do anything about it. Without the direct connection it's that instead.
+    fn seen_afar(&self, error: Error) -> Error {
+        let state = self.state();
+        match error {
+            Error::MissingThread(_) | Error::NoAnswer(_) | Error::Other(_)
+                if state.is_elsewhere && state.client.connection.is_some() =>
+            {
+                Error::Unreachable(UNREACHABLE.into())
+            }
+            error => error,
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -261,19 +308,23 @@ impl Brain {
     }
 
     async fn make_ready(&self) -> Result<String> {
-        let (client, known, job) = {
+        let (client, known, job, is_elsewhere) = {
             let state = self.state();
             if let (Some(thread), true) = (&state.thread_id, state.is_ready) {
                 return Ok(thread.clone());
             }
-            (state.client.clone(), state.thread_id.clone(), state.job.clone())
+            let is_known = state.thread_id.is_some() && state.environment.is_some();
+            if state.is_elsewhere && !is_known {
+                return Err(Error::Unreachable(UNREACHABLE.into()));
+            }
+            (state.client.clone(), state.thread_id.clone(), state.job.clone(), state.is_elsewhere)
         };
         let (lesson, instructions) = (lesson(&job), instructions(&job));
         let found = match &known {
-            Some(thread) => match client.show(&here(thread), 1).await {
+            Some(thread) => match client.show(&self.at(thread), 1).await {
                 // Only then is it gone. Not being able to reach it isn't the same.
-                Err(Error::MissingThread(_)) => None,
-                found => Some(found?),
+                Err(Error::MissingThread(_)) if !is_elsewhere => None,
+                found => Some(found.map_err(|error| self.seen_afar(error))?),
             },
             None => None,
         };
@@ -281,7 +332,7 @@ impl Brain {
             let is_archived = found.thread.archived == Some(true);
             // Only the direct connection can reopen an archived chat. Without it, start a new one.
             if !is_archived || self.client().connection.is_some() {
-                self.state().is_away = is_archived;
+                self.state().is_archived = is_archived;
                 if self.taught().as_ref() != Some(&lesson) {
                     let sent = self.send(&thread, format!("Your instructions changed.\n\n{instructions}"), false, &[]).await?;
                     self.follow(sent, &mut |_| ()).await?;
@@ -294,7 +345,10 @@ impl Brain {
                 return Ok(thread);
             }
         }
-        self.state().is_away = false;
+        if is_elsewhere {
+            return Err(Error::Unreachable(UNREACHABLE.into()));
+        }
+        self.state().is_archived = false;
         std::fs::create_dir_all(&*self.folder).map_err(|error| Error::new(error.to_string()))?;
         let folder = self.folder.to_string_lossy();
         let (client, model) = {
@@ -328,7 +382,7 @@ impl Brain {
             (state.client.clone(), state.thread_id.clone())
         };
         let Some(thread) = thread else { return Ok(vec![]) };
-        let mut messages = client.show(&here(&thread), 60).await?.messages;
+        let mut messages = client.show(&self.at(&thread), 60).await.map_err(|error| self.seen_afar(error))?.messages;
         let hidden: HashSet<Option<String>> = messages
             .iter()
             .filter(|message| {
@@ -348,6 +402,9 @@ impl Brain {
     pub async fn use_model(&self, model: BrainModel) -> Result<()> {
         let (client, thread) = {
             let state = self.state();
+            if state.is_elsewhere {
+                return Err(Error::new("Its brain is chosen on the computer its conversation is on."));
+            }
             (state.client.clone(), state.thread_id.clone())
         };
         if let Some(thread) = thread {
@@ -371,7 +428,11 @@ impl Brain {
         }
         let (connection, thread) = {
             let state = self.state();
-            (state.client.connection.clone(), state.thread_id.clone().filter(|_| !state.is_away))
+            // That one is for the computer it's on to put away.
+            if state.is_elsewhere {
+                return;
+            }
+            (state.client.connection.clone(), state.thread_id.clone().filter(|_| !state.is_archived))
         };
         if let (Some(connection), Some(thread)) = (connection, thread) {
             let _ = connection.organize(&thread, "archive").await;
@@ -382,29 +443,31 @@ impl Brain {
     }
 
     async fn send(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
-        let (client, is_away) = {
+        let (client, is_archived) = {
             let state = self.state();
-            (state.client.clone(), state.is_away)
+            (state.client.clone(), state.is_archived)
         };
-        if is_away {
+        let thread = &self.at(thread);
+        if is_archived {
             // It may have been reopened already. If not, sending says what's wrong.
             if let Some(connection) = client.connection {
-                let _ = connection.organize(thread, "unarchive").await;
+                let _ = connection.organize_on(&thread.id, "unarchive", thread.environment.as_deref()).await;
             }
-            self.state().is_away = false;
+            self.state().is_archived = false;
         }
         self.state().last_active = Timestamp::now();
         if !images.is_empty() {
             message += &format!("{IMAGE_MARKER}{}", images.len());
         }
-        let sent = match self.client().send(thread, &message, cutting_in, images).await {
+        let sent = match self.client().send_to(thread, &message, cutting_in, images).await {
             // There's nothing to stop yet, or no longer, so let it wait its turn. Without an answer the message
             // may have arrived all the same, and then this would send it twice.
             Err(Error::MissingThread(_) | Error::Other(_)) if cutting_in && images.is_empty() => {
-                self.client().send(thread, &message, false, &[]).await?
+                self.client().send_to(thread, &message, false, &[]).await
             }
-            sent => sent?,
+            sent => sent,
         };
+        let sent = sent.map_err(|error| self.seen_afar(error))?;
         if let (Some(run), false) = (&sent.run_id, images.is_empty()) {
             self.state().recent_images.add(run, images);
         }
@@ -556,7 +619,7 @@ impl Brain {
     async fn follow(&self, started: Started, on_event: &mut (impl FnMut(Event) + Send)) -> Result<Outcome> {
         let mut feed = SentenceFeed::default();
         let mut is_passing_on = false;
-        let thread = here(&started.thread_id);
+        let thread = self.at(&started.thread_id);
         let mut run = started.run_id;
         // Stays true when this fails or is dropped, so the next message knows the reply wasn't finished.
         self.state().is_answering = true;
@@ -572,7 +635,7 @@ impl Brain {
                     self.state().is_signed_out = true;
                     continue;
                 }
-                snapshot => snapshot?,
+                snapshot => snapshot.map_err(|error| self.seen_afar(error))?,
             };
             run = run.or_else(|| now.latest_run_id.clone());
             let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
@@ -737,10 +800,6 @@ Reply now with only: Ready.",
 /// Stands for everything in the instructions, so a thread is told again when any of it changes.
 pub fn lesson(job: &str) -> String {
     format!("{INSTRUCTIONS_VERSION} {job}")
-}
-
-fn here(thread: &str) -> ThreadRef {
-    ThreadRef { id: thread.into(), environment: None }
 }
 
 /// How a thread is written for the bot.

@@ -58,6 +58,10 @@ struct Threads {
     looks: AtomicUsize,
     /// The projects in the T3 Code of the user's Mac, once there is one.
     mac: Mutex<Option<Value>>,
+    /// The Mac is linked, but doesn't answer.
+    is_mac_off: AtomicBool,
+    /// The projects in this T3 Code.
+    projects: Mutex<Vec<Value>>,
 }
 
 impl Threads {
@@ -74,6 +78,10 @@ impl Threads {
             return Some((401, JSON, String::new()));
         }
         let (tool, args) = (call.tool(), call.args());
+        if args["environmentId"] == "mac" && self.is_mac_off.load(SeqCst) {
+            let failure = json!({"isError": true, "content": [{"text": "The Mac isn't connected."}]});
+            return Some((200, JSON, json!({"result": failure}).to_string()));
+        }
         let thread = args["threadId"].as_str().unwrap_or_default().to_string();
         let output = match tool.as_str() {
             "t3_thread_send" | "t3_thread_send_attachments" => {
@@ -118,11 +126,15 @@ impl Threads {
             }
             "t3_project_list" => match (&*self.mac.lock().unwrap(), args["environmentId"].as_str()) {
                 (Some(projects), Some("mac")) => projects.clone(),
+                (_, None) => json!({"projects": *self.projects.lock().unwrap()}),
                 _ => json!({"projects": []}),
             },
             "t3_project_create" => json!({"id": "its project"}),
             "t3_environment_links" => match &*self.mac.lock().unwrap() {
-                Some(_) => json!({"links": [{"environmentId": "mac", "label": "Mac", "status": "reachable"}]}),
+                Some(_) => {
+                    let status = if self.is_mac_off.load(SeqCst) { "unreachable" } else { "reachable" };
+                    json!({"links": [{"environmentId": "mac", "label": "Mac", "status": status}]})
+                }
                 None => json!({"links": []}),
             },
             _ => return None,
@@ -179,6 +191,8 @@ impl World {
             expires_with: Mutex::default(),
             looks: 0.into(),
             mac: Mutex::default(),
+            is_mac_off: false.into(),
+            projects: Mutex::default(),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;

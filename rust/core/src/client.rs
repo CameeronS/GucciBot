@@ -95,14 +95,22 @@ impl T3Client {
     /// With `cutting_in`, whatever the agent was doing stops and it answers this instead. The `t3` command
     /// can't do that, so there the message waits its turn.
     pub async fn send(&self, thread: &str, message: &str, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+        self.send_to(&ThreadRef { id: thread.into(), environment: None }, message, cutting_in, images).await
+    }
+
+    /// The same, to a thread that may be on another machine.
+    pub async fn send_to(&self, thread: &ThreadRef, message: &str, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
         if let Some(connection) = &self.connection {
             let mode = if cutting_in { Mode::Restart } else { Mode::Queue };
-            return connection.send(thread, message, None, mode, images).await;
+            return connection.send(&thread.id, message, thread.environment.as_deref(), mode, images).await;
+        }
+        if thread.environment.is_some() {
+            return Err(far_away());
         }
         if !images.is_empty() {
             return Err(Error::new("Connect to T3 Code in Settings to send images."));
         }
-        self.json(vec!["thread", "send", thread, "-"], Some(message)).await
+        self.json(vec!["thread", "send", &thread.id, "-"], Some(message)).await
     }
 
     /// Delivers the user's words to one of their threads. A busy agent sees them while it works.

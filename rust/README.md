@@ -60,9 +60,21 @@ over T3 Code's links between machines, every two minutes and soon after a change
 Name, job, voice, color and icon go everywhere; the icon as a copy of at most 256 pixels. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
-same name: the younger one gets a number. Conversations don't move: a bot has a thread, folder and model of its own
-on each computer, and the bot the user is talking to stays each computer's own. `core/src/sync.rs` has the rules,
-`app/src/bot/sync.rs` what the app does with them.
+same name: the younger one gets a number. The bot the user is talking to stays each computer's own, and so do
+speech recognition, the voice and the hotkey.
+
+Each bot has one conversation, on its home: the computer that made it. Its thread and project are there, and that
+computer writes the thread's id on its page. The others talk to the bot in that thread over the link: what the user
+types or says goes there, and the replies are read and spoken from there. Every computer's first bot is one bot, and
+its home is the computer whose first bot was really used; a new computer's untouched one never is. When a computer
+learns where a bot's conversation is, it archives the threads and bot project it had made for that bot itself, once,
+and nothing else. The first bot's `brain` project stays, as every computer keeps its own. When the home can't be
+reached, the bot stays in the list and says so ("Overlord lives on Mac, which isn't reachable right now"), and typed
+words stay in the draft: a thread of its own here would split the conversation again. Starting a new conversation,
+choosing its brain, and pictures only work on its home, as T3 Code doesn't take pictures to another machine.
+Deleting a bot archives its thread and project on its home; the other computers only let it go.
+
+`core/src/sync.rs` has the rules, `app/src/bot/sync.rs` what the app does with them.
 
 ## Releases
 

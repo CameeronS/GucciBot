@@ -54,6 +54,13 @@ impl Bots {
                     view.problem = Some(format!("T3 Code can only send images to threads on this {COMPUTER}."));
                     return;
                 }
+                // The bot gets them first, and T3 Code doesn't take them to another machine.
+                if view.roster.current().home.is_some() {
+                    let name = &view.roster.current().name;
+                    view.problem =
+                        Some(format!("T3 Code can only send images to threads on this {COMPUTER}, and {name} lives on another."));
+                    return;
+                }
             }
             view.draft.is_sending = true;
             let pictures = view.draft.images.clone();
@@ -79,6 +86,8 @@ impl Bots {
         self.start_turn(async move |this| {
             let result = this.converse(&mut message).await;
             if let Err(error) = result {
+                let current = this.now().current().to_string();
+                let error = this.explain(&current, error);
                 if message.is_spoken() {
                     return Err(error);
                 }
@@ -443,7 +452,7 @@ impl Bots {
     // MARK: Speaking up
 
     /// Whether neither the user nor the bot is doing anything.
-    fn is_quiet(&self) -> bool {
+    pub(super) fn is_quiet(&self) -> bool {
         let state = self.now();
         let is_on_the_line = state.view.phase == Phase::Listening && state.call.is_some();
         state.view.phase == Phase::Ready || is_on_the_line && !state.view.is_hearing_speech

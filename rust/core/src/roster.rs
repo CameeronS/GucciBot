@@ -16,6 +16,10 @@ pub struct Profile {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The machine `thread` is on, as T3 Code here knows it, when the bot's conversation lives on another of the
+    /// user's computers. See `sync`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
     /// What its thread was last told about how to behave. See `brain::lesson`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taught: Option<String>,
@@ -39,6 +43,7 @@ impl Profile {
             voice: voice.into(),
             model: None,
             thread: None,
+            home: None,
             taught: None,
             placed: None,
             shown: None,

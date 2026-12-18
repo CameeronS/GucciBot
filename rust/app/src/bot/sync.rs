@@ -5,19 +5,25 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use jiff::Timestamp;
 use t3bot_core::{
     Result,
+    connection::T3Connection,
+    orders::ThreadRef,
     roster::Profile,
     sync::{Page, Post, Step},
 };
 use tokio::time::sleep;
 
-use super::{Bots, elsewhere, icon};
+use super::{Bots, bots::put_away, elsewhere, icon};
 
 impl Bots {
     /// Writes down what the user changed here since the last time, and has the others hear of it soon.
     pub(super) fn observe(&self) {
         let state = &mut *self.state.borrow_mut();
         let pictures: HashMap<_, _> = state.view.icons.iter().cloned().collect();
-        if state.ledger.observe(&state.view.roster, &pictures, Timestamp::now().as_millisecond()) {
+        let is_changed = state.ledger.observe(&state.view.roster, &pictures, Timestamp::now().as_millisecond());
+        // A new thread for a bot this computer is home to: the others talk to it there from now on.
+        let conversations = state.ledger.conversations(&state.view.roster);
+        if is_changed || conversations != state.conversations {
+            state.conversations = conversations;
             self.sync_wanted.notify_one();
         }
     }
@@ -45,9 +51,16 @@ impl Bots {
 
     async fn sync(self: &Rc<Self>) {
         let Some(connection) = self.now().connection() else { return };
-        let post = Post::new(connection, &self.setup.support.join("sync"));
+        let post = Post::new(connection.clone(), &self.setup.support.join("sync"));
         match post.gather().await {
-            Ok(pages) => self.take_in(&pages),
+            Ok(pages) => {
+                for step in self.take_in(&pages) {
+                    self.move_bot(&connection, step).await;
+                }
+                if !pages.is_empty() {
+                    self.start_conversations().await;
+                }
+            }
             Err(error) => eprintln!("T3Bot couldn't look at the bots on the other computers: {error}"),
         }
         if let Err(error) = self.share(&post).await {
@@ -55,8 +68,9 @@ impl Bots {
         }
     }
 
-    /// Makes the bots here what the other computers say, where they changed later.
-    fn take_in(self: &Rc<Self>, pages: &[Page]) {
+    /// Makes the bots here what the other computers say, where they changed later. Returns the bots that have to
+    /// talk somewhere else from now on, which takes T3 Code.
+    fn take_in(self: &Rc<Self>, pages: &[Page]) -> Vec<Step> {
         // What changed here goes first, or it would look like it's being undone.
         self.save();
         let steps = {
@@ -68,21 +82,79 @@ impl Bots {
             state.ledger.plan(&state.view.roster)
         };
         if steps.is_empty() {
-            return;
+            return vec![];
         }
-        let mut deletions = vec![];
+        let (mut deletions, mut moves) = (vec![], vec![]);
         for step in steps {
             match step {
                 Step::Add(bot) => self.change().view.roster.adopt(bot),
                 Step::Change(bot) => self.take_change(bot),
                 Step::Wear { bot, picture } => self.wear(&bot, picture, pages),
                 Step::Delete(id) => deletions.push(id),
+                step @ (Step::Move { .. } | Step::Return(_)) => moves.push(step),
             }
         }
         self.save();
         // Deleting saves as well, and by now nothing else is left to do that could look like a change made here.
         for id in deletions {
             self.delete(&id);
+        }
+        moves
+    }
+
+    /// Has a bot talk in its home computer's thread, or in one of its own here again.
+    async fn move_bot(self: &Rc<Self>, connection: &T3Connection, step: Step) {
+        let (id, thread, taught) = match step {
+            Step::Move { bot, thread, taught } => (bot, Some(thread), taught),
+            Step::Return(bot) => (bot, None, None),
+            _ => return,
+        };
+        let Some(before) = self.now().view.roster.get(&id).cloned() else { return };
+        // What it had here would be a second conversation. When that can't be put away now, it's tried again
+        // the next time, and the bot talks where it did until then.
+        let leftovers = self.leftovers(&before);
+        if !leftovers.0.is_empty() || leftovers.1.is_some() {
+            let _turn = self.shelf.lock().await;
+            if let Err(error) = put_away(connection, leftovers).await {
+                return eprintln!("T3Bot couldn't put away a bot's old conversation: {error}");
+            }
+        }
+        let ThreadRef { id: thread, environment } = thread.unwrap_or(ThreadRef { id: String::new(), environment: None });
+        self.edit(&id, |bot| {
+            (bot.thread, bot.home, bot.taught) = (Some(thread).filter(|it| !it.is_empty()), environment, taught);
+            (bot.placed, bot.shown) = (None, None);
+        });
+        // Its brain thinks somewhere else now.
+        let bot = {
+            let state = &mut *self.change();
+            state.brains.remove(&id);
+            state.looks.remove(&id);
+            let is_current = state.current() == id && state.brain.is_some();
+            state.view.roster.get(&id).cloned().filter(|_| is_current)
+        };
+        let Some(bot) = bot else { return };
+        let Ok(brain) = self.brain_of(&bot) else { return };
+        self.change().brain = Some(brain.clone());
+        // A reply under way finishes with the old one. Otherwise the user sees the conversation it moved to.
+        if self.is_quiet() {
+            let this = self.clone();
+            self.spawn(async move { this.recall(&id, &brain).await });
+        }
+    }
+
+    /// Starts a thread for each bot this computer is home to that has none yet, so the others have somewhere to
+    /// talk to it.
+    async fn start_conversations(self: &Rc<Self>) {
+        let waiting: Vec<Profile> = {
+            let state = self.now();
+            let bots = state.view.roster.bots().iter().filter(|bot| bot.thread.is_none() && bot.home.is_none());
+            bots.filter(|bot| state.ledger.home(&bot.id).is_none()).cloned().collect()
+        };
+        for bot in waiting {
+            let Ok(brain) = self.brain_of(&bot) else { continue };
+            if let Err(error) = self.wake(&bot.id, &brain).await {
+                eprintln!("T3Bot couldn't start a conversation for a bot: {error}");
+            }
         }
     }
 
@@ -137,7 +209,9 @@ impl Bots {
             let state = self.now();
             let own: Vec<_> =
                 state.ledger.own_pictures().into_iter().map(|(bot, name)| (bot.to_string(), name.to_string())).collect();
-            (state.ledger.page(), own)
+            let mut page = state.ledger.page();
+            page.conversations = state.ledger.conversations(&state.view.roster);
+            (page, own)
         };
         for (bot, name) in own {
             let known = self.now().small_pictures.get(&name).cloned();

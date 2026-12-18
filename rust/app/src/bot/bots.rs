@@ -11,6 +11,17 @@ use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::{Bots, elsewhere, icon, settings::write_whole};
+
+/// Archives what `leftovers` found.
+pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec<String>, Option<PathBuf>)) -> Result<()> {
+    for thread in threads {
+        connection.organize(&thread, "archive").await?;
+    }
+    match project {
+        Some(folder) => Shelf::new(connection.clone(), "", GROUP_NAME).put_away(&folder).await,
+        None => Ok(()),
+    }
+}
 use crate::view::Phase;
 
 const GROUP_NAME: &str = "Bots";
@@ -45,7 +56,17 @@ impl Bots {
         let (client, model) = found.ok_or_else(|| Error::new(format!("I can't find a brain for {}.", bot.name)))?;
         let folder = self.setup.folder(&bot.id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
-        let new = Brain::new(client, model, bot.thread.clone(), bot.taught.clone(), &bot.name, &bot.job, folder);
+        // A bot whose home is another computer talks there. Until this one knows where, what it may still have
+        // here isn't its conversation.
+        let (thread, elsewhere) = match (&bot.home, state.ledger.home(&bot.id)) {
+            (Some(environment), _) => (bot.thread.clone(), Some(Some(environment.clone()))),
+            (None, Some(_)) => (None, Some(None)),
+            (None, None) => (bot.thread.clone(), None),
+        };
+        let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
+        if let Some(environment) = elsewhere {
+            new = new.elsewhere(environment);
+        }
         state.brains.insert(bot.id.clone(), new.clone());
         Ok(new)
     }
@@ -128,7 +149,13 @@ impl Bots {
             }
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
-            this.spawn(async move { _ = waking.wake(&id, &brain).await });
+            this.spawn(async move {
+                if let Err(error @ Error::Unreachable(_)) = waking.wake(&id, &brain).await
+                    && waking.now().current() == id
+                {
+                    waking.change().view.problem = Some(waking.explain(&id, error).to_string());
+                }
+            });
         })
         .await;
     }
@@ -146,9 +173,12 @@ impl Bots {
         }
         // It's still there while the app is starting, and then it can't go.
         let Some(bot) = self.now().view.roster.get(id).filter(|bot| bot.id != self.now().current()).cloned() else { return };
+        // A bot whose home is another computer is that one's to put away, apart from what it had here before.
+        let is_home = self.away(id).is_none();
+        let leftovers = if is_home { (vec![], None) } else { self.leftovers(&bot) };
         // Without a thread there's nothing to put away.
-        let known = self.now().brains.get(id).cloned();
-        let old = known.or_else(|| bot.thread.as_ref().and_then(|_| self.brain_of(&bot).ok()));
+        let known = self.now().brains.get(id).cloned().filter(|_| is_home);
+        let old = known.or_else(|| bot.thread.as_ref().filter(|_| is_home).and_then(|_| self.brain_of(&bot).ok()));
         let connection = {
             let state = &mut *self.change();
             state.brains.remove(id);
@@ -170,7 +200,10 @@ impl Bots {
             }
             let _turn = this.shelf.lock().await;
             let folder = this.setup.folder(&id);
-            if let Some(connection) = connection.filter(|_| folder != this.setup.folder(super::FIRST_ID)) {
+            let Some(connection) = connection else { return };
+            if !is_home {
+                _ = put_away(&connection, leftovers).await;
+            } else if folder != this.setup.folder(super::FIRST_ID) {
                 _ = Shelf::new(connection, "", GROUP_NAME).put_away(&folder).await;
             }
         });
@@ -213,6 +246,12 @@ impl Bots {
 
     pub(super) fn new_conversation(self: &Rc<Self>) {
         let Some(brain) = self.now().brain.clone() else { return };
+        let current = self.now().current().to_string();
+        if let Some(home) = self.away(&current) {
+            let name = self.now().view.roster.current().name.clone();
+            self.change().view.problem = Some(format!("{name}'s conversation lives on {home}, so start a new one there."));
+            return;
+        }
         self.set_deletion(None);
         self.interrupt();
         let id = {
@@ -284,7 +323,8 @@ impl Bots {
     /// Shows the bot in T3 Code under its own name and face, in the group with the others. It's only for looks,
     /// so when it fails it waits until the next time.
     pub(super) fn shelve(self: &Rc<Self>, id: &str) {
-        let thread = self.now().view.roster.get(id).and_then(|bot| bot.thread.clone());
+        // Where its conversation is, its home computer shows it.
+        let thread = self.now().view.roster.get(id).filter(|_| self.away(id).is_none()).and_then(|bot| bot.thread.clone());
         let Some((connection, thread)) = self.now().connection().zip(thread) else { return };
         let (this, id) = (self.clone(), id.to_string());
         self.spawn(async move {
@@ -346,6 +386,39 @@ impl Bots {
                 Err(error) => eprintln!("T3Bot couldn't file a new thread in T3 Code: {error}"),
             }
         });
+    }
+
+    // MARK: Other computers
+
+    /// What the user calls the computer a bot's conversation lives on, when that's another one.
+    pub(super) fn away(&self, bot: &str) -> Option<String> {
+        let state = self.now();
+        let machine = state.ledger.home(bot);
+        if machine.is_none() && state.view.roster.get(bot).is_none_or(|bot| bot.home.is_none()) {
+            return None;
+        }
+        Some(machine.and_then(|machine| state.ledger.label(machine)).unwrap_or("another computer").into())
+    }
+
+    /// Puts a bot's home that can't be reached in plain words.
+    pub(super) fn explain(&self, bot: &str, error: Error) -> Error {
+        let Error::Unreachable(_) = error else { return error };
+        let name = self.now().view.roster.get(bot).map_or("This bot".into(), |bot| bot.name.clone());
+        let home = self.away(bot).unwrap_or("another computer".into());
+        Error::Unreachable(format!("{name} lives on {home}, which isn't reachable right now."))
+    }
+
+    /// What T3Bot made here for a bot before it knew its conversation is on another computer: its threads, and
+    /// the project of its folder. Nothing else, as the rest isn't T3Bot's.
+    pub(super) fn leftovers(&self, bot: &Profile) -> (Vec<String>, Option<PathBuf>) {
+        if bot.home.is_some() {
+            return (vec![], None);
+        }
+        let mut threads: Vec<String> = [&bot.thread, &bot.placed].into_iter().flatten().cloned().collect();
+        threads.dedup();
+        // The first bot's folder is the brain that's every computer's own.
+        let has_project = bot.id != super::FIRST_ID && (!threads.is_empty() || bot.shown.is_some());
+        (threads, has_project.then(|| self.setup.folder(&bot.id)))
     }
 
     // MARK: Threads

@@ -20,7 +20,7 @@ mod tests;
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     mem,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
@@ -47,7 +47,7 @@ use t3bot_core::{
     place::{self, COMPUTER},
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     sign_in::{self, T3Credential},
-    sync::Ledger,
+    sync::{Conversation, Ledger},
     voices,
     watcher::{News, Watcher},
 };
@@ -328,6 +328,8 @@ struct State {
     small_pictures: HashMap<String, Vec<u8>>,
     /// What the other computers were last told, to tell it only once.
     told: Option<String>,
+    /// The threads of the bots this computer is home to, as last seen, so the others hear when one changes.
+    conversations: BTreeMap<String, Conversation>,
     undelivered: Vec<Undelivered>,
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
@@ -374,6 +376,7 @@ impl State {
             keeps_in_sync: false,
             small_pictures: HashMap::new(),
             told: None,
+            conversations: BTreeMap::new(),
             undelivered: vec![],
             restarts: HashMap::new(),
             has_retried: false,
@@ -536,8 +539,13 @@ impl Bots {
     }
 
     fn fail(self: &Rc<Self>, error: Error) {
+        let current = self.now().current().to_string();
+        let error = self.explain(&current, error);
         self.change().view.problem = Some(error.to_string());
-        self.say_aloud("Sorry, something went wrong.");
+        match &error {
+            Error::Unreachable(words) => self.say_aloud(words),
+            _ => self.say_aloud("Sorry, something went wrong."),
+        }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
         self.change().view.phase = Phase::Thinking;
         self.set_hands_free(false);
@@ -578,8 +586,14 @@ impl Bots {
         self.load_voice().await;
         self.load_ears().await;
         self.change().view.phase = Phase::Loading("Waking up the brain…".into());
+        // Whose home is where comes from the ledger, so it has to be up to date first.
+        self.observe();
         let brain = self.brain_of(&current)?;
-        self.wake(&current.id, &brain).await?;
+        // A bot whose home can't be reached now stays, and the user can talk to the others meanwhile.
+        let away = match self.wake(&current.id, &brain).await {
+            Err(error @ Error::Unreachable(_)) => Some(self.explain(&current.id, error)),
+            woken => woken.map(|()| None)?,
+        };
         // It's gone by now if the approval ran out.
         let connection = self.now().connection();
         if let Some(connection) = connection {
@@ -594,6 +608,9 @@ impl Bots {
             let missing: Vec<_> = missing.into_iter().flatten().map(Error::to_string).collect();
             if !missing.is_empty() {
                 state.view.problem = Some(format!("{} You can still type to me.", missing.join(" ")));
+            }
+            if let Some(away) = away {
+                state.view.problem = Some(away.to_string());
             }
         }
         self.start_hotkey().await;
@@ -781,8 +798,11 @@ impl Bots {
                 }
                 thread => thread?,
             };
-            this.edit(&id, |bot| (bot.thread, bot.taught) = (Some(thread), brain.taught()));
-            this.shelve(&id);
+            // The bot may have moved to its home computer's thread meanwhile, and this is the brain from before.
+            if this.now().brains.get(&id).is_some_and(|known| known.is_same(&brain)) {
+                this.edit(&id, |bot| (bot.thread, bot.taught) = (Some(thread), brain.taught()));
+                this.shelve(&id);
+            }
             Ok(())
         })
         .await
@@ -893,6 +913,13 @@ impl Bots {
             model.zip(state.brain.clone())
         };
         let Some((model, brain)) = found else { return };
+        let current = self.now().current().to_string();
+        if let Some(home) = self.away(&current) {
+            let name = self.now().view.roster.current().name.clone();
+            self.change().view.problem =
+                Some(format!("{name} thinks with the brain chosen on {home}, where its conversation is."));
+            return;
+        }
         let previous = self.now().view.model.clone();
         let bot = self.now().current().to_string();
         self.change().choose_model(id.clone());

@@ -28,15 +28,18 @@ fn bot(server: &TestServer) -> Brain {
 fn make(server: &TestServer, t3: std::path::PathBuf, thread: Option<&str>, folder: std::path::PathBuf) -> Brain {
     let mut client = T3Client::new(Some(t3)).unwrap();
     client.connection = Some(server.connection());
-    let model = BrainModel {
+    Brain::new(client, model(), thread.map(String::from), Some(brain::lesson("")), "T3Bot", "", folder)
+}
+
+fn model() -> BrainModel {
+    BrainModel {
         provider: "local".into(),
         provider_name: "Local".into(),
         slug: "test".into(),
         name: "Test".into(),
         is_legacy: false,
         fast_option: None,
-    };
-    Brain::new(client, model, thread.map(String::from), Some(brain::lesson("")), "T3Bot", "", folder)
+    }
 }
 
 fn result(output: Value) -> Answer {
@@ -651,4 +654,49 @@ async fn new_instructions_are_not_sent_again_either() {
     assert_eq!(bot.prepare().await.as_deref(), Ok("chat"));
     assert_eq!(server.sends().len(), 1);
     assert!(!commands(&t3).contains(&"thread send chat".into()));
+}
+
+// MARK: A conversation on another computer
+
+#[tokio::test]
+async fn a_bot_whose_home_is_another_computer_talks_and_listens_there() {
+    // Only the Mac has the thread.
+    let server = TestServer::scripted(|request| match request.args()["environmentId"].as_str() {
+        _ if request.tool().is_empty() => None,
+        Some("mac") => None,
+        _ => Some((500, "application/json", String::new())),
+    })
+    .await;
+    let brain = bot(&server).elsewhere(Some("mac".into()));
+    let mut heard = vec![];
+    let answer = brain.ask("Hi", &Input::Spoken, Context::default(), |event| heard.push(event)).await.unwrap();
+    assert_eq!((answer.text.as_str(), heard), ("Received.", vec![Event::Sentence("Received.".into())]));
+    let calls: Vec<_> = server.requests().into_iter().filter(|call| !call.tool().is_empty()).collect();
+    assert!(calls.iter().all(|call| call.args()["environmentId"] == "mac" && call.args()["threadId"] == "chat"), "{calls:?}");
+    assert!(texts(&brain.history().await.unwrap()).contains(&"Hi"));
+    assert!(brain.use_model(model()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_home_that_cannot_be_reached_is_said_so_and_no_thread_starts_here() {
+    let server = TestServer::scripted(|request| {
+        let is_off = request.args()["environmentId"] == "off";
+        is_off.then(|| {
+            (200, "application/json", json!({"result": {"isError": true, "content": [{"text": "unreachable"}]}}).to_string())
+        })
+    })
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    for brain in [
+        make(&server, std::env::current_exe().unwrap(), Some("chat"), folder.path().into()).elsewhere(Some("off".into())),
+        // Its home was never reached, so where its thread is isn't known.
+        make(&server, std::env::current_exe().unwrap(), None, folder.path().into()).elsewhere(None),
+    ] {
+        let error = brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+        assert!(matches!(error, Error::Unreachable(_)), "{error:?}");
+        assert!(brain.prepare().await.is_err());
+        brain.forget_conversation().await;
+    }
+    assert!(server.sends().is_empty() && server.calls("t3_thread_organize").is_empty());
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing was started in the bot's folder");
 }
