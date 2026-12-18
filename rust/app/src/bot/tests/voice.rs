@@ -642,6 +642,8 @@ async fn a_bot_changes_its_own_speed_but_not_by_changing_another_ones() {
     world.ask("Faster still").await;
     world.hears("Sorry, I can't talk at that speed.").await;
     world.ready().await;
+    let asked = world.sent_to("main").into_iter().find(|it| it.starts_with("Faster still")).unwrap();
+    assert!(asked.contains("[Your voice]\nHarper, at 1.5× speed"), "so it knows where a bit faster goes on from");
     assert!(world.last_sent().contains("3 is no speed. They go from 0.7 to 1.5."));
     world.ask("Make a slow bot").await;
     world.hears("Done.").await;

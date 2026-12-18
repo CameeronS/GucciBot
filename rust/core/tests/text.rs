@@ -84,6 +84,7 @@ fn a_bot_knows_how_to_change_its_voice() {
 
 #[test]
 fn a_bot_knows_how_to_change_its_speed() {
+    assert!(brain::instructions("").contains("(speed N)"));
     assert_eq!(read("(speed 1.3) Sure.", true), said("Sure.", vec![Order::Speed("1.3".into())]));
     assert_eq!(read("(speed normal)\nBack to normal.", true), said("Back to normal.", vec![Order::Speed("normal".into())]));
     assert_eq!(read("(speed 1.5x)", true).orders, [Order::Speed("1.5x".into())]);
