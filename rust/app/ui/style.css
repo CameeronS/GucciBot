@@ -395,6 +395,9 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .credentials > div, .provider-error { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
 .credentials .primary { min-height: 30px; border-radius: 8px; font-size: 12px; }
 .provider-error { color: var(--danger); margin: 0 14px 12px; justify-content: space-between; }
+.looking { color: var(--quiet); }
+.row.trouble > span:first-child { flex: 1; font-size: 12px; line-height: 17px; color: var(--danger); }
+.row.folder > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* The bar that floats over other apps is always dark. */
 

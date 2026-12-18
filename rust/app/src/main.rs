@@ -70,6 +70,17 @@ async fn pick_icon(window: WebviewWindow, bot: String) {
     }
 }
 
+/// Adds a folder that new threads may work in.
+#[cfg(feature = "direct")]
+#[tauri::command]
+async fn pick_folder(window: WebviewWindow) {
+    let Some(folder) = AsyncFileDialog::new().set_parent(&window).pick_folder().await else { return };
+    // A name that isn't text would come out as another folder.
+    if let Some(folder) = folder.path().to_str() {
+        window.state::<Bot>().act(Act::AddProject { folder: folder.into() });
+    }
+}
+
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
@@ -174,6 +185,8 @@ fn main() {
             show_sidebar,
             pick_images,
             pick_icon,
+            #[cfg(feature = "direct")]
+            pick_folder,
             paste_image,
             copy,
             open_microphone_settings,
