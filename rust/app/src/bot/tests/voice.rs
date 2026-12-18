@@ -634,10 +634,18 @@ async fn another_bot_takes_over_the_call_with_its_own_voice() {
     let made = world.pretend.desk().made.clone();
     assert_eq!(made, [("Here's Waffle.".into(), "Harper".into()), ("Waffle here.".into(), "Zoey".into())]);
     world.see("listening", is_listening).await;
-    // So does one picked by hand.
-    world.act(switch("first"));
-    world.see("T3Bot", |view| name(view) == "T3Bot" && is_listening(view)).await;
-    assert_eq!(world.pretend.microphone(), Some(true));
+}
+
+#[tokio::test]
+async fn opening_another_bots_chat_leaves_the_call_where_it_is() {
+    let world = World::start(|thread, _| done(if thread == "main" { "T3Bot here." } else { "Waffle here." })).await;
+    world.call().await;
+    world.act(switch("w"));
+    world.see("the call", is_listening).await;
+    world.tell("Are you still there?").await;
+    world.until("an answer", || !world.pretend.heard().is_empty()).await;
+    assert_eq!(world.pretend.heard(), ["T3Bot here."]);
+    assert_eq!(name(&world.see("listening", is_listening).await), "T3Bot");
 }
 
 // MARK: Speaking up
