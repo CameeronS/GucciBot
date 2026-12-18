@@ -7,7 +7,7 @@ import { Choice, Dialog, Field, onArrows } from "./parts.js";
 
 const least = 140, most = 230;
 
-export function Sidebar({ view, onMake, onDelete }) {
+export function Sidebar({ view, onMake, onDelete, children }) {
   const list = useRef(), [menu, setMenu] = useState(null);
   const [width, setWidth] = useState(Number(localStorage.getItem("botSidebarWidth")) || 156);
   useEffect(() => list.current.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }), [view.current]);
@@ -26,6 +26,7 @@ export function Sidebar({ view, onMake, onDelete }) {
       </button>`)}
     </div>
     <button class="new" disabled=${!view.isUsable} onClick=${onMake}><${Icon} name="plus" size=${13} />New Bot</button>
+    ${children}
     <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${drag} />
     ${menu && html`<${DeleteMenu} ...${menu} view=${view} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
   </nav>`;
