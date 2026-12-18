@@ -270,6 +270,7 @@ impl Bots {
             self.change().view.icons.push((id.into(), icon::mark(&new).into()));
             self.shown.icons.lock().unwrap().insert(id.into(), new.into());
         }
+        self.save();
         self.shelve(id);
     }
 

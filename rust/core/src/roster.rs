@@ -110,6 +110,13 @@ impl Roster {
         &self.bots[self.bots.len() - 1]
     }
 
+    /// Takes in a bot made on another computer, unless it's here already.
+    pub fn adopt(&mut self, bot: Profile) {
+        if self.get(&bot.id).is_none() {
+            self.bots.push(bot);
+        }
+    }
+
     /// The last bot always stays.
     pub fn remove(&mut self, id: &str) {
         if self.bots.len() < 2 {

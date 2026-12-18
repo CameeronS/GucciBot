@@ -13,6 +13,7 @@ mod ordering;
 mod senses;
 mod settings;
 mod shortcut;
+mod sync;
 // They need a stand-in for the `t3` command, which is a shell script.
 #[cfg(all(test, unix))]
 mod tests;
@@ -46,6 +47,7 @@ use t3bot_core::{
     place::{self, COMPUTER},
     roster::{Profile, Roster},
     sign_in::{self, T3Credential},
+    sync::Ledger,
     voices,
     watcher::{News, Watcher},
 };
@@ -123,6 +125,8 @@ struct Setup {
     hotkey: Hotkey,
     /// How long a second is. Tests don't have five minutes.
     second: Duration,
+    /// How often to look at the other computers while nothing changes here.
+    sync_every: Duration,
 }
 
 /// Has the system tell the app about these keys from now on and no others, and returns whether it will.
@@ -164,6 +168,7 @@ impl Bot {
             senses: Senses::real(),
             hotkey,
             second: Duration::from_secs(1),
+            sync_every: sync::EVERY,
         };
         #[cfg(target_os = "macos")]
         Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
@@ -193,7 +198,8 @@ impl Bot {
         let (shown, later) = (bot.shown.clone(), bot.jobs.downgrade());
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let state = State { shortcut, watches: saved.watches, group: saved.group, ..State::new(view) };
+            let ledger = saved.sync.unwrap_or_default();
+            let state = State { shortcut, watches: saved.watches, group: saved.group, ledger, ..State::new(view) };
             let bots = Rc::new(Bots {
                 microphone: Microphone::new(setup.senses.line.clone()),
                 setup,
@@ -201,6 +207,7 @@ impl Bot {
                 shown,
                 later,
                 changed: Notify::new(),
+                sync_wanted: Notify::new(),
                 state: RefCell::new(state),
                 shelf: Default::default(),
                 keys: Default::default(),
@@ -316,6 +323,13 @@ struct State {
     answers: Pending<Answer>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
+    /// What the bots are on all the user's computers, as far as this one knows.
+    ledger: Ledger,
+    keeps_in_sync: bool,
+    /// The copies of icons the other computers get, by picture.
+    small_pictures: HashMap<String, Vec<u8>>,
+    /// What the other computers were last told, to tell it only once.
+    told: Option<String>,
     undelivered: Vec<Undelivered>,
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
@@ -358,6 +372,10 @@ impl State {
             news: Pending::default(),
             answers: Pending::default(),
             exchanges: 0,
+            ledger: Ledger::default(),
+            keeps_in_sync: false,
+            small_pictures: HashMap::new(),
+            told: None,
             undelivered: vec![],
             restarts: HashMap::new(),
             has_retried: false,
@@ -416,6 +434,8 @@ struct Bots {
     /// Does something here from another thread. It's weak, so the thread ends along with the last `Bot`.
     later: mpsc::WeakUnboundedSender<Job>,
     changed: Notify,
+    /// Something changed that the other computers should hear about.
+    sync_wanted: Notify,
     state: RefCell<State>,
     microphone: Microphone,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
@@ -583,6 +603,7 @@ impl Bots {
         self.get_ready();
         self.shelve_all();
         self.watch_threads(brain);
+        self.keep_in_sync();
         Ok(())
     }
 
@@ -650,6 +671,7 @@ impl Bots {
     }
 
     fn save(&self) {
+        self.observe();
         let settings = {
             let state = self.now();
             Settings {
@@ -660,6 +682,7 @@ impl Bots {
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 group: state.group.clone(),
+                sync: Some(state.ledger.clone()),
             }
         };
         if let Err(error) = settings.save(&self.setup.settings()) {
@@ -695,6 +718,7 @@ impl Bots {
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
+        self.sync_wanted.notify_one();
         self.change().view.problem = None;
         (self.tell)(Change::Front);
         self.get_ready();

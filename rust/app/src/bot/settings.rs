@@ -3,7 +3,7 @@ use std::{fs, io, path::Path};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use t3bot_core::roster::Roster;
+use t3bot_core::{roster::Roster, sync::Ledger};
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -24,6 +24,8 @@ pub struct Settings {
     pub watches: Option<Value>,
     /// The id of the group in T3 Code that the bots' chats are in, made once for this computer.
     pub group: Option<String>,
+    /// What this computer knows of the bots on all the user's computers.
+    pub sync: Option<Ledger>,
 }
 
 impl Settings {
@@ -44,6 +46,7 @@ impl Settings {
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
+            sync: take(&mut saved, "sync", &mut is_whole),
         };
         if !is_whole {
             _ = fs::rename(file, file.with_extension(format!("broken-{}.json", Timestamp::now().as_millisecond())));
@@ -111,6 +114,7 @@ impl Settings {
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
             group: saved.text("group"),
+            sync: None,
         }
     }
 }
