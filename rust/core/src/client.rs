@@ -1,5 +1,5 @@
 use std::{
-    env, iter,
+    env,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -97,15 +97,8 @@ pub struct T3Client {
 impl T3Client {
     /// Finds the `t3` command, or uses the one given.
     pub fn new(executable: Option<PathBuf>) -> Result<Self> {
-        let path = env::var_os("PATH").unwrap_or_default();
-        let folders = iter::once(place::home().join(".t3").join("bin"))
-            .chain(FOLDERS.iter().map(PathBuf::from))
-            .chain(env::split_paths(&path).filter(|folder| folder.is_absolute()));
-        executable
-            .into_iter()
-            .chain(env::var_os("T3BOT_T3").map(PathBuf::from))
-            .chain(folders.flat_map(|folder| NAMES.iter().map(move |name| folder.join(name))))
-            .find(|file| is_executable(file))
+        let own = [place::home().join(".t3").join("bin")];
+        find_program(executable, "T3BOT_T3", NAMES, &own)
             .map(|executable| Self { executable, connection: None })
             .ok_or_else(|| Error::new("I can't find the t3 command. Install it from T3 Code, then reopen T3Bot."))
     }
@@ -278,6 +271,19 @@ impl From<T3Client> for Arc<dyn Provider> {
 
 fn far_away() -> Error {
     Error::new("I need the direct connection to reach other machines. Press Connect in settings.")
+}
+
+/// The program given, the one in `variable`, or the first with one of `names` in `own`, the usual folders or the PATH.
+pub(crate) fn find_program(given: Option<PathBuf>, variable: &str, names: &[&str], own: &[PathBuf]) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let folders = (own.iter().cloned())
+        .chain(FOLDERS.iter().map(PathBuf::from))
+        .chain(env::split_paths(&path).filter(|folder| folder.is_absolute()));
+    given
+        .into_iter()
+        .chain(env::var_os(variable).map(PathBuf::from))
+        .chain(folders.flat_map(|folder| names.iter().map(move |name| folder.join(name))))
+        .find(|file| is_executable(file))
 }
 
 #[cfg(unix)]
