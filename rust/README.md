@@ -143,6 +143,11 @@ Bots can talk from 0.7 to 1.5 times as fast as usual, in six steps. Settings has
 profile can have its own, and a bot changes its own with `(speed N)`. ElevenLabs makes speech at up to 0.7 to
 1.2 times its pace itself. Whatever is left, and all of it for Phonon, goes through `src/voice/stretch.rs`, which
 stretches or squeezes the sound without changing its pitch while it streams. At normal speed nothing is changed.
+To hear and measure it with the real voice, which saves WAV clips and prints their length, pitch, peaks and clicks:
+
+```sh
+T3BOT_MODELS=/tmp/models T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_the_real_voice -- --ignored --nocapture
+```
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try
