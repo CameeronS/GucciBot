@@ -16,7 +16,7 @@ enum Stage {
 }
 
 /// What the page sees, also as the "update" event: nothing, or this.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
     version: String,
