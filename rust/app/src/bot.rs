@@ -89,6 +89,11 @@ pub enum Change {
     Open(String),
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
     Front,
+    #[cfg(feature = "direct")]
+    /// Quitting now would stop a thread in the middle of its work, so ask whether they're sure.
+    AskToQuit,
+    #[cfg(feature = "direct")]
+    Quit,
 }
 
 pub enum Attachment {
@@ -257,6 +262,12 @@ impl Bot {
 
     pub fn act(&self, act: Act) {
         self.run(move |bots| bots.act(act));
+    }
+
+    /// Ends the agents and then the app, or asks first when one is at work and the user isn't `sure`.
+    #[cfg(feature = "direct")]
+    pub fn quit(&self, sure: bool) {
+        self.run(move |bots| bots.quit(sure));
     }
 
     pub fn attach(&self, files: Vec<Attachment>) {

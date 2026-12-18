@@ -15,7 +15,7 @@ use t3bot_core::{
     roster::{Profile, Roster},
 };
 
-use super::{Bots, State};
+use super::{Bots, Change, State};
 use crate::view::{Approval, Phase};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -200,6 +200,20 @@ impl Bots {
                 return;
             }
         }
+    }
+
+    pub(super) fn quit(self: &Rc<Self>, sure: bool) {
+        let direct = self.now().direct.clone();
+        if !sure && direct.as_ref().is_some_and(|direct| direct.is_busy()) {
+            return (self.tell)(Change::AskToQuit);
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            if let Some(direct) = direct {
+                direct.close().await;
+            }
+            (this.tell)(Change::Quit);
+        });
     }
 
     /// Only ever from the user's click.

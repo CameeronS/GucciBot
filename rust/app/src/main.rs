@@ -118,6 +118,25 @@ fn react(app: &AppHandle, change: Change) {
             }
         }
         Change::Front => windows::chat(&to),
+        #[cfg(feature = "direct")]
+        Change::AskToQuit => ask_to_quit(to),
+        #[cfg(feature = "direct")]
+        Change::Quit => to.exit(0),
+    });
+}
+
+#[cfg(feature = "direct")]
+fn ask_to_quit(app: AppHandle) {
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+    let dialog = AsyncMessageDialog::new()
+        .set_title("A thread is still working")
+        .set_description("Threads that run directly on this computer stop when T3Bot quits. You can pick them up again later.")
+        .set_buttons(MessageButtons::OkCancelCustom("Quit".into(), "Keep working".into()))
+        .show();
+    tauri::async_runtime::spawn(async move {
+        if dialog.await == MessageDialogResult::Custom("Quit".into()) {
+            app.state::<Bot>().quit(true);
+        }
     });
 }
 

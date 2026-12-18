@@ -40,10 +40,11 @@ impl Updates {
     }
 }
 
-/// Looks for an update now and every few hours, until one is downloaded. Builds for development never look.
+/// Looks for an update now and every few hours, until one is downloaded. Builds for development never look, and
+/// neither do ones with the direct route, which the public releases would take away.
 pub fn start(app: &AppHandle) {
     app.manage(Updates(Mutex::new(Stage::Looking)));
-    if cfg!(debug_assertions) {
+    if cfg!(any(debug_assertions, feature = "direct")) {
         return;
     }
     let app = app.clone();
