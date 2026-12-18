@@ -20,11 +20,9 @@ use t3bot_core::{
     Error, Result,
     brain::{Brain, Context, Ending, Input},
     brain_model::BrainModel,
-    client::{Asked, Choice, Question, Snapshot, T3Client},
+    client::{Question, Snapshot, T3Client},
     connection::Mode,
-    direct::{
-        Agent, Ask, Command, Ending as Turn, Found, Happening, Opening, Permission, Reply, Request, Session, threads::Direct,
-    },
+    direct::{Agent, Command, Ending as Turn, Found, Happening, Opening, Reply, Request, Session, threads::Direct},
     orders::ThreadRef,
     provider::{NewThread, Provider},
 };
@@ -226,7 +224,7 @@ async fn t3_code_says_a_thread_is_missing_and_fails_what_it_cannot_do() {
 // MARK: Direct
 
 /// An agent that follows a script, so its threads can be driven. A message starting with "slow" is worked on until
-/// `release`, "ask" asks which color, "approve" asks to run a command, and anything else is answered right away.
+/// `release`, "approve" asks to run a command, and anything else is answered right away.
 #[derive(Default)]
 struct Script {
     release: Notify,
@@ -248,10 +246,6 @@ struct Working {
 }
 
 impl Agent for Scripted {
-    fn permissions(&self) -> &'static [Permission] {
-        &[Permission::Ask, Permission::AcceptEdits]
-    }
-
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async { Ok(Found { name: "Script 1.0".into(), models: vec![model("test"), model("other")] }) }.boxed()
     }
@@ -308,13 +302,12 @@ impl Script {
                     if working.as_ref().and_then(|working| working.request.as_ref()) != Some(&request) {
                         continue;
                     }
-                    self.replies.lock().unwrap().push((request, reply.clone()));
+                    self.replies.lock().unwrap().push((request, reply));
                     let piece = match reply {
-                        Reply::Answers(answers) => format!("Answered {}.", answers.into_values().flatten().collect::<String>()),
-                        Reply::Allow => "Allowed.".into(),
-                        Reply::Decline => "Declined.".into(),
+                        Reply::Allow => "Allowed.",
+                        Reply::Decline => "Declined.",
                     };
-                    finish(working.take().unwrap(), &piece);
+                    finish(working.take().unwrap(), piece);
                 }
                 Some(Command::Interrupt) => {
                     self.interrupts.fetch_add(1, Ordering::SeqCst);
@@ -335,27 +328,17 @@ impl Script {
         say(Happening::Began);
         let number = self.next();
         let message = format!("message-{number}");
-        let asking = |ask| {
-            let request = format!("request-{number}");
-            say(Happening::Asks(Request { id: request.clone(), ask }));
-            Some(Working { message: message.clone(), request: Some(request), is_slow: false })
-        };
         match text.split_whitespace().next().unwrap_or_default() {
             "slow" => {
                 say(Happening::Text { message: message.clone(), piece: "Working on it.".into() });
                 Some(Working { message, request: None, is_slow: true })
             }
-            "ask" => asking(Ask::Questions(vec![Asked {
-                id: "color".into(),
-                question: "Which color?".into(),
-                options: vec![Choice { label: "Blue".into() }],
-                multi_select: false,
-            }])),
-            "approve" => asking(Ask::Approval {
-                tool: "Bash".into(),
-                input: json!({"command": "cargo clean"}),
-                about: Some("Clean the build".into()),
-            }),
+            "approve" => {
+                let (id, input) = (format!("request-{number}"), json!({"command": "cargo clean"}));
+                let about = Some("Clean the build".into());
+                say(Happening::Asks(Request { id: id.clone(), tool: "Bash".into(), input, about }));
+                Some(Working { message, request: Some(id), is_slow: false })
+            }
             _ => {
                 // In two pieces of one message.
                 let first = text.lines().next().unwrap_or_default();
@@ -368,10 +351,11 @@ impl Script {
     }
 }
 
-/// `Direct` with a scripted agent, keeping its threads in a folder of its own, which is also where they work.
+/// `Direct` with a scripted agent and no connection to T3 Code, keeping its threads in a folder of its own, which is
+/// also where they work.
 fn direct() -> (Arc<Direct>, Arc<Script>, tempfile::TempDir) {
     let (script, folder) = (Arc::new(Script::default()), tempfile::tempdir().unwrap());
-    let direct = Direct::new(Arc::new(Scripted(script.clone())), &folder.path().join("threads"));
+    let direct = Direct::new(Arc::new(Scripted(script.clone())), t3_code(folder.path(), None), &folder.path().join("threads"));
     (direct, script, folder)
 }
 
@@ -444,7 +428,10 @@ async fn direct_answers_a_queued_message_after_and_a_restart_instead() {
 #[tokio::test]
 async fn direct_says_a_thread_is_missing_puts_threads_away_and_fails_what_it_cannot_do() {
     let (direct, _, folder) = direct();
+    let server = TestServer::start().await;
+    direct.use_connection(Some(server.connection()));
     a_missing_thread_is_said_so(&*direct, &here("gone")).await;
+    direct.use_connection(None);
     assert!(matches!(direct.configure(&here("gone"), &model("other")).await, Err(Error::MissingThread(_))));
 
     let thread = starts_a_thread_whose_run_answers(&*direct, folder.path(), "Answer to one.").await;
@@ -463,14 +450,9 @@ async fn direct_says_a_thread_is_missing_puts_threads_away_and_fails_what_it_can
 #[tokio::test]
 async fn direct_only_allows_what_the_user_allows() {
     let (direct, script, folder) = direct();
-    let (asking, _) = start(&*direct, folder.path(), "ask").await;
-    let question = asks(&*direct, &asking).await;
-    assert_eq!(question.request, waiting(&direct, &asking).await.id);
-    direct.respond(&asking.id, &question.request, Reply::Decline).unwrap();
-
     let (thread, _) = start(&*direct, folder.path(), "approve").await;
     let approval = waiting(&direct, &thread).await;
-    assert!(matches!(&approval.ask, Ask::Approval { tool, .. } if tool == "Bash"), "{approval:?}");
+    assert_eq!(approval.tool, "Bash");
     assert_eq!(direct.questions(&thread).await.unwrap(), []);
     let snapshot = direct.show(&thread, 5).await.unwrap();
     assert_eq!(snapshot.thread.pending_request_count, Some(1));
@@ -478,7 +460,8 @@ async fn direct_only_allows_what_the_user_allows() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     send(&*direct, &thread, "Hi", Mode::Auto).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    direct.interrupt(&thread.id).await.unwrap();
+    let stopped = send(&*direct, &thread, "Never mind", Mode::Restart).await;
+    finished(&*direct, &thread, &stopped).await;
     assert!(direct.respond(&thread.id, &approval.id, Reply::Allow).is_err());
 
     let (declined, _) = start(&*direct, folder.path(), "approve").await;
@@ -495,7 +478,5 @@ async fn direct_only_allows_what_the_user_allows() {
 
     assert_eq!(script.allowed(), [yes.id]);
     let replies = script.replies.lock().unwrap().clone();
-    for (request, answer) in [(&question.request, Reply::Decline), (&turned_down.id, Reply::Decline)] {
-        assert!(replies.contains(&(request.clone(), answer)), "{replies:?}");
-    }
+    assert!(replies.contains(&(turned_down.id, Reply::Decline)), "{replies:?}");
 }

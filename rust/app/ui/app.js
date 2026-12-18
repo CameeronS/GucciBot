@@ -16,8 +16,6 @@ export const openBarMenu = (what) => ask("open_bar_menu", { what });
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
-/** Adds a project folder. Only builds with the `direct` feature have it. */
-export const pickFolder = () => ask("pick_folder");
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
 export const pasteImage = async (file) => ask("paste_image", { name: file.name, data: [...new Uint8Array(await file.arrayBuffer())] });
 export const openMicrophoneSettings = () => ask("open_microphone_settings");

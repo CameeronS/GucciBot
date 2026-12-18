@@ -3,7 +3,7 @@ use std::{collections::HashMap, env, mem, path::PathBuf, process::Stdio, sync::A
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::{BoxFuture, FutureExt};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Split},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command as Program},
@@ -14,14 +14,8 @@ use tokio::{
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use super::{Agent, Ask, Command, Ending, Found, Happening, Opening, Permission, Reply, Request, Role, Session, Tools};
-use crate::{
-    Error, Result,
-    brain_model::BrainModel,
-    chat_image::ChatImage,
-    client::{Asked, find_program},
-    place,
-};
+use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tools};
+use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const NAMES: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
@@ -45,7 +39,6 @@ const NESTED: &[&str] = &[
 ];
 /// What Claude Code calls T3Bot's tools.
 const SERVER: &str = "t3bot";
-const QUESTION: &str = "AskUserQuestion";
 const HELLO: &str = "hello";
 
 /// The Claude Code the user has installed.
@@ -94,10 +87,6 @@ impl Claude {
 }
 
 impl Agent for Claude {
-    fn permissions(&self) -> &'static [Permission] {
-        &[Permission::Ask, Permission::AcceptEdits, Permission::Plan, Permission::Auto]
-    }
-
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async {
             if !self.is_signed_in().await? {
@@ -118,7 +107,7 @@ impl Agent for Claude {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, role } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools } = opening;
             let mut program = self.conversation();
             program.current_dir(folder);
             program.args([if is_resuming { "--resume" } else { "--session-id" }, &conversation]);
@@ -126,23 +115,14 @@ impl Agent for Claude {
             if let Some(effort) = effort(&model) {
                 program.args(["--effort", effort]);
             }
-            let (mode, tools) = match role {
-                Role::Bot(tools) => {
-                    // The user's own settings may allow more than a bot should do by itself.
-                    program.args(["--strict-mcp-config", "--setting-sources", "project"]);
-                    program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
-                    program.arg(format!("--disallowedTools={QUESTION}"));
-                    ("manual", Some(tools))
-                }
-                Role::Work(Permission::Ask) => ("manual", None),
-                Role::Work(Permission::AcceptEdits) => ("acceptEdits", None),
-                Role::Work(Permission::Plan) => ("plan", None),
-                Role::Work(Permission::Auto) => ("auto", None),
-            };
-            program.args(["--permission-mode", mode]);
+            // The user's own settings may allow more than a bot should do by itself.
+            program.args(["--strict-mcp-config", "--setting-sources", "project", "--permission-mode", "manual"]);
+            program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
+            // A bot asks in its own words.
+            program.arg("--disallowedTools=AskUserQuestion");
             let (commands, orders) = unbounded_channel();
             let (happened, happenings) = unbounded_channel();
-            let (running, _) = Running::start(program, conversation, tools, happened).await?;
+            let (running, _) = Running::start(program, conversation, Some(tools), happened).await?;
             tokio::spawn(running.run(orders));
             Ok(Session { commands, happenings })
         }
@@ -199,8 +179,8 @@ struct Running {
     happenings: UnboundedSender<Happening>,
     conversation: String,
     tools: Option<Arc<dyn Tools>>,
-    /// What waits for the user, with the input it came with.
-    open: HashMap<String, (Ask, Value)>,
+    /// What waits for the user, by request, with the input it came with.
+    open: HashMap<String, Value>,
     is_in_turn: bool,
     /// The message being written, and whether any of its text came.
     message: String,
@@ -264,8 +244,8 @@ impl Running {
                     Some(command) => self.obey(command),
                     None => {
                         // Nobody is left to answer.
-                        for (id, (ask, input)) in mem::take(&mut self.open) {
-                            self.respond(&id, decision(&ask, input, Reply::Decline));
+                        for (id, input) in mem::take(&mut self.open) {
+                            self.respond(&id, decision(input, Reply::Decline));
                         }
                         self.input = None;
                     }
@@ -302,8 +282,8 @@ impl Running {
                 }));
             }
             Command::Reply { request, reply } => {
-                if let Some((ask, input)) = self.open.remove(&request) {
-                    self.respond(&request, decision(&ask, input, reply));
+                if let Some(input) = self.open.remove(&request) {
+                    self.respond(&request, decision(input, reply));
                 }
             }
             Command::Interrupt => self.order(json!({"subtype": "interrupt"})),
@@ -375,12 +355,13 @@ impl Running {
 
     fn asked(&mut self, id: &str, request: &Value) {
         match request["subtype"].as_str().unwrap_or_default() {
-            "can_use_tool" => match ask(request) {
-                Some(ask) => {
-                    self.open.insert(id.into(), (ask.clone(), request["input"].clone()));
-                    self.tell(Happening::Asks(Request { id: id.into(), ask }));
+            "can_use_tool" => match (request["tool_name"].as_str(), &request["input"]) {
+                (Some(tool), input @ Value::Object(_)) => {
+                    self.open.insert(id.into(), input.clone());
+                    let about = request["description"].as_str().map(String::from);
+                    self.tell(Happening::Asks(Request { id: id.into(), tool: tool.into(), input: input.clone(), about }));
                 }
-                None => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
+                _ => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
             },
             "mcp_message" if request["server_name"] == SERVER && self.tools.is_some() => {
                 let (tools, input) = (self.tools.clone(), self.input.clone());
@@ -444,39 +425,10 @@ async fn last_words(mut stderr: ChildStderr) -> String {
     said[start..].into()
 }
 
-fn ask(request: &Value) -> Option<Ask> {
-    let (tool, input) = (request["tool_name"].as_str()?, request["input"].as_object()?);
-    if tool != QUESTION {
-        let about = request["description"].as_str().map(String::from);
-        return Some(Ask::Approval { tool: tool.into(), input: input.clone().into(), about });
-    }
-    // Its questions have no ids. The answers are filed under their text.
-    let questions = input.get("questions")?.as_array()?.iter().zip(1..).map(|(question, number)| {
-        let mut question = question.as_object()?.clone();
-        question.insert("id".into(), number.to_string().into());
-        serde_json::from_value::<Asked>(question.into()).ok()
-    });
-    let questions: Vec<_> = questions.collect::<Option<_>>()?;
-    (!questions.is_empty()).then_some(Ask::Questions(questions))
-}
-
-/// Only a reply that fits what was asked allows anything.
-fn decision(ask: &Ask, mut input: Value, reply: Reply) -> Value {
-    let is_allowed = match (ask, reply) {
-        (Ask::Approval { .. }, Reply::Allow) => true,
-        (Ask::Questions(asked), Reply::Answers(given)) => {
-            let answer = |asked: &Asked| Some((asked.question.clone(), given.get(&asked.id)?.join(", ").into()));
-            let answers: Map<_, _> = asked.iter().filter_map(answer).collect();
-            let is_answered = !answers.is_empty();
-            input["answers"] = answers.into();
-            is_answered
-        }
-        _ => false,
-    };
-    if is_allowed {
-        json!({"behavior": "allow", "updatedInput": input})
-    } else {
-        json!({"behavior": "deny", "message": "The user declined this."})
+fn decision(input: Value, reply: Reply) -> Value {
+    match reply {
+        Reply::Allow => json!({"behavior": "allow", "updatedInput": input}),
+        Reply::Decline => json!({"behavior": "deny", "message": "The user declined this."}),
     }
 }
 
@@ -492,9 +444,8 @@ async fn serve(tools: &dyn Tools, message: Value) -> Value {
         "tools/list" => json!({"tools": tools.list()}),
         "tools/call" => {
             let called = tools.call(params["name"].as_str().unwrap_or_default(), params["arguments"].clone()).await;
-            let is_error = called.is_err();
-            let text = called.unwrap_or_else(|error| error.to_string());
-            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+            let failed = |error: Error| json!({"content": [{"type": "text", "text": error.to_string()}], "isError": true});
+            called.unwrap_or_else(failed)
         }
         // A notification wants no answer, but the request it came in does.
         _ if id.is_null() => return json!({"jsonrpc": "2.0", "id": 0, "result": {}}),

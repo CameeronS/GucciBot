@@ -3,7 +3,7 @@
 #   look.sh OUT_FOLDER [REFERENCE_FOLDER] [NAME…]
 # With pictures of the Swift screens (`swift run T3Bot --snapshot FOLDER`) it also makes a NAME-compared.png
 # for each: the Swift screen, the web one, and where they differ. Needs a Mac. T3BOT_DIRECT=1 adds the screens for
-# running agents without T3 Code.
+# running the bots outside T3 Code.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=$1; shift

@@ -4,8 +4,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
-#[cfg(feature = "direct")]
-use t3bot_core::direct::Permission;
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
@@ -125,7 +123,7 @@ pub struct Model {
     pub provider: String,
 }
 
-/// Running agents without T3 Code.
+/// Running the bots' own conversations outside T3 Code.
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,13 +132,9 @@ pub struct Agents {
     pub is_direct: bool,
     /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
     pub found: Option<String>,
-    /// Why agents can't run directly, in words the user can act on.
+    /// Why they can't run that way, in words the user can act on.
     pub problem: Option<String>,
-    /// What new threads may do without asking.
-    pub permission: Permission,
-    /// The folders new threads may work in.
-    pub projects: Vec<String>,
-    /// What threads wait for the user to allow, the oldest first.
+    /// What bots wait for the user to allow, the oldest first.
     pub approvals: Vec<Approval>,
 }
 
@@ -148,7 +142,7 @@ pub struct Agents {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Approval {
     pub thread: String,
-    /// The thread's name, or the bot's.
+    /// The bot's name.
     pub title: String,
     pub request: String,
     /// The agent's name for it, such as "Bash".
@@ -564,27 +558,15 @@ pub enum Act {
         on: bool,
     },
     Connect,
-    /// Runs agents on this computer rather than in T3 Code, or the other way round.
+    /// Runs the bots on this computer rather than in T3 Code, or the other way round.
     #[cfg(feature = "direct")]
     RunDirectly {
         on: bool,
     },
-    /// Looks again whether agents can run directly.
+    /// Looks again whether they can run that way.
     #[cfg(feature = "direct")]
     CheckAgents,
-    #[cfg(feature = "direct")]
-    ChoosePermission {
-        permission: Permission,
-    },
-    #[cfg(feature = "direct")]
-    AddProject {
-        folder: String,
-    },
-    #[cfg(feature = "direct")]
-    RemoveProject {
-        folder: String,
-    },
-    /// Allows what a thread asks for this once, or declines it.
+    /// Allows what a bot asks for this once, or declines it.
     #[cfg(feature = "direct")]
     Decide {
         thread: String,

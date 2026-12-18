@@ -1,28 +1,24 @@
-//! Runs the user's own coding agents on this computer, without T3 Code. Only in builds with the `direct` feature,
-//! which the public ones don't have.
+//! Runs the bots' own conversations with the user's own coding agent, outside T3 Code. The threads they start are still
+//! T3 Code's. Only in builds with the `direct` feature, which the public ones don't have.
 //!
 //! An `Agent` knows one command-line tool and turns what it writes into `Happening`s. `threads::Direct` is the
-//! provider: it keeps the threads, and knows nothing of any one tool. `tools::BotTools` is what a bot can do with them.
+//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code.
 
 pub mod claude;
 pub mod threads;
-pub mod tools;
+mod tools;
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use crate::{Result, brain_model::BrainModel, chat_image::ChatImage, client::Asked};
+use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
 
 /// A command-line coding agent the user installed and signed in to themselves. T3Bot starts it as it is, and never
 /// signs in for them, or reads, passes on or keeps a login.
 pub trait Agent: Send + Sync {
-    /// The permission modes this agent has itself. One it lacks is never imitated.
-    fn permissions(&self) -> &'static [Permission];
-
     /// Looks whether it's installed, signed in and speaks the way T3Bot expects, without asking it anything.
     /// The error says what's wrong in words the user can act on.
     fn check(&self) -> BoxFuture<'_, Result<Found>>;
@@ -38,17 +34,6 @@ pub struct Found {
     pub models: Vec<BrainModel>,
 }
 
-/// What an agent may do without asking. These are its own modes, not T3Bot's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Permission {
-    #[default]
-    Ask,
-    AcceptEdits,
-    Plan,
-    Auto,
-}
-
 pub struct Opening {
     /// A UUID chosen by T3Bot.
     pub conversation: String,
@@ -56,15 +41,8 @@ pub struct Opening {
     pub is_resuming: bool,
     pub folder: PathBuf,
     pub model: BrainModel,
-    pub role: Role,
-}
-
-#[derive(Clone)]
-pub enum Role {
-    /// One of T3Bot's own bots. It has these tools and the web, and everything else is asked about.
-    Bot(Arc<dyn Tools>),
-    /// A thread that works in one of the user's projects, with their own settings for the agent.
-    Work(Permission),
+    /// It may use these and the web. Everything else is asked about.
+    pub tools: Arc<dyn Tools>,
 }
 
 /// What T3Bot itself offers an agent to call, without a server or a port.
@@ -72,8 +50,8 @@ pub trait Tools: Send + Sync {
     /// Each as MCP's `tools/list` has it: `name`, `description` and `inputSchema`.
     fn list(&self) -> Vec<Value>;
 
-    /// The text for the agent. An error goes to it as a failed call, and the turn goes on.
-    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<String>>;
+    /// The result, as MCP has it. An error goes to the agent as a failed call, and the turn goes on.
+    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>>;
 }
 
 /// A running program. Dropping `commands` lets it finish what it's saying and has in the background, and end.
@@ -124,29 +102,19 @@ pub enum Ending {
     Failed(String),
 }
 
+/// A tool the agent wants to use, with its input exactly as the agent sent it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     /// The agent's own, unchanged.
     pub id: String,
-    pub ask: Ask,
+    pub tool: String,
+    pub input: Value,
+    /// The agent's own description.
+    pub about: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Ask {
-    Questions(Vec<Asked>),
-    /// The tool and its input exactly as the agent sent them. `about` is the agent's own description.
-    Approval {
-        tool: String,
-        input: Value,
-        about: Option<String>,
-    },
-}
-
-/// Every request can be declined.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply {
-    /// For each question's id, the chosen options or the user's own words.
-    Answers(BTreeMap<String, Vec<String>>),
     /// This once.
     Allow,
     Decline,

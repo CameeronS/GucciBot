@@ -50,6 +50,9 @@ impl Bots {
     }
 
     async fn sync(self: &Rc<Self>) {
+        if self.now().is_direct() {
+            return;
+        }
         let Some(connection) = self.now().connection() else { return };
         self.claim_first(&connection).await;
         let post = Post::new(connection.clone(), &self.setup.support.join("sync"));

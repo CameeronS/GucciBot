@@ -335,6 +335,9 @@ impl Bots {
     /// Shows the bot in T3 Code under its own name and face, in the group with the others. It's only for looks,
     /// so when it fails it waits until the next time.
     pub(super) fn shelve(self: &Rc<Self>, id: &str) {
+        if self.now().is_direct() {
+            return;
+        }
         // Where its conversation is, its home computer shows it.
         let thread = self.now().view.roster.get(id).filter(|bot| bot.home.is_none()).and_then(|bot| bot.thread.clone());
         let Some((connection, thread)) = self.now().connection().zip(thread) else { return };

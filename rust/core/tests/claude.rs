@@ -2,7 +2,6 @@
 #![cfg(unix)]
 
 use std::{
-    collections::BTreeMap,
     env, fs,
     os::unix::fs::PermissionsExt,
     path::Path,
@@ -17,7 +16,7 @@ use t3bot_core::{
     Error, Result,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Ask, Command, Ending, Happening, Opening, Permission, Reply, Request, Role, Session, Tools, claude::Claude},
+    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude},
     place,
 };
 use tempfile::TempDir;
@@ -68,24 +67,24 @@ impl Fake {
         Self { claude: Claude::new(Some(file)).unwrap(), folder }
     }
 
-    fn opening(&self, role: Role) -> Opening {
+    fn opening(&self, tools: Arc<dyn Tools>) -> Opening {
         Opening {
             conversation: "00000000-0000-4000-8000-000000000001".into(),
             is_resuming: false,
             folder: self.folder.path().into(),
             model: model("claude-sonnet-5-5", Some("effort=low")),
-            role,
+            tools,
         }
     }
 
-    async fn open(&self, role: Role) -> Session {
-        self.claude.open(self.opening(role)).await.unwrap()
+    async fn open(&self, tools: Arc<dyn Tools>) -> Session {
+        self.claude.open(self.opening(tools)).await.unwrap()
     }
 
     /// A session that has begun with what the parts say.
     async fn bot(parts: &[&str]) -> (Self, Session) {
         let fake = Self::new(&[&["hello"], parts].concat());
-        let session = fake.open(bot()).await;
+        let session = fake.open(toolbox()).await;
         (fake, session)
     }
 
@@ -125,7 +124,7 @@ impl Tools for Toolbox {
         vec![json!({"name": "list_threads", "description": "Lists threads", "inputSchema": {"type": "object"}})]
     }
 
-    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<String>> {
+    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         self.called.lock().unwrap().push((name.into(), arguments));
         async move {
             match name {
@@ -133,7 +132,7 @@ impl Tools for Toolbox {
                 "broken" => return Err(Error::new("There are no threads.")),
                 _ => {}
             }
-            Ok("One thread: Purple Giraffe, idle.".into())
+            Ok(json!({"content": [{"type": "text", "text": "One thread: Purple Giraffe, idle."}], "isError": false}))
         }
         .boxed()
     }
@@ -150,8 +149,8 @@ fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
     false
 }
 
-fn bot() -> Role {
-    Role::Bot(Arc::new(Toolbox::default()))
+fn toolbox() -> Arc<dyn Tools> {
+    Arc::new(Toolbox::default())
 }
 
 fn model(slug: &str, fast_option: Option<&str>) -> BrainModel {
@@ -222,7 +221,7 @@ fn asks(happening: Option<Happening>) -> Request {
 fn touch(id: &str, file: &str) -> Request {
     let about = format!("Create empty file {file}");
     let input = json!({"command": format!("touch {file}"), "description": about});
-    Request { id: id.into(), ask: Ask::Approval { tool: "Bash".into(), input, about: Some(about) } }
+    Request { id: id.into(), tool: "Bash".into(), input, about: Some(about) }
 }
 
 const DONE: Happening = Happening::Finished(Ending::Completed);
@@ -297,14 +296,14 @@ fn it_is_found_where_it_installs_itself_unless_another_is_chosen() {
 #[tokio::test(start_paused = true)]
 async fn silence_at_the_handshake_is_an_error_and_ends_the_program() {
     let fake = Fake::new(&["! exec sleep 60"]);
-    let error = fake.claude.open(fake.opening(bot())).await.map(drop).unwrap_err();
+    let error = fake.claude.open(fake.opening(toolbox())).await.map(drop).unwrap_err();
     assert_eq!(error, Error::NoAnswer("Claude Code took too long to answer.".into()));
 }
 
 #[tokio::test]
 async fn a_conversation_that_is_gone_is_not_started_anew() {
     let fake = Fake::new(&["no_conversation", "! echo 'No conversation found' >&2; exit 1"]);
-    let opening = Opening { is_resuming: true, ..fake.opening(bot()) };
+    let opening = Opening { is_resuming: true, ..fake.opening(toolbox()) };
     let error = fake.claude.open(opening).await.map(drop).unwrap_err();
     assert_eq!(error, Error::MissingThread("Claude Code no longer has this conversation.".into()));
     let arguments = fake.lines("arguments");
@@ -325,28 +324,6 @@ async fn a_bot_asks_about_everything_but_its_tools_and_the_web() {
         ["--strict-mcp-config", "--allowedTools=mcp__t3bot__*,WebSearch,WebFetch", "--disallowedTools=AskUserQuestion"]
     {
         assert!(arguments.contains(&argument.into()), "{argument}");
-    }
-}
-
-#[tokio::test]
-async fn a_thread_at_work_has_the_users_settings_and_the_chosen_mode() {
-    let modes = [
-        (Permission::Ask, "manual"),
-        (Permission::AcceptEdits, "acceptEdits"),
-        (Permission::Plan, "plan"),
-        (Permission::Auto, "auto"),
-    ];
-    for (permission, mode) in modes {
-        let fake = Fake::new(&["hello"]);
-        assert!(fake.claude.permissions().contains(&permission));
-        let opening = Opening { model: model("old", None), ..fake.opening(Role::Work(permission)) };
-        drop(fake.claude.open(opening).await.unwrap());
-        let arguments = fake.lines("arguments");
-        assert!(arguments.windows(2).any(|pair| pair == ["--permission-mode", mode]), "{arguments:?}");
-        let unwanted = ["--setting-sources", "--strict-mcp-config", "--allowedTools", "--effort", "bypass", "--bare"];
-        assert!(!arguments.iter().any(|argument| unwanted.iter().any(|it| argument.contains(it))), "{arguments:?}");
-        let hello: Value = serde_json::from_str(&fake.lines("heard")[0]).unwrap();
-        assert_eq!(hello["request"], json!({"subtype": "initialize", "hooks": null, "sdkMcpServers": []}));
     }
 }
 
@@ -392,44 +369,7 @@ async fn an_allowed_approval_gets_its_input_back_unchanged() {
     assert_eq!(turn(&mut session).await.pop(), Some(DONE));
     let heard = fake.heard(session).await;
     assert_eq!(heard.len(), 2, "only the open request is answered, and once");
-    let Ask::Approval { input, .. } = request.ask else { panic!() };
-    assert_eq!(heard[1]["response"]["response"], json!({"behavior": "allow", "updatedInput": input}));
-}
-
-#[tokio::test]
-async fn a_question_is_answered_under_its_own_text() {
-    let fake = Fake::new(&["hello", "question"]);
-    let mut session = fake.open(Role::Work(Permission::Ask)).await;
-    say(&session, "Ask me: tea or coffee?");
-    next(&mut session).await;
-    let request = asks(next(&mut session).await);
-    let Ask::Questions(asked) = &request.ask else { panic!() };
-    assert_eq!((asked[0].id.as_str(), asked[0].question.as_str(), asked[0].multi_select), ("1", "Tea or coffee?", false));
-    assert_eq!(asked[0].options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>(), ["Tea", "Coffee"]);
-    let both = vec!["Tea".into(), "Coffee".into()];
-    reply(&session, &request.id, Reply::Answers(BTreeMap::from([("1".into(), both)])));
-    assert_eq!(turn(&mut session).await.pop(), Some(DONE));
-    let heard = fake.heard(session).await;
-    let answer = &answer(&heard, &request.id)["response"];
-    assert_eq!(
-        (&answer["behavior"], &answer["updatedInput"]["answers"]),
-        (&json!("allow"), &json!({"Tea or coffee?": "Tea, Coffee"}))
-    );
-    assert_eq!(answer["updatedInput"]["questions"][0]["header"], "Drink");
-}
-
-#[tokio::test]
-async fn a_reply_that_does_not_fit_declines() {
-    let unknown = || Reply::Answers(BTreeMap::from([("2".into(), vec!["Tea".into()])]));
-    for (recording, misfit) in [("question", Reply::Allow), ("question", unknown()), ("allowed", unknown())] {
-        let (fake, mut session) = Fake::bot(&[recording]).await;
-        say(&session, "Go on");
-        next(&mut session).await;
-        let request = asks(next(&mut session).await);
-        reply(&session, &request.id, misfit);
-        turn(&mut session).await;
-        assert_eq!(answer(&fake.heard(session).await, &request.id)["response"]["behavior"], "deny", "{recording}");
-    }
+    assert_eq!(heard[1]["response"]["response"], json!({"behavior": "allow", "updatedInput": request.input}));
 }
 
 #[tokio::test]
@@ -437,7 +377,7 @@ async fn what_cannot_be_read_is_never_allowed() {
     let (fake, mut session) = Fake::bot(&[
         r#"< {"type": "control_request", "request_id": "a", "request": {"subtype": "can_use_tool", "tool_name": "Bash"}}"#,
         r#"< {"type": "control_request", "request_id": "b", "request": {"subtype": "can_use_tool", "input": {}}}"#,
-        r#"< {"type": "control_request", "request_id": "c", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": [{"header": "?"}]}}}"#,
+        r#"< {"type": "control_request", "request_id": "c", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": "ls"}}"#,
         r#"< {"type": "control_request", "request_id": "d", "request": {"subtype": "something_new", "input": {}}}"#,
         r#"< {"type": "control_request", "request_id": "e", "request": {"subtype": "mcp_message", "server_name": "other", "message": {}}}"#,
         "> 1\n> 2\n> 3\n> 4\n> 5\n< done",
@@ -573,7 +513,7 @@ fn results(fake: &Fake, after: usize) -> Vec<Value> {
 async fn a_bot_calls_its_tools_without_asking() {
     let toolbox = Arc::new(Toolbox::default());
     let fake = Fake::new(&["hello", "tool"]);
-    let mut session = fake.open(Role::Bot(toolbox.clone())).await;
+    let mut session = fake.open(toolbox.clone()).await;
     say(&session, "Call list_threads");
     let all = turn(&mut session).await;
     assert!(matches!(&all[..], [Happening::Began, Happening::Text { .. }, DONE]), "{all:?}");
@@ -600,7 +540,7 @@ async fn a_failed_tool_call_tells_the_agent_why() {
 async fn a_slow_tool_call_holds_nothing_up_and_is_still_answered_at_the_end() {
     let toolbox = Arc::new(Toolbox::default());
     let fake = Fake::new(&["hello", &call("slow"), "signed_out"]);
-    let mut session = fake.open(Role::Bot(toolbox.clone())).await;
+    let mut session = fake.open(toolbox.clone()).await;
     say(&session, "hi");
     assert_eq!(turn(&mut session).await.len(), 3);
     let (all, ()) = tokio::join!(rest(session), async { toolbox.go.notify_one() });
@@ -670,9 +610,10 @@ async fn live() {
     assert_eq!(model.slug, "claude-sonnet-5-5");
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().canonicalize().unwrap();
-    let opening = |role: Role, conversation: &str, is_resuming| {
-        let (conversation, model) = (conversation.into(), model.clone());
-        Opening { conversation, is_resuming, folder: path.clone(), model, role }
+    let toolbox = Arc::new(Toolbox::default());
+    let opening = |conversation: &str, is_resuming| {
+        let (conversation, model, tools) = (conversation.into(), model.clone(), toolbox.clone());
+        Opening { conversation, is_resuming, folder: path.clone(), model, tools }
     };
     let words = |all: &[Happening]| -> String {
         println!("{all:?}");
@@ -681,10 +622,10 @@ async fn live() {
             .filter_map(|it| if let Happening::Text { piece, .. } = it { Some(piece.to_lowercase()) } else { None })
             .collect()
     };
-    let (work, talk) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    let forget = Transcripts(vec![work.clone(), talk.clone()]);
+    let talk = Uuid::new_v4().to_string();
+    let forget = Transcripts(vec![talk.clone()]);
 
-    let mut session = claude.open(opening(Role::Work(Permission::Ask), &work, false)).await.unwrap();
+    let mut session = claude.open(opening(&talk, false)).await.unwrap();
     say(&session, "Say only: ready");
     assert!(words(&turn(&mut session).await).contains("ready"));
 
@@ -699,11 +640,9 @@ async fn live() {
         assert_eq!(path.join(file).exists(), is_allowed, "{file}");
     }
 
-    say(&session, "Use AskUserQuestion to ask me: tea or coffee? Then say what I chose in one word.");
-    let request = until_asked(&mut session).await;
-    assert!(matches!(request.ask, Ask::Questions(_)), "{request:?}");
-    reply(&session, &request.id, Reply::Answers(BTreeMap::from([("1".into(), vec!["Coffee".into()])])));
-    assert!(words(&turn(&mut session).await).contains("coffee"));
+    say(&session, "Call the list_threads tool and tell me the name of the thread.");
+    assert!(words(&turn(&mut session).await).contains("giraffe"));
+    assert_eq!(toolbox.called.lock().unwrap().len(), 1);
 
     say(&session, "Count from 1 to 300 in words.");
     while !matches!(next(&mut session).await, Some(Happening::Text { .. })) {}
@@ -711,19 +650,12 @@ async fn live() {
     assert_eq!(turn(&mut session).await.pop(), Some(Happening::Finished(Ending::Interrupted)));
     assert_eq!(rest(session).await.pop(), Some(Happening::Gone(None)));
 
-    let mut session = claude.open(opening(Role::Work(Permission::Ask), &work, true)).await.unwrap();
-    say(&session, "Which drink did I choose? One word.");
-    assert!(words(&turn(&mut session).await).contains("coffee"));
-    rest(session).await;
-
-    let toolbox = Arc::new(Toolbox::default());
-    let mut session = claude.open(opening(Role::Bot(toolbox.clone()), &talk, false)).await.unwrap();
-    say(&session, "Call the list_threads tool and tell me the name of the thread.");
+    let mut session = claude.open(opening(&talk, true)).await.unwrap();
+    say(&session, "What was the thread called? Don't call a tool.");
     assert!(words(&turn(&mut session).await).contains("giraffe"));
-    assert_eq!(toolbox.called.lock().unwrap().len(), 1);
     rest(session).await;
 
-    let missing = claude.open(opening(bot(), &Uuid::new_v4().to_string(), true)).await.map(drop);
+    let missing = claude.open(opening(&Uuid::new_v4().to_string(), true)).await.map(drop);
     assert!(matches!(missing, Err(Error::MissingThread(_))), "{missing:?}");
     drop(forget);
 }

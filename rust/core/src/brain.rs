@@ -344,14 +344,6 @@ impl Brain {
         self.client().can()
     }
 
-    /// Says where threads and their requests are, when that isn't in T3 Code.
-    fn in_place(&self, text: String) -> String {
-        if !self.can().asks_here {
-            return text;
-        }
-        text.replace("runs T3 Code", "runs coding agents").replace("T3 Code tools", "tools").replace("in T3 Code", "in T3Bot")
-    }
-
     fn client(&self) -> Arc<dyn Provider> {
         self.state().client.clone()
     }
@@ -408,7 +400,7 @@ impl Brain {
             }
             (state.client.clone(), state.thread_id.clone(), state.job.clone(), state.is_elsewhere)
         };
-        let (lesson, instructions) = (lesson(&job), self.in_place(instructions(&job)));
+        let (lesson, instructions) = (lesson(&job), instructions(&job));
         let found = match &known {
             Some(thread) => match client.show(&self.at(thread), 1).await {
                 // Only then is it gone. Not being able to reach it isn't the same.
@@ -506,7 +498,9 @@ impl Brain {
     /// What the thread is waiting for the user to answer, in words, with what it takes to answer it.
     pub async fn question(&self, thread: &ThreadRef) -> String {
         let questions = self.client().questions(thread).await.unwrap_or_default();
-        self.in_place(asking(thread, &questions))
+        let text = asking(thread, &questions);
+        let is_here = self.can().asks_here && self.thread().as_ref() == Some(thread);
+        if is_here { text.replace("in T3 Code", "in T3Bot") } else { text }
     }
 
     pub async fn use_model(&self, model: BrainModel) -> Result<()> {

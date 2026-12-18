@@ -1,6 +1,6 @@
 // The settings window: how the app listens and connects, and the current bot's profile.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickFolder, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
+import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
@@ -8,8 +8,7 @@ import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, Wind
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
-const runners = { t3Code: "T3 Code", direct: `Directly on this ${isMac ? "Mac" : "computer"}` };
-const permissions = { ask: "Ask first", acceptEdits: "Accept edits", plan: "Plan only", auto: "Decide themselves" };
+const runners = { t3Code: "T3 Code", direct: "Claude Code" };
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
@@ -64,15 +63,14 @@ const General = ({ view, version, speech }) => html`
     <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
   </section>
   ${view.agents && html`
-    <h5>Agents</h5>
+    <h5>Bots</h5>
     <section>
-      <${Choice} label="Run agents with" value=${view.agents.isDirect ? "direct" : "t3Code"} shown=${runners[view.agents.isDirect ? "direct" : "t3Code"]}
+      <${Choice} label="Run bots with" value=${view.agents.isDirect ? "direct" : "t3Code"} shown=${runners[view.agents.isDirect ? "direct" : "t3Code"]}
         disabled=${view.phase.is === "loading"} onChange=${(it) => act("runDirectly", { on: it === "direct" })}>
         ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
       </${Choice}>
       ${view.agents.isDirect && html`<${Direct} agents=${view.agents} />`}
     </section>`}
-  ${view.agents?.isDirect ? html`<${Projects} folders=${view.agents.projects} />` : html`
   <h5>T3 Code</h5>
   <section>
     <${Row} label="Direct connection">${view.isConnected
@@ -81,8 +79,10 @@ const General = ({ view, version, speech }) => html`
     ${view.isConnecting ? html`
       <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
       <div class="row"><code>${codeCommand}</code><button class="push" onClick=${() => copy(codeCommand)}>Copy</button></div>`
-      : !view.isConnected && html`<div class="row about">Connect for image attachments, faster replies and access to linked\u00a0machines.</div>`}
-  </section>`}
+      : !view.isConnected && html`<div class="row about">${view.agents?.isDirect
+        ? "Connect so your bots can see and start\u00a0threads."
+        : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
+  </section>
   <h5>App</h5>
   <section>
     <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
@@ -92,28 +92,14 @@ const General = ({ view, version, speech }) => html`
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
 
-/** The agent that was found, or why there's none, and what new threads may do. */
+/** The agent that was found, or why there's none. */
 const Direct = ({ agents }) => html`
   ${agents.problem ? html`
     <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
       : html`<span class="looking" role="status">Looking for Claude Code…</span>`}</${Row}>`}
-  <${Choice} label="New threads may" value=${agents.permission} shown=${permissions[agents.permission]}
-    onChange=${(permission) => act("choosePermission", { permission })}>
-    ${Object.entries(permissions).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
-  </${Choice}>`;
-
-const Projects = ({ folders }) => html`
-  <h5>Projects</h5>
-  <section>
-    ${folders.map((folder) => html`<div class="row folder" key=${folder}>
-      <span class="selectable">${folder}</span>
-      <button class="link" aria-label=${`Remove ${folder}`} onClick=${() => act("removeProject", { folder })}>Remove</button>
-    </div>`)}
-    <div class="row"><button class="link" onClick=${pickFolder}>Add folder…</button></div>
-    <div class="row about">New threads only start in these folders.</div>
-  </section>`;
+  <div class="row about">Only the bots themselves. The threads they start still run in T3\u00a0Code.</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {

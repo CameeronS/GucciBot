@@ -90,9 +90,6 @@ pub enum Change {
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
     Front,
     #[cfg(feature = "direct")]
-    /// Quitting now would stop a thread in the middle of its work, so ask whether they're sure.
-    AskToQuit,
-    #[cfg(feature = "direct")]
     Quit,
     /// A bot has something new while the user is away.
     Alert,
@@ -270,10 +267,10 @@ impl Bot {
         self.run(move |bots| bots.act(act));
     }
 
-    /// Ends the agents and then the app, or asks first when one is at work and the user isn't `sure`.
+    /// Ends the bots' programs and then the app.
     #[cfg(feature = "direct")]
-    pub fn quit(&self, sure: bool) {
-        self.run(move |bots| bots.quit(sure));
+    pub fn quit(&self) {
+        self.run(|bots| bots.quit());
     }
 
     pub fn attach(&self, files: Vec<Attachment>) {
@@ -440,7 +437,7 @@ impl State {
         self.client.as_ref()?.connection.clone()
     }
 
-    /// Whether the bots run without T3 Code, and so without everything that is only there.
+    /// Whether the bots' own conversations run outside T3 Code, and so on this computer only.
     fn is_direct(&self) -> bool {
         #[cfg(feature = "direct")]
         return self.view.agents.is_direct;
@@ -648,15 +645,15 @@ impl Bots {
     }
 
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
+        let mut client = T3Client::new(self.setup.t3.clone())?;
+        client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+        self.change().client = Some(client.clone());
         let models = if self.now().is_direct() {
             #[cfg(not(feature = "direct"))]
             unreachable!();
             #[cfg(feature = "direct")]
-            self.reach_agents().await?
+            self.reach_agents(client).await?
         } else {
-            let mut client = T3Client::new(self.setup.t3.clone())?;
-            client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
-            self.change().client = Some(client);
             BrainModel::available(&self.setup.t3_home.join("caches"))
         };
         let (current, model) = {
@@ -785,9 +782,9 @@ impl Bots {
         let settings = {
             let state = self.now();
             #[cfg(feature = "direct")]
-            let (roster, watches, direct) = state.saved();
+            let (roster, direct) = state.saved();
             #[cfg(not(feature = "direct"))]
-            let (roster, watches) = (state.view.roster.clone(), state.watches.clone());
+            let roster = state.view.roster.clone();
             Settings {
                 bots: Some(roster),
                 pause: Some(state.view.pause),
@@ -799,7 +796,7 @@ impl Bots {
                 alerts: Some(state.view.alerts),
                 attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
-                watches,
+                watches: state.watches.clone(),
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),
                 #[cfg(feature = "direct")]
@@ -865,6 +862,10 @@ impl Bots {
         let state = &mut *self.change();
         if let Some(client) = &mut state.client {
             client.connection = connection.clone();
+        }
+        #[cfg(feature = "direct")]
+        if let Some(direct) = &state.direct {
+            direct.use_connection(connection.clone());
         }
         for brain in state.brains.values().chain(state.watcher.as_ref().map(|(_, brain)| brain)) {
             brain.use_connection(connection.clone());
@@ -1019,12 +1020,6 @@ impl Bots {
             Act::RunDirectly { on } => self.run_directly(on),
             #[cfg(feature = "direct")]
             Act::CheckAgents => self.act(Act::TryAgain),
-            #[cfg(feature = "direct")]
-            Act::ChoosePermission { permission } => self.choose_permission(permission),
-            #[cfg(feature = "direct")]
-            Act::AddProject { folder } => self.add_project(folder),
-            #[cfg(feature = "direct")]
-            Act::RemoveProject { folder } => self.remove_project(&folder),
             #[cfg(feature = "direct")]
             Act::Decide { thread, request, allows } => self.decide(&thread, &request, allows),
             Act::NewConversation => self.new_conversation(),

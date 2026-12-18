@@ -11,7 +11,8 @@ use crate::{
     orders::ThreadRef,
 };
 
-/// What runs the agents, such as T3 Code: it starts their threads, passes messages on and tells what they're doing.
+/// What runs the bots' conversations, such as T3 Code: it starts them, passes messages on and tells what they're
+/// doing. It also reaches the threads the bots work with, wherever those are.
 /// Copies share everything.
 pub trait Provider: Send + Sync {
     /// What works right now. Anything left out must fail in plain words rather than pretend.
@@ -51,7 +52,7 @@ pub struct Capabilities {
     pub is_quick: bool,
     /// Take pictures along with a message.
     pub images: bool,
-    /// Have the user answer and approve in T3Bot, and not in an app of the provider's own.
+    /// Have the user approve what a bot wants in T3Bot, and not in an app of the provider's own.
     pub asks_here: bool,
 }
 

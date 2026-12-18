@@ -10,25 +10,25 @@ use std::{
 use futures_util::future::{BoxFuture, FutureExt, join_all};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::Value;
 use tokio::{
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender},
         watch,
     },
     task::JoinHandle,
-    time::Instant,
+    time::{Instant, timeout},
 };
 use uuid::Uuid;
 
-use super::{Agent, Ask, Command, Ending, Happening, Opening, Permission, Reply, Request, Role, Session, tools::BotTools};
+use super::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, tools::T3Tools};
 use crate::{
     Error, Result,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    client::{Message, Question, Snapshot, Started, ThreadState},
-    connection::Mode,
+    client::{Message, Question, Snapshot, Started, T3Client, ThreadState},
+    connection::{Mode, T3Connection},
     orders::ThreadRef,
-    overview,
     provider::{Capabilities, NewThread, Provider},
 };
 
@@ -39,6 +39,8 @@ const INTERRUPTED: &str = "interrupted";
 const FAILED: &str = "failed";
 /// How long words the agent got during a turn may take to start a turn of their own after it.
 const LEFTOVER: Duration = Duration::from_secs(2);
+/// How long a program waits for T3 Code to say what its tools are.
+const LISTING: Duration = Duration::from_secs(3);
 
 /// How many programs may be open at once, and how long one may sit idle before it's closed. Each takes about 215 MB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,10 +55,13 @@ impl Default for Limits {
     }
 }
 
-/// Threads that T3Bot runs itself, each a conversation with an agent on this computer. They're kept on disk, so
-/// they can go on after a restart. The programs end with T3Bot.
+/// The bots' conversations, which T3Bot runs itself with an agent on this computer. They're kept on disk, so they can
+/// go on after a restart. The programs end with T3Bot. Every other thread is T3 Code's, and goes there.
 pub struct Direct {
     agent: Arc<dyn Agent>,
+    t3: Mutex<T3Client>,
+    /// T3 Code's tools as it last listed them, for when it can't be reached.
+    tools: Mutex<Vec<Value>>,
     folder: PathBuf,
     limits: Limits,
     me: Weak<Direct>,
@@ -77,8 +82,6 @@ pub struct Waiting {
 #[derive(Default)]
 struct State {
     threads: HashMap<String, Thread>,
-    projects: Vec<PathBuf>,
-    permission: Permission,
     /// Counts up, to keep things in the order they happened.
     counter: u64,
     /// What opens a program or follows one. Stopping these ends the programs.
@@ -109,6 +112,8 @@ struct Thread {
     refusal: Option<Error>,
     /// When it began to need a program, so they take turns for one.
     since: u64,
+    /// Whether its program opened while T3 Code couldn't be reached, so it has none of T3 Code's tools.
+    lacks_tools: bool,
 }
 
 enum Program {
@@ -124,7 +129,6 @@ struct Saved {
     title: String,
     folder: PathBuf,
     model: Model,
-    kind: Kind,
     created_at: String,
     updated_at: String,
     archived: bool,
@@ -132,13 +136,6 @@ struct Saved {
     has_begun: bool,
     runs: Vec<Run>,
     messages: Vec<Said>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Kind {
-    Bot,
-    Work(Permission),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -198,6 +195,7 @@ impl Thread {
             awaits_leftover: false,
             refusal: None,
             since: 0,
+            lacks_tools: false,
         }
     }
 
@@ -220,10 +218,6 @@ impl Thread {
             Program::Open { idle_since, .. } => idle_since,
             _ => None,
         }
-    }
-
-    fn is_work(&self) -> bool {
-        matches!(self.saved.kind, Kind::Work(_))
     }
 
     fn touch(&mut self) {
@@ -307,15 +301,17 @@ impl State {
 }
 
 impl Direct {
-    /// `folder` is where the threads are kept.
-    pub fn new(agent: Arc<dyn Agent>, folder: &Path) -> Arc<Self> {
-        Self::with_limits(agent, folder, Limits::default())
+    /// `folder` is where the conversations are kept.
+    pub fn new(agent: Arc<dyn Agent>, t3: T3Client, folder: &Path) -> Arc<Self> {
+        Self::with_limits(agent, t3, folder, Limits::default())
     }
 
-    pub fn with_limits(agent: Arc<dyn Agent>, folder: &Path, limits: Limits) -> Arc<Self> {
+    pub fn with_limits(agent: Arc<dyn Agent>, t3: T3Client, folder: &Path, limits: Limits) -> Arc<Self> {
         let state = State { threads: load(folder), ..State::default() };
         Arc::new_cyclic(|me| Self {
             agent,
+            t3: Mutex::new(t3),
+            tools: Mutex::default(),
             folder: folder.into(),
             limits,
             me: me.clone(),
@@ -325,65 +321,20 @@ impl Direct {
         })
     }
 
-    /// Where new threads may work, and what they may do there without asking. Only the user adds a folder.
-    pub fn allow(&self, projects: Vec<PathBuf>, permission: Permission) {
-        let mut state = self.lock();
-        state.projects = projects;
-        state.permission = permission;
-        state.is_changed = true;
-    }
-
-    /// Starts a thread that works in one of the allowed projects. `Provider::start` starts a bot's own. Its program
-    /// takes seconds to open with everything the user has set up for it, so whether it could shows in the thread.
-    pub fn launch(&self, new: NewThread<'_>) -> Result<Started> {
-        let mut state = self.lock();
-        if !state.projects.iter().any(|project| is_same(project, new.folder)) {
-            let folder = new.folder.display();
-            return Err(Error::new(format!("{folder} isn't one of the projects threads may work in. The user can add it.")));
+    /// Reaches T3 Code over this connection from now on, or without one.
+    pub fn use_connection(&self, connection: Option<T3Connection>) {
+        self.t3.lock().unwrap().connection = connection;
+        // The next message opens these again, now with T3 Code's tools.
+        for thread in self.lock().threads.values_mut().filter(|thread| thread.lacks_tools && thread.idle_since().is_some()) {
+            thread.program = Program::Closed;
         }
-        let kind = Kind::Work(state.permission);
-        Ok(self.create(&mut state, new, kind))
     }
 
-    /// The threads in the user's projects, as the overview lists them. Bots' own conversations aren't among them.
-    pub fn threads(&self) -> Vec<overview::Thread> {
-        let state = self.lock();
-        let mut all: Vec<_> = state
-            .threads
-            .values()
-            .filter(|thread| thread.is_work() && !thread.saved.archived)
-            .map(|thread| overview::Thread {
-                thread_id: thread.saved.id.clone(),
-                project_id: thread.saved.folder.to_string_lossy().into(),
-                title: thread.saved.title.clone(),
-                status: thread.snapshot(0).thread.status,
-                waiting_for_input: Some(!thread.requests.is_empty()),
-                pending_background_tasks: Some(vec![IgnoredAny; thread.background]),
-                updated_at: thread.saved.updated_at.clone(),
-            })
-            .collect();
-        all.sort_by(|one, other| other.updated_at.cmp(&one.updated_at));
-        all
+    pub(super) fn t3(&self) -> T3Client {
+        self.t3.lock().unwrap().clone()
     }
 
-    pub fn projects(&self) -> Vec<overview::Project> {
-        let state = self.lock();
-        let project = |folder: &PathBuf| overview::Project {
-            id: folder.to_string_lossy().into(),
-            title: folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into(),
-            workspace_root: Some(folder.to_string_lossy().into()),
-        };
-        state.projects.iter().map(project).collect()
-    }
-
-    pub fn rename(&self, thread: &str, title: &str) -> Result<()> {
-        let mut state = self.lock();
-        state.thread(thread)?.saved.title = title.into();
-        state.changed(thread);
-        Ok(())
-    }
-
-    /// Every open request, in bots' own conversations too, the oldest first.
+    /// Every open request, the oldest first.
     pub fn waiting(&self) -> Vec<Waiting> {
         let state = self.lock();
         let mut all: Vec<_> = state
@@ -400,13 +351,12 @@ impl Direct {
         all.into_iter().map(|(_, waiting)| waiting).collect()
     }
 
-    /// An error means it's no longer open, or that the reply doesn't fit what was asked.
+    /// An error means it's no longer open.
     pub fn respond(&self, thread: &str, request: &str, reply: Reply) -> Result<()> {
         let mut state = self.lock();
         let found = state.thread(thread)?;
         let index = found.requests.iter().position(|(_, open)| open.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
-        fits(&found.requests[index].1.ask, &reply)?;
         let Program::Open { commands, .. } = &found.program else {
             return Err(Error::new("That request is no longer open."));
         };
@@ -415,37 +365,6 @@ impl Direct {
         state.changed(thread);
         self.settle(&mut state, thread);
         Ok(())
-    }
-
-    /// Stops what the thread is doing, and returns once it has.
-    pub async fn interrupt(&self, thread: &str) -> Result<()> {
-        let mut changes = self.changes.subscribe();
-        let run = {
-            let mut state = self.lock();
-            let Some(run) = state.thread(thread)?.active_id() else { return Ok(()) };
-            if !self.stop(&mut state, thread) {
-                self.go_on(&mut state, thread);
-            }
-            run
-        };
-        loop {
-            let is_over = {
-                let state = self.state.lock().unwrap();
-                let runs = state.threads.get(thread).map(|thread| &thread.saved.runs);
-                runs.into_iter().flatten().any(|other| other.id == run && ![QUEUED, RUNNING].contains(&other.status.as_str()))
-            };
-            if is_over || changes.changed().await.is_err() {
-                return Ok(());
-            }
-        }
-    }
-
-    /// Whether quitting now would cut something off.
-    pub fn is_busy(&self) -> bool {
-        let mut state = self.lock();
-        state.threads.values_mut().any(|thread| {
-            thread.active().is_some() || !thread.queue.is_empty() || thread.background > 0 || !thread.requests.is_empty()
-        })
     }
 
     /// Changes whenever a thread's status, title or requests do.
@@ -476,17 +395,9 @@ impl Direct {
         join_all(tasks).await;
     }
 
-    /// For the bots' tools: the model a bot thinks with, and whether a thread is one of the user's.
-    pub(super) fn model(&self, thread: &str) -> Option<BrainModel> {
-        self.state.lock().unwrap().threads.get(thread).map(|thread| (&thread.saved.model).into())
-    }
-
-    pub(super) fn is_work(&self, thread: &str) -> bool {
-        self.state.lock().unwrap().threads.get(thread).is_some_and(Thread::is_work)
-    }
-
-    pub(super) fn agent(&self) -> &dyn Agent {
-        &*self.agent
+    /// Whether it's a bot's conversation here, and not a thread in T3 Code.
+    fn is_own(&self, thread: &ThreadRef) -> bool {
+        thread.environment.is_none() && self.state.lock().unwrap().threads.contains_key(&thread.id)
     }
 
     fn lock(&self) -> Locked<'_> {
@@ -512,28 +423,6 @@ impl Direct {
                 return Ok(());
             }
         }
-    }
-
-    fn create(&self, state: &mut State, new: NewThread<'_>, kind: Kind) -> Started {
-        let id = Uuid::new_v4().to_string();
-        let now = Timestamp::now().to_string();
-        let saved = Saved {
-            id: id.clone(),
-            title: new.title.into(),
-            folder: new.folder.into(),
-            model: new.model.into(),
-            kind,
-            created_at: now.clone(),
-            updated_at: now,
-            archived: false,
-            has_begun: false,
-            runs: vec![],
-            messages: vec![],
-        };
-        state.threads.insert(id.clone(), Thread::new(saved));
-        let run = Uuid::new_v4().to_string();
-        self.begin(state, &id, run.clone(), new.message.into(), vec![]);
-        Started { thread_id: id, run_id: Some(run) }
     }
 
     /// Makes a new run of the message, which the program gets once it's open.
@@ -583,24 +472,34 @@ impl Direct {
             }
             let thread = state.threads.get_mut(&id).unwrap();
             thread.program = Program::Opening;
-            let saved = &thread.saved;
-            let role = match saved.kind {
-                Kind::Bot => Role::Bot(Arc::new(BotTools::new(self.me.clone(), saved.id.clone()))),
-                Kind::Work(permission) => Role::Work(permission),
-            };
-            let opening = Opening {
+            let this = self.me.upgrade().unwrap();
+            state.keep(tokio::spawn(this.open(id)));
+        }
+    }
+
+    async fn tools(&self) -> T3Tools {
+        if let Some(connection) = self.t3().connection
+            && let Ok(Ok(listed)) = timeout(LISTING, connection.tools()).await
+        {
+            *self.tools.lock().unwrap() = listed;
+        }
+        T3Tools { direct: self.me.clone(), listed: self.tools.lock().unwrap().clone() }
+    }
+
+    async fn open(self: Arc<Self>, id: String) {
+        let tools = self.tools().await;
+        let lacks_tools = tools.listed.is_empty();
+        let opening = {
+            let state = self.lock();
+            let saved = &state.threads[&id].saved;
+            Opening {
                 conversation: id.clone(),
                 is_resuming: saved.has_begun,
                 folder: saved.folder.clone(),
                 model: (&saved.model).into(),
-                role,
-            };
-            let this = self.me.upgrade().unwrap();
-            state.keep(tokio::spawn(this.open(id, opening)));
-        }
-    }
-
-    async fn open(self: Arc<Self>, id: String, opening: Opening) {
+                tools: Arc::new(tools),
+            }
+        };
         let opened = self.agent.open(opening).await;
         let mut state = self.lock();
         if state.is_closed {
@@ -612,6 +511,7 @@ impl Direct {
             Ok(Session { commands, happenings }) => {
                 thread.program = Program::Open { commands, generation, idle_since: None };
                 thread.refusal = None;
+                thread.lacks_tools = lacks_tools;
                 let this = self.clone();
                 state.keep(tokio::spawn(this.pump(id.clone(), generation, happenings)));
                 self.deliver(&mut state, &id);
@@ -768,12 +668,14 @@ impl Direct {
     fn settle(&self, state: &mut State, id: &str) {
         let thread = state.threads.get_mut(id).unwrap();
         let is_quiet = thread.is_quiet();
+        // One that's connected but lacks T3 Code's tools looks for them again at the next message.
+        let looks_again = thread.lacks_tools && self.t3().connection.is_some();
         let Program::Open { generation, idle_since, .. } = &mut thread.program else { return };
         match (is_quiet, *idle_since) {
             (true, None) => {
                 let (since, generation, id) = (Instant::now(), *generation, id.to_string());
                 *idle_since = Some(since);
-                let (this, idle) = (self.me.clone(), self.limits.idle);
+                let (this, idle) = (self.me.clone(), if looks_again { Duration::ZERO } else { self.limits.idle });
                 tokio::spawn(async move {
                     tokio::time::sleep(idle).await;
                     let Some(this) = this.upgrade() else { return };
@@ -833,13 +735,33 @@ impl Direct {
 
 impl Provider for Direct {
     fn can(&self) -> Capabilities {
-        Capabilities { archives: true, other_computers: false, is_quick: true, images: true, asks_here: true }
+        let other_computers = self.t3().can().other_computers;
+        Capabilities { archives: true, other_computers, is_quick: true, images: true, asks_here: true }
     }
 
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {
         async move {
             let changes = self.changes.subscribe();
-            let started = self.create(&mut self.lock(), new, Kind::Bot);
+            let (id, run) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+            let now = Timestamp::now().to_string();
+            let saved = Saved {
+                id: id.clone(),
+                title: new.title.into(),
+                folder: new.folder.into(),
+                model: new.model.into(),
+                created_at: now.clone(),
+                updated_at: now,
+                archived: false,
+                has_begun: false,
+                runs: vec![],
+                messages: vec![],
+            };
+            {
+                let mut state = self.lock();
+                state.threads.insert(id.clone(), Thread::new(saved));
+                self.begin(&mut state, &id, run.clone(), new.message.into(), vec![]);
+            }
+            let started = Started { thread_id: id, run_id: Some(run) };
             self.opened(&started, changes).await?;
             Ok(started)
         }
@@ -850,8 +772,11 @@ impl Provider for Direct {
         &'a self, thread: &'a ThreadRef, message: &'a str, mode: Mode, images: &'a [ChatImage],
     ) -> BoxFuture<'a, Result<Started>> {
         async move {
+            if !self.is_own(thread) {
+                return self.t3().send_to(thread, message, mode, images).await;
+            }
             let changes = self.changes.subscribe();
-            let started = self.accept(here(thread)?, message, mode, images.to_vec())?;
+            let started = self.accept(&thread.id, message, mode, images.to_vec())?;
             self.opened(&started, changes).await?;
             Ok(started)
         }
@@ -860,11 +785,14 @@ impl Provider for Direct {
 
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>> {
         async move {
+            if !self.is_own(thread) {
+                return self.t3().show(thread, messages).await;
+            }
             let mut state = self.lock();
-            let found = state.thread(here(thread)?)?;
+            let found = state.thread(&thread.id)?;
             match &found.refusal {
                 // What was said is still here, but a bot can't go on without the agent's side of it.
-                Some(gone @ Error::MissingThread(_)) if !found.is_work() => Err(gone.clone()),
+                Some(gone @ Error::MissingThread(_)) => Err(gone.clone()),
                 _ => Ok(found.snapshot(messages)),
             }
         }
@@ -873,20 +801,15 @@ impl Provider for Direct {
 
     fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>> {
         async move {
-            let mut state = self.lock();
-            let requests = &state.thread(here(thread)?)?.requests;
-            let questions = requests.iter().filter_map(|(_, request)| match &request.ask {
-                Ask::Questions(asked) => Some(Question { request: request.id.clone(), asked: asked.clone() }),
-                Ask::Approval { .. } => None,
-            });
-            Ok(questions.collect())
+            // A bot asks in its own words, so all that waits in its conversation are approvals.
+            if self.is_own(thread) { Ok(vec![]) } else { self.t3().questions(thread).await }
         }
         .boxed()
     }
 
     fn configure<'a>(&'a self, thread: &'a ThreadRef, model: &'a BrainModel) -> BoxFuture<'a, Result<()>> {
         async move {
-            let (mut state, id) = (self.lock(), here(thread)?);
+            let (mut state, id) = (self.lock(), &thread.id);
             let found = state.thread(id)?;
             found.saved.model = model.into();
             if let Program::Open { commands, .. } = &found.program {
@@ -900,7 +823,7 @@ impl Provider for Direct {
 
     fn archive<'a>(&'a self, thread: &'a ThreadRef, is_archived: bool) -> BoxFuture<'a, Result<()>> {
         async move {
-            let (mut state, id) = (self.lock(), here(thread)?);
+            let (mut state, id) = (self.lock(), &thread.id);
             state.thread(id)?.saved.archived = is_archived;
             state.changed(id);
             Ok(())
@@ -924,39 +847,8 @@ fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     thread.touch();
 }
 
-/// Answers only for questions, allowing only for approvals, and declining for either.
-fn fits(ask: &Ask, reply: &Reply) -> Result<()> {
-    match (ask, reply) {
-        (_, Reply::Decline) | (Ask::Approval { .. }, Reply::Allow) => Ok(()),
-        (Ask::Questions(_), Reply::Allow) => Err(Error::new("It asks questions, so answer them or decline.")),
-        (Ask::Approval { .. }, Reply::Answers(_)) => Err(Error::new("It asks for approval, not answers.")),
-        (Ask::Questions(asked), Reply::Answers(answers)) => {
-            let ids: Vec<_> = asked.iter().map(|asked| asked.id.as_str()).collect();
-            if let Some(unknown) = answers.keys().find(|id| !ids.contains(&id.as_str())) {
-                return Err(Error::new(format!("There's no question {unknown}. The questions are {}.", ids.join(", "))));
-            }
-            if let Some(left) = ids.iter().find(|id| answers.get(**id).is_none_or(Vec::is_empty)) {
-                return Err(Error::new(format!("Question {left} has no answer yet. Answer every question.")));
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Only threads on this computer are run directly.
-fn here(thread: &ThreadRef) -> Result<&str> {
-    match thread.environment {
-        Some(_) => Err(Error::new("Threads run on this computer only.")),
-        None => Ok(&thread.id),
-    }
-}
-
 fn missing(id: &str) -> Error {
     Error::MissingThread(format!("Thread {id} is no longer available."))
-}
-
-fn is_same(one: &Path, other: &Path) -> bool {
-    one == other || fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).ok() == Some(one))
 }
 
 /// Every thread in the folder. A file that can't be read is left alone. What was going on when T3Bot ended

@@ -1,17 +1,21 @@
-//! Running the agents without T3 Code. See `t3bot_core::direct`.
+//! Running the bots' own conversations outside T3 Code. See `t3bot_core::direct`.
 //!
-//! The two routes share nothing. Each bot has a conversation on both, and only the one in use is in the roster. The
-//! settings keep T3 Code's where they always were, so a T3Bot without this feature finds them.
+//! Each bot has a conversation on both routes, and only the one in use is in the roster. The settings keep T3 Code's
+//! where they always were, so a T3Bot without this feature finds them. The threads bots work with are the same ones.
 
-use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::BTreeMap, mem, rc::Rc, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use t3bot_core::{
     Result,
     brain_model::BrainModel,
-    direct::{Agent, Ask, Permission, Reply, claude::Claude, threads::Direct},
-    overview::Overview,
+    client::T3Client,
+    direct::{
+        Agent, Reply, Request,
+        claude::Claude,
+        threads::{Direct, Waiting},
+    },
     roster::{Profile, Roster},
 };
 
@@ -22,18 +26,14 @@ use crate::view::{Approval, Phase};
 #[serde(rename_all = "camelCase", default)]
 pub struct Saved {
     is_on: bool,
-    permission: Permission,
-    projects: Vec<String>,
     parked: Parked,
 }
 
-/// What belongs to the route that isn't in use.
+/// The bots' conversations on the route that isn't in use.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Parked {
     bots: BTreeMap<String, Conversation>,
-    /// The threads the user is waiting for, the way `Watcher` saves them.
-    watches: Option<Value>,
 }
 
 /// Everything in a `Profile` that is about its thread.
@@ -50,8 +50,7 @@ struct Conversation {
 
 impl Parked {
     /// Puts the other route's conversations in the roster, and parks the ones that were there.
-    fn swap(&mut self, roster: &mut Roster, watches: &mut Option<Value>) {
-        mem::swap(&mut self.watches, watches);
+    fn swap(&mut self, roster: &mut Roster) {
         let ids: Vec<_> = roster.bots().iter().map(|bot| bot.id.clone()).collect();
         self.bots.retain(|id, _| ids.contains(id));
         for id in ids {
@@ -70,28 +69,24 @@ impl Parked {
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
         self.parked = saved.parked;
-        let agents = &mut self.view.agents;
-        (agents.is_direct, agents.permission, agents.projects) = (saved.is_on, saved.permission, saved.projects);
+        self.view.agents.is_direct = saved.is_on;
         if saved.is_on {
-            self.parked.swap(&mut self.view.roster, &mut self.watches);
+            self.parked.swap(&mut self.view.roster);
         }
     }
 
-    /// What to save: T3 Code's side of the bots and their watches, and everything about this route.
-    pub(super) fn saved(&self) -> (Roster, Option<Value>, Saved) {
-        let (mut roster, mut watches, mut parked) = (self.view.roster.clone(), self.watches.clone(), self.parked.clone());
-        let agents = &self.view.agents;
-        if agents.is_direct {
-            parked.swap(&mut roster, &mut watches);
+    /// What to save: T3 Code's side of the bots, and everything about this route.
+    pub(super) fn saved(&self) -> (Roster, Saved) {
+        let (mut roster, mut parked, is_on) = (self.view.roster.clone(), self.parked.clone(), self.view.agents.is_direct);
+        if is_on {
+            parked.swap(&mut roster);
         }
-        let saved = Saved { is_on: agents.is_direct, permission: agents.permission, projects: agents.projects.clone(), parked };
-        (roster, watches, saved)
+        (roster, Saved { is_on, parked })
     }
 }
 
 impl Bots {
-    /// Takes every bot to its conversation on the other route and starts over there. What threads are doing on
-    /// this one goes on.
+    /// Takes every bot to its conversation on the other route and starts over there.
     pub(super) fn run_directly(self: &Rc<Self>, on: bool) {
         {
             let state = self.now();
@@ -121,14 +116,14 @@ impl Bots {
                 *state.restarts.entry(bot.id.clone()).or_default() += 1;
             }
             state.view.agents.is_direct = on;
-            state.parked.swap(&mut state.view.roster, &mut state.watches);
+            state.parked.swap(&mut state.view.roster);
         }
         self.save();
         self.load();
     }
 
     /// Finds Claude Code and returns its models.
-    pub(super) async fn reach_agents(self: &Rc<Self>) -> Result<Vec<BrainModel>> {
+    pub(super) async fn reach_agents(self: &Rc<Self>, t3: T3Client) -> Result<Vec<BrainModel>> {
         {
             let agents = &mut self.change().view.agents;
             (agents.found, agents.problem) = (None, None);
@@ -142,57 +137,25 @@ impl Bots {
             self.change().view.agents.problem = Some(error.to_string());
         })?;
         self.change().view.agents.found = Some(found.name);
-        if self.now().direct.is_none() {
-            let direct = Direct::new(Arc::new(agent), &self.setup.support.join("direct"));
-            self.state.borrow_mut().direct = Some(direct.clone());
-            let this = self.clone();
-            self.spawn(async move { this.show_approvals(direct).await });
-        }
-        self.allow_projects();
-        let overview = self.now().direct.clone().map(Overview::direct);
-        self.change().overview = overview;
-        Ok(found.models)
-    }
-
-    fn allow_projects(&self) {
-        let state = self.now();
-        let agents = &state.view.agents;
-        if let Some(direct) = &state.direct {
-            direct.allow(agents.projects.iter().map(PathBuf::from).collect(), agents.permission);
-        }
-    }
-
-    pub(super) fn choose_permission(&self, permission: Permission) {
-        self.change().view.agents.permission = permission;
-        self.allow_projects();
-        self.save();
-    }
-
-    pub(super) fn add_project(&self, folder: String) {
-        {
-            let agents = &mut self.change().view.agents;
-            if agents.projects.contains(&folder) || !PathBuf::from(&folder).is_dir() {
-                return;
+        let known = self.now().direct.clone();
+        match known {
+            Some(direct) => direct.use_connection(t3.connection),
+            None => {
+                let direct = Direct::new(Arc::new(agent), t3, &self.setup.support.join("direct"));
+                self.state.borrow_mut().direct = Some(direct.clone());
+                let this = self.clone();
+                self.spawn(async move { this.show_approvals(direct).await });
             }
-            agents.projects.push(folder);
         }
-        self.allow_projects();
-        self.save();
-    }
-
-    pub(super) fn remove_project(&self, folder: &str) {
-        self.change().view.agents.projects.retain(|known| known != folder);
-        self.allow_projects();
-        self.save();
+        Ok(found.models)
     }
 
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         loop {
-            let approvals = direct.waiting().into_iter().filter_map(|waiting| {
-                let Ask::Approval { tool, input, about } = waiting.request.ask else { return None };
-                let (thread, title, request) = (waiting.thread, waiting.title, waiting.request.id);
-                Some(Approval { thread, title, request, tool, input: written(&input), about })
+            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request }| {
+                let Request { id, tool, input, about } = request;
+                Approval { thread, title, request: id, tool, input: written(&input), about }
             });
             let approvals = approvals.collect();
             if self.now().view.agents.approvals != approvals {
@@ -204,12 +167,8 @@ impl Bots {
         }
     }
 
-    pub(super) fn quit(self: &Rc<Self>, sure: bool) {
-        let direct = self.now().direct.clone();
-        if !sure && direct.as_ref().is_some_and(|direct| direct.is_busy()) {
-            return (self.tell)(Change::AskToQuit);
-        }
-        let this = self.clone();
+    pub(super) fn quit(self: &Rc<Self>) {
+        let (this, direct) = (self.clone(), self.now().direct.clone());
         self.spawn(async move {
             if let Some(direct) = direct {
                 direct.close().await;
@@ -253,17 +212,15 @@ mod tests {
         let mut max = Profile { thread: Some("t3 max".into()), home: Some("pc".into()), ..Profile::new("Max", "Alfie") };
         max.model = Some("codex/gpt".into());
         let before = Roster::new(max.clone());
-        let (mut roster, mut watches, mut parked) = (before.clone(), Some(json!(["a thread"])), Parked::default());
-        parked.swap(&mut roster, &mut watches);
+        let (mut roster, mut parked) = (before.clone(), Parked::default());
+        parked.swap(&mut roster);
         assert_eq!((&roster.current().thread, &roster.current().home, &roster.current().model), (&None, &None, &None));
-        assert_eq!(watches, None);
         roster.current_mut().thread = Some("direct max".into());
         roster.current_mut().name = "Maxine".into();
 
-        parked.swap(&mut roster, &mut watches);
+        parked.swap(&mut roster);
         assert_eq!(roster.current(), &Profile { name: "Maxine".into(), ..max });
-        assert_eq!(watches, Some(json!(["a thread"])));
-        parked.swap(&mut roster, &mut watches);
+        parked.swap(&mut roster);
         assert_eq!(roster.current().thread.as_deref(), Some("direct max"));
     }
 

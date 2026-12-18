@@ -213,14 +213,7 @@ pub fn shots() -> Vec<Shot> {
         const TALL: (u32, u32) = (470, 820);
         let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
-            agents: Agents {
-                is_direct: true,
-                found: found.map(Into::into),
-                problem: problem.map(Into::into),
-                permission: t3bot_core::direct::Permission::AcceptEdits,
-                projects: vec!["/Users/sam/Code/t3bot".into(), "/Users/sam/Code/Website".into()],
-                approvals,
-            },
+            agents: Agents { is_direct: true, found: found.map(Into::into), problem: problem.map(Into::into), approvals },
             ..view
         };
         let ask = |at: usize, title: &str, tool: &str, input: &str, about: Option<&str>| Approval {
@@ -231,7 +224,7 @@ pub fn shots() -> Vec<Shot> {
             input: input.into(),
             about: about.map(Into::into),
         };
-        let short = vec![ask(1, "Dashboard", "Bash", "npm test", Some("Run the dashboard tests"))];
+        let short = vec![ask(1, "T3Bot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
         // Hidden characters among them, which the card writes out.
         let script = [
             "#!/bin/sh",
@@ -247,9 +240,9 @@ pub fn shots() -> Vec<Shot> {
         .join("\n")
             + &"\nnpm test -- --runInBand".repeat(8);
         let long = vec![
-            ask(1, "Fix the occasional login failure on the main branch", "Bash", script.as_str(), None),
-            ask(2, "Dashboard", "Edit", "src/theme.ts", None),
-            ask(3, "Login screen", "WebFetch", "https://example.com", None),
+            ask(1, "Waffle", "Bash", script.as_str(), None),
+            ask(2, "Zebra", "Edit", "src/theme.ts", None),
+            ask(3, "T3Bot", "Write", "notes.txt", None),
         ];
         let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
         shot("direct", "settings", TALL, false, None, direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]));

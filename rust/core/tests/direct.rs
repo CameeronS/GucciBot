@@ -1,22 +1,27 @@
-//! Threads that T3Bot runs itself, with a scripted agent in place of a real program.
+//! The bots' conversations that T3Bot runs itself, with a scripted agent in place of a real program.
+
+mod support;
 
 use std::{
-    collections::BTreeMap,
-    fs,
+    env, fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
+use support::TestServer;
 use t3bot_core::{
     Error, Result,
     brain_model::BrainModel,
-    client::{Asked, Choice, Snapshot, Started},
+    client::{Snapshot, Started, T3Client},
     connection::Mode,
     direct::{
-        Agent, Ask, Command, Ending, Found, Happening, Opening, Permission, Reply, Request, Role, Session,
+        Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session,
         threads::{Direct, Limits},
     },
     orders::ThreadRef,
@@ -78,10 +83,6 @@ impl Program {
 }
 
 impl Agent for Script {
-    fn permissions(&self) -> &'static [Permission] {
-        &[Permission::Ask, Permission::Auto]
-    }
-
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async { Ok(Found { name: "Script 1.0".into(), models: vec![model("sonnet"), model("opus")] }) }.boxed()
     }
@@ -113,10 +114,9 @@ impl Setup {
         let folder = tempfile::tempdir().unwrap();
         let (opened, programs) = mpsc::unbounded_channel();
         let agent = Arc::new(Script { opened, failures: Mutex::new(vec![]) });
-        let direct = Direct::with_limits(agent.clone(), &folder.path().join("threads"), limits);
+        let direct = Direct::with_limits(agent.clone(), t3_code(), &folder.path().join("threads"), limits);
         let project = folder.path().join("app");
         fs::create_dir_all(&project).unwrap();
-        direct.allow(vec![project.clone()], Permission::Ask);
         Self { direct, programs, agent, folder, project }
     }
 
@@ -126,24 +126,21 @@ impl Setup {
 
     /// The same threads, as T3Bot finds them after a restart.
     fn restarted(&self) -> Arc<Direct> {
-        let direct = Direct::new(self.agent.clone(), &self.folder.path().join("threads"));
-        direct.allow(vec![self.project.clone()], Permission::Ask);
-        direct
+        Direct::new(self.agent.clone(), t3_code(), &self.folder.path().join("threads"))
     }
 
-    async fn launch(&self, message: &str) -> Started {
+    async fn start(&self, message: &str) -> Result<Started> {
         let model = model("sonnet");
-        let new = NewThread { folder: &self.project, title: "Fix the app", model: &model, message };
-        self.direct.launch(new).unwrap()
+        self.direct.start(NewThread { folder: &self.project, title: "Fix the app", model: &model, message }).await
     }
 
     async fn program(&mut self) -> Program {
         timeout(PATIENCE, self.programs.recv()).await.expect("no program opened").unwrap()
     }
 
-    /// A thread whose first turn has begun, and its program.
+    /// A conversation whose first turn has begun, and its program.
     async fn busy(&mut self) -> (Started, Program) {
-        let started = self.launch("Fix it").await;
+        let started = self.start("Fix it").await.unwrap();
         let mut program = self.program().await;
         assert_eq!(program.next().await, say("Fix it"));
         program.says(Happening::Began);
@@ -154,6 +151,11 @@ impl Setup {
     async fn send(&self, thread: &str, message: &str, mode: Mode) -> Started {
         self.direct.send(&chat(thread), message, mode, &[]).await.unwrap()
     }
+}
+
+/// Not connected, and none of these tests run the command.
+fn t3_code() -> T3Client {
+    T3Client::new(Some(env::current_exe().unwrap())).unwrap()
 }
 
 fn say(text: &str) -> Command {
@@ -183,30 +185,19 @@ fn line(role: &str, run: &Option<String>, text: &str) -> (String, String, String
     (role.into(), run.clone().unwrap(), text.into())
 }
 
-fn question(id: &str) -> Request {
-    let options = vec![Choice { label: "Blue".into() }, Choice { label: "Green".into() }];
-    let asked = Asked { id: "colour".into(), question: "Which colour?".into(), options, multi_select: false };
-    Request { id: id.into(), ask: Ask::Questions(vec![asked]) }
-}
-
 fn approval(id: &str) -> Request {
-    Request { id: id.into(), ask: Ask::Approval { tool: "Bash".into(), input: json!({"command": "rm -r build"}), about: None } }
-}
-
-fn answer(text: &str) -> Reply {
-    Reply::Answers(BTreeMap::from([("colour".into(), vec![text.into()])]))
+    Request { id: id.into(), tool: "Bash".into(), input: json!({"command": "rm -r build"}), about: None }
 }
 
 #[tokio::test]
 async fn a_message_runs_at_once_and_its_text_shows_while_it_streams() {
     let mut setup = Setup::usual();
-    let started = setup.launch("Fix it").await;
+    let started = setup.start("Fix it").await.unwrap();
     let mut program = setup.program().await;
     assert_eq!(program.opening.conversation, started.thread_id);
     assert!(!program.opening.is_resuming);
-    assert!(matches!(program.opening.role, Role::Work(Permission::Ask)));
+    assert!(!program.opening.is_resuming);
     assert_eq!(program.next().await, say("Fix it"));
-    assert!(setup.direct.is_busy());
 
     program.says(Happening::Began);
     program.text("m1", "Hel");
@@ -222,29 +213,6 @@ async fn a_message_runs_at_once_and_its_text_shows_while_it_streams() {
     let expected = [line("user", run, "Fix it"), line("assistant", run, "Hello."), line("assistant", run, "Done.")];
     assert_eq!(said(&now), expected);
     assert_eq!(said(&setup.direct.show(&chat(&started.thread_id), 1).await.unwrap()), [line("assistant", run, "Done.")]);
-    assert!(!setup.direct.is_busy());
-}
-
-#[tokio::test]
-async fn threads_only_work_in_the_projects_the_user_allowed() {
-    let mut setup = Setup::usual();
-    let elsewhere = setup.folder.path().join("elsewhere");
-    let model = model("sonnet");
-    let new = |message| NewThread { folder: &elsewhere, title: "Sneaky", model: &model, message };
-    assert!(setup.direct.launch(new("Hi")).is_err());
-    assert!(setup.programs.try_recv().is_err());
-
-    let bot = setup.direct.start(new("You are a bot.")).await.unwrap();
-    let program = setup.program().await;
-    assert!(matches!(program.opening.role, Role::Bot(_)));
-    assert_eq!(program.opening.folder, elsewhere);
-    let projects: Vec<_> = setup.direct.projects().into_iter().map(|project| project.workspace_root.unwrap()).collect();
-    assert_eq!(projects, [setup.project.to_string_lossy()]);
-
-    let work = setup.launch("Fix it").await;
-    let threads: Vec<_> = setup.direct.threads().into_iter().map(|thread| thread.thread_id).collect();
-    assert_eq!(threads, [work.thread_id]);
-    assert!(!threads.contains(&bot.thread_id));
 }
 
 #[tokio::test]
@@ -307,7 +275,6 @@ async fn the_agent_starting_by_itself_makes_a_new_run() {
     program.says(Happening::Finished(Ending::Completed));
     let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
     assert_eq!(now.thread.pending_background_tasks.map(|tasks| tasks.len()), Some(1));
-    assert!(setup.direct.is_busy());
 
     program.says(Happening::Background(0));
     program.says(Happening::Began);
@@ -318,50 +285,27 @@ async fn the_agent_starting_by_itself_makes_a_new_run() {
 }
 
 #[tokio::test]
-async fn a_question_keeps_the_turn_running_until_it_is_answered() {
-    let mut setup = Setup::usual();
-    let (started, mut program) = setup.busy().await;
-    let (direct, thread) = (&setup.direct, &started.thread_id);
-    let mut changes = direct.changes();
-    changes.mark_unchanged();
-    program.says(Happening::Asks(question("r1")));
-    let now = until(direct, thread, |now| now.thread.pending_request_count == Some(1)).await;
-    assert_eq!(now.thread.status, "running");
-    assert!(changes.has_changed().unwrap());
-    let questions = direct.questions(&chat(thread)).await.unwrap();
-    assert_eq!((questions.len(), questions[0].request.as_str()), (1, "r1"));
-
-    assert!(direct.respond(thread, "r1", Reply::Allow).is_err());
-    let wrong = Reply::Answers(BTreeMap::from([("size".into(), vec!["Big".into()])]));
-    assert!(direct.respond(thread, "r1", wrong).is_err());
-    direct.respond(thread, "r1", answer("Blue")).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "r1".into(), reply: answer("Blue") });
-    let now = direct.show(&chat(thread), 1).await.unwrap();
-    assert_eq!(now.thread.pending_request_count, Some(0));
-    assert!(direct.respond(thread, "r1", answer("Blue")).is_err());
-}
-
-#[tokio::test]
 async fn nothing_is_allowed_unless_the_user_allows_it() {
     let mut setup = Setup::usual();
     let (started, mut program) = setup.busy().await;
     let (direct, thread) = (&setup.direct, &started.thread_id);
     program.says(Happening::Asks(approval("a1")));
     program.says(Happening::Asks(approval("a2")));
-    program.says(Happening::Asks(question("q1")));
-    until(direct, thread, |now| now.thread.pending_request_count == Some(3)).await;
+    program.says(Happening::Asks(approval("a3")));
+    let now = until(direct, thread, |now| now.thread.pending_request_count == Some(3)).await;
+    assert_eq!(now.thread.status, "running");
     let waiting: Vec<_> = direct.waiting().into_iter().map(|waiting| (waiting.title, waiting.request.id)).collect();
     let title = "Fix the app".to_string();
-    assert_eq!(waiting, [(title.clone(), "a1".into()), (title.clone(), "a2".into()), (title, "q1".into())]);
-    assert_eq!(direct.questions(&chat(thread)).await.unwrap().len(), 1);
+    assert_eq!(waiting, [(title.clone(), "a1".into()), (title.clone(), "a2".into()), (title, "a3".into())]);
+    assert!(direct.questions(&chat(thread)).await.unwrap().is_empty());
 
-    assert!(direct.respond(thread, "a1", answer("Blue")).is_err());
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
     direct.respond(thread, "a1", Reply::Allow).unwrap();
     assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Allow });
-    direct.respond(thread, "q1", Reply::Decline).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "q1".into(), reply: Reply::Decline });
+    direct.respond(thread, "a3", Reply::Decline).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Decline });
+    assert!(direct.respond(thread, "a1", Reply::Allow).is_err());
 
     program.says(Happening::Withdrawn("a2".into()));
     until(direct, thread, |now| now.thread.pending_request_count == Some(0)).await;
@@ -421,31 +365,13 @@ async fn words_the_agent_got_during_a_turn_get_their_own_turn_before_what_was_qu
 }
 
 #[tokio::test]
-async fn interrupting_waits_until_the_turn_has_stopped() {
-    let mut setup = Setup::usual();
-    let (started, mut program) = setup.busy().await;
-    let agent = async {
-        assert_eq!(program.next().await, Command::Interrupt);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        program.says(Happening::Gone(None));
-    };
-    let (stopped, ()) = tokio::join!(setup.direct.interrupt(&started.thread_id), agent);
-    stopped.unwrap();
-    let now = setup.direct.show(&chat(&started.thread_id), 1).await.unwrap();
-    assert_eq!(now.thread.status, "interrupted");
-}
-
-#[tokio::test]
 async fn a_first_opening_that_failed_is_not_resumed() {
     let mut setup = Setup::usual();
     *setup.agent.failures.lock().unwrap() = vec![Error::new("It isn't signed in.")];
-    let model = model("sonnet");
-    let new = NewThread { folder: &setup.project, title: "Fix the app", model: &model, message: "Fix it" };
-    let thread = setup.direct.launch(new).unwrap().thread_id;
-    let now = until(&setup.direct, &thread, |now| now.thread.status == "failed").await;
-    assert_eq!(now.messages.last().unwrap().text, "It isn't signed in.");
+    assert_eq!(setup.start("Fix it").await.map(drop), Err(Error::new("It isn't signed in.")));
 
-    setup.send(&thread, "Again", Mode::Queue).await;
+    let file = fs::read_dir(setup.folder.path().join("threads")).unwrap().next().unwrap().unwrap().path();
+    setup.send(file.file_stem().unwrap().to_str().unwrap(), "Again", Mode::Queue).await;
     let mut program = setup.program().await;
     assert!(!program.opening.is_resuming);
     assert_eq!(program.next().await, say("Again"));
@@ -478,7 +404,6 @@ async fn an_idle_program_closes_unless_work_runs_in_the_background() {
     program.says(Happening::Asks(approval("a1")));
     let now = until(&setup.direct, &started.thread_id, |now| now.thread.pending_request_count == Some(1)).await;
     assert_eq!(now.thread.status, "completed");
-    assert!(setup.direct.is_busy());
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
 
@@ -504,7 +429,7 @@ async fn only_so_many_programs_are_open_at_once() {
     assert!(idle.is_closed().await);
 
     // With every program busy, the next waits its turn.
-    let waiting = setup.launch("Wait").await;
+    let waiting = setup.start("Wait").await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let now = setup.direct.show(&chat(&waiting.thread_id), 1).await.unwrap();
     assert_eq!((now.thread.status.as_str(), &now.thread.latest_run_id), ("queued", &waiting.run_id));
@@ -526,15 +451,13 @@ async fn quitting_ends_every_program() {
     assert!(program.happenings.is_closed());
     let now = setup.direct.show(&chat(&started.thread_id), 1).await.unwrap();
     assert_eq!(now.thread.status, "interrupted");
-    assert!(!setup.direct.is_busy());
 }
 
 #[tokio::test]
 async fn quitting_ends_a_program_that_is_still_opening() {
     let mut setup = Setup::usual();
-    let started = setup.launch("Fix it").await;
+    assert!(setup.start("Fix it").now_or_never().is_none());
     setup.direct.close().await;
-    _ = setup.direct.send(&chat(&started.thread_id), "Anyone there?", Mode::Queue, &[]).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(setup.programs.try_recv().is_err());
 }
@@ -544,9 +467,8 @@ async fn threads_go_on_after_a_restart() {
     let mut setup = Setup::usual();
     let (started, program) = setup.busy().await;
     let thread = &started.thread_id;
-    setup.direct.rename(thread, "Fix the login").unwrap();
     program.text("m1", "Looking.");
-    program.says(Happening::Asks(question("q1")));
+    program.says(Happening::Asks(approval("a1")));
     until(&setup.direct, thread, |now| now.thread.pending_request_count == Some(1)).await;
     let broken = setup.folder.path().join("threads").join("broken.json");
     fs::write(&broken, "{").unwrap();
@@ -554,12 +476,11 @@ async fn threads_go_on_after_a_restart() {
     let direct = setup.restarted();
     let now = direct.show(&chat(thread), 50).await.unwrap();
     assert_eq!(now.thread.status, "interrupted");
-    assert_eq!(now.thread.title.as_deref(), Some("Fix the login"));
+    assert_eq!(now.thread.title.as_deref(), Some("Fix the app"));
     assert_eq!(now.thread.pending_request_count, Some(0));
     let run = &started.run_id;
     assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "Looking.")]);
     assert_eq!(fs::read_to_string(&broken).unwrap(), "{");
-    assert_eq!(direct.threads().len(), 1);
 
     direct.send(&chat(thread), "Go on", Mode::Queue, &[]).await.unwrap();
     let program = setup.program().await;
@@ -567,61 +488,98 @@ async fn threads_go_on_after_a_restart() {
     assert_eq!(program.opening.folder, setup.project);
 }
 
+// MARK: T3 Code
+
+/// T3 Code with two tools, one on each page of the list, unless it's closed.
+async fn t3_code_with_tools(is_open: Arc<AtomicBool>) -> TestServer {
+    TestServer::scripted(move |request| {
+        if !is_open.load(SeqCst) {
+            return Some((503, "application/json", String::new()));
+        }
+        let result = match (request.method().as_str(), request.json()["params"]["cursor"].as_str()) {
+            ("tools/list", None) => json!({"tools": [{"name": "t3_thread_launch"}], "nextCursor": "more"}),
+            ("tools/list", Some("more")) => json!({"tools": [{"name": "t3_queue", "_meta": {"kept": true}}]}),
+            ("tools/call", _) if request.tool() == "t3_thread_launch" => {
+                json!({"content": [{"type": "text", "text": "No such project."}], "isError": true, "structuredContent": {"a": 1}})
+            }
+            _ => return None,
+        };
+        Some((200, "application/json", json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string()))
+    })
+    .await
+}
+
+fn names(program: &Program) -> Vec<String> {
+    program.opening.tools.list().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect()
+}
+
 #[tokio::test]
-async fn bots_can_work_with_threads_but_never_approve() {
+async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
+    let server = t3_code_with_tools(Arc::new(true.into())).await;
     let mut setup = Setup::usual();
-    let model = model("sonnet");
-    let bot_folder = setup.folder.path().join("bot");
-    let new = NewThread { folder: &bot_folder, title: "Max", model: &model, message: "You are Max." };
-    let bot = setup.direct.start(new).await.unwrap();
-    let Role::Bot(tools) = setup.program().await.opening.role else { panic!("a bot got no tools") };
-    let names: Vec<_> = tools.list().iter().map(|tool| tool["name"].as_str().unwrap().to_string()).collect();
-    let all = ["t3_project_list", "t3_thread_list", "t3_thread_launch", "t3_thread_read"];
-    let all = [&all[..], &["t3_thread_update", "t3_thread_interrupt", "t3_pending_request"]].concat();
-    assert_eq!(names, all);
-    let call = |name: &'static str, arguments: Value| {
-        let tools = tools.clone();
-        async move { tools.call(name, arguments).await.map(|text| serde_json::from_str::<Value>(&text).unwrap()) }
-    };
+    setup.direct.use_connection(Some(server.connection()));
+    let (_, program) = setup.busy().await;
+    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue"]);
+    let tools = &program.opening.tools;
+    let notes: Vec<_> = tools.list().iter().map(|tool| tool["_meta"].clone()).collect();
+    assert_eq!(notes, [json!({"anthropic/alwaysLoad": true}), json!({"kept": true})], "it sees the usual ones in full");
 
-    let project = setup.project.to_string_lossy().to_string();
-    let projects = call("t3_project_list", json!({})).await.unwrap();
-    assert_eq!(projects["projects"][0]["id"], project.as_str());
-    let launch = |arguments| call("t3_thread_launch", arguments);
-    let error = launch(json!({"projectId": "nowhere", "title": "X", "message": "Hi"})).await.unwrap_err();
-    assert!(error.to_string().contains("no project nowhere"), "{error}");
-    assert!(launch(json!({"projectId": project, "title": "X", "message": "Hi", "model": "gpt"})).await.is_err());
+    let arguments = json!({"projectId": "web", "title": "Fix it", "message": "Please"});
+    let result = tools.call("t3_thread_launch", arguments.clone()).await.unwrap();
+    assert_eq!((&result["isError"], &result["structuredContent"]), (&json!(true), &json!({"a": 1})), "unchanged: {result}");
+    assert_eq!(server.calls("t3_thread_launch")[0].args(), arguments);
 
-    let launched = launch(json!({"projectId": project, "title": "Login", "message": "Fix the login"})).await.unwrap();
-    let mut program = setup.program().await;
-    assert!(matches!(program.opening.role, Role::Work(Permission::Ask)));
-    assert_eq!(program.opening.model, BrainModel { fast_option: None, ..model.clone() });
-    assert_eq!(program.next().await, say("Fix the login"));
-    let thread = launched["threadId"].as_str().unwrap();
-    launch(json!({"projectId": "app", "title": "Other", "message": "Hi", "model": "opus"})).await.unwrap();
-    assert_eq!(setup.program().await.opening.model, self::model("opus"));
+    setup.direct.use_connection(None);
+    let error = tools.call("t3_queue", Value::Null).await.unwrap_err();
+    assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
+}
 
-    let listed = call("t3_thread_list", json!({})).await.unwrap();
-    let ids: Vec<_> = listed["threads"].as_array().unwrap().iter().map(|thread| thread["threadId"].clone()).collect();
-    assert!(ids.contains(&thread.into()) && !ids.contains(&bot.thread_id.clone().into()));
-    assert!(call("t3_thread_read", json!({"threadId": bot.thread_id})).await.is_err());
-    call("t3_thread_update", json!({"threadId": thread, "title": "Fix login"})).await.unwrap();
-    let read = call("t3_thread_read", json!({"threadId": thread})).await.unwrap();
-    assert_eq!((read["title"].as_str(), read["messages"][0]["text"].as_str()), (Some("Fix login"), Some("Fix the login")));
+#[tokio::test]
+async fn a_bot_gets_the_tools_once_t3_code_is_there() {
+    let is_open = Arc::new(AtomicBool::new(false));
+    let server = t3_code_with_tools(is_open.clone()).await;
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    assert_eq!(names(&program), ["t3_code_is_out_of_reach"]);
+    program.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty), "nothing to look for without a connection");
 
-    program.says(Happening::Asks(approval("a1")));
-    program.says(Happening::Asks(question("q1")));
-    until(&setup.direct, thread, |now| now.thread.pending_request_count == Some(2)).await;
-    let listed = call("t3_pending_request", json!({"action": "list"})).await.unwrap();
-    assert_eq!(listed["requests"].as_array().unwrap().len(), 2);
-    let respond = |request, answers| {
-        call("t3_pending_request", json!({"action": "respond", "threadId": thread, "requestId": request, "answers": answers}))
-    };
-    let error = respond("a1", json!({})).await.unwrap_err();
-    assert!(error.to_string().contains("Only the user can approve"), "{error}");
-    let read = call("t3_pending_request", json!({"action": "read", "threadId": thread, "requestId": "q1"})).await.unwrap();
-    assert_eq!(read["questions"][0]["options"], json!(["Blue", "Green"]));
-    respond("q1", json!({"colour": "Blue"})).await.unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "q1".into(), reply: answer("Blue") });
-    assert_eq!(setup.direct.waiting().len(), 1);
+    setup.direct.use_connection(Some(server.connection()));
+    assert!(program.is_closed().await);
+    for (opens, tools) in [(true, "t3_code_is_out_of_reach"), (false, "t3_thread_launch"), (false, "t3_thread_launch")] {
+        setup.send(&started.thread_id, "Again", Mode::Queue).await;
+        let mut program = setup.program().await;
+        assert!(program.opening.is_resuming);
+        assert_eq!(names(&program)[0], tools);
+        is_open.store(opens, SeqCst);
+        if tools == "t3_thread_launch" {
+            // With its tools it stays, so end it here.
+            program.says(Happening::Gone(None));
+            until(&setup.direct, &started.thread_id, |now| now.thread.status == "failed").await;
+            continue;
+        }
+        program.says(Happening::Began);
+        program.says(Happening::Finished(Ending::Completed));
+        assert!(program.is_closed().await, "the next message looks for them again");
+    }
+}
+
+#[tokio::test]
+async fn threads_that_are_not_bots_are_t3_codes() {
+    let server = TestServer::start().await;
+    let mut setup = Setup::usual();
+    let (started, _program) = setup.busy().await;
+    assert!(!setup.direct.can().other_computers);
+    setup.direct.use_connection(Some(server.connection()));
+    assert!(setup.direct.can().other_computers);
+
+    setup.send("dashboard", "Make it blue", Mode::Auto).await;
+    let far = ThreadRef { id: started.thread_id.clone(), environment: Some("pc".into()) };
+    setup.direct.send(&far, "Hi", Mode::Auto, &[]).await.unwrap();
+    let sent: Vec<_> = server.sends().iter().map(|call| call.args()["threadId"].clone()).collect();
+    assert_eq!(sent, ["dashboard", started.thread_id.as_str()]);
+    assert_eq!(setup.direct.show(&chat("dashboard"), 5).await.unwrap().messages.last().unwrap().text, "Received.");
+    setup.send(&started.thread_id, "Hi", Mode::Queue).await;
+    assert_eq!(server.sends().len(), 2, "a bot's own words stay here");
 }

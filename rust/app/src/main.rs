@@ -76,17 +76,6 @@ async fn pick_icon(window: WebviewWindow, bot: String) {
     }
 }
 
-/// Adds a folder that new threads may work in.
-#[cfg(feature = "direct")]
-#[tauri::command]
-async fn pick_folder(window: WebviewWindow) {
-    let Some(folder) = AsyncFileDialog::new().set_parent(&window).pick_folder().await else { return };
-    // A name that isn't text would come out as another folder.
-    if let Some(folder) = folder.path().to_str() {
-        window.state::<Bot>().act(Act::AddProject { folder: folder.into() });
-    }
-}
-
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
@@ -139,24 +128,7 @@ fn react(app: &AppHandle, change: Change) {
         Change::Front => windows::chat(&to),
         Change::Alert => windows::flash(&to),
         #[cfg(feature = "direct")]
-        Change::AskToQuit => ask_to_quit(to),
-        #[cfg(feature = "direct")]
         Change::Quit => to.exit(0),
-    });
-}
-
-#[cfg(feature = "direct")]
-fn ask_to_quit(app: AppHandle) {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
-    let dialog = AsyncMessageDialog::new()
-        .set_title("A thread is still working")
-        .set_description("Threads that run directly on this computer stop when T3Bot quits. You can pick them up again later.")
-        .set_buttons(MessageButtons::OkCancelCustom("Quit".into(), "Keep working".into()))
-        .show();
-    tauri::async_runtime::spawn(async move {
-        if dialog.await == MessageDialogResult::Custom("Quit".into()) {
-            app.state::<Bot>().quit(true);
-        }
     });
 }
 
@@ -257,8 +229,6 @@ fn main() {
             show_sidebar,
             pick_images,
             pick_icon,
-            #[cfg(feature = "direct")]
-            pick_folder,
             paste_image,
             copy,
             open_microphone_settings,

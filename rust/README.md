@@ -50,33 +50,36 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
-## Without T3 Code
+## Bots outside T3 Code
 
-A build can also run the coding agents itself, next to T3 Code. So far that's Claude Code. The releases don't have
-this: it's behind the `direct` feature, and a build that has it never updates itself, since a release would take it away.
+A build can also run the bots themselves without T3 Code. Each bot is then a Claude Code conversation that T3Bot runs,
+and the threads it starts are still ordinary T3 Code threads. The releases don't have this: it's behind the `direct`
+feature, and a build that has it never updates itself, since a release would take it away.
 
 ```sh
 T3BOT_DIRECT=1 ../scripts/build-app.sh                 # an app that has it
 cargo test --features direct                           # with a made-up claude
-cargo test -p t3bot --features direct direct::live -- --ignored --nocapture # with the real one, for two minutes
+cargo test -p t3bot --features direct direct::live -- --ignored --nocapture # with the real one, for a minute
 ```
 
-**Settings → General → Run agents with** chooses the route. T3 Code stays the default, and no `claude` starts until the
+**Settings → General → Run bots with** chooses the route. T3 Code stays the default, and no `claude` starts until the
 user picks the other one. Each bot has a conversation on both routes and goes on where it was after a switch. If
 Claude Code is missing, signed out or too different, the app says so and offers **Use T3 Code**.
 
 - It starts the `claude` the user installed, with the login that already has. T3Bot never signs in, and never reads or
   keeps a login. `T3BOT_CLAUDE` names another program to use.
-- Threads work in the folders the user adds under **Projects**, with Claude Code's own permission modes. When one
-  asks to do something, the window shows the whole request with **Allow once** and **Decline**. A bot can pass on the
-  user's answer to a question, but can't approve anything.
-- The threads are kept in `direct` in the app's folder, and their programs end with the app. At most six run at once,
-  and one that's idle for five minutes is closed until it's needed. Each takes about 215 MB.
-- Other computers, and the same bots on every computer, need T3 Code.
+- A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
+  that has to be there, and Claude Code never gets the key to it. Threads start with their project's own model and
+  permissions.
+- A bot may use those tools and the web. For anything else the window shows the whole request with **Allow once** and
+  **Decline**.
+- The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
+  once, and one that's idle for five minutes is closed until it's needed. Each takes about 215 MB.
+- The same bots on every computer needs T3 Code's route.
 
-`core/src/direct.rs` says what an agent is. `direct/claude.rs` runs Claude Code, `direct/threads.rs` keeps the threads
-for any agent, and `direct/tools.rs` has what a bot can do with them. `core/src/provider.rs` is what both routes are to
-the bots, and `core/tests/providers.rs` holds both to the same rules.
+`core/src/direct.rs` says what an agent is. `direct/claude.rs` runs Claude Code, `direct/threads.rs` keeps the
+conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
+are to the bots, and `core/tests/providers.rs` holds both to the same rules.
 
 ## The same bots on every computer
 

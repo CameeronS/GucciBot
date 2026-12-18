@@ -11,7 +11,7 @@ const most = 108;
 export function Composer({ view, bot, canAttach }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
-  const needsConnection = draft.images.length > 0 && !view.isConnected && !view.agents?.isDirect;
+  const needsConnection = draft.images.length > 0 && !view.isConnected && (!view.agents?.isDirect || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
@@ -92,7 +92,7 @@ export function Composer({ view, bot, canAttach }) {
   </div>`;
 }
 
-/** The oldest thing a thread waits for the user to allow. A new key for each makes a new card, so nothing done to
+/** The oldest thing a bot waits for the user to allow. A new key for each makes a new card, so nothing done to
  * one, such as a click or a focused button, carries over to the next. */
 export const Approvals = ({ approvals }) => html`
   <${Approval} key=${JSON.stringify([approvals[0].thread, approvals[0].request])} approval=${approvals[0]} more=${approvals.length - 1} />`;

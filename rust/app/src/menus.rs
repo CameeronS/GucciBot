@@ -179,7 +179,7 @@ pub fn choose(app: &AppHandle, id: &str) {
         "open" => windows::chat(app),
         "settings" => windows::settings(app),
         #[cfg(feature = "direct")]
-        "quit" => bot.quit(false),
+        "quit" => bot.quit(),
         #[cfg(not(feature = "direct"))]
         "quit" => app.exit(0),
         "microphone" => crate::open_microphone_settings(),
@@ -229,7 +229,7 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .hide_others()
         .show_all()
         .separator();
-    // The system's own quits at once, without asking about threads at work.
+    // The system's own quits at once, without ending the bots' programs first.
     #[cfg(feature = "direct")]
     let t3bot = t3bot.item(&item("quit", "Quit T3Bot", "Cmd+Q")?);
     #[cfg(not(feature = "direct"))]
