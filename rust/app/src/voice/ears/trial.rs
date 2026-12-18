@@ -140,7 +140,7 @@ fn knows_voices_from_other_sounds() {
     let sound: Vec<f32> = sounds.into_iter().flat_map(|(.., sound)| sound).collect();
     let chances = |sense: &dyn Fn() -> Box<dyn Sense>| -> Vec<f32> {
         let (mut sense, start) = (sense(), Instant::now());
-        let chances: Vec<f32> = sound.as_chunks::<BLOCK>().0.iter().map(|block| sense.voice(block)).collect();
+        let chances: Vec<f32> = sound.as_chunks::<BLOCK>().0.iter().map(|block| sense.voice(block).unwrap()).collect();
         println!("{:.2?} a block", start.elapsed() / chances.len() as u32);
         chances
     };

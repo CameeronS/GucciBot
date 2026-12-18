@@ -118,9 +118,19 @@ it go.
 
 `core/src/sync.rs` has the rules, `app/src/bot/sync.rs` what the app does with them.
 
+## Checks
+
+`.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
+where a warning fails. Changes to only documents or the older Swift app skip all of that.
+"Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
+None of it builds the installer or `T3Bot.app`: after changing how those are made, run "Build" by hand on the branch.
+
+`.github/workflows/screenshots.yml` goes red when a pull request changes the screens and its description has no picture
+and no ticked "No visible change". It's a reminder: "Checks passed" doesn't include it.
+
 ## Releases
 
-`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` builds
+`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` releases
 nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
 as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
@@ -166,6 +176,15 @@ in Keychain or Windows Credential Manager. The voice ID, model, format, enable s
 are saved in `elevenlabs.json`. A failed request pauses streaming
 until the user retries, saves or restarts. A sentence that hasn't started playing falls back to Phonon.
 The streaming tests use a loopback server and dummy credentials.
+
+A recording with the hotkey, or a dictation, starts 450 ms before the key was pressed and goes on for 200 to 600 ms after
+it was let go, for as long as someone still talks. For the first part the microphone stays open between recordings, with
+only its last 450 ms in memory. It's closed while muted, after two minutes without anyone at the computer, as an open
+one keeps that awake, and when it's slower than 44.1 kHz: that's a Bluetooth headset, which would play music like a phone
+call. "Keep microphone ready" in settings turns it off. `--try-line` shows how long both ways take on a computer.
+
+When Silero can't be read, what stands out from the room by 12 dB counts as a voice. Don't use that along with Silero:
+with loud noise it drops two thirds of the words that Silero gets right.
 
 Bots can talk from 0.7 to 1.5 times as fast as usual, in six steps. Settings has a speed for all bots, a bot's
 profile can have its own, and a bot changes its own with `(speed N)`. ElevenLabs makes speech at up to 0.7 to

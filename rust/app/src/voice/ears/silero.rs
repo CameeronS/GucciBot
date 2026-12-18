@@ -131,7 +131,7 @@ impl Stream {
 
 impl Sense for Stream {
     /// How surely there's a voice in any of the windows.
-    fn voice(&mut self, block: &[f32]) -> f32 {
-        1.0 - block.as_chunks::<WINDOW>().0.iter().map(|window| 1.0 - self.look(window)).product::<f32>()
+    fn voice(&mut self, block: &[f32]) -> Option<f32> {
+        Some(1.0 - block.as_chunks::<WINDOW>().0.iter().map(|window| 1.0 - self.look(window)).product::<f32>())
     }
 }

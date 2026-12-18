@@ -203,6 +203,7 @@ impl Bot {
         view.speaks_up = saved.speaks_up.unwrap_or(true);
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
+        view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
         let mut icons = HashMap::new();
@@ -704,6 +705,7 @@ impl Bots {
             }
         }
         self.start_hotkey().await;
+        self.keep_ready();
         self.change().view.phase = Phase::Ready;
         self.get_ready();
         self.shelve_all();
@@ -793,6 +795,7 @@ impl Bots {
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
+                keeps_ready: Some(state.view.keeps_ready),
                 alerts: Some(state.view.alerts),
                 attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
@@ -941,6 +944,7 @@ impl Bots {
             Act::Stop => self.stop(),
             Act::Talk => self.talk(),
             Act::SendRecording => self.send_recording(),
+            Act::CancelRecording => self.cancel_recording(),
             Act::StartDictation => self.start_dictation(),
             Act::FinishDictation => self.finish_dictation(),
             Act::CancelDictation => self.cancel_dictation(),
@@ -1003,6 +1007,11 @@ impl Bots {
             }
             Act::ShowInTray { on } => {
                 self.change().view.shows_in_tray = on;
+                self.save();
+            }
+            Act::KeepReady { on } => {
+                self.change().view.keeps_ready = on;
+                self.keep_ready();
                 self.save();
             }
             Act::Connect => self.connect(),

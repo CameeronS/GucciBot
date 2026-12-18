@@ -383,14 +383,32 @@ pub fn call_started(app: &AppHandle) {
 /// The bar is there for the whole call. After it, it only stays while the chat is minimized.
 pub fn follow_call(app: &AppHandle, in_call: bool) {
     static IN_CALL: AtomicBool = AtomicBool::new(false);
-    let minimized = || app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false));
     if IN_CALL.swap(in_call, Relaxed) == in_call {
         return;
     }
     if in_call {
         show_bar(app);
-    } else if !minimized() {
+    } else if !is_chat_minimized(app) {
         hide_bar(app);
+    }
+}
+
+fn is_chat_minimized(app: &AppHandle) -> bool {
+    app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
+}
+
+/// With nobody holding the hotkey, something has to show that it's still recording, and stop it.
+pub fn follow_locked(app: &AppHandle, view: &View) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    let is_in_chat = || app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()));
+    let is_there = || app.get_webview_window("bar").is_some_and(|it| it.is_visible().unwrap_or(false));
+    if !view.is_locked {
+        if SHOWN.swap(false, Relaxed) && !view.is_hands_free && !is_chat_minimized(app) {
+            hide_bar(app);
+        }
+    } else if !is_in_chat() && !is_there() {
+        SHOWN.store(true, Relaxed);
+        show_bar(app);
     }
 }
 

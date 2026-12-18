@@ -11,7 +11,7 @@ const WAIT: Duration = Duration::from_secs(4 * 60 * 60);
 
 enum Stage {
     Looking,
-    Ready { update: Update, bytes: Vec<u8> },
+    Ready { update: Box<Update>, bytes: Vec<u8> },
     Installing { version: String },
 }
 
@@ -51,7 +51,9 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             match download(&app).await {
-                Ok(Some((update, bytes))) => return app.state::<Updates>().set(&app, Stage::Ready { update, bytes }),
+                Ok(Some((update, bytes))) => {
+                    return app.state::<Updates>().set(&app, Stage::Ready { update: update.into(), bytes });
+                }
                 Ok(None) => {}
                 Err(error) => eprintln!("T3Bot couldn't look for an update: {error}"),
             }

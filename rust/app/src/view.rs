@@ -184,6 +184,10 @@ pub struct View {
     pub is_hands_free: bool,
     pub is_muted: bool,
     pub is_hearing_speech: bool,
+    /// The recording goes on without holding the hotkey, until it's pressed again.
+    pub is_locked: bool,
+    /// Whether the microphone stays open between recordings, so they start at once.
+    pub keeps_ready: bool,
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
@@ -224,6 +228,8 @@ impl View {
             is_hands_free: false,
             is_muted: false,
             is_hearing_speech: false,
+            is_locked: false,
+            keeps_ready: true,
             is_connected: false,
             is_connecting: false,
             pause: Pause::default(),
@@ -310,6 +316,11 @@ impl View {
         matches!(self.phase, Phase::Dictating | Phase::Transcribing)
     }
 
+    /// For the bot, with the hotkey. A call only listens.
+    pub fn is_recording(&self) -> bool {
+        self.phase == Phase::Listening && !self.is_hands_free
+    }
+
     pub fn can_dictate(&self) -> bool {
         self.phase == Phase::Ready && self.has_microphone && !self.is_hands_free && !self.draft.is_sending
     }
@@ -329,6 +340,7 @@ impl View {
             Phase::Transcribing => "Transcribing…",
             Phase::Listening if self.is_muted => "Microphone muted",
             Phase::Listening if self.is_hearing_speech => "Hearing you…",
+            Phase::Listening if self.is_locked => "Recording…",
             Phase::Listening => "Listening…",
             Phase::Thinking if self.draft.is_sending => "Sending…",
             Phase::Thinking => "Thinking…",
@@ -408,12 +420,13 @@ impl Serialize for View {
                 attention: self.attention.get(&it.id).copied(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 32 } else { 31 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 35 } else { 34 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
         view.serialize_field("isUsable", &self.is_usable())?;
         view.serialize_field("isDictating", &self.is_dictating())?;
+        view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSubmit", &self.can_submit())?;
         view.serialize_field("lines", &self.lines)?;
@@ -432,6 +445,8 @@ impl Serialize for View {
         view.serialize_field("isHandsFree", &self.is_hands_free)?;
         view.serialize_field("isMuted", &self.is_muted)?;
         view.serialize_field("isHearingSpeech", &self.is_hearing_speech)?;
+        view.serialize_field("isLocked", &self.is_locked)?;
+        view.serialize_field("keepsReady", &self.keeps_ready)?;
         view.serialize_field("isConnected", &self.is_connected)?;
         view.serialize_field("isConnecting", &self.is_connecting)?;
         view.serialize_field("pause", &self.pause)?;
@@ -466,6 +481,7 @@ pub enum Act {
     /// Starts a recording, as holding the hotkey does.
     Talk,
     SendRecording,
+    CancelRecording,
     StartDictation,
     FinishDictation,
     CancelDictation,
@@ -541,6 +557,10 @@ pub enum Act {
         on: bool,
     },
     ShowInTray {
+        on: bool,
+    },
+    /// Whether the microphone stays open between recordings.
+    KeepReady {
         on: bool,
     },
     Connect,
