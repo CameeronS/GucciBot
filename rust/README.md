@@ -52,9 +52,12 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 ## Releases
 
-`.github/workflows/release.yml` builds the Windows installer and the Mac app on GitHub. Run it by hand from the
-Actions tab for a test build, or push a tag such as `v0.3.0` to publish both as a release, which the install prompt
-in the top README downloads.
+`.github/workflows/release.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` builds
+nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
+major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
+as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
+newest one. `--dry-run` shows what it would do. Agents have it as the `release-t3bot` skill, in `.agents/skills` for
+Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 
 ## Windows
 

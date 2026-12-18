@@ -1,0 +1,6 @@
+interface:
+  display_name: "Release T3Bot"
+  short_description: "Tag a new T3Bot version so GitHub builds and publishes it"
+  default_prompt: "Use $release-t3bot to release the next version of T3Bot."
+policy:
+  allow_implicit_invocation: false

@@ -18,8 +18,10 @@ set_to CFBundleIdentifier dev.t3bot.app
 set_to CFBundleName T3Bot
 set_to CFBundleExecutable T3Bot
 set_to CFBundlePackageType APPL
-set_to CFBundleShortVersionString 0.3.0
-set_to CFBundleVersion 3
+# The version lives in tauri.conf.json, which scripts/release.sh raises.
+version=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' app/tauri.conf.json)
+set_to CFBundleShortVersionString "$version"
+set_to CFBundleVersion "$version"
 set_to LSMinimumSystemVersion 15.0
 set_to CFBundleIconFile AppIcon
 icons=$(mktemp -d)/AppIcon.iconset
