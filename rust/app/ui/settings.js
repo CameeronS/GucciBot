@@ -9,7 +9,7 @@ const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
 const runners = { t3Code: "T3 Code", direct: `Directly on this ${isMac ? "Mac" : "computer"}` };
-const permissions = { ask: "Ask every time", acceptEdits: "Accept edits", plan: "Plan only", auto: "Decide themselves" };
+const permissions = { ask: "Ask first", acceptEdits: "Accept edits", plan: "Plan only", auto: "Decide themselves" };
 const speechModels = {
   eleven_flash_v2_5: "Flash v2.5 · Fast",
   eleven_multilingual_v2: "Multilingual v2 · Natural",
@@ -53,7 +53,7 @@ const General = ({ view, version, speech }) => html`
     <h5>Agents</h5>
     <section>
       <${Choice} label="Run agents with" value=${view.agents.isDirect ? "direct" : "t3Code"} shown=${runners[view.agents.isDirect ? "direct" : "t3Code"]}
-        onChange=${(it) => act("runDirectly", { on: it === "direct" })}>
+        disabled=${view.phase.is === "loading"} onChange=${(it) => act("runDirectly", { on: it === "direct" })}>
         ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
       </${Choice}>
       ${view.agents.isDirect && html`<${Direct} agents=${view.agents} />`}

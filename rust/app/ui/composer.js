@@ -11,7 +11,7 @@ const most = 108;
 export function Composer({ view, bot, canAttach }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
-  const needsConnection = draft.images.length > 0 && !view.isConnected;
+  const needsConnection = draft.images.length > 0 && !view.isConnected && !view.agents?.isDirect;
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
@@ -100,9 +100,10 @@ export const Approvals = ({ approvals }) => html`
 const settling = 600;
 
 function Approval({ approval, more }) {
-  const place = useRef(), [isReady, setReady] = useState(false);
+  const place = useRef(), written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
   const { thread, request, title, tool, input, about } = approval;
   useLayoutEffect(() => {
+    setLong(written.current.scrollHeight > written.current.clientHeight);
     const wait = setTimeout(() => setReady(true), settling);
     return () => {
       clearTimeout(wait);
@@ -122,8 +123,9 @@ function Approval({ approval, more }) {
       ${more > 0 && html`<small>${more} more waiting</small>`}
     </div>
     ${about && html`<p><${Shown} text=${about} /></p>`}
-    <pre class="input selectable" tabindex="0" role="group" aria-label="Input"><${Shown} text=${input} /></pre>
+    <pre class="input selectable" ref=${written} tabindex="0" role="group" aria-label="Input"><${Shown} text=${input} /></pre>
     <div class="answers">
+      ${isLong && html`<small>Scroll to read all of it</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(false)}>Decline</button>
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(true)}>Allow once</button>
     </div>
