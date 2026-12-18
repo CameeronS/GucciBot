@@ -76,7 +76,8 @@ pub trait Tools: Send + Sync {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<String>>;
 }
 
-/// A running program. Dropping `commands` lets it finish what it's saying and end.
+/// A running program. Dropping `commands` lets it finish what it's saying and has in the background, and end.
+/// Dropping `happenings` ends it at once.
 pub struct Session {
     pub commands: UnboundedSender<Command>,
     /// Ends when the program has. The last one is always `Gone`.
