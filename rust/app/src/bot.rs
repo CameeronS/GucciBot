@@ -45,7 +45,7 @@ use t3bot_core::{
     overview::{Contact, Overview},
     pending::Pending,
     place::{self, COMPUTER},
-    roster::{Profile, Roster},
+    roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     sign_in::{self, T3Credential},
     sync::Ledger,
     voices,
@@ -65,9 +65,7 @@ use crate::{
     voice::Ears,
 };
 
-const ORIGINAL_NAME: &str = "T3Bot";
 const DEFAULT_VOICE: &str = "Harper";
-const FIRST_ID: &str = "first";
 const NOT_READY: &str = "I'm still getting ready.";
 const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 

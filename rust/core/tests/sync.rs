@@ -191,8 +191,32 @@ fn bots_from_before_syncing_lose_to_any_change() {
     pc.edit("first", |bot| bot.job = "Helps".into());
     meet(&mut mac, &mut pc);
     let first = mac.roster.get("first").unwrap();
-    // The PC's name was there from before, as was the Mac's, so the computer decides. The job is a change.
-    assert_eq!((first.name.as_str(), first.job.as_str()), ("T3Bot", "Helps"));
+    // The Mac's name was there from before; the PC's is the one the app gave it. The job is a change.
+    assert_eq!((first.name.as_str(), first.job.as_str()), ("Overlord", "Helps"));
+}
+
+#[test]
+fn a_new_computers_untouched_first_bot_never_replaces_the_first_bot_of_another() {
+    for mac_hears_first in [true, false] {
+        // "pc" sorts after "mac", so a tie between the two would go the PC's way.
+        let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+        mac.edit("first", |bot| bot.voice = "Zoey".into());
+        mac.ledger.cards[0].voice.stamp.at = 0;
+        if mac_hears_first {
+            mac.hear(&pc);
+        }
+        meet(&mut mac, &mut pc);
+        assert_eq!(pc.bots(), [("Overlord".into(), String::new(), "Zoey".into())]);
+    }
+    // Two new computers: the same first bot, either way.
+    let (mut one, mut two) = (Computer::new("one", "T3Bot"), Computer::new("two", "T3Bot"));
+    meet(&mut one, &mut two);
+    assert_eq!(one.names(), ["T3Bot"]);
+    // Once named on the new computer, it's a change like any other, and wins.
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+    pc.edit("first", |bot| bot.name = "Robin".into());
+    meet(&mut mac, &mut pc);
+    assert_eq!(mac.names(), ["Robin"]);
 }
 
 #[test]

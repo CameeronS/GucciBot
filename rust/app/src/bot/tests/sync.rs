@@ -116,8 +116,8 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
 
     // Talking to her starts a conversation of her own on this computer.
     world.act(switch(&amy));
-    let view = world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit()).await;
-    assert!(view.roster.current().thread.as_ref().is_some_and(|thread| thread.starts_with("new-")));
+    let has_own = |view: &View| view.roster.current().thread.as_ref().is_some_and(|thread| thread.starts_with("new-"));
+    world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit() && has_own(view)).await;
 
     world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new() });
     let (page, _) = world.wait_for("Max there", || told(&world).filter(|(page, _)| has(page, "Max"))).await;

@@ -48,6 +48,10 @@ impl Profile {
 }
 
 pub const COLORS: usize = 6;
+/// Every computer's first bot has this id, so the first bots of the user's computers are one bot to syncing.
+pub const FIRST_ID: &str = "first";
+/// The first bot's name until the user names it.
+pub const ORIGINAL_NAME: &str = "T3Bot";
 
 /// All the user's bots, and the one they're talking to. There is always at least one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     Result,
     connection::T3Connection,
-    roster::{Profile, Roster, plain},
+    roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster, plain},
 };
 
 /// When something changed, and on which computer. The later one wins, and for the same time the computer's
@@ -159,7 +159,10 @@ impl Ledger {
             let file = pictures.get(&bot.id).copied();
             let index = self.cards.iter().position(|card| card.id == bot.id);
             let Some(index) = index else {
-                let stamp = next(self);
+                // A new computer's first bot, as the app made it, loses even against a first bot from before
+                // syncing, which the user may have named and talked to for a long time.
+                let is_untouched = bot.id == FIRST_ID && bot.name == ORIGINAL_NAME && bot.job.is_empty() && file.is_none();
+                let stamp = if is_first && is_untouched { Stamp { at: -1, by: self.machine.clone() } } else { next(self) };
                 let picture = file.map(|file| self.wear(&bot.id, file, name_of(file)));
                 self.cards.push(Card {
                     id: bot.id.clone(),
