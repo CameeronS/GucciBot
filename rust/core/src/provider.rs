@@ -1,0 +1,59 @@
+use std::{path::Path, sync::Arc};
+
+use futures_util::future::BoxFuture;
+
+use crate::{
+    Result,
+    brain_model::BrainModel,
+    chat_image::ChatImage,
+    client::{Question, Snapshot, Started},
+    connection::{Mode, T3Connection},
+    orders::ThreadRef,
+};
+
+/// What runs the agents, such as T3 Code: it starts their threads, passes messages on and tells what they're doing.
+/// Copies share everything.
+pub trait Provider: Send + Sync {
+    /// What works right now. Anything left out must fail in plain words rather than pretend.
+    fn can(&self) -> Capabilities;
+
+    fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>>;
+
+    fn send<'a>(
+        &'a self, thread: &'a ThreadRef, message: &'a str, mode: Mode, images: &'a [ChatImage],
+    ) -> BoxFuture<'a, Result<Started>>;
+
+    /// How the thread is doing, with its latest messages.
+    fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>>;
+
+    /// What the thread is waiting for the user to answer. Approvals aren't among them.
+    fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>>;
+
+    /// Changes what the thread thinks with.
+    fn configure<'a>(&'a self, thread: &'a ThreadRef, model: &'a BrainModel) -> BoxFuture<'a, Result<()>>;
+
+    /// Puts the thread away, or brings it back.
+    fn archive<'a>(&'a self, thread: &'a ThreadRef, is_archived: bool) -> BoxFuture<'a, Result<()>>;
+
+    /// The same provider over another connection to T3 Code, or without one. Nothing for providers that have none.
+    fn with_connection(&self, _connection: Option<T3Connection>) -> Option<Arc<dyn Provider>> {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Put threads away and bring them back.
+    pub archives: bool,
+    /// Reach threads on the user's other computers.
+    pub other_computers: bool,
+    /// Tell how a thread is doing in no time, so it can be asked many times a second.
+    pub is_quick: bool,
+}
+
+pub struct NewThread<'a> {
+    pub folder: &'a Path,
+    pub title: &'a str,
+    pub model: &'a BrainModel,
+    pub message: &'a str,
+}
