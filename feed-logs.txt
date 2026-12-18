@@ -1,0 +1,22 @@
+== before, light
+23:46:03 look -> v0.5.2
+23:46:03 latest.json v0.5.2
+== after, light
+23:56:52 look -> v0.5.2
+23:56:52 look -> v0.5.2
+23:56:52 latest.json v0.5.2
+00:06:52 look -> v0.5.3
+00:06:52 look -> v0.5.3
+00:06:52 latest.json v0.5.3
+00:06:53 download v0.5.3
+== before, dark
+00:07:19 look -> v0.5.2
+00:07:19 latest.json v0.5.2
+== after, dark
+00:07:19 look -> v0.5.2
+00:07:19 look -> v0.5.2
+00:07:19 latest.json v0.5.2
+00:17:19 look -> v0.5.3
+00:17:20 look -> v0.5.3
+00:17:20 latest.json v0.5.3
+00:17:20 download v0.5.3
