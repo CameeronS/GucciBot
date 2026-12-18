@@ -8,6 +8,8 @@ use std::{
 use super::resampler::Resampler;
 
 const LOW: f32 = 0.3;
+/// How long a room and a microphone still have the last of a sound.
+const LINGER: Duration = Duration::from_millis(60);
 
 #[derive(Default)]
 pub struct Speaker {
@@ -21,6 +23,8 @@ pub struct Speaker {
     /// the speakers got will have been heard, and how long it is.
     given: VecDeque<(Instant, usize)>,
     reached: Option<usize>,
+    /// When the last of what was playing as it stopped has been heard.
+    quiet_at: Option<Instant>,
     pub is_low: bool,
     volume: f32,
     resampler: Option<Resampler>,
@@ -89,6 +93,11 @@ impl Speaker {
         !self.chunks.is_empty()
     }
 
+    /// Whether a microphone still hears what was playing as it stopped.
+    pub fn is_fading(&self, now: Instant) -> bool {
+        self.quiet_at.is_some_and(|it| now < it + LINGER)
+    }
+
     pub fn reached(&mut self, now: Instant) -> Option<usize> {
         self.settle(now);
         self.reached
@@ -104,6 +113,7 @@ impl Speaker {
     }
 
     pub fn stop(&mut self) {
+        self.quiet_at = self.given.back().map(|(at, _)| *at).or(self.quiet_at);
         self.chunks.clear();
         self.given.clear();
         (self.next, self.heard, self.is_low) = ((0, 0), 0, false);

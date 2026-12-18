@@ -76,10 +76,12 @@ impl Room {
 }
 
 impl Line for Room {
-    fn listen(&self, _is_call: bool, heard: Heard) -> Result<(), String> {
+    fn listen(&self, _is_call: bool, heard: Heard) -> Result<Vec<f32>, String> {
         self.air().listener = Some(heard);
-        Ok(())
+        Ok(vec![])
     }
+
+    fn stand_by(&self, _is_on: bool) {}
 
     fn stop_listening(&self) {
         self.air().listener = None;

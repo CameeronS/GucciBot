@@ -19,6 +19,8 @@ pub struct Settings {
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
+    /// Whether the microphone stays open between recordings.
+    pub keeps_ready: Option<bool>,
     /// The hold-to-talk keys, such as "Control+Alt+Space".
     pub shortcut: Option<String>,
     /// The threads the user is waiting for, the way `Watcher` saves them.
@@ -45,6 +47,7 @@ impl Settings {
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
+            keeps_ready: take(&mut saved, "keepsReady", &mut is_whole),
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
@@ -114,6 +117,7 @@ impl Settings {
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
             shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
+            keeps_ready: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
             group: saved.text("group"),

@@ -50,6 +50,7 @@ export function Composer({ view, bot, canAttach }) {
     };
   }, []);
   useEscape(view.isDictating, () => act("cancelDictation"));
+  useEscape(view.isRecording, () => act("cancelRecording"));
 
   const type = (event) => {
     setText(event.target.value);

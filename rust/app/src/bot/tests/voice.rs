@@ -45,7 +45,9 @@ impl World {
     }
 
     async fn ready(&self) -> View {
-        self.see("ready", |view| view.phase == Phase::Ready).await
+        let view = self.see("ready", |view| view.phase == Phase::Ready).await;
+        self.until("the microphone to close", || self.pretend.microphone().is_none()).await;
+        view
     }
 
     async fn call(&self) {
@@ -108,6 +110,8 @@ async fn a_tap_or_a_recording_without_words_does_nothing() {
     world.act(Act::Talk);
     world.act(Act::SendRecording);
     world.ready().await;
+    // Much later, or it would be a double tap.
+    tokio::time::sleep(Duration::from_millis(350)).await;
     world.press().await;
     world.pretend.say_as("Oops", NEAR, 1);
     world.act(Act::SendRecording);
@@ -126,6 +130,115 @@ async fn a_tap_or_a_recording_without_words_does_nothing() {
     let view = world.ready().await;
     assert_eq!((view.lines.len(), view.problem, world.sent_to("main").len()), (0, None, 0));
     assert!(world.pretend.heard().is_empty() && world.pretend.microphone().is_none());
+}
+
+#[tokio::test]
+async fn the_first_and_the_last_word_are_not_cut_off() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    world.until("the microphone to be kept ready", || world.pretend.desk().stands_by).await;
+    world.pretend.say_early("Please");
+    world.press().await;
+    world.pretend.say("remember the");
+    world.bot().act(Act::SendRecording);
+    world.see("thinking", |view| view.phase == Phase::Thinking).await;
+    // They're still on the last word as they let go.
+    world.pretend.say_as("milk", NEAR, 1);
+    world.pretend.hush();
+    world.hears("Okay.").await;
+    assert_eq!(texts(&world.ready().await), ["Please remember the milk", "Okay."]);
+    assert_eq!(world.pretend.microphone(), None);
+
+    // They let go by accident, and go right on.
+    world.press().await;
+    world.pretend.say("And then");
+    world.bot().act(Act::SendRecording);
+    world.see("thinking", |view| view.phase == Phase::Thinking).await;
+    world.act(Act::Talk);
+    world.see("listening", is_listening).await;
+    world.pretend.say("buy some bread");
+    world.act(Act::SendRecording);
+    world.until("the answer", || world.times_heard("Okay.") == 2).await;
+    assert_eq!(texts(&world.ready().await)[2..], ["And then buy some bread", "Okay."]);
+
+    // A microphone that says nothing more doesn't hold it up.
+    world.press().await;
+    world.pretend.say("Thanks a lot");
+    world.bot().act(Act::SendRecording);
+    world.until("the answer", || world.times_heard("Okay.") == 3).await;
+    // And a call can start before the recording is over.
+    world.ready().await;
+    world.press().await;
+    world.pretend.say("Call me back");
+    world.bot().act(Act::SendRecording);
+    world.bot().act(Act::StartCall);
+    world.until("the answer", || world.times_heard("Okay.") == 4).await;
+    world.see("the call", is_listening).await;
+    assert_eq!(world.pretend.microphone(), Some(true));
+}
+
+#[tokio::test]
+async fn two_taps_record_until_the_next_one() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    let tap_twice = async || {
+        // Both keys at once, however slow this computer is.
+        world.bot().run(|bots| (0..2).for_each(|_| (bots.talk(), bots.send_recording()).1));
+        let view = world.see("a locked recording", |view| view.is_locked).await;
+        assert!(view.is_recording() && view.status() == "Recording…");
+        world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    };
+    tap_twice().await;
+    world.pretend.say("Look, no hands");
+    world.act(Act::Talk);
+    world.act(Act::SendRecording);
+    world.hears("Okay.").await;
+    let view = world.ready().await;
+    assert_eq!((texts(&view), view.is_locked), (vec!["Look, no hands", "Okay."], false));
+    // The button works too, and Escape calls it off.
+    tap_twice().await;
+    world.pretend.say("Once more please");
+    world.act(Act::SendRecording);
+    world.until("the answer", || world.times_heard("Okay.") == 2).await;
+    world.ready().await;
+    tap_twice().await;
+    world.pretend.say("Never mind this");
+    world.act(Act::CancelRecording);
+    assert!(!world.ready().await.is_locked);
+    world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
+    world.press().await;
+    world.pretend.say("Nor this one");
+    world.act(Act::CancelRecording);
+    world.ready().await;
+    world.act(Act::SendRecording);
+    // A call takes over from it.
+    tap_twice().await;
+    world.act(Act::StartCall);
+    world.until("the call", || world.pretend.microphone() == Some(true)).await;
+    world.act(Act::CancelRecording);
+    let view = world.see("the call", is_listening).await;
+    assert_eq!((view.is_locked, view.lines.len(), world.sent_to("main").len()), (false, 4, 2));
+}
+
+#[tokio::test]
+async fn the_microphone_is_only_kept_ready_when_the_user_wants_that() {
+    let mut world = World::start(|_, _| done("Okay.")).await;
+    let stands_by = async |world: &World, is_on: bool| {
+        world.until("the microphone to change", || world.pretend.desk().stands_by == is_on).await;
+    };
+    stands_by(&world, true).await;
+    world.call().await;
+    world.act(Act::ToggleMute);
+    stands_by(&world, false).await;
+    world.act(Act::ToggleMute);
+    world.until("the microphone", || world.pretend.microphone() == Some(true)).await;
+    world.act(Act::HangUp);
+    stands_by(&world, true).await;
+    world.act(Act::KeepReady { on: false });
+    stands_by(&world, false).await;
+    world.open();
+    world.see("the start", View::can_submit).await;
+    assert!(!world.now().await.keeps_ready && !world.pretend.desk().stands_by);
+    world.ask("Does it still work?").await;
+    world.hears("Okay.").await;
 }
 
 #[tokio::test]
@@ -259,6 +372,7 @@ async fn dictation_can_be_called_off_or_go_wrong() {
     world.open();
     world.see("the start", View::can_submit).await;
     let start = async || {
+        world.ready().await;
         world.act(Act::StartDictation);
         world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
     };

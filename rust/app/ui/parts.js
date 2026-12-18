@@ -37,7 +37,7 @@ export const DictationControls = ({ view, size = 34 }) => html`
     ? html`<${Round} size=${size} icon="check" kind="prominent" label="Finish Dictation" help="Finish dictation and edit the text" onClick=${() => act("finishDictation")} />`
     : html`<${Spinner} size=${size} label="Transcribing" />`}`;
 
-/** Calls back with Escape while dictating, which no button has to be in focus for. */
+/** Calls back with Escape while dictating or recording, which no button has to be in focus for. */
 export function useEscape(isOn, then) {
   useEffect(() => {
     if (!isOn) return;

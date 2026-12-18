@@ -97,10 +97,11 @@ public func sense(_ ears: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     return pass(Sense(vad: ears.vad))
 }
 
+/// Returns a negative number when it can't tell.
 @_cdecl("ears_voice")
 public func voice(_ sense: UnsafeMutableRawPointer, _ block: UnsafePointer<Float>, _ count: Int) -> Float {
     let (sense, block): (Sense, [Float]) = (at(sense), Array(UnsafeBufferPointer(start: block, count: count)))
-    return (try? wait { try await sense.voice(block) }.get()) ?? 0
+    return (try? wait { try await sense.voice(block) }.get()) ?? -1
 }
 
 @_cdecl("ears_release")

@@ -139,6 +139,15 @@ are saved in `elevenlabs.json`. A failed request pauses streaming
 until the user retries, saves or restarts. A sentence that hasn't started playing falls back to Phonon.
 The streaming tests use a loopback server and dummy credentials.
 
+A recording with the hotkey, or a dictation, starts 450 ms before the key was pressed and goes on for 200 to 600 ms after
+it was let go, for as long as someone still talks. For the first part the microphone stays open between recordings, with
+only its last 450 ms in memory. It's closed while muted, after two minutes without anyone at the computer, as an open
+one keeps that awake, and when it's slower than 44.1 kHz: that's a Bluetooth headset, which would play music like a phone
+call. "Keep microphone ready" in settings turns it off. `--try-line` shows how long both ways take on a computer.
+
+When Silero can't be read, what stands out from the room by 12 dB counts as a voice. Don't use that along with Silero:
+with loud noise it drops two thirds of the words that Silero gets right.
+
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try
 the real models without a microphone or any sound you can hear:

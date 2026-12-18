@@ -232,10 +232,11 @@ mod elevenlabs {
     struct Speakers(UnboundedSender<Piece>);
 
     impl Line for Speakers {
-        fn listen(&self, _: bool, _: Heard) -> Result<(), String> {
+        fn listen(&self, _: bool, _: Heard) -> Result<Vec<f32>, String> {
             unreachable!()
         }
         fn stop_listening(&self) {}
+        fn stand_by(&self, _: bool) {}
         fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
             _ = self.0.send((sentence, rate, sound.to_vec()));
         }

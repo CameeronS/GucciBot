@@ -21,7 +21,7 @@ use self::{
     echo::Cleaner,
     speaker::Speaker,
 };
-use super::{Heard, Line};
+use super::{BEFORE, Heard, Line};
 #[cfg(debug_assertions)]
 use super::{RATE, level};
 
@@ -31,6 +31,9 @@ const CHECK: Duration = Duration::from_secs(1);
 const STALL: Duration = Duration::from_secs(3);
 /// Open speakers keep the computer awake.
 const REST: Duration = Duration::from_secs(180);
+/// Headsets on Bluetooth have slower microphones than this. While one is open, all they play sounds like a phone
+/// call, so it's only opened when it's needed.
+const HELD_RATE: u32 = 44_100;
 
 /// Don't call `listen` or `stop_listening` from within `heard`: they wait for it to be done.
 pub struct DeviceLine {
@@ -53,17 +56,22 @@ enum Ask {
     Listen {
         is_call: bool,
         heard: Heard,
-        done: Sender<Result<(), String>>,
+        done: Sender<Result<Vec<f32>, String>>,
     },
     StopListening {
         done: Sender<()>,
     },
+    StandBy(bool),
     End,
 }
 
 enum Sound {
     Played(Vec<f32>, u32),
     Heard(Vec<f32>, u32),
+    /// Someone listens from now on, and first gets what was heard just before.
+    Listen(Heard, Sender<Vec<f32>>),
+    /// Nobody listens until then.
+    Rest(Sender<()>),
     End,
 }
 
@@ -86,6 +94,8 @@ impl DeviceLine {
                 failures: 0,
                 used: Instant::now(),
                 listener: None,
+                stands_by: false,
+                tried: None,
                 check,
                 stall,
                 rest,
@@ -103,7 +113,7 @@ impl Drop for DeviceLine {
 }
 
 impl Line for DeviceLine {
-    fn listen(&self, is_call: bool, heard: Heard) -> Result<(), String> {
+    fn listen(&self, is_call: bool, heard: Heard) -> Result<Vec<f32>, String> {
         let (done, result) = channel();
         _ = self.asks.send(Ask::Listen { is_call, heard, done });
         result.recv().unwrap_or_else(|_| Err("I couldn't open the microphone.".into()))
@@ -113,6 +123,10 @@ impl Line for DeviceLine {
         let (done, result) = channel();
         _ = self.asks.send(Ask::StopListening { done });
         _ = result.recv();
+    }
+
+    fn stand_by(&self, is_on: bool) {
+        _ = self.asks.send(Ask::StandBy(is_on));
     }
 
     fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
@@ -155,6 +169,10 @@ struct Keeper<D: Devices> {
     /// When the speakers were last needed.
     used: Instant,
     listener: Option<Listener<D::Stream>>,
+    /// Whether the microphone stays open while nobody listens.
+    stands_by: bool,
+    /// When it last tried to open the microphone for that, and couldn't.
+    tried: Option<Instant>,
     check: Duration,
     stall: Duration,
     rest: Duration,
@@ -178,6 +196,8 @@ struct Pulse {
 /// Whoever hears the microphone, also while it's being replaced by another one.
 struct Listener<S> {
     is_call: bool,
+    /// Nobody listens right now.
+    is_resting: bool,
     sounds: Sender<Sound>,
     thread: JoinHandle<()>,
     microphone: Option<Open<S>>,
@@ -207,7 +227,8 @@ impl<S> Open<S> {
 impl<D: Devices> Keeper<D> {
     fn run(mut self, asked: Receiver<Ask>) {
         loop {
-            let is_resting = self.speakers.is_none() && self.listener.is_none() && !self.shared.lock().unwrap().is_awake;
+            let has_nothing = self.speakers.is_none() && self.listener.is_none() && !self.stands_by;
+            let is_resting = has_nothing && !self.shared.lock().unwrap().is_awake;
             let ask =
                 if is_resting { asked.recv().unwrap_or(Ask::End) } else { asked.recv_timeout(self.check).unwrap_or(Ask::Look) };
             match ask {
@@ -217,24 +238,56 @@ impl<D: Devices> Keeper<D> {
                     self.stop_listening();
                     _ = done.send(());
                 }
-                Ask::End => return self.stop_listening(),
+                Ask::StandBy(is_on) => (self.stands_by, self.tried) = (is_on, None),
+                Ask::End => return self.let_go(),
             }
+            self.look_after_standby();
             self.look_after_microphone();
             self.look_after_speakers();
         }
     }
 
-    fn listen(&mut self, is_call: bool, heard: Heard) -> Result<(), String> {
-        self.stop_listening();
+    /// Returns what was heard just before, when the microphone was open already.
+    fn listen(&mut self, is_call: bool, heard: Heard) -> Result<Vec<f32>, String> {
+        // A call takes the bot's voice out of what it hears, which starts with the microphone.
+        let ready = self.listener.as_mut().filter(|it| !is_call && it.is_resting);
+        if let Some(listener) = ready
+            && listener.microphone.as_ref().is_some_and(|it| !it.pulse.is_lost.load(Relaxed) && !it.is_stalled(self.stall))
+        {
+            let (done, before) = channel();
+            listener.is_resting = false;
+            _ = listener.sounds.send(Sound::Listen(heard, done));
+            return Ok(before.recv().unwrap_or_default());
+        }
+        self.open(is_call, Some(heard))?;
+        Ok(vec![])
+    }
+
+    fn open(&mut self, is_call: bool, heard: Option<Heard>) -> Result<(), String> {
+        self.let_go();
         let (sounds, coming) = channel();
         let microphone = self.open_microphone(&sounds)?;
-        let thread = thread::spawn(move || follow(coming, is_call, heard));
+        let (shared, is_resting) = (self.shared.clone(), heard.is_none());
+        let thread = thread::spawn(move || follow(coming, is_call, heard, &shared));
         self.shared.lock().unwrap().echo = is_call.then(|| sounds.clone());
-        self.listener = Some(Listener { is_call, sounds, thread, microphone: Some(microphone) });
+        self.listener = Some(Listener { is_call, is_resting, sounds, thread, microphone: Some(microphone) });
         Ok(())
     }
 
     fn stop_listening(&mut self) {
+        match &mut self.listener {
+            Some(listener) if self.stands_by && !listener.is_call => {
+                let (done, rests) = channel();
+                listener.is_resting = true;
+                _ = listener.sounds.send(Sound::Rest(done));
+                _ = rests.recv();
+            }
+            _ => self.let_go(),
+        }
+    }
+
+    /// Closes the microphone.
+    fn let_go(&mut self) {
         let Some(listener) = self.listener.take() else { return };
         self.shared.lock().unwrap().echo = None;
         drop(listener.microphone);
@@ -280,6 +333,21 @@ impl<D: Devices> Keeper<D> {
         // A device that breaks right away gets a little time, so they don't replace each other all the time.
         let is_lost = open.pulse.is_lost.load(Relaxed) && open.since.elapsed() >= self.check;
         is_lost || current.is_ok_and(|it| it != open.device)
+    }
+
+    /// Keeps the microphone open between recordings. An open one also keeps the computer awake, so not while the
+    /// user is away.
+    fn look_after_standby(&mut self) {
+        if self.listener.as_ref().is_some_and(|it| !it.is_resting) {
+            return;
+        }
+        let may_hold = self.stands_by && !self.devices.is_user_away();
+        let is_wanted = may_hold && self.devices.microphone().is_ok_and(|it| it.rate >= HELD_RATE);
+        if !is_wanted {
+            self.let_go();
+        } else if self.listener.is_none() && self.tried.is_none_or(|it| it.elapsed() > self.rest) {
+            self.tried = self.open(false, None).is_err().then(Instant::now);
+        }
     }
 
     fn look_after_microphone(&mut self) {
@@ -339,17 +407,37 @@ impl<D: Devices> Keeper<D> {
     }
 }
 
-/// Passes on what the microphone hears until it's told to stop.
-fn follow(sounds: Receiver<Sound>, is_call: bool, mut heard: Heard) {
-    let mut cleaner = Cleaner::new(is_call);
+/// Passes on what the microphone hears until it's told to stop. While nobody listens it only remembers the last bit.
+fn follow(sounds: Receiver<Sound>, is_call: bool, mut heard: Option<Heard>, shared: &Mutex<Shared>) {
+    let (mut cleaner, mut last) = (Cleaner::new(is_call), vec![]);
     for sound in sounds {
         match sound {
             Sound::Played(sound, rate) => cleaner.played(&sound, rate),
             Sound::Heard(sound, rate) => {
-                let clean = cleaner.heard(&sound, rate);
-                if !clean.is_empty() {
-                    heard(&clean);
+                let mut clean = cleaner.heard(&sound, rate);
+                if !is_call {
+                    // The bot's last words must not end up in the user's, who may press the key to cut in.
+                    let (speaker, now) = (&mut shared.lock().unwrap().speaker, Instant::now());
+                    if speaker.is_fading(now) || heard.is_none() && speaker.is_playing(now) {
+                        clean.fill(0.0);
+                    }
                 }
+                match &mut heard {
+                    _ if clean.is_empty() => {}
+                    Some(heard) => heard(&clean),
+                    None => {
+                        last.extend(clean);
+                        last.drain(..last.len().saturating_sub(BEFORE));
+                    }
+                }
+            }
+            Sound::Listen(new, done) => {
+                heard = Some(new);
+                _ = done.send(std::mem::take(&mut last));
+            }
+            Sound::Rest(done) => {
+                heard = None;
+                _ = done.send(());
             }
             Sound::End => return,
         }
@@ -365,8 +453,9 @@ pub fn try_out() -> Result<(), String> {
     let record = |is_call: bool| {
         let all = Arc::<Mutex<Vec<f32>>>::default();
         let (to, start) = (all.clone(), Instant::now());
-        line.listen(is_call, Box::new(move |sound| to.lock().unwrap().extend(sound)))?;
-        println!("The microphone opened in {} ms.", start.elapsed().as_millis());
+        let before = line.listen(is_call, Box::new(move |sound| to.lock().unwrap().extend(sound)))?;
+        let (took, before) = (start.elapsed(), before.len() * 1_000 / RATE);
+        println!("The microphone was ready in {:.1} ms, with {before} ms from before.", took.as_secs_f64() * 1_000.0);
         Ok::<_, String>(all)
     };
     let recorded = record(false)?;
@@ -375,6 +464,13 @@ pub fn try_out() -> Result<(), String> {
     line.stop_listening();
     let recorded = std::mem::take(&mut *recorded.lock().unwrap());
     println!("Heard {:.1} s with loudness {:.2}.", recorded.len() as f32 / RATE as f32, level(&recorded));
+
+    line.stand_by(true);
+    thread::sleep(Duration::from_secs(2));
+    println!("The same while it's kept ready:");
+    record(false)?;
+    line.stop_listening();
+    line.stand_by(false);
 
     println!("Now you should hear it, as in a call. Be quiet, to see how much of it the microphone still hears.");
     let echo = record(true)?;
@@ -411,6 +507,7 @@ mod tests {
         fill: Option<(Fill, u32)>,
         hear: Option<(Hear, u32)>,
         lost: Vec<Lost>,
+        is_user_away: bool,
         /// How often the speakers and the microphone were opened.
         opened: (usize, usize),
     }
@@ -454,6 +551,10 @@ mod tests {
             state.hear = Some((hear, device.rate));
             state.lost.push(lost);
             Ok((device, Plug(self.clone(), false)))
+        }
+
+        fn is_user_away(&self) -> bool {
+            self.0.lock().unwrap().is_user_away
         }
     }
 
@@ -635,6 +736,93 @@ mod tests {
         assert_eq!((first.lock().unwrap().len(), second.lock().unwrap().len()), (1_600, 3_200));
         assert_eq!(desk.is_open(), (false, false));
         assert_eq!(Arc::strong_count(&second), 1);
+    }
+
+    /// Nothing but this, a tenth of a second long at 48 kHz.
+    fn tenth(value: f32) -> Vec<f32> {
+        vec![value; 4_800]
+    }
+
+    #[test]
+    fn a_microphone_that_stands_by_is_ready_at_once() {
+        let desk = Desk::new();
+        let line = DeviceLine::with(desk.clone(), MS * 10, STALL, REST);
+        line.stand_by(true);
+        (0..10).for_each(|it| desk.say(&tenth(it as f32 / 10.0), 48_000));
+        let (first, heard) = ear();
+        let before = line.listen(false, heard).unwrap();
+        // It has the last 450 ms from before, and goes on without a gap.
+        assert_eq!(before.len(), BEFORE);
+        assert!((before[400] - 0.5).abs() < 0.01 && (before[BEFORE - 100] - 0.9).abs() < 0.01, "{}", before[400]);
+        desk.say(&tenth(0.9), 48_000);
+        line.stop_listening();
+        assert_eq!((first.lock().unwrap().len(), Arc::strong_count(&first)), (1_600, 1));
+        // The next one has nothing of the last one.
+        desk.say(&tenth(0.2), 48_000);
+        let (second, heard) = ear();
+        let before = line.listen(false, heard).unwrap();
+        assert_eq!((before.len(), second.lock().unwrap().len(), desk.opened().1), (1_600, 0, 1));
+        line.stop_listening();
+        // A call starts anew, and afterwards it's kept ready again.
+        assert_eq!(line.listen(true, Box::new(|_| {})), Ok(vec![]));
+        assert_eq!(desk.opened().1, 2);
+        line.stop_listening();
+        wait("the microphone", || desk.opened().1 == 3 && desk.is_open().1);
+        line.stand_by(false);
+        wait("the microphone to close", || !desk.is_open().1);
+        let (all, heard) = ear();
+        assert_eq!(line.listen(false, heard), Ok(vec![]));
+        desk.say(&tenth(0.5), 48_000);
+        line.stop_listening();
+        assert_eq!((all.lock().unwrap().len(), desk.is_open().1), (1_600, false));
+    }
+
+    #[test]
+    fn a_microphone_only_stands_by_where_nobody_minds() {
+        let desk = Desk::new();
+        let line = desk.line();
+        line.stand_by(true);
+        wait("the microphone", || desk.is_open().1);
+        // It would keep the computer awake.
+        desk.0.lock().unwrap().is_user_away = true;
+        wait("the microphone to close", || !desk.is_open().1);
+        line.listen(false, Box::new(|_| {})).unwrap();
+        thread::sleep(MS * 50);
+        assert!(desk.is_open().1, "a recording goes on");
+        line.stop_listening();
+        wait("the microphone to close", || !desk.is_open().1);
+        desk.0.lock().unwrap().is_user_away = false;
+        wait("the microphone", || desk.is_open().1);
+        // Over Bluetooth, music would sound like a phone call.
+        desk.plug_in(None, Some(("headset", 24_000)));
+        wait("the microphone to close", || !desk.is_open().1);
+        let (all, heard) = ear();
+        line.listen(false, heard).unwrap();
+        desk.say(&[0.5; 2_400], 24_000);
+        line.stop_listening();
+        wait("the microphone to close", || !desk.is_open().1);
+        assert_eq!(all.lock().unwrap().len(), 1_600);
+    }
+
+    #[test]
+    fn cutting_in_leaves_out_what_the_bot_just_said() {
+        let desk = Desk::new();
+        let line = DeviceLine::with(desk.clone(), MS * 10, STALL, REST);
+        line.stand_by(true);
+        line.play(&[0.5; 24_000], 24_000, 0);
+        desk.play(100, 48_000);
+        (0..5).for_each(|_| desk.say(&tenth(0.5), 48_000));
+        line.stop_playing();
+        let (all, heard) = ear();
+        let before = line.listen(false, heard).unwrap();
+        assert_eq!((before.len(), loudness(&before) < -100.0), (BEFORE, true));
+        // Its last sound is still on its way through the room.
+        desk.say(&tenth(0.5), 48_000);
+        thread::sleep(MS * 250);
+        desk.say(&tenth(0.3), 48_000);
+        line.stop_listening();
+        let all = all.lock().unwrap();
+        assert!(loudness(&all[..1_500]) < -100.0 && loudness(&all[1_700..]) > -12.0);
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub trait Devices: Send + 'static {
     fn microphone(&self) -> Result<Device, String>;
     fn open_speakers(&self, fill: Fill, lost: Lost) -> Result<(Device, Self::Stream), String>;
     fn open_microphone(&self, hear: Hear, lost: Lost) -> Result<(Device, Self::Stream), String>;
+    /// Whether nobody has touched the computer for a while.
+    fn is_user_away(&self) -> bool;
 }
 
 pub struct Real;
@@ -68,6 +70,39 @@ impl Devices for Real {
         };
         Ok((device, stream.map_err(no_microphone)?))
     }
+
+    fn is_user_away(&self) -> bool {
+        seconds_untouched() > 120.0
+    }
+}
+
+/// How long ago someone last used the keyboard, the mouse or the like.
+#[cfg(target_os = "macos")]
+fn seconds_untouched() -> f64 {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(source: i32, kind: u32) -> f64;
+    }
+    const THIS_SESSION: i32 = 0;
+    const ANY_INPUT: u32 = u32::MAX;
+    unsafe { CGEventSourceSecondsSinceLastEventType(THIS_SESSION, ANY_INPUT) }
+}
+
+#[cfg(windows)]
+fn seconds_untouched() -> f64 {
+    use windows_sys::Win32::{
+        System::SystemInformation::GetTickCount,
+        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+    };
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // The count starts over every 49 days.
+    let is_known = unsafe { GetLastInputInfo(&mut last) } != 0;
+    if is_known { f64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime)) / 1_000.0 } else { 0.0 }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn seconds_untouched() -> f64 {
+    0.0
 }
 
 /// Keep speech centered in the front pair. Virtual surround headsets can advertise 7.1 even

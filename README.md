@@ -60,6 +60,7 @@ reopen T3Bot when you want to use voice.
 
 - **Hold Control-Option-Space** in any app to talk directly to T3Bot. Release the keys to send
   what you said. Press the hotkey while T3Bot is speaking to interrupt it.
+  Tap it twice to talk without holding it; tap again to send. Escape calls a recording off.
 - **Click the microphone in the message box** to dictate. Words appear as you speak. Click the
   checkmark to keep them in your draft, or × to cancel. T3Bot transcribes on your Mac.
   Click the up arrow or press Return when you're ready to send.
@@ -101,7 +102,9 @@ A floating bar stays on top of every app, Space and full-screen window during a 
 chat is minimized. Drag it by any part to move it, and it stays where you put it. Click the face to change
 bots or threads, the gear for settings, or the speech bubble to reopen chat without ending the call.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
-If you minimize while idle, the green phone starts a call. Minimizing alone keeps the microphone off.
+If you minimize while idle, the green phone starts a call. Minimizing alone starts nothing.
+With **Keep microphone ready** on in Settings, the microphone stays open while you're at the computer, so the
+hotkey catches your first word. Until you press it, T3Bot only holds the last half second in memory. Mute closes it.
 Right-click the waveform and choose **Hide Bar** to put the idle bar away.
 
 ### Talk to your threads
