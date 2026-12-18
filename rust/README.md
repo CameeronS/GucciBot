@@ -68,7 +68,7 @@ Claude Code is missing, signed out or too different, the app says so and offers 
 - It starts the `claude` the user installed, with the login that already has. T3Bot never signs in, and never reads or
   keeps a login. `T3BOT_CLAUDE` names another program to use.
 - Threads work in the folders the user adds under **Projects**, with Claude Code's own permission modes. When one
-  asks to do something, the window shows the whole request with **Allow** and **Decline**. A bot can pass on the
+  asks to do something, the window shows the whole request with **Allow once** and **Decline**. A bot can pass on the
   user's answer to a question, but can't approve anything.
 - The threads are kept in `direct` in the app's folder, and their programs end with the app. At most six run at once,
   and one that's idle for five minutes is closed until it's needed. Each takes about 215 MB.
