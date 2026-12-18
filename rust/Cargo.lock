@@ -4940,6 +4940,7 @@ dependencies = [
  "sha2",
  "sherpa-onnx",
  "sonora",
+ "system-configuration",
  "t3bot-core",
  "tar",
  "tauri",
