@@ -36,6 +36,8 @@ pub struct Desk {
     pub heard: Vec<String>,
     /// What was made into sound, and with which voice.
     pub made: Vec<(String, String)>,
+    /// Each sentence the speakers got, with its words and how many samples it had.
+    pub played: Vec<(usize, String, usize)>,
     /// Silence can have a mark in it, numbered so one that's looked at again doesn't count. The last one made and
     /// the last one looked at.
     marks: (usize, usize),
@@ -169,6 +171,11 @@ impl Pretend {
     pub fn has_heard(&self, words: &str) -> bool {
         self.desk().heard.iter().any(|it| it == words)
     }
+
+    /// How many samples the speakers last got for these words. The voice makes 2,400 for each sentence.
+    pub fn length_of(&self, words: &str) -> Option<usize> {
+        self.desk().played.iter().rev().find(|(_, it, _)| it == words).map(|(_, _, length)| *length)
+    }
 }
 
 impl Line for Pretend {
@@ -188,7 +195,18 @@ impl Line for Pretend {
     fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
         assert_eq!(rate, 24_000);
         let desk = &mut *self.desk();
-        let words = desk.words(sound[1]).unwrap().clone();
+        // Sped up or slowed down, only the start of a sentence still says which words it has.
+        let words = match desk.played.last_mut() {
+            Some((last, words, length)) if *last == sentence => {
+                *length += sound.len();
+                words.clone()
+            }
+            _ => {
+                let words = desk.words(sound[1]).unwrap().clone();
+                desk.played.push((sentence, words.clone(), sound.len()));
+                words
+            }
+        };
         desk.queue.push_back((sentence, words));
         desk.play_on();
     }
@@ -256,7 +274,9 @@ impl Voice for Pretend {
             desk.made.push((text.into(), name.into()));
             desk.number(text)
         };
-        _ = sound(&[0.0, number]) && sound(&[0.0, number]);
+        // A tenth of a second, in two parts.
+        let start = [[0.0, number].as_slice(), &[0.0; 1_198]].concat();
+        _ = sound(&start) && sound(&[0.0; 1_200]);
         Ok(())
     }
 

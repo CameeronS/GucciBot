@@ -5,7 +5,7 @@
 //! newest of each part, so a computer that was off catches up when it's back. A deleted bot stays written down
 //! as deleted, so it can't come back from a computer that missed it. Deleting wins over any change.
 //!
-//! What a bot is goes everywhere: its name, job, voice, shape, color and icon. Its conversation is in one place: a
+//! What a bot is goes everywhere: its name, job, voice, speed, shape, color and icon. Its conversation is in one place: a
 //! thread on the computer that made it, its home. That one writes the thread on its page, and the others talk to
 //! the bot there, over the same links. Two conversations with one bot would each miss half of what was said.
 //! Every computer has a first bot, and they are one bot. Its home is the computer whose own first bot has the
@@ -27,6 +27,7 @@ use crate::{
     connection::T3Connection,
     orders::ThreadRef,
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster, plain},
+    speed::Speed,
 };
 
 /// When something changed, and on which computer. The later one wins, and for the same time the computer's
@@ -66,6 +67,9 @@ pub struct Card {
     pub name: Part<String>,
     pub job: Part<String>,
     pub voice: Part<String>,
+    /// Missing from computers that had no speeds yet.
+    #[serde(default)]
+    pub speed: Part<Option<Speed>>,
     pub color: Part<usize>,
     #[serde(default)]
     pub shape: Part<Option<usize>>,
@@ -86,6 +90,7 @@ impl Card {
         bot.name == self.name.value
             && bot.job == self.job.value
             && bot.voice == self.voice.value
+            && bot.speed == self.speed.value
             && bot.color == self.color.value
             && bot.shape == self.shape.value
     }
@@ -265,6 +270,7 @@ impl Ledger {
                     name: Part::new(bot.name.clone(), &stamp),
                     job: Part::new(bot.job.clone(), &stamp),
                     voice: Part::new(bot.voice.clone(), &stamp),
+                    speed: Part::new(bot.speed, &stamp),
                     color: Part::new(bot.color, &stamp),
                     shape: Part::new(bot.shape, &stamp),
                     icon: Part::new(picture, &stamp),
@@ -302,6 +308,9 @@ impl Ledger {
             change(&mut card.name, bot.name.clone());
             change(&mut card.job, bot.job.clone());
             change(&mut card.voice, bot.voice.clone());
+            if card.speed.value != bot.speed {
+                card.speed = Part::new(bot.speed, &stamp);
+            }
             if card.color.value != bot.color {
                 card.color = Part::new(bot.color, &stamp);
             }
@@ -350,6 +359,7 @@ impl Ledger {
             is_changed |= ours.name.take_newer(&theirs.name);
             is_changed |= ours.job.take_newer(&theirs.job);
             is_changed |= ours.voice.take_newer(&theirs.voice);
+            is_changed |= ours.speed.take_newer(&theirs.speed);
             is_changed |= ours.color.take_newer(&theirs.color);
             is_changed |= ours.shape.take_newer(&theirs.shape);
             is_changed |= ours.icon.take_newer(&theirs.icon);
@@ -495,14 +505,13 @@ impl Ledger {
                 (None, true) => {
                     let mut bot = Profile::new(&card.name.value, &card.voice.value);
                     (bot.id, bot.job, bot.color) = (card.id.clone(), card.job.value.clone(), card.color.value);
-                    bot.shape = card.shape.value;
+                    (bot.speed, bot.shape) = (card.speed.value, card.shape.value);
                     steps.push(Step::Add(bot));
                 }
                 (Some(bot), true) if !card.fits(bot) => {
                     let mut bot = bot.clone();
                     (bot.name, bot.job, bot.voice) = (card.name.value.clone(), card.job.value.clone(), card.voice.value.clone());
-                    bot.color = card.color.value;
-                    bot.shape = card.shape.value;
+                    (bot.speed, bot.color, bot.shape) = (card.speed.value, card.color.value, card.shape.value);
                     steps.push(Step::Change(bot));
                 }
                 (Some(_), true) => {}
@@ -566,6 +575,7 @@ fn latest(card: &Card) -> i64 {
         &card.name.stamp,
         &card.job.stamp,
         &card.voice.stamp,
+        &card.speed.stamp,
         &card.color.stamp,
         &card.shape.stamp,
         &card.icon.stamp,

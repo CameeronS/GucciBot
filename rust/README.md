@@ -50,6 +50,34 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## Without T3 Code
+
+A build can also run the coding agents itself, next to T3 Code. So far that's Claude Code. The releases don't have
+this: it's behind the `direct` feature, and a build that has it never updates itself, since a release would take it away.
+
+```sh
+T3BOT_DIRECT=1 ../scripts/build-app.sh                 # an app that has it
+cargo test --features direct                           # with a made-up claude
+cargo test -p t3bot --features direct direct::live -- --ignored --nocapture # with the real one, for two minutes
+```
+
+**Settings → General → Run agents with** chooses the route. T3 Code stays the default, and no `claude` starts until the
+user picks the other one. Each bot has a conversation on both routes and goes on where it was after a switch. If
+Claude Code is missing, signed out or too different, the app says so and offers **Use T3 Code**.
+
+- It starts the `claude` the user installed, with the login that already has. T3Bot never signs in, and never reads or
+  keeps a login. `T3BOT_CLAUDE` names another program to use.
+- Threads work in the folders the user adds under **Projects**, with Claude Code's own permission modes. When one
+  asks to do something, the window shows the whole request with **Allow** and **Decline**. A bot can pass on the
+  user's answer to a question, but can't approve anything.
+- The threads are kept in `direct` in the app's folder, and their programs end with the app. At most six run at once,
+  and one that's idle for five minutes is closed until it's needed. Each takes about 215 MB.
+- Other computers, and the same bots on every computer, need T3 Code.
+
+`core/src/direct.rs` says what an agent is. `direct/claude.rs` runs Claude Code, `direct/threads.rs` keeps the threads
+for any agent, and `direct/tools.rs` has what a bot can do with them. `core/src/provider.rs` is what both routes are to
+the bots, and `core/tests/providers.rs` holds both to the same rules.
+
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
@@ -57,7 +85,7 @@ bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and 
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
 (Connect in settings) on each computer, and the computers linked in T3 Code.
 
-Name, job, local voice, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
+Name, job, local voice, speech speed, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
 The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
 Older profiles without a shape get one based on their color. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
@@ -138,6 +166,16 @@ in Keychain or Windows Credential Manager. The voice ID, model, format, enable s
 are saved in `elevenlabs.json`. A failed request pauses streaming
 until the user retries, saves or restarts. A sentence that hasn't started playing falls back to Phonon.
 The streaming tests use a loopback server and dummy credentials.
+
+Bots can talk from 0.7 to 1.5 times as fast as usual, in six steps. Settings has a speed for all bots, a bot's
+profile can have its own, and a bot changes its own with `(speed N)`. ElevenLabs makes speech at up to 0.7 to
+1.2 times its pace itself. Whatever is left, and all of it for Phonon, goes through `src/voice/stretch.rs`, which
+stretches or squeezes the sound without changing its pitch while it streams. At normal speed nothing is changed.
+To hear and measure it with the real voice, which saves WAV clips and prints their length, pitch, peaks and clicks:
+
+```sh
+T3BOT_MODELS=/tmp/models T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_the_real_voice -- --ignored --nocapture
+```
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try

@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use t3bot_core::{roster::Roster, sync::Ledger};
+use t3bot_core::{roster::Roster, speed::Speed, sync::Ledger};
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -16,6 +16,8 @@ use crate::view::{Alerts, Attention, Pause, Theme};
 pub struct Settings {
     pub bots: Option<Roster>,
     pub pause: Option<Pause>,
+    /// How fast bots talk that have no speed of their own.
+    pub speed: Option<Speed>,
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
@@ -47,6 +49,7 @@ impl Settings {
         let settings = Self {
             bots: take(&mut saved, "bots", &mut is_whole),
             pause: take(&mut saved, "pause", &mut is_whole),
+            speed: take(&mut saved, "speed", &mut is_whole),
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
@@ -120,6 +123,7 @@ impl Settings {
         Self {
             bots: Some(json(saved, "bots").unwrap_or_else(first)),
             pause: pauses.into_iter().find(|(known, _)| Some(*known) == seconds).map(|(_, pause)| pause),
+            speed: None,
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
             shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
@@ -149,6 +153,20 @@ mod tests {
         fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+
+    #[test]
+    fn everyones_speed_survives_a_restart_and_a_wrong_one_is_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).speed, None);
+        let fast = Speed::try_from(1.3).ok();
+        Settings { speed: fast, ..Settings::default() }.save(&file).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains(r#""speed": 1.3"#));
+        assert_eq!(Settings::load(&file).speed, fast);
+        fs::write(&file, r#"{"speed": 9, "pause": "long"}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.speed, saved.pause), (None, Some(Pause::Long)));
     }
 
     #[test]

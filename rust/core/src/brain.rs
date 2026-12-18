@@ -31,7 +31,7 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 14;
+pub const INSTRUCTIONS_VERSION: u32 = 15;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
@@ -970,11 +970,16 @@ Reply now with only: Ready.",
     )
 }
 
-/// The rules that only this app has, and not the Swift one: seeing into the other bots, and answering what
-/// threads ask the user.
+/// The rules that only this app has, and not the Swift one: talking faster or slower, seeing into the other bots,
+/// and answering what threads ask the user.
 pub fn oversight() -> String {
     format!(
         "
+- You can change how fast you talk, from 0.7 (slowest) to 1.5 (fastest), where 1 is normal. The steps are 0.7, \
+0.85, 1, 1.15, 1.3 and 1.5. The \"{VOICE_HEADING}\" block says your speed when it isn't normal, so for \"a bit \
+faster\" or \"slower\" go one step on from there. Put (speed N) on the first line, then a few words such as \
+\"Sure.\" The app then says \"How's this?\" at the new speed. (speed normal) goes back to normal. In replies to \
+another bot you can use this line too.
 - To see what another bot has been saying and doing, or what it's asking, put (read NAME) on the first line, with \
 its name from the \"{OTHERS_HEADING}\" block, then a few words such as \"Let me look.\" The app reads its \
 conversation for you and changes nothing there. Do it whenever the user asks what another bot is up to, instead of \
