@@ -75,7 +75,7 @@ echo "Pushed $tag."
 if command -v gh >/dev/null; then
   for _ in $(seq 1 12); do
     run=$(gh run list --workflow build.yml --branch "$tag" --limit 1 --json databaseId,url \
-      -q '.[0] | "\(.databaseId) \(.url)"' 2>/dev/null) || break
+      -q '.[] | "\(.databaseId) \(.url)"' 2>/dev/null) || break
     [ -n "$run" ] && break
     sleep 5
   done
