@@ -8,6 +8,7 @@ use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
     roster::{Appearance, Profile, Roster},
+    speed::Speed,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -152,6 +153,8 @@ pub struct View {
     pub is_connected: bool,
     pub is_connecting: bool,
     pub pause: Pause,
+    /// How fast bots talk that have no speed of their own.
+    pub speed: Speed,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
@@ -187,6 +190,7 @@ impl View {
             is_connected: false,
             is_connecting: false,
             pause: Pause::default(),
+            speed: Speed::NORMAL,
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
@@ -194,6 +198,11 @@ impl View {
             alerts: Alerts::default(),
             is_looking: false,
         }
+    }
+
+    /// How fast this bot talks: at its own speed, or everyone's.
+    pub fn speed_of(&self, bot: &Profile) -> Speed {
+        bot.speed.unwrap_or(self.speed)
     }
 
     /// Marks a bot as having this for the user, unless they're looking at it already. Returns whether that's more
@@ -321,6 +330,8 @@ struct Bot<'a> {
     name: &'a str,
     job: &'a str,
     voice: &'a str,
+    /// None follows everyone's speed.
+    speed: Option<Speed>,
     #[serde(flatten)]
     appearance: Appearance,
     icon: Option<u64>,
@@ -352,6 +363,7 @@ impl Serialize for View {
                 name: &it.name,
                 job: &it.job,
                 voice: &it.voice,
+                speed: it.speed,
                 appearance: it.appearance(),
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
@@ -384,6 +396,7 @@ impl Serialize for View {
         view.serialize_field("isConnected", &self.is_connected)?;
         view.serialize_field("isConnecting", &self.is_connecting)?;
         view.serialize_field("pause", &self.pause)?;
+        view.serialize_field("speed", &self.speed)?;
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
@@ -464,6 +477,14 @@ pub enum Act {
     ChoosePause {
         pause: Pause,
     },
+    /// How fast bots talk that have no speed of their own.
+    ChooseSpeed {
+        speed: Speed,
+    },
+    /// How fast the current bot talks, or none to follow everyone's speed.
+    ChooseBotSpeed {
+        speed: Option<Speed>,
+    },
     ChooseTheme {
         theme: Theme,
     },
@@ -523,6 +544,20 @@ mod tests {
         assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseTheme { theme: Theme::Light });
         let view = json!(View::new(Roster::new(Profile::new("Max", "Alfie"))));
         assert_eq!(view["theme"], "system");
+    }
+
+    #[test]
+    fn the_page_chooses_speeds_as_numbers() {
+        let choose = json!({"do":"chooseSpeed", "speed":1.15});
+        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseSpeed { speed: Speed::try_from(1.15).unwrap() });
+        let follow = json!({"do":"chooseBotSpeed", "speed":null});
+        assert_eq!(serde_json::from_value::<Act>(follow).unwrap(), Act::ChooseBotSpeed { speed: None });
+        assert!(serde_json::from_value::<Act>(json!({"do":"chooseSpeed", "speed":4})).is_err());
+        let mut view = View::new(Roster::new(Profile { speed: Speed::try_from(0.7).ok(), ..Profile::new("Max", "Alfie") }));
+        view.speed = Speed::try_from(1.3).unwrap();
+        let shown = json!(view);
+        assert_eq!((&shown["speed"], &shown["bots"][0]["speed"]), (&json!(1.3), &json!(0.7)));
+        assert_eq!(view.speed_of(view.roster.current()), Speed::try_from(0.7).unwrap());
     }
 
     /// Max, whom the user talks to, with Chef and Coach.

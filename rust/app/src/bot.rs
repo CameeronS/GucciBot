@@ -186,6 +186,7 @@ impl Bot {
         let (labels, shortcut) = keys.unwrap_or_else(|| (view.shortcut.clone(), shortcut::STANDARD.into()));
         view.shortcut = labels;
         view.pause = saved.pause.unwrap_or_default();
+        view.speed = saved.speed.unwrap_or_default();
         view.speaks_up = saved.speaks_up.unwrap_or(true);
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
@@ -434,6 +435,15 @@ impl State {
     fn model_for(&self, bot: &Profile) -> Option<&BrainModel> {
         BrainModel::preferred(&self.models, bot.model.as_deref())
     }
+
+    /// Has the mouth sound like the current bot from the next sentence on.
+    fn tune(&self) {
+        if let Ok(mouth) = &self.mouth {
+            let bot = self.view.roster.current();
+            mouth.set_voice(&bot.voice);
+            mouth.set_speed(self.view.speed_of(bot));
+        }
+    }
 }
 
 /// Everything behind a `Bot`, on its own thread.
@@ -659,6 +669,7 @@ impl Bots {
         let senses = &self.setup.senses;
         let stream = senses.elevenlabs.clone().map(crate::voice::elevenlabs::Stream::new);
         state.mouth = voice.map(|voice| Rc::new(Mouth::new(voice, senses.line.clone(), chosen, stream)));
+        state.tune();
     }
 
     async fn load_ears(&self) {
@@ -719,6 +730,7 @@ impl Bots {
             Settings {
                 bots: Some(state.view.roster.clone()),
                 pause: Some(state.view.pause),
+                speed: Some(state.view.speed),
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
@@ -900,6 +912,17 @@ impl Bots {
                 self.change().view.pause = pause;
                 self.save();
             }
+            Act::ChooseSpeed { speed } => {
+                self.change().view.speed = speed;
+                self.save();
+                // A bot with a speed of its own sounds no different.
+                let is_own = self.now().view.roster.current().speed.is_some();
+                if is_own { self.now().tune() } else { self.try_out_speed() }
+            }
+            Act::ChooseBotSpeed { speed } => {
+                self.edit(&current, |bot| bot.speed = speed);
+                self.try_out_speed();
+            }
             Act::ChooseTheme { theme } => {
                 self.change().view.theme = theme;
                 self.save();
@@ -948,13 +971,32 @@ impl Bots {
         self.edit(&bot.id, |bot| bot.voice = name.clone());
         let Ok(mouth) = self.now().mouth.clone() else { return };
         if self.now().brain.is_none() {
-            return mouth.set_voice(&name);
+            return self.now().tune();
         }
         self.interrupt();
         self.change().view.phase = Phase::Speaking;
         self.start_turn(async move |this| {
-            mouth.set_voice(&name);
+            this.now().tune();
             mouth.preview_local(&name);
+            mouth.finish().await;
+            this.settle();
+            Ok(())
+        });
+    }
+
+    /// Lets the user hear the current bot at its new speed, in the voice it really speaks with.
+    fn try_out_speed(self: &Rc<Self>) {
+        let Ok(mouth) = self.now().mouth.clone() else { return };
+        if self.now().brain.is_none() {
+            return self.now().tune();
+        }
+        self.interrupt();
+        self.change().view.phase = Phase::Speaking;
+        self.start_turn(async move |this| {
+            this.now().tune();
+            if !mouth.preview_elevenlabs() {
+                mouth.preview_local(&this.now().view.roster.current().voice);
+            }
             mouth.finish().await;
             this.settle();
             Ok(())
