@@ -63,6 +63,19 @@ impl Updates {
             Stage::Installing { .. } => false,
         }
     }
+
+    /// Shows a downloaded update, unless another is being installed meanwhile. Says whether it's shown.
+    fn offer(&self, app: &AppHandle, update: Update, bytes: Vec<u8>) -> bool {
+        {
+            let mut stage = self.0.lock().unwrap();
+            if let Stage::Installing { .. } = *stage {
+                return false;
+            }
+            *stage = Stage::Ready { update: update.into(), bytes };
+        }
+        _ = app.emit("update", self.shown());
+        true
+    }
 }
 
 /// Keeps looking for a newer release while the app is open. Builds for development never look, and neither do ones
@@ -84,19 +97,21 @@ pub fn start(app: &AppHandle) {
 async fn download(app: AppHandle) -> Result<(), String> {
     let updates = app.state::<Updates>();
     let found = async {
-        let Some(update) = app.updater()?.check().await? else { return Ok(None) };
+        // Without these a connection that dies quietly halfway would keep the app from ever looking again.
+        let timeouts = |client: reqwest::ClientBuilder| {
+            client.connect_timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(60))
+        };
+        let Some(update) = app.updater_builder().configure_client(timeouts).build()?.check().await? else {
+            return Ok(None);
+        };
         if !updates.wants(&update.version) {
             return Ok(None);
         }
         let bytes = update.download(|_, _| {}, || {}).await?;
         Ok::<_, tauri_plugin_updater::Error>(Some((update, bytes)))
     };
-    if let Some((update, bytes)) = found.await.map_err(|error| error.to_string())?
-        && updates.wants(&update.version)
-    {
-        updates.set(&app, Stage::Ready { update: update.into(), bytes });
-    }
-    Ok(())
+    let Some((update, bytes)) = found.await.map_err(|error| error.to_string())? else { return Ok(()) };
+    if updates.offer(&app, update, bytes) { Ok(()) } else { Err("another update is being installed".into()) }
 }
 
 /// Where the updater reads which release is the latest.
@@ -105,10 +120,12 @@ struct Feed {
     url: String,
 }
 
-/// A look that didn't work, and how long the feed asked to be left alone, if it did.
-struct Failed {
-    why: String,
-    retry_after: Option<Duration>,
+/// A look that didn't work.
+enum Missed {
+    /// The feed couldn't be reached. Trying again costs GitHub nothing, so this doesn't put the next look off.
+    Unreachable(String),
+    /// The feed or the download went wrong, and how long the feed asked to be left alone, if it did.
+    Failed { why: String, retry_after: Option<Duration> },
 }
 
 impl Feed {
@@ -120,9 +137,9 @@ impl Feed {
     /// Which release is the latest, without downloading it. GitHub answers the "latest" link with a redirect to that
     /// release's own file, so where it points changes only with a new release. A feed that answers straight away is
     /// told apart by its ETag. None when the feed gives no way to tell.
-    async fn latest(&self) -> Result<Option<String>, Failed> {
+    async fn latest(&self) -> Result<Option<String>, Missed> {
         let sent = self.client.get(&self.url).send().await;
-        let response = sent.map_err(|error| Failed { why: error.to_string(), retry_after: None })?;
+        let response = sent.map_err(|error| Missed::Unreachable(error.to_string()))?;
         let header = |name| response.headers().get(name).and_then(|it| it.to_str().ok()).map(String::from);
         let status = response.status();
         if status.is_redirection() {
@@ -132,13 +149,14 @@ impl Feed {
             return Ok(header(ETAG));
         }
         let retry_after = header(RETRY_AFTER).and_then(|it| it.parse().ok()).map(Duration::from_secs);
-        Err(Failed { why: format!("the feed answered {status}"), retry_after })
+        Err(Missed::Failed { why: format!("the feed answered {status}"), retry_after })
     }
 }
 
 /// Looks at the feed whenever the computer is online, and has `download` fetch each release it hasn't fetched
 /// before. One look at a time, `every` apart. A failure doubles the wait each time in a row, and the feed can ask for
-/// longer, both up to `most`. While offline it waits without looking, and looks once it's back.
+/// longer, both up to `most`. While offline it waits without looking, and looks once it's back. A feed it can't reach
+/// is tried again after `every`, so a network that comes back without the computer noticing isn't left waiting.
 async fn watch<F: Future<Output = Result<(), String>>>(
     feed: Feed, timing: Timing, is_online: impl Fn() -> bool, mut download: impl FnMut() -> F,
 ) {
@@ -149,15 +167,19 @@ async fn watch<F: Future<Output = Result<(), String>>>(
         }
         let looked = match feed.latest().await {
             Ok(latest) if latest.is_some() && latest == downloaded => Ok(()),
-            Ok(latest) => download().await.map(|()| downloaded = latest).map_err(|why| Failed { why, retry_after: None }),
-            Err(failed) => Err(failed),
+            Ok(latest) => download().await.map(|()| downloaded = latest).map_err(|why| Missed::Failed { why, retry_after: None }),
+            Err(missed) => Err(missed),
         };
         let wait = match looked {
             Ok(()) => {
                 failures = 0;
                 timing.every
             }
-            Err(Failed { why, retry_after }) => {
+            Err(Missed::Unreachable(why)) => {
+                eprintln!("T3Bot couldn't reach GitHub to look for an update: {why}");
+                timing.every
+            }
+            Err(Missed::Failed { why, retry_after }) => {
                 eprintln!("T3Bot couldn't look for an update: {why}");
                 failures += 1;
                 let backoff = timing.every.saturating_mul(1 << (failures - 1).min(16));
@@ -168,22 +190,34 @@ async fn watch<F: Future<Output = Result<(), String>>>(
     }
 }
 
-/// Whether the computer is on a network that may reach the internet. When it can't tell, that counts as online.
+/// Whether the computer is on a network. Only a plain no counts as offline: Windows also says a network has no
+/// internet when it merely can't reach Microsoft's test page, as behind some company firewalls.
 #[cfg(windows)]
 fn is_online() -> bool {
-    use windows_sys::Win32::{
-        NetworkManagement::IpHelper::GetNetworkConnectivityHint,
-        Networking::WinSock::{
-            NL_NETWORK_CONNECTIVITY_HINT, NetworkConnectivityLevelHintLocalAccess, NetworkConnectivityLevelHintNone,
+    use std::sync::OnceLock;
+
+    use windows_sys::{
+        Win32::{
+            Networking::WinSock::{NL_NETWORK_CONNECTIVITY_HINT, NetworkConnectivityLevelHintNone},
+            System::LibraryLoader::{GetProcAddress, LoadLibraryW},
         },
+        s, w,
     };
-    let mut hint: NL_NETWORK_CONNECTIVITY_HINT = unsafe { mem::zeroed() };
-    let offline = [NetworkConnectivityLevelHintNone, NetworkConnectivityLevelHintLocalAccess];
-    let known = unsafe { GetNetworkConnectivityHint(&mut hint) } == 0;
-    !known || !offline.contains(&hint.ConnectivityLevel)
+    type Hint = unsafe extern "system" fn(*mut NL_NETWORK_CONNECTIVITY_HINT) -> u32;
+    // Looked up rather than linked, as Windows 10 before version 2004 doesn't have it and wouldn't start the app.
+    static HINT: OnceLock<Option<Hint>> = OnceLock::new();
+    let hint = HINT.get_or_init(|| unsafe {
+        let library = LoadLibraryW(w!("iphlpapi.dll"));
+        let found = if library.is_null() { None } else { GetProcAddress(library, s!("GetNetworkConnectivityHint")) };
+        found.map(|it| mem::transmute::<unsafe extern "system" fn() -> isize, Hint>(it))
+    });
+    let Some(hint) = hint else { return true };
+    let mut connectivity: NL_NETWORK_CONNECTIVITY_HINT = unsafe { mem::zeroed() };
+    let known = unsafe { hint(&mut connectivity) } == 0;
+    !known || connectivity.ConnectivityLevel != NetworkConnectivityLevelHintNone
 }
 
-/// Whether the computer is on a network that may reach the internet. When it can't tell, that counts as online.
+/// Whether the computer is on a network. When it can't tell, that counts as online.
 #[cfg(target_os = "macos")]
 fn is_online() -> bool {
     use system_configuration::network_reachability::{ReachabilityFlags, SCNetworkReachability};
@@ -379,6 +413,26 @@ mod tests {
         for (gap, times) in gaps[1..4].iter().zip([1, 2, 4]) {
             assert!(*gap >= FAST.every * times, "{gaps:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_cant_be_reached_is_tried_again_without_waiting_longer() {
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/latest.json", socket.local_addr().unwrap());
+        let tries = Arc::new(Mutex::new(vec![]));
+        let hangs_up = tries.clone();
+        tokio::spawn(async move {
+            while let Ok((connection, _)) = socket.accept().await {
+                hangs_up.lock().unwrap().push(Instant::now());
+                drop(connection);
+            }
+        });
+        let watching = tokio::spawn(watch(Feed::new(&url), FAST, || true, || async { Ok(()) }));
+        tokio::time::sleep(FAST.every * 8).await;
+        watching.abort();
+        let tries = tries.lock().unwrap().clone();
+        assert!(tries.len() >= 5, "only {} tries", tries.len());
+        assert!(tries.windows(2).all(|it| it[1] - it[0] < FAST.every * 2), "{tries:?}");
     }
 
     #[tokio::test]
