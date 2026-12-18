@@ -495,8 +495,9 @@ impl Bots {
         self.start_turn(async move |this| {
             let (text, from, heard, aloud) = answer;
             let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
-            let ask =
-                async |events: mpsc::UnboundedSender<Event>| brain.hear(&text, &from, heard, |event| _ = events.send(event)).await;
+            let ask = async |events: mpsc::UnboundedSender<Event>| {
+                brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
+            };
             match this.say(aloud, None, written, ask).await {
                 Ok(outcome) => {
                     this.see_through(this.carry_out(outcome.orders, &speaker, &brain, Input::Spoken, aloud)).await;

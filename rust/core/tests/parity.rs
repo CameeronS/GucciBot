@@ -152,7 +152,11 @@ fn instructions() {
     hold("instructions", |case| {
         vec![
             // The rules about seeing into other bots are this app's own, so Swift's are the rest.
-            ("instructions", brain::instructions(text(&case["job"])).replacen(&brain::oversight(), "", 1).into(), case["out"].clone()),
+            (
+                "instructions",
+                brain::instructions(text(&case["job"])).replacen(&brain::oversight(), "", 1).into(),
+                case["out"].clone(),
+            ),
             ("lesson", brain::lesson(text(&case["job"])).into(), lesson_now(&case["lesson"])),
         ]
     });

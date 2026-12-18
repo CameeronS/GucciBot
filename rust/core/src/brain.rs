@@ -476,7 +476,13 @@ impl Brain {
         };
         let lines = conversation(messages, |_| vec![]);
         let recent = lines[lines.len().saturating_sub(READABLE)..].iter().map(|line| {
-            let who = if line.is_note { "" } else if line.is_user { "User: " } else { "It: " };
+            let who = if line.is_note {
+                ""
+            } else if line.is_user {
+                "User: "
+            } else {
+                "It: "
+            };
             let pictures = if line.image_count > 0 { format!(" [{} images]", line.image_count) } else { String::new() };
             format!("- {who}{}{pictures}", first(&line.text, 600).replace('\n', " "))
         });
@@ -668,11 +674,8 @@ impl Brain {
 
     /// Has the brain put a thread's news into a sentence or two.
     pub async fn announce(&self, news: &News, mut on_event: impl FnMut(Event) + Send) -> Result<Outcome> {
-        let what = if news.needs_answer {
-            self.question(&news.thread).await
-        } else {
-            format!("Its turn ended: {}.", news.status)
-        };
+        let what =
+            if news.needs_answer { self.question(&news.thread).await } else { format!("Its turn ended: {}.", news.status) };
         let (name, place) = (&news.name, place(&news.thread));
         let wrote = if news.text.is_empty() { "(nothing)" } else { first(&news.text, 8000) };
         let message = format!(
@@ -719,9 +722,7 @@ impl Brain {
     }
 
     /// Has the brain tell the user what another bot answered, or what was found in its conversation.
-    pub async fn hear(
-        &self, answer: &str, bot: &str, heard: Heard, mut on_event: impl FnMut(Event) + Send,
-    ) -> Result<Outcome> {
+    pub async fn hear(&self, answer: &str, bot: &str, heard: Heard, mut on_event: impl FnMut(Event) + Send) -> Result<Outcome> {
         let answer = first(answer, 8000);
         let message = match heard {
             Heard::Answer => format!(
@@ -991,7 +992,9 @@ fn before<'a>(text: &'a str, heading: &str) -> &'a str {
 
 /// The user's own words, without the overview the app added.
 fn said(message: &str) -> &str {
-    if [NEWS_HEADING, ANSWER_HEADING, CONVERSATION_HEADING, UNDELIVERED_HEADING].iter().any(|heading| after(message, &format!("[{heading}]")).is_some())
+    if [NEWS_HEADING, ANSWER_HEADING, CONVERSATION_HEADING, UNDELIVERED_HEADING]
+        .iter()
+        .any(|heading| after(message, &format!("[{heading}]")).is_some())
     {
         return "";
     }

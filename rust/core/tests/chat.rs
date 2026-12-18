@@ -759,7 +759,13 @@ async fn a_question_ends_the_turn_instead_of_being_followed_for_ever() {
 async fn news_of_a_question_on_another_machine_reads_it_out_with_what_it_takes_to_answer() {
     let server = asking().await;
     let mac = ThreadRef { id: "toggle".into(), environment: Some("mac".into()) };
-    let news = News { thread: mac, name: "Light and dark mode toggle".into(), needs_answer: true, status: "running".into(), text: "".into() };
+    let news = News {
+        thread: mac,
+        name: "Light and dark mode toggle".into(),
+        needs_answer: true,
+        status: "running".into(),
+        text: "".into(),
+    };
     bot(&server).announce(&news, |_| ()).await.unwrap();
     let told = messages(&server).pop().unwrap();
     let expected = "\"Light and dark mode toggle\" [toggle on mac]. It is waiting for the user's answer in T3 Code \
@@ -775,9 +781,10 @@ async fn news_of_a_question_on_another_machine_reads_it_out_with_what_it_takes_t
 async fn waiting_means_background_work_and_not_a_question() {
     let items = json!([{"type": "assistant_message", "runId": "turn", "text": "Waiting on the research."}]);
     let thread = json!({"status": "waiting", "latestRunId": "turn", "pendingRequestCount": 0, "pendingBackgroundTasks": [{"taskId": "a"}]});
-    let server =
-        TestServer::scripted(move |request| is_following(request).then(|| result(json!({"thread": thread.clone(), "items": items.clone()}))).flatten())
-            .await;
+    let server = TestServer::scripted(move |request| {
+        is_following(request).then(|| result(json!({"thread": thread.clone(), "items": items.clone()}))).flatten()
+    })
+    .await;
     let outcome = bot(&server).ask("Research it", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
     assert_eq!((outcome.ending, outcome.speech().as_str()), (Ending::Working, "Waiting on the research."));
     assert!(server.calls("t3_pending_request").is_empty());
