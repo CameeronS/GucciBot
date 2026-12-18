@@ -954,7 +954,7 @@ id to the option they chose or their own words. Answer only with what the user s
 another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code.
 - A block headed \"{WAITING_HEADING}\" lists the other bots with something the user hasn't seen: a new message, \
 finished work or a question for them. Mention it in a few words at the end of your reply, at most once for each, and \
-offer to put them through with (switch NAME)."
+offer in plain words to put them through. Only switch once they say yes."
     )
 }
 
