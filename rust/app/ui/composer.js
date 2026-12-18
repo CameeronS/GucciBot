@@ -91,6 +91,63 @@ export function Composer({ view, bot, canAttach }) {
   </div>`;
 }
 
+/** The oldest thing a thread waits for the user to allow. A new key for each makes a new card, so nothing done to
+ * one, such as a click or a focused button, carries over to the next. */
+export const Approvals = ({ approvals }) => html`
+  <${Approval} key=${JSON.stringify([approvals[0].thread, approvals[0].request])} approval=${approvals[0]} more=${approvals.length - 1} />`;
+
+/** How long the buttons stay off after a card appears, so a click meant for the one before can't answer it. */
+const settling = 600;
+
+function Approval({ approval, more }) {
+  const place = useRef(), [isReady, setReady] = useState(false);
+  const { thread, request, title, tool, input, about } = approval;
+  useLayoutEffect(() => {
+    const wait = setTimeout(() => setReady(true), settling);
+    return () => {
+      clearTimeout(wait);
+      // Focus goes nowhere when its button does. The next card itself takes it, where Enter or Space does nothing.
+      if (!place.current.contains(document.activeElement)) return;
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        (document.querySelector(".approval") ?? document.querySelector("main textarea"))?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  // Always this card's own request. Answering one that's no longer open does nothing.
+  const decide = (allows) => act("decide", { thread, request, allows });
+  return html`<section class="approval" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
+    <div class="asking" role="alert">
+      <span><strong><${Shown} text=${title} /></strong> asks to use <strong><${Shown} text=${tool} /></strong></span>
+      ${more > 0 && html`<small>${more} more waiting</small>`}
+    </div>
+    ${about && html`<p><${Shown} text=${about} /></p>`}
+    <pre class="input selectable" tabindex="0" role="group" aria-label="Input"><${Shown} text=${input} /></pre>
+    <div class="answers">
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(false)}>Decline</button>
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(true)}>Allow once</button>
+    </div>
+  </section>`;
+}
+
+/** Characters that change how text looks or reads without showing themselves: controls, the ones that turn text
+ * around, those with no width, and spaces that aren't plain ones. Line breaks and tabs show as they are. */
+const hidden = /\r(?!\n)|(?![\n\t\r ])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Z}\u034f\u115f\u1160\u3164\uffa0]/gu;
+
+/** Agent's text as text, with every hidden character written out as its code, such as U+202E. */
+function Shown({ text }) {
+  const parts = [];
+  let from = 0;
+  for (const found of text.matchAll(hidden)) {
+    parts.push(text.slice(from, found.index));
+    const code = `U+${found[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+    parts.push(html`<span class="hidden" title="Hidden character">${code}</span>`);
+    from = found.index + found[0].length;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
 function ContactPicker({ view, bot }) {
   const { contact, contacts } = view, button = useRef(), [isOpen, setOpen] = useState(false);
   const machines = [...new Set(contacts.map((it) => it.machine))];
