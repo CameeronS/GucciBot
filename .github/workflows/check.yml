@@ -1,0 +1,129 @@
+name: Check
+# Every pull request, and main after a merge. The one to require before merging is "Checks passed".
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller and faster to build and cache. A failed test still says where.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  changes:
+    name: What changed
+    # A release commit is tested by the release itself, which shouldn't wait for this one's Mac.
+    if: github.event_name == 'pull_request' || !startsWith(github.event.head_commit.message, 'Release v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+      swift: ${{ steps.changes.outputs.swift }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked out as merged, so its first parent is main.
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE"
+            base=$BEFORE
+          fi
+          files=$(git diff --name-only --no-renames "$base" HEAD)
+          echo "$files"
+          docs='\.md$|^LICENSE$|^\.agents/|^\.claude/'
+          swift='^Sources/|^Tests/|^Package\.'
+          this='^\.github/workflows/check\.yml$'
+          # Anything that isn't known to be something else counts as Rust.
+          if grep -qvE "$docs|$swift" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
+          if grep -qE "$swift|$this" <<<"$files"; then echo swift=true; fi >> "$GITHUB_OUTPUT"
+
+  format:
+    name: Format
+    needs: changes
+    if: needs.changes.outputs.rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+        working-directory: rust
+
+  rust:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.rust
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac, os: macos-26 }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          # Not the release's keys, which are its job names.
+          shared-key: check
+          cache-on-failure: true
+          # Pull requests can read main's cache but not each other's, so theirs would only push it out.
+          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci/pr-workflow-checks' }}
+      - if: runner.os == 'Windows'
+        run: app/windows/sherpa-onnx.sh
+      - run: cargo test
+      - name: cargo clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets -- -D warnings
+      # The release leaves out the demos, so code can be unused or missing only there.
+      - name: cargo clippy as released
+        if: ${{ !cancelled() }}
+        run: cargo clippy --config profile.dev.package.t3bot.debug-assertions=false -- -D warnings
+
+  # The older app. No release has it, but it still gets fixes.
+  swift:
+    name: Swift app
+    needs: changes
+    if: needs.changes.outputs.swift
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift test
+
+  passed:
+    name: Checks passed
+    if: always()
+    needs: [changes, format, rust, swift]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Skipped is fine: that's a job with nothing to check.
+      - run: jq -e 'map_values(.result) | ., all(. == "success" or . == "skipped")' <<<"$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
