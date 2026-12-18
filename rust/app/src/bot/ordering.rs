@@ -10,6 +10,7 @@ use t3bot_core::{
     orders::Order,
     overview::Contact,
     roster::Profile,
+    speed::Speed,
     voices,
 };
 
@@ -178,6 +179,16 @@ impl Bots {
                             confirm("How's this?");
                         }
                     }
+                    Order::Speed(text) => {
+                        let new = match text.parse::<Speed>() {
+                            Ok(new) => new,
+                            Err(reason) => {
+                                refuse(&format!("(speed {text})"), &reason, "can't talk at that speed", true);
+                                continue;
+                            }
+                        };
+                        this.edit(&subject, |bot| bot.speed = Some(new));
+                    }
                     Order::Send { to: name, message } => {
                         let line = format!("(send {name})");
                         let sender = this.now().view.roster.get(&speaker).cloned();
@@ -333,8 +344,9 @@ impl Bots {
         };
         _ = self.wake(&receiver.id, &other).await;
         // Anything else needs the user to be there.
-        let is_allowed =
-            |order: &&Order| matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Job(_));
+        let is_allowed = |order: &&Order| {
+            matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Job(_))
+        };
         let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
         self.carry_out(allowed, &receiver.id, &other, Input::Spoken, false).await;
         // Bots often write their answer as a message back to the one that asked. That is the answer itself.

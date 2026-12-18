@@ -3,6 +3,8 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use uuid::Uuid;
 
+use crate::speed::Speed;
+
 /// One of the user's bots: who it is, and the T3 Code thread it thinks in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
@@ -12,6 +14,9 @@ pub struct Profile {
     #[serde(default)]
     pub job: String,
     pub voice: String,
+    /// How fast it talks, or none to talk as fast as the app's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<Speed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,6 +49,7 @@ impl Profile {
             name: name.into(),
             job: String::new(),
             voice: voice.into(),
+            speed: None,
             model: None,
             thread: None,
             home: None,
