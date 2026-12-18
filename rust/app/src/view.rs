@@ -57,7 +57,7 @@ pub enum Theme {
 }
 
 /// Why a bot wants the user to come and look, from least to most pressing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Attention {
     Message,
@@ -210,18 +210,25 @@ impl View {
         true
     }
 
-    /// The user has seen what this bot has for them.
-    pub fn read(&mut self, bot: &str) {
-        self.attention.remove(bot);
+    /// The user has seen what this bot has for them. Returns whether it had anything.
+    pub fn read(&mut self, bot: &str) -> bool {
+        self.attention.remove(bot).is_some()
     }
 
-    /// The chat window came to the front, or left it.
-    pub fn look(&mut self, on: bool) {
+    /// The chat window came to the front, or left it. Returns whether that read anything.
+    pub fn look(&mut self, on: bool) -> bool {
         self.is_looking = on;
-        if on {
-            let current = self.roster.current().id.clone();
-            self.read(&current);
+        let current = self.roster.current().id.clone();
+        on && self.read(&current)
+    }
+
+    /// Takes back what was saved before a restart, for the bots that are still there.
+    pub fn remember(&mut self, mut saved: BTreeMap<String, Attention>) {
+        if self.alerts == Alerts::Off {
+            return;
         }
+        saved.retain(|bot, _| self.roster.get(bot).is_some());
+        self.attention = saved;
     }
 
     pub fn choose_alerts(&mut self, alerts: Alerts) {

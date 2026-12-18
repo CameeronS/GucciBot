@@ -190,6 +190,7 @@ impl Bot {
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
         view.alerts = saved.alerts.unwrap_or_default();
+        view.remember(saved.attention.unwrap_or_default());
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -476,7 +477,12 @@ impl Bots {
             let view = &mut self.change().view;
             (view.notice(bot, what), view.alerts)
         };
-        if is_new && alerts == Alerts::On {
+        if !is_new {
+            return;
+        }
+        // It stays until they open the bot, even across a restart.
+        self.save();
+        if alerts == Alerts::On {
             (self.tell)(Change::Alert);
         }
     }
@@ -717,6 +723,7 @@ impl Bots {
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
                 alerts: Some(state.view.alerts),
+                attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 group: state.group.clone(),
@@ -901,7 +908,11 @@ impl Bots {
                 self.change().view.choose_alerts(alerts);
                 self.save();
             }
-            Act::Look { on } => self.change().view.look(on),
+            Act::Look { on } => {
+                if self.change().view.look(on) {
+                    self.save();
+                }
+            }
             Act::SpeakUp { on } => {
                 self.change().view.speaks_up = on;
                 self.save();
