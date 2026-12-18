@@ -134,7 +134,7 @@ impl Setup {
     async fn launch(&self, message: &str) -> Started {
         let model = model("sonnet");
         let new = NewThread { folder: &self.project, title: "Fix the app", model: &model, message };
-        self.direct.launch(new).await.unwrap()
+        self.direct.launch(new).unwrap()
     }
 
     async fn program(&mut self) -> Program {
@@ -231,7 +231,7 @@ async fn threads_only_work_in_the_projects_the_user_allowed() {
     let elsewhere = setup.folder.path().join("elsewhere");
     let model = model("sonnet");
     let new = |message| NewThread { folder: &elsewhere, title: "Sneaky", model: &model, message };
-    assert!(setup.direct.launch(new("Hi")).await.is_err());
+    assert!(setup.direct.launch(new("Hi")).is_err());
     assert!(setup.programs.try_recv().is_err());
 
     let bot = setup.direct.start(new("You are a bot.")).await.unwrap();
@@ -441,11 +441,8 @@ async fn a_first_opening_that_failed_is_not_resumed() {
     *setup.agent.failures.lock().unwrap() = vec![Error::new("It isn't signed in.")];
     let model = model("sonnet");
     let new = NewThread { folder: &setup.project, title: "Fix the app", model: &model, message: "Fix it" };
-    let error = setup.direct.launch(new).await.unwrap_err();
-    assert_eq!(error.to_string(), "It isn't signed in.");
-    let thread = setup.direct.threads().remove(0).thread_id;
-    let now = setup.direct.show(&chat(&thread), 50).await.unwrap();
-    assert_eq!(now.thread.status, "failed");
+    let thread = setup.direct.launch(new).unwrap().thread_id;
+    let now = until(&setup.direct, &thread, |now| now.thread.status == "failed").await;
     assert_eq!(now.messages.last().unwrap().text, "It isn't signed in.");
 
     setup.send(&thread, "Again", Mode::Queue).await;
@@ -530,6 +527,16 @@ async fn quitting_ends_every_program() {
     let now = setup.direct.show(&chat(&started.thread_id), 1).await.unwrap();
     assert_eq!(now.thread.status, "interrupted");
     assert!(!setup.direct.is_busy());
+}
+
+#[tokio::test]
+async fn quitting_ends_a_program_that_is_still_opening() {
+    let mut setup = Setup::usual();
+    let started = setup.launch("Fix it").await;
+    setup.direct.close().await;
+    _ = setup.direct.send(&chat(&started.thread_id), "Anyone there?", Mode::Queue, &[]).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(setup.programs.try_recv().is_err());
 }
 
 #[tokio::test]

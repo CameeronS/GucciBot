@@ -67,7 +67,7 @@ impl BotTools {
                 };
                 let (title, message) = (text(arguments, "title")?, text(arguments, "message")?);
                 let new = NewThread { folder: Path::new(&project.id), title: &title, model: &model, message: &message };
-                let started = direct.launch(new).await?;
+                let started = direct.launch(new)?;
                 json!({"threadId": started.thread_id, "runId": started.run_id})
             }
             "t3_thread_read" => {

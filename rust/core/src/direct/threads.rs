@@ -81,7 +81,10 @@ struct State {
     permission: Permission,
     /// Counts up, to keep things in the order they happened.
     counter: u64,
-    pumps: Vec<JoinHandle<()>>,
+    /// What opens a program or follows one. Stopping these ends the programs.
+    tasks: Vec<JoinHandle<()>>,
+    /// T3Bot is quitting, so no program may open any more.
+    is_closed: bool,
     /// What to save and whether to say so, once the lock is let go.
     unsaved: BTreeSet<String>,
     is_changed: bool,
@@ -296,6 +299,11 @@ impl State {
         self.counter += 1;
         self.counter
     }
+
+    fn keep(&mut self, task: JoinHandle<()>) {
+        self.tasks.retain(|task| !task.is_finished());
+        self.tasks.push(task);
+    }
 }
 
 impl Direct {
@@ -325,20 +333,16 @@ impl Direct {
         state.is_changed = true;
     }
 
-    /// Starts a thread that works in one of the allowed projects. `Provider::start` starts a bot's own.
-    pub async fn launch(&self, new: NewThread<'_>) -> Result<Started> {
-        let changes = self.changes.subscribe();
-        let started = {
-            let mut state = self.lock();
-            if !state.projects.iter().any(|project| is_same(project, new.folder)) {
-                let folder = new.folder.display();
-                return Err(Error::new(format!("{folder} isn't one of the projects threads may work in. The user can add it.")));
-            }
-            let kind = Kind::Work(state.permission);
-            self.create(&mut state, new, kind)
-        };
-        self.opened(&started, changes).await?;
-        Ok(started)
+    /// Starts a thread that works in one of the allowed projects. `Provider::start` starts a bot's own. Its program
+    /// takes seconds to open with everything the user has set up for it, so whether it could shows in the thread.
+    pub fn launch(&self, new: NewThread<'_>) -> Result<Started> {
+        let mut state = self.lock();
+        if !state.projects.iter().any(|project| is_same(project, new.folder)) {
+            let folder = new.folder.display();
+            return Err(Error::new(format!("{folder} isn't one of the projects threads may work in. The user can add it.")));
+        }
+        let kind = Kind::Work(state.permission);
+        Ok(self.create(&mut state, new, kind))
     }
 
     /// The threads in the user's projects, as the overview lists them. Bots' own conversations aren't among them.
@@ -451,8 +455,9 @@ impl Direct {
 
     /// Ends every program, for quitting.
     pub async fn close(&self) {
-        let pumps = {
+        let tasks = {
             let mut state = self.lock();
+            state.is_closed = true;
             let ids: Vec<_> = state.threads.keys().cloned().collect();
             for id in ids {
                 let thread = state.threads.get_mut(&id).unwrap();
@@ -464,11 +469,11 @@ impl Direct {
                 end(thread, INTERRUPTED, None);
                 state.changed(&id);
             }
-            std::mem::take(&mut state.pumps)
+            std::mem::take(&mut state.tasks)
         };
         // Without anyone to listen, a program ends at once.
-        pumps.iter().for_each(JoinHandle::abort);
-        join_all(pumps).await;
+        tasks.iter().for_each(JoinHandle::abort);
+        join_all(tasks).await;
     }
 
     /// For the bots' tools: the model a bot thinks with, and whether a thread is one of the user's.
@@ -566,7 +571,7 @@ impl Direct {
 
     /// Opens programs for the threads that wait for one, the longest waiting first, as far as the limit allows.
     fn open_programs(&self, state: &mut State) {
-        loop {
+        while !state.is_closed {
             let waiting =
                 state.threads.values().filter(|thread| matches!(thread.program, Program::Closed) && !thread.outbox.is_empty());
             let Some(id) = waiting.min_by_key(|thread| thread.since).map(|thread| thread.saved.id.clone()) else { return };
@@ -591,13 +596,16 @@ impl Direct {
                 role,
             };
             let this = self.me.upgrade().unwrap();
-            tokio::spawn(async move { this.open(id, opening).await });
+            state.keep(tokio::spawn(this.open(id, opening)));
         }
     }
 
     async fn open(self: Arc<Self>, id: String, opening: Opening) {
         let opened = self.agent.open(opening).await;
         let mut state = self.lock();
+        if state.is_closed {
+            return;
+        }
         let generation = state.next();
         let thread = state.threads.get_mut(&id).unwrap();
         match opened {
@@ -605,9 +613,7 @@ impl Direct {
                 thread.program = Program::Open { commands, generation, idle_since: None };
                 thread.refusal = None;
                 let this = self.clone();
-                let pump = tokio::spawn(this.pump(id.clone(), generation, happenings));
-                state.pumps.retain(|pump| !pump.is_finished());
-                state.pumps.push(pump);
+                state.keep(tokio::spawn(this.pump(id.clone(), generation, happenings)));
                 self.deliver(&mut state, &id);
             }
             Err(error) => {

@@ -1,6 +1,8 @@
 //! The same app on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
 use super::*;
+use t3bot_core::direct::Permission;
+
 use crate::view::Alerts;
 
 /// Answers anything, asks before it touches a file, and takes for ever when told to dawdle.
@@ -192,4 +194,117 @@ async fn quitting_asks_first_when_that_cuts_something_off() {
     assert!(!told(|change| matches!(change, Change::Quit)));
     world.bot().quit(true);
     world.until("the end", || told(|change| matches!(change, Change::Quit))).await;
+}
+
+/// A conversation with the real Claude Code, which takes a few minutes and some of the user's allowance:
+///
+///     cargo test -p t3bot --features direct direct::live -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the real Claude Code"]
+async fn live() {
+    let mut world = World::start(|_, _| done("T3 Code here.")).await;
+    let file = |name: &str| world.folder.path().join(name);
+    write(file("claude"), "#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec claude \"$@\"");
+    fs::set_permissions(file("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    let project = file("Purple Giraffe");
+    fs::create_dir_all(&project).unwrap();
+
+    let start = Instant::now();
+    world.act(Act::RunDirectly { on: true });
+    eventually(&world, "ready", |view| view.agents.is_direct && view.can_submit()).await;
+    println!("{:?} after {:.1?}", world.view().agents.found, start.elapsed());
+    for words in ["Say hello in one short sentence.", "What's two plus two?", "And three plus three?"] {
+        ask(&world, words).await;
+    }
+    world.act(Act::AddProject { folder: project.to_string_lossy().into() });
+
+    for (allows, name) in [(false, "declined.txt"), (true, "allowed.txt")] {
+        ask(&world, &format!("Start a new thread in Purple Giraffe. It should run exactly `touch {name}` with Bash once, and not retry if refused.")).await;
+        let view = eventually(&world, "the question", |view| !view.agents.approvals.is_empty()).await;
+        let asked = view.agents.approvals[0].clone();
+        println!("  asked: {} / {} / {}", asked.title, asked.tool, asked.input.replace('\n', " | "));
+        assert!(asked.input.contains(name) && !project.join(name).exists());
+        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows });
+        let heard = world.view().lines.len();
+        eventually(&world, "its news", |view| view.can_submit() && view.lines.len() > heard).await;
+        println!("  {}", last(&world.view()));
+        assert_eq!(project.join(name).exists(), allows);
+    }
+
+    let heard = world.view().lines.len();
+    ask(&world, "Start a thread in Purple Giraffe that asks me with its question tool whether I prefer red or blue, and then says which I chose.").await;
+    eventually(&world, "its question", |view| view.can_submit() && view.lines.len() > heard + 2).await;
+    println!("  {}", last(&world.view()));
+    let heard = world.view().lines.len();
+    ask(&world, "Blue, please.").await;
+    eventually(&world, "its answer", |view| view.can_submit() && view.lines.len() > heard + 2).await;
+    println!("  {}", last(&world.view()));
+
+    let before = world.view().lines.len();
+    world.submit("Tell me a story of three hundred words about a ship.");
+    eventually(&world, "the story", |view| view.lines.len() >= before + 2).await;
+    let start = Instant::now();
+    world.act(Act::Stop);
+    eventually(&world, "the stop", View::can_submit).await;
+    println!("stopped after {:.1?}", start.elapsed());
+    ask(&world, "Just say okay.").await;
+
+    world.open();
+    eventually(&world, "the next start", View::can_submit).await;
+    ask(&world, "Which colour did I prefer? One word.").await;
+
+    world.act(Act::RunDirectly { on: false });
+    eventually(&world, "T3 Code", |view| !view.agents.is_direct && view.can_submit()).await;
+    ask(&world, "Hello").await;
+    world.act(Act::RunDirectly { on: true });
+    eventually(&world, "ready again", |view| view.agents.is_direct && view.can_submit()).await;
+
+    for permission in [Permission::AcceptEdits, Permission::Plan, Permission::Auto] {
+        world.act(Act::ChoosePermission { permission });
+        let name = format!("{permission:?}.txt");
+        let heard = world.view().lines.len();
+        ask(
+            &world,
+            &format!("Start a thread in Purple Giraffe that creates the file {name} with its Write tool, containing hi."),
+        )
+        .await;
+        eventually(&world, "it to be done or ask", |view| {
+            !view.agents.approvals.is_empty() || view.can_submit() && view.lines.len() > heard + 2
+        })
+        .await;
+        println!("  {permission:?}: file {}, {:?}", project.join(&name).exists(), last(&world.view()));
+        for asked in world.view().agents.approvals {
+            println!("  asked: {} {}", asked.tool, asked.input.chars().take(300).collect::<String>());
+            world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+        }
+    }
+
+    world.bot().quit(true);
+    world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
+    let left: Vec<_> = world.read("claude.log").lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let is_running = |id: &&String| std::process::Command::new("kill").args(["-0", id]).output().unwrap().status.success();
+    assert_eq!(left.iter().filter(is_running).count(), 0, "every program ended");
+    println!("{} programs started, none left", left.len());
+}
+
+async fn eventually(world: &World, what: &str, is_true: impl Fn(&View) -> bool) -> View {
+    let start = Instant::now();
+    while !is_true(&world.view()) {
+        let view = world.view();
+        assert!(start.elapsed() < Duration::from_secs(120), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    world.view()
+}
+
+async fn ask(world: &World, words: &str) {
+    eventually(world, "ready", View::can_submit).await;
+    let before = world.view().lines.len();
+    let start = Instant::now();
+    world.submit(words);
+    eventually(world, "an answer", |view| view.lines.len() >= before + 2).await;
+    let first = start.elapsed();
+    let view = eventually(world, "the rest", View::can_submit).await;
+    println!("> {words}\n< {first:.1?} {:.1?} {} {:?}", start.elapsed(), last(&view), view.problem);
 }
