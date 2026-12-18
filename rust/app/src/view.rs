@@ -2,6 +2,8 @@
 //! back, so everything the app knows lives in Rust.
 
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
+#[cfg(feature = "direct")]
+use t3bot_core::direct::Permission;
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
@@ -99,6 +101,39 @@ pub struct Model {
     pub provider: String,
 }
 
+/// Running agents without T3 Code.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agents {
+    /// Whether the user chose that over T3 Code.
+    pub is_direct: bool,
+    /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
+    pub found: Option<String>,
+    /// Why agents can't run directly, in words the user can act on.
+    pub problem: Option<String>,
+    /// What new threads may do without asking.
+    pub permission: Permission,
+    /// The folders new threads may work in.
+    pub projects: Vec<String>,
+    /// What threads wait for the user to allow, the oldest first.
+    pub approvals: Vec<Approval>,
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Approval {
+    pub thread: String,
+    /// The thread's name, or the bot's.
+    pub title: String,
+    pub request: String,
+    /// The agent's name for it, such as "Bash".
+    pub tool: String,
+    /// The whole command, file or other input.
+    pub input: String,
+    pub about: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub phase: Phase,
@@ -132,6 +167,8 @@ pub struct View {
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
+    #[cfg(feature = "direct")]
+    pub agents: Agents,
 }
 
 impl View {
@@ -162,6 +199,8 @@ impl View {
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
+            #[cfg(feature = "direct")]
+            agents: Agents::default(),
         }
     }
 
@@ -266,7 +305,7 @@ impl Serialize for View {
                 icon: bot(it),
             })
             .collect();
-        let mut view = to.serialize_struct("View", 29)?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 30 } else { 29 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -296,6 +335,8 @@ impl Serialize for View {
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
+        #[cfg(feature = "direct")]
+        view.serialize_field("agents", &self.agents)?;
         view.end()
     }
 }
@@ -382,6 +423,33 @@ pub enum Act {
         on: bool,
     },
     Connect,
+    /// Runs agents on this computer rather than in T3 Code, or the other way round.
+    #[cfg(feature = "direct")]
+    RunDirectly {
+        on: bool,
+    },
+    /// Looks again whether agents can run directly.
+    #[cfg(feature = "direct")]
+    CheckAgents,
+    #[cfg(feature = "direct")]
+    ChoosePermission {
+        permission: Permission,
+    },
+    #[cfg(feature = "direct")]
+    AddProject {
+        folder: String,
+    },
+    #[cfg(feature = "direct")]
+    RemoveProject {
+        folder: String,
+    },
+    /// Allows what a thread asks for this once, or declines it.
+    #[cfg(feature = "direct")]
+    Decide {
+        thread: String,
+        request: String,
+        allows: bool,
+    },
     NewConversation,
     DismissProblem,
     /// Starts over after the app couldn't start.

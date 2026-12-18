@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [features]
+# Agents without T3 Code. Never in the public releases.
+direct = ["t3bot-core/direct"]
 # To try the Windows ears on a Mac.
 sherpa = ["dep:sherpa-onnx"]
 

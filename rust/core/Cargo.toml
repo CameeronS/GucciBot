@@ -4,6 +4,22 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Agents without T3 Code. Never in the public releases.
+direct = []
+
+[[test]]
+name = "claude"
+required-features = ["direct"]
+
+[[test]]
+name = "direct"
+required-features = ["direct"]
+
+[[test]]
+name = "providers"
+required-features = ["direct"]
+
 [dependencies]
 base64 = "0.23.1"
 futures-util = "0.3.34"

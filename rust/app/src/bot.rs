@@ -891,6 +891,13 @@ impl Bots {
                 self.save();
             }
             Act::Connect => self.connect(),
+            #[cfg(feature = "direct")]
+            Act::RunDirectly { .. }
+            | Act::CheckAgents
+            | Act::ChoosePermission { .. }
+            | Act::AddProject { .. }
+            | Act::RemoveProject { .. }
+            | Act::Decide { .. } => todo!(),
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
