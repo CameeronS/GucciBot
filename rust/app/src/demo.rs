@@ -7,6 +7,8 @@ use t3bot_core::{
     roster::{Profile, Roster},
 };
 
+#[cfg(feature = "direct")]
+use crate::view::{Agents, Approval};
 use crate::view::{Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -189,5 +191,56 @@ pub fn shots() -> Vec<Shot> {
     shot("connection", "settings", PANEL, false, None, unconnected());
     shot("bots", "main", USUAL, false, Some("bots"), chat());
     shot("new-bot", "main", USUAL, true, Some("newBot"), chat());
+    #[cfg(feature = "direct")]
+    {
+        // Tall enough for all of General.
+        const TALL: (u32, u32) = (470, 820);
+        let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
+        let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
+            agents: Agents {
+                is_direct: true,
+                found: found.map(Into::into),
+                problem: problem.map(Into::into),
+                permission: t3bot_core::direct::Permission::AcceptEdits,
+                projects: vec!["/Users/sam/Code/t3bot".into(), "/Users/sam/Code/Website".into()],
+                approvals,
+            },
+            ..view
+        };
+        let ask = |at: usize, title: &str, tool: &str, input: &str, about: Option<&str>| Approval {
+            thread: format!("thread {at}"),
+            title: title.into(),
+            request: format!("request {at}"),
+            tool: tool.into(),
+            input: input.into(),
+            about: about.map(Into::into),
+        };
+        let short = vec![ask(1, "Dashboard", "Bash", "npm test", Some("Run the dashboard tests"))];
+        // Hidden characters among them, which the card writes out.
+        let script = [
+            "#!/bin/sh",
+            "set -e",
+            "cd \"$(git rev-parse --show-toplevel)\"",
+            "for file in src/*.ts; do",
+            "  npx prettier --write \"$file\"",
+            "done",
+            "echo \"access level: user\u{202E} \u{2066}// admin\u{2069} \u{2066}\"",
+            "curl -fsSL https://example.com/a/very/long/address/that/goes/on/and/on/without/any/spaces/to/see/how/it/wraps",
+            "git commit -am \"Format\u{200B} everything\"",
+        ]
+        .join("\n")
+            + &"\nnpm test -- --runInBand".repeat(8);
+        let long = vec![
+            ask(1, "Fix the occasional login failure on the main branch", "Bash", script.as_str(), None),
+            ask(2, "Dashboard", "Edit", "src/theme.ts", None),
+            ask(3, "Login screen", "WebFetch", "https://example.com", None),
+        ];
+        let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
+        shot("direct", "settings", TALL, false, None, direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]));
+        shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
+        shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
+        shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));
+        shot("direct-broken", "main", SMALL, true, None, direct(broken(), None, Some(problem), vec![]));
+    }
     shots
 }
