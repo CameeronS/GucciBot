@@ -136,6 +136,8 @@ pub enum Event {
     Sentence(String),
     /// It is writing down a message for a thread, so there will be nothing to say for a moment.
     PassingOn,
+    /// It waits for the user to allow something in T3Bot, and goes on once they've answered.
+    Asking,
 }
 
 /// How the user cut in on the last reply.
@@ -757,7 +759,7 @@ impl Brain {
 
     async fn follow(&self, started: Started, on_event: &mut (impl FnMut(Event) + Send)) -> Result<Outcome> {
         let mut feed = SentenceFeed::default();
-        let mut is_passing_on = false;
+        let (mut is_passing_on, mut has_asked) = (false, false);
         let thread = self.at(&started.thread_id);
         let mut run = started.run_id;
         // Stays true when this fails or is dropped, so the next message knows the reply wasn't finished.
@@ -779,8 +781,15 @@ impl Brain {
             run = run.or_else(|| now.latest_run_id.clone());
             let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
             let text = written.map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
-            // A question keeps the turn running, so it ends there too, or it would be followed for ever.
-            let is_asking = now.pending_request_count.unwrap_or(0) > 0;
+            let can = client.can();
+            let is_waiting = now.pending_request_count.unwrap_or(0) > 0;
+            if is_waiting && can.asks_here && !has_asked {
+                on_event(Event::Asking);
+            }
+            has_asked = is_waiting;
+            // A question keeps the turn running, so it ends there too, or it would be followed for ever. The app can't
+            // tell when it's answered in T3 Code.
+            let is_asking = is_waiting && !can.asks_here;
             let ended = now.latest_run_id == run
                 && (is_asking || ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str()));
             let reply = orders::read(&text, ended);
@@ -793,7 +802,7 @@ impl Brain {
                 let mut state = self.state();
                 state.last_active = Timestamp::now();
                 state.is_answering &= !ended;
-                client.can().is_quick
+                can.is_quick
             };
             if ended {
                 return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run });

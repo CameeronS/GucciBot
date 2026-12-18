@@ -5,6 +5,8 @@
 
 mod answering;
 mod bots;
+#[cfg(feature = "direct")]
+mod direct;
 mod draft;
 mod icon;
 mod listening;
@@ -45,6 +47,7 @@ use t3bot_core::{
     overview::{Contact, Overview},
     pending::Pending,
     place::{self, COMPUTER},
+    provider::Provider,
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     sign_in::{self, T3Credential},
     sync::{Conversation, Ledger},
@@ -119,6 +122,9 @@ struct Setup {
     t3_home: PathBuf,
     /// The `t3` command, or none to look for it.
     t3: Option<PathBuf>,
+    #[cfg(feature = "direct")]
+    /// The same for `claude`.
+    claude: Option<PathBuf>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
@@ -165,6 +171,8 @@ impl Bot {
             home: place::home(),
             t3_home: place::t3_home(),
             t3: None,
+            #[cfg(feature = "direct")]
+            claude: None,
             connect: |_, credential| credential.connection(),
             senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
@@ -201,7 +209,10 @@ impl Bot {
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let ledger = saved.sync.unwrap_or_default();
-            let state = State { shortcut, watches: saved.watches, group: saved.group, ledger, ..State::new(view) };
+            #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
+            let mut state = State { shortcut, watches: saved.watches, group: saved.group, ledger, ..State::new(view) };
+            #[cfg(feature = "direct")]
+            state.restore(saved.direct.unwrap_or_default());
             let bots = Rc::new(Bots {
                 microphone: Microphone::new(setup.senses.line.clone()),
                 setup,
@@ -307,6 +318,10 @@ struct State {
     watches: Option<Value>,
     group: Option<String>,
     client: Option<T3Client>,
+    #[cfg(feature = "direct")]
+    direct: Option<Arc<t3bot_core::direct::threads::Direct>>,
+    #[cfg(feature = "direct")]
+    parked: direct::Parked,
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
     brains: HashMap<String, Brain>,
@@ -364,6 +379,10 @@ impl State {
             watches: None,
             group: None,
             client: None,
+            #[cfg(feature = "direct")]
+            direct: None,
+            #[cfg(feature = "direct")]
+            parked: Default::default(),
             models: vec![],
             brains: HashMap::new(),
             brain: None,
@@ -402,6 +421,23 @@ impl State {
 
     fn connection(&self) -> Option<T3Connection> {
         self.client.as_ref()?.connection.clone()
+    }
+
+    /// Whether the bots run without T3 Code, and so without everything that is only there.
+    fn is_direct(&self) -> bool {
+        #[cfg(feature = "direct")]
+        return self.view.agents.is_direct;
+        #[cfg(not(feature = "direct"))]
+        false
+    }
+
+    /// What runs the bots' threads, once the app has found it.
+    fn provider(&self) -> Option<Arc<dyn Provider>> {
+        #[cfg(feature = "direct")]
+        if self.is_direct() {
+            return Some(self.direct.clone()?);
+        }
+        Some(self.client.clone()?.into())
     }
 
     fn draft_of(&mut self, bot: &str) -> Option<&mut Draft> {
@@ -570,12 +606,20 @@ impl Bots {
     }
 
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
-        let mut client = T3Client::new(self.setup.t3.clone())?;
-        client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+        let models = if self.now().is_direct() {
+            #[cfg(not(feature = "direct"))]
+            unreachable!();
+            #[cfg(feature = "direct")]
+            self.reach_agents().await?
+        } else {
+            let mut client = T3Client::new(self.setup.t3.clone())?;
+            client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+            self.change().client = Some(client);
+            BrainModel::available(&self.setup.t3_home.join("caches"))
+        };
         let (current, model) = {
             let state = &mut *self.change();
-            (state.client, state.brains) = (Some(client), HashMap::new());
-            state.models = BrainModel::available(&self.setup.t3_home.join("caches"));
+            (state.models, state.brains) = (models, HashMap::new());
             let current = state.view.roster.current().clone();
             let Some(model) = state.model_for(&current).map(BrainModel::id) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
@@ -696,16 +740,22 @@ impl Bots {
         self.observe();
         let settings = {
             let state = self.now();
+            #[cfg(feature = "direct")]
+            let (roster, watches, direct) = state.saved();
+            #[cfg(not(feature = "direct"))]
+            let (roster, watches) = (state.view.roster.clone(), state.watches.clone());
             Settings {
-                bots: Some(state.view.roster.clone()),
+                bots: Some(roster),
                 pause: Some(state.view.pause),
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
                 shortcut: Some(state.shortcut.clone()),
-                watches: state.watches.clone(),
+                watches,
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),
+                #[cfg(feature = "direct")]
+                direct: Some(direct),
             }
         };
         if let Err(error) = settings.save(&self.setup.settings()) {
@@ -892,12 +942,17 @@ impl Bots {
             }
             Act::Connect => self.connect(),
             #[cfg(feature = "direct")]
-            Act::RunDirectly { .. }
-            | Act::CheckAgents
-            | Act::ChoosePermission { .. }
-            | Act::AddProject { .. }
-            | Act::RemoveProject { .. }
-            | Act::Decide { .. } => todo!(),
+            Act::RunDirectly { on } => self.run_directly(on),
+            #[cfg(feature = "direct")]
+            Act::CheckAgents => self.act(Act::TryAgain),
+            #[cfg(feature = "direct")]
+            Act::ChoosePermission { permission } => self.choose_permission(permission),
+            #[cfg(feature = "direct")]
+            Act::AddProject { folder } => self.add_project(folder),
+            #[cfg(feature = "direct")]
+            Act::RemoveProject { folder } => self.remove_project(&folder),
+            #[cfg(feature = "direct")]
+            Act::Decide { thread, request, allows } => self.decide(&thread, &request, allows),
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
