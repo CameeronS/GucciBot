@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Releases T3Bot: sets the new version, commits it on main, tags it and pushes both. GitHub then builds the Windows
-# installer and the Mac app and publishes them as a release (.github/workflows/release.yml).
+# installer and the Mac app and publishes them as a release (.github/workflows/build.yml).
 #
 #   scripts/release.sh [patch | minor | major | 1.2.3] [--dry-run]
 #
@@ -74,7 +74,7 @@ echo "Pushed $tag."
 
 if command -v gh >/dev/null; then
   for _ in $(seq 1 12); do
-    run=$(gh run list --workflow release.yml --branch "$tag" --limit 1 --json databaseId,url \
+    run=$(gh run list --workflow build.yml --branch "$tag" --limit 1 --json databaseId,url \
       -q '.[0] | "\(.databaseId) \(.url)"' 2>/dev/null) || break
     [ -n "$run" ] && break
     sleep 5

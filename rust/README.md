@@ -66,7 +66,7 @@ on each computer, and the bot the user is talking to stays each computer's own. 
 
 ## Releases
 
-`.github/workflows/release.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` builds
+`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` builds
 nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
 as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
@@ -92,7 +92,7 @@ The program needs three DLLs from the `release` folder next to it: `WebView2Load
 and `onnxruntime.dll`.
 
 The installer, `T3Bot_<version>_x64-setup.exe` in `target/release/bundle/nsis`, comes from `./app/installer.sh`. It
-needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Release" workflow, when started
+needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Build" workflow, when started
 by hand or for a tag `v*`, which also puts it in a release. On a Mac, with the above and `brew install makensis`,
 run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64-pc-windows-gnullvm/release/bundle/nsis`.
 

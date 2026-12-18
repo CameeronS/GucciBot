@@ -1,6 +1,7 @@
-name: Release
+name: Build
+# A version tag (pushed by scripts/release.sh) builds and publishes a release; a run started by hand only builds.
+run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || format('Test build of {0}', github.ref_name) }}
 
-# Run by hand for a test build, or push a tag such as v0.3.0 to publish one.
 on:
   workflow_dispatch:
   push:
