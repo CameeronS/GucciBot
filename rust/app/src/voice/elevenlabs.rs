@@ -156,7 +156,7 @@ async fn stream(
     while let Some(chunk) = response.chunk().await.map_err(read_error)? {
         bytes.extend_from_slice(&chunk);
         samples.clear();
-        samples.extend(bytes.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0));
+        samples.extend(bytes.as_chunks().0.iter().map(|&pair| i16::from_le_bytes(pair) as f32 / 32768.0));
         bytes.drain(..samples.len() * 2);
         if !samples.is_empty() {
             heard = true;

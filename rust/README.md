@@ -90,9 +90,19 @@ it go.
 
 `core/src/sync.rs` has the rules, `app/src/bot/sync.rs` what the app does with them.
 
+## Checks
+
+`.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
+where a warning fails. Changes to only documents or the older Swift app skip all of that.
+"Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
+None of it builds the installer or `T3Bot.app`: after changing how those are made, run "Build" by hand on the branch.
+
+`.github/workflows/screenshots.yml` goes red when a pull request changes the screens and its description has no picture
+and no ticked "No visible change". It's a reminder: "Checks passed" doesn't include it.
+
 ## Releases
 
-`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` builds
+`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` releases
 nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
 as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
