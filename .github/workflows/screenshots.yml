@@ -1,0 +1,34 @@
+name: Screenshots
+# Reminds whoever changes the screens to show them. Not for requiring: it can't tell whether a change is visible.
+# Apart from the other checks, so editing the description runs only this.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    name: Screenshots (reminder)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.pull_request.body }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          screens='^rust/app/(ui|icons)/|^rust/app/src/(windows|menus|bot/icon)\.rs$'
+          changed=$(gh api --paginate "$FILES" --jq '.[].filename')
+          changed=$(grep -E "$screens" <<<"$changed" || true)
+          if [ -z "$changed" ]; then echo "No screens changed."; exit; fi
+          if grep -qE '!\[[^]]*\]\(|<img |^[-*] \[[xX]\] No visible change' <<<"$BODY"; then echo "Shown, or not visible."; exit; fi
+          echo "::error title=Screenshots missing::Add pictures of the change to the description, or tick \"No visible change\". This check runs again when you save it."
+          echo "$changed"
+          exit 1

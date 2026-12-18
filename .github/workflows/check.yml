@@ -44,11 +44,11 @@ jobs:
           fi
           files=$(git diff --name-only --no-renames "$base" HEAD)
           echo "$files"
-          docs='\.md$|^LICENSE$|^\.agents/|^\.claude/'
+          docs='\.md$|^LICENSE$|^\.agents/|^\.claude/|^\.github/'
           swift='^Sources/|^Tests/|^Package\.'
           this='^\.github/workflows/check\.yml$'
           # Anything that isn't known to be something else counts as Rust.
-          if grep -qvE "$docs|$swift" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
+          if grep -qvE "$docs|$swift" <<<"$files" || grep -qE "$this" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
           if grep -qE "$swift|$this" <<<"$files"; then echo swift=true; fi >> "$GITHUB_OUTPUT"
 
   format:

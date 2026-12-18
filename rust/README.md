@@ -97,6 +97,9 @@ where a warning fails. Changes to only documents skip all of that, and the Swift
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
 None of it builds the installer or `T3Bot.app`: after changing how those are made, run "Build" by hand on the branch.
 
+`.github/workflows/screenshots.yml` goes red when a pull request changes the screens and its description has no picture
+and no ticked "No visible change". It's a reminder: "Checks passed" doesn't include it.
+
 ## Releases
 
 `.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` releases
