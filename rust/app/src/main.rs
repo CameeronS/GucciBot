@@ -5,6 +5,7 @@
 mod bot;
 #[cfg(debug_assertions)]
 mod demo;
+mod elevenlabs;
 mod menus;
 mod pictures;
 #[cfg(target_os = "macos")]
@@ -176,6 +177,9 @@ fn main() {
             copy,
             open_microphone_settings,
             show_microphone_modes,
+            elevenlabs::elevenlabs_settings,
+            elevenlabs::set_elevenlabs,
+            elevenlabs::forget_elevenlabs,
             update::update_state,
             update::install_update
         ])
@@ -190,7 +194,8 @@ fn main() {
                 return show_demo(app, shot);
             }
             let (to, system) = (app.clone(), app.clone());
-            let bot = Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change));
+            let elevenlabs = elevenlabs::start(app);
+            let bot = Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs);
             let view = bot.view();
             app.manage(bot);
             update::start(app);

@@ -228,6 +228,7 @@ async fn a_call_with_the_real_ears_and_voice() {
     let mut world = World::new(script).await;
     let bots_voice = voice.clone();
     world.open_with(Senses {
+        elevenlabs: None,
         line: Arc::new(room.clone()),
         may_listen: || async { true }.boxed_local(),
         load_voice: Arc::new(move |_| Ok(bots_voice.clone())),

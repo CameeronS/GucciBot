@@ -4,7 +4,13 @@ use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 
 use jiff::{SignedDuration, Timestamp};
 use t3bot_core::{
-    Error, Result, brain::Brain, connection::T3Connection, lean_workspace, orders::ThreadRef, roster::Profile, shelf::Shelf,
+    Error, Result,
+    brain::Brain,
+    connection::T3Connection,
+    lean_workspace,
+    orders::ThreadRef,
+    roster::{Appearance, Profile},
+    shelf::Shelf,
     watcher::Watcher,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -22,7 +28,7 @@ pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec
         None => Ok(()),
     }
 }
-use crate::view::Phase;
+use crate::view::{Icon, Phase};
 
 const GROUP_NAME: &str = "Bots";
 
@@ -73,7 +79,7 @@ impl Bots {
     }
 
     /// Makes a bot and returns its id, or nothing when there's already one with that name.
-    pub(super) fn make(&self, name: &str, job: &str, voice: Option<&str>) -> Option<String> {
+    pub(super) fn make(&self, name: &str, job: &str, voice: Option<&str>, appearance: Option<Appearance>) -> Option<String> {
         let name = tidy(name);
         let id = {
             let view = &mut self.change().view;
@@ -82,7 +88,11 @@ impl Bots {
             }
             // Ogres and pirates are fun to pick, but not to get by surprise.
             let everyday = view.voices.iter().map(String::as_str).filter(|voice| !voice.contains(' ') && *voice != "Azgorath");
-            view.roster.add(&name, job.trim(), voice, &everyday.collect::<Vec<_>>()).id.clone()
+            let bot = view.roster.add(&name, job.trim(), voice, &everyday.collect::<Vec<_>>());
+            if let Some(appearance) = appearance {
+                bot.choose_appearance(appearance);
+            }
+            bot.id.clone()
         };
         self.save();
         Some(id)
@@ -355,7 +365,8 @@ impl Bots {
         }
         // Drawing the face is quick, but not worth doing after every reply.
         let icon = self.shown.icons.lock().unwrap().get(id).cloned();
-        let look = format!("{thread} {} {} {:?}", bot.name, bot.color, icon.as_deref().map(icon::mark));
+        let face = Icon::for_bot(&bot, icon.as_deref().map(icon::mark).map(u64::from));
+        let look = format!("{thread} {} {face:?}", bot.name);
         if self.state.borrow_mut().looks.insert(id.into(), look.clone()) == Some(look) {
             return Ok(());
         }

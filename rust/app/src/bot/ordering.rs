@@ -109,7 +109,7 @@ impl Bots {
                         this.edit(&speaker, |bot| bot.job = job.clone());
                         brain.change_job(&job, true);
                     }
-                    Order::Create { name, job } => match this.make(&name, &job, None) {
+                    Order::Create { name, job } => match this.make(&name, &job, None, None) {
                         Some(id) => subject = id,
                         None => this.change().view.problem = Some(format!("You already have a bot called {name}.")),
                     },

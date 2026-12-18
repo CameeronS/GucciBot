@@ -1,24 +1,30 @@
 // The settings window: how the app listens and connects, and the current bot's profile.
-import { html, useEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, showMicrophoneModes, start, useVersion } from "./app.js";
-import { Face } from "./face.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
+import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
+import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Field, HotkeyLabel, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
+import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
+const speechModels = {
+  eleven_flash_v2_5: "Flash v2.5 · Fast",
+  eleven_multilingual_v2: "Multilingual v2 · Natural",
+  eleven_v3: "Eleven v3 · Expressive",
+};
+const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 function Settings({ view, open }) {
-  const version = useVersion();
+  const version = useVersion(), speech = useElevenLabs();
   const [page, setPage] = useState(open === "profile" ? "bot" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
   return html`
     <div class="settings form">
-      <header data-tauri-drag-region><${WindowButtons} canResize=${false} /></header>
+      <header data-tauri-drag-region>Settings<${WindowButtons} canResize=${false} /></header>
       <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll">${page === "general" ? html`<${General} view=${view} version=${version} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} />`}</div>
+      <div class="scroll" key=${page}>${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div>
     </div>`;
 }
 
@@ -26,7 +32,7 @@ const Row = ({ label, title, children }) => html`<div class="row" title=${title}
 const Switch = ({ label, isOn, onChange }) => html`
   <label class="row"><span>${label}</span><input type="checkbox" role="switch" checked=${isOn} onChange=${(event) => onChange(event.target.checked)} /></label>`;
 
-const General = ({ view, version }) => html`
+const General = ({ view, version, speech }) => html`
   <h5>Voice</h5>
   <section>
     ${view.hasMicrophone ? html`<${Row} label="Hold to talk"><${Recorder} keys=${view.shortcut} /></${Row}>` : html`
@@ -38,6 +44,7 @@ const General = ({ view, version }) => html`
     <${Switch} label="Announce thread updates" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
     ${isMac && view.isHandsFree && !view.isMuted && html`
       <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
+    <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
   </section>
   <h5>T3 Code</h5>
   <section>
@@ -55,7 +62,99 @@ const General = ({ view, version }) => html`
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
 
-function Profile({ view, bot }) {
+/** Editing a new key is opt-in. The saved key is never read back into a form. */
+function ElevenLabs({ status, ready }) {
+  const [voice, setVoice] = useState(null), [hasInput, setHasInput] = useState(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [forget, setForget] = useState(false);
+  const key = useRef();
+  const editing = voice !== null;
+  const { enabled, hasKey, voiceId, problem, playback = { model: "eleven_flash_v2_5", format: "mp3" } } = status || {};
+  const on = enabled || (editing && !hasKey);
+  const edit = (value) => {
+    setError("");
+    setHasInput(false);
+    setForget(false);
+    setVoice(value);
+  };
+  useLayoutEffect(() => {
+    if (editing) key.current.focus();
+  }, [editing]);
+
+  const save = async (settings) => {
+    setBusy(true);
+    setError("");
+    try {
+      await saveElevenLabs(settings);
+      edit(null);
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Couldn’t save ElevenLabs settings.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = () => {
+    if (!hasKey) edit(editing ? null : "");
+    else save({ enabled: !enabled, apiKey: null, voiceId });
+  };
+  const choose = (label, field, choices) => html`
+    <${Choice} label=${label} value=${playback[field]} shown=${choices[playback[field]]} disabled=${busy || !ready}
+      onChange=${(value) => save({ enabled, voiceId, apiKey: null, playback: { ...playback, [field]: value } })}>
+      ${Object.entries(choices).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+    </${Choice}>`;
+  const submit = (event) => {
+    event.preventDefault();
+    if (!busy) save({ enabled: on, apiKey: key.current.value.trim() || null, voiceId: voice.trim() });
+  };
+
+  return html`
+    <div class="row provider">
+      <label for="elevenlabs">Use ElevenLabs</label>
+      ${enabled && !problem && !editing && html`<button class="link" disabled=${busy || !ready}
+        title=${ready ? "Play a short sample using your ElevenLabs key" : "Finish your current conversation first"}
+        onClick=${() => act("previewVoice")}>Test voice</button>`}
+      ${hasKey && !editing && html`<button class="link" disabled=${busy} onClick=${() => edit(voiceId)}>Edit</button>`}
+      <input id="elevenlabs" type="checkbox" role="switch" aria-label="Use ElevenLabs" checked=${!!on}
+        disabled=${busy || !status} onChange=${toggle} />
+    </div>
+    ${(error || problem) && html`<div class="provider-error" role="alert">
+      <span>${error || problem} ${problem && "Using local voices."}</span>
+      ${problem && hasKey && enabled && !editing && html`<button class="link" disabled=${busy}
+        onClick=${() => save({ enabled: true, apiKey: null, voiceId })}>Retry</button>`}
+    </div>`}
+    ${enabled && hasKey && !editing && html`
+      ${choose("ElevenLabs model", "model", speechModels)}
+      ${choose("Audio format", "format", speechFormats)}
+      <p class="playback-note">Flash usually responds faster and uses fewer credits.</p>`}
+    ${editing && html`<form class="credentials" onSubmit=${submit} autocomplete="off">
+      <p>All bots send the text they speak to ElevenLabs. Your API key is stored in ${isMac ? "Keychain" : "Windows Credential Manager"}.</p>
+      <label class="entry">API key
+        <input ref=${key} type="password" autocomplete="off" disabled=${busy} spellcheck="false" required=${!hasKey}
+          placeholder=${hasKey ? "Saved securely · type to replace" : "Enter your ElevenLabs API key"}
+          onInput=${(event) => setHasInput(!!event.target.value.trim())} />
+      </label>
+      <label class="entry">Voice ID
+        <input value=${voice} autocomplete="off" autocapitalize="off" spellcheck="false" required disabled=${busy}
+          placeholder="Paste a voice ID from ElevenLabs" onInput=${(event) => setVoice(event.target.value)} />
+      </label>
+      <div>
+        ${hasKey && html`<button type="button" class="link danger" disabled=${busy} onClick=${() => setForget(true)}>Forget key…</button>`}
+        <button type="button" class="link" disabled=${busy} onClick=${() => edit(null)}>Cancel</button>
+        <button class="primary" disabled=${busy || (!hasInput && !hasKey) || !voice.trim()}>
+          ${busy ? "Saving…" : !hasKey ? "Save & enable" : "Save changes"}
+        </button>
+      </div>
+    </form>`}
+    ${forget && html`<${Dialog} label="Forget ElevenLabs key?" role="alertdialog" onClose=${() => setForget(false)}>
+      <div class="alert">
+        <h4>Forget ElevenLabs key?</h4>
+        <p>Remove the API key and voice ID from this computer. All bots will use their local voices.</p>
+        <button class="push large danger" onClick=${() => { setForget(false); save(null); }}>Forget key</button>
+        <button class="push large" autofocus onClick=${() => setForget(false)}>Cancel</button>
+      </div>
+    </${Dialog}>`}`;
+}
+
+function Profile({ view, bot, speech }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
   useEffect(() => setName(bot.name), [bot.name]);
   useEffect(() => setJob(bot.job), [bot.job]);
@@ -71,15 +170,20 @@ function Profile({ view, bot }) {
   };
   const providers = [...new Set(view.models.map((it) => it.provider))];
   return html`<fieldset disabled=${!view.isUsable}>
+    <h5>Bot icon</h5>
     <section>
       <div class="row profile">
-        <${Face} bot=${bot} mood=${view.mood} size=${66} live />
-        <div>
-          <h3>${bot.name}</h3>
-          <button class="push" onClick=${() => pickIcon(bot.id)}>Choose Icon…</button>
-          ${bot.icon != null && html`<button class="push" onClick=${() => act("useOriginalIcon")}>Use Original</button>`}
-        </div>
+        <${Face} bot=${bot} mood=${view.mood} size=${70} live />
+        ${bot.icon == null ? html`
+          <${Appearance} bot=${bot} onChange=${(appearance) => act("chooseAppearance", { id: bot.id, appearance })} />`
+          : html`<button class="push" onClick=${() => act("useOriginalIcon")}>Use a built-in icon</button>`}
       </div>
+      <div class="row photo"><span>${bot.icon == null ? "Custom image" : "Custom image in use"}</span>
+        <button class="link" onClick=${() => pickIcon(bot.id)}>${bot.icon == null ? "Upload image…" : "Change image…"}</button>
+      </div>
+    </section>
+    <h5>Profile</h5>
+    <section>
       <${Field} label="Name" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${onEnter(rename)} />
       <${Field} label="What it does" value=${job} onInput=${setJob} lines=${4} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
     </section>
@@ -92,9 +196,10 @@ function Profile({ view, bot }) {
           </optgroup>`)}
         </${Choice}>`}
       ${view.voices.length > 0 && html`
-        <${Choice} label="Voice" value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
+        <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
           ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}
         </${Choice}>`}
+      ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
     </section>
   </fieldset>`;
 }

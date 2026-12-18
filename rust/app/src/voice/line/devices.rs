@@ -52,7 +52,7 @@ impl Devices for Real {
             one.resize(sound.len() / channels, 0.0);
             let times = info.timestamp();
             fill(&mut one, rate, times.playback.duration_since(times.callback));
-            sound.chunks_mut(channels).zip(&one).for_each(|(all, sample)| all.fill(*sample));
+            route_voice(sound, channels, &one);
         };
         let stream = speakers.build_output_stream(config.config(), play, tell(lost), None).map_err(no_speakers)?;
         stream.play().map_err(no_speakers)?;
@@ -67,6 +67,18 @@ impl Devices for Real {
             _ => listen::<f32>(&microphone, config, hear, lost),
         };
         Ok((device, stream.map_err(no_microphone)?))
+    }
+}
+
+/// Keep speech centered in the front pair. Virtual surround headsets can advertise 7.1 even
+/// with two physical speakers. Feeding the same voice into the effects and rear channels
+/// makes their spatial processing mix delayed copies back into the front pair.
+fn route_voice(output: &mut [f32], channels: usize, mono: &[f32]) {
+    let front = channels.min(2);
+    for (frame, &sample) in output.chunks_exact_mut(channels).zip(mono) {
+        let (pair, surround) = frame.split_at_mut(front);
+        pair.fill(sample);
+        surround.fill(0.0);
     }
 }
 
@@ -168,4 +180,23 @@ pub async fn may_listen() -> bool {
 #[cfg(not(target_os = "macos"))]
 pub async fn may_listen() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speech_uses_only_the_front_pair_on_surround_outputs() {
+        let voice = [0.0, -0.5, 0.125, 1.0, -1.0];
+        for channels in [1, 2, 4, 6, 8] {
+            let mut output = vec![f32::NAN; channels * voice.len()];
+            route_voice(&mut output, channels, &voice);
+            for (frame, sample) in output.chunks_exact(channels).zip(voice) {
+                for (channel, &value) in frame.iter().enumerate() {
+                    assert_eq!(value, if channel < 2 { sample } else { 0.0 });
+                }
+            }
+        }
+    }
 }

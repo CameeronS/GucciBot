@@ -1,26 +1,31 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useUpdate } from "./app.js";
+import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { BotMenu, DeleteBot, NewBot, Sidebar } from "./bots.js";
 import { Composer } from "./composer.js";
-import { Face } from "./face.js";
+import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { HangUpButton, HotkeyLabel, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { DictationControls, HangUpButton, HotkeyLabel, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 
-const narrow = matchMedia("(max-width: 539.9px)");
+const narrow = matchMedia("(max-width: 540.9px)");
 
 function Main({ view, open }) {
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
-  const [sidebar, setSidebar] = useState(localStorage.getItem("showBotSidebar"));
+  const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
+  const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
   const [compact, setCompact] = useState(narrow.matches);
-  const [isMaking, setMaking] = useState(open === "newBot");
+  const [appearance, setAppearance] = useState(() => open === "newBot" ? nextAppearance(view.bots) : null);
+  const isMaking = appearance != null;
+  const make = () => setAppearance((current) => current ?? nextAppearance(view.bots));
+  const cancel = () => setAppearance(null);
   const [leaving, setLeaving] = useState(null);
   const update = useUpdate();
-  const showsSidebar = sidebar === null ? view.bots.length > 1 : sidebar === "true";
+  const showsSidebar = !compact && sidebar;
   const toggleSidebar = () => {
+    if (compact) return document.querySelector(".toggle").click();
     localStorage.setItem("showBotSidebar", !showsSidebar);
-    setSidebar(String(!showsSidebar));
+    setSidebar(!showsSidebar);
   };
   const canAttach = !isBroken && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
@@ -32,18 +37,30 @@ function Main({ view, open }) {
 
   useEffect(() => void showSidebar(showsSidebar), [showsSidebar]);
 
+  const fromMenu = useRef();
+  fromMenu.current = () => view.isUsable && make();
   useEffect(() => {
-    const stop = onNewBot(() => setMaking(true));
+    const stop = onNewBot(() => fromMenu.current());
     return () => stop?.then((it) => it());
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!isMaking) document.querySelector(".writing textarea")?.focus({ preventScroll: true });
+  }, [isMaking]);
+
+  useLayoutEffect(() => {
     const press = (event) => {
-      if (document.querySelector("dialog") || !(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
+      if (document.querySelector("dialog") || event.isComposing) return;
+      if (isMaking && event.key === "Escape") {
+        event.preventDefault();
+        cancel();
+        return;
+      }
+      if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === "n" && event.shiftKey) view.isUsable && setMaking(true);
-      else if (key === "n") view.isUsable && act("newConversation");
-      else if (key === "o") canAttach && pickImages();
+      if (key === "n" && event.shiftKey) view.isUsable && make();
+      else if (!isMaking && key === "n") view.isUsable && act("newConversation");
+      else if (!isMaking && key === "o") canAttach && pickImages();
       else if (key === ",") openWindow("settings");
       else if (key === "s" && isMac && event.ctrlKey) toggleSidebar();
       else return;
@@ -59,57 +76,67 @@ function Main({ view, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${view} onMake=${() => setMaking(true)} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
-      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} onMake=${() => setMaking(true)} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} appearance=${appearance} onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
-        ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
-        ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-        ${isBroken
-          ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
-          : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} />`}
+        <div class="conversation" inert=${isMaking}>
+          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
+          ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
+          ${speech?.enabled && speech.problem && speech !== dismissed && html`
+            <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
+              <button class="link" onClick=${() => openWindow("settings")}>Settings</button>
+            </${Notice}>`}
+          ${isBroken
+            ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
+            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} />`}
+        </div>
+        ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
       </main>
-      ${isMaking && html`<${NewBot} view=${view} onClose=${() => setMaking(false)} />`}
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
     </div>`;
 }
 
-function Header({ view, bot, compact, open, onMake, onDelete, onSidebar, children }) {
-  const [showsBots, setShowsBots] = useState(false);
+function Header({ view, bot, compact, open, appearance, onMake, onCancel, onDelete, onSidebar, children }) {
+  const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening";
-  const isTalking = view.lines.length > 0 || view.isHandsFree || view.isDictating;
-  useEffect(() => setShowsBots(open === "bots"), []);
+  useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
+  const choose = (event) => setMenu(event.currentTarget);
+  const label = compact ? "Show bots" : "Toggle Sidebar";
 
   return html`
     <header data-tauri-drag-region>
-      <button class="tool toggle" aria-label="Toggle Sidebar" title="Toggle Sidebar" onClick=${onSidebar}><${Icon} name="sidebar" size=${17} /></button>
-      <div class="middle-part" data-tauri-drag-region>
-        <div class="call" data-tauri-drag-region>
-          <button class="picker" ref=${picker} aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${() => setShowsBots(true)}>
-            ${isTalking && html`<${Face} bot=${bot} mood=${view.mood} size=${compact ? 28 : 32} live />`}
-            <span class=${`who ${compact && showsLevel ? "fixed" : ""} ${!compact && view.isHandsFree ? "wide" : ""}`}>
+      <button class="tool toggle" aria-label=${label} title=${label} aria-haspopup=${compact ? "dialog" : null} onClick=${compact ? choose : onSidebar}><${Icon} name="sidebar" size=${17} /></button>
+      ${appearance ? html`
+        <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
+      ` : html`
+          <button class="picker" ref=${picker} aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
+            <${Face} bot=${bot} mood=${view.mood} size=${28} live />
+            <span class=${`who ${compact && showsLevel ? "fixed" : ""}`}>
               <strong><${Middle} text=${bot.name} shrinks /></strong>
               ${compact && showsLevel && !view.isMuted
                 ? html`<${SoundLevel} bot=${bot} title=${view.status} />`
                 : phase !== "ready" && view.isUsable && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
             </span>
             <${Icon} name="down" size=${10} />
-          </button>
-          ${!compact && showsLevel && html`<${SoundLevel} bot=${bot} title=${view.status} />`}
-          ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
+          </button>`}
+      <div class="call" data-tauri-drag-region>
+        ${!compact && showsLevel && html`<${SoundLevel} bot=${bot} title=${view.status} />`}
+        ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
             : phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
-            : view.isDictating ? null
+            : view.isDictating ? appearance && html`<${DictationControls} view=${view} size=${30} />`
+            : appearance ? null
             : !view.hasMicrophone ? html`<${MicrophoneButton} size=${30} />`
             : html`<button class="start" aria-label="Start Hands-free" title="Start a hands-free call" disabled=${!view.isUsable} onClick=${() => act("startCall")}><${Icon} name="phone" size=${12} />${!compact && "Hands-free"}</button>`}
-        </div>
       </div>
       ${children}
-      <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
-      <button class="tool" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>
+      ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
+        <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
+        <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
-      ${showsBots && html`<${BotMenu} by=${picker.current} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setShowsBots(false)} />`}
+      ${menu && html`<${BotMenu} by=${menu} onSwitch=${onCancel} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
     </header>`;
 }
 
@@ -126,7 +153,7 @@ function Welcome({ view, bot, isBroken }) {
   const ready = view.phase.is === "ready";
   return html`<div class="welcome" ref=${place}>
     ${height >= (ready || isBroken ? 230 : 186) ? html`
-      <${Face} bot=${bot} mood=${view.mood} size=${122} live />
+      <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
       ${ready ? html`<h1>How can I help?</h1>
           <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>`
         : isBroken ? html`<h2>Couldn’t start ${bot.name}</h2><p class="selectable">${view.status}</p>`
@@ -162,7 +189,7 @@ function Line({ line, bot }) {
     : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
   if (line.isUser) return html`<div class="line mine">${images}${line.text && html`<p aria-label=${`You, ${line.text}`}>${line.text}</p>`}</div>`;
   if (line.isNote) return html`<div class="line note"><${Icon} name="note" size=${13} /><div><p>${line.text}</p>${images}</div></div>`;
-  return html`<div class="line"><${Face} bot=${bot} size=${31} still /><p aria-label=${`${bot.name}, ${line.text}`}>${line.text}</p></div>`;
+  return html`<div class="line"><${Face} bot=${bot} size=${29} still /><p aria-label=${`${bot.name}, ${line.text}`}>${line.text}</p></div>`;
 }
 
 // Clicking a button leaves the cursor in the message, and closing a menu brings it back there.

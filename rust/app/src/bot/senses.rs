@@ -7,6 +7,7 @@ use futures_util::{FutureExt, future::LocalBoxFuture};
 use crate::voice::{Ears, Line, Voice, ears, line, speech};
 
 pub struct Senses {
+    pub elevenlabs: Option<Arc<crate::elevenlabs::ElevenLabs>>,
     pub line: Arc<dyn Line>,
     /// Asks to use the microphone, and says whether that's allowed.
     pub may_listen: fn() -> LocalBoxFuture<'static, bool>,
@@ -22,6 +23,7 @@ pub type LoadEars = Arc<dyn Fn(&Path, &(dyn Fn(f64) + Sync)) -> Result<Arc<dyn E
 impl Senses {
     pub fn real() -> Self {
         Self {
+            elevenlabs: None,
             line: Arc::new(line::DeviceLine::new()),
             may_listen: || line::may_listen().boxed_local(),
             load_voice: Arc::new(|models| speech::load(models, |_| ())),

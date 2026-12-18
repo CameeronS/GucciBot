@@ -57,10 +57,11 @@ export const Spinner = ({ size, label }) => html`
     <svg width="16" height="16" viewBox="0 0 16 16">${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => html`<path transform=${`rotate(${i * 45} 8 8)`} opacity=${0.15 + i * 0.09} d="M8 1.2V4" />`)}</svg>
   </span>`;
 
-export const Notice = ({ text, dismiss }) => html`
+export const Notice = ({ text, dismiss, children }) => html`
   <div class="notice" role="alert">
     <${Icon} name="warning" size=${12} />
     <span title=${text}>${text}</span>
+    ${children}
     <button class="plain" aria-label="Dismiss" onClick=${dismiss}><${Icon} name="dismiss" size=${13} /></button>
   </div>`;
 
@@ -74,7 +75,7 @@ export function SoundLevel({ bot, title }) {
     levels.watchers.add(setLast);
     return () => levels.watchers.delete(setLast);
   }, []);
-  return html`<span class="level" style=${{ "--color": `rgb(${faceColor(bot)})` }} title=${title} aria-hidden="true">
+  return html`<span class="level" style=${{ "--color": faceColor(bot) }} title=${title} aria-hidden="true">
     ${last.map((level) => html`<i><b class=${level > 0.05 ? "loud" : ""} style=${level > 0.05 ? { height: `${level * 100}%`, opacity: 0.55 + level * 0.45 } : null} /></i>`)}
   </span>`;
 }
@@ -152,11 +153,11 @@ export const onArrows = (event) => {
 };
 
 /** A choice in a form. The system draws the menu. */
-export const Choice = ({ label, value, shown, onChange, children }) => html`
+export const Choice = ({ label, value, shown, onChange, children, disabled }) => html`
   <label class="row">
     <span>${label}</span>
     <span class="choice"><span>${shown}</span><i><${Icon} name="updown" size=${9.5} /></i>
-      <select value=${value} onChange=${(event) => onChange(event.target.value)}>${children}</select>
+      <select aria-label=${label} value=${value} disabled=${disabled} onChange=${(event) => onChange(event.target.value)}>${children}</select>
     </span>
   </label>`;
 

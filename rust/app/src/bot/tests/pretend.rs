@@ -83,6 +83,7 @@ impl Pretend {
         let (voice, ears) = (self.clone(), self.clone());
         let is_allowed = !self.desk().denies_microphone;
         Senses {
+            elevenlabs: None,
             line: Arc::new(self.clone()),
             may_listen: if is_allowed { || async { true }.boxed_local() } else { || async { false }.boxed_local() },
             load_voice: Arc::new(move |_| match voice.desk().no_voice.clone() {

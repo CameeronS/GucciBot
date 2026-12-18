@@ -20,7 +20,7 @@ use tauri::{
 use crate::{
     bot::{Attachment, Bot},
     menus,
-    view::{Act, Phase, View},
+    view::{Act, Icon, Phase, View},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -101,16 +101,19 @@ pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The bot the icon shows, and which icon of its own it has.
-static WORN: Mutex<Option<(String, Option<u64>)>> = Mutex::new(None);
+static WORN: Mutex<Option<Icon>> = Mutex::new(None);
 
 /// The Dock and the taskbar show the current bot while the app is open.
 pub fn show_icon(app: &AppHandle, view: &View) {
     let bot = view.roster.current();
     let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
-    let new = Some((bot.id.clone(), own));
-    if std::mem::replace(&mut *WORN.lock().unwrap(), new.clone()) == new {
-        return;
+    let new = Icon::for_bot(bot, own);
+    {
+        let mut worn = WORN.lock().unwrap();
+        if worn.as_ref() == Some(&new) {
+            return;
+        }
+        *worn = Some(new);
     }
     let icon = app.state::<Bot>().app_icon(bot);
     #[cfg(target_os = "macos")]

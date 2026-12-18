@@ -778,7 +778,7 @@ async fn the_hotkey_is_the_one_the_system_gives() {
 #[tokio::test]
 async fn the_mouth_keeps_voices_and_replies_apart() {
     let pretend = Pretend::default();
-    let mouth = Rc::new(Mouth::new(Arc::new(pretend.clone()), Arc::new(pretend.clone()), "Harper"));
+    let mouth = Rc::new(Mouth::new(Arc::new(pretend.clone()), Arc::new(pretend.clone()), "Harper", None));
     pretend.stay_at("One.");
     mouth.say("One.");
     mouth.set_voice("Alfie");

@@ -52,6 +52,32 @@ export function useVersion() {
   return version;
 }
 
+/** Key material only travels from the password field to Rust. Status is safe to show in either window. */
+export function useElevenLabs() {
+  const [status, setStatus] = useState(null);
+  useEffect(() => {
+    if (!tauri) {
+      setStatus({ enabled: false, hasKey: false, voiceId: "", ...window.demo?.elevenlabs });
+      return;
+    }
+    let changed = false;
+    const stop = tauri.event.listen("elevenlabs", ({ payload }) => {
+      changed = true;
+      setStatus(payload);
+    });
+    stop.then(() => tauri.core.invoke("elevenlabs_settings")).then((saved) => {
+      if (!changed) setStatus(saved);
+    }).catch(() => setStatus({ problem: "Couldn’t load ElevenLabs settings." }));
+    return () => stop.then((it) => it());
+  }, []);
+  return status;
+}
+
+export function saveElevenLabs(settings) {
+  if (!tauri) return Promise.reject("ElevenLabs is unavailable in demos.");
+  return settings ? tauri.core.invoke("set_elevenlabs", settings) : tauri.core.invoke("forget_elevenlabs");
+}
+
 /** The downloaded update waiting to be put in place, as `{ version, isInstalling }`, or null. */
 export function useUpdate() {
   const [update, setUpdate] = useState(null);
