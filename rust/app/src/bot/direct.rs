@@ -107,6 +107,7 @@ impl Bots {
             (state.view.is_hands_free, state.view.is_muted, state.view.is_connected) = (false, false, false);
             (state.view.contact, state.view.contacts, state.view.lines) = (None, vec![], vec![]);
             state.view.problem = None;
+            state.view.attention.clear();
             state.drafts.values_mut().for_each(|(_, contact)| *contact = None);
             (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
             (state.interruption, state.put_through) = (None, None);

@@ -29,11 +29,16 @@ enum Item {
     Bots(Vec<(String, String, bool)>, bool),
 }
 
+/// A bot's name, with a dot when it has something the user hasn't seen.
+fn named(view: &View, bot: &Profile) -> String {
+    if view.attention.contains_key(&bot.id) { format!("{} •", bot.name) } else { bot.name.clone() }
+}
+
 fn items(view: &View) -> Vec<Item> {
     let item = |id, name: &str| Item::Do(id, name.into(), true);
     let current = view.roster.current();
     let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", current.name))];
-    let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), it.name.clone(), it.id == current.id)).collect();
+    let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), named(view, it), it.id == current.id)).collect();
     if bots.len() > 1 {
         items.push(Item::Bots(bots, view.is_usable()));
     }
@@ -86,7 +91,7 @@ fn people(view: &View) -> Vec<Item> {
     let mut items = vec![];
     if view.roster.bots().len() > 1 {
         items.push(Item::Status("Bots".into()));
-        let pick = |bot: &Profile| Item::Pick(format!("bot:{}", bot.id), bot.name.clone(), bot.id == current.id);
+        let pick = |bot: &Profile| Item::Pick(format!("bot:{}", bot.id), named(view, bot), bot.id == current.id);
         items.extend(view.roster.bots().iter().map(pick));
         items.push(Item::Line);
     }
@@ -395,6 +400,17 @@ mod tests {
         assert_eq!(written(people(&view)), format!("{bots}, Back to T3Bot, {rest}, ✓Game"));
         let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
         assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
+    }
+
+    #[test]
+    fn bots_with_something_new_are_marked_in_both_menus() {
+        let mut view = view("chat");
+        let chef = view.roster.others()[0].id.clone();
+        view.notice(&chef, crate::view::Attention::Question);
+        assert!(written(items(&view)).contains(", ✓T3Bot/Chef •/Coach, "));
+        assert!(written(people(&view)).starts_with("[Bots], ✓T3Bot, Chef •, Coach, -"));
+        view.read(&chef);
+        assert!(written(items(&view)).contains(", ✓T3Bot/Chef/Coach, "));
     }
 
     #[test]

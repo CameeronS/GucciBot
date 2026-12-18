@@ -198,6 +198,7 @@ async fn everything_that_goes_along_with_the_users_words() {
         voice: Some("Zoey"),
         others: &[&max, &zed],
         undelivered: &["(tell gone): no such thread.".into(), "(send Bob): no such bot.".into()],
+        waiting: &[],
         interruption: Some(Interruption::TalkedOver { heard: "I'll start".into() }),
     };
     bot(&server).ask("Go on", &Input::Typed(vec![image("one")]), context, |_| ()).await.unwrap();
@@ -215,6 +216,20 @@ async fn everything_that_goes_along_with_the_users_words() {
         "é👩‍💻x".repeat(40)
     );
     assert_eq!(messages(&server), [expected]);
+}
+
+#[tokio::test]
+async fn the_bot_hears_which_others_wait_for_the_user_only_while_some_do() {
+    let server = TestServer::start().await;
+    let bot = bot(&server);
+    let waiting = ["Max has a question for the user.".into(), "Chef finished something the user hasn't seen.".into()];
+    bot.ask("Hi", &Input::Spoken, Context { waiting: &waiting, ..Context::default() }, |_| ()).await.unwrap();
+    bot.ask("Hi again", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    let block = "[Waiting for the user]\nMax has a question for the user.\nChef finished something the user hasn't seen.";
+    let sent = messages(&server);
+    assert_eq!(sent, [format!("Hi\n\n{block}"), "Hi again".into()]);
+    // The conversation shows only what the user said.
+    assert_eq!(texts(&brain::lines(&[message("user", "turn", &sent[0])], |_| vec![])), ["Hi"]);
 }
 
 #[tokio::test]

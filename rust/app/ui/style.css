@@ -23,6 +23,8 @@
   --primary: light-dark(#2076ec, #246ede);
   --ring: light-dark(#2678ef66, #88bbff8c);
   --danger: light-dark(#c33442, #ff818b);
+  --finished: light-dark(#23a15a, #4cd180);
+  --question: light-dark(#e07a00, #ffad42);
   --on: var(--primary);
   --push: light-dark(#fff, #383c45);
   --default: var(--primary);
@@ -69,7 +71,7 @@ nav { position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 9px 10px
 nav .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0; }
 nav .list button, .new, .preferences { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
 nav .list button + button { margin-top: 3px; }
-nav .list span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+nav .list button > span:not(.face, .unread) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 nav .list button:focus-visible { outline-offset: -2px; }
 nav .new { margin-bottom: 4px; font-weight: 600; }
 nav .new .icon, .preferences .icon { width: 30px; }
@@ -78,6 +80,11 @@ nav button:disabled { opacity: 0.52; }
 nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .contact:hover:enabled, .disclosure:hover { background: var(--hover); }
 nav .list button[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
 nav button:active:enabled, .tool:active:enabled { opacity: .7; }
+/* What a bot has for the user that they haven't seen. */
+.unread { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent); }
+.unread[data-kind="finished"] { background: var(--finished); }
+.unread[data-kind="question"] { background: var(--question); }
+.toggle .unread { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 2px var(--page); }
 .edge { position: absolute; inset: 50px -1px 0 auto; width: 5px; cursor: col-resize; }
 .edge:hover { border-right: 2px solid var(--ring); }
 
@@ -282,7 +289,7 @@ dialog.sheet::backdrop { background: light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.
 .bot-menu { width: 254px; padding: 8px; }
 .bot-menu .list { max-height: 310px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 2px; }
 .bot-menu .list button { flex: none; display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 10px; border-radius: 10px; }
-.bot-menu .list button > span:not(.face) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bot-menu .list button > span:not(.face, .unread) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bot-menu .list button:focus-visible { outline-offset: -3px; }
 .bot-menu strong, .bot-menu small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-menu strong { font-weight: 500; }
