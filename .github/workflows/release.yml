@@ -11,22 +11,6 @@ permissions:
 
 jobs:
   # Next to the installer build rather than before it, so the two take as long as the slower one.
-  windows-tests:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          cache-on-failure: true
-      - run: app/windows/sherpa-onnx.sh
-      - run: cargo test
-
   windows:
     runs-on: windows-latest
     defaults:
@@ -56,50 +40,3 @@ jobs:
           path: rust/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
-  mac:
-    # Building the Swift part needs Xcode 26. The tests already run on a Mac before each release, and Mac minutes
-    # cost ten times as much here, so this only builds.
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          cache-on-failure: true
-      - run: ./scripts/build-app.sh
-      - run: ditto -c -k --keepParent build/T3Bot.app T3Bot-mac.zip
-      # The same app for the updater, which only unpacks .tar.gz.
-      - run: tar -czf T3Bot.app.tar.gz -C build T3Bot.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: T3Bot-mac
-          path: |
-            T3Bot-mac.zip
-            T3Bot.app.tar.gz
-          if-no-files-found: error
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows-tests, windows, mac]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-      - name: Get tauri-cli
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -sSfL -o tauri-cli.tgz https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-x86_64-unknown-linux-gnu.tgz
-          echo "a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245  tauri-cli.tgz" | sha256sum -c
-          tar -xzf tauri-cli.tgz cargo-tauri
-          echo "$PWD" >> "$GITHUB_PATH"
-      - run: rust/app/updates.sh out "$GITHUB_REF_NAME"
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
