@@ -24,6 +24,7 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
+      - run: app/windows/sherpa-onnx.sh
       - run: cargo test
 
   windows:
@@ -39,6 +40,7 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
+      - run: app/windows/sherpa-onnx.sh
       # Tauri's ready-made copy, checked against a known hash: building it from source took longer than the app.
       - name: Get tauri-cli
         run: |
