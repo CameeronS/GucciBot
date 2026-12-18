@@ -740,6 +740,36 @@ async fn bots_cannot_chat_forever() {
 }
 
 #[tokio::test]
+async fn a_bot_reads_another_ones_conversation_without_disturbing_it() {
+    let world = World::start(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "Two eggs, scrambled.",
+            _ if message.starts_with("Ask") => "(send Waffle)\nHow many eggs?",
+            _ if message.starts_with("[Answer from another bot]") => "Waffle says two.",
+            _ if message.starts_with("What is") => "(read Waffle)\nLet me look.",
+            _ if message.starts_with("[Another bot's conversation]") => "Waffle answered two eggs and is idle now.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.say("Ask Waffle about breakfast").await;
+    world.wait("the answer", |view| view.can_submit() && last(view) == "Waffle says two.").await;
+    let asked = world.sent_to("new-1").len();
+
+    world.say("What is Waffle up to?").await;
+    let view = world.wait("what was read", |view| view.can_submit() && last(view).contains("is idle now.")).await;
+    let read = world.sent_to("main").into_iter().find(|it| it.starts_with("[Another bot's conversation]")).unwrap();
+    assert!(read.contains("Now: It is idle.\nIts latest messages, oldest first:"), "{read}");
+    assert!(read.contains("- T3Bot sent: “How many eggs?”\n- It: Two eggs, scrambled."), "{read}");
+    assert_eq!(world.sent_to("new-1").len(), asked, "reading sends Waffle nothing");
+    assert!(!texts(&view).iter().any(|line| line.contains("Another bot's conversation")));
+
+    world.answer(|_, _| done("(read Nobody)"));
+    world.say("And Nobody?").await;
+    world.wait("the refusal", |view| view.problem.as_deref() == Some("There's no other bot called Nobody.")).await;
+}
+
+#[tokio::test]
 async fn a_new_bot_is_made_dressed_and_put_through() {
     let world = World::start(|thread, message| {
         done(match message {

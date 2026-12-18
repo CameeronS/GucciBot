@@ -42,6 +42,8 @@ pub enum Order {
     Job(String),
     /// `(delete NAME)`: delete another of the user's bots, once they say yes to the app. See `Deletion`.
     Delete(String),
+    /// `(read NAME)`: what another of the user's bots has been saying and doing lately. Reading changes nothing there.
+    Read(String),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,7 +58,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
-        r"|delete (?<delete>[^()\n]+))\)\s*",
+        r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+))\)\s*",
     ))
     .unwrap()
 });
@@ -152,6 +154,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Voice(name)
     } else if let Some(name) = trimmed("delete") {
         Order::Delete(name)
+    } else if let Some(name) = trimmed("read") {
+        Order::Read(name)
     } else {
         Order::Back
     };

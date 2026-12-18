@@ -110,7 +110,8 @@ fn orders_in_replies() {
 fn replies_from_the_bot_itself() {
     hold("forBot", |case| {
         let reply = text(&case["in"]);
-        let outcome = brain::Outcome { text: reply.into(), status: String::new(), orders: orders::read(reply, true).orders };
+        let orders = orders::read(reply, true).orders;
+        let outcome = brain::Outcome { text: reply.into(), ending: brain::Ending::Finished, orders, run: None };
         vec![("for bot", outcome.is_for_bot().into(), case["out"].clone())]
     });
 }
@@ -150,10 +151,18 @@ fn manners_on_a_call() {
 fn instructions() {
     hold("instructions", |case| {
         vec![
-            ("instructions", brain::instructions(text(&case["job"])).into(), case["out"].clone()),
-            ("lesson", brain::lesson(text(&case["job"])).into(), case["lesson"].clone()),
+            // The rules about seeing into other bots are this app's own, so Swift's are the rest.
+            ("instructions", brain::instructions(text(&case["job"])).replacen(&brain::oversight(), "", 1).into(), case["out"].clone()),
+            ("lesson", brain::lesson(text(&case["job"])).into(), lesson_now(&case["lesson"])),
         ]
     });
+}
+
+/// Swift's lesson, from before the instructions grew the rules only this app has.
+fn lesson_now(swift: &Value) -> Value {
+    let (version, job) = text(swift).split_once(' ').unwrap();
+    assert_eq!(version, "12");
+    format!("{} {job}", brain::INSTRUCTIONS_VERSION).into()
 }
 
 #[test]

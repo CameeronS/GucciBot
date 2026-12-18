@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     chat_image::{ChatImage, MAX_COUNT},
-    client::{Message, Snapshot, Started, ThreadState},
+    client::{Asked, Message, Question, Snapshot, Started, ThreadState},
     place::COMPUTER,
 };
 
@@ -391,6 +391,27 @@ impl T3Connection {
             Some(Message { role: role.into(), run_id: item.run_id, text: item.text.unwrap_or_default() })
         });
         Ok(Snapshot { thread: read.thread, messages: messages.collect() })
+    }
+
+    pub async fn questions(&self, thread: &str, environment: Option<&str>) -> Result<Vec<Question>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Listed {
+            request_ids: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct Read {
+            questions: Vec<Asked>,
+        }
+        let ask = |arguments: Value| place(environment, arguments);
+        let listed: Listed = self.call("t3_pending_request", ask(json!({"action": "list", "threadId": thread}))).await?;
+        let mut all = vec![];
+        for request in listed.request_ids {
+            let arguments = ask(json!({"action": "read", "threadId": thread, "requestId": request}));
+            let read: Read = self.call("t3_pending_request", arguments).await?;
+            all.push(Question { request, asked: read.questions });
+        }
+        Ok(all)
     }
 }
 
