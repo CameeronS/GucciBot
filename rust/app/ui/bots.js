@@ -16,7 +16,7 @@ export const othersAlert = (view) => Object.keys(alerts).reverse().find((kind) =
 const titled = (bot, text) => bot.attention ? `${text} · ${alerts[bot.attention]}` : text;
 
 /** A dot for what a bot has for the user. `hidden` when the button's own label already says so. */
-export const Alert = ({ kind, hidden }) => kind ? html`<span class="alert" data-kind=${kind}
+export const Alert = ({ kind, hidden }) => kind ? html`<span class="unread" data-kind=${kind}
   role=${hidden ? null : "img"} aria-label=${hidden ? null : alerts[kind]} aria-hidden=${hidden ? "true" : null} />` : null;
 
 export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }) {
