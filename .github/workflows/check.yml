@@ -105,14 +105,18 @@ jobs:
           path: rust/target/swift
           key: check-ears-${{ steps.xcode.outputs.version }}-${{ hashFiles('rust/app/mac/**') }}
       - if: runner.os == 'Windows'
-        run: app/windows/sherpa-onnx.sh
-      - run: cargo test
+        # These machines sometimes can't connect for a moment.
+        run: |
+          for wait in 10 30 60; do app/windows/sherpa-onnx.sh && exit; sleep $wait; done
+          app/windows/sherpa-onnx.sh
+      - id: test
+        run: cargo test
       - name: cargo clippy
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
         run: cargo clippy --all-targets -- -D warnings
       # The release leaves out the demos, so code can be unused or missing only there.
       - name: cargo clippy as released
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
         run: cargo clippy --config profile.dev.package.t3bot.debug-assertions=false -- -D warnings
       # Before rust-cache, which runs last, clears it away.
       - if: ${{ !cancelled() && runner.os == 'macOS' && steps.ears.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'ci/pr-workflow-checks') }}
