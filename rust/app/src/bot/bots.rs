@@ -138,6 +138,7 @@ impl Bots {
             state.drafts.insert(old, (draft, destination));
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
             state.view.roster.choose(id);
+            state.view.read(id);
             if let Ok(mouth) = &state.mouth {
                 mouth.set_voice(&next.voice);
             }
@@ -197,6 +198,7 @@ impl Bots {
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             state.view.roster.remove(id);
+            state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
             state.drafts.remove(id);
             state.connection()

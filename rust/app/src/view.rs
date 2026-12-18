@@ -1,6 +1,8 @@
 //! What the screens show and what the user can do on them. The screens only draw a `View` and send `Act`s
 //! back, so everything the app knows lives in Rust.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use t3bot_core::{
     orders::ThreadRef,
@@ -52,6 +54,27 @@ pub enum Theme {
     System,
     Light,
     Dark,
+}
+
+/// Why a bot wants the user to come and look, from least to most pressing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Attention {
+    Message,
+    Finished,
+    Question,
+}
+
+/// How bots let the user know they have something for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Alerts {
+    /// Markers, a flash of the taskbar or Dock while the chat is in the background, and the bot mentions it.
+    #[default]
+    On,
+    /// Only the markers.
+    Quiet,
+    Off,
 }
 
 /// A picture the page gets from `t3bot://image/ID`, so it isn't sent along with every change.
@@ -132,6 +155,11 @@ pub struct View {
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
+    /// The most pressing thing each bot has that the user hasn't seen, by bot.
+    pub attention: BTreeMap<String, Attention>,
+    pub alerts: Alerts,
+    /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
+    pub is_looking: bool,
 }
 
 impl View {
@@ -162,7 +190,68 @@ impl View {
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
+            attention: BTreeMap::new(),
+            alerts: Alerts::default(),
+            is_looking: false,
         }
+    }
+
+    /// Marks a bot as having this for the user, unless they're looking at it already. Returns whether that's more
+    /// pressing than what it had.
+    pub fn notice(&mut self, bot: &str, what: Attention) -> bool {
+        let is_seen = self.is_looking && bot == self.roster.current().id;
+        if self.alerts == Alerts::Off || is_seen || self.roster.get(bot).is_none() {
+            return false;
+        }
+        if self.attention.get(bot).is_some_and(|before| *before >= what) {
+            return false;
+        }
+        self.attention.insert(bot.into(), what);
+        true
+    }
+
+    /// The user has seen what this bot has for them. Returns whether it had anything.
+    pub fn read(&mut self, bot: &str) -> bool {
+        self.attention.remove(bot).is_some()
+    }
+
+    /// The chat window came to the front, or left it. Returns whether that read anything.
+    pub fn look(&mut self, on: bool) -> bool {
+        self.is_looking = on;
+        let current = self.roster.current().id.clone();
+        on && self.read(&current)
+    }
+
+    /// Takes back what was saved before a restart, for the bots that are still there.
+    pub fn remember(&mut self, mut saved: BTreeMap<String, Attention>) {
+        if self.alerts == Alerts::Off {
+            return;
+        }
+        saved.retain(|bot, _| self.roster.get(bot).is_some());
+        self.attention = saved;
+    }
+
+    pub fn choose_alerts(&mut self, alerts: Alerts) {
+        self.alerts = alerts;
+        if alerts == Alerts::Off {
+            self.attention.clear();
+        }
+    }
+
+    /// A line for each bot but this one with something the user hasn't seen, for the bot they're talking to.
+    pub fn waiting(&self, except: &str) -> Vec<String> {
+        if self.alerts != Alerts::On {
+            return vec![];
+        }
+        let line = |bot: &Profile| {
+            let what = match self.attention.get(&bot.id)? {
+                Attention::Message => "has a new message for the user",
+                Attention::Finished => "finished something the user hasn't seen",
+                Attention::Question => "has a question for the user",
+            };
+            Some(format!("{} {what}.", bot.name))
+        };
+        self.roster.bots().iter().filter(|bot| bot.id != except).filter_map(line).collect()
     }
 
     pub fn is_usable(&self) -> bool {
@@ -235,6 +324,7 @@ struct Bot<'a> {
     #[serde(flatten)]
     appearance: Appearance,
     icon: Option<u64>,
+    attention: Option<Attention>,
 }
 
 #[derive(Serialize)]
@@ -264,9 +354,10 @@ impl Serialize for View {
                 voice: &it.voice,
                 appearance: it.appearance(),
                 icon: bot(it),
+                attention: self.attention.get(&it.id).copied(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", 29)?;
+        let mut view = to.serialize_struct("View", 30)?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -296,6 +387,7 @@ impl Serialize for View {
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
+        view.serialize_field("alerts", &self.alerts)?;
         view.end()
     }
 }
@@ -375,6 +467,14 @@ pub enum Act {
     ChooseTheme {
         theme: Theme,
     },
+    /// Off also forgets what the bots had for the user.
+    ChooseAlerts {
+        alerts: Alerts,
+    },
+    /// The chat window came to the front, or left it. In front, the user sees the current bot's news.
+    Look {
+        on: bool,
+    },
     SpeakUp {
         on: bool,
     },
@@ -390,7 +490,7 @@ pub enum Act {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -423,5 +523,77 @@ mod tests {
         assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseTheme { theme: Theme::Light });
         let view = json!(View::new(Roster::new(Profile::new("Max", "Alfie"))));
         assert_eq!(view["theme"], "system");
+    }
+
+    /// Max, whom the user talks to, with Chef and Coach.
+    fn three() -> (String, String, String, View) {
+        let mut roster = Roster::new(Profile::new("Max", "Alfie"));
+        let chef = roster.add("Chef", "", None, &[]).id.clone();
+        let coach = roster.add("Coach", "", None, &[]).id.clone();
+        let view = View::new(roster);
+        (view.roster.current().id.clone(), chef, coach, view)
+    }
+
+    /// What the page shows for each bot, in order.
+    fn marks(view: &View) -> Vec<Value> {
+        json!(view)["bots"].as_array().unwrap().iter().map(|bot| bot["attention"].clone()).collect()
+    }
+
+    #[test]
+    fn a_bot_shows_its_most_pressing_news_until_the_user_reads_it() {
+        let (_, chef, _, mut view) = three();
+        assert!(view.notice(&chef, Attention::Message));
+        assert!(view.notice(&chef, Attention::Question));
+        assert!(!view.notice(&chef, Attention::Finished), "a question is more pressing");
+        assert!(!view.notice("gone", Attention::Message));
+        assert_eq!(marks(&view), [Value::Null, json!("question"), Value::Null]);
+        view.read(&chef);
+        assert_eq!(marks(&view), vec![Value::Null; 3]);
+    }
+
+    #[test]
+    fn the_current_bot_is_marked_only_while_the_user_looks_away() {
+        let (max, chef, _, mut view) = three();
+        view.look(true);
+        assert!(!view.notice(&max, Attention::Finished));
+        assert!(view.notice(&chef, Attention::Finished));
+        view.look(false);
+        assert!(view.notice(&max, Attention::Finished));
+        assert_eq!(marks(&view), [json!("finished"), json!("finished"), Value::Null]);
+        // Coming back reads only the bot they see.
+        view.look(true);
+        assert_eq!(marks(&view), [Value::Null, json!("finished"), Value::Null]);
+    }
+
+    #[test]
+    fn with_alerts_off_nothing_is_marked_and_what_was_is_forgotten() {
+        let (_, chef, coach, mut view) = three();
+        view.notice(&chef, Attention::Question);
+        view.choose_alerts(Alerts::Off);
+        assert!(!view.notice(&coach, Attention::Message));
+        assert_eq!((marks(&view), json!(view)["alerts"].clone()), (vec![Value::Null; 3], json!("off")));
+        view.choose_alerts(Alerts::Quiet);
+        assert!(view.notice(&coach, Attention::Message));
+    }
+
+    #[test]
+    fn the_bot_hears_what_the_others_have_only_while_alerts_are_on() {
+        let (max, chef, coach, mut view) = three();
+        view.notice(&max, Attention::Message);
+        view.notice(&chef, Attention::Question);
+        view.notice(&coach, Attention::Finished);
+        let (question, finished) = ("Chef has a question for the user.", "Coach finished something the user hasn't seen.");
+        assert_eq!(view.waiting(&max), [question, finished]);
+        assert_eq!(view.waiting(&chef), ["Max has a new message for the user.", finished]);
+        view.choose_alerts(Alerts::Quiet);
+        assert!(view.waiting(&max).is_empty());
+    }
+
+    #[test]
+    fn the_page_chooses_alerts_and_says_when_the_chat_is_in_front() {
+        let choose = json!({"do":"chooseAlerts", "alerts":"quiet"});
+        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseAlerts { alerts: Alerts::Quiet });
+        assert_eq!(serde_json::from_value::<Act>(json!({"do":"look", "on":true})).unwrap(), Act::Look { on: true });
+        assert_eq!(json!(three().3)["alerts"], "on");
     }
 }

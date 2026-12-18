@@ -16,10 +16,11 @@ use crate::{
     Error, Result,
     brain_model::BrainModel,
     chat_image::{self, ChatImage},
-    client::{Message, Question, Snapshot, Started, T3Client, ThreadState},
-    connection::T3Connection,
+    client::{Message, Question, Snapshot, Started, ThreadState},
+    connection::{Mode, T3Connection},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
+    provider::{NewThread, Provider},
     roster::Profile,
     speech_text::{self, SentenceFeed},
     voices,
@@ -30,13 +31,14 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 13;
+pub const INSTRUCTIONS_VERSION: u32 = 14;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
 const NAME_HEADING: &str = "Your name";
 const VOICE_HEADING: &str = "Your voice";
 const OTHERS_HEADING: &str = "Other bots";
+const WAITING_HEADING: &str = "Waiting for the user";
 const CUT_IN_HEADING: &str = "Cut in";
 const TYPED_MARKER: &str = "\n\n[Typed message]\nThe user typed this deliberately.";
 const NO_CAPTION: &str = "[Image message]\nThe user attached images without a caption.";
@@ -182,6 +184,8 @@ pub struct Context<'a> {
     pub voice: Option<&'a str>,
     pub others: &'a [&'a Profile],
     pub undelivered: &'a [String],
+    /// A line for each other bot with something the user hasn't seen yet.
+    pub waiting: &'a [String],
     pub interruption: Option<Interruption>,
 }
 
@@ -197,7 +201,7 @@ pub struct Brain {
 }
 
 struct State {
-    client: T3Client,
+    client: Arc<dyn Provider>,
     thread_id: Option<String>,
     model: BrainModel,
     job: String,
@@ -248,11 +252,11 @@ impl Drop for Unsent<'_> {
 impl Brain {
     /// `taught` is what `taught()` was when the saved thread was last used.
     pub fn new(
-        client: T3Client, model: BrainModel, thread_id: Option<String>, taught: Option<String>, title: &str, job: &str,
-        folder: PathBuf,
+        client: impl Into<Arc<dyn Provider>>, model: BrainModel, thread_id: Option<String>, taught: Option<String>, title: &str,
+        job: &str, folder: PathBuf,
     ) -> Self {
         let state = State {
-            client,
+            client: client.into(),
             thread_id,
             model,
             job: job.into(),
@@ -307,7 +311,7 @@ impl Brain {
     /// it's that instead.
     fn seen_afar(&self, error: Error) -> Error {
         let state = self.state();
-        if !state.is_elsewhere || state.client.connection.is_none() {
+        if !state.is_elsewhere || !state.client.can().other_computers {
             return error;
         }
         match error {
@@ -333,7 +337,7 @@ impl Brain {
         self.state.lock().unwrap()
     }
 
-    fn client(&self) -> T3Client {
+    fn client(&self) -> Arc<dyn Provider> {
         self.state().client.clone()
     }
 
@@ -403,8 +407,8 @@ impl Brain {
             if is_archived && is_elsewhere {
                 return Err(Error::Closed(CLOSED.into()));
             }
-            // Only the direct connection can reopen an archived chat. Without it, start a new one.
-            if !is_archived || self.client().connection.is_some() {
+            // T3 Code can only reopen an archived chat over the direct connection. Without it, start a new one.
+            if !is_archived || self.client().can().archives {
                 self.state().is_archived = is_archived;
                 if self.taught().as_ref() != Some(&lesson) {
                     let sent = self.send(&thread, format!("Your instructions changed.\n\n{instructions}"), false, &[]).await?;
@@ -423,19 +427,12 @@ impl Brain {
         }
         self.state().is_archived = false;
         std::fs::create_dir_all(&*self.folder).map_err(|error| Error::new(error.to_string()))?;
-        let folder = self.folder.to_string_lossy();
         let (client, model) = {
             let state = self.state();
             (state.client.clone(), state.model.clone())
         };
-        let started = match client.start(&folder, &self.title, &model, &instructions).await {
-            Ok(started) => started,
-            // The usual reason is that T3 Code doesn't know the folder yet.
-            Err(_) => {
-                client.add_project(&folder, &self.title).await?;
-                client.start(&folder, &self.title, &model, &instructions).await?
-            }
-        };
+        let new = NewThread { folder: &self.folder, title: &self.title, model: &model, message: &instructions };
+        let started = client.start(new).await?;
         let thread = started.thread_id.clone();
         self.state().thread_id = Some(thread.clone());
         self.follow(started, &mut |_| ()).await?;
@@ -506,7 +503,7 @@ impl Brain {
             (state.client.clone(), state.thread_id.clone())
         };
         if let Some(thread) = thread {
-            client.configure(&thread, &model).await?;
+            client.configure(&self.at(&thread), &model).await?;
         }
         self.state().model = model;
         Ok(())
@@ -515,7 +512,9 @@ impl Brain {
     /// Switches to a direct connection, or back to the `t3` command when there is none.
     pub fn use_connection(&self, connection: Option<T3Connection>) {
         let mut state = self.state();
-        state.client.connection = connection;
+        if let Some(client) = state.client.with_connection(connection) {
+            state.client = client;
+        }
         (state.is_ready, state.is_signed_out) = (false, false);
     }
 
@@ -524,16 +523,16 @@ impl Brain {
         if let Some(preparing) = preparing {
             let _ = preparing.await;
         }
-        let (connection, thread) = {
+        let (client, thread) = {
             let state = self.state();
             // That one is for the computer it's on to put away.
             if state.is_elsewhere {
                 return;
             }
-            (state.client.connection.clone(), state.thread_id.clone().filter(|_| !state.is_archived))
+            (state.client.clone(), state.thread_id.clone().filter(|_| !state.is_archived))
         };
-        if let (Some(connection), Some(thread)) = (connection, thread) {
-            let _ = connection.organize(&thread, "archive").await;
+        if let Some(thread) = thread.filter(|_| client.can().archives) {
+            let _ = client.archive(&self.at(&thread), true).await;
         }
         let mut state = self.state();
         state.recent_images = RecentImages::default();
@@ -551,8 +550,8 @@ impl Brain {
         let thread = &self.at(thread);
         if is_archived {
             // It may have been reopened already. If not, sending says what's wrong.
-            if let Some(connection) = client.connection {
-                let _ = connection.organize(&thread.id, "unarchive").await;
+            if client.can().archives {
+                let _ = client.archive(thread, false).await;
             }
             self.state().is_archived = false;
         }
@@ -560,11 +559,12 @@ impl Brain {
         if !images.is_empty() {
             message += &format!("{IMAGE_MARKER}{}", images.len());
         }
-        let sent = match self.client().send_to(thread, &message, cutting_in, images).await {
+        let mode = if cutting_in { Mode::Restart } else { Mode::Queue };
+        let sent = match self.client().send(thread, &message, mode, images).await {
             // There's nothing to stop yet, or no longer, so let it wait its turn. Without an answer the message
             // may have arrived all the same, and then this would send it twice.
             Err(Error::MissingThread(_) | Error::Other(_)) if cutting_in && images.is_empty() => {
-                self.client().send_to(thread, &message, false, &[]).await
+                self.client().send(thread, &message, Mode::Queue, &[]).await
             }
             sent => sent,
         };
@@ -630,6 +630,9 @@ impl Brain {
             });
             add(OTHERS_HEADING, &others.collect::<Vec<_>>().join("\n"));
         }
+        if !context.waiting.is_empty() {
+            add(WAITING_HEADING, &context.waiting.join("\n"));
+        }
         if !context.undelivered.is_empty() {
             add(UNDELIVERED_HEADING, &context.undelivered.join("\n"));
         }
@@ -665,7 +668,7 @@ impl Brain {
             Input::Spoken => format!("{message}\n\n{VOICE_NOTE}"),
             Input::Typed(_) => message.into(),
         };
-        self.client().tell(thread, &text, input.images()).await
+        self.client().send(thread, &text, Mode::Auto, input.images()).await.map(drop)
     }
 
     pub async fn look(&self, thread: &ThreadRef) -> Result<Snapshot> {
@@ -756,7 +759,7 @@ impl Brain {
         loop {
             let mut client = self.client();
             if self.is_signed_out() {
-                client.connection = None;
+                client = client.with_connection(None).unwrap_or(client);
             }
             let Snapshot { thread: now, messages } = match client.show(&thread, 40).await {
                 // The message did arrive, so asking again would send it twice. Read the rest the slower way.
@@ -779,11 +782,11 @@ impl Brain {
                 is_passing_on = true;
                 on_event(Event::PassingOn);
             }
-            let is_direct = {
+            let is_quick = {
                 let mut state = self.state();
                 state.last_active = Timestamp::now();
                 state.is_answering &= !ended;
-                client.connection.is_some()
+                client.can().is_quick
             };
             if ended {
                 return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run });
@@ -792,7 +795,7 @@ impl Brain {
             let is_long = Timestamp::now().duration_since(began) > SignedDuration::from_secs(15);
             let pause = if is_long {
                 1000
-            } else if is_direct {
+            } else if is_quick {
                 80
             } else {
                 0
@@ -945,7 +948,10 @@ its question with your t3_pending_request tool, action list and then read, with 
 for another machine. When the user answers, pass their answer on with your t3_pending_request tool: \
 action respond, that threadId, its environmentId if one is given, that requestId, and answers that map each question \
 id to the option they chose or their own words. Answer only with what the user said, never on your own or because \
-another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code."
+another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code.
+- A block headed \"{WAITING_HEADING}\" lists the other bots with something the user hasn't seen: a new message, \
+finished work or a question for them. Mention it in a few words at the end of your reply, at most once for each, and \
+offer in plain words to put them through. Only switch once they say yes."
     )
 }
 
@@ -998,9 +1004,18 @@ fn said(message: &str) -> &str {
     {
         return "";
     }
-    [OVERVIEW_HEADING, CONTACT_HEADING, NAME_HEADING, VOICE_HEADING, OTHERS_HEADING, CUT_IN_HEADING, UNDELIVERED_HEADING]
-        .into_iter()
-        .fold(message, before)
+    [
+        OVERVIEW_HEADING,
+        CONTACT_HEADING,
+        NAME_HEADING,
+        VOICE_HEADING,
+        OTHERS_HEADING,
+        WAITING_HEADING,
+        CUT_IN_HEADING,
+        UNDELIVERED_HEADING,
+    ]
+    .into_iter()
+    .fold(message, before)
 }
 
 /// Who sent a message from another bot, and what it said.
