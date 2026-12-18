@@ -7,6 +7,18 @@ import { Choice, Dialog, onArrows } from "./parts.js";
 
 const least = 140, most = 230;
 
+/** What each marker means, from least to most pressing, as Rust orders them. */
+const alerts = { message: "new message", finished: "finished", question: "needs your answer" };
+
+/** The most pressing thing another bot has for the user, if any. */
+export const othersAlert = (view) => Object.keys(alerts).reverse().find((kind) => view.bots.some((bot) => bot.id !== view.current && bot.attention === kind));
+
+const titled = (bot, text) => bot.attention ? `${text} · ${alerts[bot.attention]}` : text;
+
+/** A dot for what a bot has for the user. `hidden` when the button's own label already says so. */
+export const Alert = ({ kind, hidden }) => kind ? html`<span class="alert" data-kind=${kind}
+  role=${hidden ? null : "img"} aria-label=${hidden ? null : alerts[kind]} aria-hidden=${hidden ? "true" : null} />` : null;
+
 export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }) {
   const list = useRef(), [menu, setMenu] = useState(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
@@ -23,9 +35,9 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
         onClick=${onMake}><${Icon} name="plus" size=${16} line=${1.8} />New Bot</button>
     <div class="list" ref=${list} onKeyDown=${onArrows}>
       ${view.bots.map((bot) => html`<button key=${bot.id} aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
-        title=${bot.job ? `${bot.name} · ${bot.job}` : bot.name} onClick=${() => { if (creating) onCancel(); act("switchTo", { id: bot.id }); }}
+        title=${titled(bot, bot.job ? `${bot.name} · ${bot.job}` : bot.name)} onClick=${() => { if (creating) onCancel(); act("switchTo", { id: bot.id }); }}
         onContextMenu=${(event) => setMenu({ bot, by: pointer(event) })}>
-        <${Face} bot=${bot} size=${30} still /><span>${bot.name}</span>
+        <${Face} bot=${bot} size=${30} still /><span>${bot.name}</span><${Alert} kind=${bot.attention} />
       </button>`)}
     </div>
     ${children}
@@ -43,9 +55,11 @@ export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
         ${view.bots.map((bot) => {
           const isCurrent = bot.id === view.current;
           return html`<button key=${bot.id} aria-current=${isCurrent ? "true" : null} autofocus=${isCurrent} disabled=${!view.isUsable}
+            title=${bot.attention ? titled(bot, bot.name) : null}
             onClick=${() => (onClose(), onSwitch(), act("switchTo", { id: bot.id }))} onContextMenu=${(event) => setMenu({ bot, by: pointer(event) })}>
             <${Face} bot=${bot} mood=${isCurrent ? view.mood : "awake"} size=${38} />
             <span><strong>${bot.name}</strong>${bot.job && html`<small>${bot.job}</small>`}</span>
+            <${Alert} kind=${bot.attention} />
             ${isCurrent && html`<${Icon} name="check" size=${13} line=${2} />`}
           </button>`;
         })}
