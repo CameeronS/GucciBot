@@ -4,7 +4,7 @@ use std::{pin::pin, rc::Rc, time::Duration};
 
 use t3bot_core::{
     Error, Result,
-    brain::{Context, Event, Input, Interruption, NOT_FOR_ME, Outcome},
+    brain::{Context, Ending, Event, Input, Interruption, NOT_FOR_ME, Outcome},
     deletion::{self, Deletion},
     place::COMPUTER,
     roster::Profile,
@@ -254,13 +254,13 @@ impl Bots {
         };
         let (outcome, ()) = tokio::join!(ask(feed), show);
         let outcome = outcome?;
-        match outcome.status.as_str() {
-            "completed" => {}
-            "waiting" => {
+        match outcome.ending {
+            Ending::Finished | Ending::Working => {}
+            Ending::Asking => {
                 let request = "I need your answer in T3 Code before I can carry on.";
                 if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
-            _ => return Err(Error::new("The brain stopped before it finished. Its thread in T3 Code says why.")),
+            Ending::Stopped => return Err(Error::new("The brain stopped before it finished. Its thread in T3 Code says why.")),
         }
         tell();
         Ok(outcome)
@@ -489,13 +489,15 @@ impl Bots {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == state.current());
             let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
-            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.aloud))
+            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard, answer.aloud))
         };
         self.change().view.phase = Phase::Thinking;
         self.start_turn(async move |this| {
-            let (text, from, aloud) = answer;
+            let (text, from, heard, aloud) = answer;
             let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
-            let ask = async |events: mpsc::UnboundedSender<Event>| brain.hear(&text, &from, |event| _ = events.send(event)).await;
+            let ask = async |events: mpsc::UnboundedSender<Event>| {
+                brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
+            };
             match this.say(aloud, None, written, ask).await {
                 Ok(outcome) => {
                     this.see_through(this.carry_out(outcome.orders, &speaker, &brain, Input::Spoken, aloud)).await;

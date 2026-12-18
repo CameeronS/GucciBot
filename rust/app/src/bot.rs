@@ -35,7 +35,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use t3bot_core::{
     Error, Result,
-    brain::{self, Brain, Interruption},
+    brain::{self, Brain, Heard, Interruption},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::T3Client,
@@ -286,6 +286,7 @@ struct Answer {
     to: String,
     from: String,
     text: String,
+    heard: Heard,
     aloud: bool,
 }
 

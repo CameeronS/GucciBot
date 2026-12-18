@@ -59,6 +59,30 @@ pub struct Message {
     pub text: String,
 }
 
+/// Questions a thread is waiting for the user to answer, all in one request. Approvals aren't among them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub request: String,
+    pub asked: Vec<Asked>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asked {
+    /// What the answer is filed under.
+    pub id: String,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<Choice>,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Choice {
+    pub label: String,
+}
+
 /// Drives T3 Code through its `t3` command, which already knows how to reach the running app.
 /// Once the user has approved a direct connection, the calls every reply needs go that way instead.
 #[derive(Debug, Clone)]
@@ -136,6 +160,12 @@ impl T3Client {
             return Err(far_away());
         }
         self.json(vec!["thread", "show", &thread.id, "--messages", &messages.to_string()], None).await
+    }
+
+    /// What the thread is waiting for the user to answer. Only the direct connection can tell.
+    pub async fn questions(&self, thread: &ThreadRef) -> Result<Vec<Question>> {
+        let Some(connection) = &self.connection else { return Ok(vec![]) };
+        connection.questions(&thread.id, thread.environment.as_deref()).await
     }
 
     pub async fn configure(&self, thread: &str, model: &BrainModel) -> Result<()> {

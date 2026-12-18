@@ -5,7 +5,7 @@ use std::rc::Rc;
 use jiff::Timestamp;
 use t3bot_core::{
     Error,
-    brain::{Brain, Input, NOT_FOR_ME, sent_line},
+    brain::{Brain, Ending, Heard, Input, NOT_FOR_ME, sent_line},
     deletion::Deletion,
     orders::Order,
     overview::Contact,
@@ -82,6 +82,19 @@ impl Bots {
                 }
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
+            // Bots could otherwise keep each other busy without end.
+            let is_chatty = || {
+                if this.now().exchanges < MOST_EXCHANGES {
+                    return false;
+                }
+                let warning = "We've gone back and forth a lot, so I'll stop here unless you want more.";
+                if aloud && !is_user_talking() {
+                    this.say_aloud(warning);
+                } else {
+                    this.change().view.problem = Some(warning.into());
+                }
+                true
+            };
             // An icon or voice right after a new bot is for that bot.
             let mut subject = speaker.clone();
             let mut doomed = vec![];
@@ -178,13 +191,7 @@ impl Bots {
                             refuse(&line, &reason, &format!("couldn't send that to {}", to.name), true);
                             continue;
                         }
-                        if this.now().exchanges >= MOST_EXCHANGES {
-                            let warning = "We've gone back and forth a lot, so I'll stop here unless you want more.";
-                            if aloud && !is_user_talking() {
-                                this.say_aloud(warning);
-                            } else {
-                                this.change().view.problem = Some(warning.into());
-                            }
+                        if is_chatty() {
                             return;
                         }
                         if is_still_here() {
@@ -192,6 +199,17 @@ impl Bots {
                             confirm(&format!("Sent to {}.", to.name));
                         }
                         this.send(message, sender, to, input.clone(), aloud);
+                    }
+                    Order::Read(name) => {
+                        let Some(bot) = named(&name).filter(|bot| bot.id != speaker) else {
+                            let reason = format!("There's no other bot called {name}.");
+                            refuse(&format!("(read {name})"), &reason, &format!("couldn't find {name}"), true);
+                            continue;
+                        };
+                        if is_chatty() {
+                            return;
+                        }
+                        this.read(&speaker, bot, aloud);
                     }
                     Order::Tell(thread, message) => {
                         let to = {
@@ -269,7 +287,7 @@ impl Bots {
                 Err(error) => format!("It couldn't be reached: {error}"),
             };
             if this.restarts_of(&sender.id) == before {
-                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, aloud });
+                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer, aloud });
             }
             // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
             let is_idle = || matches!(this.now().view.phase, Phase::Ready | Phase::Listening);
@@ -280,6 +298,23 @@ impl Bots {
                 if !now.is_empty() && is_here() {
                     this.change().view.lines = now;
                 }
+            }
+            this.speak_up_when_quiet();
+        });
+    }
+
+    /// Has the speaker hear what another bot has been saying and doing. Only reads: the other bot isn't asked anything.
+    fn read(self: &Rc<Self>, speaker: &str, bot: Profile, aloud: bool) {
+        self.change().exchanges += 1;
+        let (this, speaker, before) = (self.clone(), speaker.to_string(), self.restarts_of(speaker));
+        self.spawn(async move {
+            let found = match this.brain_of(&bot) {
+                Ok(brain) => brain.digest(&bot.name).await,
+                Err(error) => Err(error),
+            };
+            let text = found.unwrap_or_else(|error| format!("Its conversation couldn't be read: {error}"));
+            if this.restarts_of(&speaker) == before {
+                this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation, aloud });
             }
             this.speak_up_when_quiet();
         });
@@ -302,12 +337,23 @@ impl Bots {
             |order: &&Order| matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Job(_));
         let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
         self.carry_out(allowed, &receiver.id, &other, Input::Spoken, false).await;
+        // Bots often write their answer as a message back to the one that asked. That is the answer itself.
+        let is_sender = |to: &str| self.now().view.roster.named(&tidy(to)).is_some_and(|bot| bot.id == sender.id);
+        let replies: Vec<_> = outcome
+            .orders
+            .iter()
+            .filter_map(|order| match order {
+                Order::Send { to, message } if is_sender(to) && !message.is_empty() => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
         // Say what it wanted done, so the bot that asked can offer it to the user.
         let wanted: Vec<_> = outcome
             .orders
             .iter()
             .filter_map(|order| match order {
                 Order::Tell(thread, words) => Some(format!("to pass on to thread {}: “{words}”", thread.id)),
+                Order::Send { to, .. } if is_sender(to) => None,
                 Order::Send { to, message } => Some(format!("to send a message to {to}: “{message}”")),
                 Order::Switch(name) => Some(format!("to put the user through to {name}")),
                 Order::Delete(name) => Some(format!("to delete {name}")),
@@ -318,15 +364,25 @@ impl Bots {
         if said.starts_with(NOT_FOR_ME) {
             said.clear();
         }
+        let said = [said].into_iter().chain(replies.into_iter().map(String::from)).filter(|part| !part.is_empty());
+        let mut said = said.collect::<Vec<_>>().join("\n\n");
         if !wanted.is_empty() {
             let gap = if said.is_empty() { "" } else { " " };
             said += &format!("{gap}It wanted {}, which it can only do when the user asks it.", wanted.join(", and "));
         }
-        Ok(match outcome.status.as_str() {
-            "completed" if said.is_empty() => "It's done, without anything to add.".into(),
-            "completed" => said,
-            "waiting" => "It's waiting for the user's answer in its thread in T3 Code.".into(),
-            _ => "It stopped before it finished.".into(),
+        let gap = if said.is_empty() { "" } else { "\n\n" };
+        Ok(match outcome.ending {
+            Ending::Finished if said.is_empty() => "It's done, without anything to add.".into(),
+            Ending::Finished => said,
+            Ending::Working => format!("{said}{gap}It's still working on part of this in the background."),
+            Ending::Asking => {
+                let question = match other.thread() {
+                    Some(thread) => other.question(&thread).await,
+                    None => "It is waiting for the user's answer or approval in T3 Code.".into(),
+                };
+                format!("{said}{gap}{question}")
+            }
+            Ending::Stopped => format!("{said}{gap}It stopped before it finished."),
         })
     }
 }
