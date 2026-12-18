@@ -186,6 +186,7 @@ impl Bot {
         view.pause = saved.pause.unwrap_or_default();
         view.speaks_up = saved.speaks_up.unwrap_or(true);
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
+        view.theme = saved.theme.unwrap_or_default();
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -699,6 +700,7 @@ impl Bots {
                 pause: Some(state.view.pause),
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
+                theme: Some(state.view.theme),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 group: state.group.clone(),
@@ -873,6 +875,10 @@ impl Bots {
             Act::ChooseShortcut { keys } => self.choose_shortcut(keys),
             Act::ChoosePause { pause } => {
                 self.change().view.pause = pause;
+                self.save();
+            }
+            Act::ChooseTheme { theme } => {
+                self.change().view.theme = theme;
                 self.save();
             }
             Act::SpeakUp { on } => {

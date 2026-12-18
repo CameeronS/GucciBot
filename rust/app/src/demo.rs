@@ -7,7 +7,7 @@ use t3bot_core::{
     roster::{Profile, Roster},
 };
 
-use crate::view::{Line, Model, Phase, Picture, View};
+use crate::view::{Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
 #[derive(Serialize)]
@@ -147,7 +147,8 @@ pub fn shots() -> Vec<Shot> {
     };
 
     let mut shots = vec![];
-    let mut shot = |name, page, (width, height), light, open, view: View| {
+    let mut shot = |name, page, (width, height), light, open, mut view: View| {
+        view.theme = if light { Theme::Light } else { Theme::Dark };
         let hears = matches!(view.phase, Phase::Listening | Phase::Dictating) && !view.is_muted;
         let levels = if hears { LEVELS.to_vec() } else { vec![0.; LEVELS.len()] };
         shots.push(Shot { name, page, width, height, light, open, levels, view });

@@ -20,7 +20,7 @@ use tauri::{
 use crate::{
     bot::{Attachment, Bot},
     menus,
-    view::{Act, Icon, Phase, View},
+    view::{self, Act, Icon, Phase, View},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -45,7 +45,8 @@ fn page<'a>(app: &'a AppHandle, name: &str) -> Builder<'a> {
 
 /// Opens a window whose page goes up to its top edge. On a Mac the system's buttons sit on top of the page,
 /// on Windows the page draws them.
-fn open(window: Builder) -> tauri::Result<WebviewWindow> {
+fn open(app: &AppHandle, window: Builder) -> tauri::Result<WebviewWindow> {
+    let window = window.theme(chosen(app.state::<Bot>().view().theme));
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     #[cfg(windows)]
@@ -58,6 +59,28 @@ fn open(window: Builder) -> tauri::Result<WebviewWindow> {
     let window = shown.build()?;
     paint(&window, window.theme()?);
     Ok(window)
+}
+
+/// None follows the system.
+fn chosen(theme: view::Theme) -> Option<Theme> {
+    match theme {
+        view::Theme::System => None,
+        view::Theme::Light => Some(Theme::Light),
+        view::Theme::Dark => Some(Theme::Dark),
+    }
+}
+
+/// Only the chat and Settings, as the bar has to hear when the system changes to redraw the tray icon.
+pub fn follow_theme(app: &AppHandle, theme: view::Theme) {
+    static APPLIED: Mutex<Option<view::Theme>> = Mutex::new(None);
+    if APPLIED.lock().unwrap().replace(theme) == Some(theme) {
+        return;
+    }
+    for name in ["main", "settings"] {
+        if let Some(window) = app.get_webview_window(name) {
+            _ = window.set_theme(chosen(theme));
+        }
+    }
 }
 
 /// The color behind the page, seen before it's drawn and at the edges while resizing.
@@ -84,7 +107,7 @@ pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
     let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
     let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
-    let _chat = open(window)?;
+    let _chat = open(app, window)?;
     // A new window starts with the app's own icon.
     #[cfg(windows)]
     {
@@ -158,7 +181,7 @@ pub fn settings(app: &AppHandle) {
         Some(settings) => front(&settings),
         None => later(app, |app| {
             let window = page(app, "settings").title("Settings").inner_size(470., 512.);
-            open(window.resizable(false).minimizable(false).maximizable(false)).map(|_| ())
+            open(app, window.resizable(false).minimizable(false).maximizable(false)).map(|_| ())
         }),
     }
 }

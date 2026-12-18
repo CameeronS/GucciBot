@@ -106,6 +106,7 @@ fn react(app: &AppHandle, change: Change) {
             _ = menus::show(&to, &view, false);
             windows::show_icon(&to, &view);
             windows::follow_call(&to, view.is_hands_free);
+            windows::follow_theme(&to, view.theme);
         }
         Change::Level(level) => _ = to.emit("level", level),
         Change::Heard => play_heard(),
@@ -218,8 +219,6 @@ fn main() {
 #[cfg(debug_assertions)]
 fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error::Error>> {
     let page = serde_json::to_value(&shot)?;
-    let theme = if page["light"] == true { tauri::Theme::Light } else { tauri::Theme::Dark };
-    app.set_theme(Some(theme));
     app.manage(Bot::showing(shot.view.clone()));
     app.manage(windows::Demo(page.clone()));
     menus::show(app, &shot.view, false)?;
