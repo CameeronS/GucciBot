@@ -69,9 +69,25 @@ reopen T3Bot when you want to use voice.
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
 
-Open **Settings** with the gear or Command-comma. **General** has the hotkey, pause length, thread
-announcements, direct connection and menu bar option. **Bot Profile** edits the current bot's name,
-job, icon, brain and voice. Closing the window leaves T3Bot running.
+Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. **General** has the
+voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the
+current bot's name, job, icon, brain and local voice. Closing the window leaves T3Bot running.
+
+### Use an ElevenLabs voice
+
+Speech runs locally by default. In **Settings → General → Voice**, turn on **Use ElevenLabs**, enter
+your API key and voice ID, then choose **Save & enable**. Choose **Test voice** to hear a sample.
+All bots on this computer will use that voice. Text they speak, including thread announcements,
+goes to ElevenLabs and counts toward your usage there. Microphone audio stays on your computer.
+
+The default is Flash v2.5 with 44.1 kHz MP3 audio. To compare voices, choose **Multilingual v2**
+or **Eleven v3** under **ElevenLabs model**, then select **Test voice**. These models may take
+longer and use more credits. **Audio format** also offers uncompressed 24 kHz PCM.
+
+The key is stored in macOS Keychain or Windows Credential Manager. Turn off **Use ElevenLabs** to
+return to each bot's local voice. **Edit** lets you change the voice ID, replace the key or choose
+**Forget key**. If streaming fails, T3Bot uses local speech and shows the problem in Settings.
+Choose **Retry** to re-enable streaming.
 
 ### Hands-free calls
 
@@ -106,15 +122,18 @@ Say "call yourself Max, and find a fox for your icon". The brain finds a picture
 while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
 or use settings, to undo it.
 
-Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to change how it speaks.
+Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to change the bot's local voice.
 
 ### Have more than one
 
-Say "make me a new bot called Max that helps me cook" or choose **New Bot** from the bot's name
-above the chat. Each bot has its own name, job, voice, icon, brain and conversation.
+Say "make me a new bot called Max that helps me cook" or choose **New Bot** in the sidebar or the
+menu above the chat. Pick one of eight icons and ten colors, give the bot a name and choose **Create Bot**.
+You can start with a suggestion or open **Role & voice** to choose its job and local voice.
+Change its icon or upload an image later in **Settings → Bot Profile**.
 
-The sidebar appears when you have more than one bot. Click a face or say "let me talk to Max" to
-switch. Hover over a name to see the bot's job. Choose **New Bot** at the bottom to add one, or
+The sidebar lists your bots. In a narrow window, the sidebar button opens the list as a menu.
+Click a face or say "let me talk to Max" to
+switch. Hover over a name to see the bot's job. Choose **New Bot** to add one, or
 right-click a bot to delete it. You can also say "delete Max and Chef". T3Bot asks whether you're sure and
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
@@ -137,7 +156,7 @@ under Settings, Sharing & access. Local voice and text chat also work without it
 |---|---|---|
 | Ears | Parakeet TDT 0.6B v2 and Silero VAD, through [FluidAudio](https://github.com/FluidInference/FluidAudio) | Your Mac |
 | Brain | A normal T3 Code thread, on any provider you've set up there | That provider |
-| Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) | Your Mac |
+| Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) by default, or [ElevenLabs](#use-an-elevenlabs-voice) | Your computer, or ElevenLabs when enabled |
 
 Speech recognition runs on your Mac. The text of what you say or type and images you send go to
 the provider you picked and count toward that plan's limits. Recent image previews are kept in

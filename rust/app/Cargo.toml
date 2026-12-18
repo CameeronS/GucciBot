@@ -17,6 +17,7 @@ cpal = "0.18.2"
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico"] }
 jiff = "1.1.1"
+nanomp3-core = { version = "0.2.0", default-features = false }
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 percent-encoding = "2.3.2"
 ptts = { version = "=0.9.0", features = ["hf"] }
@@ -40,6 +41,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSEvent", "NSImage", "NSPanel", "NSResponder", "NSSound", "NSWindow"] }
@@ -52,6 +54,7 @@ tar = { version = "0.4", default-features = false }
 tauri-plugin-window-state = "2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security_Credentials",
     "Win32_System_Registry",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
-    roster::{Profile, Roster},
+    roster::{Appearance, Profile, Roster},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -200,6 +200,19 @@ impl View {
     }
 }
 
+/// A custom picture takes precedence until the user removes it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Icon {
+    Picture(u64),
+    Face(Appearance),
+}
+
+impl Icon {
+    pub fn for_bot(bot: &Profile, picture: Option<u64>) -> Self {
+        picture.map_or_else(|| Self::Face(bot.appearance()), Self::Picture)
+    }
+}
+
 /// What the page knows about a bot.
 #[derive(Serialize)]
 struct Bot<'a> {
@@ -207,8 +220,8 @@ struct Bot<'a> {
     name: &'a str,
     job: &'a str,
     voice: &'a str,
-    /// Which of the face colors it has.
-    color: usize,
+    #[serde(flatten)]
+    appearance: Appearance,
     icon: Option<u64>,
 }
 
@@ -232,7 +245,14 @@ impl Serialize for View {
             .roster
             .bots()
             .iter()
-            .map(|it| Bot { id: &it.id, name: &it.name, job: &it.job, voice: &it.voice, color: it.color, icon: bot(it) })
+            .map(|it| Bot {
+                id: &it.id,
+                name: &it.name,
+                job: &it.job,
+                voice: &it.voice,
+                appearance: it.appearance(),
+                icon: bot(it),
+            })
             .collect();
         let mut view = to.serialize_struct("View", 28)?;
         view.serialize_field("phase", &self.phase)?;
@@ -305,6 +325,11 @@ pub enum Act {
         name: String,
         job: String,
         voice: String,
+        appearance: Option<Appearance>,
+    },
+    ChooseAppearance {
+        id: String,
+        appearance: Appearance,
     },
     Delete {
         id: String,
@@ -324,6 +349,7 @@ pub enum Act {
     ChooseVoice {
         name: String,
     },
+    PreviewVoice,
     /// Lets go of the hotkey while the user presses a new one.
     PauseHotkey,
     /// The new hotkey such as "Control+Alt+Space", or none to keep the old one.
@@ -344,4 +370,34 @@ pub enum Act {
     DismissProblem,
     /// Starts over after the app couldn't start.
     TryAgain,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn faces_in_settings_actions_and_views() {
+        let saved = json!({"id":"first", "name":"Max", "job":"", "voice":"Alfie", "color":4});
+        let mut bot: Profile = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(json!(bot), saved);
+        assert_eq!(bot.appearance(), Appearance { shape: 4, color: 4 });
+
+        let mut make = json!({"do":"make", "name":"Max", "job":"", "voice":""});
+        assert!(matches!(serde_json::from_value(make.clone()), Ok(Act::Make { appearance: None, .. })));
+        make["appearance"] = json!({"shape":3, "color":9});
+        let Act::Make { appearance: Some(chosen), .. } = serde_json::from_value(make).unwrap() else { panic!() };
+        let change = json!({"do":"chooseAppearance", "id":"first", "appearance":{"shape":3, "color":9}});
+        let Act::ChooseAppearance { appearance, .. } = serde_json::from_value(change).unwrap() else { panic!() };
+        assert_eq!(appearance, chosen);
+        bot.choose_appearance(appearance);
+        let restored = serde_json::from_value(json!(bot)).unwrap();
+        let view = json!(View::new(Roster::new(restored)));
+        assert_eq!(view["bots"][0]["shape"], 3);
+        assert_eq!(view["bots"][0]["color"], 9);
+        assert_eq!(Icon::for_bot(&bot, Some(99)), Icon::Picture(99));
+        assert_eq!(Icon::for_bot(&bot, None), Icon::Face(appearance));
+    }
 }

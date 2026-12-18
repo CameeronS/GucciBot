@@ -5,6 +5,7 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
+    sync::{Arc, LazyLock, OnceLock},
     time::Duration,
 };
 
@@ -16,10 +17,11 @@ use resvg::{
     },
     usvg,
 };
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use t3bot_core::{
     Error, Result,
-    roster::{COLORS, Profile},
+    roster::{Appearance, COLORS, Profile, SHAPES},
 };
 
 use super::settings::write_whole;
@@ -27,15 +29,49 @@ use super::settings::write_whole;
 /// What the bot writes to get its own face back.
 pub const ORIGINAL: &str = "original";
 
-/// The bots' own faces, by color.
-const FACES: [&[u8]; COLORS] = [
-    include_bytes!("../../faces/0.png"),
-    include_bytes!("../../faces/1.png"),
-    include_bytes!("../../faces/2.png"),
-    include_bytes!("../../faces/3.png"),
-    include_bytes!("../../faces/4.png"),
-    include_bytes!("../../faces/5.png"),
-];
+/// The same artwork and palette as the web views.
+#[derive(Deserialize)]
+struct Catalog {
+    colors: [Swatch; COLORS],
+    shapes: [Face; SHAPES],
+    eyes: String,
+    smile: String,
+}
+
+#[derive(Deserialize)]
+struct Swatch {
+    fill: String,
+}
+
+#[derive(Deserialize)]
+struct Face {
+    y: u32,
+    body: String,
+    shade: String,
+    shine: String,
+}
+
+static CATALOG: LazyLock<Catalog> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../ui/faces.json")).expect("invalid face catalog"));
+
+fn render(Appearance { shape, color }: Appearance) -> Option<Arc<[u8]>> {
+    let Face { y, body, shade, shine } = &CATALOG.shapes[shape];
+    let fill = &CATALOG.colors[color].fill;
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <path d="{body}" fill="{fill}"/>
+            <path d="{shade}" fill="#22164d" opacity=".12"/>
+            <path d="{shine}" fill="white" opacity=".33"/>
+            <g transform="translate(0 {y})">
+                <path d="{}" fill="white"/>
+                <path d="{}" fill="none" stroke="white" stroke-width="3.8" stroke-linecap="round"/>
+            </g>
+        </svg>"##,
+        CATALOG.eyes, CATALOG.smile
+    );
+    let picture = Picture::open(svg.as_bytes())?;
+    Some(picture.draw(256, Fit::Whole)?.encode_png().ok()?.into())
+}
 
 const SIDE: u32 = 1024;
 const MAX_BYTES: usize = 20_000_000;
@@ -84,7 +120,7 @@ fn draw(picture: &Picture) -> Option<Vec<u8>> {
     let probe = picture.draw(32, Fit::Stretch)?;
     let is_full = [(1, 16), (30, 16), (16, 1), (16, 30)].iter().all(|(x, y)| probe.pixel(*x, *y).unwrap().alpha() > 229);
 
-    // The same proportions as the face, and as other icons in the Dock.
+    // Leave the same margin as other icons in the Dock.
     let edge = SIDE as f32 * 0.08;
     let side = SIDE as f32 - edge * 2.;
     let tile = tile(edge, side)?;
@@ -108,7 +144,7 @@ fn draw(picture: &Picture) -> Option<Vec<u8>> {
 
 /// A square whose corners bend gradually, the way the system's own icons do.
 fn tile(edge: f32, side: f32) -> Option<Shape> {
-    /// Where the curves of a corner go, from the corner itself and in its radius, as in `face.js`.
+    /// Control points measured from the corner in units of its radius.
     const BENDS: [[(f32, f32); 3]; 3] = [
         [(1.088493, 0.), (0.868407, 0.), (0.631494, 0.074911)],
         [(0.372824, 0.16906), (0.16906, 0.372824), (0.074911, 0.631494)],
@@ -227,14 +263,25 @@ pub fn small(png: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The bot's own face.
-pub fn face(bot: &Profile) -> &'static [u8] {
-    FACES[bot.color % COLORS]
+pub fn face(bot: &Profile) -> Option<Arc<[u8]>> {
+    type Cached = OnceLock<Option<Arc<[u8]>>>;
+    static FACES: [[Cached; COLORS]; SHAPES] = [const { [const { OnceLock::new() }; COLORS] }; SHAPES];
+    let appearance = bot.appearance();
+    FACES[appearance.shape][appearance.color].get_or_init(|| render(appearance)).clone()
 }
 
 /// A small picture of the bot for T3 Code, saved in its folder. The file name depends on the picture, because T3 Code
 /// holds on to one it has seen.
 pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<String> {
-    let picture = image::load_from_memory(icon.unwrap_or(face(bot))).map_err(unusable)?;
+    let original;
+    let png = match icon {
+        Some(custom) => custom,
+        None => {
+            original = face(bot).ok_or_else(|| unusable(()))?;
+            &original
+        }
+    };
+    let picture = image::load_from_memory(png).map_err(unusable)?;
     let mut png = vec![];
     let small = picture.resize(128, 128, FilterType::CatmullRom);
     small.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(unusable)?;
@@ -253,6 +300,23 @@ pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_face_has_its_own_png_and_is_reused() {
+        let mut bot = Profile::new("Max", "Alfie");
+        let mut marks = std::collections::HashSet::new();
+        for shape in 0..SHAPES {
+            for color in 0..COLORS {
+                bot.choose_appearance(Appearance { shape, color });
+                let png = face(&bot).unwrap();
+                assert!(marks.insert(mark(&png)));
+                assert!(Arc::ptr_eq(&png, &face(&bot).unwrap()));
+                let image = Pixmap::decode_png(&png).unwrap();
+                assert_eq!(image.pixel(0, 0).unwrap().alpha(), 0);
+                assert_eq!(image.pixel(128, 128).unwrap().alpha(), 255);
+            }
+        }
+    }
 
     fn icon(data: &[u8]) -> Pixmap {
         Pixmap::decode_png(&make(data).unwrap()).unwrap()

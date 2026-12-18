@@ -138,9 +138,11 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     let view = world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit() && is_there(view)).await;
     assert_eq!(view.roster.current().home.as_deref(), Some("mac"));
 
-    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new() });
+    let face = t3bot_core::roster::Appearance { shape: 7, color: 0 };
+    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new(), appearance: Some(face) });
     let (page, _) = world.wait_for("Max there", || told(&world).filter(|(page, _)| has(page, "Max"))).await;
     mac.hear(&page);
+    assert_eq!(mac.roster.named("Max").unwrap().appearance(), face);
     let mut names: Vec<_> = mac.roster.bots().iter().map(|bot| bot.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["Amy", "Max", "Pumpkin", "T3Bot", "Waffle", "Zebra"]);
@@ -225,7 +227,7 @@ async fn bots_made_apart_with_the_same_name_are_told_apart() {
     mac.roster.add("Max", "Cooks", None, &[]);
     mac.save();
     tokio::time::sleep(Duration::from_millis(5)).await;
-    world.act(Act::Make { name: "max".into(), job: "Cleans".into(), voice: String::new() });
+    world.act(Act::Make { name: "max".into(), job: "Cleans".into(), voice: String::new(), appearance: None });
     world.wait("max", |view| names(view).contains(&"max")).await;
     mac.publish(&world).await;
     let view = world.wait("both", |view| names(view).contains(&"Max") && names(view).contains(&"max 2")).await;
@@ -447,7 +449,7 @@ async fn deleting_puts_away_only_on_the_bots_home() {
 #[tokio::test]
 async fn a_bot_made_on_the_pc_lives_there_and_the_mac_talks_to_it_there() {
     let (world, mut mac) = moved(PCS[1]).await;
-    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new() });
+    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new(), appearance: None });
     let view = world.wait("Max", |view| name(view) == "Max" && view.can_submit() && view.roster.current().thread.is_some()).await;
     let max = view.roster.current().clone();
     assert_eq!(max.home, None);

@@ -666,9 +666,10 @@ mod tests {
         wait("the sound to be heard", || !line.is_playing());
         println!("all heard after {} ms", start.elapsed().as_millis());
         let start = Instant::now();
-        line.play(&[0.0; 2_400], 24_000, 4);
+        line.play(&[0.0; 4_410], 44_100, 4);
         wait("the next sound", || line.reached() == Some(4));
-        println!("the next one after {} ms", start.elapsed().as_millis());
+        println!("first 44.1 kHz audio after {} ms", start.elapsed().as_millis());
+        wait("the 44.1 kHz sound to finish", || !line.is_playing());
     }
 
     /// Something like speech: tones that glide and come in bursts.

@@ -197,7 +197,7 @@ impl Bots {
         {
             mouth.set_voice(&bot.voice);
         }
-        if before.name != bot.name || before.color != bot.color {
+        if before.name != bot.name || before.appearance() != bot.appearance() {
             self.shelve(&bot.id);
         }
     }

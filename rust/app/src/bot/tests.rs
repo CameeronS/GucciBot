@@ -779,7 +779,7 @@ async fn a_name_that_is_taken_is_refused() {
     let taken = |name: &str| Some(format!("You already have a bot called {name}."));
     world.act(Act::Rename { id: "w".into(), name: " pümpkin ".into() });
     assert_eq!(names(&world.wait("a refusal", |view| view.problem == taken("pümpkin")).await), EVERYONE);
-    world.act(Act::Make { name: "Waffle".into(), job: String::new(), voice: String::new() });
+    world.act(Act::Make { name: "Waffle".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.wait("another", |view| view.problem == taken("Waffle")).await;
     assert_eq!((name(&view), names(&view)), ("T3Bot", EVERYONE.to_vec()));
     let view = world.say("Call yourself Zebra").await;
@@ -797,6 +797,8 @@ async fn settings_survive_a_restart() {
     world.bot().choose_icon("first".into(), world.folder.path().join("a.png"));
     world.act(Act::ChooseModel { id: "claudeAgent/claude-opus-5-5".into() });
     world.act(Act::ChooseVoice { name: "Alfie".into() });
+    let appearance = t3bot_core::roster::Appearance { shape: 3, color: 9 };
+    world.act(Act::ChooseAppearance { id: "first".into(), appearance });
     world.act(Act::Rename { id: "first".into(), name: "Max".into() });
     world.act(Act::ChangeJob { id: "w".into(), job: "Breakfast".into() });
     world.act(Act::ChoosePause { pause: Pause::Long });
@@ -819,7 +821,12 @@ async fn settings_survive_a_restart() {
     assert_eq!((view.pause, view.speaks_up, view.shows_in_tray), (Pause::Long, false, false));
     let keys = if cfg!(target_os = "macos") { ["⌃", "⇧", "K"] } else { ["Ctrl", "Shift", "K"] };
     assert_eq!((view.shortcut, view.icons), (keys.map(String::from).to_vec(), first.icons));
-    assert!(world.bot().icon("first").is_some());
+    assert_eq!(max.appearance(), appearance);
+    let custom = world.bot().icon("first").unwrap();
+    assert_eq!(world.bot().app_icon(max).unwrap(), custom);
+    world.act(Act::UseOriginalIcon);
+    world.wait("the chosen face", |view| view.icons.is_empty()).await;
+    assert_eq!(world.bot().app_icon(max), super::icon::face(max));
 }
 
 #[tokio::test]

@@ -58,6 +58,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
+pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
 use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
 use crate::{
@@ -156,14 +157,16 @@ impl Setup {
 
 impl Bot {
     /// Wakes the bots up. `tell` hears of every change, from any thread.
-    pub fn start(hotkey: Hotkey, tell: impl Fn(Change) + Send + Sync + 'static) -> Self {
+    pub fn start(
+        hotkey: Hotkey, tell: impl Fn(Change) + Send + Sync + 'static, elevenlabs: Arc<crate::elevenlabs::ElevenLabs>,
+    ) -> Self {
         let setup = Setup {
             support: place::support(),
             home: place::home(),
             t3_home: place::t3_home(),
             t3: None,
             connect: |_, credential| credential.connection(),
-            senses: Senses::real(),
+            senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
             second: Duration::from_secs(1),
             sync_every: sync::EVERY,
@@ -262,9 +265,9 @@ impl Bot {
         self.shown.icons.lock().unwrap().get(id).cloned()
     }
 
-    /// How the app looks while this is the current bot, as a PNG. None for the app's own look.
+    /// The custom picture or built-in face for the Dock or taskbar, as a PNG.
     pub fn app_icon(&self, bot: &Profile) -> Option<Arc<[u8]>> {
-        self.icon(&bot.id).or_else(|| (bot.color > 0).then(|| icon::face(bot).into()))
+        self.icon(&bot.id).or_else(|| icon::face(bot))
     }
 
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
@@ -631,7 +634,9 @@ impl Bots {
         let voice = elsewhere(move || load(&models)).await.map_err(Error::new);
         let state = &mut *self.change();
         let chosen = &state.view.roster.current().voice;
-        state.mouth = voice.map(|voice| Rc::new(Mouth::new(voice, self.setup.senses.line.clone(), chosen)));
+        let senses = &self.setup.senses;
+        let stream = senses.elevenlabs.clone().map(crate::voice::elevenlabs::Stream::new);
+        state.mouth = voice.map(|voice| Rc::new(Mouth::new(voice, senses.line.clone(), chosen, stream)));
     }
 
     async fn load_ears(&self) {
@@ -846,9 +851,9 @@ impl Bots {
             Act::ToggleMute => self.toggle_mute(),
             Act::TalkTo { thread } => self.talk_to(thread),
             Act::SwitchTo { id } => self.switch_to(&id),
-            Act::Make { name, job, voice } => {
+            Act::Make { name, job, voice, appearance } => {
                 let voice = Some(voice.as_str()).filter(|voice| !voice.is_empty());
-                match self.make(&name, &job, voice) {
+                match self.make(&name, &job, voice, appearance) {
                     Some(id) => self.switch_to(&id),
                     None => self.say_taken(&name),
                 }
@@ -856,9 +861,14 @@ impl Bots {
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
+            Act::ChooseAppearance { id, appearance } => {
+                self.edit(&id, |bot| bot.choose_appearance(appearance));
+                self.shelve(&id);
+            }
             Act::UseOriginalIcon => self.set_icon(None, &current),
             Act::ChooseModel { id } => self.choose_model(id),
             Act::ChooseVoice { name } => self.choose_voice(name),
+            Act::PreviewVoice => self.preview_voice(),
             Act::PauseHotkey => self.pause_hotkey(),
             Act::ChooseShortcut { keys } => self.choose_shortcut(keys),
             Act::ChoosePause { pause } => {
@@ -906,7 +916,26 @@ impl Bots {
         self.change().view.phase = Phase::Speaking;
         self.start_turn(async move |this| {
             mouth.set_voice(&name);
-            mouth.say(&format!("Hi, I'm {name}."));
+            mouth.preview_local(&name);
+            mouth.finish().await;
+            this.settle();
+            Ok(())
+        });
+    }
+
+    fn preview_voice(self: &Rc<Self>) {
+        if self.now().view.phase != Phase::Ready || self.now().deletion.is_some() {
+            return;
+        }
+        let Ok(mouth) = self.now().mouth.clone() else {
+            self.change().view.problem = Some("The voice isn’t ready. Try restarting T3Bot.".into());
+            return;
+        };
+        if !mouth.preview_elevenlabs() {
+            return;
+        }
+        self.change().view.phase = Phase::Speaking;
+        self.start_turn(async move |this| {
             mouth.finish().await;
             this.settle();
             Ok(())

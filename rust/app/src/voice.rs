@@ -3,6 +3,7 @@
 //! All sound that's heard is one channel of 16,000 samples a second, which is what the speech models expect.
 
 pub mod ears;
+pub mod elevenlabs;
 pub mod line;
 pub mod models;
 pub mod speech;

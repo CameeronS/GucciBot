@@ -32,6 +32,9 @@ pub struct Profile {
     /// Which color its own face has, so bots without an icon don't look alike.
     #[serde(default)]
     pub color: usize,
+    /// Unset for automatic choices and bots from before the icon picker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<usize>,
 }
 
 impl Profile {
@@ -48,11 +51,29 @@ impl Profile {
             placed: None,
             shown: None,
             color: 0,
+            shape: None,
         }
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        Appearance { shape: self.shape.unwrap_or(self.color) % SHAPES, color: self.color % COLORS }
+    }
+
+    pub fn choose_appearance(&mut self, appearance: Appearance) {
+        self.shape = Some(appearance.shape % SHAPES);
+        self.color = appearance.color % COLORS;
     }
 }
 
-pub const COLORS: usize = 6;
+/// Stable indices in the app's faces.json catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    pub shape: usize,
+    pub color: usize,
+}
+
+pub const COLORS: usize = 10;
+pub const SHAPES: usize = 8;
 /// Every computer's first bot has this id, so the first bots of the user's computers are one bot to syncing.
 pub const FIRST_ID: &str = "first";
 /// The first bot's name until the user names it.
@@ -109,14 +130,14 @@ impl Roster {
     }
 
     /// Adds a bot that thinks with the same model as the current one, and looks and sounds like none of the others.
-    pub fn add(&mut self, name: &str, job: &str, voice: Option<&str>, voices: &[&str]) -> &Profile {
+    pub fn add(&mut self, name: &str, job: &str, voice: Option<&str>, voices: &[&str]) -> &mut Profile {
         let free = voices.iter().copied().find(|voice| self.bots.iter().all(|bot| bot.voice != *voice));
         let mut new = Profile::new(name, voice.or(free).unwrap_or(&self.current().voice));
         new.job = job.into();
         new.model = self.current().model.clone();
         new.color = (0..COLORS).find(|color| self.bots.iter().all(|bot| bot.color != *color)).unwrap_or(self.bots.len() % COLORS);
         self.bots.push(new);
-        &self.bots[self.bots.len() - 1]
+        self.bots.last_mut().unwrap()
     }
 
     /// Takes in a bot made on another computer, unless it's here already.

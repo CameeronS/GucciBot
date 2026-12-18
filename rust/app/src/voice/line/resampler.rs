@@ -125,6 +125,28 @@ mod tests {
     }
 
     #[test]
+    fn speech_keeps_its_high_frequencies_at_desktop_output_rates() {
+        for rate in [44_100, 48_000] {
+            for pitch in [4_000.0, 8_000.0, 10_000.0] {
+                let sound = Resampler::new(24_000, rate).all(&tone(pitch, 24_000, 6_000));
+                let (gain, noise) = split(&sound[500..][..rate as usize / 5], pitch, rate);
+                assert!(gain.abs() < 0.1 && noise < -60.0, "{pitch} Hz at {rate}: {gain:.3} dB, noise {noise:.1} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn web_audio_keeps_its_upper_range_on_a_48_khz_headset() {
+        let pitch = 14_000.0;
+        let input = tone(pitch, 44_100, 11_025);
+        let mut resampler = Resampler::new(44_100, 48_000);
+        let output: Vec<_> = input.chunks(1152).flat_map(|frame| resampler.all(frame)).collect();
+        assert_eq!(output.len(), 12_000);
+        let (gain, noise) = split(&output[500..][..9_600], pitch, 48_000);
+        assert!(gain.abs() < 0.1 && noise < -60.0, "{gain:.3} dB, noise {noise:.1} dB");
+    }
+
+    #[test]
     fn what_the_slower_rate_cannot_hold_is_gone() {
         let loudness = |pitch: f64| {
             let result = Resampler::new(48_000, 16_000).all(&tone(pitch, 48_000, 48_000));

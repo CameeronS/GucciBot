@@ -2982,6 +2982,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4918,6 +4924,7 @@ dependencies = [
  "futures-util",
  "image",
  "jiff",
+ "nanomp3-core",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -4927,6 +4934,7 @@ dependencies = [
  "reqwest",
  "resvg",
  "rfd",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",

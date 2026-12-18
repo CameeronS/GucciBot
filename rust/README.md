@@ -57,11 +57,13 @@ bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and 
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
 (Connect in settings) on each computer, and the computers linked in T3 Code.
 
-Name, job, voice, color and icon go everywhere; the icon as a copy of at most 256 pixels. Each part keeps the latest
+Name, job, local voice, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
+The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
+Older profiles without a shape get one based on their color. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
 same name: the younger one gets a number. The bot the user is talking to stays each computer's own, and so do
-speech recognition, the voice and the hotkey.
+speech recognition, ElevenLabs preferences and the hotkey.
 
 Each bot has one conversation, on its home: the computer that made it. Its thread and project are there, and that
 computer writes the thread's id on its page. The others talk to the bot in that thread over the link: what the user
@@ -130,7 +132,14 @@ runs it.
 
 ## The speech models
 
-Phonon speaks on both systems. A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
+Phonon speaks locally on both systems. ElevenLabs streams each sentence as 44.1 kHz MP3 at 128 kbps
+or 24 kHz PCM through the same playback queue. Flash v2.5 and MP3 are the defaults. The API key lives
+in Keychain or Windows Credential Manager. The voice ID, model, format, enable switch and key presence
+are saved in `elevenlabs.json`. A failed request pauses streaming
+until the user retries, saves or restarts. A sentence that hasn't started playing falls back to Phonon.
+The streaming tests use a loopback server and dummy credentials.
+
+A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try
 the real models without a microphone or any sound you can hear:
 

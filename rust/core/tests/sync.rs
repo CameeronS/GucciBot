@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use support::TestServer;
 use t3bot_core::{
     orders::ThreadRef,
-    roster::{Profile, Roster},
+    roster::{Appearance, Profile, Roster},
     sync::{Conversation, Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
 
@@ -49,6 +49,7 @@ impl Computer {
             for stamp in [&mut card.name.stamp, &mut card.job.stamp, &mut card.voice.stamp, &mut card.color.stamp] {
                 *stamp = zero.clone();
             }
+            card.shape = Default::default();
             card.icon.stamp = zero.clone();
         }
         computer.is_old = true;
@@ -184,6 +185,31 @@ fn a_bot_made_on_either_computer_shows_up_on_both() {
     assert_eq!(mac.names(), ["Amy", "Bugsy", "Overlord"]);
     assert_eq!(mac.roster.get(&bugsy).unwrap().voice, pc.roster.get(&bugsy).unwrap().voice);
     assert_eq!(mac.roster.current().id, "first", "who the user talks to stays each computer's own");
+}
+
+#[test]
+fn faces_sync_on_creation_and_change_even_with_older_cards() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let id = mac.make("Amy", "Plans meals");
+    let face = Appearance { shape: 7, color: 9 };
+    mac.edit(&id, |bot| bot.choose_appearance(face));
+    meet(&mut mac, &mut pc);
+    assert_eq!(pc.roster.get(&id).unwrap().appearance(), face);
+
+    let mut old = serde_json::to_value(&pc.ledger).unwrap();
+    for card in old["cards"].as_array_mut().unwrap() {
+        card.as_object_mut().unwrap().remove("shape");
+    }
+    pc.ledger = serde_json::from_value(old).unwrap();
+    pc.roster.get_mut(&id).unwrap().shape = None;
+    pc.edit(&id, |bot| bot.name = "Amelia".into());
+    meet(&mut mac, &mut pc);
+    assert_eq!(pc.roster.get(&id).unwrap().appearance(), face);
+
+    let changed = Appearance { shape: 3, ..face };
+    pc.edit(&id, |bot| bot.choose_appearance(changed));
+    meet(&mut mac, &mut pc);
+    assert_eq!(mac.roster.get(&id).unwrap().appearance(), changed);
 }
 
 #[test]
