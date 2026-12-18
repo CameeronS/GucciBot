@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 use crate::swift::Saved;
-use crate::view::{Pause, Theme};
+use crate::view::{Alerts, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
 #[derive(Debug, Default, Serialize)]
@@ -19,6 +19,7 @@ pub struct Settings {
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
+    pub alerts: Option<Alerts>,
     /// The hold-to-talk keys, such as "Control+Alt+Space".
     pub shortcut: Option<String>,
     /// The threads the user is waiting for, the way `Watcher` saves them.
@@ -45,6 +46,7 @@ impl Settings {
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
+            alerts: take(&mut saved, "alerts", &mut is_whole),
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
@@ -114,6 +116,7 @@ impl Settings {
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
             shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
+            alerts: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
             group: saved.text("group"),
@@ -136,5 +139,17 @@ mod tests {
         fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+
+    #[test]
+    fn the_alerts_survive_a_restart_and_unknown_ones_are_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).alerts, None);
+        Settings { alerts: Some(Alerts::Quiet), ..Settings::default() }.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).alerts, Some(Alerts::Quiet));
+        fs::write(&file, r#"{"alerts": "loud", "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.alerts, saved.speaks_up), (None, Some(false)));
     }
 }

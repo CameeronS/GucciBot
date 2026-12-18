@@ -187,6 +187,7 @@ impl Bot {
         view.speaks_up = saved.speaks_up.unwrap_or(true);
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
+        view.alerts = saved.alerts.unwrap_or_default();
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -702,6 +703,7 @@ impl Bots {
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
+                alerts: Some(state.view.alerts),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 group: state.group.clone(),
@@ -882,6 +884,11 @@ impl Bots {
                 self.change().view.theme = theme;
                 self.save();
             }
+            Act::ChooseAlerts { alerts } => {
+                self.change().view.choose_alerts(alerts);
+                self.save();
+            }
+            Act::Look { on } => self.change().view.look(on),
             Act::SpeakUp { on } => {
                 self.change().view.speaks_up = on;
                 self.save();
