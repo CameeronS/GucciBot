@@ -121,3 +121,20 @@ impl Settings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_theme_survives_a_restart_and_an_unknown_one_is_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).theme, None);
+        Settings { theme: Some(Theme::Dark), ..Settings::default() }.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).theme, Some(Theme::Dark));
+        fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+}
