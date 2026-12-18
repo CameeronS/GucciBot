@@ -400,7 +400,7 @@ fn is_chat_minimized(app: &AppHandle) -> bool {
 /// With nobody holding the hotkey, something has to show that it's still recording, and stop it.
 pub fn follow_locked(app: &AppHandle, view: &View) {
     static SHOWN: AtomicBool = AtomicBool::new(false);
-    let is_in_chat = || app.get_webview_window("main").is_some_and(|it| it.is_focused().unwrap_or(false));
+    let is_in_chat = || app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()));
     let is_there = || app.get_webview_window("bar").is_some_and(|it| it.is_visible().unwrap_or(false));
     if !view.is_locked {
         if SHOWN.swap(false, Relaxed) && !view.is_hands_free && !is_chat_minimized(app) {
