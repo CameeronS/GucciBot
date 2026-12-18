@@ -110,7 +110,17 @@ impl Bots {
                         brain.change_job(&job, true);
                     }
                     Order::Create { name, job } => match this.make(&name, &job, None, None) {
-                        Some(id) => subject = id,
+                        Some(id) => {
+                            // The job is its first task, from the bot that made it, so it starts now.
+                            let bots = {
+                                let state = this.now();
+                                state.view.roster.get(&speaker).cloned().zip(state.view.roster.get(&id).cloned())
+                            };
+                            if let Some((sender, new)) = bots.filter(|(_, new)| !new.job.is_empty()) {
+                                this.send(new.job.clone(), sender, new, input.clone(), aloud);
+                            }
+                            subject = id;
+                        }
                         None => this.change().view.problem = Some(format!("You already have a bot called {name}.")),
                     },
                     Order::Switch(name) => {

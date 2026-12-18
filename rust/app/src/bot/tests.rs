@@ -771,6 +771,35 @@ async fn a_new_bot_is_made_dressed_and_put_through() {
     assert_eq!((face.width(), face.height()), (128, 128));
 }
 
+#[tokio::test]
+async fn a_new_bot_starts_on_its_job_right_away() {
+    let world = World::start(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "Hex waits for a pause in the sound.",
+            _ if message.starts_with("Make a bot to") => "(new bot Scout: Find out how Hex hears speech)\nScout's on it.",
+            _ if message.starts_with("Make a bot") => "(new bot Idle)\nHere's Idle.",
+            _ if message.starts_with("[Answer from another bot]") => "Scout says Hex waits for a pause.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.say("Make a bot to look into Hex").await;
+    let view = world.wait("Scout's answer", |view| view.can_submit() && last(view) == "Scout says Hex waits for a pause.").await;
+    let scout = view.roster.named("Scout").unwrap().clone();
+    assert_eq!(name(&view), "T3Bot", "the user stays where they were");
+    assert_eq!(scout.thread.as_deref(), Some("new-1"));
+    assert_eq!(
+        world.sent_to("new-1"),
+        ["[Message from another bot]\nT3Bot: Find out how Hex hears speech\n\n[Your name]\nScout"]
+    );
+
+    world.say("Make a bot").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let idle = world.view().roster.named("Idle").unwrap().clone();
+    assert_eq!(idle.thread, None, "without a job it waits to be talked to");
+    assert_eq!(world.read("t3.log").matches("thread start").count(), 1, "only Scout's thread was started");
+}
+
 // MARK: Bots and settings
 
 #[tokio::test]

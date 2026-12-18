@@ -1009,7 +1009,15 @@ final class Bot: ObservableObject {
                 edit(speaker) { $0.job = job }
                 await brain.change(job: job, isKnown: true)
             case .create(let name, let job):
-                if let id = make(name, job: job) { subject = id } else { problem = "You already have a bot called \(name)." }
+                guard let id = make(name, job: job) else {
+                    problem = "You already have a bot called \(name)."
+                    continue
+                }
+                subject = id
+                // The job is its first task, from the bot that made it, so it starts now.
+                if let sender = roster[speaker], let new = roster[id], !new.job.isEmpty {
+                    send(new.job, from: sender, to: new, images: input.images, aloud: aloud)
+                }
             case .switch(let name):
                 guard let next = roster.named(Look.tidy(name)) else {
                     refuse("(switch \(name))", "There's no bot called \(name).", said: "couldn't find \(name)")
