@@ -123,6 +123,7 @@ header { position: relative; flex: none; height: 52px; display: flex; align-item
 .start:hover { opacity: 0.86; }
 .start:active { opacity: 0.65; }
 .start:disabled { opacity: 0.4; color: color-mix(in srgb, var(--on-strong) 50%, transparent); }
+.start.update { flex: none; margin-right: 6px; padding: 0 11px; }
 
 .round { flex: none; display: grid; place-items: center; border-radius: 50%; color: light-dark(rgb(31 31 31 / 0.87), rgb(255 255 255 / 0.87)); background: light-dark(rgb(31 31 31 / 0.06), rgb(255 255 255 / 0.06)); }
 .round:hover { background: light-dark(rgb(31 31 31 / 0.13), rgb(255 255 255 / 0.13)); }

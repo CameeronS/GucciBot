@@ -31,6 +31,7 @@ t3bot-core = { path = "../core" }
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 tokio = { version = "1.54.2", features = ["rt", "macros", "time", "sync"] }
 unicode-segmentation = "1.14.0"
 uuid = { version = "1.29.3", features = ["v4"] }
