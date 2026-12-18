@@ -56,6 +56,12 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 Actions tab for a test build, or push a tag such as `v0.3.0` to publish both as a release, which the install prompt
 in the top README downloads.
 
+To release, set `version` in `app/tauri.conf.json` and push the tag that matches it. The release also has a
+`latest.json`, which `app/updates.sh` writes and signs with the `TAURI_SIGNING_PRIVATE_KEY` secret. The app checks it
+when it starts and every four hours, downloads a newer version in the background, and shows an Update button that
+installs it and restarts. The app only takes updates signed with that key, so keep a copy of it outside GitHub: a
+lost key means everyone has to install the next version by hand.
+
 ## Windows
 
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put

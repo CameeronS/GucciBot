@@ -9,6 +9,7 @@ mod menus;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
+mod update;
 mod view;
 mod voice;
 mod windows;
@@ -152,7 +153,7 @@ fn main() {
     let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _, event| {
         app.state::<Bot>().act(if event.state == ShortcutState::Pressed { Act::Talk } else { Act::SendRecording });
     });
-    let app = app.plugin(hotkey.build());
+    let app = app.plugin(hotkey.build()).plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let app = {
         use tauri_plugin_window_state::{Builder, StateFlags};
@@ -174,7 +175,9 @@ fn main() {
             paste_image,
             copy,
             open_microphone_settings,
-            show_microphone_modes
+            show_microphone_modes,
+            update::update_state,
+            update::install_update
         ])
         .on_menu_event(|app, event| menus::choose(app, &event.id().0))
         .on_window_event(windows::on_event)
@@ -190,6 +193,7 @@ fn main() {
             let bot = Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change));
             let view = bot.view();
             app.manage(bot);
+            update::start(app);
             menus::show(app, &view, false)?;
             windows::make_bar(app)?;
             Ok(windows::open_chat(app)?)
