@@ -113,6 +113,10 @@ or return to your bot. If you send a message with images to a thread, the images
 - **Nicknames:** say "call that thread Bob". This changes the thread's title in T3 Code.
 - **Answers:** T3Bot speaks up with a short version when the thread finishes or needs you. Say "let me
   know when it's done" to wait for any other thread. You can turn speaking up off in settings.
+- **Questions:** when a thread asks you something in T3 Code, T3Bot reads out the question and its options,
+  and passes your spoken answer back to it. Approvals still need a click in T3 Code.
+- **Your other bots:** ask "what is Scout up to?" and your bot reads Scout's latest messages and tells you.
+  Reading changes nothing in Scout's conversation.
 - **Other machines:** threads on linked machines work the same way, once you've pressed Connect.
 
 ### Make it yours
