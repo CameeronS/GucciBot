@@ -687,16 +687,39 @@ async fn a_home_that_cannot_be_reached_is_said_so_and_no_thread_starts_here() {
     })
     .await;
     let folder = tempfile::tempdir().unwrap();
-    for brain in [
-        make(&server, std::env::current_exe().unwrap(), Some("chat"), folder.path().into()).elsewhere(Some("off".into())),
-        // Its home was never reached, so where its thread is isn't known.
-        make(&server, std::env::current_exe().unwrap(), None, folder.path().into()).elsewhere(None),
-    ] {
-        let error = brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
-        assert!(matches!(error, Error::Unreachable(_)), "{error:?}");
-        assert!(brain.prepare().await.is_err());
-        brain.forget_conversation().await;
-    }
+    let away = |thread: Option<&str>, environment: Option<&str>| {
+        make(&server, std::env::current_exe().unwrap(), thread, folder.path().into()).elsewhere(environment.map(String::from))
+    };
+    let error = away(Some("chat"), Some("off")).ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+    assert!(matches!(error, Error::Unreachable(_)), "{error:?}");
+    // Its home has no thread for it yet, as far as this computer knows.
+    let brain = away(None, None);
+    let error = brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+    assert!(matches!(error, Error::Closed(_)), "{error:?}");
+    brain.forget_conversation().await;
     assert!(server.sends().is_empty() && server.calls("t3_thread_organize").is_empty());
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing was started in the bot's folder");
+}
+
+/// Its home started a new conversation and archived this one. Reopening it would make two again.
+#[tokio::test]
+async fn a_home_thread_that_was_closed_there_is_left_closed() {
+    let is_archived = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let archived = is_archived.clone();
+    let server = TestServer::scripted(move |request| {
+        let is_read = request.tool() == "t3_thread_read" && request.args()["limit"] == 1;
+        let thread = json!({"status": "completed", "latestRunId": "turn", "archived": archived.load(Ordering::SeqCst)});
+        is_read.then(|| result(json!({"thread": thread, "items": []})).unwrap())
+    })
+    .await;
+    let brain = bot(&server).elsewhere(Some("mac".into()));
+    brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    is_archived.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        let error = brain.ask("Again", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+        assert!(matches!(error, Error::Closed(_)), "{error:?}");
+    }
+    brain.wake_if_asleep().await;
+    assert_eq!(messages(&server), ["Hi"]);
+    assert!(server.calls("t3_thread_organize").is_empty());
 }

@@ -51,6 +51,7 @@ impl Bots {
 
     async fn sync(self: &Rc<Self>) {
         let Some(connection) = self.now().connection() else { return };
+        self.claim_first(&connection).await;
         let post = Post::new(connection.clone(), &self.setup.support.join("sync"));
         match post.gather().await {
             Ok(pages) => {
@@ -65,6 +66,21 @@ impl Bots {
         }
         if let Err(error) = self.share(&post).await {
             eprintln!("T3Bot couldn't tell the other computers about its bots: {error}");
+        }
+    }
+
+    /// Claims the first bot's home with the age of its thread here, once. See `Ledger::claim`.
+    async fn claim_first(&self, connection: &T3Connection) {
+        let thread = {
+            let state = self.now();
+            let first = state.view.roster.get(super::FIRST_ID).filter(|bot| bot.home.is_none());
+            first.and_then(|bot| bot.thread.clone()).filter(|_| state.ledger.since.is_none())
+        };
+        let Some(thread) = thread else { return };
+        let found = connection.show(&thread, 1, None).await;
+        let Some(since) = found.ok().and_then(|found| found.thread.created_at) else { return };
+        if self.state.borrow_mut().ledger.claim(&since) {
+            self.save();
         }
     }
 
@@ -120,6 +136,9 @@ impl Bots {
             }
         }
         let ThreadRef { id: thread, environment } = thread.unwrap_or(ThreadRef { id: String::new(), environment: None });
+        if id == super::FIRST_ID && environment.is_some() {
+            self.state.borrow_mut().ledger.give_up_first();
+        }
         self.edit(&id, |bot| {
             (bot.thread, bot.home, bot.taught) = (Some(thread).filter(|it| !it.is_empty()), environment, taught);
             (bot.placed, bot.shown) = (None, None);
@@ -210,7 +229,7 @@ impl Bots {
             let own: Vec<_> =
                 state.ledger.own_pictures().into_iter().map(|(bot, name)| (bot.to_string(), name.to_string())).collect();
             let mut page = state.ledger.page();
-            page.conversations = state.ledger.conversations(&state.view.roster);
+            page.conversations = Some(state.ledger.conversations(&state.view.roster));
             (page, own)
         };
         for (bot, name) in own {

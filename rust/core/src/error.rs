@@ -15,6 +15,10 @@ pub enum Error {
     /// The bot's conversation is on another of the user's computers, and that one can't be reached now.
     #[error("{0}")]
     Unreachable(String),
+    /// The bot's conversation on another of the user's computers was closed there, or isn't there yet, and this
+    /// one doesn't know of the new one yet.
+    #[error("{0}")]
+    Closed(String),
     #[error("{0}")]
     Other(String),
 }

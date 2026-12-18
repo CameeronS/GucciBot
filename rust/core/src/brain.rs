@@ -51,6 +51,7 @@ const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
 const OPENING: &str = "You are T3Bot, a voice assistant that runs T3 Code";
 
 const UNREACHABLE: &str = "This bot's conversation is on another computer, which isn't reachable right now.";
+const CLOSED: &str = "This bot's conversation on another computer was closed there.";
 
 const QUIET: SignedDuration = SignedDuration::from_secs(110);
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -245,18 +246,31 @@ impl Brain {
         ThreadRef { id: thread.into(), environment: self.state().environment.clone() }
     }
 
-    /// Anything that goes wrong reaching a conversation on another computer means that computer can't be
-    /// reached, as far as the user can do anything about it. Without the direct connection it's that instead.
+    /// A thread on another computer that's gone was closed there. Anything else that goes wrong reaching it means
+    /// that computer can't be reached, as far as the user can do anything about it. Without the direct connection
+    /// it's that instead.
     fn seen_afar(&self, error: Error) -> Error {
         let state = self.state();
+        if !state.is_elsewhere || state.client.connection.is_none() {
+            return error;
+        }
         match error {
-            Error::MissingThread(_) | Error::NoAnswer(_) | Error::Other(_)
-                if state.is_elsewhere && state.client.connection.is_some() =>
-            {
-                Error::Unreachable(UNREACHABLE.into())
-            }
+            Error::MissingThread(_) => Error::Closed(CLOSED.into()),
+            Error::NoAnswer(_) | Error::Other(_) => Error::Unreachable(UNREACHABLE.into()),
             error => error,
         }
+    }
+
+    /// Whether the thread on another computer is still open. Reopening it there is that computer's business: it
+    /// was closed for a reason, such as a new conversation, which this one then hears of.
+    async fn check_afar(&self, thread: &str) -> Result<()> {
+        let client = self.client();
+        let found = client.show(&self.at(thread), 1).await.map_err(|error| self.seen_afar(error))?;
+        if found.thread.archived == Some(true) {
+            self.state().is_ready = false;
+            return Err(Error::Closed(CLOSED.into()));
+        }
+        Ok(())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -315,7 +329,7 @@ impl Brain {
             }
             let is_known = state.thread_id.is_some() && state.environment.is_some();
             if state.is_elsewhere && !is_known {
-                return Err(Error::Unreachable(UNREACHABLE.into()));
+                return Err(Error::Closed(CLOSED.into()));
             }
             (state.client.clone(), state.thread_id.clone(), state.job.clone(), state.is_elsewhere)
         };
@@ -330,6 +344,9 @@ impl Brain {
         };
         if let (Some(thread), Some(found)) = (known, found) {
             let is_archived = found.thread.archived == Some(true);
+            if is_archived && is_elsewhere {
+                return Err(Error::Closed(CLOSED.into()));
+            }
             // Only the direct connection can reopen an archived chat. Without it, start a new one.
             if !is_archived || self.client().connection.is_some() {
                 self.state().is_archived = is_archived;
@@ -346,7 +363,7 @@ impl Brain {
             }
         }
         if is_elsewhere {
-            return Err(Error::Unreachable(UNREACHABLE.into()));
+            return Err(Error::Closed(CLOSED.into()));
         }
         self.state().is_archived = false;
         std::fs::create_dir_all(&*self.folder).map_err(|error| Error::new(error.to_string()))?;
@@ -443,15 +460,18 @@ impl Brain {
     }
 
     async fn send(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
-        let (client, is_archived) = {
+        let (client, is_archived, is_elsewhere) = {
             let state = self.state();
-            (state.client.clone(), state.is_archived)
+            (state.client.clone(), state.is_archived, state.is_elsewhere)
         };
+        if is_elsewhere {
+            self.check_afar(thread).await?;
+        }
         let thread = &self.at(thread);
         if is_archived {
             // It may have been reopened already. If not, sending says what's wrong.
             if let Some(connection) = client.connection {
-                let _ = connection.organize_on(&thread.id, "unarchive", thread.environment.as_deref()).await;
+                let _ = connection.organize(&thread.id, "unarchive").await;
             }
             self.state().is_archived = false;
         }

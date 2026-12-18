@@ -62,6 +62,10 @@ struct Threads {
     is_mac_off: AtomicBool,
     /// The projects in this T3 Code.
     projects: Mutex<Vec<Value>>,
+    /// Threads that were archived.
+    closed: Mutex<Vec<String>>,
+    /// Reading these threads waits until they're taken out.
+    held: Mutex<Vec<String>>,
 }
 
 impl Threads {
@@ -104,6 +108,9 @@ impl Threads {
                 json!({"threadId": thread, "runId": run.to_string()})
             }
             "t3_thread_read" => {
+                while self.held.lock().unwrap().contains(&thread) {
+                    tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
+                }
                 let messages: Vec<_> = {
                     let sent = self.sent.lock().unwrap();
                     sent.iter().filter(|(to, _)| *to == thread).map(|(_, message)| message.clone()).collect()
@@ -115,7 +122,9 @@ impl Threads {
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
                     items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
                 }
-                let state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard"});
+                let is_closed = self.closed.lock().unwrap().contains(&thread);
+                let state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard",
+                    "archived": is_closed, "createdAt": "2026-12-18T00:00:00.000Z"});
                 json!({"thread": state, "items": items})
             }
             "t3_thread_list" => {
@@ -193,6 +202,8 @@ impl World {
             mac: Mutex::default(),
             is_mac_off: false.into(),
             projects: Mutex::default(),
+            closed: Mutex::default(),
+            held: Mutex::default(),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;

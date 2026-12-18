@@ -8,6 +8,8 @@
 //! What a bot is goes everywhere: its name, job, voice, color and icon. Its conversation is in one place: a
 //! thread on the computer that made it, its home. That one writes the thread on its page, and the others talk to
 //! the bot there, over the same links. Two conversations with one bot would each miss half of what was said.
+//! Every computer has a first bot, and they are one bot. Its home is the computer whose own first bot has the
+//! oldest thread: the one the user has talked to longest.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -126,17 +128,25 @@ pub struct Ledger {
     /// By bot. Only this computer's.
     #[serde(default)]
     pub worn: HashMap<String, Worn>,
-    /// How this computer's own first bot was first written down. It may lose that stamp to another computer's
-    /// first bot, and then wins it back if it's the older one. See `is_older`.
+    /// How this computer's own first bot was first written down. At -1 it was untouched, so it never claims to
+    /// be the first bot's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<Stamp>,
+    /// When the thread of this computer's own first bot was started, as T3 Code here says: its claim to be that
+    /// bot's home. The oldest claim wins. It's kept when the bot starts a new conversation, so the home stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// The other computers' claims, by computer.
+    #[serde(default)]
+    pub claims: HashMap<String, String>,
     /// The other computers, by the name they sign with. Each T3 Code has its own ids for them, so it's this
     /// computer's own.
     #[serde(default)]
     pub machines: HashMap<String, Machine>,
-    /// The threads of the bots whose home is another computer, as that one last said, by bot.
+    /// The threads each other computer last said it has for the bots it is home to, by computer and then bot.
+    /// A computer that's here has a T3Bot that tells of them, even when it has none.
     #[serde(default)]
-    pub conversations: HashMap<String, Conversation>,
+    pub homes: HashMap<String, HashMap<String, Conversation>>,
 }
 
 /// What a computer tells the others.
@@ -145,9 +155,13 @@ pub struct Page {
     pub version: u32,
     pub machine: String,
     pub cards: Vec<Card>,
-    /// The threads of the bots whose home this computer is, by bot.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub conversations: BTreeMap<String, Conversation>,
+    /// The threads of the bots whose home this computer is, by bot. None from a T3Bot from before there were
+    /// homes, which has a conversation of its own with every bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversations: Option<BTreeMap<String, Conversation>>,
+    /// See `Ledger::since`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
     /// The pictures it can hand on, by name, as PNG.
     #[serde(skip)]
     pub pictures: BTreeMap<String, Vec<u8>>,
@@ -190,8 +204,10 @@ impl Ledger {
             cards: vec![],
             worn: HashMap::new(),
             first: None,
+            since: None,
+            claims: HashMap::new(),
             machines: HashMap::new(),
-            conversations: HashMap::new(),
+            homes: HashMap::new(),
         }
     }
 
@@ -214,7 +230,7 @@ impl Ledger {
                 })
                 .clone()
         };
-        // A ledger from before this was kept: it can only have lost its first bot's stamp to an untouched one.
+        // A ledger from before this was kept. Only one with its own first bot at -1 knows that bot was untouched.
         if self.first.is_none()
             && let Some(card) = self.card(FIRST_ID)
         {
@@ -283,13 +299,6 @@ impl Ledger {
             }
             is_changed = true;
         }
-        if let Some(own) = self.first.clone()
-            && let Some(card) = self.cards.iter_mut().find(|card| card.id == FIRST_ID && card.is_alive())
-            && is_older(&own, &card.made)
-        {
-            card.made = own;
-            is_changed = true;
-        }
         let here: HashSet<_> = roster.bots().iter().map(|bot| bot.id.as_str()).collect();
         let gone: Vec<_> =
             (0..self.cards.len()).filter(|i| self.cards[*i].is_alive() && !here.contains(self.cards[*i].id.as_str())).collect();
@@ -345,17 +354,52 @@ impl Ledger {
         if let Some(found) = &page.found {
             self.machines.insert(page.machine.clone(), found.clone());
         }
-        let homed: Vec<_> = page.conversations.iter().filter(|(bot, _)| self.home(bot) == Some(page.machine.as_str())).collect();
-        for (bot, conversation) in homed {
-            self.conversations.insert(bot.clone(), conversation.clone());
-        }
+        match &page.since {
+            Some(since) => self.claims.insert(page.machine.clone(), since.clone()),
+            None => self.claims.remove(&page.machine),
+        };
+        match &page.conversations {
+            Some(threads) => self.homes.insert(page.machine.clone(), threads.clone().into_iter().collect()),
+            None => self.homes.remove(&page.machine),
+        };
         is_changed
     }
 
-    /// The computer a bot's conversation lives on, unless that's this one: the computer that made it.
+    /// The computer a bot's conversation lives on, unless that's this one. That's the computer that made it, and
+    /// for the first bot the one with the oldest claim. Without any claim, every computer keeps its own.
     pub fn home(&self, bot: &str) -> Option<&str> {
+        if bot == FIRST_ID {
+            let own = self.since.as_ref().map(|since| (since, &self.machine));
+            let claims = own.into_iter().chain(self.claims.iter().map(|(machine, since)| (since, machine)));
+            let dated = claims.filter_map(|(since, machine)| Some((since.parse::<jiff::Timestamp>().ok()?, machine)));
+            let oldest = dated.min().map(|(_, machine)| machine.as_str());
+            return oldest.filter(|machine| *machine != self.machine);
+        }
         let card = self.card(bot)?;
         (card.made.by != self.machine).then_some(card.made.by.as_str())
+    }
+
+    /// Claims the first bot's home with when its thread here was started, unless that bot was untouched when this
+    /// computer started syncing. The oldest one counts. Returns whether that changed anything.
+    pub fn claim(&mut self, since: &str) -> bool {
+        let Ok(new) = since.parse::<jiff::Timestamp>() else { return false };
+        let is_untouched = self.first.as_ref().is_none_or(|first| first.at < 0);
+        let known = self.since.as_ref().and_then(|known| known.parse::<jiff::Timestamp>().ok());
+        if is_untouched || known.is_some_and(|known| known <= new) {
+            return false;
+        }
+        self.since = Some(since.into());
+        true
+    }
+
+    /// This computer talks to the first bot on another computer now, so it isn't home to it any more.
+    pub fn give_up_first(&mut self) {
+        self.since = None;
+    }
+
+    /// Whether that computer has a T3Bot that tells where its bots' conversations are.
+    pub fn tells_homes(&self, machine: &str) -> bool {
+        self.homes.contains_key(machine)
     }
 
     /// What T3 Code calls that computer, if this one has reached it.
@@ -433,8 +477,8 @@ impl Ledger {
         let Some(machine) = self.home(id) else {
             return now.1.is_some().then(|| Step::Return(id.into()));
         };
-        // Until that computer has been reached, and has a thread for it, there's nowhere to talk to the bot.
-        let conversation = self.conversations.get(id)?;
+        // Until that computer has been reached, and has a thread for it, the bot talks where it does now.
+        let conversation = self.homes.get(machine)?.get(id)?;
         let environment = self.machines.get(machine)?.environment.clone();
         let thread = ThreadRef { id: conversation.thread.clone(), environment: Some(environment) };
         let is_there = now == (Some(thread.id.clone()), thread.environment.clone());
@@ -443,7 +487,8 @@ impl Ledger {
 
     /// What this computer tells the others. The app adds the pictures and the threads.
     pub fn page(&self) -> Page {
-        Page { version: VERSION, machine: self.machine.clone(), cards: self.cards.clone(), ..Page::default() }
+        let cards = self.cards.clone();
+        Page { version: VERSION, machine: self.machine.clone(), cards, since: self.since.clone(), ..Page::default() }
     }
 
     /// The pictures this computer has the file of, by bot.

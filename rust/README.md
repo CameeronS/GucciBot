@@ -66,13 +66,22 @@ speech recognition, the voice and the hotkey.
 Each bot has one conversation, on its home: the computer that made it. Its thread and project are there, and that
 computer writes the thread's id on its page. The others talk to the bot in that thread over the link: what the user
 types or says goes there, and the replies are read and spoken from there. Every computer's first bot is one bot, and
-its home is the computer whose first bot was really used; a new computer's untouched one never is. When a computer
-learns where a bot's conversation is, it archives the threads and bot project it had made for that bot itself, once,
-and nothing else. The first bot's `brain` project stays, as every computer keeps its own. When the home can't be
-reached, the bot stays in the list and says so ("Overlord lives on Mac, which isn't reachable right now"), and typed
-words stay in the draft: a thread of its own here would split the conversation again. Starting a new conversation,
-choosing its brain, and pictures only work on its home, as T3 Code doesn't take pictures to another machine.
-Deleting a bot archives its thread and project on its home; the other computers only let it go.
+its home is the computer whose own first-bot thread is the oldest: each computer writes on its page when its thread
+was started. One that had no thread, or that was untouched when the computer started syncing, claims nothing, and
+neither does a computer still on 0.4.0.
+
+A bot moves to its home's thread only once the home's page tells of it. Until then it keeps talking where it did, so
+a bot whose home is gone (made under an old machine id) or still on 0.4.0 carries on here. When it moves, the
+computer archives the threads and bot project it had made for that bot itself, once, and nothing else; a thread that
+was still starting here then is archived too. The first bot's `brain` project stays, as every computer keeps its own.
+
+After a bot has moved, it stays in the list when its home can't be reached and says so ("Overlord lives on Mac,
+which isn't reachable right now"), and typed words stay in the draft: a thread of its own here would split the
+conversation again. When its thread was archived on the home, it's left closed: the bot says so ("Overlord's
+conversation on Mac was closed. I'll pick up the new one in a moment."), keeps the draft and looks again soon for the
+new one. Starting a new conversation, choosing its brain, and pictures only work on its home, as T3 Code doesn't take
+pictures to another machine. Deleting a bot archives its thread and project on its home; the other computers only let
+it go.
 
 `core/src/sync.rs` has the rules, `app/src/bot/sync.rs` what the app does with them.
 

@@ -56,12 +56,13 @@ impl Bots {
         let (client, model) = found.ok_or_else(|| Error::new(format!("I can't find a brain for {}.", bot.name)))?;
         let folder = self.setup.folder(&bot.id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
-        // A bot whose home is another computer talks there. Until this one knows where, what it may still have
-        // here isn't its conversation.
+        // A bot that moved talks on its home computer. One whose home has no thread for it yet waits for that,
+        // rather than start a conversation here that would only be put away. Any other talks here, in the thread it
+        // has or a new one, as its home may never tell: it may be gone, or have an older T3Bot.
         let (thread, elsewhere) = match (&bot.home, state.ledger.home(&bot.id)) {
             (Some(environment), _) => (bot.thread.clone(), Some(Some(environment.clone()))),
-            (None, Some(_)) => (None, Some(None)),
-            (None, None) => (bot.thread.clone(), None),
+            (None, Some(machine)) if bot.thread.is_none() && state.ledger.tells_homes(machine) => (None, Some(None)),
+            _ => (bot.thread.clone(), None),
         };
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
@@ -150,7 +151,7 @@ impl Bots {
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
             this.spawn(async move {
-                if let Err(error @ Error::Unreachable(_)) = waking.wake(&id, &brain).await
+                if let Err(error @ (Error::Unreachable(_) | Error::Closed(_))) = waking.wake(&id, &brain).await
                     && waking.now().current() == id
                 {
                     waking.change().view.problem = Some(waking.explain(&id, error).to_string());
@@ -324,7 +325,7 @@ impl Bots {
     /// so when it fails it waits until the next time.
     pub(super) fn shelve(self: &Rc<Self>, id: &str) {
         // Where its conversation is, its home computer shows it.
-        let thread = self.now().view.roster.get(id).filter(|_| self.away(id).is_none()).and_then(|bot| bot.thread.clone());
+        let thread = self.now().view.roster.get(id).filter(|bot| bot.home.is_none()).and_then(|bot| bot.thread.clone());
         let Some((connection, thread)) = self.now().connection().zip(thread) else { return };
         let (this, id) = (self.clone(), id.to_string());
         self.spawn(async move {
@@ -390,22 +391,39 @@ impl Bots {
 
     // MARK: Other computers
 
-    /// What the user calls the computer a bot's conversation lives on, when that's another one.
+    /// What the user calls the computer a bot's conversation is on, when that's another one: where it moved, or
+    /// where it will as soon as that computer has a thread for it. A bot whose home doesn't tell of its
+    /// conversations stays here.
     pub(super) fn away(&self, bot: &str) -> Option<String> {
         let state = self.now();
         let machine = state.ledger.home(bot);
-        if machine.is_none() && state.view.roster.get(bot).is_none_or(|bot| bot.home.is_none()) {
-            return None;
-        }
-        Some(machine.and_then(|machine| state.ledger.label(machine)).unwrap_or("another computer").into())
+        let has_moved = state.view.roster.get(bot).is_some_and(|bot| bot.home.is_some());
+        let is_away = has_moved || machine.is_some_and(|machine| state.ledger.tells_homes(machine));
+        is_away.then(|| machine.and_then(|machine| state.ledger.label(machine)).unwrap_or("another computer").into())
     }
 
-    /// Puts a bot's home that can't be reached in plain words.
+    /// Puts trouble with a bot's home computer in plain words.
     pub(super) fn explain(&self, bot: &str, error: Error) -> Error {
-        let Error::Unreachable(_) = error else { return error };
-        let name = self.now().view.roster.get(bot).map_or("This bot".into(), |bot| bot.name.clone());
-        let home = self.away(bot).unwrap_or("another computer".into());
-        Error::Unreachable(format!("{name} lives on {home}, which isn't reachable right now."))
+        let (name, has_moved) = match self.now().view.roster.get(bot) {
+            Some(bot) => (bot.name.clone(), bot.home.is_some()),
+            None => ("This bot".into(), false),
+        };
+        let home = || self.away(bot).unwrap_or("another computer".into());
+        match error {
+            Error::Unreachable(_) => {
+                Error::Unreachable(format!("{name} lives on {home}, which isn't reachable right now.", home = home()))
+            }
+            Error::Closed(_) => {
+                // Its new conversation, if there is one, comes with the next look at the other computers.
+                self.sync_wanted.notify_one();
+                Error::Closed(if has_moved {
+                    format!("{name}'s conversation on {home} was closed. I'll pick up the new one in a moment.", home = home())
+                } else {
+                    format!("{name}'s conversation is on {home}. I'll pick it up in a moment.", home = home())
+                })
+            }
+            error => error,
+        }
     }
 
     /// What T3Bot made here for a bot before it knew its conversation is on another computer: its threads, and

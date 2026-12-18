@@ -543,7 +543,7 @@ impl Bots {
         let error = self.explain(&current, error);
         self.change().view.problem = Some(error.to_string());
         match &error {
-            Error::Unreachable(words) => self.say_aloud(words),
+            Error::Unreachable(words) | Error::Closed(words) => self.say_aloud(words),
             _ => self.say_aloud("Sorry, something went wrong."),
         }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
@@ -591,7 +591,7 @@ impl Bots {
         let brain = self.brain_of(&current)?;
         // A bot whose home can't be reached now stays, and the user can talk to the others meanwhile.
         let away = match self.wake(&current.id, &brain).await {
-            Err(error @ Error::Unreachable(_)) => Some(self.explain(&current.id, error)),
+            Err(error @ (Error::Unreachable(_) | Error::Closed(_))) => Some(self.explain(&current.id, error)),
             woken => woken.map(|()| None)?,
         };
         // It's gone by now if the approval ran out.
@@ -802,6 +802,13 @@ impl Bots {
             if this.now().brains.get(&id).is_some_and(|known| known.is_same(&brain)) {
                 this.edit(&id, |bot| (bot.thread, bot.taught) = (Some(thread), brain.taught()));
                 this.shelve(&id);
+                return Ok(());
+            }
+            // It started here just as the bot moved to its home computer, so it's a second conversation.
+            let has_moved = this.now().view.roster.get(&id).is_some_and(|bot| bot.home.is_some());
+            let connection = this.now().connection();
+            if let Some(connection) = connection.filter(|_| has_moved && !brain.is_elsewhere()) {
+                _ = connection.organize(&thread, "archive").await;
             }
             Ok(())
         })

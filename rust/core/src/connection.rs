@@ -373,13 +373,9 @@ impl T3Connection {
     }
 
     /// `archive` or `unarchive`, among others.
+    /// Only for threads on this computer: another computer looks after its own.
     pub async fn organize(&self, thread: &str, action: &str) -> Result<()> {
-        self.organize_on(thread, action, None).await
-    }
-
-    pub async fn organize_on(&self, thread: &str, action: &str, environment: Option<&str>) -> Result<()> {
-        let arguments = json!({"threadId": thread, "action": action});
-        self.call::<IgnoredAny>("t3_thread_organize", place(environment, arguments)).await?;
+        self.call::<IgnoredAny>("t3_thread_organize", json!({"threadId": thread, "action": action})).await?;
         Ok(())
     }
 
