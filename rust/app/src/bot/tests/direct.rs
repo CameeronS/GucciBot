@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 echo "$@" >> claude.log
 if [ "$1" = auth ]; then cat claude.status; exit; fi
 says() { sed -n 's/^< //p'; }
+case "$*" in *--resume*) if [ -f claude.forgot ]; then says < "$RECORDINGS/no_conversation.ndjson"; exit 1; fi ;; esac
 answers() {
     echo '{"type": "system", "subtype": "init"}'
     echo '{"type": "stream_event", "event": {"type": "message_start", "message": {"id": "'$$-$count'"}}, "parent_tool_use_id": null}'
@@ -160,6 +161,23 @@ async fn t3_code_still_works_when_claude_does_not() {
     world.act(Act::TryAgain);
     world.wait("it to be there after all", View::can_submit).await;
     assert_eq!(last(&world.say("Hello").await), "Claude here.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_claude_cleared_away_is_begun_again() {
+    let mut world = world().await;
+    run_directly(&world, true).await;
+    world.say("Hello").await;
+    let before = world.view().roster.current().thread.clone();
+    write(world.folder.path().join("claude.forgot"), "");
+    world.open();
+    world.wait("the next start", View::can_submit).await;
+    let view = world.say("Do you remember me?").await;
+    assert_eq!((&texts(&view)[texts(&view).len() - 2..], &view.problem), (&["Do you remember me?", "Claude here."][..], &None));
+    let said = world.read("claude.said");
+    assert_eq!(said.matches("You are T3Bot").count(), 2, "it needs its instructions again");
+    assert_eq!(said.matches("Do you remember me?").count(), 1);
+    assert_ne!(world.view().roster.current().thread, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

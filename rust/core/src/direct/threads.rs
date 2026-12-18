@@ -853,7 +853,16 @@ impl Provider for Direct {
     }
 
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>> {
-        async move { Ok(self.lock().thread(here(thread)?)?.snapshot(messages)) }.boxed()
+        async move {
+            let mut state = self.lock();
+            let found = state.thread(here(thread)?)?;
+            match &found.refusal {
+                // What was said is still here, but a bot can't go on without the agent's side of it.
+                Some(gone @ Error::MissingThread(_)) if !found.is_work() => Err(gone.clone()),
+                _ => Ok(found.snapshot(messages)),
+            }
+        }
+        .boxed()
     }
 
     fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>> {

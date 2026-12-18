@@ -607,6 +607,22 @@ impl Brain {
     pub async fn ask(
         &self, text: &str, input: &Input, context: Context<'_>, mut on_event: impl FnMut(Event) + Send,
     ) -> Result<Outcome> {
+        match self.ask_once(text, input, &context, &mut on_event).await {
+            // Agents clear away conversations nobody used for weeks. The message never got there.
+            Err(Error::MissingThread(_)) if self.can().asks_here => {
+                {
+                    let mut state = self.state();
+                    (state.is_ready, state.told_overview) = (false, None);
+                }
+                self.ask_once(text, input, &context, &mut on_event).await
+            }
+            done => done,
+        }
+    }
+
+    async fn ask_once(
+        &self, text: &str, input: &Input, context: &Context<'_>, mut on_event: impl FnMut(Event) + Send,
+    ) -> Result<Outcome> {
         let thread = self.prepare().await?;
         let (is_answering, told_overview) = {
             let state = self.state();
