@@ -93,7 +93,7 @@ jobs:
           shared-key: check
           cache-on-failure: true
           # Pull requests can read main's cache but not each other's, so theirs would only push it out.
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci/pr-workflow-checks' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The Swift part of the Mac app takes minutes and rarely changes, and rust-cache leaves it out.
       - if: runner.os == 'macOS'
         id: xcode
@@ -119,7 +119,7 @@ jobs:
         if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
         run: cargo clippy --config profile.dev.package.t3bot.debug-assertions=false -- -D warnings
       # Before rust-cache, which runs last, clears it away.
-      - if: ${{ !cancelled() && runner.os == 'macOS' && steps.ears.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'ci/pr-workflow-checks') }}
+      - if: ${{ !cancelled() && steps.test.conclusion == 'success' && runner.os == 'macOS' && steps.ears.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: rust/target/swift
