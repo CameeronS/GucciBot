@@ -37,7 +37,7 @@ fn named(view: &View, bot: &Profile) -> String {
 fn items(view: &View) -> Vec<Item> {
     let item = |id, name: &str| Item::Do(id, name.into(), true);
     let current = view.roster.current();
-    let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", current.name))];
+    let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", view.shown().name))];
     let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), named(view, it), it.id == current.id)).collect();
     if bots.len() > 1 {
         items.push(Item::Bots(bots, view.is_usable()));
@@ -90,7 +90,7 @@ fn people(view: &View) -> Vec<Item> {
     let current = view.roster.current();
     let mut items = vec![];
     if view.roster.bots().len() > 1 {
-        items.push(Item::Status("Bots".into()));
+        items.push(Item::Status(if view.is_hands_free { "Switch call to" } else { "Bots" }.into()));
         let pick = |bot: &Profile| Item::Pick(format!("bot:{}", bot.id), named(view, bot), bot.id == current.id);
         items.extend(view.roster.bots().iter().map(pick));
         items.push(Item::Line);
@@ -202,7 +202,7 @@ pub fn choose(app: &AppHandle, id: &str) {
         "hideBar" => windows::hide_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
-                bot.act(Act::SwitchTo { id: id.into() });
+                bot.act(Act::PutThrough { id: id.into() });
                 // The system has already moved the check mark, even if it's the same bot or the switch fails.
                 _ = show(app, &bot.view(), true);
             } else if let Some(thread) = id.strip_prefix("talk:").and_then(|it| serde_json::from_str(it).ok()) {
@@ -380,6 +380,7 @@ mod tests {
         assert_eq!(menu_of("dictation"), format!("[Dictating…], -, Open T3Bot, Finish Dictation, Cancel Dictation, {end}"));
         assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open T3Bot, Start Hands-free, Stop, {end}"));
         assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open T3Bot, Microphone Settings…, {end}"));
+        assert!(menu_of("glance").contains("Open Chef, ✓T3Bot/Chef/Coach, Mute Microphone, End Call"));
         assert!(menu_of("broken-small").contains("[Start Hands-free]"));
     }
 
@@ -398,6 +399,9 @@ mod tests {
         assert_eq!(written(people(&view)), format!("{bots}, ✓T3Bot, {rest}, Game"));
         view.contact = Some(view.contacts[1].clone());
         assert_eq!(written(people(&view)), format!("{bots}, Back to T3Bot, {rest}, ✓Game"));
+        // During a call picking one takes the call along, and the menu says so.
+        view.is_hands_free = true;
+        assert!(written(people(&view)).starts_with("[Switch call to], ✓T3Bot, Chef, Coach, -"));
         let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
         assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
     }

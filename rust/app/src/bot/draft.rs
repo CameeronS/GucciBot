@@ -29,6 +29,10 @@ impl Bots {
     pub(super) fn attach(self: &Rc<Self>, files: Vec<Attachment>) {
         let bot = {
             let state = &mut *self.change();
+            // The draft in the window is the only one to add to, and another bot's chat has none during a call.
+            if state.view.glance.is_some() {
+                return;
+            }
             let draft = &mut state.view.draft;
             if draft.is_sending || draft.is_importing || files.is_empty() {
                 return;

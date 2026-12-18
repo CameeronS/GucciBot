@@ -251,6 +251,9 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .contact:disabled { opacity: 0.5; }
 .try { align-self: center; margin-bottom: 28px; }
 div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.elsewhere { margin: 0 24px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--quiet); }
+.elsewhere .push { flex: 0 1 auto; min-width: 96px; }
+.elsewhere .push span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* What a bot asks to do. Everything in it came from an agent, so all of it shows. */
 .approval { flex: none; margin: 0 20px 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; border-radius: 14px; background: var(--card); border: 1px solid var(--card-edge); box-shadow: 0 3px 12px light-dark(#1829460e, #0002); }

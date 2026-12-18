@@ -101,6 +101,9 @@ when the app starts.
 A floating bar stays on top of every app, Space and full-screen window during a hands-free call, and whenever the
 chat is minimized. Drag it by any part to move it, and it stays where you put it. Click the face to change
 bots or threads, the gear for settings, or the speech bubble to reopen chat without ending the call.
+Opening another bot's chat doesn't move the call: you keep talking to the bot the bar names. Choose
+**Switch to Max** below Max's chat, pick Max from the face on the bar, or ask for Max to take the call there.
+When the call ends, you're with the bot whose chat is open.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
 If you minimize while idle, the green phone starts a call. Minimizing alone starts nothing.
 With **Keep microphone ready** on in Settings, the microphone stays open while you're at the computer, so the

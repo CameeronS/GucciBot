@@ -2,11 +2,14 @@
 
 use std::rc::Rc;
 
+use t3bot_core::brain::Heard;
+
 use super::{
-    super::{mouth::Mouth, shortcut},
+    super::{Answer, mouth::Mouth, shortcut},
     pretend::{COUGH, FAR, NEAR},
     *,
 };
+use crate::view::Attention;
 
 fn is_listening(view: &View) -> bool {
     view.phase == Phase::Listening && !view.is_hearing_speech
@@ -634,10 +637,160 @@ async fn another_bot_takes_over_the_call_with_its_own_voice() {
     let made = world.pretend.desk().made.clone();
     assert_eq!(made, [("Here's Waffle.".into(), "Harper".into()), ("Waffle here.".into(), "Zoey".into())]);
     world.see("listening", is_listening).await;
-    // So does one picked by hand.
+}
+
+/// The bot whose chat the window shows, and what's in it.
+fn window(view: &View) -> (&str, Vec<&str>) {
+    let lines = view.glance.as_ref().map_or(&view.lines, |glance| glance.lines.as_ref().unwrap());
+    (&view.shown().name, lines.iter().map(|line| line.text.as_str()).collect())
+}
+
+impl World {
+    /// Opens another bot's chat during a call.
+    async fn glance(&self, id: &str) -> View {
+        self.act(switch(id));
+        self.see("the other chat", |view| view.glance.as_ref().is_some_and(|it| it.bot == id && it.lines.is_some())).await
+    }
+
+    /// The app, whose bots each say their own name, with a conversation Waffle had before.
+    async fn with_waffle() -> Self {
+        let mut world = Self::new(|thread, _| done(if thread == "main" { "T3Bot here." } else { "Waffle here." })).await;
+        let settings = world.read("support/settings.json");
+        let waffle = r#""name":"Waffle""#;
+        assert!(settings.contains(waffle));
+        let settings = settings.replace(waffle, r#""name":"Waffle","thread":"waffle""#);
+        write(world.folder.path().join("support/settings.json"), settings);
+        world.threads.sent.lock().unwrap().push(("waffle".into(), "Hi Waffle".into()));
+        world.open();
+        world.see("the start", View::can_submit).await;
+        world
+    }
+}
+
+#[tokio::test]
+async fn opening_another_bots_chat_leaves_the_call_where_it_is() {
+    let world = World::with_waffle().await;
+    world.call().await;
+    world.bot().run(|bots| bots.notice("w", Attention::Finished));
+    let view = world.see("news from Waffle", |view| view.attention.contains_key("w")).await;
+    assert_eq!((window(&view).0, view.glance.is_none()), ("T3Bot", true), "news by itself changes nothing");
+
+    // They open it while T3Bot talks, and it goes on.
+    world.pretend.stay_at("T3Bot here.");
+    world.tell("Are you still there?").await;
+    world.hears("T3Bot here.").await;
+    let view = world.glance("w").await;
+    assert_eq!((name(&view), window(&view)), ("T3Bot", ("Waffle", vec!["Hi Waffle", "Waffle here."])));
+    assert_eq!((view.phase, view.attention.contains_key("w")), (Phase::Speaking, false));
+    world.pretend.go_on();
+    world.see("listening", is_listening).await;
+
+    world.tell("And are you now?").await;
+    world.until("the answer", || world.times_heard("T3Bot here.") == 2).await;
+    let view = world.see("listening", is_listening).await;
+    assert_eq!(texts(&view), ["Are you still there?", "T3Bot here.", "And are you now?", "T3Bot here."]);
+    assert_eq!(window(&view), ("Waffle", vec!["Hi Waffle", "Waffle here."]));
+    assert_eq!((world.pretend.heard(), world.sent_to("waffle").len()), (vec!["T3Bot here.".to_string(); 2], 1));
+
+    // Back in T3Bot's chat everything they said is there.
     world.act(switch("first"));
-    world.see("T3Bot", |view| name(view) == "T3Bot" && is_listening(view)).await;
+    let view = world.see("T3Bot", |view| view.glance.is_none()).await;
+    assert_eq!((window(&view).0, view.lines.len(), view.is_hands_free), ("T3Bot", 4, true));
+}
+
+#[tokio::test]
+async fn the_call_moves_only_when_they_choose_that() {
+    let world = World::with_waffle().await;
+    world.call().await;
+    world.glance("w").await;
+    world.act(Act::PutThrough { id: "w".into() });
+    world.see("Waffle", |view| name(view) == "Waffle" && view.glance.is_none() && is_listening(view)).await;
     assert_eq!(world.pretend.microphone(), Some(true));
+    world.tell("Hello Waffle, how's it going?").await;
+    world.hears("Waffle here.").await;
+    assert_eq!((world.pretend.heard(), world.sent_to("main").len()), (vec!["Waffle here.".to_string()], 0));
+}
+
+#[tokio::test]
+async fn after_the_call_they_talk_to_the_bot_they_see() {
+    let mut world = World::with_waffle().await;
+    world.call().await;
+    world.glance("w").await;
+    world.act(Act::HangUp);
+    let view = world.see("Waffle", |view| name(view) == "Waffle" && view.phase == Phase::Ready).await;
+    assert_eq!((window(&view), view.is_hands_free), (("Waffle", vec!["Hi Waffle", "Waffle here."]), false));
+    world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
+    // A call started there is with that bot.
+    world.call().await;
+    world.tell("Hello Waffle, how's it going?").await;
+    world.hears("Waffle here.").await;
+    assert!(world.sent_to("main").is_empty());
+
+    // A call that ends by itself still says why.
+    world.second = Duration::from_millis(3);
+    world.open();
+    world.see("the start", View::can_submit).await;
+    world.act(Act::StartCall);
+    world.see("the call", |view| view.is_hands_free).await;
+    world.act(switch("first"));
+    let view = world.see("the end", |view| !view.is_hands_free && view.phase == Phase::Ready).await;
+    assert_eq!(name(&view), "T3Bot");
+    assert_eq!(view.problem.as_deref(), Some("I turned hands-free off after five quiet minutes."));
+}
+
+#[tokio::test]
+async fn an_answer_for_the_bot_they_only_look_at_is_shown_and_not_said() {
+    let world = World::start(with_news).await;
+    world.act(switch("z"));
+    world.see("Zebra", |view| name(view) == "Zebra" && view.phase == Phase::Ready).await;
+    world.call().await;
+    world.glance("first").await;
+    // T3Bot asked Waffle something before they moved on, and now hears back.
+    world.bot().run(|bots| {
+        let (to, from, text) = ("first".into(), "Waffle".into(), "Say hi.".into());
+        bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer, aloud: true });
+        bots.look_again();
+        bots.speak_up_when_quiet();
+    });
+    let view = world.see("the answer", |view| window(view).1.contains(&"Waffle answered: “Say hi.”")).await;
+    assert_eq!((name(&view), is_listening(&view), world.pretend.heard().len()), ("Zebra", true, 0));
+    // It tells them itself once they talk to it.
+    world.act(Act::PutThrough { id: "first".into() });
+    world.hears("Waffle says hi.").await;
+}
+
+#[tokio::test]
+async fn nothing_in_the_window_touches_the_chat_behind_it() {
+    let world = World::with_waffle().await;
+    world.call().await;
+    world.tell("Are you still there?").await;
+    world.hears("T3Bot here.").await;
+    world.see("listening", is_listening).await;
+    world.glance("w").await;
+    world.act(Act::NewConversation);
+    world.bot().attach(vec![Attachment::Pasted { name: "a.png".into(), data: vec![] }]);
+    let view = world.see("the call", is_listening).await;
+    assert_eq!((texts(&view).len(), view.draft.problem, view.draft.is_importing), (2, None, false));
+    // A new bot doesn't take the call either.
+    world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
+    let view = world.see("Max", |view| view.shown().name == "Max").await;
+    assert_eq!((name(&view), view.is_hands_free), ("T3Bot", true));
+}
+
+#[tokio::test]
+async fn deleting_a_bot_never_hands_its_call_to_another() {
+    let world = World::with_waffle().await;
+    world.call().await;
+    world.glance("w").await;
+    // The one they look at: they're back with the one they talk to.
+    world.act(Act::Delete { id: "w".into() });
+    let view = world.see("T3Bot", |view| view.glance.is_none()).await;
+    assert_eq!((window(&view).0, is_listening(&view), names(&view)), ("T3Bot", true, vec!["T3Bot", "Zebra", "Pumpkin"]));
+    // The one they talk to: the call is over.
+    world.act(Act::Delete { id: "first".into() });
+    let view = world.see("Zebra", |view| name(view) == "Zebra" && view.phase == Phase::Ready).await;
+    assert_eq!((view.is_hands_free, names(&view)), (false, vec!["Zebra", "Pumpkin"]));
+    world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
 }
 
 // MARK: Speaking up

@@ -5,7 +5,7 @@ use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 use jiff::{SignedDuration, Timestamp};
 use t3bot_core::{
     Error, Result,
-    brain::Brain,
+    brain::{Brain, Heard},
     connection::T3Connection,
     lean_workspace,
     orders::ThreadRef,
@@ -28,7 +28,7 @@ pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec
         None => Ok(()),
     }
 }
-use crate::view::{Icon, Phase};
+use crate::view::{Glance, Icon, Line, Phase};
 
 const GROUP_NAME: &str = "Bots";
 
@@ -105,7 +105,50 @@ impl Bots {
         }
     }
 
-    /// Puts the user through to another bot. It stays quiet: the window shows who they've got.
+    /// Shows a bot's chat. During a call that's all it does, and the user goes on talking to the bot on the line.
+    pub(super) fn open_chat(self: &Rc<Self>, id: &str) {
+        if !self.now().view.is_hands_free {
+            return self.switch_to(id);
+        }
+        {
+            let view = &mut self.change().view;
+            if view.roster.get(id).is_none() || view.shown().id == id {
+                return;
+            }
+            view.glance = (view.roster.current().id != id).then(|| Glance { bot: id.into(), lines: None });
+            view.read(id);
+        }
+        self.save();
+        self.look_again();
+    }
+
+    /// Shows what's in the other chat that's open during a call now. The bot isn't told, so it can't answer.
+    pub(super) fn look_again(self: &Rc<Self>) {
+        let Some(glance) = self.now().view.glance.clone() else { return };
+        let Some(bot) = self.now().view.roster.get(&glance.bot).cloned() else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            let mut lines = match this.brain_of(&bot) {
+                Ok(brain) => this.history(&brain).await,
+                Err(_) => vec![],
+            };
+            let state = &mut *this.change();
+            // The bot itself only hears of these once the user talks to it.
+            for answer in state.answers.waiting().iter().filter(|answer| answer.to == bot.id) {
+                state.last_line += 1;
+                let what = match answer.heard {
+                    Heard::Answer => " answered",
+                    Heard::Conversation => "’s conversation",
+                };
+                let text = format!("{}{what}: “{}”", answer.from, answer.text);
+                lines.push(Line { id: state.last_line, is_user: false, is_note: true, text, images: vec![], image_count: 0 });
+            }
+            state.view.show_lines(&bot.id, lines);
+        });
+    }
+
+    /// Puts the user through to another bot, along with the call if there is one. It stays quiet: the window shows
+    /// who they've got.
     pub(super) fn switch_to(self: &Rc<Self>, id: &str) {
         let name = {
             let state = self.now();
@@ -138,6 +181,7 @@ impl Bots {
             let destination = before.filter(|_| !draft.is_empty() || draft.is_importing);
             state.drafts.insert(old, (draft, destination));
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
+            state.view.glance = None;
             state.view.roster.choose(id);
             state.view.read(id);
             state.tune();
@@ -155,9 +199,7 @@ impl Bots {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
         self.see_through(async move {
             let before = this.history(&brain).await;
-            if this.now().current() == id {
-                this.change().view.lines = before;
-            }
+            this.change().view.show_lines(&id, before);
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
             this.spawn(async move {
@@ -172,11 +214,15 @@ impl Bots {
     }
 
     pub(super) fn delete(self: &Rc<Self>, id: &str) {
+        if self.now().view.roster.bots().len() < 2 || self.now().view.roster.get(id).is_none() {
+            return;
+        }
+        // No other bot takes over the call.
+        if id == self.now().current() {
+            self.hang_up();
+        }
         let other = {
             let state = self.now();
-            if state.view.roster.bots().len() < 2 || state.view.roster.get(id).is_none() {
-                return;
-            }
             state.view.roster.others().first().filter(|_| id == state.current()).map(|bot| bot.id.clone())
         };
         if let Some(other) = other {
@@ -197,6 +243,7 @@ impl Bots {
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             state.view.roster.remove(id);
+            state.view.glance.take_if(|glance| glance.bot == id);
             state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
             state.drafts.remove(id);
@@ -257,7 +304,8 @@ impl Bots {
     }
 
     pub(super) fn new_conversation(self: &Rc<Self>) {
-        let Some(brain) = self.now().brain.clone() else { return };
+        // They'd lose the one they're talking in while they look at another.
+        let Some(brain) = self.now().brain.clone().filter(|_| self.now().view.glance.is_none()) else { return };
         let current = self.now().current().to_string();
         if let Some(home) = self.away(&current) {
             let name = self.now().view.roster.current().name.clone();

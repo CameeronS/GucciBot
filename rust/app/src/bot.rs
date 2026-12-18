@@ -548,7 +548,9 @@ impl Bots {
             let view = {
                 let state = self.now();
                 let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
-                let pictures = state.view.lines.iter().map(|line| &line.images).chain(drafts.map(|draft| &draft.images));
+                let glanced = state.view.glance.iter().flat_map(|glance| &glance.lines).flatten();
+                let pictures =
+                    state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(drafts.map(|draft| &draft.images));
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 state.view.clone()
@@ -614,7 +616,7 @@ impl Bots {
         }
         state.brain = None;
         state.all_drafts().for_each(|draft| (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None));
-        (state.view.is_hands_free, state.view.is_muted) = (false, false);
+        (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
         state.view.phase = Phase::Broken("Something went wrong inside T3Bot. Try again to start over.".into());
     }
 
@@ -953,11 +955,12 @@ impl Bots {
             Act::HangUp => self.hang_up(),
             Act::ToggleMute => self.toggle_mute(),
             Act::TalkTo { thread } => self.talk_to(thread),
-            Act::SwitchTo { id } => self.switch_to(&id),
+            Act::SwitchTo { id } => self.open_chat(&id),
+            Act::PutThrough { id } => self.switch_to(&id),
             Act::Make { name, job, voice, appearance } => {
                 let voice = Some(voice.as_str()).filter(|voice| !voice.is_empty());
                 match self.make(&name, &job, voice, appearance) {
-                    Some(id) => self.switch_to(&id),
+                    Some(id) => self.open_chat(&id),
                     None => self.say_taken(&name),
                 }
             }

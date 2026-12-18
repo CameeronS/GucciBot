@@ -355,6 +355,17 @@ impl Bots {
             state.view.is_hearing_speech = false;
             state.view.phase = if state.call.is_some() { Phase::Listening } else { Phase::Ready };
         }
+        let glanced = {
+            let view = &mut self.change().view;
+            view.glance.take_if(|_| !view.is_hands_free)
+        };
+        if let Some(glance) = glanced {
+            // The call is over, so from now on they talk to the bot they see. Why it ended is still news.
+            let problem = self.now().view.problem.clone();
+            self.switch_to(&glance.bot);
+            self.change().view.problem = problem;
+            return;
+        }
         // Anything else said now could make their yes mean something else.
         if self.now().deletion.is_some() {
             return self.wait_for_answer();

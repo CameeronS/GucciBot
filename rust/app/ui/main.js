@@ -10,7 +10,15 @@ import { DictationControls, HangUpButton, HotkeyLabel, isMac, MicrophoneButton, 
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
-function Main({ view, open }) {
+/** The view for the window while it shows another chat than the one the call is with, whose bot is `caller`. */
+function glancing(view, caller) {
+  const { bot, lines } = view.glance;
+  const status = lines ? `On a call with ${caller.name}` : "Opening chat…";
+  return { ...view, current: bot, lines: lines ?? [], contact: null, phase: { is: "glancing" }, mood: "awake", status };
+}
+
+function Main({ view: now, open }) {
+  const caller = now.glance && now.bots.find((it) => it.id === now.current), view = caller ? glancing(now, caller) : now;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
   const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
   const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
@@ -27,7 +35,7 @@ function Main({ view, open }) {
     localStorage.setItem("showBotSidebar", !showsSidebar);
     setSidebar(!showsSidebar);
   };
-  const canAttach = !isBroken && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
+  const canAttach = !caller && !isBroken && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
   useEffect(() => {
     const change = () => setCompact(narrow.matches);
@@ -59,7 +67,7 @@ function Main({ view, open }) {
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "n" && event.shiftKey) view.isUsable && make();
-      else if (!isMaking && key === "n") view.isUsable && act("newConversation");
+      else if (!isMaking && key === "n") view.isUsable && !caller && act("newConversation");
       else if (!isMaking && key === "o") canAttach && pickImages();
       else if (key === ",") openWindow("settings");
       else if (key === "s" && isMac && event.ctrlKey) toggleSidebar();
@@ -77,7 +85,7 @@ function Main({ view, open }) {
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
-      <${Header} view=${view} bot=${bot} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
+      <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
         ${!showsSidebar && updateButton}
       </${Header}>
@@ -95,6 +103,8 @@ function Main({ view, open }) {
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
             </div>`
             : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
+            : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
+                <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button></div>`
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
@@ -103,11 +113,12 @@ function Main({ view, open }) {
     </div>`;
 }
 
-/** `alert` is what the hidden bots have for the user, shown on the button that brings them back. */
-function Header({ view, bot, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, children }) {
+/** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
+ * the line while the window shows another one. */
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
-  const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening";
+  const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
   useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
   const choose = (event) => setMenu(event.currentTarget);
   const label = (compact ? "Show bots" : "Toggle Sidebar") + (alert ? ", another bot has something for you" : "");
@@ -122,16 +133,16 @@ function Header({ view, bot, compact, open, appearance, alert, onMake, onCancel,
       ` : html`
           <button class="picker" ref=${picker} aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
             <${Face} bot=${bot} mood=${view.mood} size=${28} live />
-            <span class=${`who ${compact && showsLevel ? "fixed" : ""}`}>
+            <span class=${`who ${isUnderName ? "fixed" : ""}`}>
               <strong><${Middle} text=${bot.name} shrinks /></strong>
-              ${compact && showsLevel && !view.isMuted
+              ${isUnderName && !view.isMuted
                 ? html`<${SoundLevel} bot=${bot} title=${view.status} />`
-                : phase !== "ready" && view.isUsable && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
+                : phase !== "ready" && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
             </span>
             <${Icon} name="down" size=${10} />
           </button>`}
       <div class="call" data-tauri-drag-region>
-        ${!compact && showsLevel && html`<${SoundLevel} bot=${bot} title=${view.status} />`}
+        ${!compact && showsLevel && html`<${SoundLevel} bot=${caller ?? bot} title=${view.status} />`}
         ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
             : phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
             : view.isDictating ? appearance && html`<${DictationControls} view=${view} size=${30} />`
@@ -141,7 +152,7 @@ function Header({ view, bot, compact, open, appearance, alert, onMake, onCancel,
       </div>
       ${children}
       ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
-        <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
+        <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onCancel} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}

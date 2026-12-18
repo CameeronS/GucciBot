@@ -99,6 +99,14 @@ pub struct Line {
     pub image_count: usize,
 }
 
+/// Another bot's chat, open in the window during a call. The call itself stays with the current bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Glance {
+    pub bot: String,
+    /// None until T3 Code has said what's in it.
+    pub lines: Option<Vec<Line>>,
+}
+
 /// A bot's unsent message. It survives switching bots and failed sends.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +165,8 @@ pub struct View {
     pub phase: Phase,
     /// The current bot's conversation.
     pub lines: Vec<Line>,
+    /// What the window shows in place of that, if anything.
+    pub glance: Option<Glance>,
     pub problem: Option<String>,
     pub roster: Roster,
     /// The bots with an icon of their own, each with a number that changes along with the picture. The page
@@ -205,6 +215,7 @@ impl View {
         Self {
             phase: Phase::Loading("Starting up…".into()),
             lines: vec![],
+            glance: None,
             problem: None,
             roster,
             icons: vec![],
@@ -239,15 +250,30 @@ impl View {
         }
     }
 
+    /// The bot whose chat the window shows. During a call the user can be talking to another one.
+    pub fn shown(&self) -> &Profile {
+        let glanced = self.glance.as_ref().and_then(|glance| self.roster.get(&glance.bot));
+        glanced.unwrap_or(self.roster.current())
+    }
+
+    /// Puts a bot's conversation in the window, unless the user has moved on to another one.
+    pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
+        match &mut self.glance {
+            Some(glance) if glance.bot == bot => glance.lines = Some(lines),
+            _ if self.roster.current().id == bot => self.lines = lines,
+            _ => {}
+        }
+    }
+
     /// How fast this bot talks: at its own speed, or everyone's.
     pub fn speed_of(&self, bot: &Profile) -> Speed {
         bot.speed.unwrap_or(self.speed)
     }
 
-    /// Marks a bot as having this for the user, unless they're looking at it already. Returns whether that's more
-    /// pressing than what it had.
+    /// Marks a bot as having this for the user, unless they're looking at it or talking to it already. Returns
+    /// whether that's more pressing than what it had.
     pub fn notice(&mut self, bot: &str, what: Attention) -> bool {
-        let is_seen = self.is_looking && bot == self.roster.current().id;
+        let is_seen = self.is_looking && (bot == self.shown().id || bot == self.roster.current().id);
         if self.alerts == Alerts::Off || is_seen || self.roster.get(bot).is_none() {
             return false;
         }
@@ -266,8 +292,8 @@ impl View {
     /// The chat window came to the front, or left it. Returns whether that read anything.
     pub fn look(&mut self, on: bool) -> bool {
         self.is_looking = on;
-        let current = self.roster.current().id.clone();
-        on && self.read(&current)
+        let shown = self.shown().id.clone();
+        on && self.read(&shown)
     }
 
     /// Takes back what was saved before a restart, for the bots that are still there.
@@ -414,7 +440,7 @@ impl Serialize for View {
                 attention: self.attention.get(&it.id).copied(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 35 } else { 34 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 36 } else { 35 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -424,6 +450,7 @@ impl Serialize for View {
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSubmit", &self.can_submit())?;
         view.serialize_field("lines", &self.lines)?;
+        view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("current", &self.roster.current().id)?;
@@ -486,10 +513,15 @@ pub enum Act {
     TalkTo {
         thread: Option<ThreadRef>,
     },
+    /// Opens a bot's chat. During a call the user goes on talking to the bot on the line.
     SwitchTo {
         id: String,
     },
-    /// Makes a bot and puts the user through to it. An empty voice means any.
+    /// Has the user talk to this bot from now on, and takes a call along.
+    PutThrough {
+        id: String,
+    },
+    /// Makes a bot and opens its chat. An empty voice means any.
     Make {
         name: String,
         job: String,
@@ -668,6 +700,23 @@ mod tests {
         // Coming back reads only the bot they see.
         view.look(true);
         assert_eq!(marks(&view), [Value::Null, json!("finished"), Value::Null]);
+    }
+
+    #[test]
+    fn during_a_call_the_window_reads_the_chat_it_shows() {
+        let (max, chef, coach, mut view) = three();
+        view.notice(&max, Attention::Finished);
+        view.notice(&chef, Attention::Finished);
+        view.glance = Some(Glance { bot: chef.clone(), lines: None });
+        assert!(view.look(true));
+        assert_eq!(marks(&view), [json!("finished"), Value::Null, Value::Null]);
+        // They see one and hear the other.
+        assert!(!view.notice(&chef, Attention::Question) && !view.notice(&max, Attention::Question));
+        assert!(view.notice(&coach, Attention::Message));
+        let shown = json!(view);
+        assert_eq!((&shown["current"], &shown["glance"]), (&json!(max), &json!({"bot": chef, "lines": null})));
+        let put_through = json!({"do":"putThrough", "id":"chef"});
+        assert_eq!(serde_json::from_value::<Act>(put_through).unwrap(), Act::PutThrough { id: "chef".into() });
     }
 
     #[test]
