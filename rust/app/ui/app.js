@@ -43,6 +43,20 @@ export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => t
 /** Calls back when the user chooses New Bot in the Mac's menu bar. */
 export const onNewBot = (then) => tauri?.event.listen("menu", then);
 
+/** The downloaded update waiting to be put in place, as `{ version, isInstalling }`, or null. */
+export function useUpdate() {
+  const [update, setUpdate] = useState(null);
+  useEffect(() => {
+    if (!tauri) return;
+    const stop = tauri.event.listen("update", (event) => setUpdate(event.payload));
+    tauri.core.invoke("update_state").then(setUpdate);
+    return () => stop.then((it) => it());
+  }, []);
+  return update;
+}
+/** Restarts into the downloaded update. */
+export const installUpdate = () => ask("install_update");
+
 /** Keeps `Page` showing what Rust says. `open` is what a demo wants open. */
 export async function start(Page) {
   const Root = ({ first }) => {

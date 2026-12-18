@@ -1,6 +1,6 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, onNewBot, openWindow, pickImages, showSidebar, start } from "./app.js";
+import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useUpdate } from "./app.js";
 import { BotMenu, DeleteBot, NewBot, Sidebar } from "./bots.js";
 import { Composer } from "./composer.js";
 import { Face } from "./face.js";
@@ -70,7 +70,7 @@ function Main({ view, open }) {
 
 function Header({ view, bot, compact, open, onMake, onDelete, onSidebar }) {
   const [showsBots, setShowsBots] = useState(false);
-  const picker = useRef(), phase = view.phase.is;
+  const picker = useRef(), phase = view.phase.is, update = useUpdate();
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening";
   const isTalking = view.lines.length > 0 || view.isHandsFree || view.isDictating;
   useEffect(() => setShowsBots(open === "bots"), []);
@@ -98,6 +98,7 @@ function Header({ view, bot, compact, open, onMake, onDelete, onSidebar }) {
             : html`<button class="start" aria-label="Start Hands-free" title="Start a hands-free call" disabled=${!view.isUsable} onClick=${() => act("startCall")}><${Icon} name="phone" size=${12} />${!compact && "Hands-free"}</button>`}
         </div>
       </div>
+      ${update && html`<button class="start update" aria-label=${`Restart to update to ${update.version}`} title=${`Restart to update to ${update.version}`} disabled=${update.isInstalling} onClick=${installUpdate}>${update.isInstalling ? "Updating…" : "Update"}</button>`}
       <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
       <button class="tool" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>
       <${WindowButtons} />

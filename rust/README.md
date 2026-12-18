@@ -73,6 +73,11 @@ as `v0.3.1`, which builds both and publishes them as a release. The install prom
 newest one. `--dry-run` shows what it would do. Agents have it as the `release-t3bot` skill, in `.agents/skills` for
 Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 
+Each release also has a `latest.json`, which `app/updates.sh` writes and signs with the `TAURI_SIGNING_PRIVATE_KEY`
+secret. The app checks it when it starts and every four hours, downloads a newer version in the background, and
+shows an Update button that installs it and restarts. The app only takes updates signed with that key, so keep a copy
+of it outside GitHub: a lost key means everyone has to install the next version by hand.
+
 ## Windows
 
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put
