@@ -2,9 +2,11 @@ use std::{
     env, iter,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::Duration,
 };
 
+use futures_util::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{io::AsyncWriteExt, process::Command};
 use unicode_segmentation::UnicodeSegmentation;
@@ -16,6 +18,7 @@ use crate::{
     connection::{Mode, T3Connection, unreadable},
     orders::ThreadRef,
     place,
+    provider::{Capabilities, NewThread, Provider},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -122,13 +125,13 @@ impl T3Client {
     /// With `cutting_in`, whatever the agent was doing stops and it answers this instead. The `t3` command
     /// can't do that, so there the message waits its turn.
     pub async fn send(&self, thread: &str, message: &str, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
-        self.send_to(&ThreadRef { id: thread.into(), environment: None }, message, cutting_in, images).await
+        let mode = if cutting_in { Mode::Restart } else { Mode::Queue };
+        self.send_to(&ThreadRef { id: thread.into(), environment: None }, message, mode, images).await
     }
 
     /// The same, to a thread that may be on another machine.
-    pub async fn send_to(&self, thread: &ThreadRef, message: &str, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+    pub async fn send_to(&self, thread: &ThreadRef, message: &str, mode: Mode, images: &[ChatImage]) -> Result<Started> {
         if let Some(connection) = &self.connection {
-            let mode = if cutting_in { Mode::Restart } else { Mode::Queue };
             return connection.send(&thread.id, message, thread.environment.as_deref(), mode, images).await;
         }
         if thread.environment.is_some() {
@@ -142,14 +145,7 @@ impl T3Client {
 
     /// Delivers the user's words to one of their threads. A busy agent sees them while it works.
     pub async fn tell(&self, thread: &ThreadRef, message: &str, images: &[ChatImage]) -> Result<()> {
-        if let Some(connection) = &self.connection {
-            connection.send(&thread.id, message, thread.environment.as_deref(), Mode::Auto, images).await?;
-        } else if thread.environment.is_none() {
-            self.send(&thread.id, message, false, images).await?;
-        } else {
-            return Err(far_away());
-        }
-        Ok(())
+        self.send_to(thread, message, Mode::Auto, images).await.map(drop)
     }
 
     pub async fn show(&self, thread: &ThreadRef, messages: usize) -> Result<Snapshot> {
@@ -212,6 +208,65 @@ impl T3Client {
         // The command gives no code, only words.
         let is_missing = detail.starts_with("Thread ") && detail.contains(" is no longer available.");
         Err(if is_missing { Error::MissingThread(said) } else { Error::Other(said) })
+    }
+}
+
+/// What needs the direct connection can't be done without it.
+impl Provider for T3Client {
+    fn can(&self) -> Capabilities {
+        let is_connected = self.connection.is_some();
+        Capabilities { archives: is_connected, other_computers: is_connected, is_quick: is_connected }
+    }
+
+    fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {
+        async move {
+            let folder = new.folder.to_string_lossy();
+            match self.start(&folder, new.title, new.model, new.message).await {
+                Ok(started) => Ok(started),
+                // The usual reason is that T3 Code doesn't know the folder yet.
+                Err(_) => {
+                    self.add_project(&folder, new.title).await?;
+                    self.start(&folder, new.title, new.model, new.message).await
+                }
+            }
+        }
+        .boxed()
+    }
+
+    fn send<'a>(
+        &'a self, thread: &'a ThreadRef, message: &'a str, mode: Mode, images: &'a [ChatImage],
+    ) -> BoxFuture<'a, Result<Started>> {
+        self.send_to(thread, message, mode, images).boxed()
+    }
+
+    fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>> {
+        self.show(thread, messages).boxed()
+    }
+
+    fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>> {
+        self.questions(thread).boxed()
+    }
+
+    fn configure<'a>(&'a self, thread: &'a ThreadRef, model: &'a BrainModel) -> BoxFuture<'a, Result<()>> {
+        self.configure(&thread.id, model).boxed()
+    }
+
+    fn archive<'a>(&'a self, thread: &'a ThreadRef, is_archived: bool) -> BoxFuture<'a, Result<()>> {
+        async move {
+            let connection = self.connection.as_ref().ok_or_else(far_away)?;
+            connection.organize(&thread.id, if is_archived { "archive" } else { "unarchive" }).await
+        }
+        .boxed()
+    }
+
+    fn with_connection(&self, connection: Option<T3Connection>) -> Option<Arc<dyn Provider>> {
+        Some(Self { connection, ..self.clone() }.into())
+    }
+}
+
+impl From<T3Client> for Arc<dyn Provider> {
+    fn from(client: T3Client) -> Self {
+        Arc::new(client)
     }
 }
 

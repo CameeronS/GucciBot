@@ -15,6 +15,7 @@ pub mod orders;
 pub mod overview;
 pub mod pending;
 pub mod place;
+pub mod provider;
 pub mod roster;
 pub mod shelf;
 pub mod sign_in;

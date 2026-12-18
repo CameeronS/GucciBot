@@ -118,6 +118,9 @@ or return to your bot. If you send a message with images to a thread, the images
   and passes your spoken answer back to it. Approvals still need a click in T3 Code.
 - **Your other bots:** ask "what is Scout up to?" and your bot reads Scout's latest messages and tells you.
   Reading changes nothing in Scout's conversation.
+- **Alerts:** a bot with a new message, finished work or a question for you gets a dot in the sidebar and the
+  tray menu until you open it, and the bot you're talking to mentions it. Bot alerts in settings can turn
+  this off or keep it to the dots.
 - **Other machines:** threads on linked machines work the same way, once you've pressed Connect.
 
 ### Make it yours

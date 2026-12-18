@@ -13,7 +13,7 @@ use t3bot_core::{
 use tokio::{sync::mpsc, time::sleep};
 
 use super::{Bots, Change, ORIGINAL_NAME, ordering::Undelivered};
-use crate::view::{Phase, Picture};
+use crate::view::{Attention, Phase, Picture};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -115,7 +115,7 @@ impl Bots {
             let brain = self.choose(&id)?;
             self.recall(&id, &brain).await;
         }
-        let (brain, speaker, voice, others, contact, overview, undelivered, interruption) = {
+        let (brain, speaker, voice, others, waiting, contact, overview, undelivered, interruption) = {
             let state = &mut *self.state.borrow_mut();
             (state.exchanges, state.has_retried) = (0, false);
             let speaker = state.view.roster.current().clone();
@@ -125,6 +125,7 @@ impl Bots {
                 speed => format!("{}, at {speed}× speed", speaker.voice),
             };
             let others: Vec<Profile> = state.view.roster.others().into_iter().cloned().collect();
+            let waiting = state.view.waiting(&speaker.id);
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker.id);
             let failed: Vec<String> = failed.map(|order| order.why).collect();
             let brain = state.brain.clone().ok_or_else(|| Error::new("That bot is gone."))?;
@@ -142,7 +143,7 @@ impl Bots {
                 }
             }
             let (contact, overview) = (state.view.contact.clone(), state.overview.clone());
-            (brain, speaker, voice, others, contact, overview, failed, interruption)
+            (brain, speaker, voice, others, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
         let message = &*message;
@@ -161,6 +162,7 @@ impl Bots {
                 voice: Some(&voice),
                 others: &others,
                 undelivered: &undelivered,
+                waiting: &waiting,
                 interruption,
             };
             let informed = Context { overview: report.as_ref(), ..context.clone() };
@@ -193,6 +195,8 @@ impl Bots {
         &self, aloud: bool, message: Option<&Message>, unasked: impl FnOnce(),
         ask: impl AsyncFnOnce(mpsc::UnboundedSender<Event>) -> Result<Outcome>,
     ) -> Result<Outcome> {
+        // The user may move on to another bot while this one answers.
+        let speaker = self.now().current().to_string();
         let (feed, mut events) = mpsc::unbounded_channel();
         let mut unasked = Some(unasked);
         let mut tell = || {
@@ -257,8 +261,9 @@ impl Bots {
                     Event::PassingOn => {}
                 }
             }
+            answer.is_some()
         };
-        let (outcome, ()) = tokio::join!(ask(feed), show);
+        let (outcome, wrote) = tokio::join!(ask(feed), show);
         let outcome = outcome?;
         match outcome.ending {
             Ending::Finished | Ending::Working => {}
@@ -267,6 +272,11 @@ impl Bots {
                 if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
             Ending::Stopped => return Err(Error::new("The brain stopped before it finished. Its thread in T3 Code says why.")),
+        }
+        if outcome.ending == Ending::Asking {
+            self.notice(&speaker, Attention::Question);
+        } else if wrote {
+            self.notice(&speaker, Attention::Message);
         }
         tell();
         Ok(outcome)
@@ -475,6 +485,8 @@ impl Bots {
         let item = self.now().news.waiting().first().cloned();
         let Some((brain, item)) = self.now().brain.clone().zip(item) else { return };
         self.change().view.phase = Phase::Thinking;
+        let current = self.now().current().to_string();
+        self.notice(&current, if item.needs_answer { Attention::Question } else { Attention::Finished });
         self.start_turn(async move |this| {
             let aloud = this.now().view.speaks_up && this.now().mouth.is_ok();
             let written = || this.state.borrow_mut().news.written(aloud, |_| true);
