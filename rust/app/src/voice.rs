@@ -7,6 +7,7 @@ pub mod elevenlabs;
 pub mod line;
 pub mod models;
 pub mod speech;
+pub mod stretch;
 
 use std::sync::Arc;
 
