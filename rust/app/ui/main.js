@@ -2,7 +2,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
-import { Composer } from "./composer.js";
+import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
@@ -89,8 +89,12 @@ function Main({ view, open }) {
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
               <button class="link" onClick=${() => openWindow("settings")}>Settings</button>
             </${Notice}>`}
-          ${isBroken
-            ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
+          ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
+          ${isBroken && view.agents?.isDirect ? html`<div class="try">
+              <button class="push large" onClick=${() => act("runDirectly", { on: false })}>Use T3 Code</button>
+              <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
+            </div>`
+            : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}

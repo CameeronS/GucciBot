@@ -123,6 +123,35 @@ pub struct Model {
     pub provider: String,
 }
 
+/// Running the bots' own conversations outside T3 Code.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agents {
+    /// Whether the user chose that over T3 Code.
+    pub is_direct: bool,
+    /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
+    pub found: Option<String>,
+    /// Why they can't run that way, in words the user can act on.
+    pub problem: Option<String>,
+    /// What bots wait for the user to allow, the oldest first.
+    pub approvals: Vec<Approval>,
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Approval {
+    pub thread: String,
+    /// The bot's name.
+    pub title: String,
+    pub request: String,
+    /// The agent's name for it, such as "Bash".
+    pub tool: String,
+    /// The whole command, file or other input.
+    pub input: String,
+    pub about: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub phase: Phase,
@@ -162,6 +191,8 @@ pub struct View {
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
+    #[cfg(feature = "direct")]
+    pub agents: Agents,
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
     pub alerts: Alerts,
@@ -200,6 +231,8 @@ impl View {
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
+            #[cfg(feature = "direct")]
+            agents: Agents::default(),
             attention: BTreeMap::new(),
             alerts: Alerts::default(),
             is_looking: false,
@@ -381,7 +414,7 @@ impl Serialize for View {
                 attention: self.attention.get(&it.id).copied(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", 34)?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 35 } else { 34 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -415,6 +448,8 @@ impl Serialize for View {
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
+        #[cfg(feature = "direct")]
+        view.serialize_field("agents", &self.agents)?;
         view.serialize_field("alerts", &self.alerts)?;
         view.end()
     }
@@ -523,6 +558,21 @@ pub enum Act {
         on: bool,
     },
     Connect,
+    /// Runs the bots on this computer rather than in T3 Code, or the other way round.
+    #[cfg(feature = "direct")]
+    RunDirectly {
+        on: bool,
+    },
+    /// Looks again whether they can run that way.
+    #[cfg(feature = "direct")]
+    CheckAgents,
+    /// Allows what a bot asks for this once, or declines it.
+    #[cfg(feature = "direct")]
+    Decide {
+        thread: String,
+        request: String,
+        allows: bool,
+    },
     NewConversation,
     DismissProblem,
     /// Starts over after the app couldn't start.

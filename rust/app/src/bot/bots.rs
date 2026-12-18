@@ -58,7 +58,7 @@ impl Bots {
         if let Some(known) = state.brains.get(&bot.id) {
             return Ok(known.clone());
         }
-        let found = state.client.clone().zip(state.model_for(bot).cloned());
+        let found = state.provider().zip(state.model_for(bot).cloned());
         let (client, model) = found.ok_or_else(|| Error::new(format!("I can't find a brain for {}.", bot.name)))?;
         let folder = self.setup.folder(&bot.id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
@@ -67,6 +67,7 @@ impl Bots {
         // has or a new one, as its home may never tell: it may be gone, or have an older T3Bot.
         let (thread, elsewhere) = match (&bot.home, state.ledger.home(&bot.id)) {
             (Some(environment), _) => (bot.thread.clone(), Some(Some(environment.clone()))),
+            _ if state.is_direct() => (bot.thread.clone(), None),
             (None, Some(machine)) if bot.thread.is_none() && state.ledger.tells_homes(machine) => (None, Some(None)),
             _ => (bot.thread.clone(), None),
         };
@@ -334,6 +335,9 @@ impl Bots {
     /// Shows the bot in T3 Code under its own name and face, in the group with the others. It's only for looks,
     /// so when it fails it waits until the next time.
     pub(super) fn shelve(self: &Rc<Self>, id: &str) {
+        if self.now().is_direct() {
+            return;
+        }
         // Where its conversation is, its home computer shows it.
         let thread = self.now().view.roster.get(id).filter(|bot| bot.home.is_none()).and_then(|bot| bot.thread.clone());
         let Some((connection, thread)) = self.now().connection().zip(thread) else { return };
@@ -409,6 +413,9 @@ impl Bots {
     /// conversations stays here.
     pub(super) fn away(&self, bot: &str) -> Option<String> {
         let state = self.now();
+        if state.is_direct() {
+            return None;
+        }
         let here = state.view.roster.get(bot);
         let machine = state.ledger.home(bot).filter(|_| !state.ledger.may_claim(here));
         let has_moved = here.is_some_and(|bot| bot.home.is_some());

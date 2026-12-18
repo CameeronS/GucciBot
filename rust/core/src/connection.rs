@@ -39,6 +39,9 @@ pub enum Mode {
 
 /// How long T3 Code may stay silent during a tool call.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
+/// The same for a bot's own calls, some of which wait for a thread.
+#[cfg(feature = "direct")]
+const PATIENT_TIMEOUT: Duration = Duration::from_secs(120);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -49,7 +52,7 @@ const LINE_ENDS: [char; 7] = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}'
 
 #[derive(Deserialize)]
 struct Reply {
-    result: Option<Outcome>,
+    result: Option<Value>,
     error: Option<Failure>,
 }
 
@@ -140,20 +143,10 @@ impl T3Connection {
     /// Calls one of T3 Code's tools. `arguments` is a JSON object.
     pub async fn call<T: DeserializeOwned>(&self, tool: &str, arguments: Value) -> Result<T> {
         let params = json!({"name": tool, "arguments": arguments});
-        let body = match self.attempt(&params).await {
-            Err(Fault::SessionEnded) => {
-                // T3 Code restarted, so introduce ourselves again.
-                self.state().session = None;
-                self.attempt(&params).await?
-            }
-            other => other?,
-        };
-        let reply: Reply = serde_json::from_str(&body).map_err(unreadable)?;
-        if let Some(error) = reply.error {
-            return Err(Error::new(format!("T3 Code said: {}", error.message)));
-        }
+        let result = self.request("tools/call", &params, TIMEOUT).await?;
+        let outcome: Option<Outcome> = result.map(serde_json::from_value).transpose().map_err(unreadable)?;
         let mut text = None;
-        if let Some(outcome) = reply.result {
+        if let Some(outcome) = outcome {
             // An error may have structured content of its own. Show the explanation T3 Code
             // supplied instead of trying to interpret it as a successful send.
             if let Some(value) = outcome.structured_content.filter(|_| outcome.is_error != Some(true)) {
@@ -171,9 +164,51 @@ impl T3Connection {
         })
     }
 
-    async fn attempt(&self, params: &Value) -> Attempt<String> {
+    /// Everything T3 Code offers T3Bot, as MCP's `tools/list` has it.
+    #[cfg(feature = "direct")]
+    pub async fn tools(&self) -> Result<Vec<Value>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            tools: Vec<Value>,
+            next_cursor: Option<String>,
+        }
+        let (mut all, mut params) = (vec![], json!({}));
+        loop {
+            let page = self.request("tools/list", &params, TIMEOUT).await?.unwrap_or_default();
+            let page: Page = serde_json::from_value(page).map_err(unreadable)?;
+            all.extend(page.tools);
+            let Some(cursor) = page.next_cursor else { return Ok(all) };
+            params = json!({"cursor": cursor});
+        }
+    }
+
+    /// Passes on a bot's own call and T3 Code's answer, both unchanged.
+    #[cfg(feature = "direct")]
+    pub async fn relay(&self, tool: &str, arguments: Value) -> Result<Value> {
+        let params = json!({"name": tool, "arguments": arguments});
+        Ok(self.request("tools/call", &params, PATIENT_TIMEOUT).await?.unwrap_or_default())
+    }
+
+    async fn request(&self, method: &str, params: &Value, timeout: Duration) -> Result<Option<Value>> {
+        let body = match self.attempt(method, params, timeout).await {
+            Err(Fault::SessionEnded) => {
+                // T3 Code restarted, so introduce ourselves again.
+                self.state().session = None;
+                self.attempt(method, params, timeout).await?
+            }
+            other => other?,
+        };
+        let reply: Reply = serde_json::from_str(&body).map_err(unreadable)?;
+        match reply.error {
+            Some(error) => Err(Error::new(format!("T3 Code said: {}", error.message))),
+            None => Ok(reply.result),
+        }
+    }
+
+    async fn attempt(&self, method: &str, params: &Value, timeout: Duration) -> Attempt<String> {
         let session = self.session().await?;
-        Ok(self.post("tools/call", Some(params), TIMEOUT, session.as_deref()).await?.0)
+        Ok(self.post(method, Some(params), timeout, session.as_deref()).await?.0)
     }
 
     // MARK: Protocol

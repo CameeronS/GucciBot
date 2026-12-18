@@ -178,6 +178,9 @@ pub fn choose(app: &AppHandle, id: &str) {
     match id {
         "open" => windows::chat(app),
         "settings" => windows::settings(app),
+        #[cfg(feature = "direct")]
+        "quit" => bot.quit(),
+        #[cfg(not(feature = "direct"))]
         "quit" => app.exit(0),
         "microphone" => crate::open_microphone_settings(),
         "newBot" => {
@@ -225,9 +228,13 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .hide_with_text("Hide T3Bot")
         .hide_others()
         .show_all()
-        .separator()
-        .quit_with_text("Quit T3Bot")
-        .build()?;
+        .separator();
+    // The system's own quits at once, without ending the bots' programs first.
+    #[cfg(feature = "direct")]
+    let t3bot = t3bot.item(&item("quit", "Quit T3Bot", "Cmd+Q")?);
+    #[cfg(not(feature = "direct"))]
+    let t3bot = t3bot.quit_with_text("Quit T3Bot");
+    let t3bot = t3bot.build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("newConversation", "New Conversation", "Cmd+N")?)
         .item(&item("newBot", "New Bot…", "Cmd+Shift+N")?)

@@ -1,0 +1,121 @@
+//! Runs the bots' own conversations with the user's own coding agent, outside T3 Code. The threads they start are still
+//! T3 Code's. Only in builds with the `direct` feature, which the public ones don't have.
+//!
+//! An `Agent` knows one command-line tool and turns what it writes into `Happening`s. `threads::Direct` is the
+//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code.
+
+pub mod claude;
+pub mod threads;
+mod tools;
+
+use std::{path::PathBuf, sync::Arc};
+
+use futures_util::future::BoxFuture;
+use serde_json::Value;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
+
+/// A command-line coding agent the user installed and signed in to themselves. T3Bot starts it as it is, and never
+/// signs in for them, or reads, passes on or keeps a login.
+pub trait Agent: Send + Sync {
+    /// Looks whether it's installed, signed in and speaks the way T3Bot expects, without asking it anything.
+    /// The error says what's wrong in words the user can act on.
+    fn check(&self) -> BoxFuture<'_, Result<Found>>;
+
+    /// Starts its program for one conversation. An error that comes later ends the session instead.
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// Such as "Claude Code 2.1.352".
+    pub name: String,
+    pub models: Vec<BrainModel>,
+}
+
+pub struct Opening {
+    /// A UUID chosen by T3Bot.
+    pub conversation: String,
+    /// Picks up a conversation from an earlier session. If there is none, that's an error and not a new one.
+    pub is_resuming: bool,
+    pub folder: PathBuf,
+    pub model: BrainModel,
+    /// It may use these and the web. Everything else is asked about.
+    pub tools: Arc<dyn Tools>,
+}
+
+/// What T3Bot itself offers an agent to call, without a server or a port.
+pub trait Tools: Send + Sync {
+    /// Each as MCP's `tools/list` has it: `name`, `description` and `inputSchema`.
+    fn list(&self) -> Vec<Value>;
+
+    /// The result, as MCP has it. An error goes to the agent as a failed call, and the turn goes on.
+    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>>;
+}
+
+/// A running program. Dropping `commands` lets it finish what it's saying and has in the background, and end.
+/// Dropping `happenings` ends it at once.
+pub struct Session {
+    pub commands: UnboundedSender<Command>,
+    /// Ends when the program has. The last one is always `Gone`.
+    pub happenings: UnboundedReceiver<Happening>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Begins a turn. During one, the agent sees it while it works, or takes it up right after.
+    Say { text: String, images: Vec<ChatImage> },
+    /// Answers the request with this id. Nothing happens if it's no longer open.
+    Reply { request: String, reply: Reply },
+    /// Stops the turn. The session can be used afterwards.
+    Interrupt,
+    /// From the next turn on.
+    Use(BrainModel),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Happening {
+    /// A turn began, because of a `Say` or by itself, such as when something in the background is done.
+    Began,
+    /// More of what the agent says to the user. The pieces of one message share its id, and leave out what
+    /// agents under this one say.
+    Text {
+        message: String,
+        piece: String,
+    },
+    /// It waits for the user. Nothing it asks is ever allowed by itself.
+    Asks(Request),
+    /// The agent no longer waits for the request with this id.
+    Withdrawn(String),
+    /// How many things it left running in the background.
+    Background(usize),
+    Finished(Ending),
+    /// The program ended, and with it every open request. The reason is there if it wasn't asked to.
+    Gone(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ending {
+    Completed,
+    Interrupted,
+    Failed(String),
+}
+
+/// A tool the agent wants to use, with its input exactly as the agent sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    /// The agent's own, unchanged.
+    pub id: String,
+    pub tool: String,
+    pub input: Value,
+    /// The agent's own description.
+    pub about: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// This once.
+    Allow,
+    Decline,
+}

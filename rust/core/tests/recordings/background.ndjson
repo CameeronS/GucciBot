@@ -1,0 +1,24 @@
+> {"type": "user", "message": {"role": "user", "content": "Use Bash with run_in_background true to run exactly: sleep 6; echo purple . Then say only 'started' and end your turn; don't wait for it."}, "parent_tool_use_id": null}
+< {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "default"}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-1", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tool-2", "name": "Bash", "input": {}}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-1", "type": "message", "role": "assistant", "content": [{"type": "tool_use", "id": "tool-2", "name": "Bash", "input": {"command": "sleep 6; echo purple", "description": "Sleep then echo purple", "run_in_background": true}}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-3"}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "task-4", "task_type": "local_bash", "description": "Sleep then echo purple"}]}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-5", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "started"}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-5", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "started"}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-6"}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"stop_reason": "end_turn", "terminal_reason": "completed", "is_error": false, "subtype": "success", "result": "started", "type": "result"}
+< {"type": "system", "subtype": "task_notification", "task_id": "task-4", "tool_use_id": "tool-2", "status": "completed"}
+< {"type": "system", "subtype": "background_tasks_changed", "tasks": []}
+< {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "default"}
+< {"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-sonnet-5-5", "id": "message-7", "type": "message", "role": "assistant", "content": [], "stop_reason": null}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The background command finished with"}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " exit code 0. It should"}}, "parent_tool_use_id": null}
+< {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " have printed \""}}, "parent_tool_use_id": null}
+< {"type": "assistant", "message": {"model": "claude-sonnet-5-5", "id": "message-7", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "The background command finished with exit code 0. It should have printed \""}], "stop_reason": null}, "parent_tool_use_id": null, "request_id": "request-8"}
+< {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": null}
+< {"stop_reason": "end_turn", "terminal_reason": "completed", "is_error": false, "subtype": "success", "result": "The background command finished with exit code 0. It should have printed \"", "type": "result"}

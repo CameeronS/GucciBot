@@ -4,6 +4,22 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Bots outside T3 Code. Never in the public releases.
+direct = []
+
+[[test]]
+name = "claude"
+required-features = ["direct"]
+
+[[test]]
+name = "direct"
+required-features = ["direct"]
+
+[[test]]
+name = "providers"
+required-features = ["direct"]
+
 [dependencies]
 base64 = "0.23.1"
 futures-util = "0.3.34"
@@ -26,4 +42,4 @@ uuid = { version = "1.29.3", features = ["v4"] }
 [dev-dependencies]
 axum = "0.8.9"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "test-util"] }

@@ -1,6 +1,8 @@
 //! Types to the real app, which talks to a stand-in T3 Code here, and looks at what the screens show and at what
 //! reached T3 Code.
 
+#[cfg(feature = "direct")]
+mod direct;
 mod pretend;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
@@ -70,6 +72,8 @@ struct Threads {
     held_archive: Mutex<Vec<String>>,
     /// T3 Code doesn't say when these threads were started.
     undated: Mutex<Vec<String>>,
+    /// What it offers a bot that runs outside it.
+    tools: Mutex<Value>,
 }
 
 impl Threads {
@@ -84,6 +88,9 @@ impl Threads {
         }
         if self.is_signed_out.load(SeqCst) {
             return Some((401, JSON, String::new()));
+        }
+        if call.method() == "tools/list" {
+            return Some((200, JSON, json!({"result": {"tools": *self.tools.lock().unwrap()}}).to_string()));
         }
         let (tool, args) = (call.tool(), call.args());
         if args["environmentId"] == "mac" && self.is_mac_off.load(SeqCst) {
@@ -151,6 +158,7 @@ impl Threads {
                 _ => json!({"projects": []}),
             },
             "t3_project_create" => json!({"id": "its project"}),
+            "t3_thread_launch" => json!({"threadId": "launched", "runId": "1"}),
             "t3_environment_links" => match &*self.mac.lock().unwrap() {
                 Some(_) => {
                     let status = if self.is_mac_off.load(SeqCst) { "unreachable" } else { "reachable" };
@@ -160,7 +168,8 @@ impl Threads {
             },
             _ => return None,
         };
-        Some((200, JSON, json!({"result": {"structuredContent": output}}).to_string()))
+        let content = json!([{"type": "text", "text": output.to_string()}]);
+        Some((200, JSON, json!({"result": {"structuredContent": output, "content": content}}).to_string()))
     }
 }
 
@@ -218,6 +227,7 @@ impl World {
             held: Mutex::default(),
             held_archive: Mutex::default(),
             undated: Mutex::default(),
+            tools: Mutex::new(json!([{"name": "t3_thread_list", "inputSchema": {"type": "object"}}])),
         });
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
@@ -271,6 +281,8 @@ impl World {
             home: folder("home"),
             t3_home: folder("t3home"),
             t3: Some(folder("t3")),
+            #[cfg(feature = "direct")]
+            claude: Some(folder("claude")),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             senses,
             hotkey: Arc::new(move |new| {

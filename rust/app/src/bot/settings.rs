@@ -34,6 +34,8 @@ pub struct Settings {
     pub group: Option<String>,
     /// What this computer knows of the bots on all the user's computers.
     pub sync: Option<Ledger>,
+    #[cfg(feature = "direct")]
+    pub direct: Option<super::direct::Saved>,
 }
 
 impl Settings {
@@ -60,6 +62,8 @@ impl Settings {
             watches: take(&mut saved, "watches", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
             sync: take(&mut saved, "sync", &mut is_whole),
+            #[cfg(feature = "direct")]
+            direct: take(&mut saved, "direct", &mut is_whole),
         };
         if !is_whole {
             _ = fs::rename(file, file.with_extension(format!("broken-{}.json", Timestamp::now().as_millisecond())));
@@ -133,6 +137,8 @@ impl Settings {
             watches: json(saved, "watches"),
             group: saved.text("group"),
             sync: None,
+            #[cfg(feature = "direct")]
+            direct: None,
         }
     }
 }

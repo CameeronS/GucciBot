@@ -8,6 +8,7 @@ import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, Wind
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
+const runners = { t3Code: "T3 Code", direct: "Claude Code" };
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
@@ -61,6 +62,15 @@ const General = ({ view, version, speech }) => html`
       <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
     <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
   </section>
+  ${view.agents && html`
+    <h5>Bots</h5>
+    <section>
+      <${Choice} label="Run bots with" value=${view.agents.isDirect ? "direct" : "t3Code"} shown=${runners[view.agents.isDirect ? "direct" : "t3Code"]}
+        disabled=${view.phase.is === "loading"} onChange=${(it) => act("runDirectly", { on: it === "direct" })}>
+        ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+      </${Choice}>
+      ${view.agents.isDirect && html`<${Direct} agents=${view.agents} />`}
+    </section>`}
   <h5>T3 Code</h5>
   <section>
     <${Row} label="Direct connection">${view.isConnected
@@ -69,7 +79,9 @@ const General = ({ view, version, speech }) => html`
     ${view.isConnecting ? html`
       <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
       <div class="row"><code>${codeCommand}</code><button class="push" onClick=${() => copy(codeCommand)}>Copy</button></div>`
-      : !view.isConnected && html`<div class="row about">Connect for image attachments, faster replies and access to linked\u00a0machines.</div>`}
+      : !view.isConnected && html`<div class="row about">${view.agents?.isDirect
+        ? "Connect so your bots can see and start\u00a0threads."
+        : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
   </section>
   <h5>App</h5>
   <section>
@@ -79,6 +91,15 @@ const General = ({ view, version, speech }) => html`
     ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
+
+/** The agent that was found, or why there's none. */
+const Direct = ({ agents }) => html`
+  ${agents.problem ? html`
+    <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
+    : html`<${Row} label="Agent">${agents.found
+      ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
+      : html`<span class="looking" role="status">Looking for Claude Code…</span>`}</${Row}>`}
+  <div class="row about">Only the bots themselves. The threads they start still run in T3\u00a0Code.</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {

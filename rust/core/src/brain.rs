@@ -20,7 +20,7 @@ use crate::{
     connection::{Mode, T3Connection},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
-    provider::{NewThread, Provider},
+    provider::{Capabilities, NewThread, Provider},
     roster::Profile,
     speech_text::{self, SentenceFeed},
     voices,
@@ -51,7 +51,7 @@ const CONVERSATION_HEADING: &str = "Another bot's conversation";
 const UNDELIVERED_HEADING: &str = "Order not carried out";
 const VOICE_NOTE: &str = "(Spoken by the user. T3Bot wrote it down and passed it on, so a word may be wrong.)";
 const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
-const OPENING: &str = "You are T3Bot, a voice assistant that runs T3 Code";
+const OPENING: &str = "You are T3Bot, a voice assistant that runs";
 
 const UNREACHABLE: &str = "This bot's conversation is on another computer, which isn't reachable right now.";
 const CLOSED: &str = "This bot's conversation on another computer was closed there.";
@@ -137,6 +137,8 @@ pub enum Event {
     Sentence(String),
     /// It is writing down a message for a thread, so there will be nothing to say for a moment.
     PassingOn,
+    /// It waits for the user to allow something in T3Bot, and goes on once they've answered.
+    Asking,
 }
 
 /// How the user cut in on the last reply.
@@ -337,6 +339,11 @@ impl Brain {
         self.state.lock().unwrap()
     }
 
+    /// What works right now with whatever runs this bot's thread.
+    pub fn can(&self) -> Capabilities {
+        self.client().can()
+    }
+
     fn client(&self) -> Arc<dyn Provider> {
         self.state().client.clone()
     }
@@ -491,7 +498,9 @@ impl Brain {
     /// What the thread is waiting for the user to answer, in words, with what it takes to answer it.
     pub async fn question(&self, thread: &ThreadRef) -> String {
         let questions = self.client().questions(thread).await.unwrap_or_default();
-        asking(thread, &questions)
+        let text = asking(thread, &questions);
+        let is_here = self.can().asks_here && self.thread().as_ref() == Some(thread);
+        if is_here { text.replace("in T3 Code", "in T3Bot") } else { text }
     }
 
     pub async fn use_model(&self, model: BrainModel) -> Result<()> {
@@ -591,6 +600,22 @@ impl Brain {
     /// Sends what the user said and hands back each sentence of the reply as soon as it's written.
     pub async fn ask(
         &self, text: &str, input: &Input, context: Context<'_>, mut on_event: impl FnMut(Event) + Send,
+    ) -> Result<Outcome> {
+        match self.ask_once(text, input, &context, &mut on_event).await {
+            // Agents clear away conversations nobody used for weeks. The message never got there.
+            Err(Error::MissingThread(_)) if self.can().asks_here => {
+                {
+                    let mut state = self.state();
+                    (state.is_ready, state.told_overview) = (false, None);
+                }
+                self.ask_once(text, input, &context, &mut on_event).await
+            }
+            done => done,
+        }
+    }
+
+    async fn ask_once(
+        &self, text: &str, input: &Input, context: &Context<'_>, mut on_event: impl FnMut(Event) + Send,
     ) -> Result<Outcome> {
         let thread = self.prepare().await?;
         let (is_answering, told_overview) = {
@@ -750,7 +775,7 @@ impl Brain {
 
     async fn follow(&self, started: Started, on_event: &mut (impl FnMut(Event) + Send)) -> Result<Outcome> {
         let mut feed = SentenceFeed::default();
-        let mut is_passing_on = false;
+        let (mut is_passing_on, mut has_asked) = (false, false);
         let thread = self.at(&started.thread_id);
         let mut run = started.run_id;
         // Stays true when this fails or is dropped, so the next message knows the reply wasn't finished.
@@ -772,8 +797,15 @@ impl Brain {
             run = run.or_else(|| now.latest_run_id.clone());
             let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
             let text = written.map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
-            // A question keeps the turn running, so it ends there too, or it would be followed for ever.
-            let is_asking = now.pending_request_count.unwrap_or(0) > 0;
+            let can = client.can();
+            let is_waiting = now.pending_request_count.unwrap_or(0) > 0;
+            if is_waiting && can.asks_here && !has_asked {
+                on_event(Event::Asking);
+            }
+            has_asked = is_waiting;
+            // A question keeps the turn running, so it ends there too, or it would be followed for ever. The app can't
+            // tell when it's answered in T3 Code.
+            let is_asking = is_waiting && !can.asks_here;
             let ended = now.latest_run_id == run
                 && (is_asking || ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str()));
             let reply = orders::read(&text, ended);
@@ -786,7 +818,7 @@ impl Brain {
                 let mut state = self.state();
                 state.last_active = Timestamp::now();
                 state.is_answering &= !ended;
-                client.can().is_quick
+                can.is_quick
             };
             if ended {
                 return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run });
@@ -817,7 +849,7 @@ pub fn instructions(job: &str) -> String {
     };
     format!(
         "\
-{OPENING} for the user. They talk to you and hear \
+{OPENING} T3 Code for the user. They talk to you and hear \
 your replies read aloud, so this thread is a spoken conversation.
 
 How to talk:

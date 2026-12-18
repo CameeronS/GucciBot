@@ -1,0 +1,585 @@
+//! The bots' conversations that T3Bot runs itself, with a scripted agent in place of a real program.
+
+mod support;
+
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use futures_util::future::{BoxFuture, FutureExt};
+use serde_json::{Value, json};
+use support::TestServer;
+use t3bot_core::{
+    Error, Result,
+    brain_model::BrainModel,
+    client::{Snapshot, Started, T3Client},
+    connection::Mode,
+    direct::{
+        Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session,
+        threads::{Direct, Limits},
+    },
+    orders::ThreadRef,
+    provider::{NewThread, Provider},
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    time::timeout,
+};
+
+const PATIENCE: Duration = Duration::from_secs(5);
+
+fn model(slug: &str) -> BrainModel {
+    BrainModel {
+        provider: "claude".into(),
+        provider_name: "Claude Code".into(),
+        slug: slug.into(),
+        name: slug.to_uppercase(),
+        is_legacy: false,
+        fast_option: Some("effort=low".into()),
+    }
+}
+
+fn chat(id: &str) -> ThreadRef {
+    ThreadRef { id: id.into(), environment: None }
+}
+
+/// Opens a program for every opening, after failing with the errors it's given.
+struct Script {
+    opened: UnboundedSender<Program>,
+    failures: Mutex<Vec<Error>>,
+}
+
+/// One program the script opened, as the test drives it.
+struct Program {
+    opening: Opening,
+    commands: UnboundedReceiver<Command>,
+    happenings: UnboundedSender<Happening>,
+}
+
+impl Program {
+    async fn next(&mut self) -> Command {
+        timeout(PATIENCE, self.commands.recv()).await.expect("no command came").expect("the program was closed")
+    }
+
+    fn says(&self, happening: Happening) {
+        self.happenings.send(happening).unwrap();
+    }
+
+    fn text(&self, message: &str, piece: &str) {
+        self.says(Happening::Text { message: message.into(), piece: piece.into() });
+    }
+
+    /// Whether T3Bot let go of it.
+    async fn is_closed(&mut self) -> bool {
+        timeout(PATIENCE, async { while self.commands.recv().await.is_some() {} }).await.is_ok()
+    }
+}
+
+impl Agent for Script {
+    fn check(&self) -> BoxFuture<'_, Result<Found>> {
+        async { Ok(Found { name: "Script 1.0".into(), models: vec![model("sonnet"), model("opus")] }) }.boxed()
+    }
+
+    fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
+        async move {
+            if let Some(error) = self.failures.lock().unwrap().pop() {
+                return Err(error);
+            }
+            let (commands, commands_in) = mpsc::unbounded_channel();
+            let (happenings_out, happenings) = mpsc::unbounded_channel();
+            _ = self.opened.send(Program { opening, commands: commands_in, happenings: happenings_out });
+            Ok(Session { commands, happenings })
+        }
+        .boxed()
+    }
+}
+
+struct Setup {
+    direct: Arc<Direct>,
+    programs: UnboundedReceiver<Program>,
+    agent: Arc<Script>,
+    folder: TempDir,
+    project: PathBuf,
+}
+
+impl Setup {
+    fn new(limits: Limits) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let (opened, programs) = mpsc::unbounded_channel();
+        let agent = Arc::new(Script { opened, failures: Mutex::new(vec![]) });
+        let direct = Direct::with_limits(agent.clone(), t3_code(), &folder.path().join("threads"), limits);
+        let project = folder.path().join("app");
+        fs::create_dir_all(&project).unwrap();
+        Self { direct, programs, agent, folder, project }
+    }
+
+    fn usual() -> Self {
+        Self::new(Limits::default())
+    }
+
+    /// The same threads, as T3Bot finds them after a restart.
+    fn restarted(&self) -> Arc<Direct> {
+        Direct::new(self.agent.clone(), t3_code(), &self.folder.path().join("threads"))
+    }
+
+    async fn start(&self, message: &str) -> Result<Started> {
+        let model = model("sonnet");
+        self.direct.start(NewThread { folder: &self.project, title: "Fix the app", model: &model, message }).await
+    }
+
+    async fn program(&mut self) -> Program {
+        timeout(PATIENCE, self.programs.recv()).await.expect("no program opened").unwrap()
+    }
+
+    /// A conversation whose first turn has begun, and its program.
+    async fn busy(&mut self) -> (Started, Program) {
+        let started = self.start("Fix it").await.unwrap();
+        let mut program = self.program().await;
+        assert_eq!(program.next().await, say("Fix it"));
+        program.says(Happening::Began);
+        until(&self.direct, &started.thread_id, |now| now.thread.status == "running").await;
+        (started, program)
+    }
+
+    async fn send(&self, thread: &str, message: &str, mode: Mode) -> Started {
+        self.direct.send(&chat(thread), message, mode, &[]).await.unwrap()
+    }
+}
+
+/// Not connected, and none of these tests run the command.
+fn t3_code() -> T3Client {
+    T3Client::new(Some(env::current_exe().unwrap())).unwrap()
+}
+
+fn say(text: &str) -> Command {
+    Command::Say { text: text.into(), images: vec![] }
+}
+
+/// The thread once it's as wanted.
+async fn until(direct: &Direct, thread: &str, is_it: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let waited = timeout(PATIENCE, async {
+        loop {
+            let now = direct.show(&chat(thread), 50).await.unwrap();
+            if is_it(&now) {
+                return now;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    waited.await.unwrap_or_else(|_| panic!("the thread never got there: {:?}", direct.show(&chat(thread), 50).now_or_never()))
+}
+
+fn said(snapshot: &Snapshot) -> Vec<(String, String, String)> {
+    let messages = snapshot.messages.iter();
+    messages.map(|message| (message.role.clone(), message.run_id.clone().unwrap(), message.text.clone())).collect()
+}
+
+fn line(role: &str, run: &Option<String>, text: &str) -> (String, String, String) {
+    (role.into(), run.clone().unwrap(), text.into())
+}
+
+fn approval(id: &str) -> Request {
+    Request { id: id.into(), tool: "Bash".into(), input: json!({"command": "rm -r build"}), about: None }
+}
+
+#[tokio::test]
+async fn a_message_runs_at_once_and_its_text_shows_while_it_streams() {
+    let mut setup = Setup::usual();
+    let started = setup.start("Fix it").await.unwrap();
+    let mut program = setup.program().await;
+    assert_eq!(program.opening.conversation, started.thread_id);
+    assert!(!program.opening.is_resuming);
+    assert!(!program.opening.is_resuming);
+    assert_eq!(program.next().await, say("Fix it"));
+
+    program.says(Happening::Began);
+    program.text("m1", "Hel");
+    let run = &started.run_id;
+    let now = until(&setup.direct, &started.thread_id, |now| now.messages.len() == 2).await;
+    assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "Hel")]);
+    program.text("m1", "lo.");
+    program.text("m2", "Done.");
+    program.says(Happening::Finished(Ending::Completed));
+
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    assert_eq!(now.thread.latest_run_id, started.run_id);
+    let expected = [line("user", run, "Fix it"), line("assistant", run, "Hello."), line("assistant", run, "Done.")];
+    assert_eq!(said(&now), expected);
+    assert_eq!(said(&setup.direct.show(&chat(&started.thread_id), 1).await.unwrap()), [line("assistant", run, "Done.")]);
+}
+
+#[tokio::test]
+async fn a_queued_message_waits_for_the_turn_with_its_own_run() {
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let queued = setup.send(&started.thread_id, "Then this", Mode::Queue).await;
+    assert_ne!(queued.run_id, started.run_id);
+    let now = setup.direct.show(&chat(&started.thread_id), 50).await.unwrap();
+    assert_eq!((now.thread.status.as_str(), &now.thread.latest_run_id), ("running", &started.run_id));
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
+
+    program.says(Happening::Finished(Ending::Completed));
+    assert_eq!(program.next().await, say("Then this"));
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.latest_run_id == queued.run_id).await;
+    assert_eq!(now.thread.status, "running");
+    program.says(Happening::Began);
+    program.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+}
+
+#[tokio::test]
+async fn restarting_stops_the_turn_and_goes_before_what_was_queued() {
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let thread = &started.thread_id;
+    let later = setup.send(thread, "Later", Mode::Queue).await;
+    let now = setup.send(thread, "Now", Mode::Restart).await;
+    assert_eq!(program.next().await, Command::Interrupt);
+    // It's still the old turn until the agent has stopped.
+    let snapshot = setup.direct.show(&chat(thread), 50).await.unwrap();
+    assert_eq!((snapshot.thread.status.as_str(), &snapshot.thread.latest_run_id), ("running", &started.run_id));
+
+    program.says(Happening::Finished(Ending::Interrupted));
+    assert_eq!(program.next().await, say("Now"));
+    until(&setup.direct, thread, |snapshot| snapshot.thread.latest_run_id == now.run_id).await;
+    program.says(Happening::Began);
+    program.says(Happening::Finished(Ending::Completed));
+    assert_eq!(program.next().await, say("Later"));
+    until(&setup.direct, thread, |snapshot| snapshot.thread.latest_run_id == later.run_id).await;
+}
+
+#[tokio::test]
+async fn a_message_during_the_turn_goes_straight_to_the_agent() {
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let also = setup.send(&started.thread_id, "Also this", Mode::Auto).await;
+    assert_eq!(also.run_id, started.run_id);
+    assert_eq!(program.next().await, say("Also this"));
+
+    setup.direct.configure(&chat(&started.thread_id), &model("opus")).await.unwrap();
+    assert_eq!(program.next().await, Command::Use(model("opus")));
+}
+
+#[tokio::test]
+async fn the_agent_starting_by_itself_makes_a_new_run() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    program.says(Happening::Background(1));
+    program.says(Happening::Finished(Ending::Completed));
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    assert_eq!(now.thread.pending_background_tasks.map(|tasks| tasks.len()), Some(1));
+
+    program.says(Happening::Background(0));
+    program.says(Happening::Began);
+    program.text("m9", "The tests passed.");
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "running").await;
+    assert_ne!(now.thread.latest_run_id, started.run_id);
+    assert_eq!(said(&now).last(), Some(&line("assistant", &now.thread.latest_run_id, "The tests passed.")));
+}
+
+#[tokio::test]
+async fn nothing_is_allowed_unless_the_user_allows_it() {
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let (direct, thread) = (&setup.direct, &started.thread_id);
+    program.says(Happening::Asks(approval("a1")));
+    program.says(Happening::Asks(approval("a2")));
+    program.says(Happening::Asks(approval("a3")));
+    let now = until(direct, thread, |now| now.thread.pending_request_count == Some(3)).await;
+    assert_eq!(now.thread.status, "running");
+    let waiting: Vec<_> = direct.waiting().into_iter().map(|waiting| (waiting.title, waiting.request.id)).collect();
+    let title = "Fix the app".to_string();
+    assert_eq!(waiting, [(title.clone(), "a1".into()), (title.clone(), "a2".into()), (title, "a3".into())]);
+    assert!(direct.questions(&chat(thread)).await.unwrap().is_empty());
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
+    direct.respond(thread, "a1", Reply::Allow).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Allow });
+    direct.respond(thread, "a3", Reply::Decline).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Decline });
+    assert!(direct.respond(thread, "a1", Reply::Allow).is_err());
+
+    program.says(Happening::Withdrawn("a2".into()));
+    until(direct, thread, |now| now.thread.pending_request_count == Some(0)).await;
+    assert!(direct.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_program_that_ends_fails_its_run_and_the_next_message_picks_up_the_conversation() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    let thread = &started.thread_id;
+    program.says(Happening::Asks(approval("a1")));
+    program.says(Happening::Gone(Some("It crashed.".into())));
+    let now = until(&setup.direct, thread, |now| now.thread.status == "failed").await;
+    assert_eq!(now.thread.pending_request_count, Some(0));
+    assert_eq!(said(&now).last(), Some(&line("assistant", &started.run_id, "It crashed.")));
+    assert!(setup.direct.waiting().is_empty());
+
+    let again = setup.send(thread, "Try again", Mode::Queue).await;
+    let mut program = setup.program().await;
+    assert!(program.opening.is_resuming);
+    assert_eq!(program.next().await, say("Try again"));
+    until(&setup.direct, thread, |now| now.thread.latest_run_id == again.run_id).await;
+}
+
+#[tokio::test]
+async fn a_problem_the_agent_already_said_is_shown_once() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    program.text("m1", "API Error: the limit is reached.");
+    program.says(Happening::Finished(Ending::Failed("API Error: the limit is reached.".into())));
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "failed").await;
+    let run = &started.run_id;
+    assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "API Error: the limit is reached.")]);
+}
+
+#[tokio::test]
+async fn words_the_agent_got_during_a_turn_get_their_own_turn_before_what_was_queued() {
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let thread = &started.thread_id;
+    setup.send(thread, "Also this", Mode::Auto).await;
+    assert_eq!(program.next().await, say("Also this"));
+    let restarted = setup.send(thread, "Now", Mode::Restart).await;
+    assert_eq!(program.next().await, Command::Interrupt);
+    program.says(Happening::Finished(Ending::Interrupted));
+    program.says(Happening::Began);
+    program.text("m2", "About that too.");
+    let leftover =
+        until(&setup.direct, thread, |now| now.thread.status == "running" && now.thread.latest_run_id != started.run_id).await;
+    assert_ne!(leftover.thread.latest_run_id, restarted.run_id);
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
+
+    program.says(Happening::Finished(Ending::Completed));
+    assert_eq!(program.next().await, say("Now"));
+    until(&setup.direct, thread, |now| now.thread.latest_run_id == restarted.run_id).await;
+}
+
+#[tokio::test]
+async fn a_first_opening_that_failed_is_not_resumed() {
+    let mut setup = Setup::usual();
+    *setup.agent.failures.lock().unwrap() = vec![Error::new("It isn't signed in.")];
+    assert_eq!(setup.start("Fix it").await.map(drop), Err(Error::new("It isn't signed in.")));
+
+    let file = fs::read_dir(setup.folder.path().join("threads")).unwrap().next().unwrap().unwrap().path();
+    setup.send(file.file_stem().unwrap().to_str().unwrap(), "Again", Mode::Queue).await;
+    let mut program = setup.program().await;
+    assert!(!program.opening.is_resuming);
+    assert_eq!(program.next().await, say("Again"));
+}
+
+#[tokio::test]
+async fn a_conversation_the_agent_no_longer_has_is_missing_for_the_message_that_needed_it() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    program.says(Happening::Finished(Ending::Completed));
+    program.says(Happening::Gone(Some("Closed.".into())));
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    *setup.agent.failures.lock().unwrap() = vec![Error::MissingThread("It no longer has this conversation.".into())];
+    let sent = setup.direct.send(&chat(&started.thread_id), "Hello?", Mode::Queue, &[]).await;
+    assert!(matches!(sent, Err(Error::MissingThread(_))), "{sent:?}");
+}
+
+#[tokio::test]
+async fn an_idle_program_closes_unless_work_runs_in_the_background() {
+    let mut setup = Setup::new(Limits { programs: 6, idle: Duration::from_millis(50) });
+    let (started, mut program) = setup.busy().await;
+    program.says(Happening::Background(1));
+    program.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
+
+    // What runs in the background may ask between turns, and then the user is waited for.
+    program.says(Happening::Background(0));
+    program.says(Happening::Asks(approval("a1")));
+    let now = until(&setup.direct, &started.thread_id, |now| now.thread.pending_request_count == Some(1)).await;
+    assert_eq!(now.thread.status, "completed");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
+
+    setup.direct.respond(&started.thread_id, "a1", Reply::Decline).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Decline });
+    assert!(program.is_closed().await);
+    setup.send(&started.thread_id, "More", Mode::Queue).await;
+    let mut program = setup.program().await;
+    assert!(program.opening.is_resuming);
+    assert_eq!(program.next().await, say("More"));
+}
+
+#[tokio::test]
+async fn only_so_many_programs_are_open_at_once() {
+    let mut setup = Setup::new(Limits { programs: 2, idle: Duration::from_secs(600) });
+    let (first, mut idle) = setup.busy().await;
+    idle.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &first.thread_id, |now| now.thread.status == "completed").await;
+    let (_, mut busy) = setup.busy().await;
+
+    // A third closes the one that has nothing to do.
+    let (_, third) = setup.busy().await;
+    assert!(idle.is_closed().await);
+
+    // With every program busy, the next waits its turn.
+    let waiting = setup.start("Wait").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let now = setup.direct.show(&chat(&waiting.thread_id), 1).await.unwrap();
+    assert_eq!((now.thread.status.as_str(), &now.thread.latest_run_id), ("queued", &waiting.run_id));
+    assert!(setup.programs.try_recv().is_err());
+
+    busy.says(Happening::Finished(Ending::Completed));
+    let mut program = setup.program().await;
+    assert_eq!(program.opening.conversation, waiting.thread_id);
+    assert_eq!(program.next().await, say("Wait"));
+    assert!(busy.is_closed().await);
+    drop(third);
+}
+
+#[tokio::test]
+async fn quitting_ends_every_program() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    setup.direct.close().await;
+    assert!(program.happenings.is_closed());
+    let now = setup.direct.show(&chat(&started.thread_id), 1).await.unwrap();
+    assert_eq!(now.thread.status, "interrupted");
+}
+
+#[tokio::test]
+async fn quitting_ends_a_program_that_is_still_opening() {
+    let mut setup = Setup::usual();
+    assert!(setup.start("Fix it").now_or_never().is_none());
+    setup.direct.close().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(setup.programs.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn threads_go_on_after_a_restart() {
+    let mut setup = Setup::usual();
+    let (started, program) = setup.busy().await;
+    let thread = &started.thread_id;
+    program.text("m1", "Looking.");
+    program.says(Happening::Asks(approval("a1")));
+    until(&setup.direct, thread, |now| now.thread.pending_request_count == Some(1)).await;
+    let broken = setup.folder.path().join("threads").join("broken.json");
+    fs::write(&broken, "{").unwrap();
+
+    let direct = setup.restarted();
+    let now = direct.show(&chat(thread), 50).await.unwrap();
+    assert_eq!(now.thread.status, "interrupted");
+    assert_eq!(now.thread.title.as_deref(), Some("Fix the app"));
+    assert_eq!(now.thread.pending_request_count, Some(0));
+    let run = &started.run_id;
+    assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "Looking.")]);
+    assert_eq!(fs::read_to_string(&broken).unwrap(), "{");
+
+    direct.send(&chat(thread), "Go on", Mode::Queue, &[]).await.unwrap();
+    let program = setup.program().await;
+    assert!(program.opening.is_resuming);
+    assert_eq!(program.opening.folder, setup.project);
+}
+
+// MARK: T3 Code
+
+/// T3 Code with two tools, one on each page of the list, unless it's closed.
+async fn t3_code_with_tools(is_open: Arc<AtomicBool>) -> TestServer {
+    TestServer::scripted(move |request| {
+        if !is_open.load(SeqCst) {
+            return Some((503, "application/json", String::new()));
+        }
+        let result = match (request.method().as_str(), request.json()["params"]["cursor"].as_str()) {
+            ("tools/list", None) => json!({"tools": [{"name": "t3_thread_launch"}], "nextCursor": "more"}),
+            ("tools/list", Some("more")) => json!({"tools": [{"name": "t3_queue", "_meta": {"kept": true}}]}),
+            ("tools/call", _) if request.tool() == "t3_thread_launch" => {
+                json!({"content": [{"type": "text", "text": "No such project."}], "isError": true, "structuredContent": {"a": 1}})
+            }
+            _ => return None,
+        };
+        Some((200, "application/json", json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string()))
+    })
+    .await
+}
+
+fn names(program: &Program) -> Vec<String> {
+    program.opening.tools.list().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect()
+}
+
+#[tokio::test]
+async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
+    let server = t3_code_with_tools(Arc::new(true.into())).await;
+    let mut setup = Setup::usual();
+    setup.direct.use_connection(Some(server.connection()));
+    let (_, program) = setup.busy().await;
+    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue"]);
+    let tools = &program.opening.tools;
+    let notes: Vec<_> = tools.list().iter().map(|tool| tool["_meta"].clone()).collect();
+    assert_eq!(notes, [json!({"anthropic/alwaysLoad": true}), json!({"kept": true})], "it sees the usual ones in full");
+
+    let arguments = json!({"projectId": "web", "title": "Fix it", "message": "Please"});
+    let result = tools.call("t3_thread_launch", arguments.clone()).await.unwrap();
+    assert_eq!((&result["isError"], &result["structuredContent"]), (&json!(true), &json!({"a": 1})), "unchanged: {result}");
+    assert_eq!(server.calls("t3_thread_launch")[0].args(), arguments);
+
+    setup.direct.use_connection(None);
+    let error = tools.call("t3_queue", Value::Null).await.unwrap_err();
+    assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
+}
+
+#[tokio::test]
+async fn a_bot_gets_the_tools_once_t3_code_is_there() {
+    let is_open = Arc::new(AtomicBool::new(false));
+    let server = t3_code_with_tools(is_open.clone()).await;
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    assert_eq!(names(&program), ["t3_code_is_out_of_reach"]);
+    program.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty), "nothing to look for without a connection");
+
+    setup.direct.use_connection(Some(server.connection()));
+    assert!(program.is_closed().await);
+    for (opens, tools) in [(true, "t3_code_is_out_of_reach"), (false, "t3_thread_launch"), (false, "t3_thread_launch")] {
+        setup.send(&started.thread_id, "Again", Mode::Queue).await;
+        let mut program = setup.program().await;
+        assert!(program.opening.is_resuming);
+        assert_eq!(names(&program)[0], tools);
+        is_open.store(opens, SeqCst);
+        if tools == "t3_thread_launch" {
+            // With its tools it stays, so end it here.
+            program.says(Happening::Gone(None));
+            until(&setup.direct, &started.thread_id, |now| now.thread.status == "failed").await;
+            continue;
+        }
+        program.says(Happening::Began);
+        program.says(Happening::Finished(Ending::Completed));
+        assert!(program.is_closed().await, "the next message looks for them again");
+    }
+}
+
+#[tokio::test]
+async fn threads_that_are_not_bots_are_t3_codes() {
+    let server = TestServer::start().await;
+    let mut setup = Setup::usual();
+    let (started, _program) = setup.busy().await;
+    assert!(!setup.direct.can().other_computers);
+    setup.direct.use_connection(Some(server.connection()));
+    assert!(setup.direct.can().other_computers);
+
+    setup.send("dashboard", "Make it blue", Mode::Auto).await;
+    let far = ThreadRef { id: started.thread_id.clone(), environment: Some("pc".into()) };
+    setup.direct.send(&far, "Hi", Mode::Auto, &[]).await.unwrap();
+    let sent: Vec<_> = server.sends().iter().map(|call| call.args()["threadId"].clone()).collect();
+    assert_eq!(sent, ["dashboard", started.thread_id.as_str()]);
+    assert_eq!(setup.direct.show(&chat("dashboard"), 5).await.unwrap().messages.last().unwrap().text, "Received.");
+    setup.send(&started.thread_id, "Hi", Mode::Queue).await;
+    assert_eq!(server.sends().len(), 2, "a bot's own words stay here");
+}

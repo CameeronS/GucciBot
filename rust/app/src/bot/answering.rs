@@ -42,12 +42,13 @@ impl Bots {
     pub(super) fn submit(self: &Rc<Self>) {
         let message = {
             let state = &mut *self.change();
+            let takes_images = state.brain.as_ref().is_some_and(|brain| brain.can().images);
             let (bot, view) = (state.current().to_string(), &mut state.view);
             if !view.can_submit() || !view.draft.can_send() || state.brain.is_none() {
                 return;
             }
             if !view.draft.images.is_empty() {
-                if !view.is_connected {
+                if !takes_images {
                     view.problem = Some("Connect to T3 Code in Settings to send images.".into());
                     return;
                 }
@@ -259,6 +260,15 @@ impl Bots {
                         }
                     }
                     Event::PassingOn => {}
+                    Event::Asking => {
+                        let request = "I need your OK in T3Bot's window before I can carry on.";
+                        if aloud {
+                            self.say_aloud(request)
+                        } else {
+                            self.change().view.problem = Some(request.into())
+                        }
+                        self.notice(&speaker, Attention::Question);
+                    }
                 }
             }
             answer.is_some()
@@ -271,7 +281,10 @@ impl Bots {
                 let request = "I need your answer in T3 Code before I can carry on.";
                 if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
-            Ending::Stopped => return Err(Error::new("The brain stopped before it finished. Its thread in T3 Code says why.")),
+            Ending::Stopped => {
+                let place = if self.now().is_direct() { "" } else { " Its thread in T3 Code says why." };
+                return Err(Error::new(format!("The brain stopped before it finished.{place}")));
+            }
         }
         if outcome.ending == Ending::Asking {
             self.notice(&speaker, Attention::Question);

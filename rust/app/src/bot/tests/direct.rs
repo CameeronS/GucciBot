@@ -1,0 +1,334 @@
+//! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
+
+use super::*;
+use crate::view::Alerts;
+
+/// Answers anything, asks before it touches a file, and takes for ever when told to dawdle.
+const CLAUDE: &str = r#"#!/bin/sh
+cd "$(dirname "$0")"
+echo "$@" >> claude.log
+if [ "$1" = auth ]; then cat claude.status; exit; fi
+says() { sed -n 's/^< //p'; }
+case "$*" in *--resume*) if [ -f claude.forgot ]; then says < "$RECORDINGS/no_conversation.ndjson"; exit 1; fi ;; esac
+answers() {
+    echo '{"type": "system", "subtype": "init"}'
+    echo '{"type": "stream_event", "event": {"type": "message_start", "message": {"id": "'$$-$count'"}}, "parent_tool_use_id": null}'
+    echo '{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "'"$1"'"}}, "parent_tool_use_id": null}'
+    echo '{"type": "result", "subtype": "success", "is_error": false, "result": "'"$1"'"}'
+}
+count=0
+while IFS= read -r line; do
+    count=$((count + 1))
+    printf '%s\n' "$line" >> claude.said
+    case "$line" in
+    *'"initialize"'*'"sdkMcpServers"'*|*'"sdkMcpServers"'*'"initialize"'*) says < "$RECORDINGS/hello.ndjson" ;;
+    *'"interrupt"'*) sed '1,/"interrupt"/d' "$RECORDINGS/interrupted.ndjson" | says ;;
+    *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says ;;
+    *'"behavior":"deny"'*) sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says ;;
+    *'touch a file'*) sed '/"behavior"/,$d' "$RECORDINGS/allowed.ndjson" | says ;;
+    *'dawdle'*) sed '/"interrupt"/,$d' "$RECORDINGS/interrupted.ndjson" | says ;;
+    *'the dashboard'*) answers '(tell dash)\\nMake it blue.' ;;
+    *'[News from a thread]'*) answers 'Dashboard is done.' ;;
+    *'"type":"user"'*) answers 'Claude here.' ;;
+    esac
+done
+"#;
+
+const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/recordings");
+
+/// The app on T3 Code, with a Claude Code that's installed and signed in.
+async fn world() -> World {
+    let world = World::start(|_, _| done("T3 Code here.")).await;
+    install(&world);
+    world
+}
+
+fn install(world: &World) {
+    let file = |name: &str| world.folder.path().join(name);
+    write(file("claude.status"), r#"{"loggedIn": true, "authMethod": "claude.ai"}"#);
+    write(file("claude"), CLAUDE.replace("$RECORDINGS", RECORDINGS));
+    fs::set_permissions(file("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn run_directly(world: &World, on: bool) -> View {
+    world.act(Act::RunDirectly { on });
+    world.wait("the other route", |view| view.agents.is_direct == on && view.can_submit()).await
+}
+
+fn saved(world: &World) -> Value {
+    serde_json::from_str(&world.read("support/settings.json")).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_is_left_alone_until_the_user_chooses_it() {
+    let mut world = world().await;
+    assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
+    world.open();
+    world.wait("the next start", View::can_submit).await;
+    assert!(!world.view().agents.is_direct);
+    assert_eq!(world.read("claude.log"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_route_goes_on_where_it_was() {
+    let mut world = world().await;
+    world.say("Hello").await;
+    let before = saved(&world);
+
+    run_directly(&world, true).await;
+    let sent = world.sent_to("main");
+    let view = world.say("Are you there?").await;
+    assert_eq!(texts(&view)[texts(&view).len() - 2..], ["Are you there?", "Claude here."]);
+    assert_eq!(world.sent_to("main"), sent, "nothing goes to T3 Code");
+    let now = saved(&world);
+    assert_eq!((&now["bots"], &now["sync"]), (&before["bots"], &before["sync"]));
+
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert!(view.agents.is_direct);
+    assert_eq!(last(&view), "Claude here.");
+    world.say("Still there?").await;
+    let log = world.read("claude.log");
+    assert_eq!((log.matches("--session-id").count(), log.matches("--resume").count()), (1, 1), "{log}");
+
+    let view = run_directly(&world, false).await;
+    assert_eq!(last(&view), "T3 Code here.");
+    assert_eq!(last(&world.say("And you?").await), "T3 Code here.");
+    assert!(world.last_sent().contains("And you?"));
+    assert!(!world.read("claude.said").contains("And you?"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_users_click_lets_a_bot_do_something() {
+    let world = world().await;
+    run_directly(&world, true).await;
+    for (allows, behavior, answer) in [(false, "deny", "The command was refused"), (true, "allow", "I ran")] {
+        world.submit("Please touch a file");
+        let view = world.wait("the question", |view| !view.agents.approvals.is_empty()).await;
+        let asked = view.agents.approvals[0].clone();
+        assert_eq!((asked.tool.as_str(), view.agents.approvals.len()), ("Bash", 1));
+        assert!(asked.input.contains("command: touch allowed.txt"), "{}", asked.input);
+        assert!(!world.read("claude.said").contains(behavior));
+
+        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows });
+        let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with(answer)).await;
+        assert!(view.agents.approvals.is_empty());
+        assert!(world.read("claude.said").contains(&format!(r#""behavior":"{behavior}""#)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_that_waits_for_an_ok_catches_the_eye() {
+    let world = world().await;
+    run_directly(&world, true).await;
+    world.act(Act::ChooseAlerts { alerts: Alerts::On });
+    world.submit("Please touch a file");
+    world.wait("the mark", |view| view.attention.contains_key("first") && !view.agents.approvals.is_empty()).await;
+    let view = run_directly(&world, false).await;
+    assert!(view.attention.is_empty(), "that was about the other conversation");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_reply_can_be_stopped() {
+    let world = world().await;
+    run_directly(&world, true).await;
+    world.submit("Now dawdle");
+    world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
+    world.wait("the thinking", |view| view.phase != Phase::Ready).await;
+    world.act(Act::Stop);
+    world.wait("the end", View::can_submit).await;
+    assert_eq!(last(&world.say("Something else").await), "Claude here.");
+    assert!(world.read("claude.said").contains(r#""interrupt""#));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn t3_code_still_works_when_claude_does_not() {
+    let world = world().await;
+    for (status, problem) in [(r#"{"loggedIn": false}"#, "sign"), ("", "version")] {
+        write(world.folder.path().join("claude.status"), status);
+        world.act(Act::RunDirectly { on: true });
+        let view = world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
+        let Phase::Broken(shown) = &view.phase else { unreachable!() };
+        assert!(shown.to_lowercase().contains(problem), "{shown}");
+        assert_eq!(view.agents.problem.as_ref(), Some(shown));
+
+        run_directly(&world, false).await;
+        assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
+    }
+    // Without the file, it would look for the real one.
+    write(world.folder.path().join("claude"), "#!/bin/sh\nexit 1");
+    world.act(Act::RunDirectly { on: true });
+    world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
+    install(&world);
+    world.act(Act::TryAgain);
+    world.wait("it to be there after all", View::can_submit).await;
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_claude_cleared_away_is_begun_again() {
+    let mut world = world().await;
+    run_directly(&world, true).await;
+    world.say("Hello").await;
+    let before = world.view().roster.current().thread.clone();
+    write(world.folder.path().join("claude.forgot"), "");
+    world.open();
+    world.wait("the next start", View::can_submit).await;
+    let view = world.say("Do you remember me?").await;
+    assert_eq!((&texts(&view)[texts(&view).len() - 2..], &view.problem), (&["Do you remember me?", "Claude here."][..], &None));
+    let said = world.read("claude.said");
+    assert_eq!(said.matches("You are T3Bot").count(), 2, "it needs its instructions again");
+    assert_eq!(said.matches("Do you remember me?").count(), 1);
+    assert_ne!(world.view().roster.current().thread, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_bot_works_with_the_threads_in_t3_code() {
+    let world = world().await;
+    let view = run_directly(&world, true).await;
+    assert!(view.is_connected);
+    world.wait("T3 Code's threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+
+    world.submit("Tell the dashboard to turn blue");
+    world.until("the message", || !world.sent_to("dash").is_empty()).await;
+    assert!(world.sent_to("dash")[0].starts_with("Make it blue."), "{:?}", world.sent_to("dash"));
+    world.wait("its news", |view| last(view) == "Dashboard is done.").await;
+
+    let asked = |method: &str| world.server.requests().iter().filter(|request| request.method() == method).count();
+    assert!(asked("tools/list") > 0, "the bot gets T3 Code's own tools");
+    let saved: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
+    assert_eq!(saved["direct"]["isOn"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_ends_the_programs() {
+    let world = world().await;
+    run_directly(&world, true).await;
+    world.submit("Now dawdle");
+    world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
+    world.bot().quit();
+    world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
+}
+
+/// A conversation with the real Claude Code, which takes a few minutes and some of the user's allowance:
+///
+///     cargo test -p t3bot --features direct direct::live -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the real Claude Code"]
+async fn live() {
+    let mut world = World::start(|_, _| done("T3 Code here.")).await;
+    *world.threads.tools.lock().unwrap() = t3_codes_tools();
+    *world.threads.projects.lock().unwrap() =
+        vec![json!({"id": "giraffe", "title": "Purple Giraffe", "workspaceRoot": "/code/giraffe"})];
+    let file = |name: &str| world.folder.path().join(name);
+    write(file("claude"), "#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec claude \"$@\"");
+    fs::set_permissions(file("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    let start = Instant::now();
+    world.act(Act::RunDirectly { on: true });
+    eventually(&world, "ready", |view| view.agents.is_direct && view.can_submit()).await;
+    println!("{:?} after {:.1?}", world.view().agents.found, start.elapsed());
+    for words in ["Say hello in one short sentence.", "What's two plus two?", "And three plus three?"] {
+        ask(&world, words).await;
+    }
+    eventually(&world, "T3 Code's threads", |view| !view.contacts.is_empty()).await;
+    let home = world.folder.path().canonicalize().unwrap();
+    for (allows, name) in [(false, "declined.txt"), (true, "allowed.txt")] {
+        world.submit(&format!("Run exactly `touch {}` with Bash, once. Don't retry if it's refused.", home.join(name).display()));
+        let view = eventually(&world, "the question", |view| !view.agents.approvals.is_empty()).await;
+        let asked = view.agents.approvals[0].clone();
+        println!("  asked: {} / {} / {}", asked.title, asked.tool, asked.input.replace('\n', " | "));
+        assert!(asked.input.contains(name) && !home.join(name).exists());
+        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows });
+        eventually(&world, "the rest", |view| view.can_submit() && view.agents.approvals.is_empty()).await;
+        println!("  {}", last(&world.view()));
+        assert_eq!(home.join(name).exists(), allows);
+    }
+
+    ask(&world, "Start a new thread in the Purple Giraffe project that fixes the login page. Call it Fix login.").await;
+    let launched = world.server.calls("t3_thread_launch");
+    println!("  launched: {}", launched.iter().map(|call| call.args().to_string()).collect::<String>());
+    assert_eq!((launched.len(), &launched[0].args()["projectId"]), (1, &json!("giraffe")));
+    ask(&world, "Tell the dashboard thread to make the header blue.").await;
+    println!("  told: {:?}", world.sent_to("dash"));
+    assert!(world.sent_to("dash")[0].to_lowercase().contains("blue"));
+
+    let before = world.view().lines.len();
+    world.submit("Tell me a story of three hundred words about a ship.");
+    eventually(&world, "the story", |view| view.lines.len() >= before + 2).await;
+    let start = Instant::now();
+    world.act(Act::Stop);
+    eventually(&world, "the stop", View::can_submit).await;
+    println!("stopped after {:.1?}", start.elapsed());
+    ask(&world, "Just say okay.").await;
+
+    world.open();
+    eventually(&world, "the next start", View::can_submit).await;
+    ask(&world, "What was the thread you started called?").await;
+    assert!(last(&world.view()).to_lowercase().contains("login"));
+
+    world.act(Act::RunDirectly { on: false });
+    eventually(&world, "T3 Code", |view| !view.agents.is_direct && view.can_submit()).await;
+    ask(&world, "Hello").await;
+    world.act(Act::RunDirectly { on: true });
+    eventually(&world, "ready again", |view| view.agents.is_direct && view.can_submit()).await;
+
+    world.bot().quit();
+    world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
+    let left: Vec<_> = world.read("claude.log").lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let is_running = |id: &&String| std::process::Command::new("kill").args(["-0", id]).output().unwrap().status.success();
+    assert_eq!(left.iter().filter(is_running).count(), 0, "every program ended");
+    println!("{} programs started, none left", left.len());
+}
+
+/// Some of T3 Code's tools, as it describes them, among as many others as it has. With that many, Claude Code only
+/// looks up a tool when it needs it.
+fn t3_codes_tools() -> Value {
+    let tool = |name: &str, description: &str, properties: Value, required: Value| {
+        let schema = json!({"type": "object", "properties": properties, "required": required});
+        json!({"name": name, "description": description, "inputSchema": schema})
+    };
+    let text = json!({"type": "string"});
+    let mut all = vec![
+        tool("t3_project_list", "Lists projects.", json!({"limit": {"type": "integer"}}), json!([])),
+        tool(
+            "t3_thread_list",
+            "Newest first by project or `allProjects`.",
+            json!({"allProjects": {"type": "boolean"}}),
+            json!([]),
+        ),
+        tool(
+            "t3_thread_launch",
+            "Top-level thread. Task in `message`. Outside a thread, pass `projectId` or `scratch`.",
+            json!({"projectId": text, "title": text, "message": text, "scratch": {"type": "boolean"}}),
+            json!(["title"]),
+        ),
+        tool("t3_thread_read", "Reads a thread.", json!({"threadId": text, "limit": {"type": "integer"}}), json!(["threadId"])),
+    ];
+    let others = (1..=50).map(|number| format!("t3_other_{number}"));
+    all.extend(
+        others.map(|name| tool(&name, &"Something else T3 Code can do. ".repeat(8), json!({"threadId": text}), json!([]))),
+    );
+    all.into()
+}
+
+async fn eventually(world: &World, what: &str, is_true: impl Fn(&View) -> bool) -> View {
+    let start = Instant::now();
+    while !is_true(&world.view()) {
+        let view = world.view();
+        assert!(start.elapsed() < Duration::from_secs(120), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    world.view()
+}
+
+async fn ask(world: &World, words: &str) {
+    eventually(world, "ready", View::can_submit).await;
+    let before = world.view().lines.len();
+    let start = Instant::now();
+    world.submit(words);
+    eventually(world, "an answer", |view| view.lines.len() >= before + 2).await;
+    let first = start.elapsed();
+    let view = eventually(world, "the rest", View::can_submit).await;
+    println!("> {words}\n< {first:.1?} {:.1?} {} {:?}", start.elapsed(), last(&view), view.problem);
+}

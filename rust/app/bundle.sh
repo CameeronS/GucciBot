@@ -2,11 +2,12 @@
 # Builds T3Bot.app in the folder given. Only an app of its own can ask macOS for the microphone. It has the Swift
 # app's identifier and signature, so macOS keeps the permission that app had and this one finds its settings. Set
 # SIGN_IDENTITY to sign with a certificate; otherwise it's signed for this Mac only, under a fixed name so macOS
-# remembers the permission from one build to the next.
+# remembers the permission from one build to the next. With T3BOT_DIRECT=1 it can also run the bots outside T3 Code,
+# which is for your own Mac only: never release that one.
 set -eu
 to=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
-cargo build --release -p t3bot
+cargo build --release -p t3bot ${T3BOT_DIRECT:+--features direct}
 program=${CARGO_TARGET_DIR:-target}/release/t3bot
 app="$to/T3Bot.app"
 rm -rf "$app"
