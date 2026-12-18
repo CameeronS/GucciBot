@@ -93,7 +93,7 @@ it go.
 ## Checks
 
 `.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
-where a warning fails. Changes to only documents skip all of that, and the Swift app is tested only when it changes.
+where a warning fails. Changes to only documents or the older Swift app skip all of that.
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
 None of it builds the installer or `T3Bot.app`: after changing how those are made, run "Build" by hand on the branch.
 

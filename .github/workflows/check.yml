@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
-      swift: ${{ steps.changes.outputs.swift }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,11 +44,11 @@ jobs:
           files=$(git diff --name-only --no-renames "$base" HEAD)
           echo "$files"
           docs='\.md$|^LICENSE$|^\.agents/|^\.claude/|^\.github/'
-          swift='^Sources/|^Tests/|^Package\.'
+          # The older Swift app, which no release has.
+          old='^Sources/|^Tests/|^Package\.'
           this='^\.github/workflows/check\.yml$'
           # Anything that isn't known to be something else counts as Rust.
-          if grep -qvE "$docs|$swift" <<<"$files" || grep -qE "$this" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
-          if grep -qE "$swift|$this" <<<"$files"; then echo swift=true; fi >> "$GITHUB_OUTPUT"
+          if grep -qvE "$docs|$old" <<<"$files" || grep -qE "$this" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
 
   format:
     name: Format
@@ -125,22 +124,10 @@ jobs:
           path: rust/target/swift
           key: ${{ steps.ears.outputs.cache-primary-key }}
 
-  # The older app. No release has it, but it still gets fixes.
-  swift:
-    name: Swift app
-    needs: changes
-    if: needs.changes.outputs.swift
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-      # On GitHub's Macs only two of the four buttons stay visible in that test's window.
-      - run: swift test --skip voiceControlsFitBesideTheBotName
-
   passed:
     name: Checks passed
     if: always()
-    needs: [changes, format, rust, swift]
+    needs: [changes, format, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
