@@ -149,7 +149,8 @@ impl Bots {
             self.spawn(async move { this.show_approvals(direct).await });
         }
         self.allow_projects();
-        self.change().overview = self.now().direct.clone().map(Overview::direct);
+        let overview = self.now().direct.clone().map(Overview::direct);
+        self.change().overview = overview;
         Ok(found.models)
     }
 
