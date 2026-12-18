@@ -17,13 +17,15 @@ anything, and never click, type or approve anything in my place: tell me what to
    If it's neither, stop and tell me.
 2. Check that T3 Code is installed and its `t3` command works (`t3 --version`; on a Mac it may be in ~/.t3/bin).
    If not, stop and tell me to install T3 Code from https://github.com/pingdotgg/t3code and set up a provider first.
-3. Check that the GitHub CLI `gh` is installed and signed in with access to CameeronS/t3bot, which is private.
-   If not, tell me to run `gh auth login` (or to ask the owner for access) and stop.
-4. Tell me which version you'll install and where, and wait for my OK. If T3Bot is running, ask me to quit it.
-5. In a new empty temporary folder, download the newest release:
-   - Mac: gh release download --repo CameeronS/t3bot --pattern 'T3Bot-mac.zip'
-   - Windows: gh release download --repo CameeronS/t3bot --pattern '*-setup.exe'
-6. Install it:
+3. Find the newest release at https://api.github.com/repos/CameeronS/t3bot/releases/latest: its version is
+   `tag_name`, and its files are under `assets`. No GitHub account is needed. Tell me which version you'll install
+   and where, and wait for my OK. If T3Bot is running, ask me to quit it.
+4. In a new empty temporary folder, download it:
+   - Mac: curl -fL -o T3Bot-mac.zip https://github.com/CameeronS/t3bot/releases/latest/download/T3Bot-mac.zip
+   - Windows (PowerShell): the asset whose name ends in `-setup.exe`, e.g.
+     $a = (Invoke-RestMethod https://api.github.com/repos/CameeronS/t3bot/releases/latest).assets |
+       Where-Object name -like '*-setup.exe'; Invoke-WebRequest $a.browser_download_url -OutFile $a.name
+5. Install it:
    - Mac: unzip with `ditto -x -k T3Bot-mac.zip .`, move T3Bot.app to /Applications (replacing an older one),
      then `xattr -dr com.apple.quarantine /Applications/T3Bot.app`, because the app isn't notarized by Apple yet.
      Open it with `open /Applications/T3Bot.app`.
@@ -31,7 +33,7 @@ anything, and never click, type or approve anything in my place: tell me what to
      administrator rights. If Windows shows "Windows protected your PC", tell me to click "More info" and then
      "Run anyway", because the installer isn't signed yet. Then start T3Bot through Explorer, so it stays open
      after your command ends: explorer.exe "$env:LOCALAPPDATA\T3Bot\t3bot.exe"
-7. Delete the downloaded files, then tell me what to expect: the first start downloads a few hundred MB of speech
+6. Delete the downloaded files, then tell me what to expect: the first start downloads a few hundred MB of speech
    models, then T3Bot asks for the microphone (I should allow it) and says how to hold the hotkey to talk
    (Control-Option-Space on a Mac, Ctrl+Alt+Space on Windows). Typing works without a microphone.
 ```
