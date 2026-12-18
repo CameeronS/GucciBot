@@ -81,7 +81,7 @@ async fn typed_text_and_images_are_one_turn() {
     let input = Input::Typed(vec![first.clone(), second.clone()]);
     let answer = bot(&server).ask("Compare these", &input, Context::default(), |event| events.push(event)).await.unwrap();
     assert_eq!(events, [Event::Submitted, Event::Sentence("Received.".into())]);
-    assert_eq!(answer.status, "completed");
+    assert_eq!(answer.ending, Ending::Finished);
     let uploads: Vec<_> = server.requests().into_iter().filter(|call| call.target.starts_with("/upload")).collect();
     assert_eq!(uploads.iter().map(|call| &call.body[..]).collect::<Vec<_>>(), [&first.data[..], &second.data[..]]);
     for upload in &uploads {
@@ -622,7 +622,7 @@ async fn an_answer_carries_on_when_the_sign_in_runs_out() {
     let answer = bot.ask("Look", &input, Context::default(), |event| events.push(event)).await.unwrap();
     let sentence = |text: &str| Event::Sentence(text.into());
     assert_eq!(events, [Event::Submitted, sentence("One moment."), sentence("Here it is.")]);
-    assert_eq!((answer.text.as_str(), answer.status.as_str()), ("One moment. Here it is.", "completed"));
+    assert_eq!((answer.text.as_str(), answer.ending), ("One moment. Here it is.", Ending::Finished));
     assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
     // The app gives up the connection, and what comes next goes the slower way.
     assert!(bot.is_signed_out());
@@ -750,7 +750,8 @@ async fn asking() -> TestServer {
 #[tokio::test]
 async fn a_question_ends_the_turn_instead_of_being_followed_for_ever() {
     let server = asking().await;
-    let ask = bot(&server).ask("Go on", &Input::Spoken, Context::default(), |_| ());
+    let bot = bot(&server);
+    let ask = bot.ask("Go on", &Input::Spoken, Context::default(), |_| ());
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.expect("it ended").unwrap();
     assert_eq!(outcome.ending, Ending::Asking);
 }

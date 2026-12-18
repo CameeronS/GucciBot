@@ -376,9 +376,8 @@ impl Bots {
             Ending::Finished => said,
             Ending::Working => format!("{said}{gap}It's still working on part of this in the background."),
             Ending::Asking => {
-                let thread = other.thread().map(|thread| other.question(&thread));
-                let question = match thread {
-                    Some(question) => question.await,
+                let question = match other.thread() {
+                    Some(thread) => other.question(&thread).await,
                     None => "It is waiting for the user's answer or approval in T3 Code.".into(),
                 };
                 format!("{said}{gap}{question}")

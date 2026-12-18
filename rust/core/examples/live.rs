@@ -61,7 +61,7 @@ async fn main() -> Result<()> {
         let start = Instant::now();
         let context = Context { overview: overview.as_ref(), ..Context::default() };
         let done = brain.ask(words, &Input::Spoken, context, |event| println!("  {:.1?} {event:?}", start.elapsed())).await?;
-        println!("  {:.1?} {} {:?}", start.elapsed(), done.status, done.orders);
+        println!("  {:.1?} {:?} {:?}", start.elapsed(), done.ending, done.orders);
     }
     let (heard, hears) = tokio::sync::oneshot::channel();
     let mut heard = Some(heard);
@@ -73,13 +73,13 @@ async fn main() -> Result<()> {
     };
     tokio::select! {
         done = brain.ask("Tell me a story of three hundred words about a ship.", &Input::Spoken, Context::default(), first) =>
-            println!("it finished before it could be talked over: {}", done?.status),
+            println!("it finished before it could be talked over: {:?}", done?.ending),
         _ = hears => println!("talking over it after {:.1?}", start.elapsed()),
     }
     let interruption = Some(Interruption::TalkedOver { heard: "Once upon a time.".into() });
     let start = Instant::now();
     let done = brain.ask("Stop. Just say okay.", &Input::Spoken, Context { interruption, ..Context::default() }, |_| ()).await?;
-    println!("  {:.1?} {} {:?}", start.elapsed(), done.status, done.speech());
+    println!("  {:.1?} {:?} {:?}", start.elapsed(), done.ending, done.speech());
     if let Some(server) = server {
         let mut red = std::io::Cursor::new(vec![]);
         let square = image::RgbImage::from_pixel(64, 64, image::Rgb([220, 20, 20]));
