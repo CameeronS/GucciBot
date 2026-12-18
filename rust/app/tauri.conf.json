@@ -1,6 +1,6 @@
 {
   "productName": "T3Bot",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "identifier": "dev.t3bot.app",
   "build": { "frontendDist": "ui" },
   "app": {
