@@ -617,6 +617,61 @@ async fn what_does_not_work_is_said_aloud_unless_they_are_talking() {
     assert_eq!(made[2..], [("How's this?".into(), "Alfie".into()), ("Hi, I'm Zoey.".into(), "Zoey".into())]);
 }
 
+// MARK: Speed
+
+fn speed(multiple: f64) -> Speed {
+    Speed::try_from(multiple).unwrap()
+}
+
+#[tokio::test]
+async fn a_bot_changes_its_own_speed_but_not_by_changing_another_ones() {
+    let world = World::start(|_, message| {
+        done(match message {
+            _ if message.starts_with("Faster please") => "(speed 1.5)",
+            _ if message.starts_with("Faster still") => "(speed 3)",
+            _ if message.starts_with("Make a slow bot") => "(new bot Sloth)\n(speed 0.7)\nDone.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.ask("Faster please").await;
+    world.hears("How's this?").await;
+    let view = world.ready().await;
+    assert_eq!(view.roster.current().speed, Some(speed(1.5)));
+    assert_eq!(world.pretend.length_of("How's this?"), Some(1_600));
+    world.ask("Faster still").await;
+    world.hears("Sorry, I can't talk at that speed.").await;
+    world.ready().await;
+    assert!(world.last_sent().contains("3 is no speed. They go from 0.7 to 1.5."));
+    world.ask("Make a slow bot").await;
+    world.hears("Done.").await;
+    let view = world.ready().await;
+    assert_eq!(view.roster.named("Sloth").unwrap().speed, Some(speed(0.7)));
+    assert_eq!(view.roster.current().speed, Some(speed(1.5)));
+    assert_eq!(world.pretend.length_of("Done."), Some(1_600));
+}
+
+#[tokio::test]
+async fn a_bot_talks_at_everyones_speed_until_it_has_its_own() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    world.ready().await;
+    world.act(Act::ChooseSpeed { speed: speed(1.5) });
+    world.hears("Hi, I'm Harper.").await;
+    world.ready().await;
+    assert_eq!(world.pretend.length_of("Hi, I'm Harper."), Some(1_600));
+    world.act(Act::ChooseBotSpeed { speed: Some(speed(0.7)) });
+    world.until("a slower sample", || world.pretend.length_of("Hi, I'm Harper.") == Some(3_429)).await;
+    world.ready().await;
+    world.act(Act::ChooseBotSpeed { speed: None });
+    world.until("everyone's speed again", || world.pretend.length_of("Hi, I'm Harper.") == Some(1_600)).await;
+    let view = world.ready().await;
+    assert_eq!((view.speed, view.roster.current().speed), (speed(1.5), None));
+    world.ask("Hello").await;
+    world.hears("Okay.").await;
+    world.ready().await;
+    assert_eq!(world.pretend.length_of("Okay."), Some(1_600));
+}
+
 // MARK: Deleting by voice
 
 #[tokio::test]

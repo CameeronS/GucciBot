@@ -172,9 +172,7 @@ impl Bots {
                         if subject != this.now().current() {
                             continue;
                         }
-                        if let Ok(mouth) = &this.now().mouth {
-                            mouth.set_voice(new);
-                        }
+                        this.now().tune();
                         if is_still_here() {
                             confirm("How's this?");
                         }
@@ -188,6 +186,13 @@ impl Bots {
                             }
                         };
                         this.edit(&subject, |bot| bot.speed = Some(new));
+                        if subject != this.now().current() {
+                            continue;
+                        }
+                        this.now().tune();
+                        if is_still_here() {
+                            confirm("How's this?");
+                        }
                     }
                     Order::Send { to: name, message } => {
                         let line = format!("(send {name})");

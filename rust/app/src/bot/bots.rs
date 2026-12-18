@@ -138,9 +138,7 @@ impl Bots {
             state.drafts.insert(old, (draft, destination));
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
             state.view.roster.choose(id);
-            if let Ok(mouth) = &state.mouth {
-                mouth.set_voice(&next.voice);
-            }
+            state.tune();
             (state.brain, state.view.lines) = (Some(brain.clone()), vec![]);
             if let Some(model) = state.model_for(&next).map(|model| model.id()) {
                 state.choose_model(model);
