@@ -16,7 +16,7 @@ use t3bot_core::{
     client::{Asked, Choice, Snapshot, Started},
     connection::Mode,
     direct::{
-        Agent, Ask, Command, Ending, Found, Happening, Opening, Permission, Reply, Request, Role, Session, Tools,
+        Agent, Ask, Command, Ending, Found, Happening, Opening, Permission, Reply, Request, Role, Session,
         threads::{Direct, Limits},
     },
     orders::ThreadRef,
