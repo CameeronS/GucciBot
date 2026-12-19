@@ -5,6 +5,7 @@ use t3bot_core::{
     manners::{is_cutting_in, is_echo, sounds_unfinished},
     orders::{Order, Reply, ThreadRef, read},
     pending::Pending,
+    rules::Change,
     speech_text::{CODE_NOTICE, SentenceFeed, clean},
     voices,
 };
@@ -156,6 +157,48 @@ fn bots_are_deleted_by_name() {
     assert!(read("(delete Ma", false).speech.is_empty());
     assert_eq!(read("(send Max)\nThanks.\n(delete Chef)", true).orders, [send("Max", "Thanks."), delete("Chef")]);
     assert!(brain::instructions("").contains("(delete NAME)"));
+}
+
+#[test]
+fn rules_are_changed_by_number() {
+    let add = |text: &str| Order::Rule(Change::Add { text: text.into() });
+    let edit = |rule, text: &str| Order::Rule(Change::Edit { rule, text: text.into() });
+    let remove = |rule| Order::Rule(Change::Remove { rule });
+    let switch = |rule, is_on| Order::Rule(Change::Switch { rule, is_on });
+    for (line, order) in [
+        ("(rule add Never push to main)", add("Never push to main")),
+        ("(rule add  Say: e\u{301}te\u{301} 👩‍💻 )", add("Say: e\u{301}te\u{301} 👩‍💻")),
+        ("(rule edit 2: Ask first: always)", edit(2, "Ask first: always")),
+        ("(rule edit 2:Ask)", edit(2, "Ask")),
+        ("(rule remove 3)", remove(3)),
+        ("(rule delete 12)", remove(12)),
+        ("(rule on 1)", switch(1, true)),
+        ("(rule off 1)", switch(1, false)),
+    ] {
+        assert_eq!(read(line, true), said("", vec![order.clone()]), "{line}");
+        assert_eq!(read(&format!("{line} Sure.\nDone."), true), said("Sure.\nDone.", vec![order]), "{line}");
+    }
+    for line in [
+        "(rule remove two)",
+        "(rule on -1)",
+        "(rule off 1.5)",
+        "(rule edit one: Ask)",
+        "(rule edit 1 Ask)",
+        "(rule remove 99999999999999999999999)",
+        "(rule of thumb)",
+    ] {
+        assert_eq!(read(line, true), said(line, vec![]), "{line}");
+    }
+    assert!(read("(rule add Never", false).speech.is_empty());
+}
+
+#[test]
+fn a_rule_is_not_part_of_the_message_before_it() {
+    let rule = Order::Rule(Change::Add { text: "Be brief".into() });
+    assert_eq!(
+        read("(send Max)\nHi.\n(rule of thumb: two eggs)\n(rule add Be brief) Okay?\n(send Zed)\nHello.", true).orders,
+        [send("Max", "Hi.\n(rule of thumb: two eggs)"), rule, send("Zed", "Hello.")]
+    );
 }
 
 #[test]

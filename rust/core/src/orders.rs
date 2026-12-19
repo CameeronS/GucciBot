@@ -25,7 +25,7 @@ pub enum Order {
     /// sometimes leaves it out, and then the app says it couldn't send it.
     Tell(ThreadRef, String),
     /// `(send NAME)`: pass something on to another of the user's bots. Everything up to the next such
-    /// line, or one that deletes, is the message, which may be empty like a tell's.
+    /// line, or one that deletes or changes a rule, is the message, which may be empty like a tell's.
     Send { to: String, message: String },
     /// `(watch THREAD)`: say so when the thread finishes or needs an answer.
     Watch(ThreadRef),
@@ -66,7 +66,9 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
-        r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+))\)\s*",
+        r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
+        r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
+        r")\)\s*",
     ))
     .unwrap()
 });
@@ -99,7 +101,11 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                 Order::Send { to, .. } => {
                     reply.is_passing_on = true;
                     let start = next;
-                    let is_next = |line: &&str| ["(send ", "(delete "].iter().any(|order| has_prefix(trim_spaces(line), order));
+                    let is_rule = |line: &str| matches!(self::order(line), Some((Order::Rule(_), _)));
+                    let is_next = |line: &&str| {
+                        let line = trim_spaces(line);
+                        ["(send ", "(delete "].iter().any(|order| has_prefix(line, order)) || is_rule(line)
+                    };
                     next = lines[start..].iter().position(is_next).map_or(lines.len(), |count| start + count);
                     if is_final {
                         reply.orders.push(Order::Send { to, message: message(said, &lines[start..next]) });
@@ -166,6 +172,17 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Delete(name)
     } else if let Some(name) = trimmed("read") {
         Order::Read(name)
+    } else if let Some(text) = trimmed("rule") {
+        Order::Rule(Change::Add { text })
+    } else if let Some(text) = trimmed("its_text") {
+        Order::Rule(Change::Edit { rule: part("edit")?.parse().ok()?, text })
+    } else if let Some(number) = part("number") {
+        let rule = number.parse().ok()?;
+        Order::Rule(match part("change")? {
+            "on" => Change::Switch { rule, is_on: true },
+            "off" => Change::Switch { rule, is_on: false },
+            _ => Change::Remove { rule },
+        })
     } else {
         Order::Back
     };
