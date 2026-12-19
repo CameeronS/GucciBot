@@ -459,7 +459,7 @@ async fn handoff_waits_for_an_explicit_retry_after_approval() {
     world.act(Act::RunWith { runner: Runner::Codex });
     let view = world.wait("blocked", |v| v.agents.switch_blocked).await;
     assert_eq!(view.agents.runner, Runner::Claude);
-    assert_eq!(view.agents.approvals, [asked.clone()]);
+    assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
     assert!(world.read("codex.said").is_empty());
     world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
     let view = world.wait("idle", |v| v.can_submit() && !v.agents.switch_blocked).await;
