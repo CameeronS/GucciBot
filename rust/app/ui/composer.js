@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { Dialog, DictationControls, grow, isDirect, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
+import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Spinner, useEscape } from "./parts.js";
 import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
@@ -21,6 +21,7 @@ export function Composer({ view, bot, canAttach, open }) {
   const steer = (id) => act("steer", { bot: bot.id, id });
   const canSteer = (images) => view.canSteer && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
+  const showsSend = !isEmpty || (!busy && (draft.isSending || draft.queued.length > 0));
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
 
@@ -97,7 +98,7 @@ export function Composer({ view, bot, canAttach, open }) {
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${() => openWindow("settings")}>Settings…</button></div>`
-      : isRemote && html`<div class="tip center">Choose a thread on this ${isMac ? "Mac" : "computer"} to send images.</div>`}
+      : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`}>
       ${tags.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
@@ -108,12 +109,15 @@ export function Composer({ view, bot, canAttach, open }) {
       </div>
       <div class="controls">
         ${draft.isImporting ? html`<${Spinner} size=${32} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
-        ${(view.contacts.length > 0 || contact) && html`<${ContactPicker} view=${view} bot=${bot} />`}
         <i />
         ${view.isDictating ? html`<${DictationControls} view=${view} />`
           : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
               : view.canDictate && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" onClick=${() => act("startDictation")} />`}
-            ${(!busy || !isEmpty) && html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label=${busy ? "Queue Message" : "Send Message"}
+            ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
+              : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
+              : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
+                  disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}
+            ${showsSend && html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label=${busy ? "Queue Message" : "Send Message"}
               help=${busy ? queueHelp : "Send Message (Return)"} disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`}`}
       </div>
     </div>
@@ -177,31 +181,4 @@ function Shown({ text }) {
   }
   parts.push(text.slice(from));
   return parts;
-}
-
-function ContactPicker({ view, bot }) {
-  const { contact, contacts } = view, button = useRef(), [isOpen, setOpen] = useState(false);
-  const machines = [...new Set(contacts.map((it) => it.machine))];
-  const isCurrent = (it) => contact?.thread.id === it.thread.id && contact.thread.environment === it.thread.environment;
-  const choose = (thread) => {
-    setOpen(false);
-    act("talkTo", { thread });
-  };
-  const row = (name, isChosen, thread) => html`<button role="menuitemradio" aria-checked=${isChosen} autofocus=${isChosen} onClick=${() => choose(thread)}>
-    <i>${isChosen && html`<${Icon} name="check" size=${12} line=${2} />`}</i><span>${name}</span></button>`;
-  return html`
-    <button class=${`contact ${contact ? "chosen" : ""}`} ref=${button} disabled=${!view.isUsable || view.draft.isSending} aria-haspopup="menu" aria-expanded=${isOpen}
-      title=${contact ? `Talking to ${contact.name} · ${contact.machine}` : "Talk to a thread by name"}
-      aria-label=${`Talking to ${contact?.name ?? bot.name}. Choose thread.`} onClick=${() => setOpen(true)}>
-      <${Icon} name=${contact ? "thread" : "threads"} size=${13} /><${Middle} text=${contact?.name ?? "Threads"} /><${Icon} name="down" size=${9} />
-    </button>
-    ${isOpen && html`<${Dialog} by=${button.current} label="Threads" onClose=${() => setOpen(false)}>
-      <div class="menu" role="menu" onKeyDown=${onArrows}>
-        ${contact ? row(`Back to ${bot.name}`, false, null) : row(bot.name, true, null)}
-        ${machines.map((machine) => html`<div role="group" aria-label=${machine}>
-          <h6>${machine}</h6>
-          ${contacts.filter((it) => it.machine === machine).map((it) => row(it.name, isCurrent(it), it.thread))}
-        </div>`)}
-      </div>
-    </${Dialog}>`}`;
 }
