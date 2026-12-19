@@ -186,7 +186,7 @@ function useOpened(view) {
   const last = useRef(view), [late, setLate] = useState(false), waits = view.isOpening && !late;
   useLayoutEffect(() => {
     if (!view.isOpening) return;
-    const timer = setTimeout(() => setLate(true), 200);
+    const timer = setTimeout(() => setLate(true), 400);
     return () => (clearTimeout(timer), setLate(false));
   }, [view.isOpening, view.current]);
   useLayoutEffect(() => { if (!waits) last.current = view; });
