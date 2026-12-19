@@ -194,6 +194,11 @@ impl Overview {
         (!known.states.is_empty()).then(|| write(&known.machines, &known.states, Timestamp::now()))
     }
 
+    /// Waits for the machines being checked right now, also when what it knows of them is recent.
+    pub async fn catch_up(&self, patience: Duration) {
+        self.wait(Instant::now() + patience, |_| false).await;
+    }
+
     /// Waits until enough is known, nothing is being checked any more, or time is up.
     async fn wait(&self, deadline: Instant, is_enough: impl Fn(&Known) -> bool) {
         let is_over = || {

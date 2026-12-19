@@ -911,15 +911,20 @@ impl Bots {
             self.spawn(async move {
                 overview.refresh();
                 overview.report(Duration::from_secs(6)).await;
-                let (contacts, unlabelled) = (this.now().contacts(&overview), this.now().unlabelled(&overview));
-                this.label(unlabelled);
-                let view = &mut this.change().view;
-                view.contacts = contacts;
-                // Pick up a new nickname.
-                let thread = view.contact.as_ref().map(|contact| &contact.thread);
-                if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
-                    view.contact = Some(now.clone());
+                let contacts = this.now().contacts(&overview);
+                {
+                    let view = &mut this.change().view;
+                    view.contacts = contacts;
+                    // Pick up a new nickname.
+                    let thread = view.contact.as_ref().map(|contact| &contact.thread);
+                    if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
+                        view.contact = Some(now.clone());
+                    }
                 }
+                // The titles from before may miss a rename.
+                overview.catch_up(Duration::from_secs(6)).await;
+                let unlabelled = this.now().unlabelled(&overview);
+                this.label(unlabelled);
             });
         }
         if let Some(brain) = brain {

@@ -116,6 +116,20 @@ async fn a_renamed_thread_gets_its_label_back_even_after_a_restart() {
 }
 
 #[tokio::test]
+async fn one_look_is_enough_for_a_thread_renamed_right_after_the_last() {
+    let world = World::start(obedient).await;
+    world.threads.start("login", "Fix the login page", None);
+    world.say("Start login").await;
+    world.until("the label", || world.threads.title("login") == "[T3Bot] Fix the login page").await;
+    look_again(&world);
+    world.wait("the thread", |view| view.contacts.len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    world.threads.rename("login", "Passkeys");
+    look_again(&world);
+    world.until("the label", || world.threads.title("login") == "[T3Bot] Passkeys").await;
+}
+
+#[tokio::test]
 async fn a_thread_on_another_machine_is_labelled_there() {
     let world = World::start(obedient).await;
     *world.threads.mac.lock().unwrap() = Some(json!({"projects": []}));
