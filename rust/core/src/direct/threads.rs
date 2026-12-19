@@ -24,10 +24,12 @@ use uuid::Uuid;
 use super::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, tools::T3Tools};
 use crate::{
     Error, Result,
+    brain::{lesson_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
+    handoff::{Marker, history},
     orders::ThreadRef,
     provider::{Capabilities, NewThread, Provider},
 };
@@ -83,6 +85,7 @@ pub struct Waiting {
 #[derive(Default)]
 struct State {
     threads: HashMap<String, Thread>,
+    sources: HashMap<(PathBuf, String), Marker>,
     /// Counts up, to keep things in the order they happened.
     counter: u64,
     /// What opens a program or follows one. Stopping these ends the programs.
@@ -138,12 +141,22 @@ struct Saved {
     /// What the agent calls it, if not by `id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivered: Option<Marker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<Pending>,
     runs: Vec<Run>,
     messages: Vec<Said>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct Pending {
+    run: String,
+    marker: Marker,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Run {
     id: String,
     status: String,
@@ -344,6 +357,70 @@ impl Direct {
         self.t3.lock().unwrap().clone()
     }
 
+    pub fn interrupt(&self, id: &str) {
+        let mut state = self.lock();
+        if let Some(thread) = state.threads.get_mut(id)
+            && thread.active().is_some()
+            && !thread.is_stopping
+        {
+            self.stop(&mut state, id);
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.lock().threads.values_mut().any(|t| !t.is_quiet() || !t.queue.is_empty() || t.awaits_leftover)
+    }
+
+    pub fn handoff(&self, folder: &Path, provider: &str, source: Option<Marker>) {
+        let key = (folder.to_owned(), provider.to_owned());
+        let mut state = self.lock();
+        if let Some(marker) = source {
+            state.sources.insert(key, marker);
+        } else {
+            state.sources.remove(&key);
+        }
+    }
+
+    pub fn delivered(&self, target: &str) -> Option<Marker> {
+        self.lock().threads.get(target)?.saved.delivered.clone()
+    }
+
+    fn prefix(state: &State, target: &str) -> Option<(Marker, String)> {
+        let thread = state.threads.get(target)?;
+        let saved = &thread.saved;
+        let mut marker = state
+            .sources
+            .get(&(saved.folder.clone(), saved.model.provider.clone()))
+            .cloned()
+            .or_else(|| saved.pending.as_ref().map(|p| Marker { source: p.marker.source.clone(), through: 0 }))?;
+        let source = &state.threads.get(&marker.source)?.saved;
+        if source.folder != saved.folder || source.model.provider == saved.model.provider {
+            return None;
+        }
+        if let Some(last) = &saved.delivered
+            && last.source == marker.source
+        {
+            marker.through = marker.through.max(last.through);
+        }
+        let delta = source.messages.get(marker.through..)?;
+        let mut messages = vec![];
+        let mut user_run = None;
+        for said in delta {
+            if said.role == "user" {
+                let words = user_words(&said.text);
+                user_run = words.map(|_| &said.run);
+                if let Some(text) = words.filter(|text| !text.is_empty()) {
+                    messages.push((true, text));
+                }
+            } else if said.role == "assistant" && said.agent_id.is_some() && user_run == Some(&said.run) {
+                messages.push((false, said.text.as_str()));
+            }
+        }
+        marker.through = source.messages.len();
+        let block = history(&messages, 64_000);
+        (!block.is_empty()).then_some((marker, block))
+    }
+
     /// Every open request, the oldest first.
     pub fn waiting(&self) -> Vec<Waiting> {
         let state = self.lock();
@@ -437,11 +514,39 @@ impl Direct {
 
     /// Makes a new run of the message, which the program gets once it's open.
     fn begin(&self, state: &mut State, id: &str, run: String, text: String, images: Vec<ChatImage>) {
+        let prefix = user_words(&text).and_then(|_| Self::prefix(state, id));
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
         thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into() });
-        thread.saved.messages.push(Said { role: "user".into(), run, text: text.clone(), agent_id: None });
-        thread.outbox.push(Command::Say { text, images });
+        let mut prompt = String::new();
+        if thread.saved.pending.is_some() {
+            thread.program = Program::Closed;
+            thread.saved.has_begun = false;
+            thread.saved.conversation = Some(Uuid::new_v4().to_string());
+            if let Some(lesson) =
+                thread.saved.messages.iter().rev().filter(|m| m.role == "user").find_map(|m| lesson_for_retry(&m.text))
+            {
+                prompt = format!("{lesson}\n\n");
+            }
+        }
+        thread.saved.messages.push(Said { role: "user".into(), run: run.clone(), text: text.clone(), agent_id: None });
+        if let Some((marker, block)) = prefix {
+            thread.saved.pending = Some(Pending { run, marker });
+            if let Err(error) = self.persist(&thread.saved) {
+                let error = Error::new(format!("Couldn't save the handoff: {error}"));
+                end(thread, FAILED, Some(error.to_string()));
+                thread.refusal = Some(error);
+                state.changed(id);
+                return;
+            }
+            prompt += &block;
+        }
+        if prompt.is_empty() {
+            prompt = text;
+        } else {
+            prompt += &text;
+        }
+        thread.outbox.push(Command::Say { text: prompt, images });
         thread.has_said_more = false;
         thread.since = since;
         thread.touch();
@@ -455,7 +560,17 @@ impl Direct {
         match &thread.program {
             Program::Open { commands, .. } => {
                 for command in thread.outbox.drain(..) {
-                    _ = commands.send(command);
+                    if commands.send(command).is_err() {
+                        thread.refusal = Some(Error::new("The agent stopped before receiving the message."));
+                        break;
+                    }
+                }
+                if let Some(error) = &thread.refusal {
+                    let problem = error.to_string();
+                    end(thread, FAILED, Some(problem));
+                    thread.program = Program::Closed;
+                    state.changed(id);
+                    return;
                 }
                 if let Some(run) = thread.saved.runs.last_mut().filter(|run| run.status == QUEUED) {
                     run.status = RUNNING.into();
@@ -563,6 +678,11 @@ impl Direct {
         }
         match happening {
             Happening::Began => {
+                if let Some(pending) = &thread.saved.pending
+                    && thread.saved.runs.last().is_some_and(|run| run.id == pending.run && run.status == RUNNING)
+                {
+                    thread.saved.delivered = thread.saved.pending.take().map(|p| p.marker);
+                }
                 thread.saved.has_begun = true;
                 match thread.active() {
                     Some(run) => run.status = RUNNING.into(),
@@ -668,6 +788,9 @@ impl Direct {
         let thread = state.threads.get_mut(id).unwrap();
         let is_said = thread.active().is_some_and(|run| run.status == RUNNING);
         if let (Program::Open { commands, .. }, true) = (&thread.program, is_said) {
+            if thread.is_stopping {
+                return true;
+            }
             _ = commands.send(Command::Interrupt);
             thread.is_stopping = true;
             return true;
@@ -739,12 +862,23 @@ impl Direct {
     }
 
     fn save(&self, id: &str) {
+        let state = self.state.lock().unwrap();
+        let Some(thread) = state.threads.get(id) else { return };
         let _saving = self.saving.lock().unwrap();
-        let data = self.state.lock().unwrap().threads.get(id).map(|thread| serde_json::to_vec_pretty(&thread.saved));
-        let Some(Ok(data)) = data else { return };
-        if let Err(error) = write_whole(&self.folder.join(format!("{id}.json")), &data) {
+        let saved = thread.saved.clone();
+        drop(state);
+        if let Err(error) = self.write(&saved) {
             eprintln!("T3Bot couldn't save a thread: {error}");
         }
+    }
+
+    fn persist(&self, saved: &Saved) -> io::Result<()> {
+        let _saving = self.saving.lock().unwrap();
+        self.write(saved)
+    }
+
+    fn write(&self, saved: &Saved) -> io::Result<()> {
+        write_whole(&self.folder.join(format!("{}.json", saved.id)), &serde_json::to_vec_pretty(saved)?)
     }
 }
 
@@ -769,6 +903,8 @@ impl Provider for Direct {
                 archived: false,
                 has_begun: false,
                 conversation: None,
+                delivered: None,
+                pending: None,
                 runs: vec![],
                 messages: vec![],
             };

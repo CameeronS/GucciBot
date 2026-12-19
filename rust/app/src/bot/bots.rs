@@ -90,6 +90,12 @@ impl Bots {
             (None, Some(machine)) if bot.thread.is_none() && state.ledger.tells_homes(machine) => (None, Some(None)),
             _ => (bot.thread.clone(), None),
         };
+        #[cfg(feature = "direct")]
+        if state.is_direct()
+            && let Some(direct) = &state.direct
+        {
+            direct.handoff(&folder, &model.provider, state.parked.source(state.view.agents.runner, &bot.id));
+        }
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);

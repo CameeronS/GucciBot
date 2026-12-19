@@ -149,6 +149,7 @@ pub enum Runner {
 pub struct Agents {
     /// The user's choice.
     pub runner: Runner,
+    pub switch_blocked: bool,
     /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
     pub found: Option<String>,
     /// Why they can't run that way, in words the user can act on.

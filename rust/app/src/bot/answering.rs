@@ -306,6 +306,15 @@ impl Bots {
         if self.now().brain.is_none() {
             return;
         }
+        #[cfg(feature = "direct")]
+        {
+            let state = self.now();
+            if state.is_direct()
+                && let (Some(direct), Some(thread)) = (&state.direct, state.brain.as_ref().and_then(|brain| brain.thread()))
+            {
+                direct.interrupt(&thread.id);
+            }
+        }
         // They asked for quiet and can read it, so don't start over.
         self.told_everything();
         self.cut_in();
