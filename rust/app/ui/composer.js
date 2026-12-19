@@ -80,6 +80,12 @@ export function Composer({ view, bot, canAttach, open }) {
     event.preventDefault();
     if (canAttach) images.forEach(pasteImage);
   };
+  // The field is only as tall as its text, so a click next to it in the box would take the caret away.
+  const aim = (event) => {
+    if (event.target.closest("textarea, button, dialog")) return;
+    event.preventDefault();
+    field.current.focus({ preventScroll: true });
+  };
 
   return html`<div class="composer">
     ${draft.queued.length > 0 && html`<section class="queue" aria-label="Queued messages">
@@ -99,7 +105,7 @@ export function Composer({ view, bot, canAttach, open }) {
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${() => openWindow("settings")}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
-    <div class=${`box ${isDropping ? "dropping" : ""}`}>
+    <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
