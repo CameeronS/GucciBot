@@ -255,9 +255,9 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 type Drawing = [(f32, &'static [(f32, f32)])];
 
 fn drawing(view: &View) -> &'static Drawing {
-    match view.phase {
+    match view.seen_phase() {
         Phase::Loading(_) => DOTS,
-        Phase::Ready => WAVES,
+        Phase::Opening | Phase::Ready => WAVES,
         Phase::Listening | Phase::Dictating if view.is_muted => MUTED,
         Phase::Listening | Phase::Dictating => MICROPHONE,
         Phase::Transcribing => CURSOR,

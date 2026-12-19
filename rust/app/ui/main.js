@@ -14,15 +14,18 @@ import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
-/** The view for the window while it shows another chat than the one the call is with, whose bot is `caller`. */
-function glancing(view, caller) {
+/** The view of the chat the window shows. During a call that can be another one than the call is with, whose bot is
+ * `caller` then. */
+function looking(view) {
+  const caller = view.glance && view.bots.find((it) => it.id === view.current);
+  if (!caller) return { ...view, isOpening: view.phase.is === "opening" && !view.lines.length };
   const { bot, lines } = view.glance;
-  const status = lines ? `On a call with ${caller.name}` : "Opening chat…";
-  return { ...view, current: bot, lines: lines ?? [], contact: null, phase: { is: "glancing" }, mood: "awake", status };
+  return { ...view, caller, current: bot, lines: lines ?? [], isOpening: !lines, contact: null, phase: { is: "glancing" },
+    mood: "awake", status: `On a call with ${caller.name}` };
 }
 
 function Main({ view: now, open }) {
-  const caller = now.glance && now.bots.find((it) => it.id === now.current), view = caller ? glancing(now, caller) : now;
+  const view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
   const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
   const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
@@ -106,7 +109,7 @@ function Main({ view: now, open }) {
       </${Header}>
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
-          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
+          <${Messages} view=${view} />
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -137,6 +140,7 @@ function Main({ view: now, open }) {
 function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, panel, onPanel, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
+  const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
   useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
   const choose = (event) => setMenu(event.currentTarget);
@@ -156,7 +160,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
               <strong><${Middle} text=${bot.name} shrinks /></strong>
               ${isUnderName && !view.isMuted
                 ? html`<${SoundLevel} bot=${bot} title=${view.status} />`
-                : phase !== "ready" && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
+                : !isIdle && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
             </span>
             <${Icon} name="down" size=${10} />
           </button>`}
@@ -176,6 +180,26 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
     </header>`;
 }
 
+/** The view to show messages from: the last chat's, for the moment the next one takes to open. Then they change places
+ * at once, with no empty one in between. */
+function useOpened(view) {
+  const last = useRef(view), [late, setLate] = useState(false), waits = view.isOpening && !late;
+  useLayoutEffect(() => {
+    if (!view.isOpening) return;
+    const timer = setTimeout(() => setLate(true), 400);
+    return () => (clearTimeout(timer), setLate(false));
+  }, [view.isOpening, view.current]);
+  useLayoutEffect(() => { if (!waits) last.current = view; });
+  return waits ? last.current : view;
+}
+
+function Messages({ view: latest }) {
+  const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
+  if (view.lines.length) return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`;
+  if (view.isOpening) return html`<div class="opening" role="status">Opening chat…</div>`;
+  return html`<${Welcome} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} />`;
+}
+
 /** Shows as much as there's room for. */
 function Welcome({ view, bot, isBroken }) {
   const place = useRef(), [height, setHeight] = useState(Infinity);
@@ -188,7 +212,7 @@ function Welcome({ view, bot, isBroken }) {
   }, []);
   const ready = view.phase.is === "ready";
   return html`<div class="welcome" ref=${place}>
-    ${height >= (ready || isBroken ? 230 : 186) ? html`
+    ${height >= 230 ? html`
       <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
       ${ready ? html`<h1>How can I help?</h1>
           <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>`

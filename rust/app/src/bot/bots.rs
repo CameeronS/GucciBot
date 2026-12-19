@@ -207,13 +207,14 @@ impl Bots {
     /// Puts the user through to another bot, along with the call if there is one. It stays quiet: the window shows
     /// who they've got.
     pub(super) fn switch_to(self: &Rc<Self>, id: &str) {
-        let name = {
+        {
             let state = self.now();
-            let Some(next) = state.view.roster.get(id).filter(|_| state.brain.is_some() && id != state.current()) else { return };
-            next.name.clone()
-        };
+            if state.brain.is_none() || id == state.current() || state.view.roster.get(id).is_none() {
+                return;
+            }
+        }
         self.interrupt();
-        self.change().view.phase = Phase::Loading(format!("Getting {name}…"));
+        self.change().view.phase = Phase::Opening;
         let (id, brain) = (id.to_string(), self.choose(id));
         self.start_turn(async move |this| {
             this.recall(&id, &brain?).await;
@@ -252,14 +253,26 @@ impl Bots {
         Ok(brain)
     }
 
-    /// Shows what was said before. Finishes even when the turn that asked for it is stopped.
+    /// Shows what was said before, unless the user has started over or opened a chat again meanwhile. Finishes even
+    /// when the turn that asked for it is stopped.
     pub(super) async fn recall(self: &Rc<Self>, id: &str, brain: &Brain) {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
+        let restarts = self.restarts_of(&id);
+        let recalls = {
+            let state = &mut *self.state.borrow_mut();
+            state.recalls += 1;
+            state.recalls
+        };
         self.see_through(async move {
             #[cfg(feature = "direct")]
             this.catch_up(&id).await;
             let before = this.history(&brain).await;
-            this.change().view.show_lines(&id, before);
+            if this.restarts_of(&id) != restarts {
+                return;
+            }
+            if this.now().recalls == recalls {
+                this.change().view.show_lines(&id, before);
+            }
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
             this.spawn(async move {
@@ -361,7 +374,7 @@ impl Bots {
         let job = job.trim().to_string();
         let Some(bot) = self.now().view.roster.get(id).filter(|bot| bot.job != job).cloned() else { return };
         self.edit(id, |bot| bot.job = job.clone());
-        let here = self.now().brain.clone().filter(|_| id == self.now().current() && self.now().view.is_usable());
+        let here = self.now().brain.clone().filter(|_| id == self.now().current() && self.now().view.is_open());
         let Some(brain) = here else {
             // It hears about it the next time the user talks to it.
             if let Some(brain) = self.now().brains.get(id) {

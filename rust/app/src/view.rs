@@ -1,7 +1,7 @@
 //! What the screens show and what the user can do on them. The screens only draw a `View` and send `Act`s
 //! back, so everything the app knows lives in Rust.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, mem};
 
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
@@ -21,7 +21,10 @@ use t3bot_core::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
 pub enum Phase {
+    /// The app isn't ready, or the bot is starting over.
     Loading(String),
+    /// Reading the current bot's chat. Everything else goes on as usual.
+    Opening,
     Ready,
     /// Recording, or in a call and waiting for someone to talk.
     Listening,
@@ -303,6 +306,20 @@ pub struct View {
     pub is_looking: bool,
 }
 
+/// The lines of a chat that was read again, where the ones the page has already keep their ids. With new ones it would
+/// build the whole chat anew.
+fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
+    let mut before = &before[..];
+    for line in &mut now {
+        let is_same = |old: &Line| (&old.kind, &old.text, &old.images) == (&line.kind, &line.text, &line.images);
+        if let Some(at) = before.iter().position(is_same) {
+            line.id = before[at].id;
+            before = &before[at + 1..];
+        }
+    }
+    now
+}
+
 impl View {
     pub fn new(roster: Roster) -> Self {
         Self {
@@ -358,8 +375,11 @@ impl View {
     /// Puts a bot's conversation in the window, unless the user has moved on to another one.
     pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
         match &mut self.glance {
-            Some(glance) if glance.bot == bot => glance.lines = Some(lines),
-            _ if self.roster.current().id == bot => self.lines = lines,
+            Some(glance) if glance.bot == bot => {
+                let before = glance.lines.take().unwrap_or_default();
+                glance.lines = Some(kept(before, lines));
+            }
+            _ if self.roster.current().id == bot => self.lines = kept(mem::take(&mut self.lines), lines),
             _ => {}
         }
     }
@@ -431,6 +451,11 @@ impl View {
         !matches!(self.phase, Phase::Loading(_) | Phase::Broken(_))
     }
 
+    /// Whether the current bot's chat is there too.
+    pub fn is_open(&self) -> bool {
+        self.is_usable() && self.phase != Phase::Opening
+    }
+
     pub fn is_dictating(&self) -> bool {
         matches!(self.phase, Phase::Dictating | Phase::Transcribing)
     }
@@ -449,16 +474,27 @@ impl View {
     }
 
     pub fn can_queue(&self) -> bool {
-        matches!(self.phase, Phase::Thinking | Phase::Speaking) && !self.draft.is_sending && self.glance.is_none()
+        matches!(self.phase, Phase::Opening | Phase::Thinking | Phase::Speaking)
+            && !self.draft.is_sending
+            && self.glance.is_none()
+    }
+
+    /// The phase as the user should see it. While a chat opens that's what comes next, so nothing changes twice.
+    pub fn seen_phase(&self) -> &Phase {
+        match &self.phase {
+            Phase::Opening if self.is_hands_free => &Phase::Listening,
+            Phase::Opening => &Phase::Ready,
+            phase => phase,
+        }
     }
 
     pub fn status(&self) -> String {
-        match &self.phase {
+        match self.seen_phase() {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
             Phase::Ready if self.has_microphone && self.has_hotkey => {
                 return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
-            Phase::Ready => "Ready to chat",
+            Phase::Opening | Phase::Ready => "Ready to chat",
             Phase::Dictating => "Dictating…",
             Phase::Transcribing => "Transcribing…",
             Phase::Listening if self.is_muted => "Microphone muted",
@@ -473,9 +509,9 @@ impl View {
     }
 
     pub fn mood(&self) -> Mood {
-        match self.phase {
+        match self.seen_phase() {
             Phase::Loading(_) | Phase::Broken(_) => Mood::Asleep,
-            Phase::Ready => Mood::Awake,
+            Phase::Opening | Phase::Ready => Mood::Awake,
             Phase::Listening if self.is_muted => Mood::Awake,
             Phase::Dictating | Phase::Listening => Mood::Listening,
             Phase::Transcribing | Phase::Thinking => Mood::Thinking,
@@ -986,6 +1022,29 @@ mod tests {
         let coach = roster.add("Coach", "", None, &[]).id.clone();
         let view = View::new(roster);
         (view.roster.current().id.clone(), chef, coach, view)
+    }
+
+    fn line(id: u64, text: &str, images: &[&str]) -> Line {
+        let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
+        let (kind, image_count) = (t3bot_core::brain::Kind::User, images.len());
+        Line { created_at: None, id, kind, text: text.into(), images, image_count }
+    }
+
+    #[test]
+    fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
+        let (max, chef, _, mut view) = three();
+        let again = || vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
+        let shown = |lines: &[Line]| lines.iter().map(|it| it.id).collect::<Vec<_>>();
+        let before = [line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
+        let kept = [2, 3, 4, 10];
+        view.show_lines(&max, before.to_vec());
+        view.show_lines(&max, again());
+        assert_eq!(shown(&view.lines), kept);
+
+        view.glance = Some(Glance { bot: chef.clone(), lines: None });
+        view.show_lines(&chef, before.to_vec());
+        view.show_lines(&chef, again());
+        assert_eq!(shown(view.glance.unwrap().lines.as_ref().unwrap()), kept);
     }
 
     /// What the page shows for each bot, in order.

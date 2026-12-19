@@ -90,7 +90,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
   const [folded, setFolded] = useState(() => JSON.parse(localStorage.getItem("foldedGroups")) ?? []);
   const { chosen, choose, clear, moving } = useSelection(view, creating, folded);
   useEffect(() => list.current.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }), [view.current, creating]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.style.setProperty("--sidebar", `${width}px`);
     localStorage.setItem("botSidebarWidth", width);
   }, [width]);

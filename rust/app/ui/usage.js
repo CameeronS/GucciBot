@@ -28,7 +28,7 @@ function Limit({ label, usedPercent, windowDurationMins, resetsAt }) {
 }
 
 export function Usage({ direct, onClose }) {
-  const [reports, setReports] = useState(null), [busy, setBusy] = useState(true);
+  const [reports, setReports] = useState(null), [busy, setBusy] = useState(true), [shown, show] = useState(false);
   async function refresh() {
     setBusy(true);
     try {
@@ -39,7 +39,13 @@ export function Usage({ direct, onClose }) {
       setBusy(false);
     }
   }
-  useEffect(() => { refresh(); }, []);
+  // With the reports in it already, unless they take long, so it doesn't grow right after it appears.
+  useEffect(() => {
+    const timer = setTimeout(() => show(true), 200);
+    refresh().then(() => show(true));
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
   const empty = !reports ? busy ? "Reading usage…" : "Couldn’t read T3 Code usage."
     : "No reports found. Open T3 Code to check provider usage.";
   return html`<${Dialog} label="Usage" onClose=${onClose} onKeyDown=${(event) => event.stopPropagation()}>
