@@ -171,13 +171,21 @@ impl Input {
     }
 }
 
-/// One turn of the conversation, without the extra context sent to T3 Code.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "type", content = "name", rename_all = "camelCase")]
+pub enum Kind {
+    User,
+    Reply,
+    Sent(String),
+    SentThread(String),
+    Note,
+}
+
+/// One message in the conversation, without the extra context sent to T3 Code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
-    pub is_user: bool,
+    pub kind: Kind,
     pub text: String,
-    /// Something that happened, rather than part of what the bot says.
-    pub is_note: bool,
     pub input: Input,
     pub image_count: usize,
 }
@@ -486,12 +494,13 @@ impl Brain {
         };
         let lines = conversation(messages, |_| vec![]);
         let recent = lines[lines.len().saturating_sub(READABLE)..].iter().map(|line| {
-            let who = if line.is_note {
-                ""
-            } else if line.is_user {
-                "User: "
-            } else {
-                "It: "
+            let who = match &line.kind {
+                Kind::Note => "",
+                Kind::User => "User: ",
+                Kind::Reply => "It: ",
+                Kind::Sent(to) | Kind::SentThread(to) => {
+                    return format!("- It: Sent to {to}: “{}”", first(&line.text, 600).replace('\n', " "));
+                }
             };
             let pictures = if line.image_count > 0 { format!(" [{} images]", line.image_count) } else { String::new() };
             format!("- {who}{}{pictures}", first(&line.text, 600).replace('\n', " "))
@@ -1134,12 +1143,6 @@ fn received(message: &str) -> Option<(&str, &str)> {
     Some((&body[..colon], &body[colon + 2..]))
 }
 
-/// How a message passed on to a thread looks in the conversation.
-pub fn sent_line(message: &str, to: Option<&str>) -> String {
-    let to = to.map(|name| format!(" to {name}")).unwrap_or_default();
-    format!("Sent{to}: “{message}”")
-}
-
 /// A thread's messages as the user sees them, without the instructions the app sends by itself.
 fn conversation(mut messages: Vec<Message>, images: impl Fn(&str) -> Vec<ChatImage>) -> Vec<Line> {
     let hidden: HashSet<Option<String>> = messages
@@ -1200,41 +1203,43 @@ pub fn lines(messages: &[Message], images: impl Fn(&str) -> Vec<ChatImage>) -> V
             let typed = find_last(body, TYPED_MARKER);
             if typed.is_some() || (count > 0 && after(body, NO_CAPTION).is_some()) {
                 let text = body[..typed.unwrap_or(0)].into();
-                lines.push(Line { is_user, text, is_note: false, input: Input::Typed(attachments), image_count: count });
+                lines.push(Line { kind: Kind::User, text, input: Input::Typed(attachments), image_count: count });
                 continue;
             }
             if let Some((name, words)) = received(body) {
                 let text = format!("{name} sent: “{words}”");
                 let input = Input::Typed(attachments);
-                lines.push(Line { is_user: false, text, is_note: true, input, image_count: count });
+                lines.push(Line { kind: Kind::Note, text, input, image_count: count });
                 continue;
             }
         }
-        let text = if is_user {
-            said(&message.text).to_string()
-        } else {
-            let reply = orders::read(&message.text, true);
-            let sent = reply.orders.iter().filter_map(|order| match order {
-                Order::Tell(_, words) if !words.is_empty() => Some(sent_line(words, None)),
-                Order::Send { to, message } if !message.is_empty() => Some(sent_line(message, Some(to))),
-                _ => None,
-            });
-            let all = std::iter::once(speech_text::spoken(&reply.speech)).chain(sent);
-            all.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+        let reply = (!is_user).then(|| orders::read(&message.text, true));
+        let text = match &reply {
+            Some(reply) => speech_text::spoken(&reply.speech),
+            None => said(&message.text).to_string(),
         };
-        if text.is_empty() {
-            continue;
-        }
         if !is_user && after(&text, NOT_FOR_ME).is_some() {
-            lines.pop_if(|last| last.is_user && last.input == Input::Spoken);
+            lines.pop_if(|last| last.kind == Kind::User && last.input == Input::Spoken);
             continue;
         }
         if is_user && find(&message.text, STILL_TALKING).is_some() {
-            lines.pop_if(|last| last.is_user);
+            lines.pop_if(|last| last.kind == Kind::User);
         }
-        match lines.last_mut() {
-            Some(last) if !is_user && !last.is_user && !last.is_note => last.text += &format!(" {text}"),
-            _ => lines.push(Line { is_user, text, is_note: false, input: Input::Spoken, image_count: 0 }),
+        if !text.is_empty() {
+            let kind = if is_user { Kind::User } else { Kind::Reply };
+            lines.push(Line { kind, text, input: Input::Spoken, image_count: 0 });
+        }
+        if let Some(reply) = reply {
+            for order in reply.orders {
+                let (kind, text) = match order {
+                    Order::Tell(thread, text) => (Kind::SentThread(thread.id), text),
+                    Order::Send { to, message } => (Kind::Sent(to), message),
+                    _ => continue,
+                };
+                if !text.is_empty() {
+                    lines.push(Line { kind, text, input: Input::Spoken, image_count: 0 });
+                }
+            }
         }
     }
     lines.retain(|line| !line.text.is_empty() || line.image_count > 0);

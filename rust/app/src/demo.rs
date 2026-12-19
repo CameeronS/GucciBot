@@ -10,6 +10,7 @@ use t3bot_core::{
 #[cfg(feature = "direct")]
 use crate::view::{Agents, Approval, Runner};
 use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Theme, View};
+use t3bot_core::brain::Kind;
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
 #[derive(Serialize)]
@@ -30,7 +31,7 @@ pub struct Shot {
 const LEVELS: [f32; 18] = [0., 0.1, 0.28, 0.6, 0.34, 0.95, 0.53, 0.3, 0.16, 0.32, 0.67, 0.85, 0.4, 0.16, 0.45, 0.3, 0.15, 0.];
 
 fn line(is_user: bool, text: &str) -> Line {
-    Line { id: 0, is_user, is_note: false, text: text.into(), images: vec![], image_count: 0 }
+    Line { id: 0, kind: if is_user { Kind::User } else { Kind::Reply }, text: text.into(), images: vec![], image_count: 0 }
 }
 
 fn talk() -> Vec<Line> {
@@ -131,10 +132,10 @@ pub fn shots() -> Vec<Shot> {
         line(false, "I’ll use a dark bar with a live waveform, mute and end call."),
     ];
     let inbox = vec![
-        Line { is_note: true, ..line(false, "Chef sent: “What’s a good lunch before a run?”") },
+        Line { kind: Kind::Note, ..line(false, "Chef sent: “What’s a good lunch before a run?”") },
         line(false, "A banana and some toast about an hour beforehand."),
         line(true, "Tell Chef we have bananas."),
-        line(false, "Sent to Chef: “We have bananas.”"),
+        Line { kind: Kind::Sent("Chef".into()), ..line(false, "We have bananas.") },
     ];
     let renamed = || {
         let view = demo(Phase::Listening, talk(), "Max", &["Chef", "Coach"]);

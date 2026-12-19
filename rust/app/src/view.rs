@@ -90,9 +90,7 @@ pub struct Picture {
 pub struct Line {
     /// Stays the same while the line grows.
     pub id: u64,
-    pub is_user: bool,
-    /// Something that happened, rather than part of what the bot says.
-    pub is_note: bool,
+    pub kind: t3bot_core::brain::Kind,
     pub text: String,
     pub images: Vec<Picture>,
     /// Can be more than `images`, for messages from before the app started.

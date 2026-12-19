@@ -108,7 +108,7 @@ async fn history_keeps_images_with_their_caption_and_bot() {
     let pasted = "[Message from another bot]\nA: literal\n\n[Your name]\nExample";
     bot.ask(pasted, &input, Context::default(), |_| ()).await.unwrap();
     let line = bot.history().await.unwrap().remove(0);
-    assert!(line.is_user && !line.is_note);
+    assert_eq!(line.kind, brain::Kind::User);
     assert_eq!(line.text, pasted);
     assert_eq!(line.input, input);
     // After a restart T3 returns the transcript, without the original image bytes.
@@ -120,7 +120,7 @@ async fn history_keeps_images_with_their_caption_and_bot() {
     assert_eq!((only.text.as_str(), &only.input), ("", &input));
     bot.receive("Take a look", "Chef", "Coach", None, &[], std::slice::from_ref(&photo)).await.unwrap();
     let note = bot.history().await.unwrap().remove(0);
-    assert!(note.is_note && !note.is_user);
+    assert_eq!(note.kind, brain::Kind::Note);
     assert_eq!(note.text, "Chef sent: “Take a look”");
     assert_eq!(note.input.images(), [photo]);
 }
@@ -502,11 +502,11 @@ fn messages_between_bots_show_as_notes() {
         ],
         |_| vec![],
     );
-    assert_eq!(texts(&lines), ["Overlord sent: “Eggs: how many?”", "Two. Zed says hi."]);
+    assert_eq!(texts(&lines), ["Overlord sent: “Eggs: how many?”", "Two.", "Zed says hi."]);
 }
 
 #[test]
-fn history_reads_as_one_line_per_turn() {
+fn history_reads_as_one_line_per_message() {
     let lines = brain::lines(
         &[
             message("user", "r", "Start it"),
@@ -518,8 +518,11 @@ fn history_reads_as_one_line_per_turn() {
         ],
         |_| vec![],
     );
-    assert_eq!(texts(&lines), ["Start it", "I'll start it. Done.", "Thanks"]);
-    assert_eq!(lines.iter().map(|line| line.is_user).collect::<Vec<_>>(), [true, false, true]);
+    assert_eq!(texts(&lines), ["Start it", "I'll start it.", "Done.", "Thanks"]);
+    assert_eq!(
+        lines.iter().map(|line| line.kind == t3bot_core::brain::Kind::User).collect::<Vec<_>>(),
+        [true, false, false, true]
+    );
 }
 
 #[test]
@@ -533,7 +536,7 @@ fn conversation_shows_what_was_passed_on_but_not_the_news_itself() {
         ],
         |_| vec![],
     );
-    assert_eq!(texts(&lines), ["Tell Bob hi", "Sent: “Hi.” Bob says hi back."]);
+    assert_eq!(texts(&lines), ["Tell Bob hi", "Hi.", "Bob says hi back."]);
 }
 
 #[test]
@@ -548,7 +551,7 @@ fn conversation_shows_the_retry_but_not_the_report() {
         ],
         |_| vec![],
     );
-    assert_eq!(texts(&lines), ["Tell Bob hi", "Sent: “Hi.”", "Did it work?"]);
+    assert_eq!(texts(&lines), ["Tell Bob hi", "Hi.", "Did it work?"]);
 }
 
 /// Blocks are found by whole characters, so these only look like them.

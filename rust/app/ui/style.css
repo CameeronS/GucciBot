@@ -495,3 +495,14 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
   * { transition: none !important; }
   .spinner svg { animation-duration: 3s; }
 }
+
+.line.same { margin-top: -14px; min-height: 0; }
+.line.theirs.same { padding-left: 39px; }
+.message { min-width: 0; max-width: 100%; }
+.mine .message { display: grid; justify-items: end; gap: 6px; }
+.folded { max-height: 180px; overflow: hidden; mask-image: linear-gradient(black 75%, transparent); }
+.more { color: var(--accent); font-size: 13px; font-weight: 500; }
+.sent { width: 100%; border: 1px solid var(--card-edge); border-radius: 12px; background: var(--side); }
+.recipient { width: 100%; display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.recipient span { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--quiet); font-weight: 400; }
+.sent p { padding: 4px 14px 12px; }

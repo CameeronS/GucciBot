@@ -478,10 +478,10 @@ impl State {
     }
 
     /// Returns the new line's id.
-    fn add_line(&mut self, is_user: bool, text: &str, images: Vec<Picture>) -> u64 {
+    fn add_line(&mut self, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
         self.last_line += 1;
         let (id, image_count) = (self.last_line, images.len());
-        self.view.lines.push(Line { id, is_user, is_note: false, text: text.into(), images, image_count });
+        self.view.lines.push(Line { id, kind, text: text.into(), images, image_count });
         id
     }
 
@@ -803,14 +803,14 @@ impl Bots {
     async fn history(&self, brain: &Brain) -> Vec<Line> {
         let history = brain.history().await.unwrap_or_default();
         let mut lines = vec![];
-        for brain::Line { is_user, text, is_note, input, image_count } in history {
+        for brain::Line { kind, text, input, image_count } in history {
             let images = input.images().iter().map(|image| self.keep(image.clone())).collect();
             let id = {
                 let mut state = self.state.borrow_mut();
                 state.last_line += 1;
                 state.last_line
             };
-            lines.push(Line { id, is_user, is_note, text, images, image_count });
+            lines.push(Line { id, kind, text, images, image_count });
         }
         lines
     }
