@@ -4,6 +4,7 @@
 #[cfg(feature = "direct")]
 mod direct;
 mod labels;
+mod news;
 mod pretend;
 mod queue;
 mod rehearsal;
