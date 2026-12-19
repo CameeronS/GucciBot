@@ -328,6 +328,8 @@ impl World {
             t3: Some(folder("t3")),
             #[cfg(feature = "direct")]
             claude: Some(folder("claude")),
+            #[cfg(feature = "direct")]
+            codex: Some(folder("codex")),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             senses,
             hotkey: Arc::new(move |new| {

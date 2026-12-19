@@ -1,48 +1,24 @@
 //! How Claude Code is run. A made-up `claude` replays what the real one wrote, and then misbehaves.
 #![cfg(unix)]
 
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    process::Command as Program,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+#[path = "support/agents.rs"]
+mod agents;
 
-use futures_util::future::{BoxFuture, FutureExt};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command as Program, sync::Arc, time::Duration};
+
+use agents::*;
 use serde_json::{Value, json};
 use t3bot_core::{
-    Error, Result,
+    Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
     direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude},
     place,
 };
 use tempfile::TempDir;
-use tokio::{sync::Notify, time::timeout};
 use uuid::Uuid;
 
 const SIGNED_IN: &str = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com"}"#;
-
-/// Replays recordings. In them, `> ` is what T3Bot says, which it waits for, and `< ` what Claude Code does.
-/// `! ` runs a command, for what can't be recorded.
-const REPLAY: &str = r#"#!/bin/sh
-cd "$(dirname "$0")"
-if [ "$1" = auth ]; then cat status; exit; fi
-echo $$ > pid
-printf '%s\n' "$@" > arguments
-env | cut -d= -f1 > variables
-exec 3<&0
-while IFS= read -r line; do
-    case "$line" in
-        "> "*) IFS= read -r said <&3 && printf '%s\n' "$said" >> heard ;;
-        "! "*) eval "${line#! }" ;;
-        *) printf '%s\n' "${line#< }" ;;
-    esac
-done < script
-cat <&3 >> heard
-"#;
 
 struct Fake {
     folder: TempDir,
@@ -112,32 +88,6 @@ impl Fake {
     }
 }
 
-/// Has one tool that answers, one that fails and one that waits.
-#[derive(Default)]
-struct Toolbox {
-    called: Mutex<Vec<(String, Value)>>,
-    go: Notify,
-}
-
-impl Tools for Toolbox {
-    fn list(&self) -> Vec<Value> {
-        vec![json!({"name": "list_threads", "description": "Lists threads", "inputSchema": {"type": "object"}})]
-    }
-
-    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
-        self.called.lock().unwrap().push((name.into(), arguments));
-        async move {
-            match name {
-                "slow" => self.go.notified().await,
-                "broken" => return Err(Error::new("There are no threads.")),
-                _ => {}
-            }
-            Ok(json!({"content": [{"type": "text", "text": "One thread: Purple Giraffe, idle."}], "isError": false}))
-        }
-        .boxed()
-    }
-}
-
 /// Variables can't be changed safely in here, so the test runs itself again with them. True the second time.
 fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
     if env::var_os("T3BOT_TEST_AGAIN").is_some() {
@@ -147,10 +97,6 @@ fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
     let output = again.args(["--exact", test]).env("T3BOT_TEST_AGAIN", "1").envs(variables.iter().copied()).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     false
-}
-
-fn toolbox() -> Arc<dyn Tools> {
-    Arc::new(Toolbox::default())
 }
 
 fn model(slug: &str, fast_option: Option<&str>) -> BrainModel {
@@ -164,58 +110,9 @@ fn model(slug: &str, fast_option: Option<&str>) -> BrainModel {
     }
 }
 
-fn say(session: &Session, text: &str) {
-    session.commands.send(Command::Say { text: text.into(), images: vec![] }).unwrap();
-}
-
-fn reply(session: &Session, request: &str, reply: Reply) {
-    session.commands.send(Command::Reply { request: request.into(), reply }).unwrap();
-}
-
-async fn next(session: &mut Session) -> Option<Happening> {
-    timeout(Duration::from_secs(60), session.happenings.recv()).await.expect("something to happen")
-}
-
-/// Ends the session, and returns what still happened.
-async fn rest(session: Session) -> Vec<Happening> {
-    let Session { commands, happenings } = session;
-    let mut session = Session { commands: tokio::sync::mpsc::unbounded_channel().0, happenings };
-    drop(commands);
-    let mut all = vec![];
-    while let Some(happening) = next(&mut session).await {
-        all.push(happening);
-    }
-    all
-}
-
-/// What happens up to the end of the turn, with the pieces of a message put together.
-async fn turn(session: &mut Session) -> Vec<Happening> {
-    let mut all = vec![];
-    loop {
-        match (next(session).await.expect("the turn to end"), all.last_mut()) {
-            (Happening::Text { message, piece }, Some(Happening::Text { message: last, piece: text })) if *last == message => {
-                text.push_str(&piece);
-            }
-            (happening, _) => all.push(happening),
-        }
-        if let Some(Happening::Finished(_)) = all.last() {
-            return all;
-        }
-    }
-}
-
 /// What T3Bot answered to one request.
 fn answer<'a>(heard: &'a [Value], id: &str) -> &'a Value {
     heard.iter().map(|said| &said["response"]).find(|response| response["request_id"] == id).expect("an answer")
-}
-
-fn message(id: &str, piece: &str) -> Happening {
-    Happening::Text { message: id.into(), piece: piece.into() }
-}
-
-fn asks(happening: Option<Happening>) -> Request {
-    let Some(Happening::Asks(request)) = happening else { panic!("{happening:?} instead of a request") };
-    request
 }
 
 fn touch(id: &str, file: &str) -> Request {
@@ -223,8 +120,6 @@ fn touch(id: &str, file: &str) -> Request {
     let input = json!({"command": format!("touch {file}"), "description": about});
     Request { id: id.into(), tool: "Bash".into(), input, about: Some(about) }
 }
-
-const DONE: Happening = Happening::Finished(Ending::Completed);
 
 // MARK: Check
 
@@ -686,4 +581,21 @@ impl Drop for Transcripts {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn the_usual_tools_are_there_in_full_from_the_start() {
+    let message = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}});
+    let asked = json!({
+        "type": "control_request",
+        "request_id": "tools",
+        "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": message},
+    });
+    let done = r#"< {"type": "result", "subtype": "success"}"#;
+    let (fake, mut session) = Fake::bot(&[&format!("< {asked}"), "> the tools", done]).await;
+    turn(&mut session).await;
+    let heard: Vec<Value> = fake.lines("heard").iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let listed = &answer(&heard, "tools")["response"]["mcp_response"]["result"]["tools"];
+    let names = [0, 1].map(|at| (&listed[at]["name"], &listed[at]["_meta"]));
+    assert_eq!(names, [(&json!("list_threads"), &json!({"anthropic/alwaysLoad": true})), (&json!("slow"), &Value::Null)]);
 }

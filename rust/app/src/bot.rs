@@ -130,6 +130,9 @@ struct Setup {
     #[cfg(feature = "direct")]
     /// The same for `claude`.
     claude: Option<PathBuf>,
+    #[cfg(feature = "direct")]
+    /// The same for `codex`.
+    codex: Option<PathBuf>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
@@ -178,6 +181,8 @@ impl Bot {
             t3: None,
             #[cfg(feature = "direct")]
             claude: None,
+            #[cfg(feature = "direct")]
+            codex: None,
             connect: |_, credential| credential.connection(),
             senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
@@ -445,7 +450,7 @@ impl State {
     /// Whether the bots' own conversations run outside T3 Code, and so on this computer only.
     fn is_direct(&self) -> bool {
         #[cfg(feature = "direct")]
-        return self.view.agents.is_direct;
+        return self.view.agents.runner != crate::view::Runner::T3Code;
         #[cfg(not(feature = "direct"))]
         false
     }
@@ -1061,7 +1066,7 @@ impl Bots {
             }
             Act::Connect => self.connect(),
             #[cfg(feature = "direct")]
-            Act::RunDirectly { on } => self.run_directly(on),
+            Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]
             Act::CheckAgents => self.act(Act::TryAgain),
             #[cfg(feature = "direct")]

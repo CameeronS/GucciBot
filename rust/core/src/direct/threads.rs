@@ -58,7 +58,8 @@ impl Default for Limits {
 /// The bots' conversations, which T3Bot runs itself with an agent on this computer. They're kept on disk, so they can
 /// go on after a restart. The programs end with T3Bot. Every other thread is T3 Code's, and goes there.
 pub struct Direct {
-    agent: Arc<dyn Agent>,
+    /// By their provider. A conversation stays with the one it began with.
+    agents: Mutex<HashMap<&'static str, Arc<dyn Agent>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -134,6 +135,9 @@ struct Saved {
     archived: bool,
     /// Whether the agent has a conversation to pick up.
     has_begun: bool,
+    /// What the agent calls it, if not by `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversation: Option<String>,
     runs: Vec<Run>,
     messages: Vec<Said>,
 }
@@ -310,7 +314,7 @@ impl Direct {
     pub fn with_limits(agent: Arc<dyn Agent>, t3: T3Client, folder: &Path, limits: Limits) -> Arc<Self> {
         let state = State { threads: load(folder), ..State::default() };
         Arc::new_cyclic(|me| Self {
-            agent,
+            agents: Mutex::new(HashMap::from([(agent.provider(), agent)])),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -320,6 +324,11 @@ impl Direct {
             saving: Mutex::new(()),
             changes: watch::channel(0).0,
         })
+    }
+
+    /// Runs the conversations that began with this agent, too.
+    pub fn use_agent(&self, agent: Arc<dyn Agent>) {
+        self.agents.lock().unwrap().insert(agent.provider(), agent);
     }
 
     /// Reaches T3 Code over this connection from now on, or without one.
@@ -494,14 +503,18 @@ impl Direct {
             let state = self.lock();
             let saved = &state.threads[&id].saved;
             Opening {
-                conversation: id.clone(),
+                conversation: saved.conversation.clone().unwrap_or_else(|| id.clone()),
                 is_resuming: saved.has_begun,
                 folder: saved.folder.clone(),
                 model: (&saved.model).into(),
                 tools: Arc::new(tools),
             }
         };
-        let opened = self.agent.open(opening).await;
+        let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
+        let opened = match agent {
+            Some(agent) => agent.open(opening).await,
+            None => Err(Error::new(format!("{} isn't set up in T3Bot.", opening.model.provider_name))),
+        };
         let mut state = self.lock();
         if state.is_closed {
             return;
@@ -509,7 +522,8 @@ impl Direct {
         let generation = state.next();
         let thread = state.threads.get_mut(&id).unwrap();
         match opened {
-            Ok(Session { commands, happenings }) => {
+            Ok(Session { conversation, commands, happenings }) => {
+                thread.saved.conversation = (conversation != id).then_some(conversation);
                 thread.program = Program::Open { commands, generation, idle_since: None };
                 thread.refusal = None;
                 thread.lacks_tools = lacks_tools;
@@ -754,6 +768,7 @@ impl Provider for Direct {
                 updated_at: now,
                 archived: false,
                 has_begun: false,
+                conversation: None,
                 runs: vec![],
                 messages: vec![],
             };
@@ -812,6 +827,12 @@ impl Provider for Direct {
         async move {
             let (mut state, id) = (self.lock(), &thread.id);
             let found = state.thread(id)?;
+            if found.saved.model.provider != model.provider {
+                return Err(Error::new(format!(
+                    "This conversation can't move to {}. Start a new one for that.",
+                    model.provider_name
+                )));
+            }
             found.saved.model = model.into();
             if let Program::Open { commands, .. } = &found.program {
                 _ = commands.send(Command::Use(model.clone()));

@@ -1,0 +1,92 @@
+use std::{process::Stdio, time::Duration};
+
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Split},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    task::JoinHandle,
+    time::timeout,
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// A running command-line tool that speaks in lines of JSON. Dropping it ends the tool.
+pub(super) struct Program {
+    child: Child,
+    output: Split<BufReader<ChildStdout>>,
+    complaints: JoinHandle<String>,
+    /// Gone once the tool is to end.
+    input: Option<UnboundedSender<Value>>,
+}
+
+impl Program {
+    pub fn start(mut command: Command) -> Option<Self> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut child = command.spawn().ok()?;
+        let (stdin, stdout, stderr) = (child.stdin.take()?, child.stdout.take()?, child.stderr.take()?);
+        let (input, lines) = unbounded_channel();
+        tokio::spawn(write(stdin, lines));
+        let output = BufReader::new(stdout).split(b'\n');
+        Some(Self { child, output, complaints: tokio::spawn(last_words(stderr)), input: Some(input) })
+    }
+
+    /// The next thing it says, or nothing once it has ended. A line that can't be read is null, so it never counts as
+    /// a yes to anything.
+    pub async fn next(&mut self) -> Option<Value> {
+        let line = self.output.next_segment().await.ok()??;
+        Some(serde_json::from_slice(&line).unwrap_or_default())
+    }
+
+    pub fn send(&self, message: Value) {
+        if let Some(input) = &self.input {
+            _ = input.send(message);
+        }
+    }
+
+    /// For what is answered later.
+    pub fn input(&self) -> Option<UnboundedSender<Value>> {
+        self.input.clone()
+    }
+
+    /// Lets it finish and end.
+    pub fn end(&mut self) {
+        self.input = None;
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.input.is_none()
+    }
+
+    /// Why it ended, for the user.
+    pub async fn reason(&mut self, name: &str) -> String {
+        _ = timeout(Duration::from_secs(2), self.child.wait()).await;
+        let said = timeout(Duration::from_secs(1), &mut self.complaints).await;
+        let said = said.ok().and_then(|said| said.ok()).unwrap_or_default();
+        match said.trim() {
+            "" => format!("{name} stopped unexpectedly."),
+            said => format!("{name} stopped. It said: {said}"),
+        }
+    }
+}
+
+/// On its own, or a long message could fill the pipe while the program waits to be read.
+async fn write(mut stdin: ChildStdin, mut lines: UnboundedReceiver<Value>) {
+    while let Some(line) = lines.recv().await {
+        if stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads everything, or the program would hang once the pipe is full, and keeps the end.
+async fn last_words(mut stderr: ChildStderr) -> String {
+    let (mut kept, mut more) = (vec![], [0; 4096]);
+    while let Ok(count @ 1..) = stderr.read(&mut more).await {
+        kept.extend_from_slice(&more[..count]);
+        kept.drain(..kept.len().saturating_sub(4096));
+    }
+    let said = String::from_utf8_lossy(&kept);
+    let said = said.trim();
+    let start = said.grapheme_indices(true).rev().nth(299).map_or(0, |(at, _)| at);
+    said[start..].into()
+}

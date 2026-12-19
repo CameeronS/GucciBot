@@ -246,6 +246,10 @@ struct Working {
 }
 
 impl Agent for Scripted {
+    fn provider(&self) -> &'static str {
+        "local"
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async { Ok(Found { name: "Script 1.0".into(), models: vec![model("test"), model("other")] }) }.boxed()
     }
@@ -257,7 +261,7 @@ impl Agent for Scripted {
             let (commands, heard) = unbounded_channel();
             let (tell, happenings) = unbounded_channel();
             tokio::spawn(script.converse(heard, tell));
-            Ok(Session { commands, happenings })
+            Ok(Session { conversation: String::new(), commands, happenings })
         }
         .boxed()
     }

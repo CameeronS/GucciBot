@@ -5,6 +5,8 @@
 //! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code.
 
 pub mod claude;
+pub mod codex;
+mod program;
 pub mod threads;
 mod tools;
 
@@ -19,6 +21,9 @@ use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
 /// A command-line coding agent the user installed and signed in to themselves. T3Bot starts it as it is, and never
 /// signs in for them, or reads, passes on or keeps a login.
 pub trait Agent: Send + Sync {
+    /// What its models have as their `provider`.
+    fn provider(&self) -> &'static str;
+
     /// Looks whether it's installed, signed in and speaks the way T3Bot expects, without asking it anything.
     /// The error says what's wrong in words the user can act on.
     fn check(&self) -> BoxFuture<'_, Result<Found>>;
@@ -35,7 +40,7 @@ pub struct Found {
 }
 
 pub struct Opening {
-    /// A UUID chosen by T3Bot.
+    /// What to resume. For a new one it's a UUID the agent may take, or it makes up its own.
     pub conversation: String,
     /// Picks up a conversation from an earlier session. If there is none, that's an error and not a new one.
     pub is_resuming: bool,
@@ -47,16 +52,25 @@ pub struct Opening {
 
 /// What T3Bot itself offers an agent to call, without a server or a port.
 pub trait Tools: Send + Sync {
-    /// Each as MCP's `tools/list` has it: `name`, `description` and `inputSchema`.
-    fn list(&self) -> Vec<Value>;
+    fn list(&self) -> Vec<Tool>;
 
     /// The result, as MCP has it. An error goes to the agent as a failed call, and the turn goes on.
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>>;
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    /// As MCP's `tools/list` has it: `name`, `description` and `inputSchema`.
+    pub spec: Value,
+    /// Needed all the time, so the agent should know all about it from the start. Others it may look up.
+    pub is_usual: bool,
+}
+
 /// A running program. Dropping `commands` lets it finish what it's saying and has in the background, and end.
 /// Dropping `happenings` ends it at once.
 pub struct Session {
+    /// What to resume it by.
+    pub conversation: String,
     pub commands: UnboundedSender<Command>,
     /// Ends when the program has. The last one is always `Gone`.
     pub happenings: UnboundedReceiver<Happening>,

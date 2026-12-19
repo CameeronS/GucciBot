@@ -3,12 +3,12 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Dialog, Field, HotkeyLabel, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
+import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
-const runners = { t3Code: "T3 Code", direct: "Claude Code" };
+const runners = { t3Code: "T3 Code", claude: "Claude Code", codex: "Codex" };
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
@@ -65,11 +65,11 @@ const General = ({ view, version, speech }) => html`
   ${view.agents && html`
     <h5>Bots</h5>
     <section>
-      <${Choice} label="Run bots with" value=${view.agents.isDirect ? "direct" : "t3Code"} shown=${runners[view.agents.isDirect ? "direct" : "t3Code"]}
-        disabled=${view.phase.is === "loading"} onChange=${(it) => act("runDirectly", { on: it === "direct" })}>
+      <${Choice} label="Run bots with" value=${view.agents.runner} shown=${runners[view.agents.runner]}
+        disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
         ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
       </${Choice}>
-      ${view.agents.isDirect && html`<${Direct} agents=${view.agents} />`}
+      ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
     </section>`}
   <h5>T3 Code</h5>
   <section>
@@ -79,7 +79,7 @@ const General = ({ view, version, speech }) => html`
     ${view.isConnecting ? html`
       <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
       <div class="row"><code>${codeCommand}</code><button class="push" onClick=${() => copy(codeCommand)}>Copy</button></div>`
-      : !view.isConnected && html`<div class="row about">${view.agents?.isDirect
+      : !view.isConnected && html`<div class="row about">${isDirect(view)
         ? "Connect so your bots can see and start\u00a0threads."
         : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
   </section>
@@ -98,7 +98,7 @@ const Direct = ({ agents }) => html`
     <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
-      : html`<span class="looking" role="status">Looking for Claude Code…</span>`}</${Row}>`}
+      : html`<span class="looking" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
   <div class="row about">Only the bots themselves. The threads they start still run in T3\u00a0Code.</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */

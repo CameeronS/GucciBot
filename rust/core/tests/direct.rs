@@ -52,6 +52,7 @@ fn chat(id: &str) -> ThreadRef {
 
 /// Opens a program for every opening, after failing with the errors it's given.
 struct Script {
+    provider: &'static str,
     opened: UnboundedSender<Program>,
     failures: Mutex<Vec<Error>>,
 }
@@ -83,6 +84,10 @@ impl Program {
 }
 
 impl Agent for Script {
+    fn provider(&self) -> &'static str {
+        self.provider
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async { Ok(Found { name: "Script 1.0".into(), models: vec![model("sonnet"), model("opus")] }) }.boxed()
     }
@@ -94,8 +99,9 @@ impl Agent for Script {
             }
             let (commands, commands_in) = mpsc::unbounded_channel();
             let (happenings_out, happenings) = mpsc::unbounded_channel();
+            let conversation = if self.provider == "codex" { "its own".into() } else { opening.conversation.clone() };
             _ = self.opened.send(Program { opening, commands: commands_in, happenings: happenings_out });
-            Ok(Session { commands, happenings })
+            Ok(Session { conversation, commands, happenings })
         }
         .boxed()
     }
@@ -113,7 +119,7 @@ impl Setup {
     fn new(limits: Limits) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (opened, programs) = mpsc::unbounded_channel();
-        let agent = Arc::new(Script { opened, failures: Mutex::new(vec![]) });
+        let agent = Arc::new(Script { provider: "claude", opened, failures: Mutex::new(vec![]) });
         let direct = Direct::with_limits(agent.clone(), t3_code(), &folder.path().join("threads"), limits);
         let project = folder.path().join("app");
         fs::create_dir_all(&project).unwrap();
@@ -510,7 +516,7 @@ async fn t3_code_with_tools(is_open: Arc<AtomicBool>) -> TestServer {
 }
 
 fn names(program: &Program) -> Vec<String> {
-    program.opening.tools.list().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect()
+    program.opening.tools.list().iter().map(|tool| tool.spec["name"].as_str().unwrap().into()).collect()
 }
 
 #[tokio::test]
@@ -521,8 +527,8 @@ async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
     let (_, program) = setup.busy().await;
     assert_eq!(names(&program), ["t3_thread_launch", "t3_queue"]);
     let tools = &program.opening.tools;
-    let notes: Vec<_> = tools.list().iter().map(|tool| tool["_meta"].clone()).collect();
-    assert_eq!(notes, [json!({"anthropic/alwaysLoad": true}), json!({"kept": true})], "it sees the usual ones in full");
+    let listed: Vec<_> = tools.list().into_iter().map(|tool| (tool.is_usual, tool.spec["_meta"].clone())).collect();
+    assert_eq!(listed, [(true, Value::Null), (false, json!({"kept": true}))]);
 
     let arguments = json!({"projectId": "web", "title": "Fix it", "message": "Please"});
     let result = tools.call("t3_thread_launch", arguments.clone()).await.unwrap();
@@ -540,14 +546,14 @@ async fn a_bot_gets_the_tools_once_t3_code_is_there() {
     let server = t3_code_with_tools(is_open.clone()).await;
     let mut setup = Setup::usual();
     let (started, mut program) = setup.busy().await;
-    assert_eq!(names(&program), ["t3_code_is_out_of_reach"]);
+    assert_eq!(names(&program), ["t3_code"]);
     program.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty), "nothing to look for without a connection");
 
     setup.direct.use_connection(Some(server.connection()));
     assert!(program.is_closed().await);
-    for (opens, tools) in [(true, "t3_code_is_out_of_reach"), (false, "t3_thread_launch"), (false, "t3_thread_launch")] {
+    for (opens, tools) in [(true, "t3_code"), (false, "t3_thread_launch"), (false, "t3_thread_launch")] {
         setup.send(&started.thread_id, "Again", Mode::Queue).await;
         let mut program = setup.program().await;
         assert!(program.opening.is_resuming);
@@ -582,4 +588,52 @@ async fn threads_that_are_not_bots_are_t3_codes() {
     assert_eq!(setup.direct.show(&chat("dashboard"), 5).await.unwrap().messages.last().unwrap().text, "Received.");
     setup.send(&started.thread_id, "Hi", Mode::Queue).await;
     assert_eq!(server.sends().len(), 2, "a bot's own words stay here");
+}
+
+// MARK: Agents
+
+#[tokio::test]
+async fn a_conversation_stays_with_its_agent_under_the_name_it_gave() {
+    let mut setup = Setup::usual();
+    let other = BrainModel { provider: "codex".into(), provider_name: "Codex".into(), ..model("sol") };
+    let new = NewThread { folder: &setup.project, title: "Max", model: &other, message: "Hello" };
+    assert_eq!(setup.direct.start(new).await.unwrap_err(), Error::new("Codex isn't set up in T3Bot."));
+
+    let (opened, mut programs) = mpsc::unbounded_channel();
+    let codex = Arc::new(Script { provider: "codex", opened, failures: Mutex::new(vec![]) });
+    setup.direct.use_agent(codex.clone());
+    let started =
+        setup.direct.start(NewThread { folder: &setup.project, title: "Max", model: &other, message: "Hello" }).await.unwrap();
+    let program = programs.recv().await.unwrap();
+    assert!(!program.opening.is_resuming);
+    program.says(Happening::Began);
+    until(&setup.direct, &started.thread_id, |now| now.thread.status == "running").await;
+    setup.start("Fix it").await.unwrap();
+    assert_eq!(setup.program().await.opening.model, model("sonnet"), "the first agent still has its own");
+    let thread = chat(&started.thread_id);
+    assert!(setup.direct.configure(&thread, &model("opus")).await.is_err());
+
+    let again = setup.restarted();
+    again.use_agent(codex);
+    again.send(&thread, "Still there?", Mode::Auto, &[]).await.unwrap();
+    let Opening { conversation, is_resuming, model, .. } = programs.recv().await.unwrap().opening;
+    assert_eq!((conversation.as_str(), is_resuming, model), ("its own", true, other));
+}
+
+#[tokio::test]
+async fn one_tool_stands_in_for_those_a_conversation_began_without() {
+    let server = t3_code_with_tools(Arc::new(true.into())).await;
+    let mut setup = Setup::usual();
+    let (_, program) = setup.busy().await;
+    let tools = &program.opening.tools;
+    assert_eq!(names(&program), ["t3_code"]);
+    let error = tools.call("t3_code", json!({})).await.unwrap_err();
+    assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
+
+    setup.direct.use_connection(Some(server.connection()));
+    let listed = tools.call("t3_code", json!({})).await.unwrap();
+    assert!(listed["content"][0]["text"].as_str().unwrap().contains("t3_thread_launch"), "{listed}");
+    let arguments = json!({"title": "Fix it"});
+    tools.call("t3_code", json!({"tool": "t3_thread_launch", "arguments": arguments})).await.unwrap();
+    assert_eq!(server.calls("t3_thread_launch")[0].args(), arguments);
 }

@@ -131,13 +131,24 @@ pub struct Model {
     pub provider: String,
 }
 
+/// What runs the bots' own conversations.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Runner {
+    #[default]
+    T3Code,
+    Claude,
+    Codex,
+}
+
 /// Running the bots' own conversations outside T3 Code.
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agents {
-    /// Whether the user chose that over T3 Code.
-    pub is_direct: bool,
+    /// The user's choice.
+    pub runner: Runner,
     /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
     pub found: Option<String>,
     /// Why they can't run that way, in words the user can act on.
@@ -590,10 +601,9 @@ pub enum Act {
         on: bool,
     },
     Connect,
-    /// Runs the bots on this computer rather than in T3 Code, or the other way round.
     #[cfg(feature = "direct")]
-    RunDirectly {
-        on: bool,
+    RunWith {
+        runner: Runner,
     },
     /// Looks again whether they can run that way.
     #[cfg(feature = "direct")]

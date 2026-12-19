@@ -8,7 +8,7 @@ use t3bot_core::{
 };
 
 #[cfg(feature = "direct")]
-use crate::view::{Agents, Approval};
+use crate::view::{Agents, Approval, Runner};
 use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -254,7 +254,7 @@ pub fn shots() -> Vec<Shot> {
         const TALL: (u32, u32) = (470, 820);
         let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
-            agents: Agents { is_direct: true, found: found.map(Into::into), problem: problem.map(Into::into), approvals },
+            agents: Agents { runner: Runner::Claude, found: found.map(Into::into), problem: problem.map(Into::into), approvals },
             ..view
         };
         let ask = |at: usize, title: &str, tool: &str, input: &str, about: Option<&str>| Approval {

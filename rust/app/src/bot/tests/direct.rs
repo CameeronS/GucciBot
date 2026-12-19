@@ -1,7 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
 use super::*;
-use crate::view::Alerts;
+use crate::view::{Alerts, Runner};
 
 /// Answers anything, asks before it touches a file, and takes for ever when told to dawdle.
 const CLAUDE: &str = r#"#!/bin/sh
@@ -34,9 +34,34 @@ while IFS= read -r line; do
 done
 "#;
 
+/// The same from Codex.
+const CODEX: &str = r#"#!/bin/sh
+cd "$(dirname "$0")"
+says() { sed -n 's/^< //p'; }
+thread='"threadId":"00000000-0000-7000-8000-000000000001"'
+answers() {
+    echo '{"method":"turn/started","params":{'$thread',"turn":{"id":"turn"}}}'
+    echo '{"method":"item/agentMessage/delta","params":{'$thread',"itemId":"'$$-$count'","delta":"'"$1"'"}}'
+    echo '{"method":"turn/completed","params":{'$thread',"turn":{"id":"turn","status":"completed"}}}'
+}
+count=0
+while IFS= read -r line; do
+    count=$((count + 1))
+    printf '%s\n' "$line" >> codex.said
+    case "$line" in
+    *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
+    *'"method":"turn/start"'*) answers 'Codex here.' ;;
+    *'"decision":"decline"'*) sed '1,/"decision"/d' "$RECORDINGS/codex/declined.ndjson" | says ;;
+    *'"method":"account/read"'*) cat codex.status; echo ;;
+    *'"method":"'*'"id":'*|*'"id":"'*'"method":'*) method=$(printf '%s' "$line" | sed 's/.*"method":"\([^"]*\)".*/\1/')
+        cat "$RECORDINGS"/codex/check.ndjson "$RECORDINGS"/codex/open.ndjson "$RECORDINGS"/codex/resume.ndjson | says | grep -F "\"id\":\"$method\"" | head -1 ;;
+    esac
+done
+"#;
+
 const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/recordings");
 
-/// The app on T3 Code, with a Claude Code that's installed and signed in.
+/// The app on T3 Code, with a Claude Code and a Codex that are installed and signed in.
 async fn world() -> World {
     let world = World::start(|_, _| done("T3 Code here.")).await;
     install(&world);
@@ -46,13 +71,16 @@ async fn world() -> World {
 fn install(world: &World) {
     let file = |name: &str| world.folder.path().join(name);
     write(file("claude.status"), r#"{"loggedIn": true, "authMethod": "claude.ai"}"#);
-    write(file("claude"), CLAUDE.replace("$RECORDINGS", RECORDINGS));
-    fs::set_permissions(file("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    write(file("codex.status"), r#"{"id":"account/read","result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}"#);
+    for (name, program) in [("claude", CLAUDE), ("codex", CODEX)] {
+        write(file(name), program.replace("$RECORDINGS", RECORDINGS));
+        fs::set_permissions(file(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
-async fn run_directly(world: &World, on: bool) -> View {
-    world.act(Act::RunDirectly { on });
-    world.wait("the other route", |view| view.agents.is_direct == on && view.can_submit()).await
+async fn run_with(world: &World, runner: Runner) -> View {
+    world.act(Act::RunWith { runner });
+    world.wait("the other route", |view| view.agents.runner == runner && view.can_submit()).await
 }
 
 fn saved(world: &World) -> Value {
@@ -60,13 +88,13 @@ fn saved(world: &World) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_is_left_alone_until_the_user_chooses_it() {
+async fn the_agents_are_left_alone_until_the_user_chooses_one() {
     let mut world = world().await;
     assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
     world.open();
     world.wait("the next start", View::can_submit).await;
-    assert!(!world.view().agents.is_direct);
-    assert_eq!(world.read("claude.log"), "");
+    assert_eq!(world.view().agents.runner, Runner::T3Code);
+    assert_eq!((world.read("claude.log"), world.read("codex.said")), (String::new(), String::new()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -75,7 +103,7 @@ async fn each_route_goes_on_where_it_was() {
     world.say("Hello").await;
     let before = saved(&world);
 
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     let sent = world.sent_to("main");
     let view = world.say("Are you there?").await;
     assert_eq!(texts(&view)[texts(&view).len() - 2..], ["Are you there?", "Claude here."]);
@@ -85,13 +113,13 @@ async fn each_route_goes_on_where_it_was() {
 
     world.open();
     let view = world.wait("the next start", View::can_submit).await;
-    assert!(view.agents.is_direct);
+    assert_eq!(view.agents.runner, Runner::Claude);
     assert_eq!(last(&view), "Claude here.");
     world.say("Still there?").await;
     let log = world.read("claude.log");
     assert_eq!((log.matches("--session-id").count(), log.matches("--resume").count()), (1, 1), "{log}");
 
-    let view = run_directly(&world, false).await;
+    let view = run_with(&world, Runner::T3Code).await;
     assert_eq!(last(&view), "T3 Code here.");
     assert_eq!(last(&world.say("And you?").await), "T3 Code here.");
     assert!(world.last_sent().contains("And you?"));
@@ -101,7 +129,7 @@ async fn each_route_goes_on_where_it_was() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_users_click_lets_a_bot_do_something() {
     let world = world().await;
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     for (allows, behavior, answer) in [(false, "deny", "The command was refused"), (true, "allow", "I ran")] {
         world.submit("Please touch a file");
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty()).await;
@@ -120,18 +148,18 @@ async fn only_the_users_click_lets_a_bot_do_something() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_that_waits_for_an_ok_catches_the_eye() {
     let world = world().await;
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     world.act(Act::ChooseAlerts { alerts: Alerts::On });
     world.submit("Please touch a file");
     world.wait("the mark", |view| view.attention.contains_key("first") && !view.agents.approvals.is_empty()).await;
-    let view = run_directly(&world, false).await;
+    let view = run_with(&world, Runner::T3Code).await;
     assert!(view.attention.is_empty(), "that was about the other conversation");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_direct_reply_can_be_stopped() {
     let world = world().await;
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     world.submit("Now dawdle");
     world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
     world.wait("the thinking", |view| view.phase != Phase::Ready).await;
@@ -146,18 +174,18 @@ async fn t3_code_still_works_when_claude_does_not() {
     let world = world().await;
     for (status, problem) in [(r#"{"loggedIn": false}"#, "sign"), ("", "version")] {
         write(world.folder.path().join("claude.status"), status);
-        world.act(Act::RunDirectly { on: true });
+        world.act(Act::RunWith { runner: Runner::Claude });
         let view = world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
         let Phase::Broken(shown) = &view.phase else { unreachable!() };
         assert!(shown.to_lowercase().contains(problem), "{shown}");
         assert_eq!(view.agents.problem.as_ref(), Some(shown));
 
-        run_directly(&world, false).await;
+        run_with(&world, Runner::T3Code).await;
         assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
     }
     // Without the file, it would look for the real one.
     write(world.folder.path().join("claude"), "#!/bin/sh\nexit 1");
-    world.act(Act::RunDirectly { on: true });
+    world.act(Act::RunWith { runner: Runner::Claude });
     world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
     install(&world);
     world.act(Act::TryAgain);
@@ -168,7 +196,7 @@ async fn t3_code_still_works_when_claude_does_not() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_conversation_claude_cleared_away_is_begun_again() {
     let mut world = world().await;
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     world.say("Hello").await;
     let before = world.view().roster.current().thread.clone();
     write(world.folder.path().join("claude.forgot"), "");
@@ -185,7 +213,7 @@ async fn a_conversation_claude_cleared_away_is_begun_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_direct_bot_works_with_the_threads_in_t3_code() {
     let world = world().await;
-    let view = run_directly(&world, true).await;
+    let view = run_with(&world, Runner::Claude).await;
     assert!(view.is_connected);
     world.wait("T3 Code's threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
 
@@ -197,35 +225,87 @@ async fn a_direct_bot_works_with_the_threads_in_t3_code() {
     let asked = |method: &str| world.server.requests().iter().filter(|request| request.method() == method).count();
     assert!(asked("tools/list") > 0, "the bot gets T3 Code's own tools");
     let saved: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
-    assert_eq!(saved["direct"]["isOn"], true);
+    assert_eq!(saved["direct"]["runner"], "claude");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_runs_the_bots_too() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("Hello").await;
+    let view = run_with(&world, Runner::Codex).await;
+    assert_eq!(view.agents.found.as_deref(), Some("Codex 0.179.0"));
+    assert_eq!(view.models[0].id, "codex/gpt-6.3-astra", "its own first choice is the first");
+    assert!(view.models.iter().all(|model| model.provider == "Codex"));
+    assert_eq!(last(&world.say("Are you there?").await), "Codex here.");
+
+    world.submit("Create the file");
+    let view = world.wait("the question", |view| !view.agents.approvals.is_empty()).await;
+    let asked = view.agents.approvals[0].clone();
+    assert_eq!(asked.tool, "Edit");
+    assert!(asked.input.contains("path: /work/note.txt") && asked.input.contains("diff:"), "{}", asked.input);
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+    world.wait("the answer", |view| view.can_submit() && view.agents.approvals.is_empty()).await;
+    assert!(world.read("codex.said").contains(r#""decision":"decline""#));
+
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(view.agents.runner, Runner::Codex);
+    assert_eq!(last(&world.say("Still there?").await), "Codex here.");
+    let said = world.read("codex.said");
+    let resumed = r#""threadId":"00000000-0000-7000-8000-000000000001""#;
+    assert!(said.lines().any(|line| line.contains("thread/resume") && line.contains(resumed)), "{said}");
+    assert_eq!(said.matches("You are T3Bot").count(), 1);
+
+    assert_eq!(last(&run_with(&world, Runner::Claude).await), "Claude here.");
+    assert_eq!(last(&world.say("And you?").await), "Claude here.");
+    write(
+        world.folder.path().join("codex.status"),
+        r#"{"id":"account/read","result":{"account":null,"requiresOpenaiAuth":true}}"#,
+    );
+    world.act(Act::RunWith { runner: Runner::Codex });
+    let view = world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
+    assert!(view.agents.problem.unwrap().contains("isn't signed in"));
+    run_with(&world, Runner::T3Code).await;
+    assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn quitting_ends_the_programs() {
     let world = world().await;
-    run_directly(&world, true).await;
+    run_with(&world, Runner::Claude).await;
     world.submit("Now dawdle");
     world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
     world.bot().quit();
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
 }
 
-/// A conversation with the real Claude Code, which takes a few minutes and some of the user's allowance:
+/// Conversations with the real Claude Code and Codex, which take a few minutes and some of the user's allowance:
 ///
-///     cargo test -p t3bot --features direct direct::live -- --ignored --nocapture
+///     cargo test -p t3bot --features direct direct::live -- --ignored --nocapture --test-threads 1
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the real Claude Code"]
-async fn live() {
+async fn live_claude() {
+    live(Runner::Claude, "claude", |file| format!("Run exactly `touch {file}` with Bash, once.")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the real Codex"]
+async fn live_codex() {
+    live(Runner::Codex, "codex", |file| format!("Create the empty file {file} with apply_patch, once.")).await;
+}
+
+async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     let mut world = World::start(|_, _| done("T3 Code here.")).await;
     *world.threads.tools.lock().unwrap() = t3_codes_tools();
     *world.threads.projects.lock().unwrap() =
         vec![json!({"id": "giraffe", "title": "Purple Giraffe", "workspaceRoot": "/code/giraffe"})];
     let file = |name: &str| world.folder.path().join(name);
-    write(file("claude"), "#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec claude \"$@\"");
-    fs::set_permissions(file("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    write(file(program), format!("#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec {program} \"$@\""));
+    fs::set_permissions(file(program), fs::Permissions::from_mode(0o755)).unwrap();
     let start = Instant::now();
-    world.act(Act::RunDirectly { on: true });
-    eventually(&world, "ready", |view| view.agents.is_direct && view.can_submit()).await;
+    world.act(Act::RunWith { runner });
+    eventually(&world, "ready", |view| view.agents.runner == runner && view.can_submit()).await;
     println!("{:?} after {:.1?}", world.view().agents.found, start.elapsed());
     for words in ["Say hello in one short sentence.", "What's two plus two?", "And three plus three?"] {
         ask(&world, words).await;
@@ -233,7 +313,7 @@ async fn live() {
     eventually(&world, "T3 Code's threads", |view| !view.contacts.is_empty()).await;
     let home = world.folder.path().canonicalize().unwrap();
     for (allows, name) in [(false, "declined.txt"), (true, "allowed.txt")] {
-        world.submit(&format!("Run exactly `touch {}` with Bash, once. Don't retry if it's refused.", home.join(name).display()));
+        world.submit(&format!("{} Don't retry if it's refused.", make(&home.join(name).display().to_string())));
         let view = eventually(&world, "the question", |view| !view.agents.approvals.is_empty()).await;
         let asked = view.agents.approvals[0].clone();
         println!("  asked: {} / {} / {}", asked.title, asked.tool, asked.input.replace('\n', " | "));
@@ -266,15 +346,16 @@ async fn live() {
     ask(&world, "What was the thread you started called?").await;
     assert!(last(&world.view()).to_lowercase().contains("login"));
 
-    world.act(Act::RunDirectly { on: false });
-    eventually(&world, "T3 Code", |view| !view.agents.is_direct && view.can_submit()).await;
+    world.act(Act::RunWith { runner: Runner::T3Code });
+    eventually(&world, "T3 Code", |view| view.agents.runner == Runner::T3Code && view.can_submit()).await;
     ask(&world, "Hello").await;
-    world.act(Act::RunDirectly { on: true });
-    eventually(&world, "ready again", |view| view.agents.is_direct && view.can_submit()).await;
+    world.act(Act::RunWith { runner });
+    eventually(&world, "ready again", |view| view.agents.runner == runner && view.can_submit()).await;
 
     world.bot().quit();
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
-    let left: Vec<_> = world.read("claude.log").lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
+    let left: Vec<_> =
+        world.read(&format!("{program}.log")).lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
     tokio::time::sleep(Duration::from_secs(2)).await;
     let is_running = |id: &&String| std::process::Command::new("kill").args(["-0", id]).output().unwrap().status.success();
     assert_eq!(left.iter().filter(is_running).count(), 0, "every program ended");
