@@ -287,6 +287,9 @@ pub fn shots() -> Vec<Shot> {
         ];
         let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
         shot("direct", "settings", TALL, false, None, direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]));
+        let mut codex = direct(ready(vec![], &[]), Some("Codex 0.179.0"), None, vec![]);
+        codex.agents.runner = Runner::Codex;
+        shot("direct-codex", "settings", TALL, false, None, codex);
         shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));

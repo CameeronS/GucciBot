@@ -99,7 +99,7 @@ const Direct = ({ agents }) => html`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
       : html`<span class="looking" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
-  <div class="row about">Only the bots themselves. The threads they start still run in T3\u00a0Code.</div>`;
+  <div class="row about">Only the bots themselves. The threads they start still run in T3\u00a0Code.${agents.runner === "codex" && " With Codex, bots can’t run commands\u00a0themselves."}</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {

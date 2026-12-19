@@ -206,7 +206,7 @@ async fn a_reply_comes_in_pieces_and_ends() {
 async fn pictures_and_another_model_go_along() {
     let (fake, mut session) = Fake::bot(&["hello"]).await;
     session.commands.send(Command::Use(BrainModel { fast_option: None, ..model("gpt-6-luna") })).unwrap();
-    let image = ChatImage { data: (*b"abc").into(), mime_type: "image/png".into(), name: "a.png".into() };
+    let image = ChatImage { data: (*b"abc").into(), mime_type: "image/png", name: "a.png".into() };
     session.commands.send(Command::Say { text: String::new(), images: vec![image] }).unwrap();
     turn(&mut session).await;
     let said = fake.got("turn/start").remove(0);

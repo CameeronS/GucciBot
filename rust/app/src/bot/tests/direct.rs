@@ -331,6 +331,10 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     ask(&world, "Tell the dashboard thread to make the header blue.").await;
     println!("  told: {:?}", world.sent_to("dash"));
     assert!(world.sent_to("dash")[0].to_lowercase().contains("blue"));
+    ask(&world, "That's all for the dashboard. Back to you, T3Bot.").await;
+    // Its news would go before whatever follows a stopped reply.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    eventually(&world, "the news to be told", View::can_submit).await;
 
     let before = world.view().lines.len();
     world.submit("Tell me a story of three hundred words about a ship.");
@@ -338,13 +342,13 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     let start = Instant::now();
     world.act(Act::Stop);
     eventually(&world, "the stop", View::can_submit).await;
-    println!("stopped after {:.1?}", start.elapsed());
+    println!("stopped after {:.1?} at: {}", start.elapsed(), last(&world.view()));
     ask(&world, "Just say okay.").await;
 
     world.open();
     eventually(&world, "the next start", View::can_submit).await;
     ask(&world, "What was the thread you started called?").await;
-    assert!(last(&world.view()).to_lowercase().contains("login"));
+    eventually(&world, "its memory", |view| last(view).to_lowercase().contains("login")).await;
 
     world.act(Act::RunWith { runner: Runner::T3Code });
     eventually(&world, "T3 Code", |view| view.agents.runner == Runner::T3Code && view.can_submit()).await;

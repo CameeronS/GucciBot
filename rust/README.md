@@ -52,33 +52,38 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 ## Bots outside T3 Code
 
-A build can also run the bots themselves without T3 Code. Each bot is then a Claude Code conversation that T3Bot runs,
-and the threads it starts are still ordinary T3 Code threads. The releases don't have this: it's behind the `direct`
+A build can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
+conversation that T3Bot runs, and the threads it starts are still ordinary T3 Code threads. The releases don't have this: it's behind the `direct`
 feature, and a build that has it never updates itself, since a release would take it away.
 
 ```sh
 T3BOT_DIRECT=1 ../scripts/build-app.sh                 # an app that has it
-cargo test --features direct                           # with a made-up claude
-cargo test -p t3bot --features direct direct::live -- --ignored --nocapture # with the real one, for a minute
+cargo test --features direct                           # with a made-up claude and codex
+cargo test -p t3bot --features direct direct::live -- --ignored --nocapture --test-threads 1 # with the real ones
 ```
 
-**Settings → General → Run bots with** chooses the route. T3 Code stays the default, and no `claude` starts until the
-user picks the other one. Each bot has a conversation on both routes and goes on where it was after a switch. If
-Claude Code is missing, signed out or too different, the app says so and offers **Use T3 Code**.
+**Settings → General → Run bots with** chooses T3 Code, Claude Code or Codex. T3 Code stays the default, and no
+`claude` or `codex` starts until the user picks it. Each bot has a conversation with each of them and goes on where it
+was after a switch. If the one chosen is missing, signed out or too different, the app says so and offers
+**Use T3 Code**.
 
-- It starts the `claude` the user installed, with the login that already has. T3Bot never signs in, and never reads or
-  keeps a login. `T3BOT_CLAUDE` names another program to use.
+- It starts the `claude` or `codex` the user installed, with the login that already has. T3Bot never signs in, and never
+  reads or keeps a login. `T3BOT_CLAUDE` and `T3BOT_CODEX` name other programs to use.
 - A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
-  that has to be there, and Claude Code never gets the key to it. Threads start with their project's own model and
+  that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.
 - A bot may use those tools and the web. For anything else the window shows the whole request with **Allow once** and
   **Decline**.
+- With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
+  can't be told to ignore them. Editing a file still asks. Codex also keeps the tools a conversation began with, so one
+  that began without T3 Code gets a single tool that passes calls on.
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
-  once, and one that's idle for five minutes is closed until it's needed. Each takes about 215 MB.
+  once, and one that's idle for five minutes is closed until it's needed. A Claude Code
+  takes about 215 MB, and a Codex under 100.
 - The same bots on every computer needs T3 Code's route.
 
-`core/src/direct.rs` says what an agent is. `direct/claude.rs` runs Claude Code, `direct/threads.rs` keeps the
-conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
+`core/src/direct.rs` says what an agent is. `direct/claude.rs` and `direct/codex.rs` run the two there are, `direct/threads.rs`
+keeps the conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
 are to the bots, and `core/tests/providers.rs` holds both to the same rules.
 
 ## Who started a thread
