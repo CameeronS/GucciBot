@@ -162,6 +162,7 @@ impl Bots {
                 let text = format!("{}{what}: “{}”", answer.from, answer.text);
                 lines.push(Line {
                     id: state.last_line,
+                    created_at: None,
                     kind: t3bot_core::brain::Kind::Note,
                     text,
                     images: vec![],

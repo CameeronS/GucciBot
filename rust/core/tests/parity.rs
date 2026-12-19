@@ -195,7 +195,7 @@ fn conversation() {
             let text = match line.kind {
                 brain::Kind::SentThread(_) => format!("Sent: “{}”", line.text),
                 brain::Kind::Sent(to) => format!("Sent to {to}: “{}”", line.text),
-                brain::Kind::Reply => speech_text::spoken(&line.text),
+                brain::Kind::Reply | brain::Kind::News(_) => speech_text::spoken(&line.text),
                 _ => line.text,
             };
             if !user

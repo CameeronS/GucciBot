@@ -88,6 +88,7 @@ pub struct Picture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
+    pub created_at: Option<String>,
     /// Stays the same while the line grows.
     pub id: u64,
     pub kind: t3bot_core::brain::Kind,

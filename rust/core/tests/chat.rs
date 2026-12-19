@@ -62,7 +62,7 @@ fn messages(server: &TestServer) -> Vec<String> {
 }
 
 fn message(role: &str, run: &str, text: &str) -> Message {
-    Message { role: role.into(), run_id: Some(run.into()), text: text.into() }
+    Message { created_at: None, role: role.into(), run_id: Some(run.into()), text: text.into() }
 }
 
 fn texts(lines: &[Line]) -> Vec<&str> {
@@ -543,6 +543,7 @@ fn conversation_shows_what_was_passed_on_but_not_the_news_itself() {
         |_| vec![],
     );
     assert_eq!(texts(&lines), ["Tell Bob hi", "Hi.", "Bob says hi back."]);
+    assert_eq!(lines[2].kind, brain::Kind::News("Bob".into()));
 }
 
 #[test]
@@ -963,4 +964,26 @@ fn display_keeps_code_and_long_forwards_separate_from_speech() {
     assert_eq!(texts(&rows), [code, body.trim()]);
     assert_eq!(rows[1].kind, brain::Kind::Sent("Potato".into()));
     assert_eq!(t3bot_core::speech_text::spoken(&orders::read(&text, true).speech), "Try this. I left some code in the thread.");
+}
+
+#[tokio::test]
+async fn live_replies_keep_the_same_markdown_and_boundaries_as_history() {
+    let server = TestServer::scripted(|request| {
+        if !is_following(request) {
+            return None;
+        }
+        result(json!({
+            "thread": {"status": "completed", "latestRunId": "turn"},
+            "items": [
+                {"type":"assistant_message", "runId":"turn", "text":"**Ready.**", "createdAt":"2026-03-10T10:00:00Z"},
+                {"type":"assistant_message", "runId":"turn", "text":"Try this.\n\n```rust\nlet a = 1;\n```"}
+            ]
+        }))
+    })
+    .await;
+    let mut heard = vec![];
+    let answer = bot(&server).ask("Code?", &Input::Spoken, Context::default(), |event| heard.push(event)).await.unwrap();
+    assert_eq!(texts(&answer.display), ["**Ready.**", "Try this.\n\n```rust\nlet a = 1;\n```"]);
+    assert_eq!(answer.display[0].created_at.as_deref(), Some("2026-03-10T10:00:00Z"));
+    assert_eq!(heard, ["Ready.", "Try this.", "I left some code in the thread."].map(|s| Event::Sentence(s.into())));
 }
