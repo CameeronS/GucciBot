@@ -478,8 +478,14 @@ fn only_an_answer_of_its_own_brings_the_user_back_to_the_bot() {
         ("", false),
     ] {
         let orders = orders::read(reply, true).orders;
-        let outcome =
-            brain::Outcome { text: reply.into(), ending: Ending::Finished, orders, run: None, began: jiff::Timestamp::MIN };
+        let outcome = brain::Outcome {
+            display: vec![],
+            text: reply.into(),
+            ending: Ending::Finished,
+            orders,
+            run: None,
+            began: jiff::Timestamp::MIN,
+        };
         assert_eq!(outcome.is_for_bot(), is_own, "{reply}");
     }
 }
@@ -518,7 +524,7 @@ fn history_reads_as_one_line_per_message() {
         ],
         |_| vec![],
     );
-    assert_eq!(texts(&lines), ["Start it", "I'll start it.", "Done.", "Thanks"]);
+    assert_eq!(texts(&lines), ["Start it", "I'll start [it](t3-thread://x).", "Done.", "Thanks"]);
     assert_eq!(
         lines.iter().map(|line| line.kind == t3bot_core::brain::Kind::User).collect::<Vec<_>>(),
         [true, false, false, true]
@@ -946,4 +952,15 @@ async fn what_was_read_is_told_to_the_bot_but_not_shown_as_the_users_words() {
     let history = [message("user", "r", &told), message("assistant", "r", "Scout is idle.")];
     assert_eq!(texts(&brain::lines(&history, |_| vec![])), ["Scout is idle."]);
     assert_eq!(orders::read("(read Scout)\nLet me look.", true).orders, [Order::Read("Scout".into())]);
+}
+
+#[test]
+fn display_keeps_code_and_long_forwards_separate_from_speech() {
+    let code = "Try this.\n\n```rust\nlet a = 1;\n```";
+    let body = "More details.\n".repeat(100);
+    let text = format!("{code}\n(send Potato)\n{body}");
+    let rows = brain::lines(&[message("assistant", "1", &text)], |_| vec![]);
+    assert_eq!(texts(&rows), [code, body.trim()]);
+    assert_eq!(rows[1].kind, brain::Kind::Sent("Potato".into()));
+    assert_eq!(t3bot_core::speech_text::spoken(&orders::read(&text, true).speech), "Try this. I left some code in the thread.");
 }

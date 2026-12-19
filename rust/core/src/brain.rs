@@ -22,7 +22,7 @@ use crate::{
     overview::{Contact, Report},
     provider::{Capabilities, NewThread, Provider},
     roster::{ORIGINAL_NAME, Profile, Team},
-    speech_text::{self, SentenceFeed},
+    speech_text::SentenceFeed,
     tag, voices,
     watcher::News,
 };
@@ -69,6 +69,7 @@ const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
+    pub display: Vec<Line>,
     pub text: String,
     pub ending: Ending,
     pub orders: Vec<Order>,
@@ -118,7 +119,14 @@ impl Outcome {
     fn then(self, later: Outcome) -> Outcome {
         let text = [self.text, later.text].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
         let orders = [self.orders, later.orders].concat();
-        Outcome { text, ending: later.ending, orders, run: later.run, began: self.began }
+        Outcome {
+            display: [self.display, later.display].concat(),
+            text,
+            ending: later.ending,
+            orders,
+            run: later.run,
+            began: self.began,
+        }
     }
 
     /// Whether the bot took the user's words as meant for itself, instead of for a thread or for nobody.
@@ -842,7 +850,7 @@ impl Brain {
             };
             run = run.or_else(|| now.latest_run_id.clone());
             let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
-            let text = written.map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
+            let text = written.clone().map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
             let can = client.can();
             let is_waiting = now.pending_request_count.unwrap_or(0) > 0;
             if is_waiting && can.asks_here && !has_asked {
@@ -867,7 +875,11 @@ impl Brain {
                 can.is_quick
             };
             if ended {
-                return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run, began });
+                let display = written
+                    .flat_map(|message| lines(std::slice::from_ref(message), |_| vec![]))
+                    .filter(|line| line.kind == Kind::Reply)
+                    .collect();
+                return Ok(Outcome { display, text, ending: Ending::of(&now), orders: reply.orders, run, began });
             }
             // The t3 command takes a third of a second per check, which is pause enough.
             let is_long = Timestamp::now().duration_since(began) > SignedDuration::from_secs(15);
@@ -1215,7 +1227,7 @@ pub fn lines(messages: &[Message], images: impl Fn(&str) -> Vec<ChatImage>) -> V
         }
         let reply = (!is_user).then(|| orders::read(&message.text, true));
         let text = match &reply {
-            Some(reply) => speech_text::spoken(&reply.speech),
+            Some(reply) => reply.speech.trim_matches('\n').to_owned(),
             None => said(&message.text).to_string(),
         };
         if !is_user && after(&text, NOT_FOR_ME).is_some() {

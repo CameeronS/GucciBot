@@ -7,6 +7,7 @@ import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Markdown } from "./markdown.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -232,8 +233,8 @@ function Line({ line, previous, pause, bot, bots }) {
         <${Icon} name=${open ? "down" : "chevron"} size=${14} />Sent to ${name}
         ${!open && html`<span>${line.text}</span>`}
       </button>`}
-      ${sent ? open && html`<p>${line.text}</p>` : line.text && html`<${Fold} pause=${pause}>
-        <p>${mine ? html`<${Tagged} text=${line.text} bots=${bots} />` : line.text}</p>
+      ${sent ? open && html`<${Markdown} text=${line.text} />` : line.text && html`<${Fold} pause=${pause}>
+        ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>` : html`<${Markdown} text=${line.text} />`}
       <//>`}
     </div>
   </div>`;

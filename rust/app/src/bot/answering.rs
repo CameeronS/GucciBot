@@ -276,10 +276,26 @@ impl Bots {
                     }
                 }
             }
-            answer.is_some()
+            answer
         };
-        let (outcome, wrote) = tokio::join!(ask(feed), show);
+        let (outcome, answer) = tokio::join!(ask(feed), show);
         let outcome = outcome?;
+        let wrote = !outcome.display.is_empty();
+        if self.now().current() == speaker {
+            let state = &mut *self.change();
+            let mut rows = outcome.display.iter();
+            if let Some(line) = state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
+                if let Some(first) = rows.next() {
+                    line.text.clone_from(&first.text);
+                    line.kind.clone_from(&first.kind);
+                } else {
+                    state.view.lines.retain(|line| Some(line.id) != answer);
+                }
+            }
+            for row in rows {
+                state.add_line(row.kind.clone(), &row.text, vec![]);
+            }
+        }
         match outcome.ending {
             Ending::Finished | Ending::Working => {}
             Ending::Asking => {
