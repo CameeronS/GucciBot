@@ -43,7 +43,7 @@ async fn a_message_sent_while_a_chat_opens_goes_out_once_it_is_there() {
     open(&world).await;
     world.submit("One more thing");
     let view = world.wait("the message", |view| view.draft.text.is_empty() && view.draft.revision > 0).await;
-    assert!(view.lines.is_empty());
+    assert_eq!(texts(&view), ["Hello", "Okay."]);
     opened(&world).await;
     let view = world.wait("the reply", |view| view.can_submit() && view.lines.len() == 4).await;
     assert_eq!(texts(&view), ["Hello", "Okay.", "One more thing", "Okay."]);

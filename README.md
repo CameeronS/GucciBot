@@ -222,6 +222,20 @@ each other first. Drop more bots on a team to add them. To only
 keep the sidebar tidy, choose the **New Group** button next to **New Bot** and drag bots in. Double-click a name to
 change it. Right-click it to turn a group into a team, or to ungroup the bots.
 
+### Read older messages
+
+Scroll to the top of a chat and choose **Load earlier**. The message you were reading stays in place.
+When you return to a bot, T3Bot shows the latest page saved on this computer while it checks for new replies.
+The saved page includes text and image counts. It leaves out image previews.
+
+- **T3 Code** can read back to the start of the thread when connected through **Settings**.
+  The `t3` command alone can only return the latest messages.
+- **Claude Code and Codex** can show the history T3Bot saved locally when it ran them directly.
+  While either runs the bot, the T3 Code portion is limited to the local copy, up to 400 messages.
+  Switch back to T3 Code and connect to read further.
+
+Reading older messages leaves the agent's context and compaction alone.
+
 ### Make it fast
 
 For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from

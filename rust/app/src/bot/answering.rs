@@ -572,6 +572,7 @@ impl Bots {
         } else if wrote {
             self.notice(&speaker, Attention::Message);
         }
+        self.save_reply(&speaker);
         tell();
         Ok((outcome, delivered))
     }

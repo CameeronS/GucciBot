@@ -8,6 +8,7 @@ mod bots;
 #[cfg(feature = "direct")]
 mod direct;
 mod draft;
+mod history;
 mod icon;
 mod listening;
 mod mouth;
@@ -271,6 +272,8 @@ impl Bot {
             };
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
+            let current = state.view.roster.current().clone();
+            state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
             let bots = Rc::new(Bots {
                 microphone: Microphone::new(setup.senses.line.clone()),
@@ -376,6 +379,7 @@ struct Turn {
 }
 
 struct State {
+    pages: HashMap<String, history::Pages>,
     /// What the screens show. The draft in it is the current bot's.
     view: View,
     /// The other bots' unsent messages, and the threads they're for.
@@ -459,6 +463,7 @@ impl State {
     fn new(view: View) -> Self {
         Self {
             view,
+            pages: HashMap::new(),
             drafts: HashMap::new(),
             shortcut: String::new(),
             watches: None,
@@ -669,6 +674,7 @@ impl Bots {
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 let mut view = state.view.clone();
+                view.earlier = state.earlier();
                 view.remote_bots =
                     view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
                 view
@@ -820,10 +826,12 @@ impl Bots {
         if let Some(connection) = connection {
             self.watch(connection);
         }
-        let lines = self.history(&brain).await;
+        let lines = self.history(&current.id, &brain).await;
         {
             let state = &mut *self.change();
-            state.view.lines = lines;
+            if let Some(lines) = lines {
+                state.view.show_lines(&current.id, lines);
+            }
             state.brain = Some(brain.clone());
             let missing = [state.mouth.as_ref().err(), state.ears.as_ref().err().filter(|_| state.view.has_microphone)];
             let missing: Vec<_> = missing.into_iter().flatten().map(Error::to_string).collect();
@@ -893,10 +901,7 @@ impl Bots {
         self.change().ears = ears;
     }
 
-    /// What was said before, or nothing when T3 Code can't say. Put it in the view before the next await, or its
-    /// pictures get lost.
-    async fn history(&self, brain: &Brain) -> Vec<Line> {
-        let history = brain.history().await.unwrap_or_default();
+    fn display(&self, history: Vec<brain::Line>) -> Vec<Line> {
         let mut lines = vec![];
         for brain::Line { created_at, mut kind, text, input, image_count } in history {
             if let brain::Kind::SentThread(id) = &mut kind
@@ -1153,6 +1158,7 @@ impl Bots {
             Act::HangUp => self.hang_up(),
             Act::ToggleMute => self.toggle_mute(),
             Act::TalkTo { thread } => self.talk_to(thread),
+            Act::LoadEarlier { id } => self.load_earlier(id),
             Act::SwitchTo { id } => self.open_chat(&id),
             Act::PutThrough { id } => self.switch_to(&id),
             Act::Make { name, job, voice, appearance } => {

@@ -845,6 +845,55 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
 }
 
 #[tokio::test]
+async fn every_turn_of_a_saved_chat_can_be_read_after_a_restart() {
+    use t3bot_core::brain::Brain;
+
+    let mut setup = Setup::usual();
+    let (initial, program) = setup.busy().await;
+    program.says(Happening::Finished(Ending::Completed));
+    let thread = initial.thread_id;
+    until(&setup.direct, &thread, |now| now.thread.status == "completed").await;
+    let file = setup.folder.path().join("threads").join(format!("{thread}.json"));
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut messages: Vec<_> = (0..70)
+        .flat_map(|i| {
+            let run = i.to_string();
+            [
+                json!({"role":"user","run":run,"text":format!("Question {i}")}),
+                json!({"role":"assistant","run":run,"text":format!("Answer {i}")}),
+            ]
+        })
+        .collect();
+    messages.push(json!({"role":"assistant","run":"69","text":"Follow-up"}));
+    saved["messages"] = json!(messages);
+    for provider in ["claude", "codex"] {
+        saved["model"]["provider"] = provider.into();
+        fs::write(&file, saved.to_string()).unwrap();
+        let bot = Brain::new(
+            setup.restarted() as Arc<dyn Provider>,
+            model("sonnet"),
+            Some(thread.clone()),
+            None,
+            "Bot",
+            "",
+            setup.project.clone(),
+        );
+        let mut page = bot.history_page().await.unwrap();
+        assert!(page.earlier.is_some());
+        let mut lines = vec![];
+        loop {
+            assert!(page.lines[0].text.starts_with("Question"));
+            lines.extend(page.lines.into_iter().rev().map(|line| line.text));
+            let Some(cursor) = page.earlier else { break };
+            page = bot.earlier(&cursor).await.unwrap();
+        }
+        let expected = messages.iter().map(|message| message["text"].as_str().unwrap()).collect::<Vec<_>>();
+        lines.reverse();
+        assert_eq!(lines, expected);
+    }
+}
+
+#[tokio::test]
 async fn a_bots_conversations_are_one_chat_and_start_over_together() {
     use t3bot_core::{
         brain::{Brain, Kind},

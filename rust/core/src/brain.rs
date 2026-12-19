@@ -13,6 +13,9 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::sync::mpsc::UnboundedReceiver;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
+mod history;
+pub use history::{HistoryCursor, HistoryPage, PAGE_BYTES, PAGE_TURNS};
+
 use crate::{
     Error, Result,
     brain_model::BrainModel,
@@ -217,7 +220,7 @@ impl Input {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "name", rename_all = "camelCase")]
 pub enum Kind {
     User,
@@ -568,16 +571,12 @@ impl Brain {
         Ok(thread)
     }
 
-    /// The conversation so far, without the instructions the app sends by itself.
+    /// Just the latest page, for callers that don't scroll.
     pub async fn history(&self) -> Result<Vec<Line>> {
-        let (client, thread) = {
-            let state = self.state();
-            (state.client.clone(), state.thread_id.clone())
-        };
-        let Some(thread) = thread else { return Ok(self.with_others(vec![])) };
-        let Snapshot { thread: now, mut messages, .. } =
-            client.show(&self.at(&thread), SHOWN).await.map_err(|error| self.seen_afar(error))?;
-        self.keep(&thread, &now, &mut messages);
+        Ok(self.history_page().await?.lines)
+    }
+
+    fn display(&self, messages: Vec<Message>) -> Vec<Line> {
         // Several messages with images can now share a run. Count from the end since either history or
         // the preview cache may have dropped older messages.
         let mut remaining = HashMap::new();
@@ -589,15 +588,12 @@ impl Brain {
                 *remaining.entry(run.clone()).or_insert(0usize) += 1;
             }
         }
-        let lines = {
-            let state = self.state();
-            conversation(messages, |run| {
-                let count = remaining.get_mut(run).unwrap();
-                *count -= 1;
-                state.recent_images.get(run, *count)
-            })
-        };
-        Ok(self.with_others(lines))
+        let state = self.state();
+        conversation(messages, |run| {
+            let count = remaining.get_mut(run).unwrap();
+            *count -= 1;
+            state.recent_images.get(run, *count)
+        })
     }
 
     /// These lines of this conversation along with those of the bot's others, and where one took over from another.
@@ -779,7 +775,7 @@ impl Brain {
     async fn deliver(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
         let thread = &self.open(thread).await?;
         self.state().last_active = Timestamp::now();
-        let earlier = self.earlier(&thread.id, &message, !images.is_empty());
+        let earlier = self.handoff(&thread.id, &message, !images.is_empty());
         if let Some((_, history)) = &earlier {
             message += &format!("\n\n[{EARLIER_HEADING}]\n{history}");
         }
@@ -810,7 +806,7 @@ impl Brain {
 
     /// What the thread hasn't heard yet of the bot's other conversations, for the end of a message from the user, and
     /// what it will have heard then. Nothing where whatever runs the thread sees to that itself.
-    fn earlier(&self, thread: &str, message: &str, has_images: bool) -> Option<(handoff::Told, String)> {
+    fn handoff(&self, thread: &str, message: &str, has_images: bool) -> Option<(handoff::Told, String)> {
         let Past { others, kept, .. } = self.state().past.clone()?;
         let kept = kept.filter(|_| user_words(message).is_some())?;
         let budget = if has_images { handoff::BUDGET_WITH_IMAGES } else { handoff::BUDGET };

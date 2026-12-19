@@ -251,6 +251,7 @@ pub enum Answer {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
+    pub earlier: Option<Earlier>,
     pub phase: Phase,
     /// The current bot's conversation.
     pub lines: Vec<Line>,
@@ -320,10 +321,27 @@ fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
     now
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Earlier {
+    Ready,
+    Loading,
+    Failed,
+}
+
 impl View {
+    pub fn lines_for(&mut self, id: &str) -> Option<&mut Vec<Line>> {
+        match &mut self.glance {
+            Some(glance) if glance.bot == id => glance.lines.as_mut(),
+            _ if self.roster.current().id == id => Some(&mut self.lines),
+            _ => None,
+        }
+    }
+
     pub fn new(roster: Roster) -> Self {
         Self {
             phase: Phase::Loading("Starting up…".into()),
+            earlier: None,
             lines: vec![],
             glance: None,
             problem: None,
@@ -596,7 +614,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 41 } else { 40 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 43 } else { 42 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -606,6 +624,7 @@ impl Serialize for View {
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
+        view.serialize_field("earlier", &self.earlier)?;
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
@@ -648,6 +667,9 @@ impl Serialize for View {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Act {
+    LoadEarlier {
+        id: String,
+    },
     LaunchAtLogin {
         enabled: bool,
     },
