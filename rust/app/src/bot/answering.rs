@@ -4,16 +4,17 @@ use std::{pin::pin, rc::Rc, time::Duration};
 
 use t3bot_core::{
     Error, Result,
-    brain::{Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome},
+    brain::{Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome},
     deletion::{self, Deletion},
+    overview::Contact,
     place::COMPUTER,
     roster::Profile,
     speed::Speed,
 };
 use tokio::{sync::mpsc, time::sleep};
 
-use super::{Bots, Change, ORIGINAL_NAME, ordering::Undelivered};
-use crate::view::{Attention, Phase, Picture};
+use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered};
+use crate::view::{Attention, Phase, Picture, Queued};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -26,11 +27,12 @@ pub struct Message {
     pictures: Vec<Picture>,
     /// The bot whose draft it was.
     drafted_for: String,
+    contact: Option<Contact>,
 }
 
 impl Message {
     pub fn spoken(text: String) -> Self {
-        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new() }
+        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new(), contact: None }
     }
 
     fn is_spoken(&self) -> bool {
@@ -39,36 +41,106 @@ impl Message {
 }
 
 impl Bots {
+    fn typed(&self, state: &State, text: &str, pictures: &[Picture], contact: &Option<Contact>) -> Result<Message> {
+        let bot = state.view.roster.current();
+        if !pictures.is_empty() {
+            if !state.brain.as_ref().is_some_and(|brain| brain.can().images) {
+                return Err(Error::new("Connect to T3 Code in Settings to send images."));
+            }
+            if contact.as_ref().is_some_and(|contact| contact.thread.environment.is_some()) {
+                return Err(Error::new(format!("T3 Code can only send images to threads on this {COMPUTER}.")));
+            }
+            // The bot gets them first, and T3 Code doesn't take them to another machine.
+            if bot.home.is_some() {
+                let name = &bot.name;
+                return Err(Error::new(format!(
+                    "T3 Code can only send images to threads on this {COMPUTER}, and {name} lives on another."
+                )));
+            }
+        }
+        let kept = self.shown.images.lock().unwrap();
+        let images = pictures
+            .iter()
+            .map(|picture| kept.get(&picture.id).cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(|| Error::new("An image is missing. Attach it again before sending."))?;
+        Ok(Message {
+            text: text.trim().into(),
+            input: Input::Typed(images),
+            pictures: pictures.to_vec(),
+            drafted_for: bot.id.clone(),
+            contact: contact.clone(),
+        })
+    }
+
     pub(super) fn submit(self: &Rc<Self>) {
         let message = {
             let state = &mut *self.change();
-            let takes_images = state.brain.as_ref().is_some_and(|brain| brain.can().images);
-            let (bot, view) = (state.current().to_string(), &mut state.view);
-            if !view.can_submit() || !view.draft.can_send() || state.brain.is_none() {
+            let view = &state.view;
+            if state.brain.is_none()
+                || view.glance.is_some()
+                || !view.draft.can_send()
+                || !(view.can_submit() || view.can_queue())
+            {
                 return;
             }
-            if !view.draft.images.is_empty() {
-                if !takes_images {
-                    view.problem = Some("Connect to T3 Code in Settings to send images.".into());
+            let message = match self.typed(state, &view.draft.text, &view.draft.images, &view.contact) {
+                Ok(message) => message,
+                Err(error) => {
+                    state.view.problem = Some(error.to_string());
                     return;
                 }
-                if view.contact.as_ref().is_some_and(|contact| contact.thread.environment.is_some()) {
-                    view.problem = Some(format!("T3 Code can only send images to threads on this {COMPUTER}."));
-                    return;
-                }
-                // The bot gets them first, and T3 Code doesn't take them to another machine.
-                if view.roster.current().home.is_some() {
-                    let name = &view.roster.current().name;
-                    view.problem =
-                        Some(format!("T3 Code can only send images to threads on this {COMPUTER}, and {name} lives on another."));
-                    return;
-                }
+            };
+            let view = &mut state.view;
+            if view.can_queue() {
+                view.draft.queued.push(Queued {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    text: std::mem::take(&mut view.draft.text),
+                    images: message.pictures,
+                    contact: message.contact,
+                });
+                view.draft.clear();
+                return;
             }
             view.draft.is_sending = true;
-            let pictures = view.draft.images.clone();
-            let kept = self.shown.images.lock().unwrap();
-            let images = pictures.iter().filter_map(|picture| kept.get(&picture.id).cloned()).collect();
-            Message { text: view.draft.text.trim().into(), input: Input::Typed(images), pictures, drafted_for: bot }
+            if state.deletion.is_none() {
+                view.draft.is_paused = false;
+            }
+            message
+        };
+        self.reply(message);
+    }
+
+    pub(super) fn resume_queue(self: &Rc<Self>) {
+        {
+            let state = &mut *self.change();
+            if state.deletion.is_some() || state.view.glance.is_some() || !state.view.draft.is_paused {
+                return;
+            }
+            state.view.draft.is_paused = false;
+        }
+        self.speak_up_when_quiet();
+    }
+
+    fn send_next(self: &Rc<Self>) {
+        let message = {
+            let state = &mut *self.change();
+            let draft = &state.view.draft;
+            let Some(next) = draft.queued.first() else { return };
+            if draft.is_paused || state.brain.is_none() {
+                return;
+            }
+            let message = match self.typed(state, &next.text, &next.images, &next.contact) {
+                Ok(message) => message,
+                Err(error) => {
+                    state.view.problem = Some(error.to_string());
+                    state.view.draft.pause_queue();
+                    return;
+                }
+            };
+            let draft = &mut state.view.draft;
+            draft.pending = Some(draft.queued.remove(0));
+            message
         };
         self.reply(message);
     }
@@ -99,6 +171,7 @@ impl Bots {
                 let state = &mut *this.change();
                 if let Some(draft) = state.draft_of(&message.drafted_for) {
                     draft.is_sending = false;
+                    draft.pause_queue();
                 }
                 state.view.problem = Some(error.to_string());
             } else {
@@ -107,6 +180,16 @@ impl Bots {
             this.settle();
             Ok(())
         });
+    }
+
+    async fn check_queue(brain: &Brain) -> Result<()> {
+        let Some(thread) = brain.thread() else { return Ok(()) };
+        let now = brain.look(&thread).await?;
+        if now.thread.pending_request_count.unwrap_or(0) > 0 {
+            let place = if brain.can().asks_here { "here" } else { "in T3 Code" };
+            return Err(Error::new(format!("Answer the question {place} before resuming the queue.")));
+        }
+        Ok(())
     }
 
     async fn converse(self: &Rc<Self>, message: &mut Message) -> Result<()> {
@@ -147,7 +230,8 @@ impl Bots {
                     state.view.contact = None;
                 }
             }
-            let (contact, overview) = (state.view.contact.clone(), state.overview.clone());
+            let contact = if message.is_spoken() { state.view.contact.clone() } else { message.contact.clone() };
+            let overview = state.overview.clone();
             (brain, speaker, voice, others, team, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
@@ -172,6 +256,9 @@ impl Bots {
                 interruption,
             };
             let informed = Context { overview: report.as_ref(), ..context.clone() };
+            if self.now().view.draft.pending.is_some() {
+                Self::check_queue(&brain).await?;
+            }
             match brain.ask(text, input, informed, |event| _ = events.send(event)).await {
                 Err(Error::SignedOut) => {
                     self.sign_out();
@@ -235,7 +322,9 @@ impl Bots {
                         let Some(message) = message else { continue };
                         let state = &mut *self.change();
                         state.add_line(Kind::User, &message.text, message.pictures.clone());
-                        if let Some(draft) = state.draft_of(&message.drafted_for) {
+                        if let Some(draft) = state.draft_of(&message.drafted_for)
+                            && draft.pending.take().is_none()
+                        {
                             draft.clear();
                         }
                     }
@@ -299,6 +388,7 @@ impl Bots {
         match outcome.ending {
             Ending::Finished | Ending::Working => {}
             Ending::Asking => {
+                self.change().view.draft.pause_queue();
                 let request = "I need your answer in T3 Code before I can carry on.";
                 if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
@@ -365,6 +455,7 @@ impl Bots {
         }
         let state = &mut *self.change();
         state.view.is_hearing_speech = false;
+        state.view.draft.pause_queue();
         state.all_drafts().for_each(|draft| draft.is_sending = false);
     }
 
@@ -398,6 +489,7 @@ impl Bots {
         }
         // Anything else said now could make their yes mean something else.
         if self.now().deletion.is_some() {
+            self.change().view.draft.pause_queue();
             return self.wait_for_answer();
         }
         let next = self.change().put_through.take();
@@ -421,6 +513,8 @@ impl Bots {
             self.pass_on_answer();
         } else if has_news {
             self.announce();
+        } else {
+            self.send_next();
         }
     }
 

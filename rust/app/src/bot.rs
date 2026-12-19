@@ -594,8 +594,11 @@ impl Bots {
                 let state = self.now();
                 let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
                 let glanced = state.view.glance.iter().flat_map(|glance| &glance.lines).flatten();
-                let pictures =
-                    state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(drafts.map(|draft| &draft.images));
+                let unsent = drafts.flat_map(|draft| {
+                    let queued = draft.queued.iter().chain(&draft.pending).map(|message| &message.images);
+                    std::iter::once(&draft.images).chain(queued)
+                });
+                let pictures = state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(unsent);
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 state.view.clone()
@@ -660,7 +663,10 @@ impl Bots {
             mouth.stop();
         }
         state.brain = None;
-        state.all_drafts().for_each(|draft| (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None));
+        for draft in state.all_drafts() {
+            (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
+            draft.pause_queue();
+        }
         (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
         state.view.phase = Phase::Broken("Something went wrong inside T3Bot. Try again to start over.".into());
     }
@@ -1006,7 +1012,20 @@ impl Bots {
                     draft.text = text;
                 }
             }
-            Act::Submit => self.submit(),
+            Act::Submit { bot } => {
+                if bot == current {
+                    self.submit();
+                }
+            }
+            Act::EditQueued { id } => self.edit_queued(&id),
+            Act::RemoveQueued { id } => {
+                self.change().view.draft.remove_queued(&id);
+            }
+            Act::ResumeQueue { bot } => {
+                if bot == current {
+                    self.resume_queue();
+                }
+            }
             Act::RemoveImage { id } => self.change().view.draft.images.retain(|image| image.id != id),
             Act::DismissDraftProblem => self.change().view.draft.problem = None,
             Act::Stop => self.stop(),

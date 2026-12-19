@@ -5,6 +5,7 @@
 mod direct;
 mod labels;
 mod pretend;
+mod queue;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
@@ -393,8 +394,8 @@ impl World {
 
     fn submit(&self, text: &str) {
         let bot = self.bot().view().roster.current().id.clone();
-        self.act(Act::Type { bot, text: text.into() });
-        self.act(Act::Submit);
+        self.act(Act::Type { bot: bot.clone(), text: text.into() });
+        self.act(Act::Submit { bot });
     }
 
     /// Types this and waits until the bot is done with it.
@@ -597,7 +598,7 @@ async fn a_failed_send_keeps_the_draft() {
     assert!(view.can_submit() && view.lines.is_empty());
 
     world.threads.is_failing.store(false, SeqCst);
-    world.act(Act::Submit);
+    world.act(Act::Submit { bot: "first".into() });
     let view = world.wait("the answer", |view| view.can_submit() && view.lines.len() == 2).await;
     assert_eq!((texts(&view), &view.problem), (vec!["Are you there?", "Here."], &None));
 }
