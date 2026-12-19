@@ -241,7 +241,6 @@ impl Bot {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let ledger = saved.sync.unwrap_or_default();
             let labels = saved.labels.unwrap_or_default();
-            #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
             let mut state = State {
                 shortcut,
                 watches: saved.watches,
