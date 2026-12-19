@@ -34,7 +34,7 @@ const NESTED: &[&str] = &[
     "CODEX_TOOL_CALL_ID",
 ];
 /// What a bot does without. Codex runs the commands that the user's rules allow without asking, and can't be told to
-/// leave those rules out, so there's no shell. The rest would hand a bot the user's connected apps and their screen.
+/// leave those rules out, so there's no shell. The rest would hand a bot the user's connected apps, screen and pictures.
 /// A Codex that doesn't know one of these says so and ends, rather than leave it on.
 const LEFT_OUT: &[&str] = &[
     "apps",
@@ -43,10 +43,10 @@ const LEFT_OUT: &[&str] = &[
     "goals",
     "hooks",
     "image_generation",
-    "multi_agent",
     "plugins",
     "shell_tool",
     "unified_exec",
+    "view_image",
 ];
 /// What Codex calls T3Bot's tools.
 const GROUP: &str = "t3bot";
@@ -76,6 +76,8 @@ impl Codex {
         let mut command = Invocation::new(&self.executable);
         command.arg("app-server").current_dir(folder);
         LEFT_OUT.iter().for_each(|feature| _ = command.args(["--disable", feature]));
+        // A bot's helpers are threads in T3 Code, where the user sees them.
+        command.args(["-c", "agents.enabled=false"]);
         NESTED.iter().for_each(|name| _ = command.env_remove(name));
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -147,7 +149,8 @@ impl Agent for Codex {
                 ask(&mut program, START, thread).await?
             };
             // Whoever manages this computer may have decided otherwise.
-            if opened.approval_policy != "untrusted" || opened.approvals_reviewer != "user" {
+            let is_asking = opened.approval_policy == "untrusted" && opened.approvals_reviewer == "user";
+            if !is_asking || opened.sandbox["type"] != "readOnly" {
                 return Err(Error::new("Codex is set up so that it wouldn't ask you before it does something, so I left it."));
             }
             let conversation = opened.thread.id;
@@ -204,6 +207,7 @@ struct Opened {
     thread: Thread,
     approval_policy: Value,
     approvals_reviewer: String,
+    sandbox: Value,
 }
 
 #[derive(Deserialize)]
@@ -258,13 +262,22 @@ struct Running {
     changes: HashMap<String, Value>,
     turn: Turn,
     /// What it was told and hasn't answered yet, the oldest first.
-    said: VecDeque<Value>,
+    said: VecDeque<(Value, Place)>,
     /// What it wouldn't take during the turn, for after it.
     refused: Vec<Value>,
     /// The last message that came in pieces.
     streamed: String,
     /// Nobody is left to tell it anything, so it ends after its turn.
     is_leaving: bool,
+}
+
+/// Where a message goes.
+enum Place {
+    Own,
+    /// Into the turn that was going when it was sent.
+    Joining,
+    /// It couldn't join, so it got a turn of its own after that one.
+    After,
 }
 
 enum Turn {
@@ -314,7 +327,8 @@ impl Running {
                 if let Some((_, effort)) = self.model.fast_option.as_ref().and_then(|option| option.split_once('=')) {
                     turn["effort"] = effort.into();
                 }
-                self.start(turn);
+                let place = if matches!(self.turn, Turn::None) { Place::Own } else { Place::Joining };
+                self.start(turn, place);
             }
             Command::Reply { request, reply } => {
                 if let Some(id) = self.open.remove(&request) {
@@ -333,9 +347,9 @@ impl Running {
         }
     }
 
-    fn start(&mut self, turn: Value) {
+    fn start(&mut self, turn: Value, place: Place) {
         request(&self.program, SAY, turn.clone());
-        self.said.push_back(turn);
+        self.said.push_back((turn, place));
         if matches!(self.turn, Turn::None) {
             self.turn = Turn::Beginning { is_stopping: false };
         }
@@ -352,6 +366,9 @@ impl Running {
         let item = &params["item"];
         if method == "item/started" && item["type"] == "fileChange" {
             self.changes.insert(text(&item["id"]), item["changes"].clone());
+        }
+        if method == "item/fileChange/patchUpdated" {
+            self.changes.insert(text(&params["itemId"]), params["changes"].clone());
         }
         if method == "serverRequest/resolved" {
             let id = params["requestId"].to_string();
@@ -377,7 +394,7 @@ impl Running {
                 self.turn = Turn::None;
                 self.changes.clear();
                 self.tell(Happening::Finished(ending(&params["turn"])));
-                mem::take(&mut self.refused).into_iter().for_each(|turn| self.start(turn));
+                mem::take(&mut self.refused).into_iter().for_each(|turn| self.start(turn, Place::After));
             }
             _ => {}
         }
@@ -397,9 +414,14 @@ impl Running {
         if answer["id"] != SAY {
             return;
         }
-        let Some(turn) = self.said.pop_front().filter(|_| !answer["error"].is_null()) else { return };
-        if matches!(self.turn, Turn::Going(_)) {
-            return self.refused.push(turn);
+        let Some((turn, place)) = self.said.pop_front().filter(|_| !answer["error"].is_null()) else { return };
+        match (place, &self.turn) {
+            // The turn it was to join may have ended just before the answer.
+            (Place::Joining, Turn::None) => return self.start(turn, Place::After),
+            (Place::Joining, _) => return self.refused.push(turn),
+            // The turn before it is over, and the problem needs one to be told in.
+            (Place::After, _) => self.tell(Happening::Began),
+            (Place::Own, _) => {}
         }
         self.turn = Turn::None;
         self.tell(Happening::Finished(Ending::Failed(text(&answer["error"]["message"]))));
@@ -422,8 +444,8 @@ impl Running {
                 return self.program.send(json!({"id": id, "error": error}));
             }
         };
-        // Nobody can say yes to what they can't see.
-        let Some(input) = input else { return self.decide(id.clone(), Reply::Decline) };
+        // Nobody can say yes to what they can't see, or once nobody listens.
+        let Some(input) = input.filter(|_| !self.is_leaving) else { return self.decide(id.clone(), Reply::Decline) };
         self.open.insert(id.to_string(), id.clone());
         let about = params["reason"].as_str().map(String::from);
         self.tell(Happening::Asks(Request { id: id.to_string(), tool: tool.into(), input, about }));

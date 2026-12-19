@@ -76,8 +76,9 @@ was after a switch. If the one chosen is missing, signed out or too different, t
 - A bot may use those tools and the web. For anything else the window shows the whole request with **Allow once** and
   **Decline**.
 - With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
-  can't be told to ignore them. Editing a file still asks. Codex also keeps the tools a conversation began with, so one
-  that began without T3 Code gets a single tool that passes calls on.
+  can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
+  still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
+  that passes calls on.
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
   takes about 215 MB, and a Codex under 100.

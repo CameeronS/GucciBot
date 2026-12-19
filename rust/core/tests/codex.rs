@@ -156,15 +156,18 @@ async fn a_bot_gets_its_tools_and_the_web_and_nothing_else_of_the_users() {
     let tools = [0, 1].map(|at| (tools[at]["name"].as_str().unwrap(), tools[at]["deferLoading"].as_bool().unwrap()));
     assert_eq!(tools, [("list_threads", false), ("slow", true)]);
     let arguments = fake.lines("arguments");
-    for feature in ["shell_tool", "unified_exec", "apps", "plugins", "computer_use", "browser_use", "hooks"] {
+    for feature in ["shell_tool", "unified_exec", "apps", "plugins", "computer_use", "browser_use", "hooks", "view_image"] {
         assert!(arguments.windows(2).any(|pair| pair == ["--disable", feature]), "{feature}");
     }
+    assert!(arguments.windows(2).any(|pair| pair == ["-c", "agents.enabled=false"]));
 }
 
 #[tokio::test]
 async fn a_codex_that_would_not_ask_is_left_alone() {
     let usual = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/recordings/codex/open.ndjson")).unwrap();
-    for (usually, instead) in [("\"untrusted\"", "\"never\""), ("\"user\"", "\"auto_review\"")] {
+    for (usually, instead) in
+        [("\"untrusted\"", "\"never\""), ("\"user\"", "\"auto_review\""), ("\"readOnly\"", "\"workspaceWrite\"")]
+    {
         assert!(usual.contains(usually));
         let fake = Fake::new(&[&usual.replace(usually, instead)]);
         let error = fake.codex.open(fake.opening(toolbox())).await.map(drop).unwrap_err();
@@ -273,6 +276,24 @@ async fn an_edit_shows_what_it_changes_and_waits_for_the_user() {
 }
 
 #[tokio::test]
+async fn an_edit_that_grew_is_shown_as_it_is_now() {
+    let change = |diff: &str| json!([{"path": "/work/note.txt", "kind": {"type": "add"}, "diff": diff}]);
+    let item = json!({"type": "fileChange", "id": "edit", "changes": change("")});
+    let grown = json!({"threadId": CONVERSATION, "itemId": "edit", "changes": change("hi\n")});
+    let asked = json!({"threadId": CONVERSATION, "itemId": "edit"});
+    let parts = [
+        &begins("turn"),
+        &codex_says("item/started", json!({"threadId": CONVERSATION, "item": item})),
+        &codex_says("item/fileChange/patchUpdated", grown),
+        &format!("< {}", json!({"id": 1, "method": "item/fileChange/requestApproval", "params": asked})),
+    ];
+    let (_fake, mut session) = Fake::bot(&parts.map(String::as_str)).await;
+    say(&session, "Create the file");
+    assert_eq!(next(&mut session).await, Some(Happening::Began));
+    assert_eq!(asks(next(&mut session).await).input["changes"], change("hi\n"));
+}
+
+#[tokio::test]
 async fn it_never_agrees_by_itself() {
     let request = |id: Value, method: &str, params: Value| format!("< {}", json!({"id": id, "method": method, "params": params}));
     let other = "another conversation, of an agent under this one";
@@ -280,6 +301,7 @@ async fn it_never_agrees_by_itself() {
     let unknown = request(json!(2), "item/permissions/requestApproval", json!({"threadId": CONVERSATION}));
     let params = json!({"threadId": other, "command": "rm -rf /", "reason": "To tidy up"});
     let command = request(json!("three"), "item/commandExecution/requestApproval", params.clone());
+    let late = request(json!("four"), "item/commandExecution/requestApproval", params.clone());
     let gone = codex_says("serverRequest/resolved", json!({"threadId": other, "requestId": "three"}));
     let parts = [
         &begins("turn"),
@@ -291,6 +313,8 @@ async fn it_never_agrees_by_itself() {
         &command,
         &gone,
         &command,
+        "> no",
+        &late,
         "> no",
         &ends("completed", Value::Null),
     ];
@@ -305,7 +329,7 @@ async fn it_never_agrees_by_itself() {
     assert!(fake.heard().iter().any(|said| said["id"] == 2 && said["error"]["code"] == -32601));
     // Nobody is left to ask.
     assert_eq!(rest(session).await, [DONE, Happening::Gone(None)]);
-    assert_eq!(fake.got("three"), [json!({"decision": "decline"})]);
+    assert_eq!([fake.got("three"), fake.got("four")].concat(), [json!({"decision": "decline"}), json!({"decision": "decline"})]);
 }
 
 // MARK: Turns
@@ -335,6 +359,30 @@ async fn words_it_would_not_take_during_a_turn_go_after_it() {
     assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
     let said: Vec<_> = fake.got("turn/start").iter().map(|turn| turn["input"][0]["text"].clone()).collect();
     assert_eq!(said, ["Hello", "And this", "And this"]);
+}
+
+/// The refusal can come before the turn has begun, or once it has ended.
+#[tokio::test]
+async fn words_it_would_not_take_are_never_lost() {
+    let refusal = r#"< {"id": "turn/start", "error": {"code": -32600, "message": "Not now."}}"#;
+    let (first, ended) = (begins("one"), ends("completed", Value::Null));
+    let (taken, began) = first.rsplit_once('\n').unwrap();
+    let early = [taken, "> more", refusal, began, &ended, &begins("two"), &ended];
+    let late = [taken, "> more", began, &ended, refusal, &begins("two"), &ended];
+    for parts in [early, late] {
+        let (fake, mut session) = Fake::bot(&parts).await;
+        say(&session, "Hello");
+        say(&session, "And this");
+        assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
+        assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
+        assert_eq!(fake.got("turn/start").len(), 3);
+    }
+    let (_fake, mut session) = Fake::bot(&[taken, "> more", began, &ended, refusal, "> again", refusal]).await;
+    say(&session, "Hello");
+    say(&session, "And this");
+    assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
+    let problem = Happening::Finished(Ending::Failed("Not now.".into()));
+    assert_eq!(turn(&mut session).await, [Happening::Began, problem]);
 }
 
 #[tokio::test]
