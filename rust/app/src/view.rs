@@ -106,7 +106,17 @@ pub struct Glance {
     pub lines: Option<Vec<Line>>,
 }
 
-/// A bot's unsent message. It survives switching bots and failed sends.
+/// What the user submitted while a reply was still in progress.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
+    pub images: Vec<Picture>,
+    #[serde(serialize_with = "serialize_contact")]
+    pub contact: Option<Contact>,
+}
+
+/// A bot's unsent messages. They survive switching bots and failed sends.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
@@ -121,6 +131,11 @@ pub struct Draft {
     pub problem: Option<String>,
     pub is_sending: bool,
     pub is_importing: bool,
+    pub queued: Vec<Queued>,
+    pub is_paused: bool,
+    /// Held until the thread accepts it, so a failed send can put it back.
+    #[serde(skip)]
+    pub pending: Option<Queued>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -360,6 +375,10 @@ impl View {
         self.phase == Phase::Ready || self.phase == Phase::Listening && self.is_hands_free && !self.is_hearing_speech
     }
 
+    pub fn can_queue(&self) -> bool {
+        matches!(self.phase, Phase::Thinking | Phase::Speaking) && !self.draft.is_sending && self.glance.is_none()
+    }
+
     pub fn status(&self) -> String {
         match &self.phase {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
@@ -435,6 +454,10 @@ impl<'a> From<&'a Contact> for Person<'a> {
     }
 }
 
+fn serialize_contact<S: Serializer>(contact: &Option<Contact>, to: S) -> Result<S::Ok, S::Error> {
+    contact.as_ref().map(Person::from).serialize(to)
+}
+
 impl Serialize for View {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let bot = |bot: &'_ Profile| self.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
@@ -462,7 +485,7 @@ impl Serialize for View {
         view.serialize_field("isDictating", &self.is_dictating())?;
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
-        view.serialize_field("canSubmit", &self.can_submit())?;
+        view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
@@ -507,7 +530,18 @@ pub enum Act {
         bot: String,
         text: String,
     },
-    Submit,
+    Submit {
+        bot: String,
+    },
+    EditQueued {
+        id: String,
+    },
+    RemoveQueued {
+        id: String,
+    },
+    ResumeQueue {
+        bot: String,
+    },
     RemoveImage {
         id: String,
     },
