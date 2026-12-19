@@ -109,7 +109,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
   const row = (bot) => {
     const isChosen = chosen.includes(bot.id), isArmed = drop?.kind === "team" && drop.with === bot.id;
     const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
-      drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.hold === bot.id && "team-arming", isArmed && "team-armed"];
+      drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];
     return html`<button key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id}
         aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
         title=${titled(bot, bot.name)} onPointerDown=${(event) => pick(event, moving(bot.id))}

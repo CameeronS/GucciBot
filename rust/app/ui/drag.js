@@ -5,7 +5,9 @@ import { Face } from "./face.js";
 
 /** How close to the edge of the list it starts to scroll. The strip to take a bot out covers most of that. */
 const edge = 46;
-/** How long to hold still on a bot before letting go there makes a team. */
+/** A team takes holding still on a bot: `settle` before the row starts to fill, then `holdFor` while it fills.
+ * Moving more than `still` pixels starts over. */
+const settle = 200, still = 4;
 export const holdFor = 600;
 /** How far past its edges a row or group still counts, so the gaps between them do too. */
 const slack = 4;
@@ -37,7 +39,7 @@ function aim(view, moving, x, y, list, strip) {
     const bot = view.bots.find(({ id }) => id === row.dataset.bot), group = groupOf(row), id = group?.id ?? null;
     if (!bot || moving.some((it) => it.id === bot.id)) return null;
     const { top, height } = row.getBoundingClientRect(), at = (y - top) / height;
-    const hold = !group?.isTeam && at > 0.3 && at < 0.7 ? bot.id : null, text = hold ? `Hold to team up with ${bot.name}` : say(group);
+    const hold = !group?.isTeam && at > 0.3 && at < 0.7 ? bot.id : null, text = hold ? `Hold still to team up with ${bot.name}` : say(group);
     return at < 0.5 ? place(id, bot.id, { bot: bot.id, edge: "before" }, into(group), text, hold)
       : place(id, row.nextElementSibling?.dataset.bot ?? null, { bot: bot.id, edge: "after" }, into(group), text, hold);
   }
@@ -65,13 +67,16 @@ export function useDrag(view, list, strip, onDrop) {
     let at = event, frame = null, dwell = null;
     const bots = () => ids.map((id) => now.current.bots.find((bot) => bot.id === id)).filter(Boolean);
     const holdToTeam = (drop) => {
-      const id = drop?.hold ?? null;
-      if (dwell?.id !== id) {
+      const id = drop?.hold ?? null, { clientX: x, clientY: y } = at;
+      const hasMoved = dwell && dwell.stage !== "armed" && Math.hypot(x - dwell.x, y - dwell.y) > still;
+      if (dwell?.id !== id || hasMoved) {
         clearTimeout(dwell?.timer);
-        dwell = id && { id, isDone: false, timer: setTimeout(() => ((dwell.isDone = true), show()), holdFor) };
+        dwell = id && { id, x, y, stage: "settling" };
+        const next = (stage, after, then) => (dwell.timer = setTimeout(() => ((dwell.stage = stage), show(), then?.()), after));
+        if (dwell) next("arming", settle, () => next("armed", holdFor));
       }
-      const bot = dwell?.isDone && now.current.bots.find((bot) => bot.id === id);
-      return bot ? team(bot) : drop;
+      const bot = dwell?.stage === "armed" && now.current.bots.find((bot) => bot.id === id);
+      return bot ? team(bot) : drop && { ...drop, arming: dwell?.stage === "arming" ? id : null };
     };
     const find = () => holdToTeam(aim(now.current, bots(), at.clientX, at.clientY, list.current, strip.current));
     const show = () => bots().length ? setDrag({ bots: bots(), x: at.clientX, y: at.clientY, drop: find() }) : stop.current();
