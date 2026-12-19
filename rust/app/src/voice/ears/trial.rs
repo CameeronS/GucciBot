@@ -56,10 +56,23 @@ fn speech(voice: &Arc<dyn Voice>, text: &str, name: &str) -> Vec<f32> {
     (0..(sound.len() as f32 / step) as usize).map(|it| at(it as f32 * step)).collect()
 }
 
+#[cfg(not(windows))]
 fn memory() -> String {
     let said = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
     let size = said.ok().and_then(|it| String::from_utf8_lossy(&it.stdout).trim().parse::<usize>().ok());
     size.map_or(String::new(), |it| format!("{} MB in memory by now", it / 1024))
+}
+
+#[cfg(windows)]
+fn memory() -> String {
+    let ask = format!("$it = Get-Process -Id {}; \"$($it.WorkingSet64) $($it.PeakWorkingSet64)\"", std::process::id());
+    let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
+    let said = said.map(|it| String::from_utf8_lossy(&it.stdout).into_owned()).unwrap_or_default();
+    let sizes: Vec<u64> = said.split_whitespace().filter_map(|it| it.parse().ok()).collect();
+    match sizes[..] {
+        [now, most] => format!("{} MB in memory by now, at most {} MB", now >> 20, most >> 20),
+        _ => String::new(),
+    }
 }
 
 /// How long the first sound takes, and all of it.
