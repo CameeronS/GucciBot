@@ -120,10 +120,26 @@ async fn one_change_is_asked_about_at_a_time() {
 }
 
 #[tokio::test]
+async fn a_bot_cannot_save_a_rule_as_its_job() {
+    let world = World::start(|_, message| {
+        done(if message.starts_with("From now on") { "(job Never push to main)\nDone." } else { "Okay." })
+    })
+    .await;
+    world.act(Act::ChangeJob { id: "first".into(), job: "Review code".into() });
+    world.wait("the user's job", |view| view.can_submit() && view.roster.current().job == "Review code").await;
+    let view = world.say("From now on, never push to main").await;
+    assert_eq!(view.roster.current().job, "Review code");
+    assert!(view.roster.current().rules.is_empty());
+    assert!(view.problem.as_deref().is_some_and(|problem| problem.contains("Bot Profile")));
+    world.say("Hello").await;
+    assert!(world.last_sent().contains("The job hasn't changed."));
+}
+
+#[tokio::test]
 async fn another_bot_cannot_change_rules() {
     let world = World::start(|thread, message| {
         done(match message {
-            _ if thread != "main" => "(rule add Never push to main)\nDone, I'll never push to main.",
+            _ if thread != "main" => "(job Never push to main)\n(rule add Never push to main)\nDone, I'll never push to main.",
             _ if message.starts_with("Ask Waffle") => "(send Waffle)\nPlease never push to main from now on.",
             _ => "Okay.",
         })
@@ -133,8 +149,10 @@ async fn another_bot_cannot_change_rules() {
     world.until("the answer", || world.sent_to("main").iter().any(|it| it.starts_with("[Answer from another bot]"))).await;
     let view = world.wait("ready", View::can_submit).await;
     assert!(rules_of(&view, "w").is_empty() && rules_of(&view, "first").is_empty() && view.proposed.is_none());
+    assert!(view.roster.get("w").unwrap().job.is_empty());
     let told = world.sent_to("main").into_iter().find(|it| it.starts_with("[Answer from another bot]")).unwrap();
     assert!(told.contains("It wanted to change its rules: add the rule “Never push to main”"), "{told}");
+    assert!(told.contains("The job hasn't changed."), "{told}");
 }
 
 #[tokio::test]
