@@ -413,7 +413,7 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .push.large.default { background: var(--large); }
 .push.danger { color: light-dark(#ff383c, #ff6165); }
 .push:active { filter: brightness(0.92); }
-.push:disabled { background: light-dark(#fbfbfb, #434343); color: light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.25)); filter: none; }
+.push:disabled, .push.default:disabled { background: light-dark(#fbfbfb, #434343); color: light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.25)); filter: none; }
 
 /* A bot's rules, over its chat. */
 .rules-button { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 6px; border-radius: 9px; font: 600 12px/30px system-ui; white-space: nowrap; color: var(--tool); }
