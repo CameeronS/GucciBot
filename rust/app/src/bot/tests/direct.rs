@@ -355,6 +355,39 @@ async fn live_codex() {
     live(Runner::Codex, "codex", |file| format!("Create the empty file {file} with apply_patch, once.")).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the real Claude Code and Codex"]
+async fn live_memory() {
+    let world = World::start(|_, _| done("Quartz it is.")).await;
+    for program in ["claude", "codex"] {
+        let file = world.folder.path().join(program);
+        write(file.clone(), format!("#!/bin/sh\nexec {program} \"$@\""));
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let go = async |runner| {
+        world.act(Act::RunWith { runner });
+        eventually(&world, "the other route", |view| view.agents.runner == runner && view.can_submit()).await;
+    };
+    let question = "In one line, what are my lucky word and my lucky number? Say unknown for any I haven't told you.";
+    ask(&world, "My lucky word is quartz.").await;
+    go(Runner::Claude).await;
+    ask(&world, question).await;
+    assert!(last(&world.view()).to_lowercase().contains("quartz"));
+    ask(&world, "My lucky number is 47. Just say okay.").await;
+    go(Runner::Codex).await;
+    ask(&world, question).await;
+    let answer = last(&world.view()).to_lowercase();
+    assert!(answer.contains("quartz") && answer.contains("47"));
+    ask(&world, "I changed my lucky number to 52. Just say okay.").await;
+    go(Runner::Claude).await;
+    ask(&world, question).await;
+    assert!(last(&world.view()).contains("52"));
+    go(Runner::T3Code).await;
+    ask(&world, "Thanks").await;
+    assert!(world.last_sent().contains("52") && world.last_sent().starts_with("Thanks"));
+    println!("{:#?}", texts(&world.view()));
+}
+
 async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     let mut world = World::start(|_, _| done("T3 Code here.")).await;
     *world.threads.tools.lock().unwrap() = t3_codes_tools();
