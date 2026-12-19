@@ -57,6 +57,11 @@ fn open_bar_menu(app: AppHandle, what: &str) {
     _ = menus::open_on_bar(&app, what);
 }
 
+#[tauri::command]
+fn close_bar(app: AppHandle) {
+    windows::close_bar(&app)
+}
+
 fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
     let kinds = ["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"];
     AsyncFileDialog::new().set_parent(window).add_filter("Images", &kinds)
@@ -229,6 +234,7 @@ fn main() {
             act,
             open_window,
             open_bar_menu,
+            close_bar,
             show_sidebar,
             pick_images,
             pick_icon,

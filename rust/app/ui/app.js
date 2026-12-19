@@ -12,6 +12,8 @@ const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : conso
 export const openWindow = (what) => ask("open_window", { what });
 /** Opens a menu on the call bar: the `people` to talk to, or what's possible with the `bar`. */
 export const openBarMenu = (what) => ask("open_bar_menu", { what });
+/** Hides the call bar until the next time the user leaves T3Bot. */
+export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const pickImages = () => ask("pick_images");

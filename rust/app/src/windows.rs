@@ -1,4 +1,5 @@
-//! The chat, the settings, and the call bar, which floats over every app during a call and while the chat is away.
+//! The chat, the settings, and the call bar, which floats over every app during a call and while the chat is away,
+//! unless the user closes it.
 //! All of this runs on the main thread.
 
 use std::{
@@ -184,18 +185,18 @@ pub fn flash(app: &AppHandle) {
     }
 }
 
-/// Whether the user can see the chat: shown, not minimized, and the window they're using.
-fn is_looking(chat: &Window) -> bool {
-    if !chat.is_visible().unwrap_or(false) || chat.is_minimized().unwrap_or(true) {
+/// Whether the user can see the window: shown, not minimized, and the one they're using.
+fn is_looking(window: &Window) -> bool {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
         return false;
     }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        chat.hwnd().is_ok_and(|it| unsafe { GetForegroundWindow() } == it.0)
+        window.hwnd().is_ok_and(|it| unsafe { GetForegroundWindow() } == it.0)
     }
     #[cfg(not(windows))]
-    chat.is_focused().unwrap_or(false)
+    window.is_focused().unwrap_or(false)
 }
 
 pub fn settings(app: &AppHandle) {
@@ -220,6 +221,10 @@ fn later(app: &AppHandle, open: fn(&AppHandle) -> tauri::Result<()>) {
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
+    #[cfg(target_os = "macos")]
+    if window.label() != "bar" {
+        follow_front(app, is_in_front(app));
+    }
     // Worked out afresh rather than taken from the event: on Windows the page inside has the focus, so the window
     // hears it lost it while it's still in front, and minimizing may say nothing at all.
     if window.label() == "main" && matches!(event, WindowEvent::Focused(_) | WindowEvent::Resized(_)) {
@@ -227,14 +232,16 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
     }
     match (window.label(), event) {
         ("main", WindowEvent::CloseRequested { api, .. }) => {
-            // A full-screen window has to close for real, or an empty screen stays behind.
-            if !window.is_fullscreen().unwrap_or(false) {
-                api.prevent_close();
-                _ = window.hide();
-            }
             let bot = app.state::<Bot>();
             bot.act(Act::Look { on: false });
             let view = bot.view();
+            // A full-screen window has to close for real, or an empty screen stays behind.
+            if !window.is_fullscreen().unwrap_or(false) {
+                api.prevent_close();
+                // The user can close the bar too, and without the tray icon only the taskbar would be left.
+                let needs_taskbar = cfg!(windows) && view.is_hands_free && !view.shows_in_tray;
+                _ = if needs_taskbar { window.minimize() } else { window.hide() };
+            }
             if view.phase == Phase::Dictating {
                 bot.act(Act::FinishDictation);
             }
@@ -249,7 +256,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         }
         ("main", WindowEvent::Focused(true)) => chat_is_back(app),
         #[cfg(windows)]
-        ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) => show_bar(app),
+        ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) && !IS_CLOSED.load(Relaxed) => show_bar(app),
         ("main", WindowEvent::DragDrop(files)) => match files {
             DragDropEvent::Enter { paths, .. } if !paths.is_empty() => _ = app.emit_to("main", "dropping", true),
             DragDropEvent::Leave => _ = app.emit_to("main", "dropping", false),
@@ -274,7 +281,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
 pub fn make_bar(app: &AppHandle) -> tauri::Result<()> {
     let bar = page(app, "bar")
         .title("T3Bot Call")
-        .inner_size(350., 62.)
+        .inner_size(376., 62.)
         .decorations(false)
         .transparent(true)
         .shadow(cfg!(target_os = "macos"))
@@ -309,6 +316,7 @@ pub fn make_bar(app: &AppHandle) -> tauri::Result<()> {
         let window = bar.hwnd()?.0;
         // Tool windows are on every desktop and not in the window switcher.
         SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_TOOLWINDOW as isize);
+        when_front_changes(app);
     }
     Ok(())
 }
@@ -323,15 +331,91 @@ fn ns_window(window: &WebviewWindow) -> &objc2_app_kit::NSWindow {
 fn when_minimized(app: &AppHandle) {
     use objc2_foundation::NSNotificationCenter;
     let app = app.clone();
-    let show = block2::RcBlock::new(move |_| show_bar(&app));
+    let show = block2::RcBlock::new(move |_| {
+        follow_front(&app, is_in_front(&app));
+        if !IS_CLOSED.load(Relaxed) {
+            show_bar(&app);
+        }
+    });
     unsafe {
         let name = objc2_app_kit::NSWindowDidMiniaturizeNotification;
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, None, &show);
     }
 }
 
-/// Tauri's own way to show a window would take the keyboard from the app the user is typing in.
+/// Tells which window comes to the front. Asking for it is too early when Windows or Tauri says something changed: it
+/// may still be the last one, and Settings is in front before it's visible.
+#[cfg(windows)]
+fn when_front_changes(app: &AppHandle) {
+    use std::sync::{
+        OnceLock,
+        mpsc::{Sender, channel},
+    };
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+            WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT},
+        },
+    };
+    static CHANGES: OnceLock<Sender<usize>> = OnceLock::new();
+    unsafe extern "system" fn tell(_: HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+        _ = CHANGES.get().map(|changes| changes.send(window as usize));
+    }
+    let (changes, changed) = channel();
+    _ = CHANGES.set(changes);
+    let (event, any) = (EVENT_SYSTEM_FOREGROUND, 0);
+    unsafe { SetWinEventHook(event, event, std::ptr::null_mut(), Some(tell), any, any, WINEVENT_OUTOFCONTEXT) };
+    let app = app.clone();
+    // Through another thread, as Windows may tell while Tauri is in the middle of something.
+    thread::spawn(move || {
+        for window in changed {
+            let to = app.clone();
+            _ = app.run_on_main_thread(move || {
+                let is = |name| {
+                    let handle = to.get_webview_window(name).and_then(|it| it.hwnd().ok());
+                    handle.is_some_and(|it| it.0 as usize == window)
+                };
+                // A click on the bar puts it in front for a moment.
+                if !is("bar") {
+                    follow_front(&to, is("main") || is("settings"));
+                }
+            });
+        }
+    });
+}
+
+/// Whether the user closed the bar. That lasts until they next leave T3Bot.
+static IS_CLOSED: AtomicBool = AtomicBool::new(false);
+/// Whether the chat or Settings is the window in use.
+static IS_IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+fn is_in_front(app: &AppHandle) -> bool {
+    let is_used = |name| app.get_webview_window(name).is_some_and(|it| is_looking(&it.as_ref().window()));
+    ["main", "settings"].into_iter().any(is_used)
+}
+
+/// Brings back a bar the user closed, once they leave T3Bot for another app.
+fn follow_front(app: &AppHandle, is_in_front: bool) {
+    let has_left = IS_IN_FRONT.swap(is_in_front, Relaxed) && !is_in_front;
+    if has_left && IS_CLOSED.swap(false, Relaxed) && (app.state::<Bot>().view().is_hands_free || is_chat_minimized(app)) {
+        show_bar(app);
+    }
+}
+
+pub fn close_bar(app: &AppHandle) {
+    IS_CLOSED.store(true, Relaxed);
+    hide_bar(app);
+}
+
 pub fn show_bar(app: &AppHandle) {
+    IS_CLOSED.store(false, Relaxed);
+    raise_bar(app);
+}
+
+/// Tauri's own way to show a window would take the keyboard from the app the user is typing in.
+fn raise_bar(app: &AppHandle) {
     let Some(bar) = app.get_webview_window("bar") else { return };
     if !bar.is_visible().unwrap_or(false) {
         place(&bar);
@@ -345,7 +429,7 @@ pub fn show_bar(app: &AppHandle) {
     show_window(&bar, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
 }
 
-pub fn hide_bar(app: &AppHandle) {
+fn hide_bar(app: &AppHandle) {
     let Some(bar) = app.get_webview_window("bar") else { return };
     #[cfg(target_os = "macos")]
     ns_window(&bar).orderOut(None);
@@ -353,7 +437,7 @@ pub fn hide_bar(app: &AppHandle) {
     show_window(&bar, windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE);
 }
 
-/// The bar stays for the whole call, also next to the chat: going to another app or desktop can leave the chat in
+/// During a call the bar also stays next to the chat: going to another app or desktop can leave the chat in
 /// view, and the system doesn't always tell.
 fn chat_is_back(app: &AppHandle) {
     if !app.state::<Bot>().view().is_hands_free {
@@ -380,7 +464,7 @@ pub fn call_started(app: &AppHandle) {
     }
 }
 
-/// The bar is there for the whole call. After it, it only stays while the chat is minimized.
+/// Every call brings the bar. After it, it only stays while the chat is minimized.
 pub fn follow_call(app: &AppHandle, in_call: bool) {
     static IN_CALL: AtomicBool = AtomicBool::new(false);
     if IN_CALL.swap(in_call, Relaxed) == in_call {
@@ -397,18 +481,20 @@ fn is_chat_minimized(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
 }
 
-/// With nobody holding the hotkey, something has to show that it's still recording, and stop it.
+/// With nobody holding the hotkey, something has to show that it's still recording, and stop it. A bar the user
+/// closed comes back just for that.
 pub fn follow_locked(app: &AppHandle, view: &View) {
     static SHOWN: AtomicBool = AtomicBool::new(false);
     let is_in_chat = || app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()));
     let is_there = || app.get_webview_window("bar").is_some_and(|it| it.is_visible().unwrap_or(false));
     if !view.is_locked {
-        if SHOWN.swap(false, Relaxed) && !view.is_hands_free && !is_chat_minimized(app) {
+        let has_reason = view.is_hands_free || is_chat_minimized(app);
+        if SHOWN.swap(false, Relaxed) && (IS_CLOSED.load(Relaxed) || !has_reason) {
             hide_bar(app);
         }
     } else if !is_in_chat() && !is_there() {
         SHOWN.store(true, Relaxed);
-        show_bar(app);
+        raise_bar(app);
     }
 }
 
@@ -537,7 +623,7 @@ mod tests {
     const SCREENS: [Area; 2] = [area(0., 30., 1440., 800.), area(1440., 0., 1920., 1080.)];
 
     fn kept(x: f64, y: f64, screens: &[Area]) -> (f64, f64) {
-        let bar = area(x, y, 350., 62.).kept_on(screens);
+        let bar = area(x, y, 376., 62.).kept_on(screens);
         (bar.x, bar.y)
     }
 
@@ -550,12 +636,12 @@ mod tests {
     #[test]
     fn the_bar_comes_back_from_an_edge() {
         assert_eq!(kept(-100., 0., &SCREENS), (0., 30.));
-        assert_eq!(kept(3300., 1060., &SCREENS), (3010., 1018.));
+        assert_eq!(kept(3300., 1060., &SCREENS), (2984., 1018.));
     }
 
     #[test]
     fn the_bar_comes_back_from_a_screen_that_is_gone() {
-        assert_eq!(kept(2000., 900., &SCREENS[..1]), (1090., 768.));
+        assert_eq!(kept(2000., 900., &SCREENS[..1]), (1064., 768.));
         assert_eq!(kept(5., 5., &[]), (5., 5.));
     }
 }

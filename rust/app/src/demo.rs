@@ -86,7 +86,7 @@ pub fn shots() -> Vec<Shot> {
     // With the 52 and the 28 points of their title bars, as the Swift windows come out.
     const SMALL: (u32, u32) = (400, 524);
     const PANEL: (u32, u32) = (470, 512);
-    const BAR: (u32, u32) = (350, 62);
+    const BAR: (u32, u32) = (376, 62);
     let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
     let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
     let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "T3Bot", &[]) };

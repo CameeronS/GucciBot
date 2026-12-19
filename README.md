@@ -108,7 +108,7 @@ The microphone button mutes your end while you listen or type. The red phone end
 If you minimize while idle, the green phone starts a call. Minimizing alone starts nothing.
 With **Keep microphone ready** on in Settings, the microphone stays open while you're at the computer, so the
 hotkey catches your first word. Until you press it, T3Bot only holds the last half second in memory. Mute closes it.
-Right-click the waveform and choose **Hide Bar** to put the idle bar away.
+The small x hides the bar, also during a call, which goes on. It's back the next time you leave T3Bot for another app.
 
 ### Talk to your threads
 
