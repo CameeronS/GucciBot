@@ -218,6 +218,29 @@ async fn a_picture_chosen_on_the_mac_is_worn_here_and_handed_on() {
     assert!(mac.ledger.plan(&mac.roster).contains(&Step::Wear { bot: "w".into(), picture: None }));
 }
 
+/// Putting on a picture saves, and by then the other bots must be as the Mac has them.
+#[tokio::test]
+async fn a_picture_among_other_changes_undoes_none_of_them() {
+    let world = start().await;
+    let (page, _) = world.wait_for("the first page", || told(&world)).await;
+    let mut mac = Mac::new();
+    mac.hear(&page);
+    let mut png = vec![];
+    let picture = image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 30, 30, 255]));
+    picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    mac.pictures.insert("first".into(), 0xabc);
+    mac.pngs.insert(name_of(0xabc), png);
+    mac.roster.get_mut("z").unwrap().job = "Counts stripes".into();
+    let amy = mac.roster.add("Amy", "", None, &[]).id.clone();
+    mac.save();
+    mac.publish(&world).await;
+    world.until("the picture", || world.bot().icon("first").is_some()).await;
+    let view = world.wait("the rest", |view| view.roster.get("z").is_some_and(|bot| bot.job == "Counts stripes")).await;
+    assert!(view.roster.get(&amy).is_some());
+    let (page, _) = world.wait_for("the PC's page", || told(&world).filter(|(page, _)| page.cards.len() == 5)).await;
+    assert!(has(&page, "Amy"));
+}
+
 #[tokio::test]
 async fn bots_made_apart_with_the_same_name_are_told_apart() {
     let world = start().await;
