@@ -125,8 +125,9 @@ straight on the Claude Code or Codex on this computer instead.
   themselves.
 - **Settings → General → Computer** decides what bots may do on this computer: **Ask every time** (the default),
   **Always allow** or **Never allow**. With Always allow, a quick model check lets routine commands through and asks
-  you about the rest. It's a judgment, not a guarantee. A rule like "Ask before deleting files" always makes the bot ask
-  you first.
+  you about the rest. It's a judgment, not a guarantee. An Allow automatically rule lets what it covers through even
+  with Ask every time, and an Ask first rule like "Ask before deleting files" always makes the bot ask you first. See
+  [Give a bot rules](#give-a-bot-rules).
 - Bots on Claude Code or Codex don't sync between your computers.
 - Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet. **New Conversation** starts over everywhere.
@@ -158,6 +159,32 @@ while it's open. The app in Finder keeps its own name and icon. Say "go back to 
 or use settings, to undo it.
 
 Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to change the bot's local voice.
+
+### Give a bot rules
+
+The **Rules** button above the chat opens the bot's rules. Add one there, or say "from now on, never push to main" and
+say yes when T3Bot asks. Rules count when the bot is about to do something, not with every message. There are three
+kinds:
+
+- **Remember**, such as "Speak in short sentences" or "Never push to main". The bot keeps these in mind and uses them
+  when they matter. It hears them at the start of each conversation and whenever they change.
+- **Ask first**, such as "Ask before releasing". When the bot runs on Claude Code or Codex, T3Bot asks you before an
+  action that matches, even if something else would allow it.
+- **Allow automatically**, such as "Run the tests without asking". A matching action goes ahead without asking, unless
+  an Ask first rule matches. A quick model decides what matches, so it's a judgment, not a guarantee. What you chose
+  **Always allow** for is here too.
+
+A new rule's kind comes from its words, and the menu under each rule changes it.
+
+If your bots had rules before this version:
+
+- They're no longer added to every message.
+- Each one is sorted into a kind from its wording. "Ask before…" is Ask first, "…without asking" is Allow
+  automatically, and anything else is Remember. The Rules panel shows where each one went, and you can change it.
+- Nothing is removed.
+- A Remember rule reaches the bot when it changes and at the start of each conversation. In a very long conversation an
+  agent that condenses its history could lose one. Starting a new conversation brings it back.
+- Starting threads in T3 Code isn't checked against your rules, and changes to Rounds still need your own yes.
 
 ### Have more than one
 
