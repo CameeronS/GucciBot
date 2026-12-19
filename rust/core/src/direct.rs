@@ -10,7 +10,10 @@ mod program;
 pub mod threads;
 mod tools;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -18,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use program::search_path;
 
-use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
+use crate::{Result, brain_model::BrainModel, chat_image::ChatImage, permissions::Screened};
 
 /// What the user knows the agent of this provider by.
 pub fn known_as(provider: &str) -> &str {
@@ -41,6 +44,16 @@ pub trait Agent: Send + Sync {
 
     /// Starts its program for one conversation. An error that comes later ends the session instead.
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>>;
+
+    /// Answers one question with JSON in the shape of `schema`, quickly and with no tools, keeping nothing.
+    fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>>;
+}
+
+/// Decides what becomes of a request before the user sees it. See `permissions`.
+pub trait Gate: Send + Sync {
+    /// `folder` is the thread's, which tells whose it is from its first turn on. `agent` is the one the thread runs
+    /// with, for a check.
+    fn screen<'a>(&'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>) -> BoxFuture<'a, Screened>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +122,7 @@ pub enum Happening {
         message: String,
         piece: String,
     },
-    /// It waits for the user. Nothing it asks is ever allowed by itself.
+    /// It waits for the user, or the gate. Nothing it asks is ever allowed by itself.
     Asks(Request),
     /// The agent no longer waits for the request with this id.
     Withdrawn(String),
@@ -138,9 +151,13 @@ pub struct Request {
     pub about: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     /// This once.
     Allow,
-    Decline,
+    /// With what the agent hears, if it can.
+    Deny(String),
 }
+
+/// What the agent hears when nobody is left to answer it.
+pub const DECLINED: &str = "The user declined this.";

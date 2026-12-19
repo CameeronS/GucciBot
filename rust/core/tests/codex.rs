@@ -12,7 +12,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
+    direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
 };
 use tempfile::TempDir;
 
@@ -282,7 +282,7 @@ async fn a_tool_that_fails_or_takes_long_does_not_hold_it_up() {
 #[tokio::test]
 async fn an_edit_shows_what_it_changes_and_waits_for_the_user() {
     for (recording, id, reply_with, decision) in
-        [("declined", 1, Reply::Decline, "decline"), ("allowed", 2, Reply::Allow, "accept")]
+        [("declined", 1, Reply::Deny(DECLINED.into()), "decline"), ("allowed", 2, Reply::Allow, "accept")]
     {
         let (fake, mut session) = Fake::bot(&[recording]).await;
         say(&session, "Create the file");
@@ -521,7 +521,7 @@ async fn live() {
                 }
                 Happening::Asks(request) => {
                     println!("  asks: {request:?}");
-                    reply(session, &request.id, with.expect("no request"));
+                    reply(session, &request.id, with.clone().expect("no request"));
                 }
                 Happening::Finished(ending) => break ending,
                 other => assert_eq!(other, Happening::Began),
@@ -535,7 +535,7 @@ async fn live() {
     assert!(said.contains("Giraffe"));
     let edit =
         format!("Create the file {} with the text hi, using apply_patch once. Don't retry if it's refused.", file.display());
-    ask(&mut session, &edit, Some(Reply::Decline)).await;
+    ask(&mut session, &edit, Some(Reply::Deny(DECLINED.into()))).await;
     assert!(!file.exists());
     ask(&mut session, &edit, Some(Reply::Allow)).await;
     assert_eq!(fs::read_to_string(&file).unwrap().trim(), "hi");

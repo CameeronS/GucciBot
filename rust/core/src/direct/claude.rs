@@ -11,7 +11,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools, program::Program};
+use super::{
+    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools,
+    program::{Program, complaint, run_once},
+};
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
 const NAME: &str = "Claude Code";
@@ -136,6 +139,24 @@ impl Agent for Claude {
         }
         .boxed()
     }
+
+    fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>> {
+        async move {
+            let mut program = self.program();
+            program.args(["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project"]);
+            program.args(["--no-session-persistence", "--output-format", "json", "--json-schema", &schema.to_string()]);
+            program.current_dir(env::temp_dir());
+            let output = run_once(program, question).await.ok_or_else(failed)?;
+            let mut said: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+                complaint(&output).map_or_else(unfamiliar, |said| Error::new(format!("Claude Code said: {said}")))
+            })?;
+            match said["structured_output"].take() {
+                Value::Null => Err(Error::new(said["result"].as_str().unwrap_or("Claude Code gave no answer."))),
+                answer => Ok(answer),
+            }
+        }
+        .boxed()
+    }
 }
 
 /// What it answers to the first request. It also tells about the user's account, which is left where it is.
@@ -237,7 +258,7 @@ impl Running {
                     None => {
                         // Nobody is left to answer.
                         for (id, input) in mem::take(&mut self.open) {
-                            self.respond(&id, decision(input, Reply::Decline));
+                            self.respond(&id, decision(input, Reply::Deny(DECLINED.into())));
                         }
                         self.program.end();
                     }
@@ -384,7 +405,7 @@ impl Running {
 fn decision(input: Value, reply: Reply) -> Value {
     match reply {
         Reply::Allow => json!({"behavior": "allow", "updatedInput": input}),
-        Reply::Decline => json!({"behavior": "deny", "message": "The user declined this."}),
+        Reply::Deny(message) => json!({"behavior": "deny", "message": message}),
     }
 }
 

@@ -12,7 +12,7 @@ use t3bot_core::{
     brain_model::BrainModel,
     client::T3Client,
     direct::{
-        Agent, Reply, Request,
+        Agent, DECLINED, Reply, Request,
         claude::Claude,
         codex::Codex,
         search_path,
@@ -273,7 +273,7 @@ impl Bots {
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         loop {
-            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request }| {
+            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request, .. }| {
                 let Request { id, tool, input, about } = request;
                 Approval { thread, title, request: id, tool, input: written(&input), about }
             });
@@ -303,7 +303,7 @@ impl Bots {
     /// Only ever from the user's click.
     pub(super) fn decide(&self, thread: &str, request: &str, allows: bool) {
         let Some(direct) = self.now().direct.clone() else { return };
-        if let Err(error) = direct.respond(thread, request, if allows { Reply::Allow } else { Reply::Decline }) {
+        if let Err(error) = direct.respond(thread, request, if allows { Reply::Allow } else { Reply::Deny(DECLINED.into()) }) {
             self.change().view.problem = Some(error.to_string());
         }
     }

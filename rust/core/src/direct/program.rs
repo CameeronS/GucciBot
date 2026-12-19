@@ -2,7 +2,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::Duration,
 };
 
@@ -44,6 +44,23 @@ async fn shells_path() -> Option<OsString> {
     let mut lines = BufReader::new(shell.stdout.take()?).lines();
     while !lines.next_line().await.ok()??.ends_with(MARK) {}
     lines.next_line().await.ok()?.map(Into::into)
+}
+
+/// Runs a command to its end with `input` on its stdin, or nothing when it couldn't start. Dropping it ends the
+/// command.
+pub(super) async fn run_once(mut command: Command, input: String) -> Option<Output> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = command.spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    // On its own, or a long question could fill the pipe while the command waits to be read.
+    tokio::spawn(async move { _ = stdin.write_all(input.as_bytes()).await });
+    child.wait_with_output().await.ok()
+}
+
+/// What a command said last on its stderr, for the user.
+pub(super) fn complaint(output: &Output) -> Option<String> {
+    let said = String::from_utf8_lossy(&output.stderr);
+    said.lines().rev().map(str::trim).find(|line| !line.is_empty()).map(String::from)
 }
 
 /// A running command-line tool that speaks in lines of JSON. Dropping it ends the tool.

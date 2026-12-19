@@ -14,7 +14,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude, search_path},
+    direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude, search_path},
     place,
 };
 use tempfile::TempDir;
@@ -234,7 +234,7 @@ async fn a_declined_approval_is_not_carried_out() {
     say(&session, "Run touch declined.txt");
     assert_eq!(next(&mut session).await, Some(Happening::Began));
     assert_eq!(asks(next(&mut session).await), touch("request-4", "declined.txt"));
-    reply(&session, "request-4", Reply::Decline);
+    reply(&session, "request-4", Reply::Deny(DECLINED.into()));
     let said = message("message-5", "The command was refused, so I didn't run `");
     assert_eq!(turn(&mut session).await, [said, DONE]);
     let heard = fake.heard(session).await;
@@ -251,7 +251,7 @@ async fn an_allowed_approval_gets_its_input_back_unchanged() {
     let request = asks(next(&mut session).await);
     reply(&session, "another", Reply::Allow);
     reply(&session, &request.id, Reply::Allow);
-    reply(&session, &request.id, Reply::Decline);
+    reply(&session, &request.id, Reply::Deny(DECLINED.into()));
     assert_eq!(turn(&mut session).await.pop(), Some(DONE));
     let heard = fake.heard(session).await;
     assert_eq!(heard.len(), 2, "only the open request is answered, and once");
@@ -273,7 +273,7 @@ async fn what_cannot_be_read_is_never_allowed() {
     say(&session, "Run touch allowed.txt");
     assert_eq!(next(&mut session).await, Some(Happening::Began), "none of them reach the user");
     let request = asks(next(&mut session).await).id;
-    reply(&session, &request, Reply::Decline);
+    reply(&session, &request, Reply::Deny(DECLINED.into()));
     turn(&mut session).await;
     let heard = fake.heard(session).await;
     for id in ["a", "b", "c"] {
@@ -515,7 +515,7 @@ async fn live() {
     say(&session, "Say only: ready");
     assert!(words(&turn(&mut session).await).contains("ready"));
 
-    for (answer, file) in [(Reply::Decline, "declined.txt"), (Reply::Allow, "allowed.txt")] {
+    for (answer, file) in [(Reply::Deny(DECLINED.into()), "declined.txt"), (Reply::Allow, "allowed.txt")] {
         say(&session, &format!("Run exactly this with Bash, once: touch {file} . If it's refused, don't try again."));
         assert_eq!(next(&mut session).await, Some(Happening::Began));
         let request = until_asked(&mut session).await;
