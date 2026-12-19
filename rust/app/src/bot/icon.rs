@@ -29,11 +29,13 @@ use super::settings::write_whole;
 /// What the bot writes to get its own face back.
 pub const ORIGINAL: &str = "original";
 
-/// The same artwork and palette as the web views.
+/// The same artwork and palette as the web views. `app` is T3Bot's own face, for its icon.
 #[derive(Deserialize)]
 struct Catalog {
     colors: [Swatch; COLORS],
     shapes: [Face; SHAPES],
+    #[cfg(debug_assertions)]
+    app: Face,
     eyes: String,
     smile: String,
 }
@@ -55,8 +57,10 @@ static CATALOG: LazyLock<Catalog> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../ui/faces.json")).expect("invalid face catalog"));
 
 fn render(Appearance { shape, color }: Appearance) -> Option<Arc<[u8]>> {
-    let Face { y, body, shade, shine } = &CATALOG.shapes[shape];
-    let fill = &CATALOG.colors[color].fill;
+    Some(draw_face(&CATALOG.shapes[shape], &CATALOG.colors[color].fill, 256)?.encode_png().ok()?.into())
+}
+
+fn draw_face(Face { y, body, shade, shine }: &Face, fill: &str, side: u32) -> Option<Pixmap> {
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
             <path d="{body}" fill="{fill}"/>
@@ -69,8 +73,26 @@ fn render(Appearance { shape, color }: Appearance) -> Option<Arc<[u8]>> {
         </svg>"##,
         CATALOG.eyes, CATALOG.smile
     );
-    let picture = Picture::open(svg.as_bytes())?;
-    Some(picture.draw(256, Fit::Whole)?.encode_png().ok()?.into())
+    Picture::open(svg.as_bytes())?.draw(side, Fit::Whole)
+}
+
+/// Draws T3Bot's own icon into the folder: icon.png for the Mac and icon.ico for Windows. Each size comes from the
+/// drawing itself, so the small ones stay sharp.
+#[cfg(debug_assertions)]
+pub fn make_app_icons(folder: &Path) -> std::io::Result<()> {
+    use image::{
+        ExtendedColorType,
+        codecs::ico::{IcoEncoder, IcoFrame},
+    };
+    let draw = |side| {
+        let drawn = draw_face(&CATALOG.app, &CATALOG.colors[0].fill, side).and_then(|it| it.encode_png().ok());
+        drawn.ok_or_else(|| std::io::Error::other("couldn't draw the icon"))
+    };
+    fs::write(folder.join("icon.png"), draw(512)?)?;
+    let frames = [16, 20, 24, 32, 40, 48, 64, 256]
+        .map(|side| IcoFrame::with_encoded(draw(side)?, side, side, ExtendedColorType::Rgba8).map_err(std::io::Error::other));
+    let frames = frames.into_iter().collect::<std::io::Result<Vec<_>>>()?;
+    IcoEncoder::new(fs::File::create(folder.join("icon.ico"))?).encode_images(&frames).map_err(std::io::Error::other)
 }
 
 const SIDE: u32 = 1024;
