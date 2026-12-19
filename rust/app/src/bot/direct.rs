@@ -177,7 +177,7 @@ impl Bots {
             if state.is_direct()
                 && runner != Runner::T3Code
                 && (matches!(state.view.phase, Phase::Thinking | Phase::Speaking)
-                    || state.deletion.is_some()
+                    || state.asked.is_some()
                     || state.direct.as_ref().is_some_and(|direct| direct.busy()))
             {
                 drop(state);
