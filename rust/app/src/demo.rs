@@ -221,6 +221,7 @@ pub fn shots() -> Vec<Shot> {
         added_by,
         added_at,
         allows: None,
+        kind: None,
     };
     let rules = || {
         vec![
@@ -406,20 +407,23 @@ pub fn shots() -> Vec<Shot> {
         asked.agents.computer = Computer::AlwaysAllow;
         shot("approval-rule", "main", USUAL, true, None, asked.clone());
         shot("approval-rule-dark", "main", SMALL, false, None, asked);
-        // An Ask first rule, and what the user always allows.
-        let mut allowed = rules();
-        let mut always = |id: &str, tool: &str, command: &str, added_at: i64| {
+        // Each kind of rule: to remember, to ask first, and to allow automatically, with what the user chose Always
+        // allow for.
+        let mut allowed = vec![
+            rule("6", "Speak in short sentences.", true, Author::User, 1_797_689_000_000),
+            rule("7", "Ask before releasing.", true, Author::User, 1_797_689_300_000),
+            rule("8", "Run the tests without asking.", true, Author::Bot("Potato".into()), 1_797_689_600_000),
+        ];
+        let mut always = |id: &str, tool: &str, command: &str, added_at: i64, is_on: bool| {
             let allows = allowance_for(tool, &serde_json::json!({"command": command}));
-            allowed.push(Rule { allows: Some(allows.clone()), ..rule(id, &describe(&allows), true, Author::User, added_at) });
+            allowed.push(Rule { allows: Some(allows.clone()), ..rule(id, &describe(&allows), is_on, Author::User, added_at) });
         };
-        always("4", "Bash", "git status --short", 1_797_690_000_000);
-        always("5", "Bash", "npm run test", 1_797_690_600_000);
-        allowed.insert(1, rule("6", "Ask before deleting files.", true, Author::User, 1_797_689_000_000));
-        allowed[5].is_on = false;
+        always("4", "Bash", "git status --short", 1_797_690_000_000, true);
+        always("5", "Bash", "cargo fmt --check", 1_797_690_600_000, false);
         shot(
             "rules-allowed",
             "main",
-            USUAL,
+            (640, 700),
             false,
             Some("rules"),
             direct(potato(allowed.clone(), talk()), Some("Claude Code 2.1.352"), None, vec![]),
@@ -427,7 +431,7 @@ pub fn shots() -> Vec<Shot> {
         shot(
             "rules-allowed-light",
             "main",
-            USUAL,
+            (640, 700),
             true,
             Some("rules"),
             direct(potato(allowed, talk()), Some("Claude Code 2.1.352"), None, vec![]),

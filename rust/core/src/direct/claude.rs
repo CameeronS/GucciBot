@@ -43,6 +43,9 @@ const SERVER: &str = "t3bot";
 /// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
 pub const PROVIDER: &str = "claudeAgent";
 const HELLO: &str = "hello";
+/// Claude Code runs some commands it takes for harmless without asking. Its hook for these makes it ask about every one.
+const SHELLS: &str = "Bash|PowerShell";
+const ASK: &str = "t3bot-ask";
 /// With many tools, Claude Code shows only their names until it looks one up. It then may guess what one takes, and
 /// start a thread without its task. A tool with this in its `_meta` is there in full from the start.
 const ALWAYS: &str = "anthropic/alwaysLoad";
@@ -236,8 +239,11 @@ impl Running {
             message: String::new(),
             is_streamed: false,
         };
-        let servers = if running.tools.is_some() { json!([SERVER]) } else { json!([]) };
-        running.request(HELLO, json!({"subtype": "initialize", "hooks": null, "sdkMcpServers": servers}));
+        let (servers, hooks) = match running.tools.is_some() {
+            true => (json!([SERVER]), json!({"PreToolUse": [{"matcher": SHELLS, "hookCallbackIds": [ASK]}]})),
+            false => (json!([]), Value::Null),
+        };
+        running.request(HELLO, json!({"subtype": "initialize", "hooks": hooks, "sdkMcpServers": servers}));
         let hello = timeout(TIMEOUT, running.greet()).await.map_err(|_| too_slow())??;
         Ok((running, hello))
     }
@@ -378,6 +384,9 @@ impl Running {
                 }
                 _ => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
             },
+            "hook_callback" if request["callback_id"] == ASK => {
+                self.respond(id, json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}))
+            }
             "mcp_message" if request["server_name"] == SERVER && self.tools.is_some() => {
                 let (tools, input) = (self.tools.clone(), self.program.input());
                 let (id, message) = (id.to_string(), request["message"].clone());

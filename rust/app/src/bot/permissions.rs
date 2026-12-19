@@ -15,7 +15,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use jiff::Timestamp;
 use t3bot_core::{
     direct::{Agent, Gate, Reply, Request, threads::Waiting},
-    permissions::{self, Allowance, Computer, DENIED, NEVER_ALLOWED, Screened},
+    permissions::{self, Allowance, Choices, Computer, DENIED, NEVER_ALLOWED, Rules, Screened},
     rules::{self, Rule},
 };
 use tokio::time::timeout;
@@ -46,11 +46,9 @@ struct Known {
 /// What the gate goes by for one request.
 #[derive(PartialEq)]
 struct Facts {
-    computer: Computer,
-    allowed: bool,
-    denied: bool,
-    /// The bot's rules that are on, which the check reads.
-    rules: Vec<Rule>,
+    choices: Choices,
+    /// The bot's rules that are on, by kind, which the check reads.
+    rules: Rules,
     latest: Option<String>,
 }
 
@@ -68,14 +66,14 @@ impl Policy {
     fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
         let known = self.bots.get(self.folders.get(folder)?)?;
         let covers = |allowance: &Allowance| permissions::matches(allowance, &request.tool, &request.input);
-        let on = known.rules.iter().filter(|rule| rule.is_on);
-        Some(Facts {
+        let rules = Rules::of(&known.rules);
+        let choices = Choices {
             computer: self.computer,
-            allowed: on.clone().filter_map(|rule| rule.allows.as_ref()).any(covers),
             denied: known.denied.iter().any(covers),
-            rules: on.filter(|rule| !rule.is_allowance()).cloned().collect(),
-            latest: known.latest.clone(),
-        })
+            allowed: known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
+            has_allow_rules: !rules.allow.is_empty(),
+        };
+        Some(Facts { choices, rules, latest: known.latest.clone() })
     }
 }
 
@@ -96,9 +94,9 @@ impl Gate for Screen {
                     None => return Screened::Ask(None),
                 }
             };
-            let Facts { computer, allowed, denied, ref rules, ref latest } = facts;
+            let Facts { choices, ref rules, ref latest } = facts;
             let mut judgment = None;
-            if permissions::needs_check(computer, denied, allowed) {
+            if choices.needs_check() {
                 let written = written(&request.input);
                 let question =
                     permissions::question(&request.tool, request.about.as_deref(), &written, rules, task.or(latest.as_deref()));
@@ -111,7 +109,7 @@ impl Gate for Screen {
             if task.is_some() && self.0.lock().unwrap().facts(folder, request).as_ref() != Some(&facts) {
                 return Screened::Ask(Some("The bot’s permissions or conversation changed during the check.".into()));
             }
-            permissions::decide(computer, denied, allowed, judgment)
+            permissions::decide(choices, judgment)
         }
         .boxed()
     }

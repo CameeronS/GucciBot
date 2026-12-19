@@ -262,6 +262,17 @@ async fn dropping_a_task_during_the_handshake_ends_its_program() {
 }
 
 #[tokio::test]
+async fn every_command_is_asked_about_even_one_claude_takes_for_harmless() {
+    let hook = r#"< {"type": "control_request", "request_id": "hook-1", "request": {"subtype": "hook_callback", "callback_id": "t3bot-ask", "input": {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "tool_input": {"command": "whoami"}}}}"#;
+    let (fake, session) = Fake::bot(&[hook, "> answer"]).await;
+    let heard = fake.heard(session).await;
+    let hooks = json!({"PreToolUse": [{"matcher": "Bash|PowerShell", "hookCallbackIds": ["t3bot-ask"]}]});
+    assert_eq!(heard[0]["request"]["hooks"], hooks);
+    let ask = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}});
+    assert_eq!(answer(&heard, "hook-1")["response"], ask);
+}
+
+#[tokio::test]
 async fn it_is_not_taken_for_a_part_of_another_session() {
     let outer = [("CLAUDECODE", "1"), ("CLAUDE_CODE_SESSION_ID", "outer"), ("CLAUDE_CONFIG_DIR", "/nowhere")];
     if !is_again("it_is_not_taken_for_a_part_of_another_session", &outer) {
