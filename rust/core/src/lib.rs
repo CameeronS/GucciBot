@@ -11,6 +11,7 @@ pub mod deletion;
 #[cfg(feature = "direct")]
 pub mod direct;
 pub mod error;
+pub mod label;
 pub mod lean_workspace;
 pub mod manners;
 pub mod orders;
@@ -24,6 +25,7 @@ pub mod sign_in;
 pub mod speech_text;
 pub mod speed;
 pub mod sync;
+pub mod tag;
 pub mod voices;
 pub mod watcher;
 

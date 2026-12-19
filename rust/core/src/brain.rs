@@ -21,9 +21,9 @@ use crate::{
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
     provider::{Capabilities, NewThread, Provider},
-    roster::Profile,
+    roster::{ORIGINAL_NAME, Profile},
     speech_text::{self, SentenceFeed},
-    voices,
+    tag, voices,
     watcher::News,
 };
 
@@ -31,13 +31,14 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 15;
+pub const INSTRUCTIONS_VERSION: u32 = 16;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
 const NAME_HEADING: &str = "Your name";
 const VOICE_HEADING: &str = "Your voice";
 const OTHERS_HEADING: &str = "Other bots";
+const TAGS_HEADING: &str = "Tagged bots";
 const WAITING_HEADING: &str = "Waiting for the user";
 const CUT_IN_HEADING: &str = "Cut in";
 const TYPED_MARKER: &str = "\n\n[Typed message]\nThe user typed this deliberately.";
@@ -72,6 +73,8 @@ pub struct Outcome {
     pub orders: Vec<Order>,
     /// The turn this came from.
     pub run: Option<String>,
+    /// When the turn began, or the first of several.
+    pub began: Timestamp,
 }
 
 /// How a turn ended, as far as the user is concerned.
@@ -113,7 +116,8 @@ impl Outcome {
     /// This turn followed by a later one of the same thread.
     fn then(self, later: Outcome) -> Outcome {
         let text = [self.text, later.text].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
-        Outcome { text, ending: later.ending, orders: [self.orders, later.orders].concat(), run: later.run }
+        let orders = [self.orders, later.orders].concat();
+        Outcome { text, ending: later.ending, orders, run: later.run, began: self.began }
     }
 
     /// Whether the bot took the user's words as meant for itself, instead of for a thread or for nobody.
@@ -655,6 +659,11 @@ impl Brain {
             });
             add(OTHERS_HEADING, &others.collect::<Vec<_>>().join("\n"));
         }
+        let name = context.name.unwrap_or(ORIGINAL_NAME);
+        let bots: Vec<_> = context.others.iter().map(|bot| bot.name.as_str()).chain([name]).collect();
+        if let Some(tags) = tags(text, "The user", name, &bots) {
+            add(TAGS_HEADING, &tags);
+        }
         if !context.waiting.is_empty() {
             add(WAITING_HEADING, &context.waiting.join("\n"));
         }
@@ -718,10 +727,14 @@ impl Brain {
         self.pass_to_bot(format!("[{UNDELIVERED_HEADING}]\n{}", undelivered.join("\n")), &[], &mut on_event).await
     }
 
-    /// Hands over a message from another of the user's bots, and returns the answer for that bot.
-    pub async fn receive(&self, message: &str, sender: &str, name: &str, images: &[ChatImage]) -> Result<Outcome> {
-        let message = format!("[{BOT_HEADING}]\n{sender}: {message}\n\n[{NAME_HEADING}]\n{name}");
-        let mut outcome = self.pass_to_bot(message, images, &mut |_| ()).await?;
+    /// Hands over a message from another of the user's bots, and returns the answer for that bot. `bots` are the
+    /// names of all of them.
+    pub async fn receive(&self, message: &str, sender: &str, name: &str, bots: &[&str], images: &[ChatImage]) -> Result<Outcome> {
+        let mut whole = format!("[{BOT_HEADING}]\n{sender}: {message}\n\n[{NAME_HEADING}]\n{name}");
+        if let Some(tags) = tags(message, sender, name, bots) {
+            whole += &format!("\n\n[{TAGS_HEADING}]\n{tags}");
+        }
+        let mut outcome = self.pass_to_bot(whole, images, &mut |_| ()).await?;
         // The real answer often comes in a turn of its own, once work it left running in the background is done.
         let began = Timestamp::now();
         while outcome.ending == Ending::Working && Timestamp::now().duration_since(began) < LATER {
@@ -821,7 +834,7 @@ impl Brain {
                 can.is_quick
             };
             if ended {
-                return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run });
+                return Ok(Outcome { text, ending: Ending::of(&now), orders: reply.orders, run, began });
             }
             // The t3 command takes a third of a second per check, which is pause enough.
             let is_long = Timestamp::now().duration_since(began) > SignedDuration::from_secs(15);
@@ -965,7 +978,7 @@ Reply now with only: Ready.",
 }
 
 /// The rules that only this app has, and not the Swift one: talking faster or slower, seeing into the other bots,
-/// and answering what threads ask the user.
+/// answering what threads ask the user, and saying in T3 Code who started a thread.
 pub fn oversight() -> String {
     format!(
         "
@@ -988,7 +1001,10 @@ id to the option they chose or their own words. Answer only with what the user s
 another bot asked. An approval can't be given that way, so tell them to approve it in T3 Code.
 - A block headed \"{WAITING_HEADING}\" lists the other bots with something the user hasn't seen: a new message, \
 finished work or a question for them. Mention it in a few words at the end of your reply, at most once for each, and \
-offer in plain words to put them through. Only switch once they say yes."
+offer in plain words to put them through. Only switch once they say yes.
+- Start the title of every thread you start with your own name in square brackets, such as \"[Max] Fix the login \
+page\", so the user sees in T3 Code who started it. That part isn't part of the thread's name: keep it as it is when \
+you rename any thread, and leave it out when you talk about the thread."
     )
 }
 
@@ -1003,6 +1019,17 @@ fn place(thread: &ThreadRef) -> String {
         Some(environment) => format!("{} on {environment}", thread.id),
         None => thread.id.clone(),
     }
+}
+
+/// Says which bots are meant by the tags in a message, if it has any, to the bot called `name`.
+fn tags(message: &str, sender: &str, name: &str, bots: &[&str]) -> Option<String> {
+    let tagged = tag::tagged(message, bots).into_iter().map(|bot| match bot {
+        _ if bot == name => format!("- @{bot}: you"),
+        _ => format!("- @{bot}: the bot named {bot}"),
+    });
+    let lines = tagged.collect::<Vec<_>>().join("\n");
+    let intro = "picked these by name with an @, so each means exactly that bot, and not a thread or an ordinary word:";
+    (!lines.is_empty()).then(|| format!("{sender} {intro}\n{lines}"))
 }
 
 /// The first so many characters, as the user would count them.
@@ -1047,6 +1074,7 @@ fn said(message: &str) -> &str {
         NAME_HEADING,
         VOICE_HEADING,
         OTHERS_HEADING,
+        TAGS_HEADING,
         WAITING_HEADING,
         CUT_IN_HEADING,
         UNDELIVERED_HEADING,

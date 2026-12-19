@@ -7,6 +7,7 @@ import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { DictationControls, HangUpButton, HotkeyLabel, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
@@ -105,7 +106,7 @@ function Main({ view: now, open }) {
             : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} />`}
+            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
       </main>
@@ -197,16 +198,16 @@ function Transcript({ view, bot }) {
 
   return html`<div class="transcript" ref=${place} onScroll=${scroll} tabindex="-1">
     <div role="log">
-      ${view.lines.map((line) => html`<${Line} key=${line.id} line=${line} bot=${bot} />`)}
+      ${view.lines.map((line) => html`<${Line} key=${line.id} line=${line} bot=${bot} bots=${view.bots} />`)}
       ${view.phase.is === "thinking" && !view.draft.isSending && html`<div class="thinking"><${Icon} name="dots" size=${15} />Thinking…</div>`}
     </div>
   </div>`;
 }
 
-function Line({ line, bot }) {
+function Line({ line, bot, bots }) {
   const images = line.images.length ? html`<${Images} images=${line.images} />`
     : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
-  if (line.isUser) return html`<div class="line mine">${images}${line.text && html`<p aria-label=${`You, ${line.text}`}>${line.text}</p>`}</div>`;
+  if (line.isUser) return html`<div class="line mine">${images}${line.text && html`<p aria-label=${`You, ${line.text}`}><${Tagged} text=${line.text} bots=${bots} /></p>`}</div>`;
   if (line.isNote) return html`<div class="line note"><${Icon} name="note" size=${13} /><div><p>${line.text}</p>${images}</div></div>`;
   return html`<div class="line"><${Face} bot=${bot} size=${29} still /><p aria-label=${`${bot.name}, ${line.text}`}>${line.text}</p></div>`;
 }

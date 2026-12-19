@@ -450,7 +450,8 @@ impl T3Connection {
     }
 }
 
-fn place(environment: Option<&str>, mut arguments: Value) -> Value {
+/// The same call for another machine, when there is one.
+pub(crate) fn place(environment: Option<&str>, mut arguments: Value) -> Value {
     if let Some(environment) = environment {
         arguments["environmentId"] = environment.into();
     }

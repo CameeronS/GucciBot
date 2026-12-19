@@ -74,6 +74,9 @@ impl Bots {
     }
 
     pub(super) fn reply(self: &Rc<Self>, mut message: Message) {
+        if message.is_spoken() {
+            message.text = self.tag(&message.text);
+        }
         if self.answer(&message) {
             return;
         }
@@ -186,7 +189,7 @@ impl Bots {
             self.change().view.contact.take_if(|now| Some(&now.thread) == thread.as_ref());
         }
         // Cutting in on the bot now must not stop a message half way.
-        self.see_through(self.carry_out(outcome.orders, &speaker.id, &brain, input.clone(), aloud)).await;
+        self.see_through(self.carry_out(outcome.orders, outcome.began, &speaker.id, &brain, input.clone(), aloud)).await;
         self.wake(&speaker.id, &brain).await
     }
 
@@ -542,7 +545,7 @@ impl Bots {
             };
             match this.say(aloud, None, written, ask).await {
                 Ok(outcome) => {
-                    this.see_through(this.carry_out(outcome.orders, &speaker, &brain, Input::Spoken, aloud)).await;
+                    this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, Input::Spoken, aloud)).await;
                     this.finish_talking().await;
                     this.told_everything();
                     this.settle();
@@ -575,7 +578,7 @@ impl Bots {
             let outcome = this.say(aloud, None, || (), ask).await?;
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();
-            this.see_through(this.carry_out(outcome.orders, &speaker, &brain, input, aloud)).await;
+            this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, input, aloud)).await;
             this.finish_talking().await;
             this.settle();
             Ok(())

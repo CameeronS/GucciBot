@@ -203,6 +203,7 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .line p { margin: -1.5px 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .line.mine { align-self: flex-end; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(540px, 100%); min-height: 0; padding: 0 0 0 50px; }
 .line.mine p { margin: 0; padding: 8.5px 15px; border-radius: 17px 17px 5px 17px; background: light-dark(#edf3ff, #253552); color: light-dark(#213558, #e1edff); }
+.line.mine b { font-weight: 600; }
 .line.note { min-height: 0; margin-bottom: -0.5px; font-size: 13px; line-height: 19px; color: var(--quiet); }
 .line.note > .icon { margin: -4.4px 5.1px 0; }
 .line.note > div { min-width: 0; }
@@ -255,6 +256,15 @@ div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .elsewhere .push { flex: 0 1 auto; min-width: 96px; }
 .elsewhere .push span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* The bots to tag, while the user types an "@". Six fit, and half of the next one tells there are more. `--room` is
+   what there is above the box. */
+.tags { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 1; width: min(320px, 100%); max-height: min(214px, var(--room) - 14px); padding: 5px; overflow-y: auto; scrollbar-width: none; border-radius: 14px; background: var(--popover); }
+.tags button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 9px; border-radius: 9px; scroll-margin: 5px; }
+.tags button > span:not(.face), .tags small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags button > span:not(.face) { font-weight: 500; }
+.tags small { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--quiet); }
+.tags [aria-selected="true"] { background: var(--selected); color: var(--accent); }
+
 /* What a bot asks to do. Everything in it came from an agent, so all of it shows. */
 .approval { flex: none; margin: 0 20px 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; border-radius: 14px; background: var(--card); border: 1px solid var(--card-edge); box-shadow: 0 3px 12px light-dark(#1829460e, #0002); }
 .approval:focus-visible { outline: 3px solid var(--ring); }
@@ -276,7 +286,7 @@ div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 dialog { padding: 0; border: 0; color: inherit; background: var(--popover); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; scrollbar-width: none; }
 dialog.popover { margin: 0; border-radius: 14px; }
-dialog { box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.8)), inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 8px 26px rgb(0 0 0 / 0.25); }
+dialog, .tags { box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.8)), inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 8px 26px rgb(0 0 0 / 0.25); }
 dialog.popover::backdrop { background: none; }
 dialog.sheet { margin: auto; border-radius: 10px; background: var(--panel); }
 dialog.sheet::backdrop { background: light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.3)); }
