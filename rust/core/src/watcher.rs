@@ -137,7 +137,7 @@ pub fn step(watch: &Watch, snapshot: Option<&Snapshot>, now: Timestamp) -> (Opti
         return (None, None);
     }
     let mut next = watch.clone();
-    let Some(Snapshot { thread, messages }) = snapshot else { return (Some(next), None) };
+    let Some(Snapshot { thread, messages, .. }) = snapshot else { return (Some(next), None) };
     let news = |needs_answer| {
         let last = messages.iter().rfind(|message| message.role == "assistant" && message.run_id == thread.latest_run_id);
         News {

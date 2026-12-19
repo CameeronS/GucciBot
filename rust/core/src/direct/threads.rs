@@ -27,7 +27,7 @@ use crate::{
     brain::{lesson_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
-    client::{Message, Question, Snapshot, Started, T3Client, ThreadState},
+    client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
     handoff::{Marker, history},
     orders::ThreadRef,
@@ -270,7 +270,8 @@ impl Thread {
                 text: said.text.clone(),
             })
             .collect();
-        Snapshot { thread, messages }
+        let runs = runs.iter().rev().take(10).map(|run| client::Run { run_id: run.id.clone(), status: run.status.clone() });
+        Snapshot { thread, messages, runs: runs.collect() }
     }
 }
 
