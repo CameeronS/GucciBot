@@ -81,6 +81,9 @@ struct Threads {
     closed: Mutex<Vec<String>>,
     /// Reading these threads waits until they're taken out.
     held: Mutex<Vec<String>>,
+    /// What the next read of this thread finds only arrives once `is_late` is off again.
+    late: Mutex<Option<String>>,
+    is_late: AtomicBool,
     /// Archiving these threads waits until they're taken out.
     held_archive: Mutex<Vec<String>>,
     /// T3 Code doesn't say when these threads were started.
@@ -202,6 +205,10 @@ impl Threads {
             },
             _ => return None,
         };
+        let is_late = tool == "t3_thread_read" && self.late.lock().unwrap().take_if(|late| *late == thread).is_some();
+        while is_late && self.is_late.load(SeqCst) {
+            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
+        }
         let content = json!([{"type": "text", "text": output.to_string()}]);
         Some((200, JSON, json!({"result": {"structuredContent": output, "content": content}}).to_string()))
     }
@@ -289,6 +296,8 @@ impl World {
             projects: Mutex::default(),
             closed: Mutex::default(),
             held: Mutex::default(),
+            late: Mutex::default(),
+            is_late: false.into(),
             held_archive: Mutex::default(),
             undated: Mutex::default(),
             started: Mutex::default(),

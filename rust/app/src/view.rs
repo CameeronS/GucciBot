@@ -19,7 +19,7 @@ use t3bot_core::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
 pub enum Phase {
-    /// The app itself isn't ready.
+    /// The app isn't ready, or the bot is starting over.
     Loading(String),
     /// Reading the current bot's chat. Everything else goes on as usual.
     Opening,
@@ -285,18 +285,16 @@ pub struct View {
     pub is_looking: bool,
 }
 
-/// The lines of a chat that was read again, where the ones the page has already keep their ids and pictures. With new
-/// ones it would build the whole chat anew.
+/// The lines of a chat that was read again, where the ones the page has already keep their ids. With new ones it would
+/// build the whole chat anew.
 fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
     let mut before = &before[..];
     for line in &mut now {
-        let is_same = |old: &Line| (&old.kind, &old.text, old.image_count) == (&line.kind, &line.text, line.image_count);
-        let Some(at) = before.iter().position(is_same) else { continue };
-        line.id = before[at].id;
-        if line.images.len() == before[at].images.len() {
-            line.images.clone_from(&before[at].images);
+        let is_same = |old: &Line| (&old.kind, &old.text, &old.images) == (&line.kind, &line.text, &line.images);
+        if let Some(at) = before.iter().position(is_same) {
+            line.id = before[at].id;
+            before = &before[at + 1..];
         }
-        before = &before[at + 1..];
     }
     now
 }
@@ -429,6 +427,11 @@ impl View {
 
     pub fn is_usable(&self) -> bool {
         !matches!(self.phase, Phase::Loading(_) | Phase::Broken(_))
+    }
+
+    /// Whether the current bot's chat is there too.
+    pub fn is_open(&self) -> bool {
+        self.is_usable() && self.phase != Phase::Opening
     }
 
     pub fn is_dictating(&self) -> bool {
@@ -968,12 +971,10 @@ mod tests {
     #[test]
     fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
         let (max, chef, _, mut view) = three();
-        let again = || vec![line(7, "Yes", &[]), line(8, "Look", &["new"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
-        let shown = |lines: &[Line]| -> Vec<(u64, Vec<String>)> {
-            lines.iter().map(|it| (it.id, it.images.iter().map(|image| image.id.clone()).collect())).collect()
-        };
-        let before = [line(1, "Older", &[]), line(2, "Yes", &[]), line(3, "Look", &["old"]), line(4, "Yes", &[])];
-        let kept = [(2, vec![]), (3, vec!["old".into()]), (4, vec![]), (10, vec![])];
+        let again = || vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
+        let shown = |lines: &[Line]| lines.iter().map(|it| it.id).collect::<Vec<_>>();
+        let before = [line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
+        let kept = [2, 3, 4, 10];
         view.show_lines(&max, before.to_vec());
         view.show_lines(&max, again());
         assert_eq!(shown(&view.lines), kept);

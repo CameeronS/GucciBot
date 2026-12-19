@@ -1,6 +1,6 @@
 //! The user's words, the bot's answers, and whatever it brings up by itself.
 
-use std::{pin::pin, rc::Rc, time::Duration};
+use std::{mem, pin::pin, rc::Rc, time::Duration};
 
 use t3bot_core::{
     Error, Result,
@@ -199,17 +199,20 @@ impl Bots {
                 }
             };
             let view = &mut state.view;
-            if view.phase == Phase::Opening {
-                view.draft.is_paused = false;
-            }
             if view.can_queue() || steer {
                 let id = uuid::Uuid::new_v4().to_string();
-                view.draft.queued.push(Queued {
-                    id: id.clone(),
-                    text: std::mem::take(&mut view.draft.text),
-                    images: message.pictures,
-                    contact: message.contact,
-                });
+                // It goes before the ones that were stopped, as it does once the chat is there.
+                let resumes = view.phase == Phase::Opening && mem::take(&mut view.draft.is_paused);
+                let at = if resumes { 0 } else { view.draft.queued.len() };
+                view.draft.queued.insert(
+                    at,
+                    Queued {
+                        id: id.clone(),
+                        text: std::mem::take(&mut view.draft.text),
+                        images: message.pictures,
+                        contact: message.contact,
+                    },
+                );
                 view.draft.clear();
                 if steer {
                     drop(change);

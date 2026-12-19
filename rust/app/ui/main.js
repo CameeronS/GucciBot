@@ -24,21 +24,8 @@ function looking(view) {
     mood: "awake", status: `On a call with ${caller.name}` };
 }
 
-/** The last chat, for the moment the next one takes to open. Then they change places at once, with no empty one in
- * between. */
-function useOpened(view) {
-  const last = useRef(view), [late, setLate] = useState(false), waits = view.isOpening && !late;
-  useLayoutEffect(() => {
-    if (!view.isOpening) return;
-    const timer = setTimeout(() => setLate(true), 200);
-    return () => (clearTimeout(timer), setLate(false));
-  }, [view.isOpening, view.current]);
-  useLayoutEffect(() => { if (!waits) last.current = view; });
-  return waits ? last.current : view;
-}
-
 function Main({ view: now, open }) {
-  const latest = looking(now), view = useOpened(latest), { caller, isOpening } = view;
+  const view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
   const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
   const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
@@ -115,16 +102,14 @@ function Main({ view: now, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${latest} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : setPanel(name)}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
-          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`
-            : isOpening ? html`<div class="opening" role="status">Opening chat…</div>`
-            : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
+          <${Messages} view=${view} />
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -193,6 +178,26 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onCancel} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
     </header>`;
+}
+
+/** The view to show messages from: the last chat's, for the moment the next one takes to open. Then they change places
+ * at once, with no empty one in between. */
+function useOpened(view) {
+  const last = useRef(view), [late, setLate] = useState(false), waits = view.isOpening && !late;
+  useLayoutEffect(() => {
+    if (!view.isOpening) return;
+    const timer = setTimeout(() => setLate(true), 200);
+    return () => (clearTimeout(timer), setLate(false));
+  }, [view.isOpening, view.current]);
+  useLayoutEffect(() => { if (!waits) last.current = view; });
+  return waits ? last.current : view;
+}
+
+function Messages({ view: latest }) {
+  const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
+  if (view.lines.length) return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`;
+  if (view.isOpening) return html`<div class="opening" role="status">Opening chat…</div>`;
+  return html`<${Welcome} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} />`;
 }
 
 /** Shows as much as there's room for. */
