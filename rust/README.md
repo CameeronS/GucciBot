@@ -81,6 +81,26 @@ Claude Code is missing, signed out or too different, the app says so and offers 
 conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
 are to the bots, and `core/tests/providers.rs` holds both to the same rules.
 
+## Who started a thread
+
+A thread a bot starts has the bot's name in front of its title in T3 Code: "[Potato] Fix the login page". T3 Code only
+knows that an agent started it, so the bots are told to write their name there, and the app makes sure. A bot writes
+`(watch ID)` for every thread it starts. When an agent made that thread since the bot's turn began, the app remembers
+which bot it was and adds the label if it's missing, on whichever computer the thread is.
+
+It remembers the last 200 in `settings.json`, and each time it looks at the threads, one that was renamed gets its label
+back in front of the new title. It never touches any other thread. The label keeps the name the bot had then. T3Bot
+itself leaves it off where it names a thread. This needs the direct connection. `core/src/label.rs` puts it on and takes
+it off.
+
+## Tagging bots
+
+Typing "@" in the message box opens a menu of the other bots, and "@Scout" in a message means exactly that bot. The text
+stays as typed. The bot that gets it also reads a block that says who was tagged, and so does a bot that gets such a
+message from another one. When the user talks or dictates, "at Scout" becomes "@Scout", but only with the name's own
+capitals, so "at home" stays what it is even with a bot called Home. `core/src/tag.rs` finds the tags and `app/ui/tags.js`
+has the menu.
+
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the

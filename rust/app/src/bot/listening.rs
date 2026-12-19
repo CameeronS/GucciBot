@@ -14,7 +14,7 @@ use std::{
 };
 
 use jiff::{SignedDuration, Timestamp};
-use t3bot_core::{Error, Result, brain::Interruption, manners};
+use t3bot_core::{Error, Result, brain::Interruption, manners, tag};
 use tokio::{
     sync::{Notify, mpsc as queue, oneshot},
     time::{sleep, timeout, timeout_at},
@@ -367,6 +367,12 @@ impl Bots {
         }
     }
 
+    /// The user's words with the bots they called by name tagged, as they would be when typed.
+    pub(super) fn tag(&self, words: &str) -> String {
+        let names: Vec<_> = self.now().view.roster.bots().iter().map(|bot| bot.name.clone()).collect();
+        tag::from_speech(words, &names.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
     // MARK: Dictation
 
     /// The chat's microphone only edits the draft. In particular, letting go of the hotkey must never send it.
@@ -415,6 +421,7 @@ impl Bots {
                 if let Ok(words) = make_out(&ears, so_far).await
                     && !words.is_empty()
                 {
+                    let words = self.tag(&words);
                     self.change().view.draft.dictation = Some(words);
                 }
             }
@@ -426,7 +433,7 @@ impl Bots {
         }
         self.change().view.phase = Phase::Transcribing;
         let all = all.take();
-        if all.len() <= TOO_SHORT { Ok(String::new()) } else { make_out(&ears, all).await }
+        if all.len() <= TOO_SHORT { Ok(String::new()) } else { make_out(&ears, all).await.map(|words| self.tag(&words)) }
     }
 
     /// Adds the words to the draft, or the last preview when that's all there is.

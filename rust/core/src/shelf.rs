@@ -5,7 +5,12 @@ use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{Result, connection::T3Connection, place};
+use crate::{
+    Result,
+    connection::{self, T3Connection},
+    orders::ThreadRef,
+    place,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,7 +136,7 @@ impl Shelf {
 
     /// What T3 Code shows next to a chat: its project's folder, name and icon, and whether it's in the group.
     pub async fn look(&self, thread: &str) -> Result<Option<Shown>> {
-        let found = self.read(thread).await?;
+        let found = self.read(&here(thread)).await?;
         let project = self.first(|project| Some(&project.id) == found.project_id.as_ref()).await?;
         Ok(project.map(|project| Shown {
             folder: project.workspace_root,
@@ -142,15 +147,24 @@ impl Shelf {
     }
 
     pub async fn rename(&self, thread: &str, name: &str) -> Result<()> {
-        if self.read(thread).await?.title.as_deref() == Some(name) {
+        self.retitle(&here(thread), |_| name.into()).await
+    }
+
+    /// Changes a thread's title, on any machine. It starts from the title the thread has right now, so a rename the
+    /// app hasn't heard of yet isn't undone.
+    pub async fn retitle(&self, thread: &ThreadRef, change: impl FnOnce(&str) -> String) -> Result<()> {
+        let title = self.read(thread).await?.title.unwrap_or_default();
+        let new = change(&title);
+        if new == title {
             return Ok(());
         }
-        self.tell("t3_thread_update", json!({"action": "rename", "threadId": thread, "title": name})).await
+        let rename = json!({"action": "rename", "threadId": thread.id, "title": new});
+        self.tell("t3_thread_update", connection::place(thread.environment.as_deref(), rename)).await
     }
 
     /// Puts a chat in the Bots group, in plain sight. Only do this once, so the user can move it later.
     pub async fn place(&self, thread: &str) -> Result<()> {
-        let found = self.read(thread).await?;
+        let found = self.read(&here(thread)).await?;
         if found.archived == Some(true) {
             self.connection.organize(thread, "unarchive").await?;
         }
@@ -204,9 +218,9 @@ impl Shelf {
         Ok(None)
     }
 
-    async fn read(&self, thread: &str) -> Result<FoundThread> {
-        let found: Found = self.connection.call("t3_thread_read", json!({"threadId": thread, "limit": 1})).await?;
-        Ok(found.thread)
+    async fn read(&self, thread: &ThreadRef) -> Result<FoundThread> {
+        let which = connection::place(thread.environment.as_deref(), json!({"threadId": thread.id, "limit": 1}));
+        Ok(self.connection.call::<Found>("t3_thread_read", which).await?.thread)
     }
 
     async fn threads(&self, which: Value) -> Result<Vec<StartedThread>> {
@@ -225,6 +239,10 @@ impl Shelf {
     async fn tell(&self, tool: &str, arguments: Value) -> Result<()> {
         self.connection.call::<IgnoredAny>(tool, arguments).await.map(drop)
     }
+}
+
+fn here(thread: &str) -> ThreadRef {
+    ThreadRef { id: thread.into(), environment: None }
 }
 
 /// New threads made by an agent that are in the bots' group, or in one named after a bot.

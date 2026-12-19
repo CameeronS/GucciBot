@@ -232,6 +232,7 @@ impl Thread {
             title: Some(self.saved.title.clone()),
             archived: Some(self.saved.archived),
             created_at: Some(self.saved.created_at.clone()),
+            created_by: None,
             pending_request_count: Some(self.requests.len() as i64),
             pending_background_tasks: Some(vec![IgnoredAny; self.background]),
         };

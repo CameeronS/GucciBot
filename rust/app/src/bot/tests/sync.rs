@@ -402,6 +402,20 @@ async fn the_pc_talks_and_listens_in_the_macs_thread() {
     assert!(archived(&world).iter().all(|it| it["threadId"] != "overlord-on-mac"));
 }
 
+/// It writes the ids of its own computer, and doesn't say that they're from there.
+#[tokio::test]
+async fn a_thread_a_bot_starts_on_its_own_computer_is_watched_and_labelled_there() {
+    let (world, _) = moved(PCS[0]).await;
+    world.answer(|_, message| done(if message.starts_with("Fix") { "(watch gone-to-mac)\nOn it." } else { "Okay." }));
+    world.threads.start("gone-to-mac", "Fix the login page", Some("mac"));
+    let view = world.say("Fix the login page").await;
+    assert_eq!((last(&view), view.problem.as_deref()), ("On it.", None));
+    world.until("the label", || world.threads.title("gone-to-mac") == "[Overlord] Fix the login page").await;
+    let settings = || serde_json::from_str::<Value>(&world.read("support/settings.json")).unwrap_or_default();
+    world.until("the save", || !settings()["labels"].as_array().is_none_or(Vec::is_empty)).await;
+    assert_eq!(settings()["labels"], json!([{"thread": {"id": "gone-to-mac", "environment": "mac"}, "bot": "Overlord"}]));
+}
+
 #[tokio::test]
 async fn a_mac_that_cannot_be_reached_is_said_so_and_the_draft_stays() {
     let (world, _) = moved(PCS[0]).await;

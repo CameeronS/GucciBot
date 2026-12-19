@@ -4,11 +4,12 @@ import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { Dialog, DictationControls, grow, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
+import { useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
 const most = 108;
 
-export function Composer({ view, bot, canAttach }) {
+export function Composer({ view, bot, canAttach, open }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!view.agents?.isDirect || contact);
@@ -18,6 +19,8 @@ export function Composer({ view, bot, canAttach }) {
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
+
+  const tags = useTags({ field, bots: view.bots.filter((it) => it.id !== bot.id), isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
   // The user's own typing is in the field already, so only what the app changed goes in.
   const taken = useRef({ revision: draft.revision, wasDictating: isDictating });
@@ -54,9 +57,11 @@ export function Composer({ view, bot, canAttach }) {
 
   const type = (event) => {
     setText(event.target.value);
+    tags.onInput(event);
     act("type", { bot: bot.id, text: event.target.value });
   };
   const press = (event) => {
+    if (tags.onKeyDown(event)) return;
     // In WebKit the Enter that ends a composition comes after it, and only has this old code to tell.
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -74,9 +79,10 @@ export function Composer({ view, bot, canAttach }) {
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${() => openWindow("settings")}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Choose a thread on this ${isMac ? "Mac" : "computer"} to send images.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`}>
+      ${tags.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
-        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} />
+        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${tags.field} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       <div class="controls">

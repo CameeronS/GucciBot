@@ -20,7 +20,7 @@ pub struct Shot {
     width: u32,
     height: u32,
     light: bool,
-    /// Something to open on the page first: `bots`, `newBot` or `profile`.
+    /// Something to open on the page first: `bots`, `newBot`, `profile` or `tag`.
     open: Option<&'static str>,
     /// The last sounds from the microphone.
     levels: Vec<f32>,
@@ -162,6 +162,24 @@ pub fn shots() -> Vec<Shot> {
         view.glance = Some(Glance { bot: chef, lines: Some(lines.map(|(id, line)| Line { id, ..line }).to_vec()) });
         view
     };
+    // Some bots have a job and some don't, and one's doesn't fit.
+    let tagging = |lines, text| {
+        let mut view = ready(lines, &["Chef", "Coach", "Scout", "Scout Two", "Dr. Eggbot", "Trip Planner", "Atlas"]);
+        let jobs =
+            [("Scout", "Look into how other apps do it and report back"), ("Trip Planner", "Plan trips and keep the bookings")];
+        for (name, job) in jobs {
+            let id = view.roster.named(name).unwrap().id.clone();
+            view.roster.get_mut(&id).unwrap().job = job.into();
+        }
+        with_draft(view, text, 0)
+    };
+    let tagged = || {
+        let lines = vec![
+            line(true, "Ask @Scout how Hex does it, and tell @Dr. Eggbot I’m late. Not scout@example.com."),
+            line(false, "Sent to Scout: “How does Hex hear speech?” Sent to Dr. Eggbot: “They’re running late.”"),
+        ];
+        tagging(lines, "")
+    };
     // The first start on Windows, while speech recognition downloads.
     let loading = || {
         let what = "Getting speech recognition… 42% of 488\u{a0}MB";
@@ -225,6 +243,11 @@ pub fn shots() -> Vec<Shot> {
     shot("connection", "settings", PANEL, false, None, unconnected());
     shot("bots", "main", USUAL, false, Some("bots"), chat());
     shot("new-bot", "main", USUAL, true, Some("newBot"), chat());
+    shot("tag", "main", USUAL, false, Some("tag"), tagging(talk(), "Could you ask @"));
+    shot("tag-light", "main", USUAL, true, Some("tag"), tagging(talk(), "Could you ask @"));
+    shot("tag-small", "main", SMALL, false, Some("tag"), tagging(talk(), "Could you ask @sco"));
+    shot("tagged", "main", USUAL, false, None, tagged());
+    shot("tagged-light", "main", USUAL, true, None, tagged());
     #[cfg(feature = "direct")]
     {
         // Tall enough for all of General.

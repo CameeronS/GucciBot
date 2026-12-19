@@ -19,12 +19,13 @@ use t3bot_core::{
     brain_model::BrainModel,
     client::Snapshot,
     deletion::{Answer, Deletion},
-    lean_workspace,
+    label, lean_workspace,
     orders::ThreadRef,
     overview::{self, Contact, Machine, Overview},
     place,
     roster::{Profile, Roster},
     shelf::{self, Group, Shelf, StartedThread},
+    tag,
     watcher::{self, News, Watch, Watcher},
 };
 
@@ -96,6 +97,85 @@ fn names_match_whatever_their_case_and_accents() {
     }
     for (one, other) in [("Max", "Ma"), ("Øre", "ore"), ("Işık", "isik"), ("が", "か"), ("Ａ", "a"), ("각", "가")] {
         assert!(!is_same(one, other), "{one} isn't {other}");
+    }
+}
+
+#[test]
+fn a_thread_says_which_bot_started_it_and_only_once() {
+    let bots = ["Potato", "José", "Dr. Eggbot"];
+    for (title, labelled) in [
+        ("Fix the login page", "[Potato] Fix the login page"),
+        ("[Potato] Fix the login page", "[Potato] Fix the login page"),
+        ("[potato]Fix the login page", "[Potato] Fix the login page"),
+        ("[Potato] [Potato] Fix the login page", "[Potato] Fix the login page"),
+        ("[JOSE] Fix the login page", "[Potato] Fix the login page"),
+        ("[Dr. Eggbot] [José] Fix the login page", "[Potato] Fix the login page"),
+        ("[WIP] Fix the login page", "[Potato] [WIP] Fix the login page"),
+        ("[WIP] [Potato] Fix the login page", "[Potato] [WIP] Fix the login page"),
+        ("Ask [José] about it", "[Potato] Ask [José] about it"),
+        ("[unfinished", "[Potato] [unfinished"),
+        ("", "[Potato]"),
+    ] {
+        assert_eq!(label::put_on(title, "Potato", &bots), labelled, "{title}");
+        assert_eq!(label::put_on(labelled, "Potato", &bots), labelled, "{labelled}");
+    }
+    // Its bot was deleted, so the name isn't among the others any more.
+    assert_eq!(label::put_on("[Max] Fix it", "Max", &bots), "[Max] Fix it");
+}
+
+#[test]
+fn a_thread_is_called_by_its_name_without_the_label() {
+    let bots = ["Potato", "José"];
+    for (title, name) in [
+        ("[Potato] Fix the login page", "Fix the login page"),
+        ("[jose] Fix the login page", "Fix the login page"),
+        ("[José] [Potato] Fix the login page", "Fix the login page"),
+        ("[Potato] [WIP] Fix the login page", "[WIP] Fix the login page"),
+        ("[WIP] Fix the login page", "[WIP] Fix the login page"),
+        ("Fix the login page", "Fix the login page"),
+        ("[Potato]", "[Potato]"),
+    ] {
+        assert_eq!(label::take_off(title, &bots), name, "{title}");
+    }
+}
+
+#[test]
+fn a_bot_is_tagged_by_its_whole_name() {
+    let names = ["Scout", "Scout Two", "Dr. Eggbot", "José"];
+    for (text, tagged) in [
+        ("@Scout look", vec!["Scout"]),
+        ("Ask @scout, (@DR. EGGBOT) and @jose.", vec!["Scout", "Dr. Eggbot", "José"]),
+        ("@Scout Two's work", vec!["Scout Two"]),
+        ("@Scout Twos", vec!["Scout"]),
+        ("@Scout’s work", vec!["Scout"]),
+        ("First\n@Scout", vec!["Scout"]),
+        ("@Scout and @scout", vec!["Scout"]),
+        ("Mail me@scout.com or me_@Scout", vec![]),
+        ("@Scouting", vec![]),
+        ("@Scout2", vec![]),
+        ("@ Scout, Scout and @Dr. Egg", vec![]),
+        ("@", vec![]),
+    ] {
+        assert_eq!(tag::tagged(text, &names), tagged, "{text}");
+    }
+}
+
+#[test]
+fn saying_at_tags_a_bot() {
+    let names = ["Scout", "Scout Two", "Home", "max"];
+    for (said, written) in [
+        ("At Scout, how does Hex do it?", "@Scout, how does Hex do it?"),
+        ("Ask at Scout Two and at Scout.", "Ask @Scout Two and @Scout."),
+        ("I'm at home", "I'm at home"),
+        ("Put it at Home", "Put it @Home"),
+        ("Look at Scout's work", "Look at Scout's work"),
+        ("Look at Scout’s work", "Look at Scout’s work"),
+        ("That Scout is at Scouting", "That Scout is at Scouting"),
+        ("At max volume", "At max volume"),
+        ("Was ist Scout?", "Was ist Scout?"),
+        ("", ""),
+    ] {
+        assert_eq!(tag::from_speech(said, &names), written, "{said}");
     }
 }
 
@@ -572,6 +652,27 @@ async fn a_chat_is_placed_in_plain_sight() {
             read("home"),
             read("home"),
             called("t3_thread_update", json!({"action": "rename", "threadId": "home", "title": "Zed"})),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_title_is_changed_from_what_it_is_right_now_on_any_machine() {
+    let server = TestServer::scripted(|call| {
+        (call.tool() == "t3_thread_read").then(|| answer(json!({"thread": {"title": "Fix the login page"}}))).flatten()
+    })
+    .await;
+    let shelf = Shelf::new(server.connection(), "", "Bots");
+    let far = ThreadRef { id: "1".into(), environment: Some("pc".into()) };
+    shelf.retitle(&far, |title| format!("[Max] {title}")).await.unwrap();
+    shelf.retitle(&chat("2"), str::to_string).await.unwrap();
+    let rename = json!({"action": "rename", "threadId": "1", "title": "[Max] Fix the login page", "environmentId": "pc"});
+    assert_eq!(
+        calls(&server),
+        [
+            called("t3_thread_read", json!({"threadId": "1", "limit": 1, "environmentId": "pc"})),
+            called("t3_thread_update", rename),
+            called("t3_thread_read", json!({"threadId": "2", "limit": 1})),
         ]
     );
 }

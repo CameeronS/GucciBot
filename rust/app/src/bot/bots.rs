@@ -6,7 +6,9 @@ use jiff::{SignedDuration, Timestamp};
 use t3bot_core::{
     Error, Result,
     brain::{Brain, Heard},
+    client::ThreadState,
     connection::T3Connection,
+    label::{self, Label},
     lean_workspace,
     orders::ThreadRef,
     roster::{Appearance, Profile},
@@ -31,6 +33,10 @@ pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec
 use crate::view::{Glance, Icon, Line, Phase};
 
 const GROUP_NAME: &str = "Bots";
+/// How many threads keep their label.
+const MOST_LABELS: usize = 200;
+/// How far another computer's clock may be off.
+const CLOCKS: SignedDuration = SignedDuration::from_mins(1);
 
 /// Brackets would end an order early, and a very long name wouldn't fit anywhere. Empty when nothing is left.
 pub fn tidy(name: &str) -> String {
@@ -450,6 +456,41 @@ impl Bots {
             match Shelf::new(connection, &group, GROUP_NAME).file_work(since, &names).await {
                 Ok(()) => this.state.borrow_mut().filed_until = now,
                 Err(error) => eprintln!("T3Bot couldn't file a new thread in T3 Code: {error}"),
+            }
+        });
+    }
+
+    /// Remembers that this bot started a thread, when it did so in the turn that began then, and says so in its title.
+    /// Not a thread the user made, or one from before, which a bot may be asked to watch too.
+    pub(super) fn sign(self: &Rc<Self>, thread: &ThreadRef, found: &ThreadState, bot: &str, began: Timestamp) {
+        let made = found.created_at.as_ref().and_then(|at| at.parse::<Timestamp>().ok());
+        let is_new = made.is_some_and(|made| began.duration_since(made) <= CLOCKS);
+        let is_known = self.now().labels.iter().any(|label| label.thread == *thread);
+        if found.created_by.as_deref() != Some("agent") || !is_new || is_known {
+            return;
+        }
+        let new = Label { thread: thread.clone(), bot: bot.into() };
+        {
+            let labels = &mut self.state.borrow_mut().labels;
+            labels.push(new.clone());
+            labels.drain(..labels.len().saturating_sub(MOST_LABELS));
+        }
+        self.save();
+        self.label(vec![new]);
+    }
+
+    /// Puts the labels of these threads on their titles. Like `shelve`, it's only for looks.
+    pub(super) fn label(self: &Rc<Self>, labels: Vec<Label>) {
+        let Some(connection) = self.now().connection().filter(|_| !labels.is_empty()) else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            let _turn = this.shelf.lock().await;
+            let shelf = Shelf::new(connection, "", GROUP_NAME);
+            for Label { thread, bot } in labels {
+                let title = |title: &str| label::put_on(title, &bot, &this.now().labels_known());
+                if let Err(error) = shelf.retitle(&thread, title).await {
+                    eprintln!("T3Bot couldn't label a thread in T3 Code: {error}");
+                }
             }
         });
     }

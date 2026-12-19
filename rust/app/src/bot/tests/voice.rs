@@ -369,6 +369,34 @@ async fn dictated_words_go_into_the_draft() {
 }
 
 #[tokio::test]
+async fn saying_at_tags_a_bot_wherever_they_talk() {
+    let mut world = World::new(|_, _| done("Okay.")).await;
+    world.second = Duration::from_millis(50);
+    world.open();
+    world.see("the start", View::can_submit).await;
+    world.act(Act::StartDictation);
+    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    world.pretend.say("Ask at Waffle");
+    world.see("a preview", |view| view.draft.dictation.as_deref() == Some("Ask @Waffle")).await;
+    world.pretend.say("or at Zebra.");
+    world.act(Act::FinishDictation);
+    assert_eq!(world.ready().await.draft.text, "Ask @Waffle or @Zebra.");
+    world.ask("At Pumpkin is late").await;
+    world.see("the answer", |view| texts(view) == ["@Pumpkin is late", "Okay."]).await;
+    assert!(world.last_sent().contains("\n- @Pumpkin: the bot named Pumpkin"), "{}", world.last_sent());
+    world.ready().await;
+    world.call().await;
+    world.tell("Tell at Waffle.").await;
+    world.see("the answer in a call", |view| texts(view)[2..] == ["Tell @Waffle.", "Okay."]).await;
+    // What they type stays as it is.
+    world.act(Act::HangUp);
+    world.ready().await;
+    world.act(Act::Type { bot: "first".into(), text: "Meet at Waffle".into() });
+    world.act(Act::Submit);
+    world.see("the typed words", |view| texts(view)[4..] == ["Meet at Waffle", "Okay."]).await;
+}
+
+#[tokio::test]
 async fn dictation_can_be_called_off_or_go_wrong() {
     let mut world = World::new(|_, _| done("Okay.")).await;
     world.second = Duration::from_millis(50);

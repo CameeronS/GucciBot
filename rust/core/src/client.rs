@@ -50,6 +50,9 @@ pub struct ThreadState {
     /// When it was started, as T3 Code writes times.
     #[serde(default)]
     pub created_at: Option<String>,
+    /// Either "user" or "agent".
+    #[serde(default)]
+    pub created_by: Option<String>,
     pub pending_request_count: Option<i64>,
     pub pending_background_tasks: Option<Vec<serde::de::IgnoredAny>>,
 }

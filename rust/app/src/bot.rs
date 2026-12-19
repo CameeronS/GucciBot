@@ -43,6 +43,7 @@ use t3bot_core::{
     client::T3Client,
     connection::T3Connection,
     deletion::Deletion,
+    label::{self, Label},
     orders::ThreadRef,
     overview::{Contact, Overview},
     pending::Pending,
@@ -217,8 +218,9 @@ impl Bot {
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let ledger = saved.sync.unwrap_or_default();
+            let labels = saved.labels.unwrap_or_default();
             #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
-            let mut state = State { shortcut, watches: saved.watches, group: saved.group, ledger, ..State::new(view) };
+            let mut state = State { shortcut, watches: saved.watches, labels, group: saved.group, ledger, ..State::new(view) };
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
             let bots = Rc::new(Bots {
@@ -330,6 +332,8 @@ struct State {
     drafts: HashMap<String, (Draft, Option<Contact>)>,
     shortcut: String,
     watches: Option<Value>,
+    /// The last threads bots started, the newest at the end.
+    labels: Vec<Label>,
     group: Option<String>,
     client: Option<T3Client>,
     #[cfg(feature = "direct")]
@@ -391,6 +395,7 @@ impl State {
             drafts: HashMap::new(),
             shortcut: String::new(),
             watches: None,
+            labels: vec![],
             group: None,
             client: None,
             #[cfg(feature = "direct")]
@@ -468,6 +473,29 @@ impl State {
         let (id, image_count) = (self.last_line, images.len());
         self.view.lines.push(Line { id, is_user, is_note: false, text: text.into(), images, image_count });
         id
+    }
+
+    /// Every name a label can have. A label stays the same when its bot gets another name or is deleted.
+    fn labels_known(&self) -> Vec<&str> {
+        let names = self.view.roster.bots().iter().map(|bot| &bot.name);
+        names.chain(self.labels.iter().map(|label| &label.bot)).map(String::as_str).collect()
+    }
+
+    /// The threads the user could talk to, called what they're called without the label of the bot that started them.
+    fn contacts(&self, overview: &Overview) -> Vec<Contact> {
+        let bots = self.labels_known();
+        let name = |contact: Contact| Contact { name: label::take_off(&contact.name, &bots), ..contact };
+        overview.contacts().into_iter().map(name).collect()
+    }
+
+    /// The threads that lost their label, or have another bot's, as far as the overview knows.
+    fn unlabelled(&self, overview: &Overview) -> Vec<Label> {
+        let (bots, threads) = (self.labels_known(), overview.contacts());
+        let is_off = |label: &&Label| {
+            let title = threads.iter().find(|it| it.thread == label.thread).map(|it| &it.name);
+            title.is_some_and(|title| label::put_on(title, &label.bot, &bots) != *title)
+        };
+        self.labels.iter().filter(is_off).cloned().collect()
     }
 
     fn choose_model(&mut self, id: String) {
@@ -804,6 +832,7 @@ impl Bots {
                 attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
+                labels: Some(state.labels.clone()),
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),
                 #[cfg(feature = "direct")]
@@ -887,13 +916,20 @@ impl Bots {
             self.spawn(async move {
                 overview.refresh();
                 overview.report(Duration::from_secs(6)).await;
-                let view = &mut this.change().view;
-                view.contacts = overview.contacts();
-                // Pick up a new nickname.
-                let thread = view.contact.as_ref().map(|contact| &contact.thread);
-                if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
-                    view.contact = Some(now.clone());
+                let contacts = this.now().contacts(&overview);
+                {
+                    let view = &mut this.change().view;
+                    view.contacts = contacts;
+                    // Pick up a new nickname.
+                    let thread = view.contact.as_ref().map(|contact| &contact.thread);
+                    if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
+                        view.contact = Some(now.clone());
+                    }
                 }
+                // The titles from before may miss a rename.
+                overview.catch_up(Duration::from_secs(6)).await;
+                let unlabelled = this.now().unlabelled(&overview);
+                this.label(unlabelled);
             });
         }
         if let Some(brain) = brain {

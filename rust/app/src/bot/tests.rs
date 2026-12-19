@@ -3,6 +3,7 @@
 
 #[cfg(feature = "direct")]
 mod direct;
+mod labels;
 mod pretend;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
@@ -72,6 +73,9 @@ struct Threads {
     held_archive: Mutex<Vec<String>>,
     /// T3 Code doesn't say when these threads were started.
     undated: Mutex<Vec<String>>,
+    /// Threads for work, as T3 Code lists them. One with an `environmentId` is on that machine. Call it "gone…", and
+    /// it isn't found anywhere else.
+    started: Mutex<Vec<Value>>,
     /// What it offers a bot that runs outside it.
     tools: Mutex<Value>,
 }
@@ -127,6 +131,10 @@ impl Threads {
                 json!({"threadId": thread, "runId": run.to_string()})
             }
             "t3_thread_read" => {
+                let work = self.work(&args);
+                if work.is_none() && thread.starts_with("gone") {
+                    return None;
+                }
                 let messages: Vec<_> = {
                     let sent = self.sent.lock().unwrap();
                     sent.iter().filter(|(to, _)| *to == thread).map(|(_, message)| message.clone()).collect()
@@ -144,13 +152,23 @@ impl Threads {
                 if !self.undated.lock().unwrap().contains(&thread) {
                     state["createdAt"] = json!("2026-12-18T00:00:00.000Z");
                 }
+                if let Some(work) = work {
+                    state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
+                }
                 json!({"thread": state, "items": items})
             }
             "t3_thread_list" => {
                 self.looks.fetch_add(1, SeqCst);
-                let thread = json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
-                    "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"});
-                json!({"threads": [thread]})
+                let mut threads =
+                    vec![json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
+                    "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"})];
+                let work = self.started.lock().unwrap();
+                threads.extend(work.iter().filter(|it| it["environmentId"] == args["environmentId"]).cloned());
+                json!({"threads": threads})
+            }
+            "t3_thread_update" if args["action"] == "rename" && self.work(&args).is_some() => {
+                self.rename(&thread, args["title"].as_str().unwrap());
+                json!({})
             }
             "t3_project_list" => match (&*self.mac.lock().unwrap(), args["environmentId"].as_str()) {
                 (Some(projects), Some("mac")) => projects.clone(),
@@ -170,6 +188,32 @@ impl Threads {
         };
         let content = json!([{"type": "text", "text": output.to_string()}]);
         Some((200, JSON, json!({"result": {"structuredContent": output, "content": content}}).to_string()))
+    }
+
+    /// The thread for work a call is about.
+    fn work(&self, args: &Value) -> Option<Value> {
+        let started = self.started.lock().unwrap();
+        started.iter().find(|it| it["threadId"] == args["threadId"] && it["environmentId"] == args["environmentId"]).cloned()
+    }
+
+    /// Starts a thread for work, now.
+    fn start(&self, thread: &str, title: &str, machine: Option<&str>) {
+        let now = jiff::Timestamp::now().to_string();
+        let mut thread = json!({"threadId": thread, "projectId": "web", "title": title, "status": "completed",
+            "createdBy": "agent", "createdAt": now, "updatedAt": now});
+        if let Some(machine) = machine {
+            thread["environmentId"] = machine.into();
+        }
+        self.started.lock().unwrap().push(thread);
+    }
+
+    fn rename(&self, thread: &str, title: &str) {
+        self.started.lock().unwrap().iter_mut().find(|it| it["threadId"] == thread).unwrap()["title"] = title.into();
+    }
+
+    fn title(&self, thread: &str) -> String {
+        let started = self.started.lock().unwrap();
+        started.iter().find(|it| it["threadId"] == thread).unwrap()["title"].as_str().unwrap().into()
     }
 }
 
@@ -227,6 +271,7 @@ impl World {
             held: Mutex::default(),
             held_archive: Mutex::default(),
             undated: Mutex::default(),
+            started: Mutex::default(),
             tools: Mutex::new(json!([{"name": "t3_thread_list", "inputSchema": {"type": "object"}}])),
         });
         let answers = threads.clone();

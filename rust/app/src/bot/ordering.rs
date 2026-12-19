@@ -30,12 +30,14 @@ pub struct Undelivered {
 
 impl Bots {
     /// A delivery already under way finishes even if the user interrupts or switches bots. Its confirmation must
-    /// not change the new conversation or make a sound in it.
+    /// not change the new conversation or make a sound in it. `began` is when the turn did that the orders are from.
     pub(super) fn carry_out(
-        self: &Rc<Self>, orders: Vec<Order>, speaker: &str, brain: &Brain, input: Input, aloud: bool,
+        self: &Rc<Self>, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input, aloud: bool,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
         let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
+        // The turn may also give it another name, but this is the one that started the threads.
+        let name = self.now().view.roster.get(&speaker).map(|bot| bot.name.clone());
         async move {
             if brain.is_signed_out() {
                 this.sign_out();
@@ -106,13 +108,28 @@ impl Bots {
                             this.change().view.contact = None;
                         }
                     }
-                    Order::Watch(thread) => {
+                    Order::Watch(mut thread) => {
                         // Look once, so a wrong id isn't watched in silence for a day. A thread that can't be reached
                         // right now may still be there, so it's watched all the same.
-                        if let Err(error @ Error::MissingThread(_)) = brain.look(&thread).await {
-                            let said = "couldn't find that thread to keep an eye on";
-                            refuse(&format!("(watch {})", thread.id), &error.to_string(), said, true);
-                            continue;
+                        let mut found = brain.look(&thread).await;
+                        // A bot that lives on another computer starts threads there, and may not say so.
+                        let home = brain.thread().and_then(|home| home.environment).filter(|_| thread.environment.is_none());
+                        if let (Err(Error::MissingThread(_)), Some(home)) = (&found, home) {
+                            thread.environment = Some(home);
+                            found = brain.look(&thread).await;
+                        }
+                        match found {
+                            Err(error @ Error::MissingThread(_)) => {
+                                let said = "couldn't find that thread to keep an eye on";
+                                refuse(&format!("(watch {})", thread.id), &error.to_string(), said, true);
+                                continue;
+                            }
+                            Ok(found) => {
+                                if let Some(name) = &name {
+                                    this.sign(&thread, &found.thread, name, began);
+                                }
+                            }
+                            Err(_) => {}
                         }
                         this.keep_an_eye_on(thread);
                     }
@@ -231,7 +248,7 @@ impl Bots {
                         let to = {
                             let state = this.now();
                             let found = state.view.contact.iter().chain(&state.view.contacts).find(|it| it.thread == thread);
-                            let latest = || state.overview.as_ref()?.contacts().into_iter().find(|it| it.thread == thread);
+                            let latest = || state.contacts(state.overview.as_ref()?).into_iter().find(|it| it.thread == thread);
                             found.cloned().or_else(latest)
                         };
                         let is_same = this.now().view.contact.as_ref().is_some_and(|it| it.thread == thread);
@@ -344,10 +361,12 @@ impl Bots {
         self: &Rc<Self>, message: &str, sender: &Profile, receiver: &Profile, input: &Input,
     ) -> t3bot_core::Result<String> {
         let other = self.brain_of(receiver)?;
-        let outcome = match other.receive(message, &sender.name, &receiver.name, input.images()).await {
+        let bots: Vec<_> = self.now().view.roster.bots().iter().map(|bot| bot.name.clone()).collect();
+        let bots: Vec<_> = bots.iter().map(String::as_str).collect();
+        let outcome = match other.receive(message, &sender.name, &receiver.name, &bots, input.images()).await {
             Err(Error::SignedOut) => {
                 self.sign_out();
-                other.receive(message, &sender.name, &receiver.name, input.images()).await?
+                other.receive(message, &sender.name, &receiver.name, &bots, input.images()).await?
             }
             outcome => outcome?,
         };
@@ -357,7 +376,7 @@ impl Bots {
             matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Job(_))
         };
         let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
-        self.carry_out(allowed, &receiver.id, &other, Input::Spoken, false).await;
+        self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
         // Bots often write their answer as a message back to the one that asked. That is the answer itself.
         let is_sender = |to: &str| self.now().view.roster.named(&tidy(to)).is_some_and(|bot| bot.id == sender.id);
         let replies: Vec<_> = outcome

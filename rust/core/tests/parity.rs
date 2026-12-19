@@ -113,7 +113,7 @@ fn replies_from_the_bot_itself() {
     hold("forBot", |case| {
         let reply = text(&case["in"]);
         let orders = orders::read(reply, true).orders;
-        let outcome = brain::Outcome { text: reply.into(), ending: brain::Ending::Finished, orders, run: None };
+        let outcome = brain::Outcome { text: reply.into(), ending: brain::Ending::Finished, orders, run: None, began: NOW };
         vec![("for bot", outcome.is_for_bot().into(), case["out"].clone())]
     });
 }
