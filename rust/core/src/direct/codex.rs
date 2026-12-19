@@ -1,6 +1,8 @@
 use std::{
     collections::{HashMap, VecDeque},
-    env, mem,
+    env,
+    ffi::OsString,
+    mem,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -60,21 +62,22 @@ const SAY: &str = "turn/start";
 #[derive(Debug, Clone)]
 pub struct Codex {
     executable: PathBuf,
+    path: OsString,
 }
 
 impl Codex {
-    /// Finds the `codex` command, or uses the one given.
-    pub fn new(executable: Option<PathBuf>) -> Result<Self> {
+    /// Finds the `codex` command, or uses the one given. It runs with `path` as its PATH.
+    pub fn new(executable: Option<PathBuf>, path: OsString) -> Result<Self> {
         let own = [place::home().join(".local").join("bin")];
-        find_program(executable, "T3BOT_CODEX", NAMES, &own)
-            .map(|executable| Self { executable })
+        find_program(executable, "T3BOT_CODEX", NAMES, &own, &path)
+            .map(|executable| Self { executable, path })
             .ok_or_else(|| Error::new("I can't find the codex command. Install Codex, then reopen T3Bot."))
     }
 
     /// Starts it and introduces T3Bot.
     async fn greet(&self, folder: PathBuf) -> Result<(Program, Hello)> {
         let mut command = Invocation::new(&self.executable);
-        command.arg("app-server").current_dir(folder);
+        command.arg("app-server").env("PATH", &self.path).current_dir(folder);
         LEFT_OUT.iter().for_each(|feature| _ = command.args(["--disable", feature]));
         // A bot's helpers are threads in T3 Code, where the user sees them.
         command.args(["-c", "agents.enabled=false"]);

@@ -59,13 +59,14 @@ If you decline, you can still type and attach images. Allow access in System Set
 reopen T3Bot when you want to use voice.
 
 - **Hold Control-Option-Space** in any app to talk directly to T3Bot. Release the keys to send
-  what you said. Press the hotkey while T3Bot is speaking to interrupt it.
+  what you said. Press the hotkey while T3Bot is answering to interrupt it.
   Tap it twice to talk without holding it; tap again to send. Escape calls a recording off.
 - **Click the microphone in the message box** to dictate. Words appear as you speak. Click the
   checkmark to keep them in your draft, or × to cancel. T3Bot transcribes on your Mac.
   Click the up arrow or press Return when you're ready to send.
-- **Type a message** and press Return to send. Shift-Return adds a line. Typed replies appear quietly
-  in chat unless you're on a hands-free call. Unsent drafts stay with their bot while you switch.
+- **Type a message** and press Return to send. Shift-Return adds a line. T3Bot reads replies and news
+  aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
+  the hotkey. Unsent drafts stay with their bot while you switch.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
@@ -109,6 +110,20 @@ If you minimize while idle, the green phone starts a call. Minimizing alone star
 With **Keep microphone ready** on in Settings, the microphone stays open while you're at the computer, so the
 hotkey catches your first word. Until you press it, T3Bot only holds the last half second in memory. Mute closes it.
 The small x hides the bar, also during a call, which goes on. It's back the next time you leave T3Bot for another app.
+
+### Run bots with Claude Code or Codex
+
+Your bots run in T3 Code unless you choose otherwise. In **Settings → General → Bots**, **Run bots with** can run them
+straight on the Claude Code or Codex on this computer instead.
+
+- Install Claude Code or Codex and sign in to it in a terminal first. T3Bot uses that sign-in and never reads or keeps it.
+- You still need T3 Code. Threads your bots start run there, and the bots need the
+  [direct connection](#make-it-fast) to see and start them.
+- When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the request with **Allow once** and
+  **Decline**. With Codex, bots can't run commands themselves.
+- Bots on Claude Code or Codex don't sync between your computers.
+- Each bot keeps its T3 Code conversation for when you switch back. Between Claude Code and Codex, it takes along what
+  was said.
 
 ### Talk to your threads
 

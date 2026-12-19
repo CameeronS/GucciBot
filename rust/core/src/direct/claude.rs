@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, mem, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{collections::HashMap, env, ffi::OsString, mem, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::{BoxFuture, FutureExt};
@@ -48,20 +48,21 @@ const ALWAYS: &str = "anthropic/alwaysLoad";
 #[derive(Debug, Clone)]
 pub struct Claude {
     executable: PathBuf,
+    path: OsString,
 }
 
 impl Claude {
-    /// Finds the `claude` command, or uses the one given.
-    pub fn new(executable: Option<PathBuf>) -> Result<Self> {
+    /// Finds the `claude` command, or uses the one given. It runs with `path` as its PATH.
+    pub fn new(executable: Option<PathBuf>, path: OsString) -> Result<Self> {
         let own = [place::home().join(".local").join("bin"), place::home().join(".claude").join("local")];
-        find_program(executable, "T3BOT_CLAUDE", NAMES, &own)
-            .map(|executable| Self { executable })
+        find_program(executable, "T3BOT_CLAUDE", NAMES, &own, &path)
+            .map(|executable| Self { executable, path })
             .ok_or_else(|| Error::new("I can't find the claude command. Install Claude Code, then reopen T3Bot."))
     }
 
     fn program(&self) -> Invocation {
         let mut program = Invocation::new(&self.executable);
-        program.kill_on_drop(true);
+        program.env("PATH", &self.path).kill_on_drop(true);
         NESTED.iter().for_each(|name| _ = program.env_remove(name));
         #[cfg(windows)]
         program.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

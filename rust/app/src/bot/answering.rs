@@ -340,7 +340,7 @@ impl Bots {
         };
         self.changed.notify_one();
         let message = &*message;
-        let aloud = message.is_spoken() || self.now().view.is_hands_free;
+        let aloud = self.now().view.is_hands_free;
         let Message { text, input, .. } = message;
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
@@ -714,7 +714,7 @@ impl Bots {
         let what = asked.what(&self.rules_of(asked.speaker()));
         let why = format!("{what} wasn't carried out. {reason}");
         let to = asked.speaker().to_string();
-        let order = Undelivered { to, why, can_retry: false, input: Input::Spoken, aloud: false };
+        let order = Undelivered { to, why, can_retry: false, input: Input::Spoken };
         self.state.borrow_mut().undelivered.push(order);
     }
 
@@ -748,7 +748,7 @@ impl Bots {
             } else {
                 state.view.draft.clear();
             }
-            message.is_spoken() || state.view.is_hands_free
+            state.view.is_hands_free
         };
         self.start_turn(async move |this| {
             if let Ok(mouth) = &this.now().mouth {
@@ -805,7 +805,10 @@ impl Bots {
         let current = self.now().current().to_string();
         self.notice(&current, if item.needs_answer { Attention::Question } else { Attention::Finished });
         self.start_turn(async move |this| {
-            let aloud = this.now().view.speaks_up && this.now().mouth.is_ok();
+            let aloud = {
+                let state = this.now();
+                state.view.speaks_up && state.view.is_hands_free && state.mouth.is_ok()
+            };
             let written = || this.state.borrow_mut().news.written(aloud, |_| true);
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.announce(&item, |event| _ = events.send(event)).await;
             if let Err(error) = this.say(aloud, None, written, ask).await {
@@ -824,11 +827,12 @@ impl Bots {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == state.current());
             let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
-            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard, answer.aloud))
+            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard))
         };
         self.change().view.phase = Phase::Thinking;
         self.start_turn(async move |this| {
-            let (text, from, heard, aloud) = answer;
+            let (text, from, heard) = answer;
+            let aloud = this.now().view.is_hands_free;
             let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
             let ask = async |events: mpsc::UnboundedSender<Event>| {
                 brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
@@ -864,7 +868,7 @@ impl Bots {
         self.start_turn(async move |this| {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
-            let aloud = failed.iter().any(|order| order.aloud);
+            let aloud = this.now().view.is_hands_free;
             let (outcome, _) = this.say(aloud, None, || (), ask).await?;
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();

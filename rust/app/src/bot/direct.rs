@@ -1,7 +1,7 @@
 //! Running the bots' own conversations outside T3 Code. See `t3bot_core::direct`.
 //!
 //! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
-//! where they always were, so a T3Bot without this feature finds them. The threads bots work with are the same ones.
+//! where they always were, so an older T3Bot finds them. The threads bots work with are the same ones.
 
 use std::{collections::BTreeMap, mem, rc::Rc, sync::Arc};
 
@@ -15,6 +15,7 @@ use t3bot_core::{
         Agent, Reply, Request,
         claude::Claude,
         codex::Codex,
+        search_path,
         threads::{Direct, Waiting},
     },
     handoff::Marker,
@@ -222,9 +223,10 @@ impl Bots {
         }
         let runner = self.now().view.agents.runner;
         let look = async {
+            let path = search_path().await;
             let agent: Arc<dyn Agent> = match runner {
-                Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone())?),
-                _ => Arc::new(Claude::new(self.setup.claude.clone())?),
+                Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone(), path)?),
+                _ => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
             };
             let found = agent.check().await?;
             Ok((agent, found))

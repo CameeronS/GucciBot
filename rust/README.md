@@ -53,15 +53,16 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 ## Bots outside T3 Code
 
-A build can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
-conversation that T3Bot runs, and the threads it starts are still ordinary T3 Code threads. The releases don't have this: it's behind the `direct`
-feature, and a build that has it never updates itself, since a release would take it away.
+The app can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
+conversation that T3Bot runs, and the threads it starts are still ordinary T3 Code threads. `cargo test` tries it with a
+made-up `claude` and `codex`. To try it with the real ones:
 
 ```sh
-T3BOT_DIRECT=1 ../scripts/build-app.sh                 # an app that has it
-cargo test --features direct                           # with a made-up claude and codex
-cargo test -p t3bot --features direct direct::live -- --ignored --nocapture --test-threads 1 # with the real ones
+cargo test -p t3bot direct::live -- --ignored --nocapture --test-threads 1
 ```
+
+It's the `direct` feature, which is on by default, also in the releases. To release without it, take it out of `default`
+in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
 **Settings → General → Run bots with** chooses T3 Code, Claude Code or Codex. T3 Code stays the default, and no
 `claude` or `codex` starts until the user picks it. Each bot has a conversation with each of them and goes on where it
@@ -70,6 +71,8 @@ was after a switch. If the one chosen is missing, signed out or too different, t
 
 - It starts the `claude` or `codex` the user installed, with the login that already has. T3Bot never signs in, and never
   reads or keeps a login. `T3BOT_CLAUDE` and `T3BOT_CODEX` name other programs to use.
+- It looks in the folders where they install themselves and on the PATH. An app opened from the Finder only gets macOS's own
+  folders there, so T3Bot then asks the user's shell for the PATH it has in a terminal. One from npm needs that to run, too.
 - A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
   that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.

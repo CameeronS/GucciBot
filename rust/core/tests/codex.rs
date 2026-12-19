@@ -4,7 +4,7 @@
 #[path = "support/agents.rs"]
 mod agents;
 
-use std::{fs, mem, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Instant};
+use std::{env, fs, mem, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Instant};
 
 use agents::*;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex},
+    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
 };
 use tempfile::TempDir;
 
@@ -37,7 +37,7 @@ impl Fake {
         let file = folder.path().join("codex");
         fs::write(&file, REPLAY).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        Self { codex: Codex::new(Some(file)).unwrap(), folder }
+        Self { codex: Codex::new(Some(file), env::var_os("PATH").unwrap()).unwrap(), folder }
     }
 
     fn opening(&self, tools: Arc<dyn Tools>) -> Opening {
@@ -117,6 +117,34 @@ async fn check_names_the_version_and_the_models_without_saying_anything() {
     }
     assert_eq!(found.models, models);
     assert!(fake.got("thread/start").is_empty() && fake.got("turn/start").is_empty());
+}
+
+#[tokio::test]
+async fn one_from_npm_runs_in_an_app_opened_from_the_finder() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().to_str().unwrap();
+    let opened = [("HOME", path), ("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")];
+    if !is_again("one_from_npm_runs_in_an_app_opened_from_the_finder", &opened) {
+        return;
+    }
+    let home = Path::new(&env::var_os("HOME").unwrap()).to_path_buf();
+    let folder = home.join(".nvm/versions/node/v24.0.0/bin");
+    fs::create_dir_all(&folder).unwrap();
+    let install = |name: &str, program: &str| {
+        fs::write(folder.join(name), program).unwrap();
+        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    install("codex", &REPLAY.replace("#!/bin/sh", "#!/usr/bin/env node"));
+    install("node", "#!/bin/sh\nexec /bin/sh \"$@\"");
+    fs::write(folder.join("script"), include_str!("recordings/codex/check.ndjson")).unwrap();
+    // It greets, and leaves something running that never lets go of the output.
+    let profile = format!("echo Welcome; sleep 20 & PATH=\"{}:$PATH\"; export PATH", folder.display());
+    fs::write(home.join(".profile"), profile).unwrap();
+
+    let start = Instant::now();
+    let codex = Codex::new(None, search_path().await).unwrap();
+    assert_eq!(codex.check().await.unwrap().name, "Codex 0.179.0");
+    assert!(start.elapsed().as_secs() < 5, "it waited for what the shell left running");
 }
 
 #[tokio::test]
@@ -445,11 +473,11 @@ async fn what_agents_under_it_say_is_left_out() {
 
 /// Talks to the real Codex, which takes a minute and some of the user's allowance:
 ///
-///     cargo test -p t3bot-core --features direct --test codex live -- --ignored --nocapture
+///     cargo test -p t3bot-core --test codex live -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "uses the real Codex"]
 async fn live() {
-    let codex = Codex::new(None).unwrap();
+    let codex = Codex::new(None, search_path().await).unwrap();
     let start = Instant::now();
     let found = codex.check().await.unwrap();
     println!(

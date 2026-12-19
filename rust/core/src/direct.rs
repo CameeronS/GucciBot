@@ -1,5 +1,5 @@
 //! Runs the bots' own conversations with the user's own coding agent, outside T3 Code. The threads they start are still
-//! T3 Code's. Only in builds with the `direct` feature, which the public ones don't have.
+//! T3 Code's. The `direct` feature has all of it, and is on unless a build leaves it out.
 //!
 //! An `Agent` knows one command-line tool and turns what it writes into `Happening`s. `threads::Direct` is the
 //! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code.
@@ -15,6 +15,8 @@ use std::{path::PathBuf, sync::Arc};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+pub use program::search_path;
 
 use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
 
