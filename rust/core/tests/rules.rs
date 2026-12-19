@@ -2,6 +2,7 @@
 
 use t3bot_core::{
     deletion::Answer,
+    permissions,
     rules::{self, Author, Change, Proposal, Rule},
 };
 
@@ -43,12 +44,50 @@ fn a_number_finds_the_rule_the_bot_read() {
 }
 
 #[test]
+fn an_always_allow_is_kept_with_the_rules_but_the_bot_never_reads_it() {
+    let mut rules = some();
+    let git = permissions::allowance_for("Bash", &serde_json::json!({"command": "git status"}));
+    assert!(rules::always_allow(&mut rules, git.clone(), 9));
+    assert!(!rules::always_allow(&mut rules, git.clone(), 10), "it's there already");
+    // First in the list, where it would take the number 1.
+    rules.rotate_right(1);
+    let allowed = rules[0].clone();
+    assert_eq!(
+        (allowed.text.as_str(), allowed.added_by.clone(), allowed.allows.clone()),
+        ("Run commands that start with “git status”", Author::User, Some(git.clone()))
+    );
+
+    let block = rules::block(&rules).unwrap();
+    assert!(!block.contains("git status"), "{block}");
+    assert!(
+        block.contains(
+            "
+1. Never push to main
+2. Answer in British English
+3. Ask before"
+        ),
+        "{block}"
+    );
+    assert_eq!(Change::Remove { rule: 1 }.find(&rules), Some(Change::Remove { rule: rules[1].id.clone() }));
+    assert_eq!(Change::Remove { rule: 4 }.find(&rules), None);
+
+    // It can be switched off and back on, and removed, but not edited.
+    let id = allowed.id.clone();
+    assert!(!rules::apply(&mut rules, &Change::Edit { rule: id.clone(), text: "Run anything".into() }, Author::User, 11));
+    assert!(rules::apply(&mut rules, &Change::Switch { rule: id.clone(), is_on: false }, Author::User, 11));
+    assert!(rules::always_allow(&mut rules, git, 12), "turned back on");
+    assert!(rules[0].is_on);
+    assert!(rules::apply(&mut rules, &Change::Remove { rule: id }, Author::User, 13));
+    assert_eq!(rules.len(), 3);
+}
+
+#[test]
 fn only_real_changes_count() {
     let mut rules = vec![];
     let by = || Author::Bot("Max".into());
     assert!(rules::apply(&mut rules, &Change::Add { text: "  Be brief\n".into() }, by(), 7));
     let id = rules[0].id.clone();
-    assert_eq!(rules, [Rule { id: id.clone(), text: "Be brief".into(), is_on: true, added_by: by(), added_at: 7 }]);
+    assert_eq!(rules, [Rule { id: id.clone(), text: "Be brief".into(), is_on: true, added_by: by(), added_at: 7, allows: None }]);
     let switch = |is_on| Change::Switch { rule: id.clone(), is_on };
     let edit = |text: &str| Change::Edit { rule: id.clone(), text: text.into() };
     for nothing in [
@@ -64,7 +103,7 @@ fn only_real_changes_count() {
     }
     assert!(rules::apply(&mut rules, &switch(false), Author::User, 8));
     assert!(rules::apply(&mut rules, &edit(" Be kind "), Author::User, 9));
-    assert_eq!(rules, [Rule { id: id.clone(), text: "Be kind".into(), is_on: false, added_by: by(), added_at: 7 }]);
+    assert_eq!(rules, [Rule { id: id.clone(), text: "Be kind".into(), is_on: false, added_by: by(), added_at: 7, allows: None }]);
     assert!(rules::apply(&mut rules, &Change::Remove { rule: id }, Author::User, 10));
     assert!(rules.is_empty());
 }

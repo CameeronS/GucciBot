@@ -620,7 +620,7 @@ async fn a_sleeping_bot_is_woken_and_an_awake_one_left_alone() {
 }
 
 fn rule(text: &str) -> Rule {
-    Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0 }
+    Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None }
 }
 
 const NO_RULES: &str = "\n\n[Your rules]\nThe user took all your rules away, so there are none now.";

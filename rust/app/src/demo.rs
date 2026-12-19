@@ -220,6 +220,7 @@ pub fn shots() -> Vec<Shot> {
         is_on,
         added_by,
         added_at,
+        allows: None,
     };
     let rules = || {
         vec![

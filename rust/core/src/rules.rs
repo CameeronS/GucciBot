@@ -3,11 +3,18 @@
 //!
 //! The user changes them in the bot's window, or asks the bot to. A bot only ever proposes a change, and the app
 //! asks the user itself. Only their own yes, or a click in the window, carries it out, so no bot can add a rule.
+//!
+//! Some are the user's Always allow for something the bot asked to do. Those are the app's alone: the bot never
+//! reads them, and they can't be edited.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{agreement::Agreement, deletion::Answer};
+use crate::{
+    agreement::Agreement,
+    deletion::Answer,
+    permissions::{self, Allowance},
+};
 
 /// One rule, as the user sees it in the bot's window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +27,20 @@ pub struct Rule {
     pub added_by: Author,
     /// Milliseconds since 1970.
     pub added_at: i64,
+    /// What it lets the bot do without asking, when it's an Always allow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allows: Option<Allowance>,
+}
+
+impl Rule {
+    pub fn is_allowance(&self) -> bool {
+        self.allows.is_some()
+    }
+}
+
+/// The rules the bot reads, each with its number from 1, as the bot knows it.
+pub fn numbered(rules: &[Rule]) -> impl Iterator<Item = (usize, &Rule)> {
+    rules.iter().filter(|rule| !rule.is_allowance()).zip(1..).map(|(rule, number)| (number, rule))
 }
 
 /// Who wrote a rule down. The user approved every rule either way.
@@ -46,7 +67,7 @@ pub enum Change<R> {
 impl Change<usize> {
     /// The same change with the rule's id, or none when there's no rule with that number.
     pub fn find(self, rules: &[Rule]) -> Option<Change<String>> {
-        let id = |number: usize| Some(rules.get(number.checked_sub(1)?)?.id.clone());
+        let id = |number: usize| numbered(rules).find(|(at, _)| *at == number).map(|(_, rule)| rule.id.clone());
         Some(match self {
             Change::Add { text } => Change::Add { text },
             Change::Edit { rule, text } => Change::Edit { rule: id(rule)?, text },
@@ -63,10 +84,10 @@ pub fn apply(rules: &mut Vec<Rule>, change: &Change<String>, by: Author, now: i6
         Change::Add { text } | Change::Edit { text, .. } if text.trim().is_empty() => return false,
         Change::Add { text } => {
             let id = Uuid::new_v4().to_string();
-            rules.push(Rule { id, text: text.trim().into(), is_on: true, added_by: by, added_at: now });
+            rules.push(Rule { id, text: text.trim().into(), is_on: true, added_by: by, added_at: now, allows: None });
         }
         Change::Edit { rule, text } => match place(rule) {
-            Some(at) if rules[at].text != text.trim() => rules[at].text = text.trim().into(),
+            Some(at) if rules[at].text != text.trim() && !rules[at].is_allowance() => rules[at].text = text.trim().into(),
             _ => return false,
         },
         Change::Remove { rule } => match place(rule) {
@@ -81,12 +102,23 @@ pub fn apply(rules: &mut Vec<Rule>, change: &Change<String>, by: Author, now: i6
     true
 }
 
+/// The user's Always allow for this, written as a rule, or the one there is turned back on. Returns whether anything
+/// changed.
+pub fn always_allow(rules: &mut Vec<Rule>, allowance: Allowance, now: i64) -> bool {
+    if let Some(known) = rules.iter_mut().find(|rule| rule.allows.as_ref() == Some(&allowance)) {
+        return !std::mem::replace(&mut known.is_on, true);
+    }
+    let (id, text) = (Uuid::new_v4().to_string(), permissions::describe(&allowance));
+    rules.push(Rule { id, text, is_on: true, added_by: Author::User, added_at: now, allows: Some(allowance) });
+    true
+}
+
 /// What goes along with every message to the bot: each rule with its number, the ones that are off apart. None when
 /// there are no rules at all.
 pub fn block(rules: &[Rule]) -> Option<String> {
     let listed = |is_on: bool, intro: &str| {
-        let those = rules.iter().enumerate().filter(|(_, rule)| rule.is_on == is_on);
-        let lines: Vec<_> = those.map(|(at, rule)| format!("{}. {}", at + 1, one_line(&rule.text))).collect();
+        let those = numbered(rules).filter(|(_, rule)| rule.is_on == is_on);
+        let lines: Vec<_> = those.map(|(number, rule)| format!("{number}. {}", one_line(&rule.text))).collect();
         (!lines.is_empty()).then(|| format!("{intro}\n{}", lines.join("\n")))
     };
     let on = listed(
@@ -100,7 +132,7 @@ pub fn block(rules: &[Rule]) -> Option<String> {
 }
 
 /// A line break in a rule could pass for the end of it, or for another block of the message.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

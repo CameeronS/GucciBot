@@ -92,7 +92,7 @@ mod tests {
     use super::*;
 
     fn rule(id: &str, text: &str) -> Rule {
-        Rule { id: id.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0 }
+        Rule { id: id.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None }
     }
 
     #[test]
