@@ -86,6 +86,7 @@ const General = ({ view, version, speech }) => html`
   </section>
   <h5>App</h5>
   <section>
+    ${view.canLaunchAtLogin && html`<${Switch} label="Launch T3Bot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
     <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>

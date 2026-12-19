@@ -5,10 +5,12 @@ import { Icon } from "./icons.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
-export function RulesButton({ bot, compact, isOpen, onClick }) {
-  const count = rulesOn(bot), label = `Rules, ${count} on`;
-  return html`<button class=${`rules-button ${isOpen ? "open" : ""}`} aria-label=${label} title=${label} aria-expanded=${isOpen} aria-controls="rules" onClick=${onClick}>
-    <${Icon} name="rules" size=${12} />${!compact && html`<span class="label">Rules</span>`}${count > 0 && html`<span class="count">${count}</span>`}
+export function RulesButton({ bot, rounds, compact, isOpen, onClick }) {
+  const name = rounds ? "Rounds" : "Rules";
+  const count = rounds ? (bot.rounds ?? []).filter((round) => !round.paused).length : rulesOn(bot);
+  const label = `${name}, ${count} on`;
+  return html`<button class=${`rules-button ${isOpen ? "open" : ""}`} aria-label=${label} title=${label} aria-expanded=${isOpen} aria-controls=${name.toLowerCase()} onClick=${onClick}>
+    <${Icon} name=${rounds ? "rounds" : "rules"} size=${12} />${!compact && html`<span class="label">${name}</span>`}${count > 0 && html`<span class="count">${count}</span>`}
   </button>`;
 }
 

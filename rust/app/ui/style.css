@@ -137,6 +137,7 @@ header { position: relative; flex: none; height: 50px; display: flex; align-item
 .call > .level { width: 60px; height: 22px; }
 .pair { display: flex; gap: 5px; }
 .compact .picker { gap: 4px; }
+.compact > header .start.update { padding: 0; width: 30px; }
 .compact .who.fixed { width: 51px; }
 .compact .who .level { width: 100%; height: 11px; }
 .start { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 30px; padding: 0 10px; border-radius: 9px; justify-content: center; font: 600 12px/30px system-ui; white-space: nowrap; background: var(--selected); color: var(--accent); }
@@ -461,6 +462,24 @@ input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px
 .add-rule input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
 .add-rule .push.large { height: auto; padding-inline: 14px; }
 .rules .approval { margin: 0 auto; }
+
+.rounds, .round-editor { overflow-wrap: anywhere; }
+.rounds li { padding: 14px; }
+.rounds .selectable { margin-top: 4px; white-space: pre-wrap; }
+.rounds .failures { color: var(--danger); }
+.round-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.rounds .danger { margin-left: auto; }
+.round-editor { width: min(384px, calc(100vw - 16px)); padding: 20px; }
+.round-editor h3 { margin: 0 0 14px; font: 600 16px/21px system-ui; }
+.round-editor section { margin: 0; }
+.round-editor input[type="number"] { flex: 1; min-width: 0; text-align: right; background: none; border: 0; cursor: text; user-select: text; }
+.round-editor .row:focus-within > span:first-child { color: var(--accent); }
+.round-editor small { display: block; margin-top: 8px; color: var(--quiet); }
+.round-editor .round-actions { justify-content: flex-end; margin-top: 18px; }
+@media (max-width: 740px) {
+  .with-sidebar .rules-button { padding-inline: 5px; }
+  .with-sidebar .call > .level { width: 36px; }
+}
 .proposal > p { font-size: 13px; line-height: 18px; color: var(--text); }
 
 /* Creating a bot occupies the chat pane, leaving the sidebar and window controls available. */
