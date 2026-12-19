@@ -1,23 +1,51 @@
 // Calling a bot by name with an @, such as "@Scout". core/src/tag.rs finds the same tags for the bots.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { Face } from "./face.js";
+import { Face, faceColor } from "./face.js";
 
 /** A name without case or accents. */
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** The user's words, with the bots they tagged set apart. */
-export function Tagged({ text, bots }) {
-  const names = bots.map((bot) => bot.name).sort((a, b) => b.length - a.length), parts = [];
-  let from = 0;
+/** Where the user tagged a bot, as `{ from, to, bot }` with `from` at the "@", in the order they come up. The longest
+ * name goes first, so "@Scout Two" is Scout Two and not Scout. */
+export function findTags(text, bots) {
+  const sorted = [...bots].sort((a, b) => b.name.length - a.name.length), tags = [];
   for (const { index } of text.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
+    if (index < (tags.at(-1)?.to ?? 0)) continue;
     const said = text.slice(index + 1);
-    const name = names.find((it) => plain(said.slice(0, it.length)) === plain(it) && !/^[\p{L}\p{N}]/u.test(said.slice(it.length)));
-    if (!name) continue;
-    const end = index + 1 + name.length;
-    parts.push(text.slice(from, index), html`<b>${text.slice(index, end)}</b>`);
-    from = end;
+    const bot = sorted.find(({ name }) => plain(said.slice(0, name.length)) === plain(name) && !/^[\p{L}\p{N}]/u.test(said.slice(name.length)));
+    if (bot) tags.push({ from: index, to: index + 1 + bot.name.length, bot });
+  }
+  return tags;
+}
+
+/** The user's words, with the bots they tagged in their colors. */
+export function Tagged({ text, bots }) {
+  const parts = [];
+  let from = 0;
+  for (const tag of findTags(text, bots)) {
+    parts.push(text.slice(from, tag.from), html`<b class="tag" style=${{ "--tag": faceColor(tag.bot) }}>${text.slice(tag.from, tag.to)}</b>`);
+    from = tag.to;
   }
   return [...parts, text.slice(from)];
+}
+
+/** The text of `field` drawn again over it, where tags can have colors. The field's own text is see-through. */
+export function Mirror({ field, text, bots }) {
+  const place = useRef();
+  const follow = () => void (place.current.scrollTop = field.current.scrollTop);
+  useLayoutEffect(follow);
+  // It scrolls along with the field, and again when the field grows or shrinks, which can move its scroll.
+  useEffect(() => {
+    const input = field.current, sizes = new ResizeObserver(follow);
+    input.addEventListener("scroll", follow);
+    sizes.observe(input);
+    return () => {
+      input.removeEventListener("scroll", follow);
+      sizes.disconnect();
+    };
+  }, []);
+  // A last line break starts a line in the field, but not in a div with nothing after it.
+  return html`<div class="mirror" aria-hidden="true" ref=${place}><${Tagged} text=${text.endsWith("\n") ? `${text} ` : text} bots=${bots} /></div>`;
 }
 
 /** The tag the caret is in, as where it starts and ends and what's typed of the name. */

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     chat_image::{ChatImage, MAX_COUNT},
-    client::{Asked, Message, Question, Snapshot, Started, ThreadState},
+    client::{Asked, Message, Question, Run, Snapshot, Started, ThreadState},
     place::COMPUTER,
 };
 
@@ -315,9 +315,12 @@ impl T3Connection {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReadResult {
     thread: ThreadState,
     items: Vec<Item>,
+    #[serde(default)]
+    recent_runs: Vec<Run>,
 }
 
 #[derive(Deserialize)]
@@ -417,7 +420,7 @@ impl T3Connection {
     }
 
     pub async fn show(&self, thread: &str, messages: usize, environment: Option<&str>) -> Result<Snapshot> {
-        let arguments = json!({"threadId": thread, "limit": messages, "runLimit": 1, "maxCharsPerItem": 20_000});
+        let arguments = json!({"threadId": thread, "limit": messages, "runLimit": 10, "maxCharsPerItem": 20_000});
         let read: ReadResult = self.call("t3_thread_read", place(environment, arguments)).await?;
         let messages = read.items.into_iter().filter_map(|item| {
             let role = match item.r#type.as_str() {
@@ -432,7 +435,7 @@ impl T3Connection {
                 text: item.text.unwrap_or_default(),
             })
         });
-        Ok(Snapshot { thread: read.thread, messages: messages.collect() })
+        Ok(Snapshot { thread: read.thread, messages: messages.collect(), runs: read.recent_runs })
     }
 
     pub async fn questions(&self, thread: &str, environment: Option<&str>) -> Result<Vec<Question>> {

@@ -17,7 +17,7 @@ use crate::{
     Error, Result,
     brain_model::BrainModel,
     chat_image::{self, ChatImage},
-    client::{Message, Question, Snapshot, Started, ThreadState},
+    client::{Message, Question, Run, Snapshot, Started, ThreadState},
     connection::{Mode, T3Connection},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
@@ -102,6 +102,15 @@ impl Ending {
             "completed" if has_work => Ending::Working,
             "completed" => Ending::Finished,
             _ => Ending::Stopped,
+        }
+    }
+
+    /// How a turn ended that isn't the thread's latest anymore, or nothing while it goes on.
+    fn of_earlier(run: &Run) -> Option<Self> {
+        match run.status.as_str() {
+            "completed" => Some(Ending::Finished),
+            "failed" | "interrupted" | "cancelled" | "rolled_back" => Some(Ending::Stopped),
+            _ => None,
         }
     }
 }
@@ -536,7 +545,8 @@ impl Brain {
     pub async fn digest(&self, name: &str) -> Result<String> {
         let Some(thread) = self.state().thread_id.clone() else { return Ok(format!("{name} hasn't talked with anyone yet.")) };
         let place = self.at(&thread);
-        let Snapshot { thread: now, messages } = self.client().show(&place, 60).await.map_err(|error| self.seen_afar(error))?;
+        let Snapshot { thread: now, messages, .. } =
+            self.client().show(&place, 60).await.map_err(|error| self.seen_afar(error))?;
         let doing = match Ending::of(&now) {
             Ending::Asking => self.question(&place).await,
             _ if ["running", "starting", "queued", "preparing"].contains(&now.status.as_str()) => {
@@ -616,7 +626,8 @@ impl Brain {
         (state.thread_id, state.is_ready, state.told_overview) = (None, false, None);
     }
 
-    async fn send(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+    /// Makes sure a message can reach the thread.
+    async fn open(&self, thread: &str) -> Result<ThreadRef> {
         let (client, is_archived, is_elsewhere) = {
             let state = self.state();
             (state.client.clone(), state.is_archived, state.is_elsewhere)
@@ -624,14 +635,19 @@ impl Brain {
         if is_elsewhere {
             self.check_afar(thread).await?;
         }
-        let thread = &self.at(thread);
+        let thread = self.at(thread);
         if is_archived {
             // It may have been reopened already. If not, sending says what's wrong.
             if client.can().archives {
-                let _ = client.archive(thread, false).await;
+                let _ = client.archive(&thread, false).await;
             }
             self.state().is_archived = false;
         }
+        Ok(thread)
+    }
+
+    async fn send(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+        let thread = &self.open(thread).await?;
         self.state().last_active = Timestamp::now();
         if !images.is_empty() {
             message += &format!("{IMAGE_MARKER}{}", images.len());
@@ -655,13 +671,17 @@ impl Brain {
     /// T3 Code puts an agent to sleep after two quiet minutes, and waking it takes seconds. Call this
     /// when the user starts talking, so it wakes while they speak instead of while they wait.
     pub async fn wake_if_asleep(&self) {
-        let thread = {
+        let asleep = || {
             let state = self.state();
             let is_quiet = Timestamp::now().duration_since(state.last_active) > QUIET;
             state.thread_id.clone().filter(|_| state.is_ready && is_quiet)
         };
-        if let Some(thread) = thread {
-            let _ = self.send(&thread, WAKE_UP.into(), false, &[]).await;
+        let Some(thread) = asleep() else { return };
+        let Ok(thread) = self.open(&thread).await else { return };
+        // What the user said may have been sent meanwhile, and then this would only get in the way of the reply.
+        if asleep().is_some() {
+            self.state().last_active = Timestamp::now();
+            let _ = self.client().send(&thread, WAKE_UP, Mode::Queue, &[]).await;
         }
     }
 
@@ -916,7 +936,7 @@ impl Brain {
             }
             // Read again after the user chose Steer. A question or the end of the run may have beaten them to it.
             let steer = steers.as_deref_mut().and_then(|inbox| inbox.try_recv().ok());
-            let Snapshot { thread: now, messages } = match client.show(&thread, 40).await {
+            let Snapshot { thread: now, messages, runs } = match client.show(&thread, 40).await {
                 // The message did arrive, so asking again would send it twice. Read the rest the slower way.
                 Err(Error::SignedOut) => {
                     self.state().is_signed_out = true;
@@ -961,36 +981,40 @@ impl Brain {
             // A question keeps the turn running, so it ends there too, or it would be followed for ever. The app can't
             // tell when it's answered in T3 Code.
             let is_asking = is_waiting && !can.asks_here;
-            let mut ended = is_current
-                && (is_asking || ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str()));
-            let mut completed = is_current && now.status == "completed";
+            let previous = runs.iter().find(|it| Some(&it.run_id) == run.as_ref());
+            let mut ending = if is_current {
+                let is_over = ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str());
+                (is_asking || is_over).then(|| Ending::of(&now))
+            } else {
+                previous.and_then(Ending::of_earlier)
+            };
+            // A replacement may take over before the old run's status catches up. A queued steer still waits.
+            if ending.is_none() && next.is_some() && now.latest_run_id == next {
+                let status =
+                    runs.iter().find(|it| Some(&it.run_id) == next.as_ref()).map_or(now.status.as_str(), |it| it.status.as_str());
+                if status != "queued" {
+                    ending = Some(Ending::Stopped);
+                }
+            }
+            let mut completed = if is_current { now.status == "completed" } else { ending == Some(Ending::Finished) };
             if live.steered
-                && (ended || !is_current)
+                && (ending.is_some() || !is_current)
                 && let Some(id) = &run
             {
                 match client.continuation(&thread, id) {
-                    Some(Continuation::Pending) => ended = false,
+                    Some(Continuation::Pending) => ending = None,
                     Some(Continuation::Next { run, completed_previous }) => {
                         next = Some(run);
                         completed = completed_previous;
+                        ending = Some(if completed { Ending::Finished } else { Ending::Stopped });
                     }
                     None => {}
                 }
             }
-            if next.is_some() && now.latest_run_id == next {
-                ended = true;
-            }
-            let reply = live.read(&messages, &run, ended, on_event);
+            let reply = live.read(&messages, &run, ending.is_some(), on_event);
             self.state().last_active = Timestamp::now();
-            if ended {
-                let mut outcome = Outcome {
-                    display: live.display(),
-                    text: live.text,
-                    ending: Ending::of(&now),
-                    orders: reply.orders,
-                    run,
-                    began,
-                };
+            if let Some(ending) = ending {
+                let mut outcome = Outcome { display: live.display(), text: live.text, ending, orders: reply.orders, run, began };
                 if next.is_some() && !completed {
                     outcome.orders.clear();
                 }
