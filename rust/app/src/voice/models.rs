@@ -84,7 +84,7 @@ pub fn parakeet() -> Archive {
         folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2".into(),
         size: 488_251_891,
-        unpacked: 700_000_000,
+        unpacked: 671_729_704,
         sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
     }
 }
