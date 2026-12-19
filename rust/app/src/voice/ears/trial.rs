@@ -27,6 +27,7 @@ fn folder() -> PathBuf {
 }
 
 fn all_ears() -> Vec<(&'static str, Arc<dyn Ears>)> {
+    println!("before the ears, {}", memory());
     let start = Instant::now();
     let ears = load(&folder(), |_| {}).unwrap();
     println!("ears loaded in {:.1?}, {}", start.elapsed(), memory());
@@ -35,7 +36,8 @@ fn all_ears() -> Vec<(&'static str, Arc<dyn Ears>)> {
         #[cfg(all(target_os = "macos", feature = "sherpa"))]
         ("ears for Windows", {
             let start = Instant::now();
-            let ears = sherpa::Sherpa::load(&folder(), &|_| {}).unwrap();
+            let parakeet = models::unpacked(&folder(), &models::parakeet(), &|_| {}).unwrap();
+            let ears = sherpa::Sherpa::load(&parakeet, &models::silero(&folder()).unwrap()).unwrap();
             ears.transcribe(&[0.0; RATE]).unwrap();
             println!("ears for Windows loaded in {:.1?}, {}", start.elapsed(), memory());
             Arc::new(ears)
@@ -56,10 +58,23 @@ fn speech(voice: &Arc<dyn Voice>, text: &str, name: &str) -> Vec<f32> {
     (0..(sound.len() as f32 / step) as usize).map(|it| at(it as f32 * step)).collect()
 }
 
+#[cfg(not(windows))]
 fn memory() -> String {
     let said = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
     let size = said.ok().and_then(|it| String::from_utf8_lossy(&it.stdout).trim().parse::<usize>().ok());
     size.map_or(String::new(), |it| format!("{} MB in memory by now", it / 1024))
+}
+
+#[cfg(windows)]
+fn memory() -> String {
+    let ask = format!("$it = Get-Process -Id {}; \"$($it.WorkingSet64) $($it.PeakWorkingSet64)\"", std::process::id());
+    let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
+    let said = said.map(|it| String::from_utf8_lossy(&it.stdout).into_owned()).unwrap_or_default();
+    let sizes: Vec<u64> = said.split_whitespace().filter_map(|it| it.parse().ok()).collect();
+    match sizes[..] {
+        [now, most] => format!("{} MB in memory by now, at most {} MB", now >> 20, most >> 20),
+        _ => String::new(),
+    }
 }
 
 /// How long the first sound takes, and all of it.
@@ -109,6 +124,38 @@ fn hears_minutes_at_once() {
     }
 }
 
+/// Starts as someone who updates T3Bot does, with the Parakeet that Windows had before and not the new one. They
+/// hear with the old one at once and all through the download, then with the new one, and the old one is gone.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn moves_to_the_new_parakeet() {
+    let (models, old) = (folder(), folder().join(models::OLD_PARAKEET));
+    assert!(old.exists() && !models::is_ready(&models, &models::parakeet()), "T3BOT_MODELS needs only the old Parakeet");
+    let voice = speech::load(&models, |_| {}).unwrap();
+    let sound = speech(&voice, SENTENCES[1], "Harper");
+    println!("before the ears, {}", memory());
+    let start = Instant::now();
+    let ears = load(&models, |_| panic!("nobody waits for the new Parakeet")).unwrap();
+    println!("ears loaded in {:.1?}, {}", start.elapsed(), memory());
+    let hear = || {
+        let at = Instant::now();
+        let heard = words(&ears, &sound).unwrap();
+        println!("  at {:4} s: {heard} (in {:.1?}), {}", start.elapsed().as_secs(), at.elapsed(), memory());
+        heard
+    };
+    while old.exists() {
+        assert!(!hear().is_empty());
+        assert!(start.elapsed() < Duration::from_secs(30 * 60), "still on the old Parakeet");
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    println!("moved over after {:.1?}", start.elapsed());
+    assert!(models::is_ready(&models, &models::parakeet()));
+    for _ in 0..3 {
+        assert_eq!(hear(), "Tell the login thread to add tests.");
+    }
+}
+
 #[test]
 #[ignore]
 fn knows_voices_from_other_sounds() {
@@ -117,7 +164,7 @@ fn knows_voices_from_other_sounds() {
     let ears = load(&folder(), |_| {}).unwrap();
     senses.push(("ears", Box::new(move || ears.sense())));
     if cfg!(target_os = "macos") {
-        let silero = Arc::new(silero::Silero::load(&models::ears(&folder(), &|_| {}).unwrap().1).unwrap());
+        let silero = Arc::new(silero::Silero::load(&models::silero(&folder()).unwrap()).unwrap());
         senses.push(("silero", Box::new(move || Box::new(silero::Stream::new(silero.clone())))));
     }
     let mut sounds: Vec<(String, bool, Vec<f32>)> = vec![];

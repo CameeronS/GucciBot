@@ -180,6 +180,11 @@ pub fn shots() -> Vec<Shot> {
         ];
         tagging(lines, "")
     };
+    // The first start on Windows, while speech recognition downloads.
+    let loading = || {
+        let what = "Getting speech recognition… 42% of 488\u{a0}MB";
+        demo(Phase::Loading(what.into()), vec![], "T3Bot", &[])
+    };
     let broken = || {
         let what = "I can’t find a provider that’s ready. Set one up in T3 Code, then try again.";
         demo(Phase::Broken(what.into()), vec![], "T3Bot", &[])
@@ -231,6 +236,7 @@ pub fn shots() -> Vec<Shot> {
     shot("renamed", "main", USUAL, false, None, renamed());
     shot("small", "main", SMALL, false, None, narrow());
     shot("broken-small", "main", SMALL, true, None, broken());
+    shot("loading-small", "main", SMALL, true, None, loading());
     shot("text-only", "main", SMALL, true, None, View { has_microphone: false, ..ready(vec![], &[]) });
     shot("settings", "settings", PANEL, false, None, call(&[]));
     shot("profile", "settings", PANEL, true, Some("profile"), chat());

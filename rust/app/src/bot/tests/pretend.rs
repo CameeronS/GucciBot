@@ -9,7 +9,7 @@ use std::{
 use futures_util::FutureExt;
 
 use super::super::senses::Senses;
-use crate::voice::{BLOCK, Ears, Heard, Line, RATE, Sense, Voice};
+use crate::voice::{BLOCK, Ears, Heard, Line, Progress, RATE, Sense, Voice};
 
 /// How loud someone at the desk is, and a TV across the room.
 pub const NEAR: f32 = 0.3;
@@ -96,7 +96,7 @@ impl Pretend {
                 None => Ok(Arc::new(voice.clone())),
             }),
             load_ears: Arc::new(move |_, progress| {
-                progress(0.42);
+                progress(Progress { part: 0.42, bytes: Some(488_251_891) });
                 match ears.desk().no_ears.clone() {
                     Some(why) => Err(why),
                     None => Ok(Arc::new(ears.clone())),

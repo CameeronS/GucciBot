@@ -14,6 +14,8 @@ use std::{
 use futures_util::{StreamExt, TryStreamExt, stream};
 use sha2::{Digest, Sha256};
 
+use super::Progress;
+
 struct File {
     url: String,
     to: PathBuf,
@@ -45,36 +47,103 @@ pub fn voice(models: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
         size: VOICE_SIZE,
         sha256,
     });
-    get(phonon.chain(voices).collect(), progress)?;
+    get(phonon.chain(voices).collect(), &|it| progress(it.part))?;
     Ok(folder)
 }
 
-/// Parakeet for sherpa-onnx, as a folder, and the weights of Silero's voice detection.
+/// The weights of Silero's voice detection.
 #[cfg(any(windows, test))]
-pub fn ears(models: &Path, progress: &dyn Fn(f64)) -> Result<(PathBuf, PathBuf), String> {
-    let parakeet = models.join("sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8");
-    let archive = parakeet.with_extension("tar.bz2");
+pub fn silero(models: &Path) -> Result<PathBuf, String> {
     let silero = models.join("silero-6.2.1.onnx");
-    let mut files = vec![File {
+    let file = File {
         url: "https://raw.githubusercontent.com/snakers4/silero-vad/7e30209a3e901f9842f81b225f3e93d8199902b1/src/silero_vad/data/silero_vad_16k_op15.onnx".into(),
         to: silero.clone(),
         size: 1_289_603,
         sha256: "7ed98ddbad84ccac4cd0aeb3099049280713df825c610a8ed34543318f1b2c49",
-    }];
-    if !parakeet.exists() {
-        files.push(File {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2".into(),
-            to: archive.clone(),
-            size: 108_035_095,
-            sha256: "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
-        });
+    };
+    get(vec![file], &|_| ())?;
+    Ok(silero)
+}
+
+/// A model that comes as a .tar.bz2 with one folder in it.
+#[cfg(any(windows, test))]
+pub struct Archive {
+    /// What its folder in `models` is called.
+    pub folder: &'static str,
+    pub url: String,
+    pub size: u64,
+    /// How much room it takes once unpacked.
+    pub unpacked: u64,
+    pub sha256: &'static str,
+}
+
+/// Parakeet TDT 0.6B v3 for sherpa-onnx.
+#[cfg(any(windows, all(test, feature = "sherpa")))]
+pub fn parakeet() -> Archive {
+    Archive {
+        folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2".into(),
+        size: 488_251_891,
+        unpacked: 671_729_704,
+        sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
     }
-    get(files, progress)?;
+}
+
+/// The folder of the Parakeet that `parakeet` replaces.
+#[cfg(any(windows, test))]
+pub const OLD_PARAKEET: &str = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8";
+
+/// Whether the archive's folder is there and complete.
+#[cfg(any(windows, test))]
+pub fn is_ready(models: &Path, archive: &Archive) -> bool {
+    models.join(archive.folder).exists() && !packed(models, archive).exists()
+}
+
+/// The archive's folder, after downloading and unpacking it when it isn't ready yet. When the disk is too full
+/// for it, says so without downloading anything.
+#[cfg(any(windows, test))]
+pub fn unpacked(models: &Path, archive: &Archive, progress: &dyn Fn(Progress)) -> Result<PathBuf, String> {
+    let (folder, packed) = (models.join(archive.folder), packed(models, archive));
+    if is_ready(models, archive) {
+        return Ok(folder);
+    }
+    fs::create_dir_all(models).map_err(not_saved)?;
     // It's still there when unpacking was broken off.
-    if archive.exists() {
-        unpack(&archive, &parakeet).map_err(not_saved)?;
+    let download = if packed.exists() { 0 } else { archive.size };
+    has_room(models, download + archive.unpacked)?;
+    let file = File { url: archive.url.clone(), to: packed.clone(), size: archive.size, sha256: archive.sha256 };
+    get(vec![file], progress)?;
+    unpack(&packed, &folder).map_err(not_saved)?;
+    Ok(folder)
+}
+
+/// Where the archive itself goes. Not with `with_extension`, which takes everything after the dot in "0.6b".
+#[cfg(any(windows, test))]
+fn packed(models: &Path, archive: &Archive) -> PathBuf {
+    models.join(format!("{}.tar.bz2", archive.folder))
+}
+
+#[cfg(windows)]
+fn has_room(folder: &Path, needed: u64) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let name: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    let is_known = unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } != 0;
+    if is_known && free < needed {
+        let gigabytes = (needed as f64 / 1e8).ceil() / 10.0;
+        return Err(format!(
+            "I need about {gigabytes} GB free on your disk to get speech recognition ready. Make some room, then try again."
+        ));
     }
-    Ok((parakeet, silero))
+    Ok(())
+}
+
+#[cfg(all(test, not(windows)))]
+fn has_room(_: &Path, _: u64) -> Result<(), String> {
+    Ok(())
 }
 
 /// Gives back what's loaded already, or loads it. Only one load runs at a time, and one that failed can be
@@ -87,7 +156,7 @@ pub fn once<T: ?Sized>(loaded: &Mutex<Option<Arc<T>>>, load: impl FnOnce() -> Re
     Ok(loaded.insert(load()?).clone())
 }
 
-fn get(mut files: Vec<File>, progress: &dyn Fn(f64)) -> Result<(), String> {
+fn get(mut files: Vec<File>, progress: &dyn Fn(Progress)) -> Result<(), String> {
     files.retain(|file| !file.to.exists());
     if files.is_empty() {
         return Ok(());
@@ -95,7 +164,7 @@ fn get(mut files: Vec<File>, progress: &dyn Fn(f64)) -> Result<(), String> {
     let (total, done) = (files.iter().map(|it| it.size).sum::<u64>(), Cell::new(0));
     let got = |size: usize| {
         done.set(done.get() + size as u64);
-        progress((done.get() as f64 / total as f64).min(1.0));
+        progress(Progress { part: (done.get() as f64 / total as f64).min(1.0), bytes: Some(total) });
     };
     let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30));
     let http = http.build().map_err(not_downloaded)?;
@@ -105,10 +174,11 @@ fn get(mut files: Vec<File>, progress: &dyn Fn(f64)) -> Result<(), String> {
 }
 
 async fn download(http: &reqwest::Client, file: &File, got: &dyn Fn(usize)) -> Result<(), String> {
-    let part = file.to.with_added_extension("part");
+    let part = Part(file.to.with_added_extension("part"));
+    let part = &part.0;
     fs::create_dir_all(file.to.parent().unwrap()).map_err(not_saved)?;
     let mut answer = http.get(&file.url).send().await.and_then(|it| it.error_for_status()).map_err(not_downloaded)?;
-    let (mut saved, mut hash) = (fs::File::create(&part).map_err(not_saved)?, Sha256::new());
+    let (mut saved, mut hash) = (fs::File::create(part).map_err(not_saved)?, Sha256::new());
     while let Some(chunk) = answer.chunk().await.map_err(not_downloaded)? {
         saved.write_all(&chunk).map_err(not_saved)?;
         hash.update(&chunk);
@@ -117,10 +187,19 @@ async fn download(http: &reqwest::Client, file: &File, got: &dyn Fn(usize)) -> R
     saved.sync_all().map_err(not_saved)?;
     drop(saved);
     if hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>() != file.sha256 {
-        _ = fs::remove_file(&part);
         return Err("The voice download didn't match what I expected, so I didn't use it.".into());
     }
-    fs::rename(&part, &file.to).map_err(not_saved)
+    fs::rename(part, &file.to).map_err(not_saved)
+}
+
+/// A download that isn't done. Whatever stops it, even giving up on it halfway, deletes what it got so far, so a
+/// broken one doesn't stay on the disk.
+struct Part(PathBuf);
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        _ = fs::remove_file(&self.0);
+    }
 }
 
 /// Takes the files out of an archive's only folder, without the recordings to try them on, and then deletes it.
@@ -194,41 +273,69 @@ const VOICE_FILES: &[(&str, &str, &str)] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    use axum::{Router, body::Body, http::header::CONTENT_LENGTH, response::Response, routing};
+    use axum::{
+        Router,
+        body::Body,
+        http::{StatusCode, Uri, header::CONTENT_LENGTH},
+        response::{IntoResponse, Response},
+    };
 
     use super::*;
 
     const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
-    /// Answers `/right` with "hello", `/wrong` with something else, and `/short` with less than it promised.
-    fn serve() -> (String, Arc<AtomicUsize>) {
-        let asked = Arc::new(AtomicUsize::new(0));
-        let count = asked.clone();
+    /// Answers every request on this computer with what `answer` makes of its path. Returns its address.
+    pub fn serve<A: Future<Output = Response> + Send + 'static>(
+        answer: impl Fn(String) -> A + Clone + Send + Sync + 'static,
+    ) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let app = Router::new()
-                .route(
-                    "/right",
-                    routing::get(async move || {
-                        count.fetch_add(1, Relaxed);
-                        "hello"
-                    }),
-                )
-                .route("/wrong", routing::get("jello"))
-                .route(
-                    "/short",
-                    routing::get(async || {
-                        let start = stream::iter([Ok("he"), Err(std::io::Error::other("gone"))]);
-                        Response::builder().header(CONTENT_LENGTH, 5).body(Body::from_stream(start)).unwrap()
-                    }),
-                );
+            let app = Router::new().fallback(move |uri: Uri| answer(uri.path().to_owned()));
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             runtime.block_on(async { axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), app).await.unwrap() });
+        });
+        address
+    }
+
+    /// Promises `size` bytes, but stops after the first few.
+    pub fn broken_off(start: Vec<u8>, size: usize) -> Response {
+        let start = stream::iter([Ok(start), Err(std::io::Error::other("gone"))]);
+        Response::builder().header(CONTENT_LENGTH, size).body(Body::from_stream(start)).unwrap()
+    }
+
+    /// A .tar.bz2 with these files, by their paths in it, and what's in them.
+    pub fn tar_bz2(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut tar = tar::Builder::new(bzip2::write::BzEncoder::new(vec![], bzip2::Compression::fast()));
+        for (path, text) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            tar.append_data(&mut header, path, text.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// Answers `/right` with "hello", `/wrong` with something else, and `/short` with less than it promised.
+    fn hello() -> (String, Arc<AtomicUsize>) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let address = serve(move |path| {
+            let count = count.clone();
+            async move {
+                match path.as_str() {
+                    "/right" => {
+                        count.fetch_add(1, Relaxed);
+                        "hello".into_response()
+                    }
+                    "/wrong" => "jello".into_response(),
+                    "/short" => broken_off(b"he".to_vec(), 5),
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
         });
         (address, asked)
     }
@@ -243,7 +350,7 @@ mod tests {
         urls.iter().enumerate().map(file).collect()
     }
 
-    fn names(folder: &Path) -> Vec<String> {
+    pub fn names(folder: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(folder).unwrap().map(|it| it.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
@@ -251,12 +358,12 @@ mod tests {
 
     #[test]
     fn downloads_what_is_missing_and_says_how_far_it_is() {
-        let (folder, (address, asked)) = (tempfile::tempdir().unwrap(), serve());
+        let (folder, (address, asked)) = (tempfile::tempdir().unwrap(), hello());
         let seen = Cell::new(0.0);
         let urls = [format!("{address}/right"), format!("{address}/right")];
-        let progress = |done: f64| {
-            assert!(done > seen.get() && done <= 1.0);
-            seen.set(done);
+        let progress = |Progress { part, bytes }| {
+            assert!(part > seen.get() && part <= 1.0 && bytes == Some(10));
+            seen.set(part);
         };
         get(files(folder.path(), &urls), &progress).unwrap();
         assert_eq!((seen.get(), asked.load(Relaxed)), (1.0, 2));
@@ -269,16 +376,14 @@ mod tests {
 
     #[test]
     fn a_wrong_or_broken_off_download_never_counts() {
-        let (folder, (address, _)) = (tempfile::tempdir().unwrap(), serve());
+        let (folder, (address, _)) = (tempfile::tempdir().unwrap(), hello());
         let try_one = |path: &str| get(files(folder.path(), &[format!("{address}{path}")]), &|_| {});
-        let file = folder.path().join("in/0.bin");
         assert_eq!(try_one("/wrong").unwrap_err(), "The voice download didn't match what I expected, so I didn't use it.");
         assert!(names(&folder.path().join("in")).is_empty());
         for path in ["/short", "/missing"] {
             assert!(try_one(path).unwrap_err().starts_with("I couldn't download"), "{path}");
-            assert!(!file.exists(), "{path}");
+            assert!(names(&folder.path().join("in")).is_empty(), "{path}");
         }
-        // What's left of it isn't in the way.
         try_one("/right").unwrap();
         assert_eq!(names(&folder.path().join("in")), ["0.bin"]);
     }
@@ -287,13 +392,7 @@ mod tests {
     fn unpacks_only_the_model_and_again_when_broken_off() {
         let folder = tempfile::tempdir().unwrap();
         let (archive, to) = (folder.path().join("model.tar.bz2"), folder.path().join("model"));
-        let mut tar = tar::Builder::new(bzip2::write::BzEncoder::new(vec![], bzip2::Compression::fast()));
-        for (path, text) in [("./model/tokens.txt", "a b c"), ("./model/test_wavs/0.wav", "sound")] {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(text.len() as u64);
-            tar.append_data(&mut header, path, text.as_bytes()).unwrap();
-        }
-        let packed = tar.into_inner().unwrap().finish().unwrap();
+        let packed = tar_bz2(&[("./model/tokens.txt", "a b c"), ("./model/test_wavs/0.wav", "sound")]);
         fs::write(&archive, &packed[..packed.len() / 2]).unwrap();
         unpack(&archive, &to).unwrap_err();
         assert!(archive.exists());

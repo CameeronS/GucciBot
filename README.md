@@ -168,11 +168,11 @@ under Settings, Sharing & access. Local voice and text chat also work without it
 
 | Part | What does it | Where it runs |
 |---|---|---|
-| Ears | Parakeet TDT 0.6B v2 and Silero VAD, through [FluidAudio](https://github.com/FluidInference/FluidAudio) | Your Mac |
+| Ears | Parakeet TDT 0.6B v2 and Silero VAD, through [FluidAudio](https://github.com/FluidInference/FluidAudio) on a Mac, and Parakeet TDT 0.6B v3 and Silero VAD, through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on Windows | Your computer |
 | Brain | A normal T3 Code thread, on any provider you've set up there | That provider |
 | Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) by default, or [ElevenLabs](#use-an-elevenlabs-voice) | Your computer, or ElevenLabs when enabled |
 
-Speech recognition runs on your Mac. The text of what you say or type and images you send go to
+Speech recognition runs on your computer. The text of what you say or type and images you send go to
 the provider you picked and count toward that plan's limits. Recent image previews are kept in
 memory. After you quit, the chat shows how many images were attached.
 

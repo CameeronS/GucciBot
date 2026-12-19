@@ -220,11 +220,14 @@ T3BOT_MODELS=/tmp/models T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_
 ```
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
-the Swift app. Windows hears with sherpa-onnx, and with Silero written out in `src/voice/ears/silero.rs`. To try
-the real models without a microphone or any sound you can hear:
+the Swift app. Windows hears with Parakeet TDT 0.6B v3 through sherpa-onnx, and with Silero written out in
+`src/voice/ears/silero.rs`. A PC that still has Parakeet 110M from an earlier version hears with that while v3
+downloads in the background, changes over once v3 has loaded, and then deletes 110M. Without internet or room on the
+disk it stays with 110M and tries again ten minutes later. To try the real models without a microphone or any sound
+you can hear:
 
 ```sh
-export T3BOT_MODELS=/tmp/models                        # they're downloaded here, about 200 MB
+export T3BOT_MODELS=/tmp/models                        # they're downloaded here, about 565 MB
 cargo test --release -p t3bot trial -- --ignored --nocapture --test-threads 1
 ```
 

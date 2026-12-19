@@ -1063,7 +1063,7 @@ async fn typing_works_without_a_voice_or_a_microphone() {
     let view = world.see("the start", View::can_submit).await;
     assert_eq!(view.problem.as_deref(), Some("I can't speak here. I can't hear here. You can still type to me."));
     let loading = |what: &str| world.views().iter().any(|view| view.phase == Phase::Loading(what.into()));
-    assert!(loading("Getting the voice ready…") || loading("Getting speech recognition ready… 42%"));
+    assert!(loading("Getting the voice ready…") || loading("Getting speech recognition… 42% of 488\u{a0}MB"));
     assert_eq!(last(&world.say("Hello").await), "Okay.");
     for act in [Act::Talk, Act::StartCall] {
         world.act(act);
