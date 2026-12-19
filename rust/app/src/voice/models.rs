@@ -89,6 +89,10 @@ pub fn parakeet() -> Archive {
     }
 }
 
+/// The folder of the Parakeet that `parakeet` replaces.
+#[cfg(any(windows, test))]
+pub const OLD_PARAKEET: &str = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8";
+
 /// Whether the archive's folder is there and complete.
 #[cfg(any(windows, test))]
 pub fn is_ready(models: &Path, archive: &Archive) -> bool {
