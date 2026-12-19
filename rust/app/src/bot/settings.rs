@@ -146,6 +146,7 @@ impl Settings {
             attention: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
+            news: None,
             labels: None,
             group: saved.text("group"),
             sync: None,
