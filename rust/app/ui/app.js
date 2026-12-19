@@ -23,6 +23,8 @@ export const pasteImage = async (file) => ask("paste_image", { name: file.name, 
 export const openMicrophoneSettings = () => ask("open_microphone_settings");
 /** The choice between Voice Isolation and the others, on a Mac. */
 export const showMicrophoneModes = () => ask("show_microphone_modes");
+/** Opens the folder with what the app wrote down about its errors. */
+export const showLogs = () => ask("show_logs");
 export const openLink = (address) => ask("open_link", { address });
 export const copy = (text) => ask("copy", { text });
 /** Minimizes, zooms or closes this window, for where the system's own buttons aren't shown. */
@@ -94,6 +96,14 @@ export function useUpdate() {
 }
 /** Restarts into the downloaded update. */
 export const installUpdate = () => ask("install_update");
+
+// What goes wrong here ends up in the journal, up to a point: a page can fail at every redraw.
+let reports = 0;
+const report = (what) => {
+  if (tauri && reports++ < 20) tauri.core.invoke("report", { what }).catch(() => {});
+};
+addEventListener("error", ({ message, filename, lineno, colno, error }) => report(error?.stack ? `${message}\n${error.stack}` : `${message} (${filename}:${lineno}:${colno})`));
+addEventListener("unhandledrejection", ({ reason }) => report(`${reason}${reason?.stack ? `\n${reason.stack}` : ""}`));
 
 /** Keeps `Page` showing what Rust says. `open` is what a demo wants open. */
 export async function start(Page) {

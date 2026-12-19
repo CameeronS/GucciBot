@@ -271,7 +271,7 @@ impl Kept {
     fn save(&self, copy: &Copy) {
         let data = serde_json::to_vec_pretty(copy).map_err(io::Error::from);
         if let Err(error) = data.and_then(|data| write_whole(&self.file, &data)) {
-            eprintln!("T3Bot couldn't keep a copy of a conversation: {error}");
+            log::warn!("T3Bot couldn't keep a copy of a conversation: {error}");
         }
     }
 }

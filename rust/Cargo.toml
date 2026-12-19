@@ -7,7 +7,8 @@ members = ["app", "core"]
 codegen-units = 1
 lto = true
 opt-level = "s"
-strip = true
+# Keeps the names of functions, so a crash report says where it was.
+strip = "debuginfo"
 
 # Except for the voice, which is a third faster this way and only 0.4 MB bigger.
 [profile.release.package.ptts]

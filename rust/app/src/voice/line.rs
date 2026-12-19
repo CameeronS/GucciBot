@@ -378,7 +378,7 @@ impl<D: Devices> Keeper<D> {
             match self.open_speakers() {
                 Ok(open) => self.speakers = Some(open),
                 Err(error) => {
-                    eprintln!("T3Bot has no speakers: {error}");
+                    log::warn!("T3Bot has no speakers: {error}");
                     self.failed();
                 }
             }

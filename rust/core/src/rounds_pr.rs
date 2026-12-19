@@ -32,6 +32,7 @@ pub async fn check(connection: &T3Connection, threads: &[ThreadRef]) -> Result<(
             let page: Page = connection
                 .call("list_thread_pull_requests", args.clone())
                 .await
+                .inspect_err(|error| log::warn!("Couldn't read the pull requests of a thread: {error}"))
                 .map_err(|_| "Could not read T3 Code pull request links.")?;
             for link in page.pull_requests {
                 if link.host == "github.com"
@@ -99,11 +100,13 @@ async fn read(gh: &Path, repo: &str, number: u64) -> Result<Value, ()> {
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|_| ())?;
+        .map_err(|error| log::warn!("Couldn't run {}: {error}", gh.display()))?;
     if !output.status.success() {
+        let why = String::from_utf8_lossy(&output.stderr);
+        log::warn!("{} ended with {}: {}", gh.display(), output.status, why.trim());
         return Err(());
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| ())
+    serde_json::from_slice(&output.stdout).map_err(|error| log::warn!("GitHub CLI's answer can't be read: {error}"))
 }
 
 fn describe(data: &Value) -> Result<(String, bool), ()> {

@@ -474,7 +474,7 @@ impl Bots {
             let _turn = this.shelf.lock().await;
             if let Err(error) = this.tidy_up(&id, connection, &thread).await {
                 this.state.borrow_mut().looks.remove(&id);
-                eprintln!("T3Bot couldn't tidy up a bot in T3 Code: {error}");
+                log::warn!("T3Bot couldn't tidy up a bot in T3 Code: {error}");
             }
         });
     }
@@ -529,7 +529,7 @@ impl Bots {
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             match Shelf::new(connection, &group, GROUP_NAME).file_work(since, &names).await {
                 Ok(()) => this.state.borrow_mut().filed_until = now,
-                Err(error) => eprintln!("T3Bot couldn't file a new thread in T3 Code: {error}"),
+                Err(error) => log::warn!("T3Bot couldn't file a new thread in T3 Code: {error}"),
             }
         });
     }
@@ -563,7 +563,7 @@ impl Bots {
             for Label { thread, bot, .. } in labels {
                 let title = |title: &str| label::put_on(title, &bot, &this.now().labels_known());
                 if let Err(error) = shelf.retitle(&thread, title).await {
-                    eprintln!("T3Bot couldn't label a thread in T3 Code: {error}");
+                    log::warn!("T3Bot couldn't label a thread in T3 Code: {error}");
                 }
             }
         });
