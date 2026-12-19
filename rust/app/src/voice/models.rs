@@ -78,7 +78,7 @@ pub struct Archive {
 }
 
 /// Parakeet TDT 0.6B v3 for sherpa-onnx.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, feature = "sherpa")))]
 pub fn parakeet() -> Archive {
     Archive {
         folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
