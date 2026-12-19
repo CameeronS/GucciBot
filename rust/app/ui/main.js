@@ -207,7 +207,7 @@ function Welcome({ view, bot, isBroken }) {
   }, []);
   const ready = view.phase.is === "ready";
   return html`<div class="welcome" ref=${place}>
-    ${height >= (ready || isBroken ? 230 : 186) ? html`
+    ${height >= 230 ? html`
       <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
       ${ready ? html`<h1>How can I help?</h1>
           <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>`

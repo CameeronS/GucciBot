@@ -238,7 +238,8 @@ main { flex: 1; position: relative; min-height: 0; width: 100%; max-width: 760px
 .welcome .portrait { margin-bottom: 22px; }
 .welcome h1 { font: 600 24px/29px system-ui; margin-bottom: 12px; }
 .welcome h2 { font: 600 17px/22px system-ui; margin: 1px 0 14px; }
-.welcome h3 { font: 500 15px/20px system-ui; }
+/* As tall as the words that take its place, so the portrait stays where it is. */
+.welcome h3 { font: 500 15px/20px system-ui; margin-bottom: 42px; }
 .welcome p { color: var(--quiet); max-width: 360px; }
 .hint { display: flex; align-items: center; gap: 5px; }
 .short { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--quiet); }
