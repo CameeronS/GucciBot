@@ -74,7 +74,7 @@ async fn what_changes_no_group_saves_nothing() {
 const ANSWERED: &str = "[Answer from another bot]";
 
 /// The app with these bots on a team, where every bot has the thread with its id already.
-async fn kitchen(team: &[&str], script: impl Fn(&str, &str) -> Reply + Send + 'static) -> World {
+pub(super) async fn kitchen(team: &[&str], script: impl Fn(&str, &str) -> Reply + Send + 'static) -> World {
     let mut world = World::new(script).await;
     let file = "support/settings.json";
     let mut settings: Value = serde_json::from_str(&world.read(file)).unwrap();

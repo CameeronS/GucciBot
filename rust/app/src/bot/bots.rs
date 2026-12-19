@@ -144,6 +144,8 @@ impl Bots {
             view.glance = (view.roster.current().id != id).then(|| Glance { bot: id.into(), lines: None });
             view.read(id);
         }
+        self.state.borrow_mut().try_news_again(id);
+        self.pass_on_news();
         self.save();
         self.look_again();
     }
@@ -220,6 +222,7 @@ impl Bots {
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
             state.view.glance = None;
             state.view.roster.choose(id);
+            state.try_news_again(id);
             state.view.read(id);
             state.tune();
             (state.brain, state.view.lines) = (Some(brain.clone()), vec![]);
@@ -631,6 +634,8 @@ impl Bots {
                 if let Some(jobs) = heard.upgrade() {
                     _ = jobs.send(Box::new(move |bots| {
                         bots.state.borrow_mut().news.add(news);
+                        bots.save();
+                        bots.pass_on_news();
                         bots.speak_up_when_quiet();
                     }));
                 }

@@ -2,6 +2,8 @@
 //!
 //! T3 Code only knows that an agent started it, not which one.
 
+use std::iter;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{orders::ThreadRef, roster::plain};
@@ -23,6 +25,16 @@ pub fn put_on(title: &str, bot: &str, bots: &[&str]) -> String {
 /// The title without its label, unless there's nothing else to call the thread by.
 pub fn take_off(title: &str, bots: &[&str]) -> String {
     Some(bare(title, bots)).filter(|rest| !rest.is_empty()).unwrap_or_else(|| title.into())
+}
+
+/// What's in the brackets in front of a title, one of which may be a label.
+pub fn in_front(title: &str) -> impl Iterator<Item = &str> {
+    let mut rest = title.trim();
+    iter::from_fn(move || {
+        let (inside, after) = rest.strip_prefix('[')?.split_once(']')?;
+        rest = after.trim_start();
+        Some(inside.trim())
+    })
 }
 
 /// Other brackets, such as "[WIP]", are part of the title, and may also have ended up in front of the label.

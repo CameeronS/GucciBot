@@ -108,6 +108,16 @@ back in front of the new title. It never touches any other thread. The label kee
 itself leaves it off where it names a thread. This needs the direct connection. `core/src/label.rs` puts it on and takes
 it off.
 
+## Whose chat a thread's news goes to
+
+When a thread a bot waits for finishes or asks something, the news goes to the chat of the bot that started the thread,
+even when another bot passed something on to it since. Without that bot it goes to the one that did, and then to the
+first bot. If another chat is open, the bot is told in the background and gets a mark in the sidebar. In a call with
+another bot, the one on the line says in a few words who has news, unless the user turned that off.
+
+News a bot couldn't be told is kept in `settings.json`. The app tries again when the user opens that bot's chat and after
+a restart, and every two minutes while the bot's home computer can't be reached. `app/src/bot/news.rs` does this.
+
 ## Tagging bots
 
 Typing "@" in the message box opens a menu of the other bots, and "@Scout" in a message means exactly that bot. The text
