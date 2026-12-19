@@ -51,6 +51,26 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## Logs
+
+The app writes down what happens in `logs/t3bot.log` in its folder: `~/Library/Application Support/T3Bot` on a Mac and
+`%APPDATA%\T3Bot` on Windows. **Settings → App → Logs** opens it. A full file becomes `t3bot.1.log`, and at most five
+are kept, 10 MB in all. In them:
+
+- every start, with the version and system, and every close with its cause. On a Mac that names the program that asked,
+  such as "asked to quit by osascript (1763), started by zsh (1760), started by codex (1201)".
+- every panic with its place and backtrace, also one the app recovers from, and errors in the pages.
+- what the bots are doing, such as "Thinking", what the user clicked, every problem the user was shown, updates, and the
+  `claude` and `codex` programs as they start and end.
+
+It leaves out messages, drafts, rules, jobs and keys. A problem the user was shown is there word for word, so it can name a
+bot or a thread. Write to it with `log::info!`, `log::warn!` and `log::error!`, also from `core`, and keep to that.
+
+While the app runs there's a `running.json` next to them, touched every minute. If it's still there at the next start, the
+app didn't close by itself. The log then says when it was last alive and where macOS's crash report is, and the user
+gets a notice. It doesn't count when the whole computer stopped. `app/src/journal.rs` has all this, and
+`app/src/bot/trace.rs` what the bots add.
+
 ## Bots outside T3 Code
 
 The app can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex

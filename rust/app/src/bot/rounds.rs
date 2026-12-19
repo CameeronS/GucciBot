@@ -129,6 +129,7 @@ impl Bots {
                         .ok_or("Waiting for the bot to connect.")?
                         .show(&thread, 1)
                         .await
+                        .inspect_err(|error| log::warn!("Couldn't read a thread's status for a round: {error}"))
                         .map_err(|_| "Couldn't read thread status.")?;
                     let info = snapshot.thread;
                     let status =
@@ -151,6 +152,9 @@ impl Bots {
                 Ok((text, runs, problem))
             };
             let report = tokio::time::timeout(Duration::from_secs(60), check).await.unwrap_or(Err("Check timed out."));
+            if let Err(why) = &report {
+                log::warn!("A round on {:?} failed: {why}", round.source);
+            }
             this.state.borrow_mut().running_rounds.remove(&round.id);
             if !this.owns(&id) {
                 return;

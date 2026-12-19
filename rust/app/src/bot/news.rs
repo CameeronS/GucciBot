@@ -82,7 +82,7 @@ impl Bots {
     async fn tell_owner(self: &Rc<Self>, bot: Profile, news: News) {
         let brain = self.brain_of(&bot);
         if let Err(error) = self.deliver(&bot.id, brain.clone(), news, None).await {
-            eprintln!("T3Bot couldn't tell a bot about its thread: {error}");
+            log::warn!("T3Bot couldn't tell a bot about its thread: {error}");
         }
         let Ok(brain) = brain else { return };
         if self.now().brains.get(&bot.id).is_some_and(|known| known.is_same(&brain)) {

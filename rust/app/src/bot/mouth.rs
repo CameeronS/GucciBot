@@ -204,8 +204,8 @@ fn speak(
         // Whatever goes wrong here must not keep anyone waiting for the rest.
         match catch_unwind(AssertUnwindSafe(say)) {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("T3Bot could not speak: {error}"),
-            Err(_) => eprintln!("T3Bot's voice broke down."),
+            Ok(Err(error)) => log::warn!("T3Bot could not speak: {error}"),
+            Err(_) => log::warn!("T3Bot's voice broke down."),
         }
         let progress = &mut *progress.lock().unwrap();
         if let Some((mut stretch, rate)) = stretch.into_inner()

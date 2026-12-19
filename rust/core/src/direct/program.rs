@@ -58,7 +58,9 @@ pub(super) struct Program {
 impl Program {
     pub fn start(mut command: Command) -> Option<Self> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        let mut child = command.spawn().ok()?;
+        let program = command.as_std().get_program().to_owned();
+        let mut child = command.spawn().inspect_err(|error| log::error!("{program:?} didn't start: {error}")).ok()?;
+        log::info!("Started {program:?} as process {}", child.id().unwrap_or_default());
         let (stdin, stdout, stderr) = (child.stdin.take()?, child.stdout.take()?, child.stderr.take()?);
         let (input, lines) = unbounded_channel();
         tokio::spawn(write(stdin, lines));
@@ -95,7 +97,11 @@ impl Program {
 
     /// Why it ended, for the user.
     pub async fn reason(&mut self, name: &str) -> String {
-        _ = timeout(Duration::from_secs(2), self.child.wait()).await;
+        let process = self.child.id().unwrap_or_default();
+        match timeout(Duration::from_secs(2), self.child.wait()).await {
+            Ok(Ok(status)) => log::info!("{name}, process {process}, ended with {status}"),
+            _ => log::warn!("{name}, process {process}, closed its output but hasn't ended"),
+        }
         let said = timeout(Duration::from_secs(1), &mut self.complaints).await;
         let said = said.ok().and_then(|said| said.ok()).unwrap_or_default();
         match said.trim() {

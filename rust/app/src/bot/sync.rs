@@ -65,10 +65,10 @@ impl Bots {
                     self.start_conversations().await;
                 }
             }
-            Err(error) => eprintln!("T3Bot couldn't look at the bots on the other computers: {error}"),
+            Err(error) => log::warn!("T3Bot couldn't look at the bots on the other computers: {error}"),
         }
         if let Err(error) = self.share(&post).await {
-            eprintln!("T3Bot couldn't tell the other computers about its bots: {error}");
+            log::warn!("T3Bot couldn't tell the other computers about its bots: {error}");
         }
     }
 
@@ -142,7 +142,7 @@ impl Bots {
         if !leftovers.0.is_empty() || leftovers.1.is_some() {
             let _turn = self.shelf.lock().await;
             if let Err(error) = put_away(connection, leftovers).await {
-                return eprintln!("T3Bot couldn't put away a bot's old conversation: {error}");
+                return log::warn!("T3Bot couldn't put away a bot's old conversation: {error}");
             }
         }
         let ThreadRef { id: thread, environment } = thread.unwrap_or(ThreadRef { id: String::new(), environment: None });
@@ -182,7 +182,7 @@ impl Bots {
         for bot in waiting {
             let Ok(brain) = self.brain_of(&bot) else { continue };
             if let Err(error) = self.wake(&bot.id, &brain).await {
-                eprintln!("T3Bot couldn't start a conversation for a bot: {error}");
+                log::warn!("T3Bot couldn't start a conversation for a bot: {error}");
             }
         }
     }
@@ -262,7 +262,7 @@ impl Bots {
         let result = match post.publish(&page).await {
             // T3 Code may not take that much. The bots matter more than their looks.
             Err(error) if !page.pictures.is_empty() => {
-                eprintln!("T3Bot couldn't hand on the bots' icons: {error}");
+                log::warn!("T3Bot couldn't hand on the bots' icons: {error}");
                 page.pictures.clear();
                 post.publish(&page).await
             }

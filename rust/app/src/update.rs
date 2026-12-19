@@ -11,6 +11,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::journal;
+
 /// How often to look while T3Bot is open, so a new release shows up within minutes rather than at the next launch.
 const TIMING: Timing =
     Timing { every: Duration::from_secs(10 * 60), offline: Duration::from_secs(60), most: Duration::from_secs(4 * 60 * 60) };
@@ -24,6 +26,8 @@ struct Timing {
     /// The longest that failures in a row, or the feed asking to wait, put off the next look.
     most: Duration,
 }
+
+const UPDATING: &str = "to start the update the user installed";
 
 enum Stage {
     Looking,
@@ -86,7 +90,7 @@ pub fn start(app: &AppHandle) {
     }
     let config = app.config().plugins.0.get("updater");
     let Some(url) = config.and_then(|it| it["endpoints"][0].as_str()) else {
-        return eprintln!("T3Bot has nowhere to look for updates");
+        return log::warn!("T3Bot has nowhere to look for updates");
     };
     let (feed, app) = (Feed::new(url), app.clone());
     tauri::async_runtime::spawn(watch(feed, TIMING, is_online, move || download(app.clone())));
@@ -100,7 +104,15 @@ async fn download(app: AppHandle) -> Result<(), String> {
         let timeouts = |client: reqwest::ClientBuilder| {
             client.connect_timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(60))
         };
-        let Some(update) = app.updater_builder().configure_client(timeouts).build()?.check().await? else {
+        let closing = app.clone();
+        // Only Windows needs this: its installer ends the app without any of the usual events.
+        let end = move || {
+            journal::closing(UPDATING);
+            journal::end();
+            closing.cleanup_before_exit();
+        };
+        let updater = app.updater_builder().configure_client(timeouts).on_before_exit(end);
+        let Some(update) = updater.build()?.check().await? else {
             return Ok(None);
         };
         if !updates.wants(&update.version) {
@@ -110,6 +122,7 @@ async fn download(app: AppHandle) -> Result<(), String> {
         Ok::<_, tauri_plugin_updater::Error>(Some((update, bytes)))
     };
     let Some((update, bytes)) = found.await.map_err(|error| error.to_string())? else { return Ok(()) };
+    log::info!("T3Bot {} is downloaded and ready to install", update.version);
     if updates.offer(&app, update, bytes) { Ok(()) } else { Err("another update is being installed".into()) }
 }
 
@@ -175,11 +188,11 @@ async fn watch<F: Future<Output = Result<(), String>>>(
                 timing.every
             }
             Err(Missed::Unreachable(why)) => {
-                eprintln!("T3Bot couldn't reach GitHub to look for an update: {why}");
+                log::warn!("T3Bot couldn't reach GitHub to look for an update: {why}");
                 timing.every
             }
             Err(Missed::Failed { why, retry_after }) => {
-                eprintln!("T3Bot couldn't look for an update: {why}");
+                log::warn!("T3Bot couldn't look for an update: {why}");
                 failures += 1;
                 let backoff = timing.every.saturating_mul(1 << (failures - 1).min(16));
                 backoff.max(retry_after.unwrap_or_default()).min(timing.most)
@@ -252,10 +265,12 @@ pub async fn install_update(app: AppHandle) {
         }
     };
     _ = app.emit("update", updates.shown());
+    log::info!("Installing T3Bot {}", update.version);
     if let Err(error) = update.install(&bytes) {
-        eprintln!("T3Bot couldn't update: {error}");
+        log::warn!("T3Bot couldn't update: {error}");
         return updates.set(&app, Stage::Ready { update, bytes });
     }
+    journal::closing(UPDATING);
     app.restart()
 }
 

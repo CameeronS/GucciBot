@@ -19,7 +19,8 @@ arboard = { version = "3.7.0", default-features = false }
 cpal = "0.18.2"
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico"] }
-jiff = "1.1.1"
+jiff = { version = "1.1.1", features = ["serde"] }
+log = "0.4.35"
 nanomp3-core = { version = "0.2.0", default-features = false }
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 percent-encoding = "2.3.2"
@@ -43,12 +44,16 @@ uuid = { version = "1.29.3", features = ["v4"] }
 [target.'cfg(not(windows))'.dependencies]
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+tokio = { version = "1.54.2", features = ["signal"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
 block2 = "0.6"
+libc = "0.2.191"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSEvent", "NSImage", "NSPanel", "NSResponder", "NSSound", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSData", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSUserDefaults", "NSValue"] }
 system-configuration = "0.8"
 
 [target.'cfg(windows)'.dependencies]
