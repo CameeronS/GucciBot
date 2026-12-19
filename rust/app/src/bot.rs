@@ -439,6 +439,8 @@ struct State {
     /// When the user last picked whom they talk to.
     last_passed_on: Timestamp,
     last_line: u64,
+    /// How many chats were read to open them.
+    recalls: usize,
     /// The last line that the user said rather than typed.
     spoken: Option<u64>,
 }
@@ -494,6 +496,7 @@ impl State {
             interruption: None,
             last_passed_on: Timestamp::MIN,
             last_line: 0,
+            recalls: 0,
             spoken: None,
         }
     }
@@ -891,7 +894,8 @@ impl Bots {
             {
                 id.clone_from(&contact.name);
             }
-            let images = input.images().iter().map(|image| self.keep(image.clone())).collect();
+            let images =
+                input.images().iter().map(|image| self.known(image).unwrap_or_else(|| self.keep(image.clone()))).collect();
             let id = {
                 let mut state = self.state.borrow_mut();
                 state.last_line += 1;
@@ -900,6 +904,12 @@ impl Bots {
             lines.push(Line { created_at, id, kind, text, images, image_count });
         }
         lines
+    }
+
+    /// The picture the page has of this image already.
+    fn known(&self, image: &ChatImage) -> Option<Picture> {
+        let images = self.shown.images.lock().unwrap();
+        images.iter().find(|(_, shown)| *shown == image).map(|(id, _)| Picture { id: id.clone(), name: image.name.clone() })
     }
 
     /// Lets the page show this picture for as long as a message or draft has it.
@@ -1268,7 +1278,7 @@ impl Bots {
         }
         self.edit(&bot.id, |bot| bot.voice = name.clone());
         let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() {
+        if self.now().brain.is_none() || !self.now().view.is_open() {
             return self.now().tune();
         }
         self.interrupt();
@@ -1285,7 +1295,7 @@ impl Bots {
     /// Lets the user hear the current bot at its new speed, in the voice it really speaks with.
     fn try_out_speed(self: &Rc<Self>) {
         let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() {
+        if self.now().brain.is_none() || !self.now().view.is_open() {
             return self.now().tune();
         }
         self.interrupt();

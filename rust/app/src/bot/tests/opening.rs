@@ -62,6 +62,61 @@ async fn the_last_chat_the_user_picked_is_the_one_that_opens() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_while_a_chat_opens_goes_before_the_ones_that_were_stopped() {
+    let world = World::start(|_, _| running("One moment.\n")).await;
+    world.submit("First");
+    world.wait("the reply", |view| last(view) == "One moment.").await;
+    world.submit("Second");
+    world.act(switch("z"));
+    world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
+    world.threads.held.lock().unwrap().push("main".into());
+    world.answer(|_, _| done("Okay."));
+    open(&world).await;
+    world.submit("Before that");
+    world.wait("the queue", |view| view.draft.queued.len() == 2).await;
+    world.threads.held.lock().unwrap().clear();
+    world.wait("all of them", |view| view.can_submit() && view.draft.queued.is_empty() && world.sent_to("main").len() == 3).await;
+    let sent = world.sent_to("main");
+    assert!(sent[1].contains("Before that") && sent[2].contains("Second"), "{sent:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_was_opened_twice_ignores_the_first_answer() {
+    let world = slow().await;
+    world.threads.held.lock().unwrap().clear();
+    world.threads.is_late.store(true, SeqCst);
+    *world.threads.late.lock().unwrap() = Some("main".into());
+    open(&world).await;
+    world.until("the first read", || world.threads.late.lock().unwrap().is_none()).await;
+    world.act(switch("z"));
+    world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
+    open(&world).await;
+    opened(&world).await;
+    world.answer(|_, message| if message.contains("Count") { running("One. Two.\n") } else { done("Okay.") });
+    world.submit("Count to ten");
+    world.wait("the reply", |view| last(view) == "One. Two.").await;
+    world.changes.lock().unwrap().clear();
+    world.threads.is_late.store(false, SeqCst);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    world.answer(|_, message| done(if message.contains("Count") { "One. Two. Three." } else { "Okay." }));
+    let view = world.wait("the whole reply", |view| view.can_submit()).await;
+    assert_eq!(texts(&view), ["Hello", "Okay.", "Count to ten", "One. Two. Three."]);
+    assert!(world.views().iter().all(|view| view.lines.len() == 4));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_changed_while_a_chat_opens_leave_it_opening() {
+    let world = slow().await;
+    open(&world).await;
+    world.changes.lock().unwrap().clear();
+    world.act(Act::ChooseVoice { name: world.view().voices.iter().find(|it| *it != "Harper").unwrap().clone() });
+    world.act(Act::ChangeJob { id: "first".into(), job: "Bakes".into() });
+    world.wait("the job", |view| view.roster.current().job == "Bakes").await;
+    assert_eq!(texts(&opened(&world).await), ["Hello", "Okay."]);
+    assert!(world.views().iter().all(|view| view.is_usable() && view.phase != Phase::Speaking));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_conversation_stays_empty_when_the_old_one_was_still_opening() {
     let world = slow().await;
     open(&world).await;

@@ -261,7 +261,7 @@ impl Bots {
             let state = self.now();
             let (view, is_call) = (&state.view, state.call.is_some());
             let is_recording = view.phase == Phase::Listening && !is_call;
-            if !view.is_usable() || view.phase == Phase::Opening || view.is_dictating() || is_recording || state.brain.is_none() {
+            if !view.is_open() || view.is_dictating() || is_recording || state.brain.is_none() {
                 return;
             }
             is_call

@@ -263,18 +263,29 @@ impl Bots {
         Ok(brain)
     }
 
-    /// Shows what was said before. Finishes even when the turn that asked for it is stopped.
+    /// Shows what was said before, unless the user has started over or opened a chat again meanwhile. Finishes even
+    /// when the turn that asked for it is stopped.
     pub(super) async fn recall(self: &Rc<Self>, id: &str, brain: &Brain) {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
         let restarts = self.restarts_of(&id);
+        let recalls = {
+            let state = &mut *self.state.borrow_mut();
+            state.recalls += 1;
+            state.recalls
+        };
         self.see_through(async move {
             #[cfg(feature = "direct")]
             this.catch_up(&id).await;
+            if this.now().recalls != recalls || this.restarts_of(&id) != restarts {
+                return;
+            }
             let before = this.history(&id, &brain).await;
             if this.restarts_of(&id) != restarts {
                 return;
             }
-            if let Some(before) = before {
+            if this.now().recalls == recalls
+                && let Some(before) = before
+            {
                 this.change().view.show_lines(&id, before);
             }
             // A new bot takes a few seconds to start thinking, so begin right away.
@@ -380,7 +391,7 @@ impl Bots {
         let job = job.trim().to_string();
         let Some(bot) = self.now().view.roster.get(id).filter(|bot| bot.job != job).cloned() else { return };
         self.edit(id, |bot| bot.job = job.clone());
-        let here = self.now().brain.clone().filter(|_| id == self.now().current() && self.now().view.is_usable());
+        let here = self.now().brain.clone().filter(|_| id == self.now().current() && self.now().view.is_open());
         let Some(brain) = here else {
             // It hears about it the next time the user talks to it.
             if let Some(brain) = self.now().brains.get(id) {
