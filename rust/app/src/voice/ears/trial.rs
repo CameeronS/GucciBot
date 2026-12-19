@@ -36,7 +36,8 @@ fn all_ears() -> Vec<(&'static str, Arc<dyn Ears>)> {
         #[cfg(all(target_os = "macos", feature = "sherpa"))]
         ("ears for Windows", {
             let start = Instant::now();
-            let ears = sherpa::Sherpa::load(&folder(), &|_| {}).unwrap();
+            let parakeet = models::unpacked(&folder(), &models::parakeet(), &|_| {}).unwrap();
+            let ears = sherpa::Sherpa::load(&parakeet, &models::silero(&folder()).unwrap()).unwrap();
             ears.transcribe(&[0.0; RATE]).unwrap();
             println!("ears for Windows loaded in {:.1?}, {}", start.elapsed(), memory());
             Arc::new(ears)
@@ -131,7 +132,7 @@ fn knows_voices_from_other_sounds() {
     let ears = load(&folder(), |_| {}).unwrap();
     senses.push(("ears", Box::new(move || ears.sense())));
     if cfg!(target_os = "macos") {
-        let silero = Arc::new(silero::Silero::load(&models::ears(&folder(), &|_| {}).unwrap().1).unwrap());
+        let silero = Arc::new(silero::Silero::load(&models::silero(&folder()).unwrap()).unwrap());
         senses.push(("silero", Box::new(move || Box::new(silero::Stream::new(silero.clone())))));
     }
     let mut sounds: Vec<(String, bool, Vec<f32>)> = vec![];

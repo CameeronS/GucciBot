@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
 use super::silero::{Silero, Stream};
-use crate::voice::{BLOCK, Ears, Progress, RATE, Sense, level, models};
+use crate::voice::{BLOCK, Ears, RATE, Sense, level};
 
 const LONGEST: usize = RATE * 40;
 
@@ -16,9 +16,9 @@ pub struct Sherpa {
 }
 
 impl Sherpa {
-    pub fn load(models: &Path, progress: &dyn Fn(Progress)) -> Result<Self, String> {
-        let (folder, silero) = models::ears(models, progress)?;
-        let path = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
+    /// With Parakeet's folder and Silero's weights.
+    pub fn load(parakeet: &Path, silero: &Path) -> Result<Self, String> {
+        let path = |name: &str| Some(parakeet.join(name).to_string_lossy().into_owned());
         let mut config = OfflineRecognizerConfig::default();
         config.model_config.transducer = OfflineTransducerModelConfig {
             encoder: path("encoder.int8.onnx"),
@@ -29,7 +29,7 @@ impl Sherpa {
         config.model_config.model_type = Some("nemo_transducer".into());
         config.model_config.num_threads = 4;
         let parakeet = OfflineRecognizer::create(&config).ok_or("I couldn't load what turns your voice into words.")?;
-        Ok(Self { parakeet, silero: Silero::load(&silero).map(Arc::new) })
+        Ok(Self { parakeet, silero: Silero::load(silero).map(Arc::new) })
     }
 }
 

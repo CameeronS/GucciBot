@@ -27,7 +27,10 @@ pub fn load(models: &Path, progress: impl Fn(Progress) + Sync) -> Result<Arc<dyn
             fluid::Fluid::load(&progress)?
         };
         #[cfg(windows)]
-        let ears = sherpa::Sherpa::load(models, &progress)?;
+        let ears = {
+            let parakeet = models::unpacked(models, &models::parakeet(), &progress)?;
+            sherpa::Sherpa::load(&parakeet, &models::silero(models)?)?
+        };
         // The first run is slow; do it now.
         ears.transcribe(&[0.0; RATE])?;
         ears.sense().voice(&[0.0; BLOCK]);
