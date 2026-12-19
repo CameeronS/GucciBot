@@ -3,7 +3,7 @@
 //! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
 //! where they always were, so an older T3Bot finds them. The threads bots work with are the same ones.
 
-use std::{collections::BTreeMap, mem, rc::Rc, sync::Arc};
+use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -16,14 +16,21 @@ use t3bot_core::{
         claude::Claude,
         codex::Codex,
         search_path,
-        threads::{Direct, Waiting},
+        threads::{Direct, Limits, Waiting},
     },
-    handoff::Marker,
+    handoff::{self, Kept, Past},
+    orders::ThreadRef,
+    provider::Provider,
     roster::{Profile, Roster},
 };
 
+use tokio::time::timeout;
+
 use super::{Bots, Change, State};
 use crate::view::{Approval, Phase, Runner};
+
+/// How long the user waits for what was said in T3 Code since, before they see what's known here.
+const CATCHING_UP: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,7 +41,6 @@ pub struct Saved {
     #[serde(alias = "parked")]
     claude: Conversations,
     codex: Conversations,
-    handoffs: Handoffs,
 }
 
 fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Runner, D::Error> {
@@ -58,13 +64,10 @@ struct Conversations {
     bots: BTreeMap<String, Conversation>,
 }
 
-type Handoffs = BTreeMap<Runner, BTreeMap<String, Marker>>;
-
 /// The conversations with the runners that aren't in use.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Parked {
     conversations: BTreeMap<Runner, Conversations>,
-    handoffs: Handoffs,
 }
 
 /// Everything in a `Profile` that is about its thread.
@@ -80,34 +83,18 @@ struct Conversation {
 }
 
 impl Parked {
-    pub(super) fn source(&self, runner: Runner, bot: &str) -> Option<Marker> {
-        self.handoffs.get(&runner)?.get(bot).cloned()
+    /// The bot's thread in T3 Code while something else runs it.
+    fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
+        let Conversation { thread, home, .. } = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?;
+        Some(ThreadRef { id: thread.clone()?, environment: home.clone() })
     }
 
-    pub(super) fn forget_source(&mut self, runner: Runner, bot: &str) {
-        if let Some(targets) = self.handoffs.get_mut(&runner) {
-            targets.remove(bot);
+    /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
+    fn forget(&mut self, bot: &str) {
+        let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
+        for other in others.filter(|other| other.home.is_none()) {
+            *other = Conversation { model: other.model.take(), ..Conversation::default() };
         }
-    }
-
-    fn switch(&mut self, old: Runner, new: Runner, roster: &mut Roster) {
-        if old != Runner::T3Code && new != Runner::T3Code {
-            let targets = self.handoffs.entry(new).or_default();
-            targets.retain(|id, _| roster.get(id).is_some());
-            for bot in roster.bots() {
-                if let Some(source) = &bot.thread {
-                    let marker = targets.entry(bot.id.clone()).or_insert_with(|| Marker { source: source.clone(), through: 0 });
-                    if marker.source != *source {
-                        *marker = Marker { source: source.clone(), through: 0 };
-                    }
-                } else {
-                    targets.remove(&bot.id);
-                }
-            }
-        } else if old == Runner::T3Code {
-            self.handoffs.remove(&new);
-        }
-        self.exchange(old, new, roster);
     }
 
     /// Takes the conversations with `old` out of the roster, and puts the ones with `new` in.
@@ -132,28 +119,25 @@ impl Parked {
 
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
-        let Saved { runner, claude, codex, handoffs } = saved;
-        self.parked = Parked { conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]), handoffs };
+        let Saved { runner, claude, codex } = saved;
+        self.parked = Parked { conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]) };
         self.view.agents.runner = runner;
         if runner != Runner::T3Code {
             self.parked.exchange(Runner::T3Code, runner, &mut self.view.roster);
         }
     }
 
-    fn record_deliveries(&mut self, direct: &Direct) -> bool {
-        let Some(targets) = self.parked.handoffs.get_mut(&self.view.agents.runner) else { return false };
-        let mut changed = false;
-        for (id, marker) in targets {
-            if let Some(thread) = self.view.roster.get(id).and_then(|bot| bot.thread.as_deref())
-                && let Some(delivered) = direct.delivered(thread)
-                && marker.source == delivered.source
-                && marker.through < delivered.through
-            {
-                *marker = delivered;
-                changed = true;
-            }
-        }
-        changed
+    /// What there is of the bot's conversations with whatever else runs it, or did.
+    pub(super) fn past(&mut self, bot: &str, folder: PathBuf, chat: PathBuf) -> Option<Past> {
+        let direct = self.direct.clone()?;
+        let kept = self.kept.entry(bot.into()).or_insert_with(|| Arc::new(Kept::load(chat))).clone();
+        direct.keep(&folder, kept.clone());
+        let runner = self.view.agents.runner;
+        Some(Past {
+            runner: runner.name().into(),
+            others: Arc::new(move |thread| direct.others(&folder, thread)),
+            kept: (runner == Runner::T3Code).then_some(kept),
+        })
     }
 
     /// What to save: T3 Code's side of the bots, and everything about the others.
@@ -163,7 +147,7 @@ impl State {
             parked.exchange(runner, Runner::T3Code, &mut roster);
         }
         let mut of = |runner| parked.conversations.remove(&runner).unwrap_or_default();
-        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex), handoffs: parked.handoffs })
+        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex) })
     }
 }
 
@@ -209,14 +193,58 @@ impl Bots {
             }
             let old = mem::replace(&mut state.view.agents.runner, runner);
             state.view.agents.switch_blocked = false;
-            state.parked.switch(old, runner, &mut state.view.roster);
+            state.parked.exchange(old, runner, &mut state.view.roster);
         }
         self.save();
         self.load();
     }
 
+    /// Has the conversations outside T3 Code at hand, whatever runs the bots.
+    pub(super) fn gather(self: &Rc<Self>, t3: T3Client) {
+        let known = self.now().direct.clone();
+        if let Some(direct) = known {
+            return direct.use_connection(t3.connection);
+        }
+        let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
+        self.state.borrow_mut().direct = Some(direct.clone());
+        let this = self.clone();
+        self.spawn(async move { this.show_approvals(direct).await });
+    }
+
+    /// Looks what was said to the bot in T3 Code, where the user or another computer may have gone on with it. Without
+    /// T3 Code there's the copy from before.
+    pub(super) async fn catch_up(&self, bot: &str) {
+        let found = {
+            let state = self.now();
+            let thread = state.parked.in_t3_code(bot).filter(|_| state.is_direct());
+            thread.zip(state.client.clone()).zip(state.kept.get(bot).cloned())
+        };
+        let Some(((thread, client), kept)) = found else { return };
+        if let Ok(Ok(mut now)) = timeout(CATCHING_UP, client.show(&thread, handoff::SHOWN)).await {
+            kept.add(&thread.id, &mut now.messages, handoff::working(&now.thread));
+        }
+    }
+
+    /// The bot starts over, so nothing of its other conversations belongs in the next.
+    pub(super) fn start_over(self: &Rc<Self>, bot: &str) {
+        let (old, client) = {
+            let state = &mut *self.state.borrow_mut();
+            let old = state.parked.in_t3_code(bot).filter(|_| state.is_direct());
+            let is_far = old.as_ref().is_some_and(|thread| thread.environment.is_some());
+            if let Some(kept) = state.kept.get(bot) {
+                if is_far { kept.hide() } else { kept.clear() }
+            }
+            state.parked.forget(bot);
+            (old.filter(|_| !is_far), state.client.clone())
+        };
+        self.save();
+        if let Some((old, client)) = old.zip(client).filter(|(_, client)| client.can().archives) {
+            self.spawn(async move { _ = client.archive(&old, true).await });
+        }
+    }
+
     /// Finds the agent the user chose and returns its models.
-    pub(super) async fn reach_agents(self: &Rc<Self>, t3: T3Client) -> Result<Vec<BrainModel>> {
+    pub(super) async fn reach_agents(self: &Rc<Self>) -> Result<Vec<BrainModel>> {
         {
             let agents = &mut self.change().view.agents;
             (agents.found, agents.problem) = (None, None);
@@ -236,17 +264,8 @@ impl Bots {
         })?;
         self.change().view.agents.found = Some(found.name);
         let known = self.now().direct.clone();
-        match known {
-            Some(direct) => {
-                direct.use_agent(agent);
-                direct.use_connection(t3.connection);
-            }
-            None => {
-                let direct = Direct::new(agent, t3, &self.setup.support.join("direct"));
-                self.state.borrow_mut().direct = Some(direct.clone());
-                let this = self.clone();
-                self.spawn(async move { this.show_approvals(direct).await });
-            }
+        if let Some(direct) = known {
+            direct.use_agent(agent);
         }
         Ok(found.models)
     }
@@ -261,10 +280,6 @@ impl Bots {
             let approvals = approvals.collect();
             if self.now().view.agents.approvals != approvals {
                 self.change().view.agents.approvals = approvals;
-            }
-            let delivered = self.state.borrow_mut().record_deliveries(&direct);
-            if delivered {
-                self.save();
             }
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;

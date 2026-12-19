@@ -38,7 +38,7 @@ const NESTED: &[&str] = &[
 /// What Claude Code calls T3Bot's tools.
 const SERVER: &str = "t3bot";
 /// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
-const PROVIDER: &str = "claudeAgent";
+pub const PROVIDER: &str = "claudeAgent";
 const HELLO: &str = "hello";
 /// With many tools, Claude Code shows only their names until it looks one up. It then may guess what one takes, and
 /// start a thread without its task. A tool with this in its `_meta` is there in full from the start.

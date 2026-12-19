@@ -417,7 +417,8 @@ async fn direct_answers_a_queued_message_after_and_a_restart_instead() {
     };
     assert!(at(&one) < at(&two));
 
-    let (thread, one) = start(&*direct, folder.path(), "slow one").await;
+    // Another bot.
+    let (thread, one) = start(&*direct, &folder.path().join("second"), "slow one").await;
     let since = Instant::now();
     while reply(&direct.show(&thread, 40).await.unwrap(), &one).is_empty() {
         assert!(since.elapsed() < Duration::from_secs(5), "it never began");
@@ -468,14 +469,14 @@ async fn direct_only_allows_what_the_user_allows() {
     finished(&*direct, &thread, &stopped).await;
     assert!(direct.respond(&thread.id, &approval.id, Reply::Allow).is_err());
 
-    let (declined, _) = start(&*direct, folder.path(), "approve").await;
+    let (declined, _) = start(&*direct, &folder.path().join("second"), "approve").await;
     let turned_down = waiting(&direct, &declined).await;
     direct.respond(&declined.id, &turned_down.id, Reply::Decline).unwrap();
-    let (allowed, run) = start(&*direct, folder.path(), "approve").await;
+    let (allowed, run) = start(&*direct, &folder.path().join("third"), "approve").await;
     let yes = waiting(&direct, &allowed).await;
     direct.respond(&allowed.id, &yes.id, Reply::Allow).unwrap();
     assert_eq!(reply(&finished(&*direct, &allowed, &run).await, &run), "Allowed.");
-    let (left, _) = start(&*direct, folder.path(), "approve").await;
+    let (left, _) = start(&*direct, &folder.path().join("fourth"), "approve").await;
     waiting(&direct, &left).await;
     direct.close().await;
     tokio::time::sleep(Duration::from_millis(200)).await;

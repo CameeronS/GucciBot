@@ -33,6 +33,8 @@ use tokio::{
     time::timeout,
 };
 
+/// How the first words to a bot begin, which are the app's.
+const TEACHING: &str = "You are T3Bot, a voice assistant that runs tests.";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 fn model(slug: &str) -> BrainModel {
@@ -428,13 +430,17 @@ async fn only_so_many_programs_are_open_at_once() {
     let (first, mut idle) = setup.busy().await;
     idle.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &first.thread_id, |now| now.thread.status == "completed").await;
+    // Each is another bot's.
+    setup.project = setup.folder.path().join("second");
     let (_, mut busy) = setup.busy().await;
 
     // A third closes the one that has nothing to do.
+    setup.project = setup.folder.path().join("third");
     let (_, third) = setup.busy().await;
     assert!(idle.is_closed().await);
 
     // With every program busy, the next waits its turn.
+    setup.project = setup.folder.path().join("fourth");
     let waiting = setup.start("Wait").await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let now = setup.direct.show(&chat(&waiting.thread_id), 1).await.unwrap();
@@ -640,11 +646,16 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
 
 #[tokio::test]
 async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() {
-    use t3bot_core::handoff::Marker;
     let mut setup = Setup::usual();
     let other = BrainModel { provider: "codex".into(), ..model("sol") };
     let (opened, mut programs) = mpsc::unbounded_channel();
     setup.direct.use_agent(Arc::new(Script { provider: "codex", opened, failures: Mutex::new(vec![]) }));
+    let target = setup.start(TEACHING).await.unwrap().thread_id;
+    let mut claude = setup.program().await;
+    claude.next().await;
+    claude.says(Happening::Began);
+    claude.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &target, |s| s.thread.status == "completed").await;
     let new = NewThread { folder: &setup.project, title: "Max", model: &other, message: "remember quartz" };
     let source = setup.direct.start(new).await.unwrap().thread_id;
     let codex = programs.recv().await.unwrap();
@@ -652,23 +663,18 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
     codex.text("1", "yes quartz");
     codex.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &source, |s| s.thread.status == "completed").await;
-    let target = setup.start("Hello").await.unwrap().thread_id;
-    let mut claude = setup.program().await;
-    assert_eq!(claude.next().await, say("Hello"));
-    claude.says(Happening::Began);
-    claude.says(Happening::Finished(Ending::Completed));
-    until(&setup.direct, &target, |s| s.thread.status == "completed").await;
-    setup.direct.handoff(&setup.project, "claude", Some(Marker { source, through: 0 }));
+    let file = setup.folder.path().join("threads").join(format!("{target}.json"));
+    let told = || serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap()["told"].clone();
     let request = "continue".repeat(9000);
     setup.send(&target, &request, Mode::Queue).await;
     let Command::Say { text, .. } = claude.next().await else { panic!() };
     assert!(text.contains("remember quartz") && text.contains("yes quartz") && text.ends_with(&request));
-    assert_eq!(setup.direct.delivered(&target), None);
+    assert_eq!(told(), Value::Null);
     let again = setup.restarted();
     setup.agent.failures.lock().unwrap().push(Error::new("couldn't open"));
     let thread = chat(&target);
     assert_eq!(again.send(&thread, &request, Mode::Queue, &[]).await.unwrap_err(), Error::new("couldn't open"));
-    assert_eq!(again.delivered(&target), None);
+    assert_eq!(told(), Value::Null);
     again.send(&thread, &request, Mode::Queue, &[]).await.unwrap();
     let mut fresh = setup.program().await;
     assert!(!fresh.opening.is_resuming);
@@ -676,7 +682,7 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
     assert_eq!(fresh.next().await, say(&text));
     fresh.says(Happening::Finished(Ending::Failed("send failed".into())));
     until(&again, &target, |s| s.thread.status == "failed").await;
-    assert_eq!(again.delivered(&target), None);
+    assert_eq!(told(), Value::Null);
     again.send(&thread, &request, Mode::Queue, &[]).await.unwrap();
     let previous = fresh.opening.conversation;
     let mut fresh = setup.program().await;
@@ -687,7 +693,7 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
     fresh.says(Happening::Finished(Ending::Completed));
     let now = until(&again, &target, |s| s.thread.status == "completed").await;
     assert!(now.messages.iter().all(|m| !m.text.contains("quartz")));
-    assert_eq!(again.delivered(&target).unwrap().through, 2);
+    assert_eq!(told(), json!({source.as_str(): 2}));
     again.send(&thread, "more", Mode::Queue, &[]).await.unwrap();
     assert_eq!(fresh.next().await, say("more"));
 }
@@ -695,7 +701,7 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
 #[tokio::test]
 async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
     use t3bot_core::{
-        brain::{self, Brain, Context, Event, Input, Steer},
+        brain::{Brain, Context, Event, Input, Steer, lesson},
         orders::Order,
     };
 
@@ -708,7 +714,7 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
             setup.direct.clone() as Arc<dyn Provider>,
             model("sonnet"),
             Some(initial.thread_id.clone()),
-            Some(brain::lesson("")),
+            Some(lesson("")),
             "T3Bot",
             "",
             setup.folder.path().to_owned(),
@@ -749,4 +755,80 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
         let images = history.into_iter().filter(|line| line.image_count > 0).map(|line| line.input).collect::<Vec<_>>();
         assert_eq!(images, [first, second]);
     }
+}
+
+#[tokio::test]
+async fn a_bots_conversations_are_one_chat_and_start_over_together() {
+    use t3bot_core::{
+        brain::{Brain, Kind},
+        handoff::{Kept, PROBLEM, Past},
+    };
+
+    let mut setup = Setup::usual();
+    let talk = async |setup: &mut Setup, question: &str, answer: &str| {
+        let thread = setup.start(question).await.unwrap().thread_id;
+        let program = setup.program().await;
+        program.says(Happening::Began);
+        program.text("1", answer);
+        program.says(Happening::Finished(Ending::Completed));
+        until(&setup.direct, &thread, |now| now.thread.status == "completed").await;
+        (thread, program)
+    };
+    // No bot points to the first any more.
+    talk(&mut setup, "one", "two").await;
+    let (own, _program) = talk(&mut setup, "three", "four").await;
+    let (elsewhere, mut other) = (setup.folder.path().join("elsewhere"), setup.restarted());
+    assert_eq!(setup.direct.others(&elsewhere, None), []);
+
+    let kept = Arc::new(Kept::load(setup.folder.path().join("chats").join("first.json")));
+    let mut said = ["zero", "half"].map(|text| t3bot_core::client::Message {
+        created_at: Some("2026-01-01T00:00:00Z".into()),
+        role: if text == "zero" { "user" } else { "assistant" }.into(),
+        run_id: Some("run".into()),
+        text: text.into(),
+        position: None,
+    });
+    kept.add("t3", &mut said, None);
+    other.keep(&setup.project, kept.clone());
+    let parts = other.others(&setup.project, Some(&own));
+    assert_eq!(parts.iter().map(|part| part.runner.as_str()).collect::<Vec<_>>(), ["T3 Code", "claude"]);
+    assert!(parts.iter().flat_map(|part| &part.messages).all(|message| message.role != PROBLEM));
+
+    let (direct, folder) = (other.clone(), setup.project.clone());
+    let past = Past { runner: "Codex".into(), others: Arc::new(move |thread| direct.others(&folder, thread)), kept: None };
+    let bot = Brain::new(other.clone() as Arc<dyn Provider>, model("sonnet"), None, None, "Max", "", setup.project.clone())
+        .with_past(past);
+    let lines = bot.history().await.unwrap();
+    let lines: Vec<_> = lines.iter().map(|line| if let Kind::Moved(to) = &line.kind { to } else { &line.text }).collect();
+    assert_eq!(lines, ["zero", "half", "claude", "one", "two", "three", "four", "Codex"]);
+    let digest = bot.digest("Max").await.unwrap();
+    assert!(digest.contains("User: three\n- It: four") && !digest.contains("Codex"), "{digest}");
+
+    other.put_away(&setup.project);
+    kept.clear();
+    other = setup.restarted();
+    assert_eq!(other.others(&setup.project, None), []);
+    assert_eq!(bot.history().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn what_an_older_version_passed_on_is_not_told_again() {
+    let mut setup = Setup::usual();
+    let source = setup.start("remember quartz").await.unwrap().thread_id;
+    let program = setup.program().await;
+    program.says(Happening::Began);
+    program.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &source, |now| now.thread.status == "completed").await;
+    let target = setup.start(TEACHING).await.unwrap().thread_id;
+    setup.program().await.says(Happening::Gone(None));
+    until(&setup.direct, &target, |now| now.thread.status == "failed").await;
+
+    setup.direct.close().await;
+    let file = setup.folder.path().join("threads").join(format!("{target}.json"));
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["delivered"] = json!({"source": source, "through": 1});
+    fs::write(&file, saved.to_string()).unwrap();
+    let again = setup.restarted();
+    again.send(&chat(&target), "Go on", Mode::Queue, &[]).await.unwrap();
+    assert_eq!(setup.program().await.next().await, say("Go on"));
 }

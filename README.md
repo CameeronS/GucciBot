@@ -122,8 +122,8 @@ straight on the Claude Code or Codex on this computer instead.
 - When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the request with **Allow once** and
   **Decline**. With Codex, bots can't run commands themselves.
 - Bots on Claude Code or Codex don't sync between your computers.
-- Each bot keeps its T3 Code conversation for when you switch back. Between Claude Code and Codex, it takes along what
-  was said.
+- Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
+  what was said before that it doesn't know yet. **New Conversation** starts over everywhere.
 
 ### Talk to your threads
 

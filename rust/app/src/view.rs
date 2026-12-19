@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
+#[cfg(feature = "direct")]
+use t3bot_core::direct::{claude, codex, known_as};
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
@@ -178,6 +180,18 @@ pub enum Runner {
     T3Code,
     Claude,
     Codex,
+}
+
+#[cfg(feature = "direct")]
+impl Runner {
+    /// What the user knows it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::T3Code => t3bot_core::handoff::T3_CODE,
+            Self::Claude => known_as(claude::PROVIDER),
+            Self::Codex => known_as(codex::PROVIDER),
+        }
+    }
 }
 
 /// Running the bots' own conversations outside T3 Code.

@@ -8,7 +8,7 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{io::AsyncWriteExt, process::Command};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -68,13 +68,16 @@ pub struct ThreadState {
     pub pending_background_tasks: Option<Vec<serde::de::IgnoredAny>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub created_at: Option<String>,
     pub role: String,
     pub run_id: Option<String>,
     pub text: String,
+    /// Where it is in the thread, which stays the same. Only the direct connection tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
 }
 
 /// Questions a thread is waiting for the user to answer, all in one request. Approvals aren't among them.

@@ -20,6 +20,15 @@ pub use program::search_path;
 
 use crate::{Result, brain_model::BrainModel, chat_image::ChatImage};
 
+/// What the user knows the agent of this provider by.
+pub fn known_as(provider: &str) -> &str {
+    match provider {
+        claude::PROVIDER => "Claude Code",
+        codex::PROVIDER => "Codex",
+        other => other,
+    }
+}
+
 /// A command-line coding agent the user installed and signed in to themselves. T3Bot starts it as it is, and never
 /// signs in for them, or reads, passes on or keeps a login.
 pub trait Agent: Send + Sync {

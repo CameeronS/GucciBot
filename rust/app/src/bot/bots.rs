@@ -91,14 +91,14 @@ impl Bots {
             _ => (bot.thread.clone(), None),
         };
         #[cfg(feature = "direct")]
-        if state.is_direct()
-            && let Some(direct) = &state.direct
-        {
-            direct.handoff(&folder, &model.provider, state.parked.source(state.view.agents.runner, &bot.id));
-        }
+        let past = state.past(&bot.id, folder.clone(), self.setup.chat(&bot.id));
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);
+        }
+        #[cfg(feature = "direct")]
+        if let Some(past) = past {
+            new = new.with_past(past);
         }
         new.use_rules(&bot.rules);
         state.brains.insert(bot.id.clone(), new.clone());
@@ -155,7 +155,11 @@ impl Bots {
         let this = self.clone();
         self.spawn(async move {
             let mut lines = match this.brain_of(&bot) {
-                Ok(brain) => this.history(&brain).await,
+                Ok(brain) => {
+                    #[cfg(feature = "direct")]
+                    this.catch_up(&bot.id).await;
+                    this.history(&brain).await
+                }
                 Err(_) => vec![],
             };
             let state = &mut *this.change();
@@ -231,6 +235,8 @@ impl Bots {
     pub(super) async fn recall(self: &Rc<Self>, id: &str, brain: &Brain) {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
         self.see_through(async move {
+            #[cfg(feature = "direct")]
+            this.catch_up(&id).await;
             let before = this.history(&brain).await;
             this.change().view.show_lines(&id, before);
             // A new bot takes a few seconds to start thinking, so begin right away.
@@ -284,6 +290,10 @@ impl Bots {
             state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
             state.drafts.remove(id);
+            #[cfg(feature = "direct")]
+            if let Some(kept) = state.kept.remove(id) {
+                kept.clear();
+            }
             state.connection()
         };
         self.shown.icons.lock().unwrap().remove(id);
@@ -293,6 +303,13 @@ impl Bots {
         self.spawn(async move {
             if let Some(old) = old {
                 old.forget_conversation().await;
+            }
+            #[cfg(feature = "direct")]
+            {
+                let direct = this.now().direct.clone();
+                if let Some(direct) = direct {
+                    direct.put_away(&this.setup.folder(&id));
+                }
             }
             let _turn = this.shelf.lock().await;
             let folder = this.setup.folder(&id);
@@ -357,13 +374,6 @@ impl Bots {
             state.view.phase = Phase::Loading("Starting a new conversation…".into());
             // Nothing of the old conversation belongs in the new one.
             let id = state.current().to_string();
-            #[cfg(feature = "direct")]
-            if state.is_direct() {
-                state.parked.forget_source(state.view.agents.runner, &id);
-                if let (Some(direct), Some(model)) = (&state.direct, state.model_for(state.view.roster.current())) {
-                    direct.handoff(&self.setup.folder(&id), &model.provider, None);
-                }
-            }
             (state.interruption, state.put_through) = (None, None);
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.answers.remove_all(|answer| answer.to == id);
@@ -374,6 +384,14 @@ impl Bots {
             let bots = this.clone();
             let start = async move {
                 brain.forget_conversation().await;
+                #[cfg(feature = "direct")]
+                {
+                    let direct = bots.now().direct.clone();
+                    if let Some(direct) = direct {
+                        direct.put_away(&bots.setup.folder(&id));
+                    }
+                    bots.start_over(&id);
+                }
                 bots.wake(&id, &brain).await
             };
             this.see_through(start).await?;

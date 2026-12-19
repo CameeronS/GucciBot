@@ -170,6 +170,12 @@ impl Setup {
         if bot == FIRST_ID { self.support.join("brain") } else { self.support.join("bots").join(bot) }
     }
 
+    /// Where there's a copy of what was said to a bot in T3 Code.
+    #[cfg(feature = "direct")]
+    fn chat(&self, bot: &str) -> PathBuf {
+        self.support.join("chats").join(format!("{bot}.json"))
+    }
+
     fn icon(&self, bot: &str) -> PathBuf {
         self.support.join(if bot == FIRST_ID { "icon.png".into() } else { format!("icon-{bot}.png") })
     }
@@ -235,7 +241,15 @@ impl Bot {
             let ledger = saved.sync.unwrap_or_default();
             let labels = saved.labels.unwrap_or_default();
             #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
-            let mut state = State { shortcut, watches: saved.watches, labels, group: saved.group, ledger, ..State::new(view) };
+            let mut state = State {
+                shortcut,
+                watches: saved.watches,
+                labels,
+                group: saved.group,
+                ledger,
+                others_settings: saved.rest,
+                ..State::new(view)
+            };
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
             let bots = Rc::new(Bots {
@@ -356,6 +370,11 @@ struct State {
     direct: Option<Arc<t3bot_core::direct::threads::Direct>>,
     #[cfg(feature = "direct")]
     parked: direct::Parked,
+    /// What was said in T3 Code, by bot.
+    #[cfg(feature = "direct")]
+    kept: HashMap<String, Arc<t3bot_core::handoff::Kept>>,
+    /// What other versions of T3Bot saved and this one knows nothing of.
+    others_settings: serde_json::Map<String, Value>,
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
     brains: HashMap<String, Brain>,
@@ -422,6 +441,9 @@ impl State {
             direct: None,
             #[cfg(feature = "direct")]
             parked: Default::default(),
+            #[cfg(feature = "direct")]
+            kept: HashMap::new(),
+            others_settings: Default::default(),
             models: vec![],
             brains: HashMap::new(),
             brain: None,
@@ -720,11 +742,13 @@ impl Bots {
         let mut client = T3Client::new(self.setup.t3.clone())?;
         client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
         self.change().client = Some(client.clone());
+        #[cfg(feature = "direct")]
+        self.gather(client);
         let models = if self.now().is_direct() {
             #[cfg(not(feature = "direct"))]
             unreachable!();
             #[cfg(feature = "direct")]
-            self.reach_agents(client).await?
+            self.reach_agents().await?
         } else {
             BrainModel::available(&self.setup.t3_home.join("caches"))
         };
@@ -749,6 +773,8 @@ impl Bots {
         // Whose home is where comes from the ledger, so it has to be up to date first.
         self.observe();
         let brain = self.brain_of(&current)?;
+        #[cfg(feature = "direct")]
+        self.catch_up(&current.id).await;
         // A bot whose home can't be reached now stays, and the user can talk to the others meanwhile.
         let away = match self.wake(&current.id, &brain).await {
             Err(error @ (Error::Unreachable(_) | Error::Closed(_))) => Some(self.explain(&current.id, error)),
@@ -884,6 +910,7 @@ impl Bots {
                 sync: Some(state.ledger.clone()),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
+                rest: state.others_settings.clone(),
             }
         };
         if let Err(error) = settings.save(&self.setup.settings()) {

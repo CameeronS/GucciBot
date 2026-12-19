@@ -125,7 +125,7 @@ async fn each_route_goes_on_where_it_was() {
     assert_eq!((log.matches("--session-id").count(), log.matches("--resume").count()), (1, 1), "{log}");
 
     let view = run_with(&world, Runner::T3Code).await;
-    assert_eq!(last(&view), "T3 Code here.");
+    assert_eq!(texts(&view)[texts(&view).len() - 3..], ["Still there?", "Claude here.", "T3 Code"]);
     assert_eq!(last(&world.say("And you?").await), "T3 Code here.");
     assert!(world.last_sent().contains("And you?"));
     assert!(!world.read("claude.said").contains("And you?"));
@@ -315,7 +315,9 @@ async fn codex_runs_the_bots_too() {
     assert!(said.lines().any(|line| line.contains("thread/resume") && line.contains(resumed)), "{said}");
     assert_eq!(said.matches("You are T3Bot").count(), 1);
 
-    assert_eq!(last(&run_with(&world, Runner::Claude).await), "Claude here.");
+    let view = run_with(&world, Runner::Claude).await;
+    assert_eq!(texts(&view)[..4], ["Hello", "Claude here.", "Codex", "Are you there?"]);
+    assert_eq!(last(&view), "Claude Code");
     assert_eq!(last(&world.say("And you?").await), "Claude here.");
     write(
         world.folder.path().join("codex.status"),
@@ -351,6 +353,39 @@ async fn live_claude() {
 #[ignore = "uses the real Codex"]
 async fn live_codex() {
     live(Runner::Codex, "codex", |file| format!("Create the empty file {file} with apply_patch, once.")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the real Claude Code and Codex"]
+async fn live_memory() {
+    let world = World::start(|_, _| done("Quartz it is.")).await;
+    for program in ["claude", "codex"] {
+        let file = world.folder.path().join(program);
+        write(file.clone(), format!("#!/bin/sh\nexec {program} \"$@\""));
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let go = async |runner| {
+        world.act(Act::RunWith { runner });
+        eventually(&world, "the other route", |view| view.agents.runner == runner && view.can_submit()).await;
+    };
+    let question = "In one line, what are my lucky word and my lucky number? Say unknown for any I haven't told you.";
+    ask(&world, "My lucky word is quartz.").await;
+    go(Runner::Claude).await;
+    ask(&world, question).await;
+    assert!(last(&world.view()).to_lowercase().contains("quartz"));
+    ask(&world, "My lucky number is 47. Just say okay.").await;
+    go(Runner::Codex).await;
+    ask(&world, question).await;
+    let answer = last(&world.view()).to_lowercase();
+    assert!(answer.contains("quartz") && answer.contains("47"));
+    ask(&world, "I changed my lucky number to 52. Just say okay.").await;
+    go(Runner::Claude).await;
+    ask(&world, question).await;
+    assert!(last(&world.view()).contains("52"));
+    go(Runner::T3Code).await;
+    ask(&world, "Thanks").await;
+    assert!(world.last_sent().contains("52") && world.last_sent().starts_with("Thanks"));
+    println!("{:#?}", texts(&world.view()));
 }
 
 async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
@@ -484,18 +519,14 @@ async fn handoff_follows_one_bot_without_echoing_its_history() {
     run_with(&world, Runner::Codex).await;
     assert!(!world.read("codex.said").contains("violet kite"));
     let view = world.say("green boat").await;
-    assert_eq!(texts(&view), ["green boat", "Codex here."]);
-    world
-        .until("saved handoff", || {
-            saved(&world)["direct"]["handoffs"]["codex"]["first"]["through"].as_u64().is_some_and(|n| n > 0)
-        })
-        .await;
+    let both = ["violet kite", "Claude here.", "Codex", "green boat", "Codex here."];
+    assert_eq!(texts(&view), both);
     let sent = world.read("codex.said");
     let first = sent.lines().find(|line| line.contains("green boat")).unwrap();
     assert!(first.contains("violet kite") && first.contains("Claude here.") && !first.contains("You are T3Bot"), "{first}");
     world.open();
     let view = world.wait("the next start", View::can_submit).await;
-    assert_eq!(texts(&view), ["green boat", "Codex here."]);
+    assert_eq!(texts(&view), both);
     run_with(&world, Runner::Claude).await;
     world.say("red train").await;
     let sent = world.read("claude.said");
@@ -563,5 +594,110 @@ async fn new_conversation_discards_the_incoming_handoff() {
     world.wait("new conversation", |v| v.can_submit() && v.roster.current().thread != before).await;
     world.say("fresh start").await;
     assert!(!world.read("codex.said").contains("old violet kite"));
-    assert!(saved(&world)["direct"]["handoffs"]["codex"]["first"].is_null());
+    assert_eq!(texts(&world.view()), ["fresh start", "Codex here."]);
+    assert_eq!(texts(&run_with(&world, Runner::Claude).await), ["fresh start", "Codex here.", "Claude Code"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_is_one_chat_whatever_runs_it() {
+    let mut world = world().await;
+    world.say("violet kite").await;
+    let view = run_with(&world, Runner::Claude).await;
+    assert_eq!(texts(&view), ["violet kite", "T3 Code here.", "Claude Code"]);
+    world.say("green boat").await;
+    let sent = world.read("claude.said");
+    let first = sent.lines().find(|line| line.contains("green boat")).unwrap();
+    assert!(first.contains("violet kite") && first.contains("T3 Code here."), "{first}");
+
+    // What the user goes on with in T3 Code itself is there too, once, and the bot hears it.
+    world.threads.sent.lock().unwrap().push(("main".into(), "silver bell".into()));
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    let all = ["violet kite", "T3 Code here.", "Claude Code", "green boat", "Claude here.", "T3 Code", "silver bell"];
+    assert_eq!(texts(&view), [&all[..], &["T3 Code here.", "Claude Code"]].concat());
+    world.say("red train").await;
+    let sent = world.read("claude.said");
+    let next = sent.lines().find(|line| line.contains("red train")).unwrap();
+    assert!(next.contains("silver bell") && !next.contains("violet kite") && !next.contains("green boat"), "{next}");
+
+    // And back.
+    run_with(&world, Runner::T3Code).await;
+    let view = world.say("blue moon").await;
+    let sent = world.last_sent();
+    assert!(sent.starts_with("blue moon") && sent.contains("green boat") && sent.contains("red train"), "{sent}");
+    assert!(!sent.contains("violet kite") && !sent.contains("silver bell"), "{sent}");
+    assert_eq!(texts(&view)[texts(&view).len() - 3..], ["T3 Code", "blue moon", "T3 Code here."]);
+    world.say("gold ring").await;
+    assert!(!world.last_sent().contains("green boat"), "only once");
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(texts(&view)[texts(&view).len() - 4..], ["blue moon", "T3 Code here.", "gold ring", "T3 Code here."]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_t3_code_there_is_the_copy_from_before() {
+    let mut world = world().await;
+    world.say("violet kite").await;
+    run_with(&world, Runner::Claude).await;
+    world.threads.sent.lock().unwrap().push(("main".into(), "silver bell".into()));
+    world.threads.is_signed_out.store(true, SeqCst);
+    fs::remove_file(world.folder.path().join("t3home/userdata/server-runtime.json")).unwrap();
+    write(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(texts(&view), ["violet kite", "T3 Code here.", "Claude Code"]);
+    world.say("green boat").await;
+    assert!(world.read("claude.said").lines().any(|line| line.contains("green boat") && line.contains("violet kite")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_conversation_starts_over_everywhere() {
+    for from in [Runner::Claude, Runner::T3Code] {
+        let mut world = world().await;
+        world.say("violet kite").await;
+        run_with(&world, Runner::Codex).await;
+        world.say("green boat").await;
+        run_with(&world, Runner::Claude).await;
+        world.say("red train").await;
+        let view = run_with(&world, from).await;
+        assert!(texts(&view).contains(&"violet kite") && texts(&view).contains(&"green boat"));
+        let before = view.roster.current().thread.clone();
+        world.act(Act::NewConversation);
+        let view = world.wait("a new one", |v| v.can_submit() && v.roster.current().thread != before).await;
+        assert_eq!(texts(&view), [""; 0]);
+        world
+            .until("the old one to be put away", || {
+                let calls = world.server.calls("t3_thread_organize");
+                calls.iter().any(|call| call.args()["threadId"] == "main" && call.args()["action"] == "archive")
+            })
+            .await;
+
+        world.open();
+        world.wait("the next start", View::can_submit).await;
+        for runner in [Runner::Codex, Runner::T3Code, Runner::Claude] {
+            let view = run_with(&world, runner).await;
+            assert!(texts(&view).iter().all(|text| !["violet kite", "green boat", "red train"].contains(text)), "{view:?}");
+        }
+        world.say("fresh start").await;
+        let sent = world.read("claude.said");
+        let fresh = sent.lines().find(|line| line.contains("fresh start")).unwrap();
+        assert!(["violet kite", "green boat"].iter().all(|old| !fresh.contains(old)), "{fresh}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conversations_no_bot_points_to_come_back() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("violet kite").await;
+    world.bot = None;
+    // A version that knew nothing of these saved the settings since.
+    let mut settings = saved(&world);
+    settings.as_object_mut().unwrap().remove("direct");
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(texts(&view), ["violet kite", "Claude here.", "T3 Code"]);
+    world.say("green boat").await;
+    assert!(world.last_sent().contains("violet kite"));
 }

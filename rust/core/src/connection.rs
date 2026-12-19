@@ -328,6 +328,8 @@ struct ReadResult {
 struct Item {
     #[serde(alias = "timestamp")]
     created_at: Option<String>,
+    updated_at: Option<String>,
+    position: Option<i64>,
     r#type: String,
     run_id: Option<String>,
     text: Option<String>,
@@ -429,10 +431,12 @@ impl T3Connection {
                 _ => return None,
             };
             Some(Message {
-                created_at: item.created_at,
+                // T3 Code only says when a message was last changed, which for one of the user's is when it was sent.
+                created_at: item.created_at.or(item.updated_at),
                 role: role.into(),
                 run_id: item.run_id,
                 text: item.text.unwrap_or_default(),
+                position: item.position,
             })
         });
         Ok(Snapshot { thread: read.thread, messages: messages.collect(), runs: read.recent_runs })

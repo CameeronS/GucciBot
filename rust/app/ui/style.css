@@ -236,6 +236,8 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .line.note { min-height: 0; margin-bottom: -0.5px; font-size: 13px; line-height: 19px; color: var(--quiet); }
 .line.note > .icon { margin: -4.4px 5.1px 0; }
 .line.note .message { border-left: 2px solid var(--card-edge); padding: 7px 12px; background: var(--side); border-radius: 0 8px 8px 0; }
+.moved { display: flex; align-items: center; gap: 12px; font-size: 12px; line-height: 17px; color: var(--quiet); }
+.moved::before, .moved::after { content: ""; flex: 1; height: 1px; background: var(--card-edge); }
 .line.same { margin-top: -14px; min-height: 0; }
 .line.theirs.same { padding-left: 39px; }
 .message { position: relative; min-width: 0; max-width: 100%; }
