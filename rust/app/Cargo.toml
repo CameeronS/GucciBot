@@ -48,7 +48,7 @@ security-framework = "3.7"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSEvent", "NSImage", "NSPanel", "NSResponder", "NSSound", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSString", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSUserDefaults", "NSValue"] }
 system-configuration = "0.8"
 
 [target.'cfg(windows)'.dependencies]
