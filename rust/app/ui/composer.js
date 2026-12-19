@@ -4,7 +4,7 @@ import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { Dialog, DictationControls, grow, isDirect, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
-import { useTags } from "./tags.js";
+import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
 const most = 108;
@@ -82,6 +82,7 @@ export function Composer({ view, bot, canAttach, open }) {
       ${tags.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
+        <${Mirror} field=${field} text=${shown} bots=${view.bots} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${tags.field} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
