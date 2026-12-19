@@ -24,6 +24,7 @@ After the Swift app saves something new, make it again from the top folder with
 cargo run -p t3bot                                     # the real thing
 cargo run -p t3bot -- --demo chat                      # one screen in a made-up state, without T3 Code
 cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
+cargo run -p t3bot -- --make-icons app/icons            # draws the app icon again from app/ui/faces.json
 cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p t3bot                         # a small program, without the demos
 ./app/bundle.sh /tmp                                   # T3Bot.app, which can use the microphone (Mac)
@@ -115,6 +116,7 @@ over T3 Code's links between machines, every two minutes and soon after a change
 
 Name, job, local voice, speech speed, color, icon shape and custom image go everywhere. The image is at most 256 pixels.
 The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
+T3Bot's own icon is the `app` face there, in the first color.
 Older profiles without a shape get one based on their color. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
