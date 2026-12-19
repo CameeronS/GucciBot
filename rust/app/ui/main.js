@@ -9,6 +9,7 @@ import { Images } from "./images.js";
 import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
+import { Rounds } from "./rounds.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -31,10 +32,11 @@ function Main({ view: now, open }) {
   const make = () => setAppearance((current) => current ?? nextAppearance(view.bots));
   const cancel = () => setAppearance(null);
   const [leaving, setLeaving] = useState(null);
-  const [showsRules, setShowsRules] = useState(open === "rules"), isOnRules = showsRules && !isMaking;
-  const closeRules = () => {
-    setShowsRules(false);
-    document.querySelector(".rules-button")?.focus();
+  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
+  const active = isMaking ? null : panel;
+  const closePanel = () => {
+    document.querySelector(".rules-button.open")?.focus();
+    setPanel(null);
   };
   const update = useUpdate();
   const showsSidebar = !compact && sidebar;
@@ -72,9 +74,9 @@ function Main({ view: now, open }) {
         cancel();
         return;
       }
-      if (isOnRules && event.key === "Escape") {
+      if (active && event.key === "Escape") {
         event.preventDefault();
-        closeRules();
+        closePanel();
         return;
       }
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
@@ -93,17 +95,17 @@ function Main({ view: now, open }) {
 
   const updateLabel = update && `Restart to update to ${update.version}`;
   const updateButton = update && html`<button class="start update" aria-label=${updateLabel} title=${updateLabel} disabled=${update.isInstalling} onClick=${installUpdate}>
-    ${update.isInstalling ? "Updating…" : "Update"}
+    ${compact ? html`<${Icon} name="up" size=${14} />` : update.isInstalling ? "Updating…" : "Update"}
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
-          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} showsRules=${isOnRules} onRules=${() => (isOnRules ? closeRules() : setShowsRules(true))}>
+          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : setPanel(name)}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
-        <div class="conversation" inert=${isMaking || isOnRules}>
+        <div class="conversation" inert=${isMaking || !!active}>
           ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
@@ -123,7 +125,8 @@ function Main({ view: now, open }) {
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
-        ${isOnRules && html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closeRules} />`}
+        ${active === "rules" && html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`}
+        ${active === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
     </div>`;
@@ -131,7 +134,7 @@ function Main({ view: now, open }) {
 
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, showsRules, onRules, children }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, panel, onPanel, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
@@ -164,7 +167,8 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       </div>
       ${children}
       ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
-        <${RulesButton} bot=${bot} compact=${compact} isOpen=${showsRules} onClick=${onRules} />
+        <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
+        <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
         <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />

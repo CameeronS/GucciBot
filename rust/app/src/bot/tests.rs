@@ -7,6 +7,7 @@ mod labels;
 mod pretend;
 mod queue;
 mod rehearsal;
+mod rounds;
 mod rules;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
@@ -179,6 +180,9 @@ impl Threads {
                 (_, None) => json!({"projects": *self.projects.lock().unwrap()}),
                 _ => json!({"projects": []}),
             },
+            "list_thread_pull_requests" if thread == "work" => {
+                json!({"pullRequests":[{"host":"github.com","repository":"fake/example","number":42,"state":"merged"}]})
+            }
             "t3_project_create" => json!({"id": "its project"}),
             "t3_thread_launch" => json!({"threadId": "launched", "runId": "1"}),
             "t3_environment_links" => match &*self.mac.lock().unwrap() {

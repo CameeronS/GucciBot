@@ -500,14 +500,14 @@ impl Bots {
 
     /// Remembers that this bot started a thread, when it did so in the turn that began then, and says so in its title.
     /// Not a thread the user made, or one from before, which a bot may be asked to watch too.
-    pub(super) fn sign(self: &Rc<Self>, thread: &ThreadRef, found: &ThreadState, bot: &str, began: Timestamp) {
+    pub(super) fn sign(self: &Rc<Self>, thread: &ThreadRef, found: &ThreadState, owner: &str, bot: &str, began: Timestamp) {
         let made = found.created_at.as_ref().and_then(|at| at.parse::<Timestamp>().ok());
         let is_new = made.is_some_and(|made| began.duration_since(made) <= CLOCKS);
         let is_known = self.now().labels.iter().any(|label| label.thread == *thread);
         if found.created_by.as_deref() != Some("agent") || !is_new || is_known {
             return;
         }
-        let new = Label { thread: thread.clone(), bot: bot.into() };
+        let new = Label { thread: thread.clone(), bot: bot.into(), owner: Some(owner.into()) };
         {
             let labels = &mut self.state.borrow_mut().labels;
             labels.push(new.clone());
@@ -524,7 +524,7 @@ impl Bots {
         self.spawn(async move {
             let _turn = this.shelf.lock().await;
             let shelf = Shelf::new(connection, "", GROUP_NAME);
-            for Label { thread, bot } in labels {
+            for Label { thread, bot, .. } in labels {
                 let title = |title: &str| label::put_on(title, &bot, &this.now().labels_known());
                 if let Err(error) = shelf.retitle(&thread, title).await {
                     eprintln!("T3Bot couldn't label a thread in T3 Code: {error}");
@@ -623,9 +623,9 @@ impl Bots {
         self.state.borrow_mut().watcher = Some((watcher, brain));
     }
 
-    pub(super) fn keep_an_eye_on(&self, thread: ThreadRef) {
+    pub(super) fn keep_an_eye_on(&self, owner: &str, thread: ThreadRef) {
         if let Some((watcher, _)) = &self.now().watcher {
-            watcher.add(thread);
+            watcher.add_for(thread, Some(owner.into()));
         }
     }
 }

@@ -29,7 +29,6 @@ pub fn set(enabled: bool) -> Result<(), String> {
     switch(&MainApp::new(), enabled)
 }
 
-/// What macOS takes this process for.
 struct Running {
     bundle: String,
     identifier: Option<String>,
@@ -86,7 +85,6 @@ fn switch(item: &impl LoginItem, enabled: bool) -> Result<(), String> {
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
 
-/// The `SMAppService` for the app itself.
 struct MainApp(Retained<NSObject>);
 
 impl MainApp {
@@ -125,7 +123,6 @@ fn state(status: isize) -> State {
     }
 }
 
-/// Nothing here adds or removes a real login item: the tests run outside an app, and use a stand-in.
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -139,20 +136,20 @@ mod tests {
 
     struct Fake {
         state: Cell<State>,
-        /// What adding or removing leads to, and whether macOS calls it an error.
-        then: (State, Result<(), String>),
+        after: State,
+        result: Result<(), String>,
         calls: RefCell<Vec<&'static str>>,
     }
 
     impl Fake {
         fn new(state: State, then: State, result: Result<(), &str>) -> Self {
-            Self { state: state.into(), then: (then, result.map_err(Into::into)), calls: RefCell::default() }
+            Self { state: state.into(), after: then, result: result.map_err(Into::into), calls: RefCell::default() }
         }
 
         fn change(&self, call: &'static str) -> Result<(), String> {
             self.calls.borrow_mut().push(call);
-            self.state.set(self.then.0);
-            self.then.1.clone()
+            self.state.set(self.after);
+            self.result.clone()
         }
     }
 
@@ -234,7 +231,6 @@ mod tests {
         assert_eq!(set(false), Ok(()));
     }
 
-    /// Looks the methods up without calling them.
     #[test]
     fn macos_has_the_methods_used() {
         let service = class!(SMAppService);

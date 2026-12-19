@@ -52,6 +52,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["blo
 system-configuration = "0.8"
 
 [target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 bzip2 = "0.6"
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
 tar = { version = "0.4", default-features = false }

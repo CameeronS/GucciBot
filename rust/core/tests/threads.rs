@@ -522,7 +522,7 @@ fn look(status: &str, run: &str, requests: usize, background: usize) -> Snapshot
 #[test]
 fn watcher_speaks_up_once_when_it_matters() {
     let now = Timestamp::now();
-    let start = Watch { thread: chat("t1"), since: now, told: None, has_asked: false };
+    let start = Watch { owner: None, thread: chat("t1"), since: now, told: None, has_asked: false };
     let step = |watch: &Watch, snapshot: Snapshot| watcher::step(watch, Some(&snapshot), now);
     assert_eq!(watcher::step(&start, None, now), (Some(start.clone()), None));
     assert_eq!(step(&start, look("running", "r1", 0, 0)), (Some(start.clone()), None));
@@ -585,7 +585,7 @@ impl Heard {
 
 #[tokio::test]
 async fn watcher_tells_once_and_saves() {
-    let old = Watch { thread: chat("old"), since: Timestamp::now(), told: None, has_asked: false };
+    let old = Watch { owner: None, thread: chat("old"), since: Timestamp::now(), told: None, has_asked: false };
     let heard = Heard::default();
     let look: watcher::Look = Arc::new(|thread| {
         Box::pin(async move {

@@ -12,6 +12,7 @@ mod icon;
 mod listening;
 mod mouth;
 mod ordering;
+mod rounds;
 mod rules;
 mod senses;
 mod settings;
@@ -206,6 +207,10 @@ impl Bot {
         let keys = saved.shortcut.and_then(|keys| Some((shortcut::labels(&keys)?, keys)));
         let (labels, shortcut) = keys.unwrap_or_else(|| (view.shortcut.clone(), shortcut::STANDARD.into()));
         view.shortcut = labels;
+        #[cfg(any(windows, target_os = "macos"))]
+        if setup.t3.is_none() {
+            view.launch_at_login = crate::login::enabled();
+        }
         view.pause = saved.pause.unwrap_or_default();
         view.speed = saved.speed.unwrap_or_default();
         view.speaks_up = saved.speaks_up.unwrap_or(true);
@@ -254,6 +259,7 @@ impl Bot {
                     }
                 });
                 bots.load();
+                bots.schedule_rounds();
                 while let Some(job) = inbox.recv().await {
                     if catch_unwind(AssertUnwindSafe(|| job(&bots))).is_err() {
                         bots.break_down();
@@ -365,6 +371,8 @@ struct State {
     overview: Option<Overview>,
     /// Along with the brain that looks at the threads for it.
     watcher: Option<(Watcher, Brain)>,
+    running_rounds: std::collections::HashSet<String>,
+    round_speech: Vec<(String, String, String)>,
     news: Pending<News>,
     answers: Pending<Answer>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
@@ -424,6 +432,8 @@ impl State {
             put_through: None,
             overview: None,
             watcher: None,
+            running_rounds: Default::default(),
+            round_speech: vec![],
             news: Pending::default(),
             answers: Pending::default(),
             exchanges: 0,
@@ -604,7 +614,10 @@ impl Bots {
                 let pictures = state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(unsent);
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
-                state.view.clone()
+                let mut view = state.view.clone();
+                view.remote_bots =
+                    view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
+                view
             };
             let before = mem::replace(&mut *self.shown.view.lock().unwrap(), view.clone());
             if view == before {
@@ -1066,6 +1079,23 @@ impl Bots {
             Act::Rename { id, name } => self.rename(&id, &name),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             // The user's own changes, so nobody has to say yes to them.
+            Act::LaunchAtLogin { enabled } => {
+                #[cfg(any(windows, target_os = "macos"))]
+                if self.setup.t3.is_none() {
+                    let result = crate::login::set(enabled);
+                    let view = &mut self.change().view;
+                    view.launch_at_login = crate::login::enabled();
+                    if let Err(error) = result {
+                        view.problem = Some(error);
+                    }
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let _ = enabled;
+            }
+            Act::SaveRound { id, round, name, source, minutes } => self.save_round(&id, round, &name, source, minutes),
+            Act::RunRound { id, round } => self.run_round(&id, &round),
+            Act::RemoveRound { id, round } => self.remove_round(&id, &round),
+            Act::SwitchRound { id, round, paused } => self.switch_round(&id, &round, paused),
             Act::AddRule { id, text } => {
                 if let Some(text) = rules::typed(&text) {
                     self.change_rules(&id, &RuleChange::Add { text }, Author::User);
