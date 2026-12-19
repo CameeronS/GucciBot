@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs, io,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -29,7 +29,7 @@ use crate::{
     chat_image::ChatImage,
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
-    handoff::{Marker, history},
+    handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
     provider::{Capabilities, Continuation, NewThread, Provider},
 };
@@ -85,7 +85,8 @@ pub struct Waiting {
 #[derive(Default)]
 struct State {
     threads: HashMap<String, Thread>,
-    sources: HashMap<(PathBuf, String), Marker>,
+    /// The bots' conversations with T3 Code, by their folder.
+    kept: HashMap<PathBuf, Arc<Kept>>,
     /// Counts up, to keep things in the order they happened.
     counter: u64,
     /// What opens a program or follows one. Stopping these ends the programs.
@@ -141,8 +142,12 @@ struct Saved {
     /// What the agent calls it, if not by `id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conversation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    delivered: Option<Marker>,
+    /// What it heard of the bot's other conversations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    told: Told,
+    /// The same from before there could be more than one other.
+    #[serde(default, skip_serializing)]
+    delivered: Option<Delivered>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<Pending>,
     runs: Vec<Run>,
@@ -153,7 +158,14 @@ struct Saved {
 #[serde(rename_all = "camelCase")]
 struct Pending {
     run: String,
-    marker: Marker,
+    #[serde(default)]
+    told: Told,
+}
+
+#[derive(Clone, Deserialize)]
+struct Delivered {
+    source: String,
+    through: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -250,6 +262,21 @@ impl Thread {
         self.saved.updated_at = Timestamp::now().to_string();
     }
 
+    /// What was said in it, apart from a turn that's still going on.
+    fn part(&self) -> Part {
+        let Saved { id, model, runs, messages, .. } = &self.saved;
+        let active = runs.last().filter(|run| [QUEUED, RUNNING].contains(&run.status.as_str())).map(|run| &run.id);
+        let done = messages.iter().take_while(|said| Some(&said.run) != active);
+        let messages = done.map(|said| Message {
+            created_at: said.created_at.clone(),
+            role: if said.role == "assistant" && said.agent_id.is_none() { PROBLEM.into() } else { said.role.clone() },
+            run_id: Some(said.run.clone()),
+            text: said.text.clone(),
+            position: None,
+        });
+        Part { thread: id.clone(), runner: super::known_as(&model.provider).into(), first: 0, messages: messages.collect() }
+    }
+
     fn snapshot(&self, messages: usize) -> Snapshot {
         let runs = &self.saved.runs;
         let thread = ThreadState {
@@ -270,6 +297,7 @@ impl Thread {
                 role: said.role.clone(),
                 run_id: Some(said.run.clone()),
                 text: said.text.clone(),
+                position: None,
             })
             .collect();
         let runs = runs.iter().rev().take(10).map(|run| client::Run { run_id: run.id.clone(), status: run.status.clone() });
@@ -340,9 +368,16 @@ impl Direct {
     }
 
     pub fn with_limits(agent: Arc<dyn Agent>, t3: T3Client, folder: &Path, limits: Limits) -> Arc<Self> {
+        let direct = Self::idle(t3, folder, limits);
+        direct.use_agent(agent);
+        direct
+    }
+
+    /// Only keeps the conversations, until there's an agent to go on with them.
+    pub fn idle(t3: T3Client, folder: &Path, limits: Limits) -> Arc<Self> {
         let state = State { threads: load(folder), ..State::default() };
         Arc::new_cyclic(|me| Self {
-            agents: Mutex::new(HashMap::from([(agent.provider(), agent)])),
+            agents: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -386,54 +421,58 @@ impl Direct {
         self.lock().threads.values_mut().any(|t| !t.is_quiet() || !t.queue.is_empty() || t.awaits_leftover)
     }
 
-    pub fn handoff(&self, folder: &Path, provider: &str, source: Option<Marker>) {
-        let key = (folder.to_owned(), provider.to_owned());
+    /// The bot in this folder also has a conversation with T3 Code.
+    pub fn keep(&self, folder: &Path, kept: Arc<Kept>) {
+        self.lock().kept.insert(folder.into(), kept);
+    }
+
+    /// What was said in every conversation of the bot in this folder, apart from this one.
+    pub fn others(&self, folder: &Path, thread: Option<&str>) -> Vec<Part> {
+        Self::parts(&self.lock(), folder, thread)
+    }
+
+    fn parts(state: &State, folder: &Path, except: Option<&str>) -> Vec<Part> {
+        let own = state.threads.values().filter(|thread| !thread.saved.archived && thread.saved.folder == folder);
+        let mut own: Vec<_> = own.filter(|thread| Some(thread.saved.id.as_str()) != except).collect();
+        own.sort_by_key(|thread| (&thread.saved.created_at, &thread.saved.id));
+        let kept = state.kept.get(folder).and_then(|kept| kept.part()).filter(|part| Some(part.thread.as_str()) != except);
+        kept.into_iter().chain(own.into_iter().map(Thread::part)).collect()
+    }
+
+    /// The bot in this folder starts over, or is gone.
+    pub fn put_away(&self, folder: &Path) {
         let mut state = self.lock();
-        if let Some(marker) = source {
-            state.sources.insert(key, marker);
-        } else {
-            state.sources.remove(&key);
-        }
+        let threads = state.threads.values_mut().filter(|thread| thread.saved.folder == folder && !thread.saved.archived);
+        let old: Vec<_> = threads
+            .map(|thread| {
+                thread.saved.archived = true;
+                thread.saved.id.clone()
+            })
+            .collect();
+        old.iter().for_each(|id| state.changed(id));
     }
 
-    pub fn delivered(&self, target: &str) -> Option<Marker> {
-        self.lock().threads.get(target)?.saved.delivered.clone()
-    }
-
-    fn prefix(state: &State, target: &str) -> Option<(Marker, String)> {
-        let thread = state.threads.get(target)?;
-        let saved = &thread.saved;
-        let mut marker = state
-            .sources
-            .get(&(saved.folder.clone(), saved.model.provider.clone()))
-            .cloned()
-            .or_else(|| saved.pending.as_ref().map(|p| Marker { source: p.marker.source.clone(), through: 0 }))?;
-        let source = &state.threads.get(&marker.source)?.saved;
-        if source.folder != saved.folder || source.model.provider == saved.model.provider {
-            return None;
-        }
-        if let Some(last) = &saved.delivered
-            && last.source == marker.source
-        {
-            marker.through = marker.through.max(last.through);
-        }
-        let delta = source.messages.get(marker.through..)?;
-        let mut messages = vec![];
-        let mut user_run = None;
-        for said in delta {
-            if said.role == "user" {
-                let words = user_words(&said.text);
-                user_run = words.map(|_| &said.run);
-                if let Some(text) = words.filter(|text| !text.is_empty()) {
-                    messages.push((true, text));
-                }
-            } else if said.role == "assistant" && said.agent_id.is_some() && user_run == Some(&said.run) {
-                messages.push((false, said.text.as_str()));
-            }
-        }
-        marker.through = source.messages.len();
-        let block = history(&messages, 64_000);
-        (!block.is_empty()).then_some((marker, block))
+    /// What this conversation hasn't heard yet of the bot's others. When nobody knows whether the agent got it the last
+    /// time, its side begins anew, and then it needs all of it and what was said here.
+    fn earlier(state: &State, id: &str) -> Option<(Told, String)> {
+        let thread = state.threads.get(id)?;
+        let mut parts = Self::parts(state, &thread.saved.folder, Some(id));
+        let Some(pending) = &thread.saved.pending else {
+            return handoff::carry(&parts, &thread.saved.told, BUDGET, Place::Before);
+        };
+        // The user says these again.
+        let is_lost = |run: &Option<String>| {
+            let is_run = |id: &str| run.as_deref() == Some(id);
+            is_run(&pending.run)
+                || thread.saved.runs.iter().any(|run| is_run(&run.id) && run.status != COMPLETED)
+                    && !thread.saved.messages.iter().any(|said| is_run(&said.run) && said.agent_id.is_some())
+        };
+        let mut own = thread.part();
+        own.messages.retain(|message| !is_lost(&message.run_id));
+        parts.push(own);
+        let (mut told, block) = handoff::carry(&parts, &Told::new(), BUDGET, Place::Before).unwrap_or_default();
+        told.remove(id);
+        Some((told, block))
     }
 
     /// Every open request, the oldest first.
@@ -529,7 +568,7 @@ impl Direct {
 
     /// Makes a new run of the message, which the program gets once it's open.
     fn begin(&self, state: &mut State, id: &str, run: String, text: String, images: Vec<ChatImage>) {
-        let prefix = user_words(&text).and_then(|_| Self::prefix(state, id));
+        let earlier = user_words(&text).and_then(|_| Self::earlier(state, id));
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
         thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into(), is_leftover: false });
@@ -545,8 +584,8 @@ impl Direct {
             }
         }
         thread.saved.messages.push(Said::new("user", run.clone(), text.clone(), None));
-        if let Some((marker, block)) = prefix {
-            thread.saved.pending = Some(Pending { run, marker });
+        if let Some((told, block)) = earlier {
+            thread.saved.pending = Some(Pending { run, told });
             if let Err(error) = self.persist(&thread.saved) {
                 let error = Error::new(format!("Couldn't save the handoff: {error}"));
                 end(thread, FAILED, Some(error.to_string()));
@@ -665,6 +704,10 @@ impl Direct {
                 thread.program = Program::Closed;
                 thread.outbox.clear();
                 end(thread, FAILED, Some(error.to_string()));
+                if let (Error::MissingThread(_), Some(run)) = (&error, thread.saved.runs.last()) {
+                    // The bot says it again in a new conversation.
+                    thread.saved.messages.retain(|said| said.run != run.id);
+                }
                 thread.refusal = Some(error);
                 state.changed(&id);
                 self.go_on(&mut state, &id);
@@ -696,7 +739,7 @@ impl Direct {
                 if let Some(pending) = &thread.saved.pending
                     && thread.saved.runs.last().is_some_and(|run| run.id == pending.run && run.status == RUNNING)
                 {
-                    thread.saved.delivered = thread.saved.pending.take().map(|p| p.marker);
+                    thread.saved.told = thread.saved.pending.take().unwrap().told;
                 }
                 thread.saved.has_begun = true;
                 match thread.active() {
@@ -939,6 +982,7 @@ impl Provider for Direct {
                 archived: false,
                 has_begun: false,
                 conversation: None,
+                told: Told::new(),
                 delivered: None,
                 pending: None,
                 runs: vec![],
@@ -1052,17 +1096,13 @@ fn load(folder: &Path) -> HashMap<String, Thread> {
     let files = files.filter(|file| file.extension().is_some_and(|kind| kind == "json"));
     let found = files.filter_map(|file| serde_json::from_slice::<Saved>(&fs::read(file).ok()?).ok());
     found
-        .map(|saved| {
+        .map(|mut saved| {
+            if let Some(Delivered { source, through }) = saved.delivered.take() {
+                saved.told.insert(source, through);
+            }
             let mut thread = Thread::new(saved);
             end(&mut thread, INTERRUPTED, None);
             (thread.saved.id.clone(), thread)
         })
         .collect()
-}
-
-/// Moved into place at once, so nobody ever finds half a file.
-fn write_whole(file: &Path, data: &[u8]) -> io::Result<()> {
-    fs::create_dir_all(file.parent().unwrap_or(file))?;
-    let new = file.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    fs::write(&new, data).and_then(|()| fs::rename(&new, file)).inspect_err(|_| _ = fs::remove_file(&new))
 }

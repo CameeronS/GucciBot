@@ -66,7 +66,7 @@ fn messages(server: &TestServer) -> Vec<String> {
 }
 
 fn message(role: &str, run: &str, text: &str) -> Message {
-    Message { created_at: None, role: role.into(), run_id: Some(run.into()), text: text.into() }
+    Message { created_at: None, role: role.into(), run_id: Some(run.into()), text: text.into(), position: None }
 }
 
 fn texts(lines: &[Line]) -> Vec<&str> {

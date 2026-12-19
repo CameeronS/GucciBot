@@ -391,6 +391,19 @@ pub fn shots() -> Vec<Shot> {
         shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));
+        // One chat that went from T3 Code to Claude Code, and is on Codex from here on.
+        let moved = |to: &str| Line { kind: Kind::Moved(to.into()), ..line(false, "") };
+        let mut lines = talk();
+        lines.extend([
+            moved("Claude Code"),
+            line(true, "Which theme did we pick for the dashboard?"),
+            line(false, "The dark one. Dashboard is adding it now."),
+            moved("Codex"),
+        ]);
+        let mut one = direct(View { lines, ..chat() }, Some("Codex 0.179.0"), None, vec![]);
+        one.agents.runner = Runner::Codex;
+        shot("one-chat", "main", USUAL, true, None, one.clone());
+        shot("one-chat-dark", "main", SMALL, false, None, one);
         shot("direct-broken", "main", SMALL, true, None, direct(broken(), None, Some(problem), vec![]));
     }
     shots

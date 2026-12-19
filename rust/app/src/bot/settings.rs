@@ -38,6 +38,9 @@ pub struct Settings {
     pub sync: Option<Ledger>,
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
+    /// What this version knows nothing of. Another one saved it, and may be the next to run.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 impl Settings {
@@ -50,7 +53,7 @@ impl Settings {
         let saved: Option<Map<String, Value>> = serde_json::from_slice(&data).ok();
         let mut is_whole = saved.is_some();
         let mut saved = saved.unwrap_or_default();
-        let settings = Self {
+        let mut settings = Self {
             bots: take(&mut saved, "bots", &mut is_whole),
             pause: take(&mut saved, "pause", &mut is_whole),
             speed: take(&mut saved, "speed", &mut is_whole),
@@ -67,7 +70,9 @@ impl Settings {
             sync: take(&mut saved, "sync", &mut is_whole),
             #[cfg(feature = "direct")]
             direct: take(&mut saved, "direct", &mut is_whole),
+            rest: Map::new(),
         };
+        settings.rest = saved;
         if !is_whole {
             _ = fs::rename(file, file.with_extension(format!("broken-{}.json", Timestamp::now().as_millisecond())));
         }
@@ -143,6 +148,7 @@ impl Settings {
             sync: None,
             #[cfg(feature = "direct")]
             direct: None,
+            rest: Map::new(),
         }
     }
 }
@@ -161,6 +167,17 @@ mod tests {
         fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+
+    #[test]
+    fn what_another_version_saved_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        fs::write(&file, r#"{"speaksUp": false, "fromTomorrow": {"bots": ["first"]}}"#).unwrap();
+        let saved = Settings { speaks_up: Some(true), ..Settings::load(&file) };
+        saved.save(&file).unwrap();
+        let now: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!((&now["speaksUp"], &now["fromTomorrow"]), (&true.into(), &serde_json::json!({"bots": ["first"]})));
     }
 
     #[test]

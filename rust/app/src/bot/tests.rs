@@ -31,7 +31,13 @@ use std::{
 
 use serde_json::{Value, json};
 use support::{Request, TestServer};
-use t3bot_core::{brain::lesson, connection::T3Connection, orders::ThreadRef, sign_in, speed::Speed};
+use t3bot_core::{
+    brain::{Kind, lesson},
+    connection::T3Connection,
+    orders::ThreadRef,
+    sign_in,
+    speed::Speed,
+};
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
@@ -437,7 +443,10 @@ impl World {
 }
 
 fn texts(view: &View) -> Vec<&str> {
-    view.lines.iter().map(|line| line.text.as_str()).collect()
+    fn text(line: &crate::view::Line) -> &str {
+        if let Kind::Moved(to) = &line.kind { to } else { &line.text }
+    }
+    view.lines.iter().map(text).collect()
 }
 
 fn last(view: &View) -> &str {

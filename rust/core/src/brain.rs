@@ -19,6 +19,7 @@ use crate::{
     chat_image::{self, ChatImage},
     client::{Message, Question, Run, Snapshot, Started, ThreadState},
     connection::{Mode, T3Connection},
+    handoff::{self, PROBLEM, Past, Place, SHOWN},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
     provider::{Capabilities, Continuation, NewThread, Provider},
@@ -55,6 +56,7 @@ const ANSWER_HEADING: &str = "Answer from another bot";
 const NEWS_HEADING: &str = "News from a thread";
 const CONVERSATION_HEADING: &str = "Another bot's conversation";
 const UNDELIVERED_HEADING: &str = "Order not carried out";
+const EARLIER_HEADING: &str = "Earlier in this conversation";
 const VOICE_NOTE: &str = "(Spoken by the user. T3Bot wrote it down and passed it on, so a word may be wrong.)";
 const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
 const OPENING: &str = "You are T3Bot, a voice assistant that runs";
@@ -220,6 +222,8 @@ pub enum Kind {
     SentThread(String),
     News(String),
     Note,
+    /// From here on something else runs the bot, such as "Claude Code".
+    Moved(String),
 }
 
 /// One message in the conversation, without the extra context sent to T3 Code.
@@ -281,6 +285,8 @@ struct State {
     is_answering: bool,
     is_signed_out: bool,
     recent_images: RecentImages,
+    /// The bot's conversations with whatever else ran it. See `handoff`.
+    past: Option<Past>,
 }
 
 /// Thread history gives us text and run IDs. Keep recent previews available across bot
@@ -339,6 +345,7 @@ impl Brain {
             is_answering: false,
             is_signed_out: false,
             recent_images: RecentImages::default(),
+            past: None,
         };
         Self { title: title.into(), folder: Arc::new(folder), state: Arc::new(Mutex::new(state)) }
     }
@@ -351,6 +358,12 @@ impl Brain {
             let mut state = self.state();
             (state.is_elsewhere, state.environment) = (true, environment);
         }
+        self
+    }
+
+    /// The bot had other conversations, which are one with this one to the user.
+    pub fn with_past(self, past: Past) -> Self {
+        self.state().past = Some(past);
         self
     }
 
@@ -536,8 +549,10 @@ impl Brain {
             let state = self.state();
             (state.client.clone(), state.thread_id.clone())
         };
-        let Some(thread) = thread else { return Ok(vec![]) };
-        let messages = client.show(&self.at(&thread), 60).await.map_err(|error| self.seen_afar(error))?.messages;
+        let Some(thread) = thread else { return Ok(self.with_others(vec![])) };
+        let Snapshot { thread: now, mut messages, .. } =
+            client.show(&self.at(&thread), SHOWN).await.map_err(|error| self.seen_afar(error))?;
+        self.keep(&thread, &now, &mut messages);
         // Several messages with images can now share a run. Count from the end since either history or
         // the preview cache may have dropped older messages.
         let mut remaining = HashMap::new();
@@ -549,21 +564,84 @@ impl Brain {
                 *remaining.entry(run.clone()).or_insert(0usize) += 1;
             }
         }
-        let state = self.state();
-        Ok(conversation(messages, |run| {
-            let count = remaining.get_mut(run).unwrap();
-            *count -= 1;
-            state.recent_images.get(run, *count)
-        }))
+        let lines = {
+            let state = self.state();
+            conversation(messages, |run| {
+                let count = remaining.get_mut(run).unwrap();
+                *count -= 1;
+                state.recent_images.get(run, *count)
+            })
+        };
+        Ok(self.with_others(lines))
+    }
+
+    /// These lines of this conversation along with those of the bot's others, and where one took over from another.
+    fn with_others(&self, own: Vec<Line>) -> Vec<Line> {
+        let (past, thread) = {
+            let state = self.state();
+            (state.past.clone(), state.thread_id.clone())
+        };
+        let Some(Past { runner, others, .. }) = past else { return own };
+        let by = |runner: &str, lines: Vec<Line>| -> Vec<_> {
+            lines.into_iter().map(|line| (line.created_at.clone(), (runner.to_string(), line))).collect()
+        };
+        let mut all: Vec<_> = others(thread.as_deref())
+            .into_iter()
+            .map(|mut part| {
+                let mut latest = part.messages.split_off(part.messages.len().saturating_sub(SHOWN));
+                latest.iter_mut().filter(|message| message.role == PROBLEM).for_each(|it| it.role = "assistant".into());
+                by(&part.runner, conversation(latest, |_| vec![]))
+            })
+            .filter(|lines| !lines.is_empty())
+            .collect();
+        if all.is_empty() {
+            return own;
+        }
+        all.push(by(&runner, own));
+        let moved = |to: &str, created_at| Line {
+            created_at,
+            kind: Kind::Moved(to.into()),
+            text: String::new(),
+            input: Input::Spoken,
+            image_count: 0,
+        };
+        let (mut lines, mut last) = (vec![], None);
+        for (by, line) in handoff::in_order(all) {
+            if last.as_ref().is_some_and(|last| *last != by) {
+                lines.push(moved(&by, line.created_at.clone()));
+            }
+            last = Some(by);
+            lines.push(line);
+        }
+        if last.is_some_and(|last| last != runner) {
+            lines.push(moved(&runner, None));
+        }
+        lines
+    }
+
+    /// Keeps a copy of what T3 Code just said of the conversation.
+    fn keep(&self, thread: &str, now: &ThreadState, messages: &mut [Message]) {
+        let kept = self.state().past.as_ref().and_then(|past| past.kept.clone());
+        if let Some(kept) = kept {
+            kept.add(thread, messages, handoff::working(now));
+        }
     }
 
     /// What this bot, called `name`, said and did lately and what it's doing now, for another bot to tell the user
     /// about. It only reads: nothing is sent to the bot or its thread.
     pub async fn digest(&self, name: &str) -> Result<String> {
-        let Some(thread) = self.state().thread_id.clone() else { return Ok(format!("{name} hasn't talked with anyone yet.")) };
+        let thread = self.state().thread_id.clone();
+        let Some(thread) = thread else {
+            let lines = self.with_others(vec![]);
+            if lines.is_empty() {
+                return Ok(format!("{name} hasn't talked with anyone yet."));
+            }
+            return Ok(told("It is idle.", &lines));
+        };
         let place = self.at(&thread);
-        let Snapshot { thread: now, messages, .. } =
-            self.client().show(&place, 60).await.map_err(|error| self.seen_afar(error))?;
+        let Snapshot { thread: now, mut messages, .. } =
+            self.client().show(&place, SHOWN).await.map_err(|error| self.seen_afar(error))?;
+        self.keep(&thread, &now, &mut messages);
         let doing = match Ending::of(&now) {
             Ending::Asking => self.question(&place).await,
             _ if ["running", "starting", "queued", "preparing"].contains(&now.status.as_str()) => {
@@ -572,22 +650,7 @@ impl Brain {
             Ending::Working => "It is done for now, with work running in the background that it will come back to.".into(),
             _ => "It is idle.".into(),
         };
-        let lines = conversation(messages, |_| vec![]);
-        let recent = lines[lines.len().saturating_sub(READABLE)..].iter().map(|line| {
-            let who = match &line.kind {
-                Kind::Note => "",
-                Kind::User => "User: ",
-                Kind::Reply | Kind::News(_) => "It: ",
-                Kind::Sent(to) | Kind::SentThread(to) => {
-                    return format!("- It: Sent to {to}: “{}”", first(&line.text, 600).replace('\n', " "));
-                }
-            };
-            let pictures = if line.image_count > 0 { format!(" [{} images]", line.image_count) } else { String::new() };
-            format!("- {who}{}{pictures}", first(&line.text, 600).replace('\n', " "))
-        });
-        let recent = recent.collect::<Vec<_>>().join("\n");
-        let recent = if recent.is_empty() { "(nothing yet)".into() } else { recent };
-        Ok(format!("Now: {doing}\nIts latest messages, oldest first:\n{recent}"))
+        Ok(told(&doing, &self.with_others(conversation(messages, |_| vec![]))))
     }
 
     /// What the thread is waiting for the user to answer, in words, with what it takes to answer it.
@@ -691,6 +754,10 @@ impl Brain {
     async fn deliver(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
         let thread = &self.open(thread).await?;
         self.state().last_active = Timestamp::now();
+        let earlier = self.earlier(&thread.id, &message, !images.is_empty());
+        if let Some((_, history)) = &earlier {
+            message += &format!("\n\n[{EARLIER_HEADING}]\n{history}");
+        }
         if !images.is_empty() {
             message += &format!("{IMAGE_MARKER}{}", images.len());
         }
@@ -704,10 +771,25 @@ impl Brain {
             sent => sent,
         };
         let sent = sent.map_err(|error| self.seen_afar(error))?;
+        // Without an answer it may not have arrived, and then it goes along again the next time.
+        if let Some((told, _)) = earlier
+            && let Some(kept) = self.state().past.as_ref().and_then(|past| past.kept.clone())
+        {
+            kept.tell(&thread.id, told);
+        }
         if let (Some(run), false) = (&sent.run_id, images.is_empty()) {
             self.state().recent_images.add(run, images);
         }
         Ok(sent)
+    }
+
+    /// What the thread hasn't heard yet of the bot's other conversations, for the end of a message from the user, and
+    /// what it will have heard then. Nothing where whatever runs the thread sees to that itself.
+    fn earlier(&self, thread: &str, message: &str, has_images: bool) -> Option<(handoff::Told, String)> {
+        let Past { others, kept, .. } = self.state().past.clone()?;
+        let kept = kept.filter(|_| user_words(message).is_some())?;
+        let budget = if has_images { handoff::BUDGET_WITH_IMAGES } else { handoff::BUDGET };
+        handoff::carry(&others(Some(thread)), &kept.told(thread), budget, Place::After)
     }
 
     /// T3 Code puts an agent to sleep after two quiet minutes, and waking it takes seconds. Call this
@@ -978,7 +1060,7 @@ impl Brain {
             }
             // Read again after the user chose Steer. A question or the end of the run may have beaten them to it.
             let steer = steers.as_deref_mut().and_then(|inbox| inbox.try_recv().ok());
-            let Snapshot { thread: now, messages, runs } = match client.show(&thread, 40).await {
+            let Snapshot { thread: now, mut messages, runs } = match client.show(&thread, 40).await {
                 // The message did arrive, so asking again would send it twice. Read the rest the slower way.
                 Err(Error::SignedOut) => {
                     self.state().is_signed_out = true;
@@ -1055,6 +1137,9 @@ impl Brain {
             }
             let reply = live.read(&messages, &run, ending.is_some(), on_event);
             self.state().last_active = Timestamp::now();
+            if ending.is_some() {
+                self.keep(&thread.id, &now, &mut messages);
+            }
             if let Some(ending) = ending {
                 let mut outcome = Outcome { display: live.display(), text: live.text, ending, orders: reply.orders, run, began };
                 if next.is_some() && !completed {
@@ -1415,7 +1500,7 @@ pub(crate) fn lesson_for_retry(message: &str) -> Option<&str> {
     instructions.starts_with(OPENING).then(|| instructions.strip_suffix("\n\nReply now with only: Ready."))?
 }
 
-#[cfg(feature = "direct")]
+/// What the user said in a message, or nothing when it's one the app or another bot sent.
 pub(crate) fn user_words(message: &str) -> Option<&str> {
     if message.starts_with(OPENING)
         || message.starts_with("Your instructions changed.\n\n")
@@ -1454,6 +1539,7 @@ fn said(message: &str) -> &str {
         CUT_IN_HEADING,
         UNDELIVERED_HEADING,
         RULES_HEADING,
+        EARLIER_HEADING,
     ]
     .into_iter()
     .fold(message, before)
@@ -1481,6 +1567,26 @@ fn conversation(mut messages: Vec<Message>, images: impl FnMut(&str) -> Vec<Chat
     // The first message may be a reply whose question was cut off, so start at a question.
     let start = messages.iter().position(|message| message.role == "user").unwrap_or(messages.len());
     lines(&messages[start..], images)
+}
+
+/// What a bot is doing and said lately, for another one.
+fn told(doing: &str, lines: &[Line]) -> String {
+    let lines: Vec<_> = lines.iter().filter(|line| !matches!(line.kind, Kind::Moved(_))).collect();
+    let recent = lines[lines.len().saturating_sub(READABLE)..].iter().map(|line| {
+        let who = match &line.kind {
+            Kind::Note | Kind::Moved(_) => "",
+            Kind::User => "User: ",
+            Kind::Reply | Kind::News(_) => "It: ",
+            Kind::Sent(to) | Kind::SentThread(to) => {
+                return format!("- It: Sent to {to}: “{}”", first(&line.text, 600).replace('\n', " "));
+            }
+        };
+        let pictures = if line.image_count > 0 { format!(" [{} images]", line.image_count) } else { String::new() };
+        format!("- {who}{}{pictures}", first(&line.text, 600).replace('\n', " "))
+    });
+    let recent = recent.collect::<Vec<_>>().join("\n");
+    let recent = if recent.is_empty() { "(nothing yet)".into() } else { recent };
+    format!("Now: {doing}\nIts latest messages, oldest first:\n{recent}")
 }
 
 /// What a thread waits for the user to answer, with everything a bot needs to give their answer.
@@ -1597,7 +1703,23 @@ mod tests {
         assert_eq!([recent.get("a", 0).len(), recent.get("b", 0).len(), recent.get("c", 0).len()], [1, 0, 1]);
     }
 
-    #[cfg(feature = "direct")]
+    #[test]
+    fn what_was_said_before_goes_along_unseen() {
+        let earlier = format!("\n\n[{EARLIER_HEADING}]\nHistory\nUser: \"old\"\nEnd.");
+        let sent = [
+            (format!("New{earlier}"), "New", 0),
+            (format!("New\n\n[{OVERVIEW_HEADING}]\nThreads\n\n[{RULES_HEADING}]\nRules{earlier}"), "New", 0),
+            (format!("New{TYPED_MARKER} It was typed.{earlier}{IMAGE_MARKER}2"), "New", 2),
+            (format!("{NO_CAPTION}{earlier}{IMAGE_MARKER}1"), "", 1),
+        ];
+        for (text, said, images) in sent {
+            assert_eq!(user_words(&text), Some(said), "{text}");
+            let message = Message { created_at: None, role: "user".into(), run_id: Some("1".into()), text, position: None };
+            let lines = conversation(vec![message], |_| vec![]);
+            assert_eq!(lines.iter().map(|line| (line.text.as_str(), line.image_count)).collect::<Vec<_>>(), [(said, images)]);
+        }
+    }
+
     #[test]
     fn handoff_leaves_out_lessons_notes_and_attachment_metadata() {
         for message in [

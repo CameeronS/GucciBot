@@ -65,8 +65,8 @@ It's the `direct` feature, which is on by default, also in the releases. To rele
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
 **Settings → General → Run bots with** chooses T3 Code, Claude Code or Codex. T3 Code stays the default, and no
-`claude` or `codex` starts until the user picks it. Each bot has a conversation with each of them and goes on where it
-was after a switch. If the one chosen is missing, signed out or too different, the app says so and offers
+`claude` or `codex` starts until the user picks it. Each bot has a conversation with each of them, and the user sees
+them as one. If the one chosen is missing, signed out or too different, the app says so and offers
 **Use T3 Code**.
 
 - It starts the `claude` or `codex` the user installed, with the login that already has. T3Bot never signs in, and never
@@ -85,11 +85,16 @@ was after a switch. If the one chosen is missing, signed out or too different, t
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
   takes about 215 MB, and a Codex under 100.
+- With the user's next message after a switch, the bot hears what was said in its other conversations since it last did,
+  up to 64 KB of it. In T3 Code that's at the end of the message, where its own chat shows it too. What T3 Code's part
+  says is copied to `chats` in the app's folder, so it's there without T3 Code.
+- **New Conversation** archives all of a bot's conversations, apart from one in T3 Code on another computer. That one
+  stays, and the others no longer hear what was said in it before.
 - The same bots on every computer needs T3 Code's route.
 
 `core/src/direct.rs` says what an agent is. `direct/claude.rs` and `direct/codex.rs` run the two there are, `direct/threads.rs`
 keeps the conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
-are to the bots, and `core/tests/providers.rs` holds both to the same rules.
+are to the bots, `core/src/handoff.rs` makes one chat of a bot's conversations, and `core/tests/providers.rs` holds both to the same rules.
 
 ## Who started a thread
 

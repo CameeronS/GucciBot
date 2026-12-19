@@ -249,6 +249,7 @@ function Line({ line, previous, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
+  if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
   const same = type === previous || (!mine && !note && ["reply", "sent", "sentThread"].includes(previous));
   const time = Date.parse(line.createdAt);
   const images = line.images.length ? html`<${Images} images=${line.images} />`

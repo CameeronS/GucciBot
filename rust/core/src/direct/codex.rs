@@ -23,7 +23,7 @@ use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, clien
 
 const NAME: &str = "Codex";
 /// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
-const PROVIDER: &str = "codex";
+pub const PROVIDER: &str = "codex";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const NAMES: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
 /// What Codex sets for the programs it runs. With these, ours would take itself for a part of that session.
