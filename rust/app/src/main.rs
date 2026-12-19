@@ -195,6 +195,9 @@ fn main() {
             std::fs::write(file, serde_json::to_vec(&demo::shots()).unwrap()).unwrap();
             return;
         }
+        if let Some(folder) = value("--make-icons") {
+            return bot::make_app_icons(std::path::Path::new(folder)).unwrap();
+        }
         if args.iter().any(|it| it == "--try-line") {
             return voice::line::try_out().unwrap_or_else(|error| println!("{error}"));
         }

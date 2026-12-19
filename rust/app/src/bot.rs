@@ -61,6 +61,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[cfg(debug_assertions)]
+pub use self::icon::make_app_icons;
 pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
 use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
