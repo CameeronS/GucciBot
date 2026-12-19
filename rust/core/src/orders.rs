@@ -43,7 +43,7 @@ pub enum Order {
     Create { name: String, job: String },
     /// `(switch NAME)`: put the user through to another of their bots.
     Switch(String),
-    /// `(job JOB)`: what this bot is for from now on.
+    /// Old conversations may still send `(job JOB)`. The app refuses it without reading the line aloud.
     Job(String),
     /// `(delete NAME)`: delete another of the user's bots, once they say yes to the app. See `Deletion`.
     Delete(String),

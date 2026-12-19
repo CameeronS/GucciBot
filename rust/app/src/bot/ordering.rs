@@ -23,6 +23,7 @@ use super::{Answer, Asked, Bots, bots::tidy, icon, rules};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
+const JOB_UNCHANGED: &str = "The job hasn't changed. Only the user can edit it in Settings under Bot Profile.";
 
 /// An order that couldn't be carried out, until the bot that wrote it hears why.
 pub struct Undelivered {
@@ -158,9 +159,19 @@ impl Bots {
                             }
                         }
                     }
-                    Order::Job(job) => {
-                        this.edit(&speaker, |bot| bot.job = job.clone());
-                        brain.change_job(&job, true);
+                    Order::Job(_) => {
+                        this.change().view.problem = Some(JOB_UNCHANGED.into());
+                        if is_still_here() && !is_user_talking() {
+                            confirm(JOB_UNCHANGED);
+                        }
+                        if this.restarts_of(&speaker) == before {
+                            this.state.borrow_mut().undelivered.push(Undelivered {
+                                to: speaker.clone(),
+                                why: JOB_UNCHANGED.into(),
+                                can_retry: false,
+                                input: Input::Spoken,
+                            });
+                        }
                     }
                     Order::Create { name, job } => match this.make(&name, &job, None, None) {
                         Some(id) => {
@@ -419,10 +430,7 @@ impl Bots {
             _ = self.wake(&receiver.id, &other).await;
             // Anything else needs the user to be there.
             let is_allowed = |order: &&Order| {
-                matches!(
-                    order,
-                    Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Job(_)
-                )
+                matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_))
             };
             let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
             self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
@@ -453,6 +461,7 @@ impl Bots {
                     }
                     Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
                     Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
                     // Only the user can start a change to a bot's rules.
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
                     _ => {}
