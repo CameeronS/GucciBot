@@ -109,6 +109,7 @@ impl Bots {
         let (mut wears, mut deletions, mut moves) = (vec![], vec![], vec![]);
         for step in steps {
             match step {
+                Step::Group(groups) => self.change().view.roster.adopt_groups(groups),
                 Step::Add(bot) => self.change().view.roster.adopt(bot),
                 Step::Change(bot) => self.take_change(bot),
                 Step::Wear { bot, picture } => wears.push((bot, picture)),

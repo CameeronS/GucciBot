@@ -5,9 +5,10 @@
 //! newest of each part, so a computer that was off catches up when it's back. A deleted bot stays written down
 //! as deleted, so it can't come back from a computer that missed it. Deleting wins over any change.
 //!
-//! What a bot is goes everywhere: its name, job, voice, speed, shape, color and icon. Its conversation is in one place: a
-//! thread on the computer that made it, its home. That one writes the thread on its page, and the others talk to
-//! the bot there, over the same links. Two conversations with one bot would each miss half of what was said.
+//! What a bot is goes everywhere: its name, job, voice, speed, shape, color, icon and group, and so do the groups and
+//! teams themselves. Its conversation is in one place: a thread on the computer that made it, its home. That one
+//! writes the thread on its page, and the others talk to the bot there, over the same links. Two conversations
+//! with one bot would each miss half of what was said.
 //! Every computer has a first bot, and they are one bot. Its home is the computer whose own first bot has the
 //! oldest thread: the one the user has talked to longest.
 
@@ -26,7 +27,7 @@ use crate::{
     Result,
     connection::T3Connection,
     orders::ThreadRef,
-    roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster, plain},
+    roster::{FIRST_ID, Group, ORIGINAL_NAME, Profile, Roster, plain},
     speed::Speed,
 };
 
@@ -75,6 +76,9 @@ pub struct Card {
     pub shape: Part<Option<usize>>,
     /// The picture it wears, by a name that changes along with it, or none for its own face.
     pub icon: Part<Option<String>>,
+    /// The id of its group. Missing from computers that had no groups yet.
+    #[serde(default)]
+    pub group: Part<Option<String>>,
     pub made: Stamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted: Option<Stamp>,
@@ -93,7 +97,18 @@ impl Card {
             && bot.speed == self.speed.value
             && bot.color == self.color.value
             && bot.shape == self.shape.value
+            && bot.group == self.group.value
     }
+}
+
+/// A group or team as every computer knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupCard {
+    pub id: String,
+    pub name: Part<String>,
+    pub is_team: Part<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Stamp>,
 }
 
 /// The picture a bot wears on this computer: its file, and the name of the picture that file stands for. That's
@@ -136,6 +151,8 @@ pub struct Ledger {
     /// The latest time it has used or seen, so its next change comes after everything it knows.
     pub clock: i64,
     pub cards: Vec<Card>,
+    #[serde(default)]
+    pub groups: Vec<GroupCard>,
     /// By bot. Only this computer's.
     #[serde(default)]
     pub worn: HashMap<String, Worn>,
@@ -166,6 +183,8 @@ pub struct Page {
     pub version: u32,
     pub machine: String,
     pub cards: Vec<Card>,
+    #[serde(default)]
+    pub groups: Vec<GroupCard>,
     /// The threads of the bots whose home this computer is, by bot. None from a T3Bot from before there were
     /// homes, which has a conversation of its own with every bot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,9 +205,11 @@ pub const VERSION: u32 = 1;
 /// What the app has to do to its bots so they match the ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// The groups and teams there are from now on.
+    Group(Vec<Group>),
     /// A bot that came from another computer, without a thread yet.
     Add(Profile),
-    /// New name, job, voice, shape or color for one that's here already.
+    /// New name, job, voice, shape, color or group for one that's here already.
     Change(Profile),
     /// The picture with this name, or the bot's own face.
     Wear {
@@ -213,6 +234,7 @@ impl Ledger {
             machine: Uuid::new_v4().to_string(),
             clock: 0,
             cards: vec![],
+            groups: vec![],
             worn: HashMap::new(),
             first: None,
             since: None,
@@ -274,6 +296,7 @@ impl Ledger {
                     color: Part::new(bot.color, &stamp),
                     shape: Part::new(bot.shape, &stamp),
                     icon: Part::new(picture, &stamp),
+                    group: Part::new(bot.group.clone(), &stamp),
                     made: stamp,
                     deleted: None,
                 });
@@ -320,6 +343,9 @@ impl Ledger {
             if card.icon.value != picture {
                 card.icon = Part::new(picture, &stamp);
             }
+            if card.group.value != bot.group {
+                card.group = Part::new(bot.group.clone(), &stamp);
+            }
             is_changed = true;
         }
         let here: HashSet<_> = roster.bots().iter().map(|bot| bot.id.as_str()).collect();
@@ -333,6 +359,36 @@ impl Ledger {
                 self.worn.remove(&id);
             }
             is_changed = true;
+        }
+        for group in roster.groups() {
+            let Some(index) = self.groups.iter().position(|card| card.id == group.id) else {
+                let stamp = next(self);
+                let (name, is_team) = (Part::new(group.name.clone(), &stamp), Part::new(group.is_team, &stamp));
+                self.groups.push(GroupCard { id: group.id.clone(), name, is_team, deleted: None });
+                is_changed = true;
+                continue;
+            };
+            let card = &self.groups[index];
+            let (has_name, has_kind) = (card.name.value == group.name, card.is_team.value == group.is_team);
+            if card.deleted.is_some() || has_name && has_kind {
+                continue;
+            }
+            let stamp = next(self);
+            let card = &mut self.groups[index];
+            if !has_name {
+                card.name = Part::new(group.name.clone(), &stamp);
+            }
+            if !has_kind {
+                card.is_team = Part::new(group.is_team, &stamp);
+            }
+            is_changed = true;
+        }
+        for index in 0..self.groups.len() {
+            let card = &self.groups[index];
+            if card.deleted.is_none() && roster.groups().iter().all(|group| group.id != card.id) {
+                self.groups[index].deleted = Some(next(self));
+                is_changed = true;
+            }
         }
         is_changed
     }
@@ -363,11 +419,27 @@ impl Ledger {
             is_changed |= ours.color.take_newer(&theirs.color);
             is_changed |= ours.shape.take_newer(&theirs.shape);
             is_changed |= ours.icon.take_newer(&theirs.icon);
+            is_changed |= ours.group.take_newer(&theirs.group);
             if is_older(&theirs.made, &ours.made) {
                 ours.made = theirs.made.clone();
                 is_changed = true;
             }
             if theirs.deleted.is_some() && theirs.deleted > ours.deleted {
+                ours.deleted = theirs.deleted.clone();
+                is_changed = true;
+            }
+        }
+        for theirs in &page.groups {
+            let stamps = [&theirs.name.stamp, &theirs.is_team.stamp].into_iter().chain(&theirs.deleted);
+            self.clock = stamps.map(|stamp| stamp.at).fold(self.clock, i64::max);
+            let Some(ours) = self.groups.iter_mut().find(|card| card.id == theirs.id) else {
+                self.groups.push(theirs.clone());
+                is_changed = true;
+                continue;
+            };
+            is_changed |= ours.name.take_newer(&theirs.name);
+            is_changed |= ours.is_team.take_newer(&theirs.is_team);
+            if theirs.deleted > ours.deleted {
                 ours.deleted = theirs.deleted.clone();
                 is_changed = true;
             }
@@ -496,7 +568,7 @@ impl Ledger {
 
     /// What has to happen to the roster so it has the bots in the ledger.
     pub fn plan(&self, roster: &Roster) -> Vec<Step> {
-        let mut steps = vec![];
+        let mut steps: Vec<_> = self.regroup(roster).map(Step::Group).into_iter().collect();
         for card in &self.cards {
             let here = roster.get(&card.id);
             match (here, card.is_alive()) {
@@ -505,13 +577,14 @@ impl Ledger {
                 (None, true) => {
                     let mut bot = Profile::new(&card.name.value, &card.voice.value);
                     (bot.id, bot.job, bot.color) = (card.id.clone(), card.job.value.clone(), card.color.value);
-                    (bot.speed, bot.shape) = (card.speed.value, card.shape.value);
+                    (bot.speed, bot.shape, bot.group) = (card.speed.value, card.shape.value, card.group.value.clone());
                     steps.push(Step::Add(bot));
                 }
                 (Some(bot), true) if !card.fits(bot) => {
                     let mut bot = bot.clone();
                     (bot.name, bot.job, bot.voice) = (card.name.value.clone(), card.job.value.clone(), card.voice.value.clone());
                     (bot.speed, bot.color, bot.shape) = (card.speed.value, card.color.value, card.shape.value);
+                    bot.group = card.group.value.clone();
                     steps.push(Step::Change(bot));
                 }
                 (Some(_), true) => {}
@@ -525,6 +598,16 @@ impl Ledger {
             }
         }
         steps
+    }
+
+    /// The groups the roster should have, if it has others. They keep the order they have here.
+    fn regroup(&self, roster: &Roster) -> Option<Vec<Group>> {
+        let alive = self.groups.iter().filter(|card| card.deleted.is_none());
+        let place = |group: &Group| roster.groups().iter().position(|here| here.id == group.id).unwrap_or(usize::MAX);
+        let group = |card: &GroupCard| Group { id: card.id.clone(), name: card.name.value.clone(), is_team: card.is_team.value };
+        let mut groups: Vec<_> = alive.map(group).collect();
+        groups.sort_by_key(place);
+        (groups != roster.groups()).then_some(groups)
     }
 
     /// Where a bot that's here, or about to be, has to talk, if that isn't where it does.
@@ -547,8 +630,8 @@ impl Ledger {
 
     /// What this computer tells the others. The app adds the pictures and the threads.
     pub fn page(&self) -> Page {
-        let cards = self.cards.clone();
-        Page { version: VERSION, machine: self.machine.clone(), cards, since: self.since.clone(), ..Page::default() }
+        let (machine, cards, groups) = (self.machine.clone(), self.cards.clone(), self.groups.clone());
+        Page { version: VERSION, machine, cards, groups, since: self.since.clone(), ..Page::default() }
     }
 
     /// The pictures this computer has the file of, by bot.
@@ -579,6 +662,7 @@ fn latest(card: &Card) -> i64 {
         &card.color.stamp,
         &card.shape.stamp,
         &card.icon.stamp,
+        &card.group.stamp,
         &card.made,
     ];
     parts.into_iter().chain(&card.deleted).map(|stamp| stamp.at).max().unwrap_or_default()

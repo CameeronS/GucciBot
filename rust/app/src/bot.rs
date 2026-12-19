@@ -66,7 +66,7 @@ use uuid::Uuid;
 pub use self::icon::make_app_icons;
 pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
-use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
+use self::{bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
 use crate::{
     view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::{Ears, Progress},
@@ -1010,6 +1010,23 @@ impl Bots {
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
+            Act::TeamUp { bot, with } => self.regroup(|roster| roster.team_up(&bot, &with)),
+            Act::MoveTo { bot, group } => self.regroup(|roster| roster.move_to(&bot, group.as_deref())),
+            Act::MakeGroup { bot } => self.regroup(|roster| roster.make_group(bot.as_deref())),
+            Act::RenameGroup { id, name } => {
+                let name = tidy(&name);
+                self.regroup(|roster| {
+                    if let Some(group) = roster.group_mut(&id).filter(|_| !name.is_empty()) {
+                        group.name = name;
+                    }
+                });
+            }
+            Act::SetTeam { id, on } => self.regroup(|roster| {
+                if let Some(group) = roster.group_mut(&id) {
+                    group.is_team = on;
+                }
+            }),
+            Act::RemoveGroup { id } => self.regroup(|roster| roster.remove_group(&id)),
             Act::ChooseAppearance { id, appearance } => {
                 self.edit(&id, |bot| bot.choose_appearance(appearance));
                 self.shelve(&id);

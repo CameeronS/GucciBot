@@ -407,6 +407,8 @@ struct Bot<'a> {
     appearance: Appearance,
     icon: Option<u64>,
     attention: Option<Attention>,
+    /// None for one on its own, also when its group is gone.
+    group: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -438,9 +440,10 @@ impl Serialize for View {
                 appearance: it.appearance(),
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
+                group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 36 } else { 35 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 37 } else { 36 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -453,6 +456,7 @@ impl Serialize for View {
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
         view.serialize_field("bots", &bots)?;
+        view.serialize_field("groups", self.roster.groups())?;
         view.serialize_field("current", &self.roster.current().id)?;
         view.serialize_field("draft", &self.draft)?;
         view.serialize_field("contact", &self.contact.as_ref().map(Person::from))?;
@@ -538,6 +542,33 @@ pub enum Act {
     Rename {
         id: String,
         name: String,
+    },
+    /// Puts a bot on another one's team, or makes the two of them one.
+    TeamUp {
+        bot: String,
+        with: String,
+    },
+    /// Puts a bot in a group or team, or on its own without one.
+    MoveTo {
+        bot: String,
+        group: Option<String>,
+    },
+    /// Makes a group, with this bot in it if there is one.
+    MakeGroup {
+        bot: Option<String>,
+    },
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    /// Makes a group a team, or a team an ordinary group.
+    SetTeam {
+        id: String,
+        on: bool,
+    },
+    /// Its bots stay, on their own.
+    RemoveGroup {
+        id: String,
     },
     ChangeJob {
         id: String,
@@ -660,6 +691,33 @@ mod tests {
         let shown = json!(view);
         assert_eq!((&shown["speed"], &shown["bots"][0]["speed"]), (&json!(1.3), &json!(0.7)));
         assert_eq!(view.speed_of(view.roster.current()), Speed::try_from(0.7).unwrap());
+    }
+
+    #[test]
+    fn the_page_groups_bots_and_sees_who_is_where() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        let (bot, with, id) = (String::from("chef"), String::from("coach"), String::from("kitchen"));
+        let team_up = json!({"do":"teamUp", "bot":"chef", "with":"coach"});
+        assert_eq!(read(team_up), Act::TeamUp { bot: bot.clone(), with });
+        let move_to = |group: Option<String>| Act::MoveTo { bot: bot.clone(), group };
+        assert_eq!(read(json!({"do":"moveTo", "bot":"chef", "group":"kitchen"})), move_to(Some(id.clone())));
+        assert_eq!(read(json!({"do":"moveTo", "bot":"chef", "group":null})), move_to(None));
+        assert_eq!(read(json!({"do":"makeGroup", "bot":null})), Act::MakeGroup { bot: None });
+        let name = String::from("Kitchen");
+        assert_eq!(
+            read(json!({"do":"renameGroup", "id":"kitchen", "name":"Kitchen"})),
+            Act::RenameGroup { id: id.clone(), name }
+        );
+        assert_eq!(read(json!({"do":"setTeam", "id":"kitchen", "on":true})), Act::SetTeam { id: id.clone(), on: true });
+        assert_eq!(read(json!({"do":"removeGroup", "id":"kitchen"})), Act::RemoveGroup { id });
+
+        let (_, chef, coach, mut view) = three();
+        view.roster.team_up(&coach, &chef);
+        view.roster.current_mut().group = Some("gone".into());
+        let (team, shown) = (view.roster.groups()[0].id.clone(), json!(view));
+        assert_eq!(shown["groups"], json!([{"id": team, "name": "Chef & Coach", "isTeam": true}]));
+        let groups: Vec<_> = shown["bots"].as_array().unwrap().iter().map(|bot| &bot["group"]).collect();
+        assert_eq!(groups, [&Value::Null, &json!(team), &json!(team)]);
     }
 
     /// Max, whom the user talks to, with Chef and Coach.

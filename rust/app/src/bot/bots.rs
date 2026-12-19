@@ -11,7 +11,7 @@ use t3bot_core::{
     label::{self, Label},
     lean_workspace,
     orders::ThreadRef,
-    roster::{Appearance, Profile},
+    roster::{Appearance, Profile, Roster},
     shelf::Shelf,
     watcher::Watcher,
 };
@@ -53,6 +53,19 @@ impl Bots {
             let before = bot.clone();
             change(bot);
             if *bot == before {
+                return;
+            }
+        }
+        self.save();
+    }
+
+    /// Changes who is with whom.
+    pub(super) fn regroup(&self, change: impl FnOnce(&mut Roster)) {
+        {
+            let roster = &mut self.change().view.roster;
+            let before = roster.clone();
+            change(roster);
+            if *roster == before {
                 return;
             }
         }
@@ -249,6 +262,10 @@ impl Bots {
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             state.view.roster.remove(id);
+            // When it was deleted on another computer, that one has seen to its team.
+            if state.ledger.card(id).is_none_or(|card| card.deleted.is_none()) {
+                state.view.roster.drop_empty_team(bot.group.as_deref());
+            }
             state.view.glance.take_if(|glance| glance.bot == id);
             state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
