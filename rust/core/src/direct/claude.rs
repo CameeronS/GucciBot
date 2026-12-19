@@ -239,9 +239,11 @@ impl Running {
             message: String::new(),
             is_streamed: false,
         };
-        let (servers, hooks) = match running.tools.is_some() {
-            true => (json!([SERVER]), json!({"PreToolUse": [{"matcher": SHELLS, "hookCallbackIds": [ASK]}]})),
-            false => (json!([]), Value::Null),
+        let servers = if running.tools.is_some() { json!([SERVER]) } else { json!([]) };
+        let hooks = if running.conversation.is_empty() {
+            Value::Null
+        } else {
+            json!({"PreToolUse": [{"matcher": SHELLS, "hookCallbackIds": [ASK]}]})
         };
         running.request(HELLO, json!({"subtype": "initialize", "hooks": hooks, "sdkMcpServers": servers}));
         let hello = timeout(TIMEOUT, running.greet()).await.map_err(|_| too_slow())??;

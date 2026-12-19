@@ -223,6 +223,7 @@ async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
     assert_eq!(answer(&heard, "t3_code")["subtype"], "error");
     let hello: Value = serde_json::from_str(&fake.lines("heard")[0]).unwrap();
     assert_eq!(hello["request"]["sdkMcpServers"], json!([]));
+    assert_eq!(hello["request"]["hooks"]["PreToolUse"][0]["matcher"], "Bash|PowerShell");
     let args = fake.lines("arguments");
     assert!(args.contains(&"--no-session-persistence".into()));
     assert!(args.contains(&"--safe-mode".into()));
