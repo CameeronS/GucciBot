@@ -637,3 +637,57 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
     tools.call("t3_code", json!({"tool": "t3_thread_launch", "arguments": arguments})).await.unwrap();
     assert_eq!(server.calls("t3_thread_launch")[0].args(), arguments);
 }
+
+#[tokio::test]
+async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() {
+    use t3bot_core::handoff::Marker;
+    let mut setup = Setup::usual();
+    let other = BrainModel { provider: "codex".into(), ..model("sol") };
+    let (opened, mut programs) = mpsc::unbounded_channel();
+    setup.direct.use_agent(Arc::new(Script { provider: "codex", opened, failures: Mutex::new(vec![]) }));
+    let new = NewThread { folder: &setup.project, title: "Max", model: &other, message: "remember quartz" };
+    let source = setup.direct.start(new).await.unwrap().thread_id;
+    let codex = programs.recv().await.unwrap();
+    codex.says(Happening::Began);
+    codex.text("1", "yes quartz");
+    codex.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &source, |s| s.thread.status == "completed").await;
+    let target = setup.start("Hello").await.unwrap().thread_id;
+    let mut claude = setup.program().await;
+    assert_eq!(claude.next().await, say("Hello"));
+    claude.says(Happening::Began);
+    claude.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &target, |s| s.thread.status == "completed").await;
+    setup.direct.handoff(&setup.project, "claude", Some(Marker { source, through: 0 }));
+    let request = "continue".repeat(9000);
+    setup.send(&target, &request, Mode::Queue).await;
+    let Command::Say { text, .. } = claude.next().await else { panic!() };
+    assert!(text.contains("remember quartz") && text.contains("yes quartz") && text.ends_with(&request));
+    assert_eq!(setup.direct.delivered(&target), None);
+    let again = setup.restarted();
+    setup.agent.failures.lock().unwrap().push(Error::new("couldn't open"));
+    let thread = chat(&target);
+    assert_eq!(again.send(&thread, &request, Mode::Queue, &[]).await.unwrap_err(), Error::new("couldn't open"));
+    assert_eq!(again.delivered(&target), None);
+    again.send(&thread, &request, Mode::Queue, &[]).await.unwrap();
+    let mut fresh = setup.program().await;
+    assert!(!fresh.opening.is_resuming);
+    assert_ne!(fresh.opening.conversation, claude.opening.conversation);
+    assert_eq!(fresh.next().await, say(&text));
+    fresh.says(Happening::Finished(Ending::Failed("send failed".into())));
+    until(&again, &target, |s| s.thread.status == "failed").await;
+    assert_eq!(again.delivered(&target), None);
+    again.send(&thread, &request, Mode::Queue, &[]).await.unwrap();
+    let previous = fresh.opening.conversation;
+    let mut fresh = setup.program().await;
+    assert!(!fresh.opening.is_resuming);
+    assert_ne!(fresh.opening.conversation, previous);
+    assert_eq!(fresh.next().await, say(&text));
+    fresh.says(Happening::Began);
+    fresh.says(Happening::Finished(Ending::Completed));
+    let now = until(&again, &target, |s| s.thread.status == "completed").await;
+    assert!(now.messages.iter().all(|m| !m.text.contains("quartz")));
+    assert_eq!(again.delivered(&target).unwrap().through, 2);
+    again.send(&thread, "more", Mode::Queue, &[]).await.unwrap();
+    assert_eq!(fresh.next().await, say("more"));
+}

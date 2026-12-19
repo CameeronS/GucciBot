@@ -11,6 +11,8 @@ pub mod deletion;
 #[cfg(feature = "direct")]
 pub mod direct;
 pub mod error;
+#[cfg(feature = "direct")]
+pub mod handoff;
 pub mod label;
 pub mod lean_workspace;
 pub mod manners;

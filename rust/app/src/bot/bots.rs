@@ -90,6 +90,12 @@ impl Bots {
             (None, Some(machine)) if bot.thread.is_none() && state.ledger.tells_homes(machine) => (None, Some(None)),
             _ => (bot.thread.clone(), None),
         };
+        #[cfg(feature = "direct")]
+        if state.is_direct()
+            && let Some(direct) = &state.direct
+        {
+            direct.handoff(&folder, &model.provider, state.parked.source(state.view.agents.runner, &bot.id));
+        }
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);
@@ -343,6 +349,13 @@ impl Bots {
             state.view.phase = Phase::Loading("Starting a new conversation…".into());
             // Nothing of the old conversation belongs in the new one.
             let id = state.current().to_string();
+            #[cfg(feature = "direct")]
+            if state.is_direct() {
+                state.parked.forget_source(state.view.agents.runner, &id);
+                if let (Some(direct), Some(model)) = (&state.direct, state.model_for(state.view.roster.current())) {
+                    direct.handoff(&self.setup.folder(&id), &model.provider, None);
+                }
+            }
             (state.interruption, state.put_through) = (None, None);
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.answers.remove_all(|answer| answer.to == id);

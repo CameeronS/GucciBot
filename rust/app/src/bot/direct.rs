@@ -17,6 +17,7 @@ use t3bot_core::{
         codex::Codex,
         threads::{Direct, Waiting},
     },
+    handoff::Marker,
     roster::{Profile, Roster},
 };
 
@@ -32,6 +33,7 @@ pub struct Saved {
     #[serde(alias = "parked")]
     claude: Conversations,
     codex: Conversations,
+    handoffs: Handoffs,
 }
 
 fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Runner, D::Error> {
@@ -55,9 +57,14 @@ struct Conversations {
     bots: BTreeMap<String, Conversation>,
 }
 
+type Handoffs = BTreeMap<Runner, BTreeMap<String, Marker>>;
+
 /// The conversations with the runners that aren't in use.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Parked(BTreeMap<Runner, Conversations>);
+pub struct Parked {
+    conversations: BTreeMap<Runner, Conversations>,
+    handoffs: Handoffs,
+}
 
 /// Everything in a `Profile` that is about its thread.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -72,12 +79,42 @@ struct Conversation {
 }
 
 impl Parked {
+    pub(super) fn source(&self, runner: Runner, bot: &str) -> Option<Marker> {
+        self.handoffs.get(&runner)?.get(bot).cloned()
+    }
+
+    pub(super) fn forget_source(&mut self, runner: Runner, bot: &str) {
+        if let Some(targets) = self.handoffs.get_mut(&runner) {
+            targets.remove(bot);
+        }
+    }
+
+    fn switch(&mut self, old: Runner, new: Runner, roster: &mut Roster) {
+        if old != Runner::T3Code && new != Runner::T3Code {
+            let targets = self.handoffs.entry(new).or_default();
+            targets.retain(|id, _| roster.get(id).is_some());
+            for bot in roster.bots() {
+                if let Some(source) = &bot.thread {
+                    let marker = targets.entry(bot.id.clone()).or_insert_with(|| Marker { source: source.clone(), through: 0 });
+                    if marker.source != *source {
+                        *marker = Marker { source: source.clone(), through: 0 };
+                    }
+                } else {
+                    targets.remove(&bot.id);
+                }
+            }
+        } else if old == Runner::T3Code {
+            self.handoffs.remove(&new);
+        }
+        self.exchange(old, new, roster);
+    }
+
     /// Takes the conversations with `old` out of the roster, and puts the ones with `new` in.
     fn exchange(&mut self, old: Runner, new: Runner, roster: &mut Roster) {
-        let mut arriving = self.0.remove(&new).unwrap_or_default().bots;
+        let mut arriving = self.conversations.remove(&new).unwrap_or_default().bots;
         let ids: Vec<_> = roster.bots().iter().map(|bot| bot.id.clone()).collect();
-        self.0.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
-        let leaving = self.0.entry(old).or_default();
+        self.conversations.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
+        let leaving = self.conversations.entry(old).or_default();
         for id in ids {
             let Some(Profile { thread, taught, model, home, placed, shown, .. }) = roster.get_mut(&id) else { continue };
             let mut other = arriving.remove(&id).unwrap_or_default();
@@ -94,12 +131,28 @@ impl Parked {
 
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
-        let Saved { runner, claude, codex } = saved;
-        self.parked = Parked(BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]));
+        let Saved { runner, claude, codex, handoffs } = saved;
+        self.parked = Parked { conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]), handoffs };
         self.view.agents.runner = runner;
         if runner != Runner::T3Code {
             self.parked.exchange(Runner::T3Code, runner, &mut self.view.roster);
         }
+    }
+
+    fn record_deliveries(&mut self, direct: &Direct) -> bool {
+        let Some(targets) = self.parked.handoffs.get_mut(&self.view.agents.runner) else { return false };
+        let mut changed = false;
+        for (id, marker) in targets {
+            if let Some(thread) = self.view.roster.get(id).and_then(|bot| bot.thread.as_deref())
+                && let Some(delivered) = direct.delivered(thread)
+                && marker.source == delivered.source
+                && marker.through < delivered.through
+            {
+                *marker = delivered;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// What to save: T3 Code's side of the bots, and everything about the others.
@@ -108,8 +161,8 @@ impl State {
         if runner != Runner::T3Code {
             parked.exchange(runner, Runner::T3Code, &mut roster);
         }
-        let mut of = |runner| parked.0.remove(&runner).unwrap_or_default();
-        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex) })
+        let mut of = |runner| parked.conversations.remove(&runner).unwrap_or_default();
+        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex), handoffs: parked.handoffs })
     }
 }
 
@@ -119,6 +172,16 @@ impl Bots {
         {
             let state = self.now();
             if state.view.agents.runner == runner || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
+                return;
+            }
+            if state.is_direct()
+                && runner != Runner::T3Code
+                && (matches!(state.view.phase, Phase::Thinking | Phase::Speaking)
+                    || state.deletion.is_some()
+                    || state.direct.as_ref().is_some_and(|direct| direct.busy()))
+            {
+                drop(state);
+                self.change().view.agents.switch_blocked = true;
                 return;
             }
         }
@@ -144,7 +207,8 @@ impl Bots {
                 *state.restarts.entry(bot.id.clone()).or_default() += 1;
             }
             let old = mem::replace(&mut state.view.agents.runner, runner);
-            state.parked.exchange(old, runner, &mut state.view.roster);
+            state.view.agents.switch_blocked = false;
+            state.parked.switch(old, runner, &mut state.view.roster);
         }
         self.save();
         self.load();
@@ -195,6 +259,13 @@ impl Bots {
             let approvals = approvals.collect();
             if self.now().view.agents.approvals != approvals {
                 self.change().view.agents.approvals = approvals;
+            }
+            let delivered = self.state.borrow_mut().record_deliveries(&direct);
+            if delivered {
+                self.save();
+            }
+            if !direct.busy() && self.now().view.agents.switch_blocked {
+                self.change().view.agents.switch_blocked = false;
             }
             if changes.changed().await.is_err() {
                 return;

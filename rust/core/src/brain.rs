@@ -1103,7 +1103,32 @@ fn before<'a>(text: &'a str, heading: &str) -> &'a str {
     find(text, &format!("\n\n[{heading}]")).map_or(text, |start| &text[..start])
 }
 
-/// The user's own words, without the overview the app added.
+#[cfg(feature = "direct")]
+pub(crate) fn lesson_for_retry(message: &str) -> Option<&str> {
+    let instructions = message.strip_prefix("Your instructions changed.\n\n").unwrap_or(message);
+    instructions.starts_with(OPENING).then(|| instructions.strip_suffix("\n\nReply now with only: Ready."))?
+}
+
+#[cfg(feature = "direct")]
+pub(crate) fn user_words(message: &str) -> Option<&str> {
+    if message.starts_with(OPENING)
+        || message.starts_with("Your instructions changed.\n\n")
+        || message == WAKE_UP
+        || received(message).is_some()
+        || said(message).is_empty()
+    {
+        return None;
+    }
+    if let Some(at) = find_last(message, TYPED_MARKER) {
+        return Some(&message[..at]);
+    }
+    if message.starts_with(NO_CAPTION) {
+        return Some("");
+    }
+    let text = said(message).split(STILL_TALKING).next()?.trim_end();
+    (!text.is_empty()).then_some(text)
+}
+
 fn said(message: &str) -> &str {
     if [NEWS_HEADING, ANSWER_HEADING, CONVERSATION_HEADING, UNDELIVERED_HEADING]
         .iter()
@@ -1256,5 +1281,24 @@ mod tests {
         assert_eq!([recent.get("a").len(), recent.get("b").len()], [1, 1]);
         recent.add("c", &[image(1)]);
         assert_eq!([recent.get("a").len(), recent.get("b").len(), recent.get("c").len()], [1, 0, 1]);
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn handoff_leaves_out_lessons_notes_and_attachment_metadata() {
+        for message in [
+            instructions("secret job"),
+            format!("Your instructions changed.\n\n{}", instructions("new job")),
+            WAKE_UP.into(),
+            format!("[{BOT_HEADING}]\nMax: hello"),
+            format!("[{NEWS_HEADING}]\nDone{TYPED_MARKER}"),
+            format!("[{ANSWER_HEADING}]\nFrom Max"),
+            format!("[{UNDELIVERED_HEADING}]\nFailed"),
+            format!("[{CONVERSATION_HEADING}]\nAnother conversation"),
+        ] {
+            assert_eq!(user_words(&message), None);
+        }
+        assert_eq!(user_words(&format!("caption{TYPED_MARKER} details{IMAGE_MARKER}2")), Some("caption"));
+        assert_eq!(user_words(&format!("spoken\n\n[{OVERVIEW_HEADING}]\nsecret")), Some("spoken"));
     }
 }

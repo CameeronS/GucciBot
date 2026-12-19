@@ -599,3 +599,11 @@ async fn the_usual_tools_are_there_in_full_from_the_start() {
     let names = [0, 1].map(|at| (&listed[at]["name"], &listed[at]["_meta"]));
     assert_eq!(names, [(&json!("list_threads"), &json!({"anthropic/alwaysLoad": true})), (&json!("slow"), &Value::Null)]);
 }
+
+#[tokio::test]
+async fn a_refusal_before_start_does_not_confirm_a_handoff() {
+    let (_fake, mut session) =
+        Fake::bot(&[r#"> {"type":"user"}"#, r#"< {"type":"result","subtype":"error","errors":["refused"]}"#]).await;
+    say(&session, "hi");
+    assert_eq!(next(&mut session).await, Some(Happening::Finished(Ending::Failed("refused".into()))));
+}

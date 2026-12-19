@@ -417,3 +417,93 @@ async fn ask(world: &World, words: &str) {
     let view = eventually(world, "the rest", View::can_submit).await;
     println!("> {words}\n< {first:.1?} {:.1?} {} {:?}", start.elapsed(), last(&view), view.problem);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handoff_follows_one_bot_without_echoing_its_history() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("violet kite").await;
+    run_with(&world, Runner::Codex).await;
+    assert!(!world.read("codex.said").contains("violet kite"));
+    let view = world.say("green boat").await;
+    assert_eq!(texts(&view), ["green boat", "Codex here."]);
+    world
+        .until("saved handoff", || {
+            saved(&world)["direct"]["handoffs"]["codex"]["first"]["through"].as_u64().is_some_and(|n| n > 0)
+        })
+        .await;
+    let sent = world.read("codex.said");
+    let first = sent.lines().find(|line| line.contains("green boat")).unwrap();
+    assert!(first.contains("violet kite") && first.contains("Claude here.") && !first.contains("You are T3Bot"), "{first}");
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(texts(&view), ["green boat", "Codex here."]);
+    run_with(&world, Runner::Claude).await;
+    world.say("red train").await;
+    let sent = world.read("claude.said");
+    let back = sent.lines().find(|line| line.contains("red train")).unwrap();
+    assert!(back.contains("green boat") && back.contains("Codex here.") && !back.contains("violet kite"));
+    run_with(&world, Runner::Codex).await;
+    world.say("silver bell").await;
+    let sent = world.read("codex.said");
+    let again = sent.lines().find(|line| line.contains("silver bell")).unwrap();
+    assert!(again.contains("red train") && !again.contains("violet kite") && !again.contains("green boat"), "{again}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handoff_waits_for_an_explicit_retry_after_approval() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.submit("Please touch a file");
+    let asked = world.wait("approval", |v| !v.agents.approvals.is_empty()).await.agents.approvals[0].clone();
+    world.act(Act::RunWith { runner: Runner::Codex });
+    let view = world.wait("blocked", |v| v.agents.switch_blocked).await;
+    assert_eq!(view.agents.runner, Runner::Claude);
+    assert_eq!(view.agents.approvals, [asked.clone()]);
+    assert!(world.read("codex.said").is_empty());
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+    let view = world.wait("idle", |v| v.can_submit() && !v.agents.switch_blocked).await;
+    assert_eq!(view.agents.runner, Runner::Claude);
+    assert!(run_with(&world, Runner::Codex).await.agents.approvals.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handoff_keeps_bots_separate_and_waits_for_a_running_turn() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("first secret").await;
+    world.act(switch("w"));
+    world.wait("Waffle", |v| name(v) == "Waffle" && v.can_submit()).await;
+    world.submit("dawdle");
+    world.until("working", || world.read("claude.said").contains("dawdle")).await;
+    world.act(Act::RunWith { runner: Runner::Codex });
+    let view = world.wait("blocked", |v| v.agents.switch_blocked).await;
+    assert_eq!(view.agents.runner, Runner::Claude);
+    assert!(!world.read("claude.said").contains(r#""interrupt""#));
+    world.act(Act::Stop);
+    world.wait("stopped", |v| v.can_submit() && !v.agents.switch_blocked).await;
+    world.say("second secret").await;
+    run_with(&world, Runner::Codex).await;
+    world.say("for Waffle").await;
+    let sent = world.read("codex.said");
+    assert!(sent.contains("second secret") && !sent.contains("first secret"));
+    world.act(switch("first"));
+    world.wait("first", |v| name(v) == "T3Bot" && v.can_submit()).await;
+    world.say("for first").await;
+    let sent = world.read("codex.said");
+    let first = sent.lines().find(|line| line.contains("for first")).unwrap();
+    assert!(first.contains("first secret") && !first.contains("second secret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_conversation_discards_the_incoming_handoff() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("old violet kite").await;
+    let before = run_with(&world, Runner::Codex).await.roster.current().thread.clone();
+    world.act(Act::NewConversation);
+    world.wait("new conversation", |v| v.can_submit() && v.roster.current().thread != before).await;
+    world.say("fresh start").await;
+    assert!(!world.read("codex.said").contains("old violet kite"));
+    assert!(saved(&world)["direct"]["handoffs"]["codex"]["first"].is_null());
+}
