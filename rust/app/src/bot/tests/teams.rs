@@ -261,3 +261,17 @@ async fn a_teammate_that_cannot_be_reached_does_not_keep_the_others_waiting() {
     assert!(heard(&world).await.ends_with("Let's order in."));
     assert!(world.sent_to("w")[1].contains("Max answered your message:\nIt couldn't be reached: "));
 }
+
+#[tokio::test]
+async fn whatever_a_bot_wanted_in_its_answer_is_passed_on() {
+    let world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
+        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
+        ("w", false) => done("(new bot Chef: Cook dinner)\n(read Zebra)\nDinner is at seven."),
+        _ => done("Okay."),
+    })
+    .await;
+    world.say("Plan dinner").await;
+    let answer = heard(&world).await;
+    assert!(answer.contains("It wanted to make a bot called Chef, and to read Zebra's conversation,"), "{answer}");
+    assert_eq!(names(&world.view()), EVERYONE);
+}

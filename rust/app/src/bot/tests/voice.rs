@@ -847,6 +847,43 @@ fn with_news(_: &str, message: &str) -> Reply {
     })
 }
 
+/// The user hangs up while the bot is still writing its reply to the news.
+#[tokio::test(flavor = "multi_thread")]
+async fn hanging_up_while_the_news_is_answered_still_carries_out_its_orders() {
+    let world = World::start(|thread, message| {
+        done(match message {
+            _ if thread == "dash" => "The dark theme is in.",
+            _ if message.starts_with("[News from a thread]") => {
+                "(send Waffle)
+Dashboard has its dark theme."
+            }
+            _ if message.starts_with("Ask Dashboard please") => {
+                "(tell dash)
+Add a dark theme."
+            }
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.see("the threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+    world.call().await;
+    world.tell("Ask Dashboard please.").await;
+    world.hears("Sent to Dashboard.").await;
+    world.threads.held.lock().unwrap().push("main".into());
+    world.until("the news", || world.sent_to("main").iter().any(|message| message.starts_with("[News from a thread]"))).await;
+    world.see("the answer coming", |view| view.phase == Phase::Thinking).await;
+    world.act(Act::HangUp);
+    world.see("the end of the call", |view| !view.is_hands_free).await;
+    world.threads.held.lock().unwrap().clear();
+    let is_sent = |message: &String| {
+        message.starts_with(
+            "[Message from another bot]
+T3Bot: Dashboard has its dark theme.",
+        )
+    };
+    world.until("the message for Waffle", || world.sent_to("new-1").iter().any(is_sent)).await;
+}
+
 #[tokio::test]
 async fn news_is_told_once_and_only_when_nobody_talks() {
     let world = World::start(with_news).await;
