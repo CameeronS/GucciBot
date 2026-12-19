@@ -122,23 +122,54 @@ async fn a_teammate_is_asked_along_the_way_and_the_first_bot_gets_the_whole_answ
 }
 
 #[tokio::test]
-async fn a_bot_that_is_not_on_the_team_is_not_asked() {
-    let world = kitchen(&["w", "p"], |thread, message| match thread {
-        "main" if message.starts_with("Ask") => done("(send Waffle)\nWhat's left?"),
-        "w" => done("(send Zebra)\nWhat's left?"),
+async fn bots_on_no_team_hand_work_on_by_themselves() {
+    let world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
+        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
+        ("w", false) => done("Dinner is at seven.\n(send Zebra)\nWhat's left?"),
+        ("w", true) => done("We're having eggs."),
+        ("z", _) => done("Twelve eggs."),
         _ => done("Okay."),
     })
     .await;
-    world.say("Ask Waffle").await;
-    let wanted = "It wanted to send a message to Zebra: “What's left?”, which it can only do when the user asks it.";
-    assert!(heard(&world).await.ends_with(wanted));
-    assert!(world.sent_to("z").is_empty());
-    assert!(!world.sent_to("main")[0].contains("[Your team]"));
+    world.act(Act::ChangeJob { id: "z".into(), job: "Know the fridge".into() });
+    world.say("Plan dinner").await;
+    assert!(heard(&world).await.ends_with("\nDinner is at seven.\n\nWe're having eggs."));
+    // It has to know whom it could ask.
+    let asked = &world.sent_to("w")[0];
+    assert!(asked.ends_with("[Your name]\nWaffle\n\n[Other bots]\n- T3Bot\n- Zebra: Know the fridge\n- Pumpkin"), "{asked}");
+    assert!(!asked.contains("[Your team]"));
+    assert!(world.sent_to("z").iter().any(|message| message.starts_with("[Message from another bot]\nWaffle: What's left?")));
 }
 
 #[tokio::test]
-async fn a_team_does_not_chat_for_ever() {
-    let world = kitchen(&["w", "z", "p"], |thread, message| match thread {
+async fn every_reply_counts_also_the_ones_to_other_bots() {
+    let mut world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
+        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
+        ("w", false) => done("(send Zebra)\nWhat's left?"),
+        _ => done("Eggs."),
+    })
+    .await;
+    let written = |view: &View| {
+        let bots = json!(view)["bots"].as_array().unwrap().clone();
+        bots.iter()
+            .map(|bot| (bot["replies"]["today"]["user"].clone(), bot["replies"]["month"]["bots"].clone()))
+            .collect::<Vec<_>>()
+    };
+    world.say("Plan dinner").await;
+    // T3Bot wrote to the user and told them the answer. Waffle wrote to Zebra and then gave its answer.
+    let expected = [(2, 0), (0, 2), (0, 1), (0, 0)].map(|(user, bots)| (json!(user), json!(bots)));
+    world.wait("the counts", |view| view.can_submit() && written(view) == expected).await;
+    world.open();
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!(written(&view), expected);
+    world.act(Act::Delete { id: "w".into() });
+    world.wait("no Waffle", |view| names(view).len() == 3).await;
+    world.until("the save", || !world.read("support/settings.json").contains("\"w\": {\n      \"20")).await;
+}
+
+#[tokio::test]
+async fn bots_do_not_chat_for_ever() {
+    let world = kitchen(&[], |thread, message| match thread {
         "main" if message.starts_with("Ask") => done("(send Waffle)\nWhat's left?"),
         "w" => done("(send Zebra)\nAnd now?"),
         "z" => done("(send Pumpkin)\nAnd now?"),

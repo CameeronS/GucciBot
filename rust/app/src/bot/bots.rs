@@ -2,7 +2,7 @@
 
 use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use t3bot_core::{
     Error, Result,
     brain::{Brain, Heard},
@@ -11,6 +11,7 @@ use t3bot_core::{
     label::{self, Label},
     lean_workspace,
     orders::ThreadRef,
+    replies::Reader,
     roster::{Appearance, Profile, Roster},
     shelf::Shelf,
     watcher::Watcher,
@@ -101,8 +102,21 @@ impl Bots {
             new = new.with_past(past);
         }
         new.use_rules(&bot.rules);
+        let (jobs, id) = (self.later.clone(), bot.id.clone());
+        let new = new.counting(Arc::new(move |reader| {
+            let (Some(jobs), id) = (jobs.upgrade(), id.clone()) else { return };
+            _ = jobs.send(Box::new(move |bots| bots.count(id, reader)));
+        }));
         state.brains.insert(bot.id.clone(), new.clone());
         Ok(new)
+    }
+
+    fn count(&self, bot: String, reader: Reader) {
+        if self.now().view.roster.get(&bot).is_none() {
+            return;
+        }
+        self.change().view.replies.entry(bot).or_default().add(reader, ZonedDateTime::now().date());
+        self.save();
     }
 
     /// Makes a bot and returns its id, or nothing when there's already one with that name.
@@ -290,6 +304,7 @@ impl Bots {
                 state.view.roster.drop_empty_team(bot.group.as_deref());
             }
             state.view.glance.take_if(|glance| glance.bot == id);
+            state.view.replies.remove(id);
             state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
             state.drafts.remove(id);

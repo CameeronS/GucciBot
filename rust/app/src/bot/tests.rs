@@ -913,7 +913,9 @@ async fn a_new_bot_starts_on_its_job_right_away() {
     assert_eq!(scout.thread.as_deref(), Some("new-1"));
     assert_eq!(
         world.sent_to("new-1"),
-        ["[Message from another bot]\nT3Bot: Find out how Hex hears speech\n\n[Your name]\nScout"]
+        [
+            "[Message from another bot]\nT3Bot: Find out how Hex hears speech\n\n[Your name]\nScout\n\n[Other bots]\n- T3Bot\n- Waffle\n- Zebra\n- Pumpkin"
+        ]
     );
 
     world.say("Make a bot").await;
