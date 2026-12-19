@@ -46,7 +46,7 @@ impl Fake {
             is_resuming: false,
             folder: self.folder.path().into(),
             model: model("gpt-6.1-sol"),
-            tools,
+            tools: Some(tools),
         }
     }
 
@@ -188,6 +188,36 @@ async fn a_bot_gets_its_tools_and_the_web_and_nothing_else_of_the_users() {
         assert!(arguments.windows(2).any(|pair| pair == ["--disable", feature]), "{feature}");
     }
     assert!(arguments.windows(2).any(|pair| pair == ["-c", "agents.enabled=false"]));
+}
+
+#[tokio::test]
+async fn a_task_is_ephemeral_without_web_shell_or_relay() {
+    let relay = r#"< {"id":7,"method":"item/tool/call","params":{"tool":"t3_code","arguments":{}}}"#;
+    let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
+    let fake = Fake::new(&[&open, &begins("turn"), relay, "> refused", &ends("completed", Value::Null)]);
+    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let mut session = fake.codex.open(opening).await.unwrap();
+    say(&session, "Check it");
+    assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
+    let asked = fake.got("thread/start").remove(0);
+    assert_eq!(asked["ephemeral"], true);
+    assert_eq!(asked["config"]["web_search"], "disabled");
+    assert!(asked["dynamicTools"].is_null());
+    assert_eq!(asked["config"]["mcp_servers"]["mail"]["enabled"], false);
+    assert_eq!(asked["sandbox"], "read-only");
+    let args = fake.lines("arguments");
+    for feature in ["shell_tool", "unified_exec", "hooks", "plugins"] {
+        assert!(args.windows(2).any(|pair| pair == ["--disable", feature]));
+    }
+    assert!(fake.heard().iter().any(|answer| answer["id"] == 7 && answer["error"]["code"] == -32601));
+}
+
+#[tokio::test]
+async fn a_task_refuses_a_codex_that_would_save_it() {
+    let fake = Fake::new(&["open"]);
+    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    assert!(fake.codex.open(opening).await.is_err());
+    assert!(fake.got("turn/start").is_empty());
 }
 
 #[tokio::test]
@@ -494,7 +524,7 @@ async fn live() {
         is_resuming,
         folder: folder.path().into(),
         model: model("gpt-6.1-sol"),
-        tools: toolbox(),
+        tools: Some(toolbox()),
     };
     let missing = codex.open(opening("01a28c8b-7b64-71c3-bb19-33b66dc2852f", true)).await.map(drop).unwrap_err();
     assert!(matches!(missing, Error::MissingThread(_)), "{missing:?}");

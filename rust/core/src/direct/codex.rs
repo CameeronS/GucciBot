@@ -147,21 +147,33 @@ impl Agent for Codex {
                 "sandbox": "read-only",
                 "config": {"mcp_servers": servers, "web_search": "live"},
             });
-            let opened: Opened = if is_resuming {
-                thread["threadId"] = conversation.into();
-                thread["excludeTurns"] = true.into();
-                ask(&mut program, RESUME, thread).await?
-            } else {
-                let tools: Vec<_> = tools.list().into_iter().map(described).collect();
-                // A conversation keeps the tools it began with.
-                thread["dynamicTools"] = json!([{
-                    "type": "namespace",
-                    "name": GROUP,
-                    "description": "T3 Code, where the user's projects and threads are.",
-                    "tools": tools,
-                }]);
-                ask(&mut program, START, thread).await?
+            let method = match (&tools, is_resuming) {
+                (None, _) => {
+                    thread["ephemeral"] = true.into();
+                    thread["config"]["web_search"] = "disabled".into();
+                    START
+                }
+                (Some(_), true) => {
+                    thread["threadId"] = conversation.into();
+                    thread["excludeTurns"] = true.into();
+                    RESUME
+                }
+                (Some(tools), false) => {
+                    let tools: Vec<_> = tools.list().into_iter().map(described).collect();
+                    // A conversation keeps the tools it began with.
+                    thread["dynamicTools"] = json!([{
+                        "type": "namespace",
+                        "name": GROUP,
+                        "description": "T3 Code, where the user's projects and threads are.",
+                        "tools": tools,
+                    }]);
+                    START
+                }
             };
+            let opened: Opened = ask(&mut program, method, thread).await?;
+            if tools.is_none() && (!opened.thread.ephemeral || opened.sandbox["networkAccess"] != false) {
+                return Err(Error::new("Codex couldn't start a temporary task with network access disabled."));
+            }
             // Whoever manages this computer may have decided otherwise.
             let is_asking = opened.approval_policy == "untrusted" && opened.approvals_reviewer == "user";
             if !is_asking || opened.sandbox["type"] != "readOnly" {
@@ -256,6 +268,8 @@ struct Opened {
 #[derive(Deserialize)]
 struct Thread {
     id: String,
+    #[serde(default)]
+    ephemeral: bool,
 }
 
 #[derive(Deserialize)]
@@ -298,7 +312,7 @@ struct Running {
     happenings: UnboundedSender<Happening>,
     conversation: String,
     model: BrainModel,
-    tools: Arc<dyn Tools>,
+    tools: Option<Arc<dyn Tools>>,
     /// What waits for the user: the ids as Codex wrote them, by how T3Bot does.
     open: HashMap<String, Value>,
     /// The edits it's about to make, by item. It asks about one without saying again what it is.
@@ -476,7 +490,7 @@ impl Running {
 
     fn asked(&mut self, id: &Value, method: &str, params: &Value) {
         let (tool, input) = match method {
-            "item/tool/call" => return self.call(id.clone(), params),
+            "item/tool/call" if let Some(tools) = &self.tools => return self.call(id.clone(), params, tools.clone()),
             "item/commandExecution/requestApproval" => ("Command", Some(params.clone())),
             "item/fileChange/requestApproval" => {
                 let changes = self.changes.get(&text(&params["itemId"]));
@@ -497,9 +511,9 @@ impl Running {
     }
 
     /// On its own, since a tool may take long.
-    fn call(&self, id: Value, params: &Value) {
+    fn call(&self, id: Value, params: &Value, tools: Arc<dyn Tools>) {
         let Some(input) = self.program.input() else { return };
-        let (tools, name, arguments) = (self.tools.clone(), text(&params["tool"]), params["arguments"].clone());
+        let (name, arguments) = (text(&params["tool"]), params["arguments"].clone());
         tokio::spawn(async move {
             let result = match tools.call(&name, arguments).await {
                 Ok(result) => shown(&result),

@@ -286,6 +286,7 @@ pub struct View {
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
     pub launch_at_login: bool,
+    pub running_rounds: std::collections::HashSet<String>,
     pub remote_bots: Vec<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
@@ -334,6 +335,7 @@ impl View {
             speed: Speed::NORMAL,
             launch_at_login: false,
             remote_bots: vec![],
+            running_rounds: Default::default(),
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
@@ -558,7 +560,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 40 } else { 39 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 41 } else { 40 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -571,6 +573,7 @@ impl Serialize for View {
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
+        view.serialize_field("runningRounds", &self.running_rounds)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("groups", self.roster.groups())?;
         view.serialize_field("current", &self.roster.current().id)?;
@@ -617,6 +620,7 @@ pub enum Act {
         round: Option<String>,
         name: String,
         source: t3bot_core::rounds::Source,
+        consent: Option<String>,
         minutes: u32,
     },
     RunRound {

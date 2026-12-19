@@ -16,6 +16,7 @@ export const openBarMenu = (what) => ask("open_bar_menu", { what });
 export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
+export const roundSkills = async () => tauri ? ask("round_skills") : window.demo?.skills ?? [];
 export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? [];
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });

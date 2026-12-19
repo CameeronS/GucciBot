@@ -1,0 +1,89 @@
+import { html, useLayoutEffect, useRef, useState } from "./preact.js";
+import { roundSkills } from "./app.js";
+
+function commandAt({ value, selectionStart, selectionEnd }) {
+  const found = /^\s*\/[\w-]*(?=\s|$)/.exec(value);
+  if (!found || selectionStart !== selectionEnd) return null;
+  const from = found[0].indexOf("/"), to = found[0].length;
+  if (selectionStart <= from || selectionStart > to) return null;
+  return { from, to, query: value.slice(from + 1, selectionStart).toLowerCase() };
+}
+
+function matches(skills, query) {
+  const start = [], inside = [], about = [];
+  for (const skill of skills) {
+    const name = skill.name.toLowerCase();
+    if (name.startsWith(query)) start.push(skill);
+    else if (name.includes(query)) inside.push(skill);
+    else if (skill.description.toLowerCase().includes(query)) about.push(skill);
+  }
+  return [...start, ...inside, ...about];
+}
+
+export function SkillInput({ value, onChange, runner }) {
+  const field = useRef(), menu = useRef();
+  const [command, setCommand] = useState(null), [at, choose] = useState(0);
+  const [list, setList] = useState({ skills: [] });
+  const open = !!runner && !!command;
+  const rows = open ? matches(list.skills, command.query) : [];
+  const close = () => setCommand(null);
+  const read = () => {
+    setCommand(commandAt(field.current));
+    choose(0);
+  };
+  useLayoutEffect(() => {
+    if (!open) return;
+    let active = true;
+    choose(0);
+    setList({ skills: [], message: "Loading skills…" });
+    roundSkills().then(
+      (skills) => active && setList({ skills, message: skills.length ? null : `No skills installed for ${runner}.` }),
+      () => active && setList({ skills: [], message: `Couldn’t load skills for ${runner}.` }),
+    );
+    return () => { active = false; };
+  }, [open, runner]);
+  useLayoutEffect(() => {
+    if (rows.length) menu.current.children[at].scrollIntoView({ block: "nearest" });
+  }, [at, rows.length]);
+
+  const insert = ({ name }) => {
+    const input = field.current, { from, to } = command;
+    const next = input.value[to];
+    input.focus();
+    input.setSelectionRange(from, to + (next === " " ? 1 : 0));
+    // Like @ tags, insert as typing so Undo restores what the user wrote.
+    document.execCommand("insertText", false, `/${name}${next && next !== " " ? "" : " "}`);
+    close();
+  };
+  const press = (event) => {
+    const { key, shiftKey, metaKey, ctrlKey, altKey } = event;
+    if (!open || shiftKey || metaKey || ctrlKey || altKey || event.isComposing || event.keyCode === 229) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[key];
+    if (key === "Escape") close();
+    else if (rows.length && step) choose((at + step + rows.length) % rows.length);
+    else if (rows.length && key === "Enter") insert(rows[at]);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const move = ({ key }) => {
+    if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key)
+        || (!rows.length && (key === "ArrowUp" || key === "ArrowDown"))) read();
+  };
+  return html`<div class="skill-input">
+    <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
+      placeholder="Type / for skills or describe a task…" aria-autocomplete="list"
+      aria-controls=${open ? "round-skills" : null} aria-activedescendant=${rows.length ? `skill-${at}` : null}
+      onInput=${(event) => { onChange(event.target.value); read(); }}
+      onKeyDown=${press} onKeyUp=${move} onClick=${read} onBlur=${close}
+      onSelect=${({ target }) => target.selectionStart !== target.selectionEnd && close()} />
+    ${open && html`<div class="skill-menu" ref=${menu} id="round-skills" role="listbox" aria-label="Skills"
+        onMouseDown=${(event) => event.preventDefault()}>
+      ${rows.length ? rows.map((skill, i) => html`<button key=${skill.name} title=${skill.description} type="button" role="option" tabindex="-1"
+          id=${`skill-${i}`} aria-selected=${i === at} onClick=${() => insert(skill)}
+          onPointerMove=${(event) => (event.movementX || event.movementY) && choose(i)}>
+        <strong>/${skill.name}</strong><span>${skill.description}</span>
+      </button>`) : html`<div class="skill-empty" role="status">${list.message ?? "No matching skills."}</div>`}
+    </div>`}
+  </div>`;
+}

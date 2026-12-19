@@ -474,8 +474,8 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 /* Where the bot's name would have to make room for it. */
 @media (max-width: 600px) { .rules-button .label { display: none; } }
 @media (max-width: 760px) { .with-sidebar .rules-button .label { display: none; } }
-.rules { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; overflow-y: auto; scrollbar-width: thin; background: var(--page); }
-.rules > * { flex: none; width: min(100%, 560px); margin-inline: auto; }
+.rules, .rounds { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; overflow-y: auto; scrollbar-width: thin; background: var(--page); }
+.rules > *, .rounds > * { flex: none; width: min(100%, 560px); margin-inline: auto; }
 .rules-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .rules-head h2 { font: 600 17px/22px system-ui; }
 .rules-head p { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--quiet); }
@@ -506,20 +506,95 @@ input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px
 .add-rule .push.large { height: auto; padding-inline: 14px; }
 .rules .approval { margin: 0 auto; }
 
-.rounds, .round-editor { overflow-wrap: anywhere; }
-.rounds li { padding: 14px; }
-.rounds .selectable { margin-top: 4px; white-space: pre-wrap; }
-.rounds .failures { color: var(--danger); }
-.round-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
-.rounds .danger { margin-left: auto; }
-.rounds > dialog { width: fit-content; }
-.round-editor { width: min(384px, calc(100vw - 16px)); padding: 20px; }
-.round-editor h3 { margin: 0 0 14px; font: 600 16px/21px system-ui; }
-.round-editor section { margin: 0; }
-.round-editor input[type="number"] { flex: 1; min-width: 0; text-align: right; background: none; border: 0; cursor: text; user-select: text; }
-.round-editor .row:focus-within > span:first-child { color: var(--accent); }
-.round-editor small { display: block; margin-top: 8px; color: var(--quiet); }
-.round-editor .round-actions { justify-content: flex-end; margin-top: 18px; }
+.rounds { gap: 12px; padding: 26px clamp(14px, 4%, 36px); overflow-wrap: anywhere; container-type: inline-size; }
+.rounds > * { width: min(100%, 620px); }
+.rounds .push { height: 32px; border-radius: 8px; padding: 0 12px; font-size: 13px; font-weight: 550; }
+.rounds .push:enabled:hover { filter: brightness(1.07); }
+.rounds-heading { display: flex; align-items: center; gap: 12px; }
+.rounds-heading h2 { flex: 1; font: 650 21px/28px system-ui; letter-spacing: -.5px; }
+.rounds-heading .tool { margin-right: -6px; }
+.rounds-about { color: var(--quiet); margin-block: -6px 10px; font-size: 12px; line-height: 18px; }
+.rounds-empty { display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--quiet); padding: 54px 18px; }
+.rounds-empty h3 { margin-top: 6px; color: var(--text); font-weight: 600; }
+.round-card { padding: 18px; background: light-dark(var(--box), #22252b); border: 1px solid var(--card-edge); border-radius: 15px; box-shadow: 0 2px 4px #101f3806; }
+.round-top, .round-tools, .run-now, .round-schedule, .round-result > div { display: flex; align-items: center; }
+.round-top { gap: 12px; }
+.round-symbol { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; color: var(--accent); background: var(--selected); flex: none; }
+.round-symbol.task { color: light-dark(#7351c4, #bba2ff); background: light-dark(#f0eafe, #39304e); }
+.round-title { flex: 1; min-width: 0; }
+.round-title h3 { font: 600 15px/21px system-ui; letter-spacing: -.2px; margin-bottom: 2px; }
+.round-title span, .round-schedule, .round-result > div { font-size: 12px; line-height: 17px; color: var(--quiet); }
+.round-tools { gap: 4px; margin-right: -5px; }
+.round-tools .tool { min-width: 30px; width: auto; padding: 0 6px; font-size: 12px; }
+.run-now { gap: 5px; padding: 0 10px; height: 29px; margin-right: 4px; font-size: 12px; font-weight: 550; border: 1px solid var(--card-edge); border-radius: 8px; background: var(--page); }
+.run-now:disabled, .remove-round:disabled { opacity: .5; }
+.run-now:enabled:hover { background: var(--hover); }
+.rounds .selectable { white-space: pre-wrap; max-height: 9em; overflow-y: auto; scrollbar-width: thin; line-height: 19px; }
+.round-task { margin-top: 14px; }
+.round-schedule { gap: 6px; flex-wrap: wrap; margin-top: 13px; }
+.round-schedule strong { color: var(--text); font-weight: 500; }
+.round-schedule span { margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--card-edge); }
+.round-schedule .paused { color: light-dark(#965400, var(--question)); }
+.round-result { margin: 15px -18px -18px; padding: 12px 18px 15px; background: light-dark(#f8f9fc, #ffffff04); border-top: 1px solid var(--rule); border-radius: 0 0 15px 15px; }
+.round-result > div { gap: 8px; font-weight: 600; flex-wrap: wrap; }
+.round-result time { font-weight: 400; }
+.round-result p { margin-top: 5px; }
+.round-error { color: var(--danger); }
+p.round-error { margin-top: 10px; }
+@container (max-width: 415px) {
+  .round-top { flex-wrap: wrap; }
+  .round-tools { width: 100%; }
+  .round-tools .run-now { margin-right: auto; }
+}
+.rounds > dialog.sheet { width: fit-content; border-radius: 17px; background: var(--page); }
+.rounds > dialog.sheet::backdrop { background: light-dark(#101d3438, #05070c88); }
+.round-editor { width: min(468px, calc(100vw - 16px)); padding: 22px 24px; display: grid; gap: 16px; }
+.round-editor h3 { font: 630 18px/23px system-ui; letter-spacing: -.3px; }
+.round-editor .tabs { width: 100%; margin: 0; height: 37px; }
+.round-editor .tabs span { display: flex; justify-content: center; gap: 6px; }
+.round-editor .tabs :checked + span { background: var(--box); }
+.round-field { display: grid; gap: 6px; min-width: 0; }
+.round-field, .round-interval label { font-weight: 550; }
+.round-editor :is(input:not([type=checkbox],[type=radio]), select, textarea) { width: 100%; min-width: 0; padding: 8px 10px; font-weight: 400; background: var(--box); color: var(--text); border: 1px solid var(--card-edge); border-radius: 8px; outline: none; }
+.round-editor :is(input:not([type=checkbox],[type=radio]), textarea) { cursor: text; -webkit-user-select: text; user-select: text; }
+.round-editor :is(input:not([type=checkbox],[type=radio]), select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.round-editor ::placeholder { color: var(--quiet); opacity: 1; }
+.round-interval { display: flex; align-items: center; gap: 8px; }
+.round-editor .round-interval input { width: 79px; }
+.round-choice { position: relative; }
+.round-editor .round-choice select { appearance: none; padding-right: 28px; }
+.round-choice .icon { position: absolute; right: 9px; top: calc(50% - 8px); pointer-events: none; color: var(--tool); }
+.round-interval .round-choice { width: 99px; flex: none; }
+.round-editor small { font-size: 12px; line-height: 16px; color: var(--quiet); margin-left: auto; }
+.round-warning { padding: 12px; display: flex; align-items: flex-start; gap: 9px; border-radius: 10px; font-size: 12px; line-height: 17px; background: light-dark(#fff6e6, #332c23); color: light-dark(#744510, #e0c7a6); }
+.round-warning .icon { color: light-dark(#a65d00, var(--question)); }
+.round-warning strong { display: block; margin-bottom: 4px; font-size: 13px; color: light-dark(#643803, #ffdbab); }
+.round-consent { display: flex; gap: 8px; align-items: center; }
+.round-consent input { width: 15px; height: 15px; flex: none; }
+.round-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; border-top: 1px solid var(--rule); padding-top: 16px; }
+.remove-round { color: var(--danger); margin-right: auto; font-size: 12px; }
+.remove-round:hover { text-decoration: underline; }
+.skill-input { position: relative; min-width: 0; }
+.skill-input textarea { display: block; resize: none; line-height: 19px; scrollbar-width: thin; }
+.skill-menu { position: absolute; z-index: 1; bottom: calc(100% + 7px); left: 0; width: 100%; max-height: 182px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--quiet) transparent; border-radius: 13px; border: 1px solid var(--card-edge); background: var(--popover); box-shadow: 0 5px 24px #0003, 0 2px 5px #0001; padding: 5px; }
+.skill-menu button { display: flex; line-height: 16px; align-items: baseline; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 8px; white-space: nowrap; text-align: left; }
+.skill-menu [aria-selected=true] { background: light-dark(#edf2fa, #414753); }
+.skill-menu strong, .skill-menu span { overflow: hidden; text-overflow: ellipsis; }
+.skill-menu strong { flex: none; max-width: 60%; font-weight: 650; color: var(--strong); }
+.skill-menu span, .skill-empty { font-weight: 400; font-size: 12px; color: var(--quiet); }
+.skill-menu [aria-selected=true] span { color: var(--tool); }
+.skill-empty { padding: 12px; text-align: center; }
+@media (max-width: 460px) {
+  .round-editor { padding: 16px; }
+  .round-editor .tabs span { font-size: 12px; }
+  .round-interval, .round-actions { flex-wrap: wrap; }
+  .round-interval small { margin-left: 0; width: 100%; }
+}
+
+@media (max-height: 550px) {
+  .round-editor { padding-block: 14px; gap: 10px; }
+  .skill-menu { max-height: 148px; }
+}
 @media (max-width: 740px) {
   .with-sidebar .rules-button { padding-inline: 5px; }
   .with-sidebar .call > .level { width: 36px; }

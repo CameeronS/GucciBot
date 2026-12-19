@@ -219,10 +219,41 @@ don't change the numbers of the other rules.
 
 ## Rounds
 
-Open **Rounds** in a bot's chat header to schedule a read-only check every minute to every seven days.
-**Run Now** works while paused and keeps the existing schedule. Checks run on the bot's home computer
-while T3Bot is running, even with its window hidden. After sleep or a restart, each overdue round runs once.
-Three consecutive failures pause that round. **Settings → General → App** offers launch at login.
+Open **Rounds** in a bot's chat header. Set the interval between one minute and seven days. Rounds run
+on the bot's home computer while T3Bot is open, even with its window hidden. **Run Now** works while
+paused and keeps the schedule. **Settings → General → App** offers launch at login.
+
+### Tasks and skills
+
+**An unattended task can change or delete files.** Each run and its permission checks count toward your
+provider's usage limits. Bot Profile counts one reply to you when the runner takes the task.
+Select Claude Code or Codex under **Run bots with**. T3 Code handles its own
+approvals, so T3Bot can't run unattended tasks through it.
+
+Select **Add Round → Task or skill**, enter the instructions, and review the warning. For voice setup,
+say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
+the build log every two hours". Listen to the readback and say "yes" to confirm.
+
+Type `/` at the start of **Instructions** to browse installed skills. Type to filter by name or
+description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
+You can add details after the command, as in `/free-disk-space report only`, or start with
+`Run the free-disk-space skill`. At each run,
+T3Bot reads the named skill's `SKILL.md` under `~/.claude/skills` or `~/.codex/skills` for the chosen
+runner, then tries `~/.agents/skills`. The file must contain at most 64 KiB of text. The bot gets the
+instructions, its job, and its current rules in a separate session. It has no T3 Code tools. Codex
+still has no shell. Changing runners requires reviewing and saving the task again to use the new runner.
+
+Scheduling grants no command permissions. The same computer setting, saved permissions, and Ask first
+rules apply. A command that needs approval stops the run and pauses the round. Check what already
+changed before trying again in chat. Nothing waits for a later "yes".
+
+**Rounds** shows the latest report or the reason a run stopped. Tasks skip missed times after sleep or
+a restart. Each bot runs one task at a time. A round skips times that pass during its run. A failure,
+an interruption, or a ten-minute timeout pauses the task.
+
+### Read-only checks
+
+After sleep or a restart, each overdue check runs once. Three consecutive failures pause that check.
 
 - **Recent activity** checks the latest turn in the bot's conversation, including turns started outside T3Bot.
 - **Watched threads** checks the threads this bot is still waiting for.

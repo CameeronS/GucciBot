@@ -5,7 +5,7 @@ use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use t3bot_core::{
     Error, Result,
-    brain::{Brain, Heard},
+    brain::{Brain, Counter, Heard},
     client::ThreadState,
     connection::T3Connection,
     label::{self, Label},
@@ -102,13 +102,17 @@ impl Bots {
             new = new.with_past(past);
         }
         new.use_rules(&bot.rules);
-        let (jobs, id) = (self.later.clone(), bot.id.clone());
-        let new = new.counting(Arc::new(move |reader| {
-            let (Some(jobs), id) = (jobs.upgrade(), id.clone()) else { return };
-            _ = jobs.send(Box::new(move |bots| bots.count(id, reader)));
-        }));
+        let new = new.counting(self.counter(&bot.id));
         state.brains.insert(bot.id.clone(), new.clone());
         Ok(new)
+    }
+
+    pub(super) fn counter(&self, id: &str) -> Counter {
+        let (jobs, id) = (self.later.clone(), id.to_owned());
+        Arc::new(move |reader| {
+            let (Some(jobs), id) = (jobs.upgrade(), id.clone()) else { return };
+            _ = jobs.send(Box::new(move |bots| bots.count(id, reader)));
+        })
     }
 
     fn count(&self, bot: String, reader: Reader) {

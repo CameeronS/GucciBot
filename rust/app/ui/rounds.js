@@ -1,89 +1,168 @@
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act } from "./app.js";
-import { Choice, Dialog, Field, Notice } from "./parts.js";
+import { act, openWindow } from "./app.js";
+import { Dialog, Notice } from "./parts.js";
 import { Icon } from "./icons.js";
+import { SkillInput } from "./skill-input.js";
 
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests" };
-const timestamp = new Intl.DateTimeFormat([], { dateStyle: "medium", timeStyle: "short" });
+const taskRunners = { claude: "Claude Code", codex: "Codex" };
+const unavailableBuild = "Tasks require a version of T3Bot that supports local Claude Code or Codex.";
+const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const units = { minute: 1, hour: 60, day: 1440 };
+const unitOf = (minutes) => minutes % 1440 === 0 ? "day" : minutes % 60 === 0 ? "hour" : "minute";
+const plural = (unit, count) => count === 1 ? unit : `${unit}s`;
 
 function cadence(minutes) {
-  const [size, unit] = minutes % 1440 === 0 ? [1440, "day"] : minutes % 60 === 0 ? [60, "hour"] : [1, "minute"];
-  return minutes === size ? `Every ${unit}` : `Every ${minutes / size} ${unit}s`;
+  const unit = unitOf(minutes), count = minutes / units[unit];
+  return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
 }
 
 export function Rounds({ view, bot, open, onClose }) {
   const { id, rounds = [], away } = bot;
+  const running = (round) => view.runningRounds?.includes(round.id);
   const close = useRef();
   useLayoutEffect(() => close.current.focus({ preventScroll: true }), []);
   const [dialog, show] = useState(() => open === "roundAdd" ? { add: true }
     : open === "roundEdit" && rounds.length ? { edit: rounds[0].id } : null);
-  const dismiss = () => show(null);
-  const selected = dialog && rounds.find((round) => round.id === (dialog.edit ?? dialog.remove));
-  return html`<section class="rules rounds" id="rounds" aria-label=${`${bot.name}’s rounds`}>
-    <div class="rules-head">
-      <div><h2>Rounds</h2><p>${bot.name} checks for updates and reports what changed. Rounds never take action and only run while T3Bot is open.</p></div>
+  const selected = dialog && rounds.find((round) => round.id === dialog.edit);
+  return html`<section class="rounds" id="rounds" aria-label=${`${bot.name}’s rounds`}>
+    <div class="rounds-heading">
+      <h2>Rounds</h2>
+      ${!away && html`<button class="push default" onClick=${() => show({ add: true })}><${Icon} name="plus" size=${12} />Add Round</button>`}
       <button ref=${close} class="tool" aria-label="Close Rounds" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
+    <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
+      : `${bot.name} runs these rounds while T3Bot is open and this computer is awake.`}</p>
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-    ${away ? html`<p class="empty">Manage ${bot.name}’s rounds on its home computer.</p>`
-      : html`<div><button class="push large default" onClick=${() => show({ add: true })}>Add Round</button></div>`}
-    ${!rounds.length ? !away && html`<p class="empty">No rounds yet. Schedule a regular check of recent activity, watched threads or pull requests.</p>`
-      : html`<ul>${rounds.map((round) => {
-        const target = { id, round: round.id };
-        return html`<li key=${round.id} class=${round.paused ? "off" : ""}><div>
-          <strong class="rule-text">${round.name}</strong>
-          <span>${sources[round.source]} · ${cadence(round.minutes)}</span>
-          <small>${round.paused ? "Paused" : `Next · ${timestamp.format(round.next)}`}</small>
-          <small>${round.last == null ? "No runs yet" : `Last · ${timestamp.format(round.last)}`}</small>
-          ${round.result && html`<p class="selectable">${round.result}</p>`}
-          ${round.failures > 0 && html`<span class="failures">Failed checks: ${round.failures}</span>`}
-          ${!away && html`<div class="round-actions">
-            <button class="push large" onClick=${() => act("runRound", target)}>Run Now</button>
-            <button class="push large" onClick=${() => act("switchRound", { ...target, paused: !round.paused })}>${round.paused ? "Resume" : "Pause"}</button>
-            <button class="push large" onClick=${() => show({ edit: round.id })}>Edit</button>
-            <button class="push large danger" onClick=${() => show({ remove: round.id })}>Delete</button>
-          </div>`}
-        </div></li>`;
-      })}</ul>`}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} id=${id} round=${selected} removing=${dialog.remove != null} onClose=${dismiss} />`}
+    ${!rounds.length ? !away && html`<div class="rounds-empty">
+      <${Icon} name="rounds" size=${21} /><h3>No rounds yet</h3>
+      <p>Schedule a read-only check, a task or an installed skill.</p>
+    </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
+      busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} id=${id} round=${selected} agents=${view.agents}
+      busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
 
-function RoundDialog({ id, round, removing, onClose }) {
+function RoundCard({ round, id, agents, busy, away, edit }) {
+  const target = { id, round: round.id };
+  const task = round.source.task;
+  const runner = taskRunners[agents?.runner];
+  const unavailable = !!task && !away && (!runner || round.runner !== runner);
+  const paused = round.paused && !busy;
+  const toggle = paused ? "Resume" : "Pause";
+  return html`<article class="round-card">
+    <div class="round-top">
+      <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
+      <div class="round-title">
+        <h3>${round.name}</h3>
+        <span>${task ? `Unattended task · ${round.runner}` : `Read-only · ${sources[round.source]}`}</span>
+      </div>
+      ${!away && html`<div class="round-tools">
+        <button class="run-now" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
+          <${Icon} name="play" size=${10} />Run Now
+        </button>
+        <button class="tool" title=${toggle} aria-label=${`${toggle} ${round.name}`} disabled=${busy || (paused && unavailable)}
+          onClick=${() => act("switchRound", { ...target, paused: !round.paused })}>
+          ${paused ? "Resume" : html`<${Icon} name="pause" size=${11} />`}
+        </button>
+        <button class="tool" title="Edit round" aria-label=${`Edit ${round.name}`} disabled=${busy} onClick=${edit}><${Icon} name="compose" size=${12} /></button>
+      </div>`}
+    </div>
+    ${task && html`<p class="selectable round-task">${task}</p>`}
+    <div class="round-schedule">
+      <${Icon} name="rounds" size=${10} /><strong>${cadence(round.minutes)}</strong>
+      <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
+    </div>
+    ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
+    ${round.last != null && !(task && busy) && html`<div class="round-result">
+      <div>Last run <time>${timestamp.format(round.last)}</time>
+        ${round.failures > 0 && html`<span class="round-error">Failed runs: ${round.failures}</span>`}</div>
+      ${round.result && html`<p class="selectable">${round.result}</p>`}
+    </div>`}
+  </article>`;
+}
+
+function RoundDialog({ id, round, agents, busy, onClose }) {
+  const runner = taskRunners[agents?.runner];
+  const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
-  const [source, setSource] = useState(round?.source ?? "activity");
-  const [interval, setIntervalText] = useState(String(round?.minutes ?? 60));
-  const minutes = Number(interval);
+  const [isTask, setIsTask] = useState(!!round?.source.task);
+  const [task, setTask] = useState(round?.source.task ?? "");
+  const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
+  const [consent, setConsent] = useState(null);
+  const [unit, setUnit] = useState(unitOf(round?.minutes ?? 60));
+  const [amount, setAmount] = useState(String((round?.minutes ?? 60) / units[unit]));
+  const minutes = Number(amount) * units[unit];
   const length = Array.from(name.trim()).length;
-  const valid = length > 0 && length <= 60 && Number.isInteger(minutes) && minutes >= 1 && minutes <= 10080;
+  const taskLength = Array.from(task.trim()).length;
+  const validInterval = Number.isInteger(Number(amount)) && minutes >= 1 && minutes <= 10080;
+  const valid = !busy && length > 0 && length <= 60 && validInterval
+    && (!isTask || (taskLength > 0 && taskLength <= 4000 && runner && consent === runner));
+  const hint = length > 60 ? "Use up to 60 characters for the name."
+    : isTask && taskLength > 4000 ? "Use up to 4,000 characters for the instructions."
+    : !validInterval ? "Choose a whole number from one minute to seven days."
+    : isTask && minutes < 1440 ? `Up to ${Math.ceil(1440 / minutes).toLocaleString()} runs per day` : "";
   const title = removing ? "Delete Round?" : round ? "Edit Round" : "Add Round";
   const save = (event) => {
     event.preventDefault();
     if (removing || !valid) return;
-    act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, minutes });
+    const source = isTask ? { task: task.trim() } : check;
+    act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, minutes, consent: isTask ? consent : null });
     onClose();
   };
   const remove = () => {
     act("removeRound", { id, round: round.id });
     onClose();
   };
-  return html`<${Dialog} label=${title} onClose=${onClose}>
-    <form class="round-editor form" onSubmit=${save}>
+  const change = (set) => (value) => {
+    setConsent(null);
+    set(value);
+  };
+  const field = (set) => (event) => change(set)(event.target.value);
+  const cancel = removing ? () => setRemoving(false) : onClose;
+  return html`<${Dialog} label=${title} onClose=${cancel}>
+    <form class="round-editor" onSubmit=${save}>
       <h3>${title}</h3>
       ${removing ? html`<p>“${round.name}” will stop running. This can’t be undone.</p>` : html`
-        <section>
-          <${Field} label="Name" value=${name} placeholder="Morning check" onInput=${setName} required />
-          <${Choice} label="Check" value=${source} shown=${sources[source]} onChange=${setSource}>
+        <div class="tabs" role="radiogroup" aria-label="Round type">
+          <label><input type="radio" name="type" checked=${!isTask} onChange=${() => change(setIsTask)(false)} /><span><${Icon} name="activity" size=${10} />Read-only check</span></label>
+          <label><input type="radio" name="type" checked=${isTask} onChange=${() => change(setIsTask)(true)} /><span><${Icon} name="task" size=${10} />Task or skill</span></label>
+        </div>
+        <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Disk space" : "Morning check"} onInput=${field(setName)} required /></label>
+        ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
+          <${SkillInput} value=${task} runner=${runner} onChange=${change(setTask)} />
+        </div>` : html`
+          <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
-          </${Choice}>
-          ${source === "pullRequests" && html`<div class="row about">Checks GitHub PRs linked to threads this bot started. Requires a direct T3 Code connection and signed-in GitHub CLI.</div>`}
-          <label class="row"><span>Every</span><input type="number" value=${interval} min="1" max="10080" required onInput=${(event) => setIntervalText(event.target.value)} /> minutes</label>
-        </section>
-        <small>${length > 60 ? "Use up to 60 characters for the name." : "Choose 1 to 10,080 whole minutes (one week)."}</small>`}
+          </select><${Icon} name="down" size=${10} /></span></label>
+          ${check === "pullRequests" && html`<small>Checks GitHub PRs linked to threads this bot started. Requires a direct T3 Code connection and signed-in GitHub CLI.</small>`}`}
+        <div class="round-interval">
+          <label for="round-count">Every</label>
+          <input id="round-count" type="number" value=${amount} min="1" max=${10080 / units[unit]} required onInput=${field(setAmount)} />
+          <span class="round-choice"><select aria-label="Interval unit" value=${unit} onChange=${field(setUnit)}>
+            ${Object.keys(units).map((u) => html`<option value=${u}>${plural(u, Number(amount))}</option>`)}
+          </select><${Icon} name="down" size=${10} /></span>
+          <small role="status">${hint}</small>
+        </div>
+        ${isTask && html`<div class="round-warning" id="task-warning">
+          <${Icon} name="warning" size=${12} />
+          <div><strong>Tasks can change or delete files unattended.</strong>
+            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run shell commands in T3Bot."}
+          </div>
+        </div>
+        ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"
+          onChange=${(event) => setConsent(event.target.checked ? runner : null)} />Allow unattended runs with local ${runner}.</label>`
+          : html`<p class="round-consent" role="status">
+            ${agents ? "Choose Claude Code or Codex under “Run bots with” to run tasks locally." : unavailableBuild}
+            ${agents && html`<button type="button" class="push" onClick=${() => openWindow("settings")}>Settings</button>`}
+          </p>`}`}`}
+      ${busy && html`<small role="status">Wait for this run to finish.</small>`}
       <div class="round-actions">
-        <button type="button" class="push large" onClick=${onClose}>Cancel</button>
-        ${removing ? html`<button type="button" class="push large danger" onClick=${remove}>Delete Round</button>`
-          : html`<button class="push large default" disabled=${!valid}>${round ? "Save Changes" : "Add Round"}</button>`}
+        ${round && !removing && html`<button type="button" class="remove-round" disabled=${busy} onClick=${() => setRemoving(true)}>Delete Round</button>`}
+        <button type="button" class="push" onClick=${cancel}>Cancel</button>
+        ${removing ? html`<button type="button" class="push danger" disabled=${busy} onClick=${remove}>Delete Round</button>`
+          : html`<button class="push default" disabled=${!valid}>${round ? "Save Changes" : "Add Round"}</button>`}
       </div>
     </form>
   </${Dialog}>`;

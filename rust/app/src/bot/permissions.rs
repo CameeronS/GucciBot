@@ -44,6 +44,7 @@ struct Known {
 }
 
 /// What the gate goes by for one request.
+#[derive(PartialEq)]
 struct Facts {
     choices: Choices,
     /// The bot's rules that are on, by kind, which the check reads.
@@ -80,7 +81,9 @@ impl Policy {
 pub struct Screen(pub Arc<Mutex<Policy>>);
 
 impl Gate for Screen {
-    fn screen<'a>(&'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>) -> BoxFuture<'a, Screened> {
+    fn screen<'a>(
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, task: Option<&'a str>,
+    ) -> BoxFuture<'a, Screened> {
         async move {
             let facts = {
                 let policy = self.0.lock().unwrap();
@@ -91,17 +94,20 @@ impl Gate for Screen {
                     None => return Screened::Ask(None),
                 }
             };
-            let Facts { choices, rules, latest } = facts;
+            let Facts { choices, ref rules, ref latest } = facts;
             let mut judgment = None;
             if choices.needs_check() {
                 let written = written(&request.input);
                 let question =
-                    permissions::question(&request.tool, request.about.as_deref(), &written, &rules, latest.as_deref());
+                    permissions::question(&request.tool, request.about.as_deref(), &written, rules, task.or(latest.as_deref()));
                 judgment = Some(match timeout(CHECK, agent.judge(question, permissions::schema())).await {
                     Err(_) => Err("it took too long.".into()),
                     Ok(Err(error)) => Err(error.to_string()),
-                    Ok(Ok(answer)) => permissions::judgment(&answer, &rules),
+                    Ok(Ok(answer)) => permissions::judgment(&answer, rules),
                 });
+            }
+            if task.is_some() && self.0.lock().unwrap().facts(folder, request).as_ref() != Some(&facts) {
+                return Screened::Ask(Some("The bot’s permissions or conversation changed during the check.".into()));
             }
             permissions::decide(choices, judgment)
         }

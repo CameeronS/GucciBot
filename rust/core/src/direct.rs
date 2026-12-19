@@ -53,7 +53,9 @@ pub trait Agent: Send + Sync {
 pub trait Gate: Send + Sync {
     /// `folder` is the thread's, which tells whose it is from its first turn on. `agent` is the one the thread runs
     /// with, for a check.
-    fn screen<'a>(&'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>) -> BoxFuture<'a, Screened>;
+    fn screen<'a>(
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, task: Option<&'a str>,
+    ) -> BoxFuture<'a, Screened>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +72,8 @@ pub struct Opening {
     pub is_resuming: bool,
     pub folder: PathBuf,
     pub model: BrainModel,
-    /// It may use these and the web. Everything else is asked about.
-    pub tools: Arc<dyn Tools>,
+    /// Chats may use these and the web. None for a one-off task, which may use neither.
+    pub tools: Option<Arc<dyn Tools>>,
 }
 
 /// What T3Bot itself offers an agent to call, without a server or a port.

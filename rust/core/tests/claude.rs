@@ -51,7 +51,7 @@ impl Fake {
             is_resuming: false,
             folder: self.folder.path().into(),
             model: model("claude-sonnet-5-5", Some("effort=low")),
-            tools,
+            tools: Some(tools),
         }
     }
 
@@ -211,6 +211,55 @@ async fn a_bot_asks_about_everything_but_its_tools_and_the_web() {
     {
         assert!(arguments.contains(&argument.into()), "{argument}");
     }
+}
+
+#[tokio::test]
+async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
+    let fake = Fake::new(&["hello", &call("t3_code"), "> answer", r#"< {"type":"system","subtype":"init"}"#]);
+    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let mut session = fake.claude.open(opening).await.unwrap();
+    assert_eq!(next(&mut session).await, Some(Happening::Began));
+    let heard = fake.heard(session).await;
+    assert_eq!(answer(&heard, "t3_code")["subtype"], "error");
+    let hello: Value = serde_json::from_str(&fake.lines("heard")[0]).unwrap();
+    assert_eq!(hello["request"]["sdkMcpServers"], json!([]));
+    assert_eq!(hello["request"]["hooks"]["PreToolUse"][0]["matcher"], "Bash|PowerShell");
+    let args = fake.lines("arguments");
+    assert!(args.contains(&"--no-session-persistence".into()));
+    assert!(args.contains(&"--safe-mode".into()));
+    let settings = args.windows(2).find(|pair| pair[0] == "--settings").unwrap();
+    let settings: Value = serde_json::from_str(&settings[1]).unwrap();
+    let tools = args.iter().find_map(|arg| arg.strip_prefix("--tools=")).unwrap();
+    assert_eq!(settings["permissions"]["ask"], json!(tools.split(',').collect::<Vec<_>>()));
+    assert!(tools.contains("Bash") && tools.contains("Read"));
+    assert!(args.contains(&"--strict-mcp-config".into()));
+    assert!(args.windows(2).any(|pair| pair == ["--setting-sources", ""]));
+    assert!(args.windows(2).any(|pair| pair == ["--permission-mode", "manual"]));
+    assert!(!args.iter().any(|arg| arg.starts_with("--allowedTools") || arg.contains("Web")));
+}
+
+#[tokio::test]
+async fn dropping_a_task_during_the_handshake_ends_its_program() {
+    use t3bot_core::{client::T3Client, direct::threads::Direct, provider::NewThread};
+
+    let fake = Fake::new(&["! exec sleep 60"]);
+    let t3 = T3Client::new(Some(env::current_exe().unwrap())).unwrap();
+    let direct = Direct::new(Arc::new(fake.claude.clone()), t3, fake.folder.path());
+    let model = model("claude-sonnet-5-5", None);
+    let new = NewThread { folder: fake.folder.path(), title: "Max", model: &model, message: "Check it" };
+    let mut task = Box::pin(direct.run_task(new, "Check it", Arc::new(|_| {})));
+    let started = async {
+        while !fake.folder.path().join("pid").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        result = &mut task => panic!("unexpected task result {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), started) => result.unwrap(),
+    }
+    drop(task);
+    assert!(!fake.is_running().await);
+    assert!(!direct.busy());
 }
 
 #[tokio::test]
@@ -518,7 +567,7 @@ async fn live() {
     let toolbox = Arc::new(Toolbox::default());
     let opening = |conversation: &str, is_resuming| {
         let (conversation, model, tools) = (conversation.into(), model.clone(), toolbox.clone());
-        Opening { conversation, is_resuming, folder: path.clone(), model, tools }
+        Opening { conversation, is_resuming, folder: path.clone(), model, tools: Some(tools) }
     };
     let words = |all: &[Happening]| -> String {
         println!("{all:?}");
