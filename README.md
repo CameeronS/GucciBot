@@ -119,8 +119,14 @@ straight on the Claude Code or Codex on this computer instead.
 - Install Claude Code or Codex and sign in to it in a terminal first. T3Bot uses that sign-in and never reads or keeps it.
 - You still need T3 Code. Threads your bots start run there, and the bots need the
   [direct connection](#make-it-fast) to see and start them.
-- When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the request with **Allow once** and
-  **Decline**. With Codex, bots can't run commands themselves.
+- When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the exact request with **Deny**,
+  **Always allow** and **Allow once**. Deny keeps the bot from asking for the same until you write to it again. Always
+  allow saves a rule in the bot's **Rules**, where you can switch it off or remove it. With Codex, bots can't run commands
+  themselves.
+- **Settings → General → Computer** decides what bots may do on this computer: **Ask every time** (the default),
+  **Always allow** or **Never allow**. With Always allow, a quick model check lets routine commands through and asks
+  you about the rest. It's a judgment, not a guarantee. A rule like "Ask before deleting files" always makes the bot ask
+  you first.
 - Bots on Claude Code or Codex don't sync between your computers.
 - Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet. **New Conversation** starts over everywhere.

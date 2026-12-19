@@ -76,8 +76,18 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
   that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.
-- A bot may use those tools and the web. For anything else the window shows the whole request with **Allow once** and
-  **Decline**.
+- A bot may use those tools and the web. For anything else the window shows the whole request with **Deny**, **Always
+  allow** and **Allow once**. Answers are clicks only: a spoken yes couldn't say which command it's for.
+- A gate sees each request first (`core/src/permissions.rs`, `app/src/bot/permissions.rs`). It goes by **Settings →
+  General → Computer**: **Ask every time** (the default), **Always allow** or **Never allow**. A check asks the bot's own
+  agent, with no tools and nothing kept (Claude Code with haiku, Codex with low effort, about 3 and 5 seconds), when the
+  choice is Always allow or the request matches one the user always allows. It lets routine things through, asks about
+  the rest and blocks what's clearly harmful. It's a model's judgment, not a guarantee, so a check that fails or takes
+  over 20 seconds asks the user, and a rule that says to ask first always asks. While the gate decides, the user sees
+  nothing and the bot isn't said to wait for them.
+- **Deny** tells the agent not to try the same again, and the gate denies anything like it until the user writes to the
+  bot again. **Always allow** saves the request's command by its program and subcommand, such as `git status`, or exactly
+  as it is when it does more than one thing.
 - With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
@@ -137,6 +147,10 @@ The user can also ask the bot, by voice or typing. It only proposes the change w
 the user itself, out loud and with **Approve** and **Decline**. Only the user's own yes or a click carries it out, as
 with deleting bots. A bot can't start a change while it answers another bot, and nothing another bot says answers the
 question. `core/src/rules.rs` has the rules, and `app/src/bot/rules.rs` carries out the changes.
+
+A bot on Claude Code or Codex may also have the user's **Always allow** entries among its rules. The Rules panel lists
+them apart, to switch off or remove. They aren't sent to the bot, can't be edited and don't change the numbers of the
+other rules. An ordinary rule like "Ask before deleting files" is an Ask first rule: the check finds it and the bot asks.
 
 ## Rounds
 
