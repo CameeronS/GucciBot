@@ -6,7 +6,7 @@ import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
 import { Tagged } from "./tags.js";
 
@@ -106,7 +106,8 @@ function Main({ view: now, open }) {
             </div>`
             : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
-                <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button></div>`
+                <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
+                <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
@@ -145,12 +146,8 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
           </button>`}
       <div class="call" data-tauri-drag-region>
         ${!compact && showsLevel && html`<${SoundLevel} bot=${caller ?? bot} title=${view.status} />`}
-        ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
-            : phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
-            : view.isDictating ? appearance && html`<${DictationControls} view=${view} size=${30} />`
-            : appearance ? null
-            : !view.hasMicrophone ? html`<${MicrophoneButton} size=${30} />`
-            : html`<button class="start" aria-label="Start Hands-free" title="Start a hands-free call" disabled=${!view.isUsable} onClick=${() => act("startCall")}><${Icon} name="phone" size=${12} />${!compact && "Hands-free"}</button>`}
+        ${!view.isHandsFree && phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
+            : view.isDictating && appearance && html`<${DictationControls} view=${view} size=${30} />`}
       </div>
       ${children}
       ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`

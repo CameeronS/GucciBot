@@ -80,7 +80,7 @@ nav .new { width: auto; min-width: 0; flex: 1; padding-right: 0; white-space: no
 nav .new .icon, .preferences .icon { width: 30px; }
 .preferences { color: var(--tool); margin-top: 6px; }
 nav button:disabled { opacity: 0.52; }
-nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .contact:hover:enabled, .disclosure:hover { background: var(--hover); }
+nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .disclosure:hover { background: var(--hover); }
 nav .bot[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
 nav button:active:enabled, .tool:active:enabled { opacity: .7; }
 /* Groups, and teams in a box of their own. A bot's face is in the same place in all of them. */
@@ -140,8 +140,6 @@ header { position: relative; flex: none; height: 50px; display: flex; align-item
 .compact .who.fixed { width: 51px; }
 .compact .who .level { width: 100%; height: 11px; }
 .start { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 30px; padding: 0 10px; border-radius: 9px; justify-content: center; font: 600 12px/30px system-ui; white-space: nowrap; background: var(--selected); color: var(--accent); }
-.start .icon { margin: 0 -2px; }
-.compact .start { padding: 0; }
 .start:hover { filter: brightness(.96); }
 .start:active { opacity: .7; }
 .start:disabled { opacity: .5; }
@@ -309,9 +307,10 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .box::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--card-edge); border-radius: inherit; pointer-events: none; }
 .box:focus-within::after { border-color: light-dark(#cbd4e4, #485167); }
 .box.dropping::after { border: 2px solid var(--primary); }
-.controls .round:not(.prominent, :last-child) { background: transparent; color: var(--tool); }
-.controls .round:hover:enabled { background: var(--hover); }
+.controls > .round:not(.prominent, :last-child) { background: transparent; color: var(--tool); }
+.controls .round:hover:enabled:not(.red) { background: var(--hover); }
 .controls .round.prominent { background: var(--primary); color: white; }
+.controls .round.prominent.voice { background: var(--strong); color: var(--on-strong); }
 .controls .round:last-child:disabled { background: var(--selected); color: var(--accent); opacity: .7; }
 .writing { position: relative; margin: 5.5px 7px -0.5px; font: 15px/18px system-ui; min-height: 20px; }
 .writing textarea { display: block; width: 100%; height: 20px; min-height: 20px; padding: 0; border: 0; resize: none; background: none; overflow-y: auto; scrollbar-width: none; cursor: text; -webkit-user-select: text; user-select: text; }
@@ -324,15 +323,10 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .writing span { position: absolute; inset: 0; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .controls { display: flex; align-items: center; gap: 6px; }
 .controls > i { flex: 1; margin-left: -6px; }
-.contact { display: flex; align-items: center; gap: 5px; min-width: 0; height: 32px; padding: 0 7px; border-radius: 16px; font-weight: 500; color: var(--quiet); }
-.contact > :first-child { margin: 0 1px 0 0.5px; }
-.contact > :last-child { margin: 0 -2px 0 -1.5px; transform: translateX(calc(-1 * var(--spare, 0px))); }
-.contact.chosen { color: var(--accent); background: var(--selected); }
-.contact.chosen > :first-child { margin: 0 -2.5px 0 -3px; }
-.contact:disabled { opacity: 0.5; }
 .try { align-self: center; margin-bottom: 28px; }
 div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .elsewhere { margin: 0 24px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--quiet); }
+.elsewhere > :first-child { margin-right: auto; }
 .elsewhere .push { flex: 0 1 auto; min-width: 96px; }
 .elsewhere .push span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
