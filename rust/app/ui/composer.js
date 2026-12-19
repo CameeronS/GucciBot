@@ -4,7 +4,7 @@ import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { Dialog, DictationControls, grow, isDirect, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
-import { useTags } from "./tags.js";
+import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
 const most = 108;
@@ -16,7 +16,11 @@ export function Composer({ view, bot, canAttach, open }) {
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
+  const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
+  const steer = (id) => act("steer", { bot: bot.id, id });
+  const canSteer = (images) => view.canSteer && (!images.length || isDirect(view));
+  const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
 
@@ -65,7 +69,9 @@ export function Composer({ view, bot, canAttach, open }) {
     // In WebKit the Enter that ends a composition comes after it, and only has this old code to tell.
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    if (canSend) act("submit");
+    if (!canSend) return;
+    if ((event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
+    else act("submit", { bot: bot.id });
   };
   const paste = (event) => {
     const images = [...event.clipboardData.files].filter((it) => it.type.startsWith("image/"));
@@ -75,6 +81,20 @@ export function Composer({ view, bot, canAttach, open }) {
   };
 
   return html`<div class="composer">
+    ${draft.queued.length > 0 && html`<section class="queue" aria-label="Queued messages">
+      <div><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
+        ${draft.isPaused && html`<button onClick=${() => act("resumeQueue", { bot: bot.id })}>Resume</button>`}
+      </div>
+      ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
+        <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
+        ${draft.steering === id ? html`<${Spinner} size=${16} label="Sending message" />`
+          : html`${canSteer(images) && html`<button onClick=${() => steer(id)}>Send now</button>`}
+            <button disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
+              title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
+              onClick=${() => { act("editQueued", { id }); field.current.focus(); }}>Edit</button>
+            <button onClick=${() => act("removeQueued", { id })}>Remove</button>`}
+      </div>`)}
+    </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${() => openWindow("settings")}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Choose a thread on this ${isMac ? "Mac" : "computer"} to send images.</div>`}
@@ -82,6 +102,7 @@ export function Composer({ view, bot, canAttach, open }) {
       ${tags.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
+        <${Mirror} field=${field} text=${shown} bots=${view.bots} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${tags.field} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
@@ -90,9 +111,10 @@ export function Composer({ view, bot, canAttach, open }) {
         ${(view.contacts.length > 0 || contact) && html`<${ContactPicker} view=${view} bot=${bot} />`}
         <i />
         ${view.isDictating ? html`<${DictationControls} view=${view} />`
-          : view.phase.is === "thinking" || view.phase.is === "speaking" ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
-          : html`${view.canDictate && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" onClick=${() => act("startDictation")} />`}
-            <${Round} icon="up" kind=${canSend ? "prominent" : ""} label="Send Message" help="Send Message (Return)" disabled=${!canSend} onClick=${() => act("submit")} />`}
+          : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
+              : view.canDictate && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" onClick=${() => act("startDictation")} />`}
+            ${(!busy || !isEmpty) && html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label=${busy ? "Queue Message" : "Send Message"}
+              help=${busy ? queueHelp : "Send Message (Return)"} disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`}`}
       </div>
     </div>
   </div>`;

@@ -38,6 +38,16 @@ pub struct Started {
 pub struct Snapshot {
     pub thread: ThreadState,
     pub messages: Vec<Message>,
+    /// Its latest turns, or none when only `thread` says how it's going.
+    #[serde(default)]
+    pub runs: Vec<Run>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub run_id: String,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -219,6 +229,11 @@ impl Provider for T3Client {
             images: is_connected,
             asks_here: false,
         }
+    }
+
+    fn can_steer(&self, _thread: &ThreadRef, has_images: bool) -> bool {
+        // Only t3_thread_send takes a mode. Attachments have their own endpoint.
+        self.connection.is_some() && !has_images
     }
 
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {

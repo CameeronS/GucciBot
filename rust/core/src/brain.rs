@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
@@ -10,17 +10,18 @@ use futures_util::{
     future::{BoxFuture, Shared},
 };
 use jiff::{SignedDuration, Timestamp};
+use tokio::sync::mpsc::UnboundedReceiver;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::{
     Error, Result,
     brain_model::BrainModel,
     chat_image::{self, ChatImage},
-    client::{Message, Question, Snapshot, Started, ThreadState},
+    client::{Message, Question, Run, Snapshot, Started, ThreadState},
     connection::{Mode, T3Connection},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
-    provider::{Capabilities, NewThread, Provider},
+    provider::{Capabilities, Continuation, NewThread, Provider},
     roster::{ORIGINAL_NAME, Profile, Team},
     rules::{self, Rule},
     speech_text::SentenceFeed,
@@ -106,6 +107,15 @@ impl Ending {
             _ => Ending::Stopped,
         }
     }
+
+    /// How a turn ended that isn't the thread's latest anymore, or nothing while it goes on.
+    fn of_earlier(run: &Run) -> Option<Self> {
+        match run.status.as_str() {
+            "completed" => Some(Ending::Finished),
+            "failed" | "interrupted" | "cancelled" | "rolled_back" => Some(Ending::Stopped),
+            _ => None,
+        }
+    }
 }
 
 /// What another bot gave back.
@@ -150,6 +160,16 @@ impl Outcome {
 pub enum Event {
     /// T3 Code has accepted the typed message and all its images. The editor can clear the draft.
     Submitted,
+    /// The current run can take another message.
+    CanSteer(bool),
+    /// The provider is about to receive this queued message.
+    Steering(String),
+    /// The message was accepted. These are all the reply lines up to the point where it was sent.
+    Steered(String, Vec<Line>, Input),
+    /// It was never sent. Leave it in the queue.
+    SteerQueued(String),
+    /// It may have arrived. Don't send it again automatically.
+    SteerFailed(String, String),
     Sentence(String),
     /// It is writing down a message for a thread, so there will be nothing to say for a moment.
     PassingOn,
@@ -171,6 +191,15 @@ pub enum Input {
     #[default]
     Spoken,
     Typed(Vec<ChatImage>),
+}
+
+/// One queued message the user wants the agent to see during this reply.
+#[derive(Debug, Clone)]
+pub struct Steer {
+    pub id: String,
+    pub text: String,
+    pub input: Input,
+    pub contact: Option<Contact>,
 }
 
 impl Input {
@@ -262,14 +291,18 @@ struct RecentImages(VecDeque<(String, Vec<ChatImage>)>);
 impl RecentImages {
     fn add(&mut self, run: &str, images: &[ChatImage]) {
         self.0.retain(|(known, _)| known != run);
+        self.append(run, images);
+    }
+
+    fn append(&mut self, run: &str, images: &[ChatImage]) {
         self.0.push_back((run.into(), images.to_vec()));
         while self.0.iter().flat_map(|(_, images)| images).map(|image| image.data.len()).sum::<usize>() > MAX_IMAGE_BYTES {
             self.0.pop_front();
         }
     }
 
-    fn get(&self, run: &str) -> Vec<ChatImage> {
-        self.0.iter().find(|(known, _)| known == run).map(|(_, images)| images.clone()).unwrap_or_default()
+    fn get(&self, run: &str, newer: usize) -> Vec<ChatImage> {
+        self.0.iter().rev().filter(|(known, _)| known == run).nth(newer).map(|(_, images)| images.clone()).unwrap_or_default()
     }
 }
 
@@ -377,6 +410,10 @@ impl Brain {
         self.client().can()
     }
 
+    pub fn can_steer(&self, input: &Input) -> bool {
+        !self.is_signed_out() && self.thread().is_some_and(|thread| self.client().can_steer(&thread, !input.images().is_empty()))
+    }
+
     fn client(&self) -> Arc<dyn Provider> {
         self.state().client.clone()
     }
@@ -457,7 +494,7 @@ impl Brain {
                 self.state().is_archived = is_archived;
                 if self.taught().as_ref() != Some(&lesson) {
                     let sent = self.deliver(&thread, format!("Your instructions changed.\n\n{instructions}"), false, &[]).await?;
-                    self.follow(sent, &mut |_| ()).await?;
+                    self.follow(sent, None, &mut |_| ()).await?;
                     self.state().taught = Some(lesson);
                     if self.is_signed_out() {
                         return Err(Error::SignedOut);
@@ -483,7 +520,7 @@ impl Brain {
             let mut state = self.state();
             (state.thread_id, state.has_told_rules) = (Some(thread.clone()), false);
         }
-        self.follow(started, &mut |_| ()).await?;
+        self.follow(started, None, &mut |_| ()).await?;
         let mut state = self.state();
         state.taught = Some(lesson);
         if state.is_signed_out {
@@ -501,8 +538,23 @@ impl Brain {
         };
         let Some(thread) = thread else { return Ok(vec![]) };
         let messages = client.show(&self.at(&thread), 60).await.map_err(|error| self.seen_afar(error))?.messages;
+        // Several messages with images can now share a run. Count from the end since either history or
+        // the preview cache may have dropped older messages.
+        let mut remaining = HashMap::new();
+        for message in &messages {
+            if message.role == "user"
+                && message.text.contains(IMAGE_MARKER)
+                && let Some(run) = &message.run_id
+            {
+                *remaining.entry(run.clone()).or_insert(0usize) += 1;
+            }
+        }
         let state = self.state();
-        Ok(conversation(messages, |run| state.recent_images.get(run)))
+        Ok(conversation(messages, |run| {
+            let count = remaining.get_mut(run).unwrap();
+            *count -= 1;
+            state.recent_images.get(run, *count)
+        }))
     }
 
     /// What this bot, called `name`, said and did lately and what it's doing now, for another bot to tell the user
@@ -510,7 +562,8 @@ impl Brain {
     pub async fn digest(&self, name: &str) -> Result<String> {
         let Some(thread) = self.state().thread_id.clone() else { return Ok(format!("{name} hasn't talked with anyone yet.")) };
         let place = self.at(&thread);
-        let Snapshot { thread: now, messages } = self.client().show(&place, 60).await.map_err(|error| self.seen_afar(error))?;
+        let Snapshot { thread: now, messages, .. } =
+            self.client().show(&place, 60).await.map_err(|error| self.seen_afar(error))?;
         let doing = match Ending::of(&now) {
             Ending::Asking => self.question(&place).await,
             _ if ["running", "starting", "queued", "preparing"].contains(&now.status.as_str()) => {
@@ -590,26 +643,33 @@ impl Brain {
         (state.thread_id, state.is_ready, state.told_overview) = (None, false, None);
     }
 
-    /// Sends the bot something to act on, with the user's rules as they are now at the end.
-    async fn send(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
-        let rules = {
-            let mut state = self.state();
-            let rules = state.rules.clone();
-            // Even when this fails or is dropped, the message may have arrived.
-            state.has_told_rules |= rules.is_some();
-            rules.or_else(|| state.has_told_rules.then(|| NO_RULES.into()))
+    /// The user's rules as they are now, for the end of a message the bot acts on, and whether it says they're gone.
+    fn rules_block(&self) -> (String, bool) {
+        let mut state = self.state();
+        let (rules, is_gone) = match state.rules.clone() {
+            Some(rules) => {
+                state.has_told_rules = true;
+                (rules, false)
+            }
+            // Until the bot has heard it once.
+            None if state.has_told_rules => (NO_RULES.into(), true),
+            None => return (String::new(), false),
         };
-        if let Some(rules) = &rules {
-            message += &format!("\n\n[{RULES_HEADING}]\n{rules}");
-        }
-        let sent = self.deliver(thread, message, cutting_in, images).await?;
-        if rules.as_deref() == Some(NO_RULES) {
+        (format!("\n\n[{RULES_HEADING}]\n{rules}"), is_gone)
+    }
+
+    /// Sends the bot something to act on, with the user's rules as they are now at the end.
+    async fn send(&self, thread: &str, message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+        let (rules, is_gone) = self.rules_block();
+        let sent = self.deliver(thread, message + &rules, cutting_in, images).await?;
+        if is_gone {
             self.state().has_told_rules = false;
         }
         Ok(sent)
     }
 
-    async fn deliver(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+    /// Makes sure a message can reach the thread.
+    async fn open(&self, thread: &str) -> Result<ThreadRef> {
         let (client, is_archived, is_elsewhere) = {
             let state = self.state();
             (state.client.clone(), state.is_archived, state.is_elsewhere)
@@ -617,14 +677,19 @@ impl Brain {
         if is_elsewhere {
             self.check_afar(thread).await?;
         }
-        let thread = &self.at(thread);
+        let thread = self.at(thread);
         if is_archived {
             // It may have been reopened already. If not, sending says what's wrong.
             if client.can().archives {
-                let _ = client.archive(thread, false).await;
+                let _ = client.archive(&thread, false).await;
             }
             self.state().is_archived = false;
         }
+        Ok(thread)
+    }
+
+    async fn deliver(&self, thread: &str, mut message: String, cutting_in: bool, images: &[ChatImage]) -> Result<Started> {
+        let thread = &self.open(thread).await?;
         self.state().last_active = Timestamp::now();
         if !images.is_empty() {
             message += &format!("{IMAGE_MARKER}{}", images.len());
@@ -648,13 +713,17 @@ impl Brain {
     /// T3 Code puts an agent to sleep after two quiet minutes, and waking it takes seconds. Call this
     /// when the user starts talking, so it wakes while they speak instead of while they wait.
     pub async fn wake_if_asleep(&self) {
-        let thread = {
+        let asleep = || {
             let state = self.state();
             let is_quiet = Timestamp::now().duration_since(state.last_active) > QUIET;
             state.thread_id.clone().filter(|_| state.is_ready && is_quiet)
         };
-        if let Some(thread) = thread {
-            let _ = self.deliver(&thread, WAKE_UP.into(), false, &[]).await;
+        let Some(thread) = asleep() else { return };
+        let Ok(thread) = self.open(&thread).await else { return };
+        // What the user said may have been sent meanwhile, and then this would only get in the way of the reply.
+        if asleep().is_some() {
+            self.state().last_active = Timestamp::now();
+            let _ = self.client().send(&thread, WAKE_UP, Mode::Queue, &[]).await;
         }
     }
 
@@ -662,27 +731,57 @@ impl Brain {
     pub async fn ask(
         &self, text: &str, input: &Input, context: Context<'_>, mut on_event: impl FnMut(Event) + Send,
     ) -> Result<Outcome> {
-        match self.ask_once(text, input, &context, &mut on_event).await {
+        let sent = self.ask_start(text, input, context, &mut on_event).await?;
+        self.follow(sent, None, &mut on_event).await
+    }
+
+    /// Like `ask`, but keeps listening for messages to send into the same turn.
+    pub async fn ask_steerable(
+        &self, text: &str, input: &Input, context: Context<'_>, steers: &mut UnboundedReceiver<Steer>,
+        mut on_event: impl FnMut(Event) + Send,
+    ) -> Result<Outcome> {
+        let sent = self.ask_start(text, input, context, &mut on_event).await?;
+        self.follow(sent, Some(steers), &mut on_event).await
+    }
+
+    async fn ask_start(
+        &self, text: &str, input: &Input, context: Context<'_>, on_event: &mut (impl FnMut(Event) + Send),
+    ) -> Result<Started> {
+        match self.ask_once(text, input, &context, on_event).await {
             // Agents clear away conversations nobody used for weeks. The message never got there.
             Err(Error::MissingThread(_)) if self.can().asks_here => {
                 {
                     let mut state = self.state();
                     (state.is_ready, state.told_overview) = (false, None);
                 }
-                self.ask_once(text, input, &context, &mut on_event).await
+                self.ask_once(text, input, &context, on_event).await
             }
             done => done,
         }
     }
 
     async fn ask_once(
-        &self, text: &str, input: &Input, context: &Context<'_>, mut on_event: impl FnMut(Event) + Send,
-    ) -> Result<Outcome> {
+        &self, text: &str, input: &Input, context: &Context<'_>, on_event: &mut (impl FnMut(Event) + Send),
+    ) -> Result<Started> {
         let thread = self.prepare().await?;
         let (is_answering, told_overview) = {
             let state = self.state();
             (state.is_answering, state.told_overview.clone())
         };
+        let message = Self::message(text, input, context, is_answering, told_overview.as_ref());
+        let unsent = Unsent(self);
+        let sent = self.send(&thread, message, context.interruption.is_some() && is_answering, input.images()).await?;
+        std::mem::forget(unsent);
+        if matches!(input, Input::Typed(_)) {
+            on_event(Event::Submitted);
+        }
+        if let Some(overview) = context.overview {
+            self.state().told_overview = Some(overview.key.clone());
+        }
+        Ok(sent)
+    }
+
+    fn message(text: &str, input: &Input, context: &Context<'_>, is_answering: bool, told_overview: Option<&String>) -> String {
         let mut message = text.to_string();
         if let Input::Typed(images) = input {
             if text.is_empty() {
@@ -697,7 +796,7 @@ impl Brain {
         }
         let mut add = |heading: &str, block: &str| message += &format!("\n\n[{heading}]\n{block}");
         if let Some(overview) = context.overview {
-            let is_old = told_overview.as_ref() == Some(&overview.key);
+            let is_old = told_overview == Some(&overview.key);
             add(OVERVIEW_HEADING, if is_old { "Nothing changed since the last block." } else { &overview.text });
         }
         if let Some(contact) = context.talking_to {
@@ -740,16 +839,7 @@ impl Brain {
             }
             None => {}
         }
-        let unsent = Unsent(self);
-        let sent = self.send(&thread, message, context.interruption.is_some() && is_answering, input.images()).await?;
-        std::mem::forget(unsent);
-        if matches!(input, Input::Typed(_)) {
-            on_event(Event::Submitted);
-        }
-        if let Some(overview) = context.overview {
-            self.state().told_overview = Some(overview.key.clone());
-        }
-        self.follow(sent, &mut on_event).await
+        message
     }
 
     /// Passes the user's words on to one of their threads.
@@ -822,7 +912,7 @@ impl Brain {
         let began = Timestamp::now();
         while outcome.ending == Ending::Working && Timestamp::now().duration_since(began) < LATER {
             let Some(later) = self.later_turn(outcome.run.as_deref()).await? else { break };
-            outcome = outcome.then(self.follow(later, &mut |_| ()).await?);
+            outcome = outcome.then(self.follow(later, None, &mut |_| ()).await?);
         }
         Ok(outcome)
     }
@@ -866,14 +956,18 @@ impl Brain {
     ) -> Result<Outcome> {
         let thread = self.prepare().await?;
         let sent = self.send(&thread, message, false, images).await?;
-        self.follow(sent, on_event).await
+        self.follow(sent, None, on_event).await
     }
 
-    async fn follow(&self, started: Started, on_event: &mut (impl FnMut(Event) + Send)) -> Result<Outcome> {
-        let mut feed = SentenceFeed::default();
-        let (mut is_passing_on, mut has_asked) = (false, false);
+    async fn follow(
+        &self, started: Started, mut steers: Option<&mut UnboundedReceiver<Steer>>, on_event: &mut (impl FnMut(Event) + Send),
+    ) -> Result<Outcome> {
         let thread = self.at(&started.thread_id);
         let mut run = started.run_id;
+        let mut live = LiveReply::default();
+        let mut earlier: Option<Outcome> = None;
+        let mut next = None;
+        let (mut can_steer, mut has_asked) = (false, false);
         // Stays true when this fails or is dropped, so the next message knows the reply wasn't finished.
         self.state().is_answering = true;
         let began = Timestamp::now();
@@ -882,19 +976,46 @@ impl Brain {
             if self.is_signed_out() {
                 client = client.with_connection(None).unwrap_or(client);
             }
-            let Snapshot { thread: now, messages } = match client.show(&thread, 40).await {
+            // Read again after the user chose Steer. A question or the end of the run may have beaten them to it.
+            let steer = steers.as_deref_mut().and_then(|inbox| inbox.try_recv().ok());
+            let Snapshot { thread: now, messages, runs } = match client.show(&thread, 40).await {
                 // The message did arrive, so asking again would send it twice. Read the rest the slower way.
                 Err(Error::SignedOut) => {
                     self.state().is_signed_out = true;
+                    if can_steer {
+                        on_event(Event::CanSteer(false));
+                        can_steer = false;
+                    }
+                    if let Some(steer) = steer {
+                        on_event(Event::SteerQueued(steer.id));
+                    }
                     continue;
                 }
                 snapshot => snapshot.map_err(|error| self.seen_afar(error))?,
             };
             run = run.or_else(|| now.latest_run_id.clone());
-            let written = messages.iter().filter(|message| message.role == "assistant" && message.run_id == run);
-            let text = written.clone().map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
             let can = client.can();
             let is_waiting = now.pending_request_count.unwrap_or(0) > 0;
+            let is_current = now.latest_run_id == run;
+            let available = steers.is_some()
+                && is_current
+                && run.is_some()
+                && now.status == "running"
+                && !is_waiting
+                && next.is_none()
+                && !self.is_signed_out()
+                && client.can_steer(&thread, false);
+            if available != can_steer {
+                on_event(Event::CanSteer(available));
+                can_steer = available;
+            }
+            let steer = match steer {
+                Some(steer) if !available || !client.can_steer(&thread, !steer.input.images().is_empty()) => {
+                    on_event(Event::SteerQueued(steer.id));
+                    None
+                }
+                steer => steer,
+            };
             if is_waiting && can.asks_here && !has_asked {
                 on_event(Event::Asking);
             }
@@ -902,38 +1023,144 @@ impl Brain {
             // A question keeps the turn running, so it ends there too, or it would be followed for ever. The app can't
             // tell when it's answered in T3 Code.
             let is_asking = is_waiting && !can.asks_here;
-            let ended = now.latest_run_id == run
-                && (is_asking || ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str()));
-            let reply = orders::read(&text, ended);
-            feed.feed(&reply.speech, ended).into_iter().for_each(|sentence| on_event(Event::Sentence(sentence)));
-            if reply.is_passing_on && !is_passing_on {
-                is_passing_on = true;
-                on_event(Event::PassingOn);
-            }
-            let is_quick = {
-                let mut state = self.state();
-                state.last_active = Timestamp::now();
-                state.is_answering &= !ended;
-                can.is_quick
+            let previous = runs.iter().find(|it| Some(&it.run_id) == run.as_ref());
+            let mut ending = if is_current {
+                let is_over = ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str());
+                (is_asking || is_over).then(|| Ending::of(&now))
+            } else {
+                previous.and_then(Ending::of_earlier)
             };
-            if ended {
-                let display = written
-                    .flat_map(|message| lines(std::slice::from_ref(message), |_| vec![]))
-                    .filter(|line| line.kind == Kind::Reply)
-                    .collect();
-                return Ok(Outcome { display, text, ending: Ending::of(&now), orders: reply.orders, run, began });
+            // A replacement may take over before the old run's status catches up. A queued steer still waits.
+            if ending.is_none() && next.is_some() && now.latest_run_id == next {
+                let status =
+                    runs.iter().find(|it| Some(&it.run_id) == next.as_ref()).map_or(now.status.as_str(), |it| it.status.as_str());
+                if status != "queued" {
+                    ending = Some(Ending::Stopped);
+                }
+            }
+            let mut completed = if is_current { now.status == "completed" } else { ending == Some(Ending::Finished) };
+            if live.steered
+                && (ending.is_some() || !is_current)
+                && let Some(id) = &run
+            {
+                match client.continuation(&thread, id) {
+                    Some(Continuation::Pending) => ending = None,
+                    Some(Continuation::Next { run, completed_previous }) => {
+                        next = Some(run);
+                        completed = completed_previous;
+                        ending = Some(if completed { Ending::Finished } else { Ending::Stopped });
+                    }
+                    None => {}
+                }
+            }
+            let reply = live.read(&messages, &run, ending.is_some(), on_event);
+            self.state().last_active = Timestamp::now();
+            if let Some(ending) = ending {
+                let mut outcome = Outcome { display: live.display(), text: live.text, ending, orders: reply.orders, run, began };
+                if next.is_some() && !completed {
+                    outcome.orders.clear();
+                }
+                if let Some(previous) = earlier {
+                    outcome = previous.then(outcome);
+                }
+                if let Some(id) = next.take() {
+                    earlier = Some(outcome);
+                    run = Some(id);
+                    live = LiveReply::default();
+                    continue;
+                }
+                self.state().is_answering = false;
+                return Ok(outcome);
+            }
+            if let Some(Steer { id, text, input, contact }) = steer {
+                let context = Context { talking_to: contact.as_ref(), ..Context::default() };
+                let (rules, is_gone) = self.rules_block();
+                let mut message = Self::message(&text, &input, &context, true, None) + &rules;
+                let images = input.images();
+                if !images.is_empty() {
+                    message += &format!("{IMAGE_MARKER}{}", images.len());
+                }
+                on_event(Event::Steering(id.clone()));
+                match client.send(&thread, &message, Mode::Auto, images).await {
+                    Ok(sent) => {
+                        if is_gone {
+                            self.state().has_told_rules = false;
+                        }
+                        if let Some(id) = sent.run_id.as_ref().or(run.as_ref())
+                            && !images.is_empty()
+                        {
+                            self.state().recent_images.append(id, images);
+                        }
+                        if sent.run_id.is_some() && sent.run_id != run {
+                            next = sent.run_id;
+                        } else {
+                            live.steered = true;
+                        }
+                        // An unfinished sentence above the user's message mustn't appear again below it.
+                        for sentence in live.feed.feed(&reply.speech, true) {
+                            on_event(Event::Sentence(sentence));
+                        }
+                        let mut rows = earlier.as_ref().map(|previous| previous.display.clone()).unwrap_or_default();
+                        rows.extend(live.display());
+                        on_event(Event::Steered(id, rows, input));
+                    }
+                    Err(error) => {
+                        if error == Error::SignedOut {
+                            self.state().is_signed_out = true;
+                        }
+                        on_event(Event::SteerFailed(id, self.seen_afar(error).to_string()));
+                    }
+                }
+                continue;
             }
             // The t3 command takes a third of a second per check, which is pause enough.
             let is_long = Timestamp::now().duration_since(began) > SignedDuration::from_secs(15);
             let pause = if is_long {
                 1000
-            } else if is_quick {
+            } else if can.is_quick {
                 80
             } else {
                 0
             };
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
+    }
+}
+
+/// Each run has its own sentence stream and order boundaries. The next run's snapshot may omit this one's messages.
+#[derive(Default)]
+struct LiveReply {
+    feed: SentenceFeed,
+    messages: Vec<Message>,
+    text: String,
+    passing_on: bool,
+    steered: bool,
+}
+
+impl LiveReply {
+    fn read(
+        &mut self, messages: &[Message], run: &Option<String>, ended: bool, on_event: &mut impl FnMut(Event),
+    ) -> orders::Reply {
+        let written = messages.iter().filter(|message| message.role == "assistant" && &message.run_id == run);
+        if written.clone().next().is_some() {
+            self.messages = written.cloned().collect();
+            self.text = self.messages.iter().map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
+        }
+        let reply = orders::read(&self.text, ended);
+        self.feed.feed(&reply.speech, ended).into_iter().for_each(|sentence| on_event(Event::Sentence(sentence)));
+        if reply.is_passing_on && !self.passing_on {
+            self.passing_on = true;
+            on_event(Event::PassingOn);
+        }
+        reply
+    }
+
+    fn display(&self) -> Vec<Line> {
+        self.messages
+            .iter()
+            .flat_map(|message| lines(std::slice::from_ref(message), |_| vec![]))
+            .filter(|line| line.kind == Kind::Reply)
+            .collect()
     }
 }
 
@@ -1239,7 +1466,7 @@ fn received(message: &str) -> Option<(&str, &str)> {
 }
 
 /// A thread's messages as the user sees them, without the instructions the app sends by itself.
-fn conversation(mut messages: Vec<Message>, images: impl Fn(&str) -> Vec<ChatImage>) -> Vec<Line> {
+fn conversation(mut messages: Vec<Message>, images: impl FnMut(&str) -> Vec<ChatImage>) -> Vec<Line> {
     let hidden: HashSet<Option<String>> = messages
         .iter()
         .filter(|message| {
@@ -1278,7 +1505,7 @@ fn asking(thread: &ThreadRef, questions: &[Question]) -> String {
 }
 
 /// The conversation as the user sees it. `images` gives the pictures that went with a turn, if they're still here.
-pub fn lines(messages: &[Message], images: impl Fn(&str) -> Vec<ChatImage>) -> Vec<Line> {
+pub fn lines(messages: &[Message], mut images: impl FnMut(&str) -> Vec<ChatImage>) -> Vec<Line> {
     let mut lines: Vec<Line> = vec![];
     let mut news = None;
     for message in messages {
@@ -1296,7 +1523,7 @@ pub fn lines(messages: &[Message], images: impl Fn(&str) -> Vec<ChatImage>) -> V
             {
                 (body, count) = (&body[..marker], number);
             }
-            let attachments = message.run_id.as_deref().filter(|_| count > 0).map(&images).unwrap_or_default();
+            let attachments = message.run_id.as_deref().filter(|_| count > 0).map(&mut images).unwrap_or_default();
             // A typed caption can itself contain text such as "[Your name]" or a bot note.
             let typed = find_last(body, TYPED_MARKER);
             if typed.is_some() || (count > 0 && after(body, NO_CAPTION).is_some()) {
@@ -1364,9 +1591,9 @@ mod tests {
         recent.add("a", &[image(20), image(10)]);
         recent.add("b", &[image(30)]);
         recent.add("a", &[image(34)]);
-        assert_eq!([recent.get("a").len(), recent.get("b").len()], [1, 1]);
+        assert_eq!([recent.get("a", 0).len(), recent.get("b", 0).len()], [1, 1]);
         recent.add("c", &[image(1)]);
-        assert_eq!([recent.get("a").len(), recent.get("b").len(), recent.get("c").len()], [1, 0, 1]);
+        assert_eq!([recent.get("a", 0).len(), recent.get("b", 0).len(), recent.get("c", 0).len()], [1, 0, 1]);
     }
 
     #[cfg(feature = "direct")]
