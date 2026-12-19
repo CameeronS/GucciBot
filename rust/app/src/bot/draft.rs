@@ -8,7 +8,7 @@ use t3bot_core::{
 };
 
 use super::{Attachment, Bots, elsewhere};
-use crate::view::{Draft, Queued};
+use crate::view::{Draft, Queued, Steering};
 
 impl Draft {
     pub(super) fn is_empty(&self) -> bool {
@@ -27,7 +27,15 @@ impl Draft {
         self.revision += 1;
     }
 
+    pub(super) fn finish_steering(&mut self) {
+        if let Some(Steering::Sending(id)) = self.steering.take() {
+            self.remove_queued(&id);
+            self.problem = Some("The message may have arrived. Check the conversation before sending it again.".into());
+        }
+    }
+
     pub(super) fn pause_queue(&mut self) {
+        self.finish_steering();
         if let Some(message) = self.pending.take() {
             self.queued.insert(0, message);
         }
@@ -35,6 +43,9 @@ impl Draft {
     }
 
     pub(super) fn remove_queued(&mut self, id: &str) -> Option<Queued> {
+        if self.steering.as_ref().is_some_and(|steer| steer.id() == id) {
+            return None;
+        }
         let index = self.queued.iter().position(|message| message.id == id)?;
         let message = self.queued.remove(index);
         if self.queued.is_empty() {

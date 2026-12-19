@@ -18,6 +18,9 @@ export function Composer({ view, bot, canAttach, open }) {
   const isDictating = draft.dictation != null;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
+  const steer = (id) => act("steer", { bot: bot.id, id });
+  const canSteer = (images) => view.canSteer && (!images.length || isDirect(view));
+  const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
 
@@ -66,7 +69,9 @@ export function Composer({ view, bot, canAttach, open }) {
     // In WebKit the Enter that ends a composition comes after it, and only has this old code to tell.
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    if (canSend) act("submit", { bot: bot.id });
+    if (!canSend) return;
+    if ((event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
+    else act("submit", { bot: bot.id });
   };
   const paste = (event) => {
     const images = [...event.clipboardData.files].filter((it) => it.type.startsWith("image/"));
@@ -82,10 +87,12 @@ export function Composer({ view, bot, canAttach, open }) {
       </div>
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
         <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
-        <button disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
-          title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
-          onClick=${() => { act("editQueued", { id }); field.current.focus(); }}>Edit</button>
-        <button onClick=${() => act("removeQueued", { id })}>Remove</button>
+        ${draft.steering === id ? html`<${Spinner} size=${16} label="Sending message" />`
+          : html`${canSteer(images) && html`<button onClick=${() => steer(id)}>Send now</button>`}
+            <button disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
+              title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
+              onClick=${() => { act("editQueued", { id }); field.current.focus(); }}>Edit</button>
+            <button onClick=${() => act("removeQueued", { id })}>Remove</button>`}
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
@@ -106,7 +113,7 @@ export function Composer({ view, bot, canAttach, open }) {
           : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
               : view.canDictate && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" onClick=${() => act("startDictation")} />`}
             ${(!busy || !isEmpty) && html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label=${busy ? "Queue Message" : "Send Message"}
-              help=${busy ? "Queue Message (Return)" : "Send Message (Return)"} disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`}`}
+              help=${busy ? queueHelp : "Send Message (Return)"} disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`}`}
       </div>
     </div>
   </div>`;

@@ -299,7 +299,7 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .queue > div { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .queue > div + div { border-top: 1px solid var(--line); }
 .queue strong { font-size: 12px; color: var(--quiet); margin-right: auto; }
-.queue span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue svg { display: inline-block; vertical-align: -2px; }
 .queue button { color: var(--accent); font-size: 12px; padding-block: 5px; }
 .queue button:hover:enabled { text-decoration: underline; }

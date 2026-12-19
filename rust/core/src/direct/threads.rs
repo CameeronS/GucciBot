@@ -31,7 +31,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{Marker, history},
     orders::ThreadRef,
-    provider::{Capabilities, NewThread, Provider},
+    provider::{Capabilities, Continuation, NewThread, Provider},
 };
 
 const QUEUED: &str = "queued";
@@ -158,6 +158,8 @@ struct Pending {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(skip)]
+    is_leftover: bool,
     id: String,
     status: String,
 }
@@ -529,7 +531,7 @@ impl Direct {
         let prefix = user_words(&text).and_then(|_| Self::prefix(state, id));
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
-        thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into() });
+        thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into(), is_leftover: false });
         let mut prompt = String::new();
         if thread.saved.pending.is_some() {
             thread.program = Program::Closed;
@@ -763,8 +765,8 @@ impl Direct {
     fn began_by_itself(&self, state: &mut State, id: &str) {
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
-        thread.saved.runs.push(Run { id: Uuid::new_v4().to_string(), status: RUNNING.into() });
-        thread.awaits_leftover = false;
+        let is_leftover = std::mem::take(&mut thread.awaits_leftover);
+        thread.saved.runs.push(Run { id: Uuid::new_v4().to_string(), status: RUNNING.into(), is_leftover });
         thread.since = since;
         thread.touch();
         state.changed(id);
@@ -898,6 +900,27 @@ impl Provider for Direct {
     fn can(&self) -> Capabilities {
         let other_computers = self.t3().can().other_computers;
         Capabilities { archives: true, other_computers, is_quick: true, images: true, asks_here: true }
+    }
+
+    fn can_steer(&self, thread: &ThreadRef, has_images: bool) -> bool {
+        self.is_own(thread) || self.t3().can_steer(thread, has_images)
+    }
+
+    fn continuation(&self, thread: &ThreadRef, run: &str) -> Option<Continuation> {
+        if thread.environment.is_some() {
+            return None;
+        }
+        let state = self.state.lock().unwrap();
+        let thread = state.threads.get(&thread.id)?;
+        let runs = &thread.saved.runs;
+        let index = runs.iter().rposition(|saved| saved.id == run)?;
+        match runs.get(index + 1) {
+            Some(next) if next.is_leftover => {
+                Some(Continuation::Next { run: next.id.clone(), completed_previous: runs[index].status == COMPLETED })
+            }
+            None if thread.awaits_leftover => Some(Continuation::Pending),
+            _ => None,
+        }
     }
 
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {
