@@ -66,7 +66,7 @@ pub use self::shortcut::joined;
 use self::{listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
 use crate::{
     view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
-    voice::Ears,
+    voice::{Ears, Progress},
 };
 
 const DEFAULT_VOICE: &str = "Harper";
@@ -739,12 +739,13 @@ impl Bots {
         }
         self.change().view.phase = Phase::Loading("Getting speech recognition ready…".into());
         let (load, models, later) = (self.setup.senses.load_ears.clone(), self.setup.models(), self.later.clone());
-        let progress = move |part: f64| {
+        let progress = move |Progress { part, bytes }| {
             let show = move |bots: &Rc<Bots>| {
                 // One that comes late must not bring this back.
                 if part < 1.0 && bots.now().ears.is_err() && matches!(bots.now().view.phase, Phase::Loading(_)) {
                     let percent = (part * 100.0) as u32;
-                    bots.change().view.phase = Phase::Loading(format!("Getting speech recognition ready… {percent}%"));
+                    let of = bytes.map_or(String::new(), |it| format!(" of {} MB", (it as f64 / 1e6).round()));
+                    bots.change().view.phase = Phase::Loading(format!("Getting speech recognition ready… {percent}%{of}"));
                 }
             };
             if let Some(later) = later.upgrade() {

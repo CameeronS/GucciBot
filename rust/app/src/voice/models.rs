@@ -14,6 +14,8 @@ use std::{
 use futures_util::{StreamExt, TryStreamExt, stream};
 use sha2::{Digest, Sha256};
 
+use super::Progress;
+
 struct File {
     url: String,
     to: PathBuf,
@@ -45,13 +47,13 @@ pub fn voice(models: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
         size: VOICE_SIZE,
         sha256,
     });
-    get(phonon.chain(voices).collect(), progress)?;
+    get(phonon.chain(voices).collect(), &|it| progress(it.part))?;
     Ok(folder)
 }
 
 /// Parakeet for sherpa-onnx, as a folder, and the weights of Silero's voice detection.
 #[cfg(any(windows, test))]
-pub fn ears(models: &Path, progress: &dyn Fn(f64)) -> Result<(PathBuf, PathBuf), String> {
+pub fn ears(models: &Path, progress: &dyn Fn(Progress)) -> Result<(PathBuf, PathBuf), String> {
     let parakeet = models.join("sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8");
     let archive = parakeet.with_extension("tar.bz2");
     let silero = models.join("silero-6.2.1.onnx");
@@ -87,7 +89,7 @@ pub fn once<T: ?Sized>(loaded: &Mutex<Option<Arc<T>>>, load: impl FnOnce() -> Re
     Ok(loaded.insert(load()?).clone())
 }
 
-fn get(mut files: Vec<File>, progress: &dyn Fn(f64)) -> Result<(), String> {
+fn get(mut files: Vec<File>, progress: &dyn Fn(Progress)) -> Result<(), String> {
     files.retain(|file| !file.to.exists());
     if files.is_empty() {
         return Ok(());
@@ -95,7 +97,7 @@ fn get(mut files: Vec<File>, progress: &dyn Fn(f64)) -> Result<(), String> {
     let (total, done) = (files.iter().map(|it| it.size).sum::<u64>(), Cell::new(0));
     let got = |size: usize| {
         done.set(done.get() + size as u64);
-        progress((done.get() as f64 / total as f64).min(1.0));
+        progress(Progress { part: (done.get() as f64 / total as f64).min(1.0), bytes: Some(total) });
     };
     let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30));
     let http = http.build().map_err(not_downloaded)?;
@@ -254,9 +256,9 @@ mod tests {
         let (folder, (address, asked)) = (tempfile::tempdir().unwrap(), serve());
         let seen = Cell::new(0.0);
         let urls = [format!("{address}/right"), format!("{address}/right")];
-        let progress = |done: f64| {
-            assert!(done > seen.get() && done <= 1.0);
-            seen.set(done);
+        let progress = |Progress { part, bytes }| {
+            assert!(part > seen.get() && part <= 1.0 && bytes == Some(10));
+            seen.set(part);
         };
         get(files(folder.path(), &urls), &progress).unwrap();
         assert_eq!((seen.get(), asked.load(Relaxed)), (1.0, 2));

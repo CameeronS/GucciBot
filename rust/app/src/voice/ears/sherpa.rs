@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
 use super::silero::{Silero, Stream};
-use crate::voice::{BLOCK, Ears, RATE, Sense, level, models};
+use crate::voice::{BLOCK, Ears, Progress, RATE, Sense, level, models};
 
 const LONGEST: usize = RATE * 40;
 
@@ -16,7 +16,7 @@ pub struct Sherpa {
 }
 
 impl Sherpa {
-    pub fn load(models: &Path, progress: &dyn Fn(f64)) -> Result<Self, String> {
+    pub fn load(models: &Path, progress: &dyn Fn(Progress)) -> Result<Self, String> {
         let (folder, silero) = models::ears(models, progress)?;
         let path = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
         let mut config = OfflineRecognizerConfig::default();

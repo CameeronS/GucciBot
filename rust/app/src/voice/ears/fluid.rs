@@ -5,9 +5,9 @@ use std::{
     ptr,
 };
 
-use crate::voice::{Ears, Sense};
+use crate::voice::{Ears, Progress, Sense};
 
-type Progress<'a> = &'a (dyn Fn(f64) + Sync);
+type Report<'a> = &'a (dyn Fn(Progress) + Sync);
 
 unsafe extern "C" {
     fn ears_load(context: *const c_void, progress: extern "C" fn(*const c_void, f64), problem: *mut *mut c_char) -> *mut c_void;
@@ -33,9 +33,9 @@ impl Drop for Object {
 pub struct Fluid(Object);
 
 impl Fluid {
-    pub fn load(progress: Progress) -> Result<Self, String> {
+    pub fn load(progress: Report) -> Result<Self, String> {
         extern "C" fn pass_on(context: *const c_void, done: f64) {
-            unsafe { (*context.cast::<Progress>())(done) }
+            unsafe { (*context.cast::<Report>())(Progress { part: done, bytes: None }) }
         }
         let mut problem = ptr::null_mut();
         let ears = unsafe { ears_load((&raw const progress).cast(), pass_on, &mut problem) };

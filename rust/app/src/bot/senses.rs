@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use futures_util::{FutureExt, future::LocalBoxFuture};
 
-use crate::voice::{Ears, Line, Voice, ears, line, speech};
+use crate::voice::{Ears, Line, Progress, Voice, ears, line, speech};
 
 pub struct Senses {
     pub elevenlabs: Option<Arc<crate::elevenlabs::ElevenLabs>>,
@@ -17,8 +17,8 @@ pub struct Senses {
 
 /// Gets the voice ready with the models in this folder, or says in plain words why it can't. May take minutes.
 pub type LoadVoice = Arc<dyn Fn(&Path) -> Result<Arc<dyn Voice>, String> + Send + Sync>;
-/// The same for the ears, and tells how far along it is, from 0 to 1.
-pub type LoadEars = Arc<dyn Fn(&Path, &(dyn Fn(f64) + Sync)) -> Result<Arc<dyn Ears>, String> + Send + Sync>;
+/// The same for the ears, and tells how far along it is.
+pub type LoadEars = Arc<dyn Fn(&Path, &(dyn Fn(Progress) + Sync)) -> Result<Arc<dyn Ears>, String> + Send + Sync>;
 
 impl Senses {
     pub fn real() -> Self {
