@@ -2,6 +2,7 @@
 //!
 //! It answers exactly as the Swift code in `Sources/T3BotCore` does. `rust/parity` holds it to that.
 
+mod agreement;
 pub mod brain;
 pub mod brain_model;
 pub mod chat_image;
@@ -22,6 +23,7 @@ pub mod pending;
 pub mod place;
 pub mod provider;
 pub mod roster;
+pub mod rules;
 pub mod shelf;
 pub mod sign_in;
 pub mod speech_text;

@@ -8,6 +8,7 @@ import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
+import { Proposal, Rules, RulesButton } from "./rules.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -30,6 +31,11 @@ function Main({ view: now, open }) {
   const make = () => setAppearance((current) => current ?? nextAppearance(view.bots));
   const cancel = () => setAppearance(null);
   const [leaving, setLeaving] = useState(null);
+  const [showsRules, setShowsRules] = useState(open === "rules"), isOnRules = showsRules && !isMaking;
+  const closeRules = () => {
+    setShowsRules(false);
+    document.querySelector(".rules-button")?.focus();
+  };
   const update = useUpdate();
   const showsSidebar = !compact && sidebar;
   const toggleSidebar = () => {
@@ -66,6 +72,11 @@ function Main({ view: now, open }) {
         cancel();
         return;
       }
+      if (isOnRules && event.key === "Escape") {
+        event.preventDefault();
+        closeRules();
+        return;
+      }
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "n" && event.shiftKey) view.isUsable && make();
@@ -88,11 +99,11 @@ function Main({ view: now, open }) {
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
-          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar}>
+          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} showsRules=${isOnRules} onRules=${() => (isOnRules ? closeRules() : setShowsRules(true))}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
-        <div class="conversation" inert=${isMaking}>
+        <div class="conversation" inert=${isMaking || isOnRules}>
           ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
@@ -100,6 +111,7 @@ function Main({ view: now, open }) {
               <button class="link" onClick=${() => openWindow("settings")}>Settings</button>
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
+          ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
               <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
@@ -111,6 +123,7 @@ function Main({ view: now, open }) {
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
+        ${isOnRules && html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closeRules} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
     </div>`;
@@ -118,7 +131,7 @@ function Main({ view: now, open }) {
 
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, children }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, showsRules, onRules, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
@@ -151,6 +164,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       </div>
       ${children}
       ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
+        <${RulesButton} bot=${bot} compact=${compact} isOpen=${showsRules} onClick=${onRules} />
         <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />

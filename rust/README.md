@@ -121,6 +121,18 @@ A bot that another one asked can ask its teammates too. The app brings it all th
 that asked first gets a single answer with everything in it. A message for a bot that already waits for that answer isn't
 sent, and after six messages between bots they stop until the user says something. `app/src/bot/ordering.rs` carries them.
 
+## Rules
+
+Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
+shows how many are on and opens the list, where the user adds, edits, removes and switches them on and off. Each one
+says who wrote it down and when. The ones that are on go along with every message to the bot's own thread, so a change
+counts from the next message.
+
+The user can also ask the bot, by voice or typing. It only proposes the change with a `(rule …)` line, and the app asks
+the user itself, out loud and with **Approve** and **Decline**. Only the user's own yes or a click carries it out, as
+with deleting bots. A bot can't start a change while it answers another bot, and nothing another bot says answers the
+question. `core/src/rules.rs` has the rules, and `app/src/bot/rules.rs` carries out the changes.
+
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
@@ -128,7 +140,7 @@ bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and 
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
 (Connect in settings) on each computer, and the computers linked in T3 Code.
 
-Name, job, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
+Name, job, rules, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
 teams themselves. The image is at most 256 pixels.
 The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
 T3Bot's own icon is the `app` face there, in the first color.

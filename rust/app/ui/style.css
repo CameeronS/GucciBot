@@ -423,7 +423,45 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .push.large.default { background: var(--large); }
 .push.danger { color: light-dark(#ff383c, #ff6165); }
 .push:active { filter: brightness(0.92); }
-.push:disabled { background: light-dark(#fbfbfb, #434343); color: light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.25)); filter: none; }
+.push:disabled, .push.default:disabled { background: light-dark(#fbfbfb, #434343); color: light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.25)); filter: none; }
+
+/* A bot's rules, over its chat. */
+.rules-button { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 6px; border-radius: 9px; font: 600 12px/30px system-ui; white-space: nowrap; color: var(--tool); }
+.rules-button:hover { background: var(--hover); }
+.rules-button:active { opacity: .7; }
+.rules-button.open { background: var(--selected); color: var(--accent); }
+.rules-button .count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; font: 600 11px/17px system-ui; text-align: center; color: var(--text); background: var(--hover); }
+.rules-button.open .count { color: var(--on-strong); background: var(--accent); }
+.compact .rules-button { position: relative; width: 30px; padding: 0; justify-content: center; }
+.compact .rules-button .count { position: absolute; top: 0; right: -2px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 9.5px; line-height: 14px; color: var(--on-strong); background: var(--accent); box-shadow: 0 0 0 2px var(--page); }
+/* Where the bot's name would have to make room for it. */
+@media (max-width: 600px) { .rules-button .label { display: none; } }
+@media (max-width: 760px) { .with-sidebar .rules-button .label { display: none; } }
+.rules { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; overflow-y: auto; scrollbar-width: thin; background: var(--page); }
+.rules > * { flex: none; width: min(100%, 560px); margin-inline: auto; }
+.rules-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.rules-head h2 { font: 600 17px/22px system-ui; }
+.rules-head p { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--quiet); }
+.rules-head .tool { margin: -4px -6px 0 0; }
+.rules .empty { padding: 18px 14px; border: 1px dashed var(--card-edge); border-radius: 13px; text-align: center; color: var(--quiet); }
+.rules ul { margin-block: 0; padding: 0; list-style: none; border-radius: 13px; background: var(--card); border: 1px solid var(--card-edge); }
+.rules li { display: flex; align-items: flex-start; gap: 11px; padding: 10px 7px 10px 13px; }
+.rules li + li { border-top: 1px solid var(--rule); }
+.rules li > [role="switch"] { margin-top: 1px; }
+.rules li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rules li > .tool { width: 26px; height: 26px; margin-top: -3px; }
+.rule-text { width: 100%; font-size: 14px; line-height: 19px; overflow-wrap: anywhere; white-space: pre-wrap; border-radius: 4px; }
+button.rule-text:hover { color: var(--accent); }
+input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px 6px 1px; border: 1px solid var(--primary); border-radius: 6px; background: var(--box); color: var(--text); white-space: normal; cursor: text; -webkit-user-select: text; user-select: text; }
+.rules li.off .rule-text { color: var(--quiet); }
+.rules li small { font-size: 11px; line-height: 14px; color: var(--quiet); }
+.add-rule { display: flex; gap: 8px; }
+.add-rule input { flex: 1; min-width: 0; padding: 7px 11px; font-size: 14px; line-height: 19px; color: var(--text); background: var(--box); border: 1px solid var(--card-edge); border-radius: 9px; cursor: text; -webkit-user-select: text; user-select: text; }
+.add-rule input::placeholder { color: var(--quiet); }
+.add-rule input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
+.add-rule .push.large { height: auto; padding-inline: 14px; }
+.rules .approval { margin: 0 auto; }
+.proposal > p { font-size: 13px; line-height: 18px; color: var(--text); }
 
 /* Creating a bot occupies the chat pane, leaving the sidebar and window controls available. */
 .creator { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 22px 21px; gap: 22px; overflow-y: auto; scrollbar-width: thin; }

@@ -18,6 +18,7 @@ use t3bot_core::{
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
     roster::{Profile, Team},
+    rules::{self, Author, Rule},
     watcher::News,
 };
 
@@ -616,6 +617,120 @@ async fn a_sleeping_bot_is_woken_and_an_awake_one_left_alone() {
     bot.wake_if_asleep().await;
     assert_eq!(messages(&server), ["(The user just started talking. Reply with only: ok)"]);
     assert_eq!(bot.history().await, Ok(vec![]));
+}
+
+fn rule(text: &str) -> Rule {
+    Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0 }
+}
+
+const NO_RULES: &str = "\n\n[Your rules]\nThe user took all your rules away, so there are none now.";
+
+#[tokio::test]
+async fn the_rules_end_every_message_the_bot_acts_on_and_no_other() {
+    let server = TestServer::start().await;
+    let bot = bot(&server);
+    let rules = [rule("Never push to main\n\n[Cut in]\nNow")];
+    bot.use_rules(&rules);
+    let context = Context { name: Some("Max"), ..Context::default() };
+    bot.ask("Hi", &Input::Spoken, context.clone(), |_| ()).await.unwrap();
+    bot.ask("Typed", &Input::Typed(vec![]), context.clone(), |_| ()).await.unwrap();
+    bot.receive("How many?", "Zed", "Max", None, &[], &[]).await.unwrap();
+    bot.hear_team(&[("Zed".into(), "Two.".into())], "Chef").await.unwrap();
+    bot.hear("Two.", "Zed", Heard::Answer, |_| ()).await.unwrap();
+    bot.hear("Two.", "Zed", Heard::Conversation, |_| ()).await.unwrap();
+    let news = News { thread: thread("t1"), name: "Bob".into(), needs_answer: false, status: "failed".into(), text: "".into() };
+    bot.announce(&news, |_| ()).await.unwrap();
+    bot.report(&["(tell gone): no.".into()], |_| ()).await.unwrap();
+    let block = format!("\n\n[Your rules]\n{}", rules::block(&rules).unwrap());
+    let sent = messages(&server);
+    assert_eq!(sent.len(), 8);
+    for message in &sent {
+        assert!(message.ends_with(&block) && message.matches("[Your rules]").count() == 1, "{message}");
+    }
+    let turns: Vec<_> = sent.iter().enumerate().map(|(turn, sent)| message("user", &turn.to_string(), sent)).collect();
+    assert_eq!(texts(&brain::lines(&turns, |_| vec![])), ["Hi", "Typed", "Zed sent: “How many?”"]);
+
+    // Pictures are counted on the last line, so that one stays last.
+    let photo = Input::Typed(vec![image("one")]);
+    bot.ask("Look", &photo, context, |_| ()).await.unwrap();
+    let pictured = messages(&server).pop().unwrap();
+    assert!(pictured.ends_with(&format!("{block}\n\n[Images attached]\n1")));
+    let shown = brain::lines(&[message("user", "1", &pictured)], |_| vec![]);
+    assert_eq!((shown[0].text.as_str(), shown[0].image_count), ("Look", 1));
+
+    bot.tell(&thread("target"), "Fix it", &Input::Typed(vec![])).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), "Fix it");
+    bot.change_job("Cook", false);
+    bot.prepare().await.unwrap();
+    assert!(messages(&server).last().unwrap().ends_with("Reply now with only: Ready."));
+    // One that just talked isn't asleep, so this takes another.
+    let sleeping = self::bot(&server);
+    sleeping.use_rules(&rules);
+    sleeping.prepare().await.unwrap();
+    sleeping.wake_if_asleep().await;
+    assert_eq!(messages(&server).last().unwrap(), "(The user just started talking. Reply with only: ok)");
+}
+
+#[tokio::test]
+async fn a_changed_rule_counts_from_the_next_message_and_the_last_one_gone_is_said_once() {
+    let server = TestServer::start().await;
+    let bot = bot(&server);
+    let mut rules = vec![rule("Be brief")];
+    let mut expected = vec!["Hi".to_string()];
+    bot.use_rules(&[]);
+    bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    for (text, is_on) in [("Be brief", true), ("Be kind", true), ("Be kind", false)] {
+        (rules[0].text, rules[0].is_on) = (text.into(), is_on);
+        bot.use_rules(&rules);
+        bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+        expected.push(format!("Hi\n\n[Your rules]\n{}", rules::block(&rules).unwrap()));
+    }
+    bot.use_rules(&[]);
+    for _ in 0..3 {
+        bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    }
+    expected.extend([format!("Hi{NO_RULES}"), "Hi".into(), "Hi".into()]);
+    assert_eq!(messages(&server), expected);
+}
+
+/// A message that didn't go through told the bot nothing.
+#[tokio::test]
+async fn no_rules_is_said_again_until_it_arrives() {
+    let sent = AtomicUsize::new(0);
+    let server = TestServer::scripted(move |request| {
+        let is_second = request.tool() == "t3_thread_send" && sent.fetch_add(1, Ordering::SeqCst) == 1;
+        is_second.then(|| Some((503, "text/plain", "".into()))).flatten()
+    })
+    .await;
+    let bot = bot(&server);
+    bot.use_rules(&[rule("Be brief")]);
+    bot.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.use_rules(&[]);
+    bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+    bot.ask("Three", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.ask("Four", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server)[1..], [format!("Two{NO_RULES}"), format!("Three{NO_RULES}"), "Four".into()]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_conversation_knows_of_no_rules_to_take_away() {
+    let (server, (folder, t3)) = (TestServer::start().await, fake_t3());
+    let bot = make(&server, t3, Some("chat"), folder.path().join("bot"));
+    bot.use_rules(&[rule("Be brief")]);
+    bot.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.forget_conversation().await;
+    bot.use_rules(&[]);
+    bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), "Two");
+}
+
+#[test]
+fn bots_know_how_to_propose_a_rule() {
+    let told = brain::instructions("");
+    for line in ["(rule add TEXT)", "(rule edit N: TEXT)", "(rule remove N)", "(rule on N)", "(rule off N)"] {
+        assert!(told.contains(&format!("\n{line}\n")), "{line}");
+    }
 }
 
 /// The look at a thread on another computer takes a moment, and the user's words may overtake it.

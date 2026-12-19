@@ -9,6 +9,7 @@ use support::TestServer;
 use t3bot_core::{
     orders::ThreadRef,
     roster::{Appearance, Profile, Roster},
+    rules::{self, Author, Change},
     speed::Speed,
     sync::{Conversation, Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
@@ -257,6 +258,46 @@ fn a_speed_goes_everywhere_and_cards_from_before_speeds_still_read() {
 }
 
 /// Amy and Bugsy on a team, Cleo in a group, on both computers.
+/// What the user does in a bot's window.
+fn change_rules(computer: &mut Computer, bot: &str, change: &Change<String>) {
+    computer.edit(bot, |bot| assert!(rules::apply(&mut bot.rules, change, Author::User, 1)));
+}
+
+fn rules_of(computer: &Computer, bot: &str) -> Vec<(String, bool)> {
+    computer.roster.get(bot).unwrap().rules.iter().map(|rule| (rule.text.clone(), rule.is_on)).collect()
+}
+
+#[test]
+fn rules_go_everywhere_and_the_newer_change_wins() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let amy = mac.make("Amy", "");
+    change_rules(&mut mac, &amy, &Change::Add { text: "Be brief".into() });
+    meet(&mut mac, &mut pc);
+    let rules = mac.roster.get(&amy).unwrap().rules.clone();
+    assert_eq!(pc.roster.get(&amy).unwrap().rules, rules, "a new bot comes with its rules");
+    change_rules(&mut pc, &amy, &Change::Add { text: "Be kind".into() });
+    meet(&mut mac, &mut pc);
+    assert_eq!(rules_of(&mac, &amy), [("Be brief".into(), true), ("Be kind".into(), true)]);
+
+    // Made apart, the later one wins on both, whichever hears first.
+    let id = rules[0].id.clone();
+    change_rules(&mut mac, &amy, &Change::Remove { rule: id.clone() });
+    pc.now = mac.now + 100;
+    change_rules(&mut pc, &amy, &Change::Switch { rule: id, is_on: false });
+    meet(&mut mac, &mut pc);
+    let newer = [("Be brief".into(), false), ("Be kind".into(), true)];
+    assert_eq!([rules_of(&mac, &amy), rules_of(&pc, &amy)], [newer.clone(), newer.clone()]);
+
+    // A T3Bot from before there were rules leaves them out of its page.
+    let mut page = serde_json::to_value(mac.page()).unwrap();
+    for card in page["cards"].as_array_mut().unwrap() {
+        card.as_object_mut().unwrap().remove("rules");
+    }
+    let old: Page = serde_json::from_value(page).unwrap();
+    assert!(!mac.ledger.merge(&old));
+    assert_eq!(rules_of(&mac, &amy), newer);
+}
+
 fn grouped() -> (Computer, Computer, [String; 3]) {
     let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
     let bots = ["Amy", "Bugsy", "Cleo"].map(|name| mac.make(name, ""));

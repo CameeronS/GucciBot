@@ -27,6 +27,7 @@ const shapes = {
   note: { line: 1.3, paths: html`<path d="M5.8 6.9C5.7 10.5 7 12.2 9.9 12.2H18.3M13.25 7.3L18.3 12.2L13.25 17.2" />` },
   cross: { line: 1.6, paths: html`<path d="M6.9 6.9L17.1 17.1M17.1 6.9L6.9 17.1" />` },
   check: { line: 1.65, paths: html`<path d="M6.4 12.5L10.45 17.35L17.5 6.6" />` },
+  rules: { line: 1.4, paths: html`<path d="M9.6 7.2H18.6M9.6 12H18.6M9.6 16.8H15.6" /><g class="fill"><circle cx="5.9" cy="7.2" r="1.05" /><circle cx="5.9" cy="12" r="1.05" /><circle cx="5.9" cy="16.8" r="1.05" /></g>` },
   plus: { line: 1.3, paths: html`<path d="M6.6 12H17.4M12 6.6V17.4" />` },
   newGroup: { line: 1.2, paths: html`<path d="M11 18H6.9A2.6 2.6 0 0 1 4.3 15.4V8.4A2.4 2.4 0 0 1 6.7 6H9.3L11.3 8.2H17.1A2.6 2.6 0 0 1 19.7 10.8V11.6M16.8 14.2V20.2M13.8 17.2H19.8" />` },
   team: { line: 1.5, paths: html`<circle cx="9.3" cy="8.7" r="2.9" /><path d="M3.9 18.2C3.9 15.1 6.1 13.7 9.3 13.7S14.7 15.1 14.7 18.2M15.2 6A2.9 2.9 0 0 1 15.2 11.4M17.2 14.3C19.1 14.9 20.2 16.1 20.2 18.2" />` },

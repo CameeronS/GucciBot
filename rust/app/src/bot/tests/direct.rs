@@ -105,6 +105,7 @@ async fn the_agents_are_left_alone_until_the_user_chooses_one() {
 async fn each_route_goes_on_where_it_was() {
     let mut world = world().await;
     world.say("Hello").await;
+    world.until("the bot in T3 Code", || world.read("support/settings.json").contains("\"shown\"")).await;
     let before = saved(&world);
 
     run_with(&world, Runner::Claude).await;

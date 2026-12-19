@@ -1066,6 +1066,39 @@ async fn no_answer_to_the_question_is_a_no() {
     assert!(world.last_sent().contains("The user didn't answer."));
 }
 
+// MARK: Rules by voice
+
+#[tokio::test]
+async fn a_spoken_yes_adds_the_rule_the_bot_proposed() {
+    let world = World::start(|_, message| {
+        done(if message.starts_with("Never push to main from now on") { "(rule add Never push to main)" } else { "Okay." })
+    })
+    .await;
+    let question = "Add the rule “Never push to main”?";
+    let rules = |view: &View| view.roster.current().rules.clone();
+    world.call().await;
+    world.tell("Never push to main from now on").await;
+    world.pretend.quiet(4).await;
+    world.hears(question).await;
+    world.see("listening", is_listening).await;
+    // A yes on TV doesn't count, and a yes to something else isn't one.
+    world.pretend.say_as("Yes, add it.", FAR, 4);
+    world.pretend.quiet(5).await;
+    world.tell("Yes, remove it.").await;
+    world.hears("Okay.").await;
+    let view = world.see("listening", is_listening).await;
+    assert!(rules(&view).is_empty() && view.proposed.is_none());
+    assert!(world.last_sent().contains("Adding the rule “Never push to main” wasn't carried out."));
+    world.tell("Never push to main from now on").await;
+    world.pretend.quiet(4).await;
+    world.until("the question", || world.times_heard(question) == 2).await;
+    world.see("listening", is_listening).await;
+    world.tell("Yes.").await;
+    world.hears("Okay, adding that rule.").await;
+    let view = world.see("the rule", |view| !rules(view).is_empty()).await;
+    assert_eq!(rules(&view)[0].added_by, t3bot_core::rules::Author::Bot("T3Bot".into()));
+}
+
 // MARK: The rest
 
 #[tokio::test]
