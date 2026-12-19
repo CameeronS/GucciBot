@@ -380,11 +380,12 @@ impl Bots {
         let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
         let is_here = || self.now().current() == bot && is_idle();
         let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
-        if let Some(brain) = brain {
-            let now = self.history(&brain).await;
-            if !now.is_empty() && is_here() {
-                self.change().view.show_lines(bot, now);
-            }
+        if let Some(brain) = brain
+            && let Some(now) = self.history(bot, &brain).await
+            && !now.is_empty()
+            && is_here()
+        {
+            self.change().view.show_lines(bot, now);
         }
     }
 

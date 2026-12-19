@@ -157,6 +157,8 @@ impl Bots {
         let bot = {
             let state = &mut *self.change();
             state.brains.remove(&id);
+            state.pages.remove(&id);
+            self.setup.forget_page(&id);
             state.looks.remove(&id);
             let is_current = state.current() == id && state.brain.is_some();
             state.view.roster.get(&id).cloned().filter(|_| is_current)

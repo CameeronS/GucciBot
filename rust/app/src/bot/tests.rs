@@ -3,6 +3,7 @@
 
 #[cfg(feature = "direct")]
 mod direct;
+mod history;
 mod labels;
 mod news;
 mod opening;
@@ -168,7 +169,23 @@ impl Threads {
                 if let Some(work) = work {
                     state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
                 }
-                json!({"thread": state, "items": items, "recentRuns": runs})
+                if thread == "paged" {
+                    if args["beforePosition"].is_number() && self.is_failing.load(SeqCst) {
+                        return Some((503, JSON, String::new()));
+                    }
+                    for (i, item) in items.iter_mut().enumerate() {
+                        item["position"] = json!(i * 3);
+                    }
+                    if let Some(before) = args["beforePosition"].as_u64() {
+                        items.retain(|item| item["position"].as_u64().unwrap() < before);
+                    }
+                    let from = items.len().saturating_sub(args["limit"].as_u64().unwrap() as usize);
+                    let earlier = (from > 0).then(|| items[from]["position"].clone());
+                    json!({"thread": state, "items": &items[from..], "recentRuns": runs,
+                        "hasMore": args["beforePosition"].is_number(), "earlierPosition": earlier})
+                } else {
+                    json!({"thread": state, "items": items, "recentRuns": runs})
+                }
             }
             "t3_thread_list" => {
                 self.looks.fetch_add(1, SeqCst);

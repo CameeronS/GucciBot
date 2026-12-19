@@ -151,12 +151,18 @@ impl Bots {
             return self.switch_to(id);
         }
         {
-            let view = &mut self.change().view;
-            if view.roster.get(id).is_none() || view.shown().id == id {
+            let state = &mut *self.change();
+            let Some(bot) = state.view.roster.get(id).cloned() else { return };
+            if state.view.shown().id == id {
                 return;
             }
-            view.glance = (view.roster.current().id != id).then(|| Glance { bot: id.into(), lines: None });
-            view.read(id);
+            if let Some(old) = state.view.glance.take() {
+                state.pages.remove(&old.bot);
+            }
+            if state.current() != id {
+                state.view.glance = Some(Glance { bot: id.into(), lines: state.saved_lines(&self.setup, &bot) });
+            }
+            state.view.read(id);
         }
         self.state.borrow_mut().try_news_again(id);
         self.pass_on_news();
@@ -170,15 +176,21 @@ impl Bots {
         let Some(bot) = self.now().view.roster.get(&glance.bot).cloned() else { return };
         let this = self.clone();
         self.spawn(async move {
-            let mut lines = match this.brain_of(&bot) {
+            let lines = match this.brain_of(&bot) {
                 Ok(brain) => {
                     #[cfg(feature = "direct")]
                     this.catch_up(&bot.id).await;
-                    this.history(&brain).await
+                    this.history(&bot.id, &brain).await
                 }
-                Err(_) => vec![],
+                Err(_) => None,
             };
             let state = &mut *this.change();
+            let Some(mut lines) = lines else {
+                if let Some(glance) = state.view.glance.as_mut().filter(|g| g.bot == bot.id) {
+                    glance.lines.get_or_insert_default();
+                }
+                return;
+            };
             // The bot itself only hears of these once the user talks to it.
             for answer in state.answers.waiting().iter().filter(|answer| answer.to == bot.id) {
                 state.last_line += 1;
@@ -240,7 +252,9 @@ impl Bots {
             state.try_news_again(id);
             state.view.read(id);
             state.tune();
-            (state.brain, state.view.lines) = (Some(brain.clone()), vec![]);
+            state.pages.clear();
+            state.brain = Some(brain.clone());
+            state.view.lines = state.saved_lines(&self.setup, &next).unwrap_or_default();
             if let Some(model) = state.model_for(&next).map(|model| model.id()) {
                 state.choose_model(model);
             }
@@ -256,11 +270,13 @@ impl Bots {
         self.see_through(async move {
             #[cfg(feature = "direct")]
             this.catch_up(&id).await;
-            let before = this.history(&brain).await;
+            let before = this.history(&id, &brain).await;
             if this.restarts_of(&id) != restarts {
                 return;
             }
-            this.change().view.show_lines(&id, before);
+            if let Some(before) = before {
+                this.change().view.show_lines(&id, before);
+            }
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
             this.spawn(async move {
@@ -300,6 +316,8 @@ impl Bots {
         let connection = {
             let state = &mut *self.change();
             state.brains.remove(id);
+            state.pages.remove(id);
+            self.setup.forget_page(id);
             state.put_through.take_if(|next| next == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
@@ -398,6 +416,8 @@ impl Bots {
             // Nothing of the old conversation belongs in the new one.
             let id = state.current().to_string();
             (state.interruption, state.put_through) = (None, None);
+            state.pages.remove(&id);
+            self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);

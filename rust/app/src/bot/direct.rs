@@ -183,6 +183,7 @@ impl Bots {
             (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
             (state.interruption, state.put_through) = (None, None);
             state.brains.clear();
+            state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
             state.answers.remove_all(|_| true);
