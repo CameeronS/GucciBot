@@ -64,9 +64,9 @@ reopen T3Bot when you want to use voice.
 - **Click the microphone in the message box** to dictate. Words appear as you speak. Click the
   checkmark to keep them in your draft, or × to cancel. T3Bot transcribes on your Mac.
   Click the up arrow or press Return when you're ready to send.
-- **Type a message** and press Return to send. Shift-Return adds a line. Replies and news are only
-  spoken during a hands-free call. Outside one they appear quietly in chat, replies to the hotkey too.
-  Unsent drafts stay with their bot while you switch.
+- **Type a message** and press Return to send. Shift-Return adds a line. T3Bot reads replies and news
+  aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
+  the hotkey. Unsent drafts stay with their bot while you switch.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
