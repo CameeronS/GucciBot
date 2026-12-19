@@ -164,7 +164,7 @@ pub fn shots() -> Vec<Shot> {
     };
     // The first start on Windows, while speech recognition downloads.
     let loading = || {
-        let what = "Getting speech recognition ready… 42% of 488 MB";
+        let what = "Getting speech recognition… 42% of 488\u{a0}MB";
         demo(Phase::Loading(what.into()), vec![], "T3Bot", &[])
     };
     let broken = || {
