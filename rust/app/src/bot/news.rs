@@ -7,7 +7,7 @@ use std::{
 
 use t3bot_core::{
     Error, Result,
-    brain::{Brain, Ending, Event, Outcome},
+    brain::{Brain, Ending, Event, Input, Outcome},
     label,
     roster::Profile,
     watcher::News,
@@ -97,7 +97,7 @@ impl Bots {
     }
 
     /// Tells a bot its news, to the end, even when the user moves on meanwhile. With `events` its chat is open and
-    /// shows the reply as it comes.
+    /// shows the reply as it comes, and carries out its orders after it. Otherwise they're carried out here.
     pub(super) async fn deliver(
         self: &Rc<Self>, bot: &str, brain: Result<Brain>, news: News, events: Option<UnboundedSender<Event>>,
     ) -> Result<Outcome> {
@@ -119,6 +119,10 @@ impl Bots {
             };
             let is_shown = events.as_ref().is_some_and(|events| !events.is_closed());
             this.delivered(&bot, &news, &told, has_arrived.into_inner(), events.is_some(), is_shown);
+            // The user is elsewhere, or stopped it, so it only speaks up about what doesn't work.
+            if let (Ok(brain), Ok(outcome), false) = (&brain, &told, is_shown) {
+                this.carry_out(outcome.orders.clone(), outcome.began, &bot, brain, Input::Spoken, false).await;
+            }
             told
         })
         .await

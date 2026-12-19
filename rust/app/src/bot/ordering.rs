@@ -24,6 +24,10 @@ use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
 const JOB_UNCHANGED: &str = "The job hasn't changed. Only the user can edit it in Settings under Bot Profile.";
+const CHATTY: &str = "We've gone back and forth a lot, so I'll stop here unless you want more.";
+/// For an order the bot shouldn't try again by itself.
+const WHEN_ASKED: &str = "Don't try it again unless the user asks.";
+const MAY_HAVE_ARRIVED: &str = "It may have arrived all the same, so don't send it again unless the user agrees.";
 
 /// An order that couldn't be carried out, until the bot that wrote it hears why.
 pub struct Undelivered {
@@ -70,43 +74,53 @@ impl Bots {
                     this.say_aloud("How's this?");
                 }
             };
-            // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
-            // wrote it hears why, so it can try again or tell them.
-            let refuse = |line: &str, reason: &str, said: &str, can_retry: bool| {
-                let (is_here, is_user_talking) = (is_still_here(), is_user_talking());
-                let state = &mut *this.change();
-                let from = state.view.roster.get(&speaker).map_or("A bot", |bot| &bot.name);
-                // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
-                if aloud
-                    && !is_user_talking
-                    && let Ok(mouth) = &state.mouth
-                {
-                    mouth.say(&format!("Sorry, {} {said}.", if is_here { "I" } else { from }));
+            // In its next turn, unless it has started over since.
+            let tell_bot = |why: String, can_retry: bool| {
+                if this.restarts_of(&speaker) == before {
+                    let order = Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() };
+                    this.state.borrow_mut().undelivered.push(order);
                 }
-                state.view.problem = Some(if is_here { reason.into() } else { format!("{from}: {reason}") });
+            };
+            // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
+            // wrote it hears why, so it can try again or tell them. `not_again` is why it shouldn't try again by itself.
+            let refuse = |line: &str, reason: &str, said: &str, not_again: Option<&str>| {
+                let (is_here, is_user_talking) = (is_still_here(), is_user_talking());
+                {
+                    let state = &mut *this.change();
+                    let from = state.view.roster.get(&speaker).map_or("A bot", |bot| &bot.name);
+                    // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
+                    if aloud
+                        && !is_user_talking
+                        && let Ok(mouth) = &state.mouth
+                    {
+                        mouth.say(&format!("Sorry, {} {said}.", if is_here { "I" } else { from }));
+                    }
+                    state.view.problem = Some(if is_here { reason.into() } else { format!("{from}: {reason}") });
+                }
                 let mut why = format!("{line} wasn't carried out. {reason}");
-                if !can_retry {
-                    why += " It may have arrived all the same, so don't send it again unless the user agrees.";
+                if let Some(not_again) = not_again {
+                    why += &format!(" {not_again}");
                 }
                 if aloud && is_user_talking {
                     why += " The user hasn't heard about this yet, so tell them.";
                 }
-                if state.restarts.get(&speaker).copied() == before {
-                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() });
-                }
+                tell_bot(why, not_again.is_none());
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
-            // Bots could otherwise keep each other busy without end.
-            let is_chatty = || {
+            // Bots could otherwise keep each other busy without end. The user hears of it once, and the bot of each line.
+            let mut has_warned = false;
+            let mut is_chatty = |line: &str| {
                 if this.now().exchanges < MOST_EXCHANGES {
                     return false;
                 }
-                let warning = "We've gone back and forth a lot, so I'll stop here unless you want more.";
-                if aloud && !is_user_talking() {
-                    this.say_aloud(warning);
-                } else {
-                    this.change().view.problem = Some(warning.into());
+                if !std::mem::replace(&mut has_warned, true) {
+                    if aloud && !is_user_talking() {
+                        this.say_aloud(CHATTY);
+                    } else {
+                        this.change().view.problem = Some(CHATTY.into());
+                    }
                 }
+                tell_bot(format!("{line} wasn't carried out. The bots had gone back and forth a lot. {WHEN_ASKED}"), false);
                 true
             };
             // An icon or voice right after a new bot is for that bot.
@@ -132,7 +146,7 @@ impl Bots {
                         match found {
                             Err(error @ Error::MissingThread(_)) => {
                                 let said = "couldn't find that thread to keep an eye on";
-                                refuse(&format!("(watch {})", thread.id), &error.to_string(), said, true);
+                                refuse(&format!("(watch {})", thread.id), &error.to_string(), said, None);
                                 continue;
                             }
                             Ok(found) => {
@@ -155,7 +169,7 @@ impl Bots {
                             Some(change) => proposals.push((line, change)),
                             None => {
                                 let reason = format!("There's no rule {}.", number.unwrap_or_default());
-                                refuse(&line, &reason, "couldn't find that rule", true);
+                                refuse(&line, &reason, "couldn't find that rule", None);
                             }
                         }
                     }
@@ -164,14 +178,7 @@ impl Bots {
                         if is_still_here() && !is_user_talking() {
                             confirm(JOB_UNCHANGED);
                         }
-                        if this.restarts_of(&speaker) == before {
-                            this.state.borrow_mut().undelivered.push(Undelivered {
-                                to: speaker.clone(),
-                                why: JOB_UNCHANGED.into(),
-                                can_retry: false,
-                                input: Input::Spoken,
-                            });
-                        }
+                        tell_bot(JOB_UNCHANGED.into(), false);
                     }
                     Order::Create { name, job } => match this.make(&name, &job, None, None) {
                         Some(id) => {
@@ -185,17 +192,26 @@ impl Bots {
                             }
                             subject = id;
                         }
-                        None => this.change().view.problem = Some(format!("You already have a bot called {name}.")),
+                        None => {
+                            let line =
+                                if job.is_empty() { format!("(new bot {name})") } else { format!("(new bot {name}: {job})") };
+                            let reason = format!("There's already a bot called {name}.");
+                            refuse(&line, &reason, &format!("couldn't make another {name}"), None);
+                        }
                     },
                     Order::Switch(name) => {
                         let Some(next) = named(&name) else {
                             let reason = format!("There's no bot called {name}.");
-                            refuse(&format!("(switch {name})"), &reason, &format!("couldn't find {name}"), true);
+                            refuse(&format!("(switch {name})"), &reason, &format!("couldn't find {name}"), None);
                             continue;
                         };
-                        if is_still_here() {
-                            this.change().put_through = Some(next.id);
+                        if !is_still_here() {
+                            let reason = format!("The user had moved on by then, so they weren't put through to {}.", next.name);
+                            let said = format!("couldn't put you through to {}", next.name);
+                            refuse(&format!("(switch {name})"), &reason, &said, Some(WHEN_ASKED));
+                            continue;
                         }
+                        this.change().put_through = Some(next.id);
                     }
                     Order::Icon(place) if place == icon::ORIGINAL => this.set_icon(None, &subject),
                     Order::Icon(place) => {
@@ -204,17 +220,14 @@ impl Bots {
                         match icon::get(&place, &folders).await {
                             Ok(new) => this.set_icon(Some(new), &subject),
                             Err(error) => {
-                                this.change().view.problem = Some(error.to_string());
-                                if aloud && !is_user_talking() {
-                                    this.say_aloud("Sorry, that picture didn't work.");
-                                }
+                                refuse(&format!("(icon {place})"), &error.to_string(), "couldn't use that picture", None)
                             }
                         }
                     }
                     Order::Voice(name) => {
                         let Some(new) = voices::named(&name) else {
                             let reason = format!("There's no voice called {name}.");
-                            refuse(&format!("(voice {name})"), &reason, "couldn't find that voice", true);
+                            refuse(&format!("(voice {name})"), &reason, "couldn't find that voice", None);
                             continue;
                         };
                         this.edit(&subject, |bot| bot.voice = new.into());
@@ -229,7 +242,7 @@ impl Bots {
                         let new = match text.parse::<Speed>() {
                             Ok(new) => new,
                             Err(reason) => {
-                                refuse(&format!("(speed {text})"), &reason, "can't talk at that speed", true);
+                                refuse(&format!("(speed {text})"), &reason, "can't talk at that speed", None);
                                 continue;
                             }
                         };
@@ -245,16 +258,16 @@ impl Bots {
                         let sender = this.now().view.roster.get(&speaker).cloned();
                         let Some((sender, to)) = sender.zip(named(&name)).filter(|(_, to)| to.id != speaker) else {
                             let reason = format!("There's no other bot called {name}.");
-                            refuse(&line, &reason, &format!("couldn't find {name}"), true);
+                            refuse(&line, &reason, &format!("couldn't find {name}"), None);
                             continue;
                         };
                         if message.is_empty() {
                             let reason = format!("There was no message after the line to send to {}.", to.name);
-                            refuse(&line, &reason, &format!("couldn't send that to {}", to.name), true);
+                            refuse(&line, &reason, &format!("couldn't send that to {}", to.name), None);
                             continue;
                         }
-                        if is_chatty() {
-                            return;
+                        if is_chatty(&line) {
+                            continue;
                         }
                         if is_still_here() {
                             this.change().add_line(Kind::Sent(to.name.clone()), &message, vec![]);
@@ -265,11 +278,11 @@ impl Bots {
                     Order::Read(name) => {
                         let Some(bot) = named(&name).filter(|bot| bot.id != speaker) else {
                             let reason = format!("There's no other bot called {name}.");
-                            refuse(&format!("(read {name})"), &reason, &format!("couldn't find {name}"), true);
+                            refuse(&format!("(read {name})"), &reason, &format!("couldn't find {name}"), None);
                             continue;
                         };
-                        if is_chatty() {
-                            return;
+                        if is_chatty(&format!("(read {name})")) {
+                            continue;
                         }
                         this.read(&speaker, bot);
                     }
@@ -286,13 +299,13 @@ impl Bots {
                         let line = format!("(tell {}{place})", thread.id);
                         if message.is_empty() {
                             let reason = format!("There was no message after the line to send to {name}.");
-                            refuse(&line, &reason, &format!("couldn't send that to {name}"), true);
+                            refuse(&line, &reason, &format!("couldn't send that to {name}"), None);
                             continue;
                         }
                         if let Err(error) = brain.tell(&thread, &message, &input).await {
                             // Anything but a missing thread, such as a timeout, could mean it did arrive.
-                            let can_retry = matches!(error, Error::MissingThread(_));
-                            refuse(&line, &error.to_string(), &format!("couldn't send that to {name}"), can_retry);
+                            let not_again = (!matches!(error, Error::MissingThread(_))).then_some(MAY_HAVE_ARRIVED);
+                            refuse(&line, &error.to_string(), &format!("couldn't send that to {name}"), not_again);
                             continue;
                         }
                         if is_still_here() {
@@ -314,17 +327,14 @@ impl Bots {
                 let why = format!(
                     "{line} wasn't carried out. The user is asked about one thing at a time, so ask about this once they've answered."
                 );
-                if this.restarts_of(&speaker) == before {
-                    let order = Undelivered { to: speaker.clone(), why, can_retry: true, input: input.clone() };
-                    this.state.borrow_mut().undelivered.push(order);
-                }
+                tell_bot(why, true);
             }
             let asked = if let Some((line, change)) = first {
                 let Some(speaker_name) = this.now().view.roster.get(&speaker).map(|bot| bot.name.clone()) else { return };
                 let asked = Asked::Rules(Proposal { speaker: speaker.clone(), speaker_name, change });
                 // The rule was removed in the window meanwhile.
                 if this.question(&asked).is_empty() {
-                    return refuse(&line, "That rule is gone now.", "couldn't find that rule", true);
+                    return refuse(&line, "That rule is gone now.", "couldn't find that rule", None);
                 }
                 asked
             } else if doomed.is_empty() {
@@ -335,10 +345,10 @@ impl Bots {
                 for name in doomed {
                     let Some(bot) = named(&name) else {
                         let reason = format!("There's no bot called {name}.");
-                        return refuse(&line, &reason, &format!("couldn't find {name}"), true);
+                        return refuse(&line, &reason, &format!("couldn't find {name}"), None);
                     };
                     if bot.id == speaker {
-                        return refuse(&line, "A bot can't delete itself.", "can't delete myself", true);
+                        return refuse(&line, "A bot can't delete itself.", "can't delete myself", None);
                     }
                     if !bots.contains(&bot) {
                         bots.push(bot);
@@ -464,7 +474,10 @@ impl Bots {
                     Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
                     // Only the user can start a change to a bot's rules.
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
-                    _ => {}
+                    Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
+                    Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
+                    // Carried out above. The user isn't talking to a thread through this bot.
+                    Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }
             }
             if questions.is_empty() {
