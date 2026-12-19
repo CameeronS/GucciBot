@@ -5,7 +5,7 @@
 //! newest of each part, so a computer that was off catches up when it's back. A deleted bot stays written down
 //! as deleted, so it can't come back from a computer that missed it. Deleting wins over any change.
 //!
-//! What a bot is goes everywhere: its name, job, voice, speed, shape, color, icon and group, and so do the groups and
+//! What a bot is goes everywhere: its name, job, rules, voice, speed, shape, color, icon and group, and so do the groups and
 //! teams themselves. Its conversation is in one place: a thread on the computer that made it, its home. That one
 //! writes the thread on its page, and the others talk to the bot there, over the same links. Two conversations
 //! with one bot would each miss half of what was said.
@@ -28,6 +28,7 @@ use crate::{
     connection::T3Connection,
     orders::ThreadRef,
     roster::{FIRST_ID, Group, ORIGINAL_NAME, Profile, Roster, plain},
+    rules::Rule,
     speed::Speed,
 };
 
@@ -79,6 +80,9 @@ pub struct Card {
     /// The id of its group. Missing from computers that had no groups yet.
     #[serde(default)]
     pub group: Part<Option<String>>,
+    /// All of them together. Missing from computers that had no rules yet.
+    #[serde(default)]
+    pub rules: Part<Vec<Rule>>,
     pub made: Stamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted: Option<Stamp>,
@@ -98,6 +102,7 @@ impl Card {
             && bot.color == self.color.value
             && bot.shape == self.shape.value
             && bot.group == self.group.value
+            && bot.rules == self.rules.value
     }
 }
 
@@ -209,7 +214,7 @@ pub enum Step {
     Group(Vec<Group>),
     /// A bot that came from another computer, without a thread yet.
     Add(Profile),
-    /// New name, job, voice, shape, color or group for one that's here already.
+    /// New name, job, rules, voice, shape, color or group for one that's here already.
     Change(Profile),
     /// The picture with this name, or the bot's own face.
     Wear {
@@ -280,6 +285,7 @@ impl Ledger {
                 let is_untouched = bot.id == FIRST_ID
                     && bot.name == ORIGINAL_NAME
                     && bot.job.is_empty()
+                    && bot.rules.is_empty()
                     && bot.shape.is_none()
                     && file.is_none();
                 let stamp = if is_first && is_untouched { Stamp { at: -1, by: self.machine.clone() } } else { next(self) };
@@ -297,6 +303,7 @@ impl Ledger {
                     shape: Part::new(bot.shape, &stamp),
                     icon: Part::new(picture, &stamp),
                     group: Part::new(bot.group.clone(), &stamp),
+                    rules: Part::new(bot.rules.clone(), &stamp),
                     made: stamp,
                     deleted: None,
                 });
@@ -345,6 +352,9 @@ impl Ledger {
             }
             if card.group.value != bot.group {
                 card.group = Part::new(bot.group.clone(), &stamp);
+            }
+            if card.rules.value != bot.rules {
+                card.rules = Part::new(bot.rules.clone(), &stamp);
             }
             is_changed = true;
         }
@@ -420,6 +430,7 @@ impl Ledger {
             is_changed |= ours.shape.take_newer(&theirs.shape);
             is_changed |= ours.icon.take_newer(&theirs.icon);
             is_changed |= ours.group.take_newer(&theirs.group);
+            is_changed |= ours.rules.take_newer(&theirs.rules);
             if is_older(&theirs.made, &ours.made) {
                 ours.made = theirs.made.clone();
                 is_changed = true;
@@ -578,13 +589,14 @@ impl Ledger {
                     let mut bot = Profile::new(&card.name.value, &card.voice.value);
                     (bot.id, bot.job, bot.color) = (card.id.clone(), card.job.value.clone(), card.color.value);
                     (bot.speed, bot.shape, bot.group) = (card.speed.value, card.shape.value, card.group.value.clone());
+                    bot.rules = card.rules.value.clone();
                     steps.push(Step::Add(bot));
                 }
                 (Some(bot), true) if !card.fits(bot) => {
                     let mut bot = bot.clone();
                     (bot.name, bot.job, bot.voice) = (card.name.value.clone(), card.job.value.clone(), card.voice.value.clone());
                     (bot.speed, bot.color, bot.shape) = (card.speed.value, card.color.value, card.shape.value);
-                    bot.group = card.group.value.clone();
+                    (bot.group, bot.rules) = (card.group.value.clone(), card.rules.value.clone());
                     steps.push(Step::Change(bot));
                 }
                 (Some(_), true) => {}
@@ -663,6 +675,7 @@ fn latest(card: &Card) -> i64 {
         &card.shape.stamp,
         &card.icon.stamp,
         &card.group.stamp,
+        &card.rules.stamp,
         &card.made,
     ];
     parts.into_iter().chain(&card.deleted).map(|stamp| stamp.at).max().unwrap_or_default()
