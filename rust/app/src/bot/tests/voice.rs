@@ -82,7 +82,7 @@ impl World {
 // MARK: Hold-to-talk
 
 #[tokio::test]
-async fn holding_the_hotkey_gets_a_spoken_reply() {
+async fn holding_the_hotkey_gets_a_written_reply() {
     let world = World::start(|_, _| done("It's four. Time for tea.")).await;
     world.press().await;
     assert_eq!(world.see("listening", is_listening).await.status(), "Listening…");
@@ -90,14 +90,13 @@ async fn holding_the_hotkey_gets_a_spoken_reply() {
     world.act(Act::Talk);
     world.pretend.say("What time is it?");
     world.until("the levels", || world.levels().len() > 5).await;
-    world.pretend.stay_at("It's four.");
     world.act(Act::SendRecording);
-    world.see("speaking", |view| view.phase == Phase::Speaking && view.lines.len() == 2).await;
-    world.pretend.go_on();
-    world.hears("Time for tea.").await;
+    world.see("the reply", |view| view.lines.len() == 2).await;
     let view = world.ready().await;
     assert_eq!(texts(&view), ["What time is it?", "It's four. Time for tea."]);
-    assert_eq!(world.pretend.heard(), ["It's four.", "Time for tea."]);
+    // Only a call is out loud.
+    assert!(world.pretend.heard().is_empty());
+    assert_eq!(view.attention.get("first"), Some(&Attention::Message));
     assert!(world.last_sent().starts_with("What time is it?"), "{}", world.last_sent());
     assert_eq!(world.pretend.microphone(), None);
     let levels = world.levels();
@@ -147,7 +146,7 @@ async fn the_first_and_the_last_word_are_not_cut_off() {
     // They're still on the last word as they let go.
     world.pretend.say_as("milk", NEAR, 1);
     world.pretend.hush();
-    world.hears("Okay.").await;
+    world.see("the answer", |view| view.lines.len() == 2).await;
     assert_eq!(texts(&world.ready().await), ["Please remember the milk", "Okay."]);
     assert_eq!(world.pretend.microphone(), None);
 
@@ -160,21 +159,21 @@ async fn the_first_and_the_last_word_are_not_cut_off() {
     world.see("listening", is_listening).await;
     world.pretend.say("buy some bread");
     world.act(Act::SendRecording);
-    world.until("the answer", || world.times_heard("Okay.") == 2).await;
+    world.see("the answer", |view| view.lines.len() == 4).await;
     assert_eq!(texts(&world.ready().await)[2..], ["And then buy some bread", "Okay."]);
 
     // A microphone that says nothing more doesn't hold it up.
     world.press().await;
     world.pretend.say("Thanks a lot");
     world.bot().act(Act::SendRecording);
-    world.until("the answer", || world.times_heard("Okay.") == 3).await;
+    world.see("the answer", |view| view.lines.len() == 6).await;
     // And a call can start before the recording is over.
     world.ready().await;
     world.press().await;
     world.pretend.say("Call me back");
     world.bot().act(Act::SendRecording);
     world.bot().act(Act::StartCall);
-    world.until("the answer", || world.times_heard("Okay.") == 4).await;
+    world.see("the answer", |view| view.lines.len() == 8).await;
     world.see("the call", is_listening).await;
     assert_eq!(world.pretend.microphone(), Some(true));
 }
@@ -193,14 +192,14 @@ async fn two_taps_record_until_the_next_one() {
     world.pretend.say("Look, no hands");
     world.act(Act::Talk);
     world.act(Act::SendRecording);
-    world.hears("Okay.").await;
+    world.see("the answer", |view| view.lines.len() == 2).await;
     let view = world.ready().await;
     assert_eq!((texts(&view), view.is_locked), (vec!["Look, no hands", "Okay."], false));
     // The button works too, and Escape calls it off.
     tap_twice().await;
     world.pretend.say("Once more please");
     world.act(Act::SendRecording);
-    world.until("the answer", || world.times_heard("Okay.") == 2).await;
+    world.see("the answer", |view| view.lines.len() == 4).await;
     world.ready().await;
     tap_twice().await;
     world.pretend.say("Never mind this");
@@ -241,7 +240,7 @@ async fn the_microphone_is_only_kept_ready_when_the_user_wants_that() {
     world.see("the start", View::can_submit).await;
     assert!(!world.now().await.keeps_ready && !world.pretend.desk().stands_by);
     world.ask("Does it still work?").await;
-    world.hears("Okay.").await;
+    world.see("the answer", |view| last(view) == "Okay.").await;
 }
 
 #[tokio::test]
@@ -250,16 +249,16 @@ async fn cutting_in_tells_the_bot_what_was_really_heard() {
         done(if message.starts_with("Tell me a story") { "Once upon a time. There was a bot. The end." } else { "Okay." })
     })
     .await;
+    world.call().await;
     world.pretend.stay_at("There was a bot.");
-    world.ask("Tell me a story").await;
+    world.tell("Tell me a story.").await;
     world.hears("There was a bot.").await;
     world.see("the whole story", |view| last(view).ends_with("The end.")).await;
-    world.press().await;
-    world.pretend.go_on();
-    let view = world.see("silence", is_listening).await;
+    world.pretend.say("Not that one.");
+    let view = world.see("silence", |view| view.is_hearing_speech && last(view).ends_with('…')).await;
     assert_eq!(last(&view), "Once upon a time. There was a bot. …");
-    world.pretend.say("Not that one");
-    world.act(Act::SendRecording);
+    world.pretend.go_on();
+    world.pretend.quiet(5).await;
     world.hears("Okay.").await;
     assert!(world.last_sent().contains("The user heard your last reply up to: \"Once upon a time. There was a bot.\""));
     assert!(!world.pretend.has_heard("The end."));
@@ -268,13 +267,14 @@ async fn cutting_in_tells_the_bot_what_was_really_heard() {
 #[tokio::test]
 async fn nothing_counts_as_heard_before_it_makes_a_sound() {
     let world = World::start(|_, message| done(if message.starts_with("Hi there bot") { "Hello you." } else { "Okay." })).await;
+    world.call().await;
     world.pretend.wait_before("Hello you.");
-    world.ask("Hi there bot").await;
+    world.tell("Hi there bot.").await;
     world.see("the words", |view| view.phase == Phase::Speaking).await;
     world.act(Act::Stop);
-    let view = world.ready().await;
+    let view = world.see("listening", is_listening).await;
     assert_eq!(last(&view), "Hello you.");
-    world.ask("What was that?").await;
+    world.tell("What was that?").await;
     world.hears("Okay.").await;
     assert!(world.last_sent().contains("The user heard none of your last reply."));
     assert!(!world.pretend.has_heard("Hello you."));
@@ -286,7 +286,7 @@ async fn words_after_a_breath_belong_to_the_ones_before() {
     world.ask("How's the weather").await;
     world.see("thinking", |view| view.phase == Phase::Thinking && view.lines.len() == 1).await;
     world.ask("In Paris I mean").await;
-    world.hears("Sunny.").await;
+    world.see("the answer", |view| last(view) == "Sunny.").await;
     assert_eq!(texts(&world.ready().await), ["How's the weather In Paris I mean", "Sunny."]);
     // After Stop it's a new thought.
     world.ask("And what about").await;
@@ -294,12 +294,12 @@ async fn words_after_a_breath_belong_to_the_ones_before() {
     world.act(Act::Stop);
     world.ready().await;
     world.ask("Is Paris big?").await;
-    world.until("the answer", || world.times_heard("Sunny.") == 2).await;
+    world.see("the answer", |view| view.lines.len() == 5).await;
     assert_eq!(texts(&world.ready().await)[2..], ["And what about", "Is Paris big?", "Sunny."]);
 }
 
 #[tokio::test]
-async fn a_long_wait_is_not_silent() {
+async fn a_long_wait_in_a_call_is_not_silent() {
     let mut world =
         World::new(|_, message| if message.starts_with("Think hard please") { running("") } else { done("Done.") }).await;
     world.second = Duration::from_millis(40);
@@ -312,20 +312,34 @@ async fn a_long_wait_is_not_silent() {
     world.act(Act::Stop);
     world.ready().await;
     world.ask("Think hard please").await;
-    world.hears("Still on it.").await;
+    world.see("thinking", |view| view.lines.len() == 2).await;
+    tokio::time::sleep(world.second * 9).await;
+    assert!(world.pretend.heard().is_empty(), "so do spoken words outside a call");
     world.act(Act::Stop);
     world.ready().await;
+    world.call().await;
+    world.tell("Think hard please.").await;
+    world.hears("Still on it.").await;
+    world.act(Act::Stop);
+    world.see("listening", is_listening).await;
     tokio::time::sleep(world.second * 9).await;
     assert_eq!(world.pretend.heard(), ["Still on it."]);
 }
 
 #[tokio::test]
-async fn a_fault_is_said_aloud() {
+async fn a_fault_is_said_aloud_only_in_a_call() {
     let world = World::start(|_, _| ("".into(), "failed")).await;
     world.ask("Do the impossible").await;
+    let view = world.see("the problem", |view| view.problem.is_some() && view.phase == Phase::Ready).await;
+    assert!(view.problem.unwrap().starts_with("The brain stopped before it finished."));
+    assert!(world.pretend.heard().is_empty());
+    world.ready().await;
+    world.call().await;
+    world.tell("Do the impossible.").await;
     world.hears("Sorry, something went wrong.").await;
     let view = world.ready().await;
     assert!(view.problem.unwrap().starts_with("The brain stopped before it finished."));
+    assert!(!view.is_hands_free);
 
     world.pretend.desk().no_microphone = Some("I couldn't open the microphone.".into());
     world.act(Act::Talk);
@@ -776,7 +790,7 @@ async fn an_answer_for_the_bot_they_only_look_at_is_shown_and_not_said() {
     // T3Bot asked Waffle something before they moved on, and now hears back.
     world.bot().run(|bots| {
         let (to, from, text) = ("first".into(), "Waffle".into(), "Say hi.".into());
-        bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer, aloud: true });
+        bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer });
         bots.look_again();
         bots.speak_up_when_quiet();
     });
@@ -837,48 +851,58 @@ fn with_news(_: &str, message: &str) -> Reply {
 async fn news_is_told_once_and_only_when_nobody_talks() {
     let world = World::start(with_news).await;
     world.see("the threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
-    world.ask("Ask Dashboard please").await;
+    world.call().await;
+    world.tell("Ask Dashboard please.").await;
     world.hears("Sent to Dashboard.").await;
-    world.ready().await;
+    world.see("listening", is_listening).await;
     // It finishes while they're talking.
-    world.press().await;
-    world.pretend.say("By the way");
+    world.pretend.say("By the way.");
     tokio::time::sleep(Duration::from_secs(4)).await;
-    assert_eq!(world.now().await.phase, Phase::Listening);
+    assert!(world.now().await.is_hearing_speech);
     world.pretend.wait_before("Dashboard is done.");
-    world.act(Act::SendRecording);
+    world.pretend.quiet(5).await;
     world.hears("Okay.").await;
     world.see("the news", |view| last(view) == "Dashboard is done." && view.phase == Phase::Speaking).await;
     // They cut in before it made a sound, so it comes up again.
-    world.press().await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
     world.pretend.go_on();
-    world.pretend.say("One more thing");
-    world.act(Act::SendRecording);
+    world.pretend.quiet(5).await;
     world.hears("Dashboard is done.").await;
-    let view = world.ready().await;
+    let view = world.see("listening", is_listening).await;
     assert_eq!(texts(&view).iter().filter(|text| **text == "Dashboard is done.").count(), 2);
     assert_eq!(world.times_heard("Dashboard is done."), 1);
-    world.ask("Anything else then?").await;
+    world.tell("Anything else?").await;
     world.until("the answer", || world.times_heard("Okay.") == 3).await;
-    world.ready().await;
+    world.see("listening", is_listening).await;
     assert_eq!(world.times_heard("Dashboard is done."), 1);
 }
 
 #[tokio::test]
-async fn news_is_only_written_when_the_user_wants_that() {
+async fn news_is_only_said_in_a_call_and_when_the_user_wants_that() {
     let world = World::start(with_news).await;
-    world.act(Act::SpeakUp { on: false });
-    world.say("Ask Dashboard please").await;
+    world.ask("Ask Dashboard please").await;
     world.see("the news", |view| last(view) == "Dashboard is done." && view.can_submit()).await;
     assert!(world.pretend.heard().is_empty());
+    world.ready().await;
+    world.act(Act::SpeakUp { on: false });
+    world.call().await;
+    world.tell("Ask Dashboard please.").await;
+    let is_news = |view: &View| texts(view).iter().filter(|it| **it == "Dashboard is done.").count() == 2;
+    world.see("the news again", |view| is_news(view) && is_listening(view)).await;
+    assert_eq!(world.pretend.heard(), ["Sent."]);
 }
 
 #[tokio::test]
-async fn an_answer_from_another_bot_is_told_the_way_it_was_asked() {
+async fn an_answer_from_another_bot_is_only_said_in_a_call() {
     let world = World::start(with_news).await;
     world.say("Ask Waffle please").await;
     world.see("the answer", |view| last(view) == "Waffle says hi." && view.can_submit()).await;
+    world.ask("Ask Waffle please").await;
+    let is_answer = |view: &View| texts(view).iter().filter(|it| **it == "Waffle says hi.").count() == 2;
+    world.see("the next answer", |view| is_answer(view) && view.can_submit()).await;
     assert!(world.pretend.heard().is_empty());
+    world.ready().await;
     world.call().await;
     world.tell("Ask Waffle please").await;
     world.pretend.quiet(4).await;
@@ -888,7 +912,7 @@ async fn an_answer_from_another_bot_is_told_the_way_it_was_asked() {
 }
 
 #[tokio::test]
-async fn what_does_not_work_is_said_aloud_unless_they_are_talking() {
+async fn what_does_not_work_is_said_aloud_in_a_call() {
     let world = World::start(|_, message| {
         done(match message {
             _ if message.starts_with("[Order not carried out]") => "My mistake.",
@@ -899,9 +923,17 @@ async fn what_does_not_work_is_said_aloud_unless_they_are_talking() {
     })
     .await;
     world.ask("Call nobody please").await;
-    world.hears("My mistake.").await;
-    assert_eq!(world.pretend.heard(), ["Sorry, I couldn't find Nobody.", "My mistake."]);
+    let view = world.see("the retry", |view| last(view) == "My mistake." && view.can_submit()).await;
+    assert_eq!((view.problem.as_deref(), world.pretend.heard().len()), (Some("There's no bot called Nobody."), 0));
     world.ready().await;
+    world.call().await;
+    world.tell("Call nobody please.").await;
+    world.until("the retry", || world.times_heard("My mistake.") == 1).await;
+    assert_eq!(world.pretend.heard(), ["Sorry, I couldn't find Nobody.", "My mistake."]);
+    world.see("listening", is_listening).await;
+    world.act(Act::HangUp);
+    world.ready().await;
+    // They asked to hear the new voice, so they do outside a call too.
     world.ask("Change your voice please").await;
     world.hears("How's this?").await;
     world.ready().await;
@@ -929,20 +961,23 @@ async fn a_bot_changes_its_own_speed_but_not_by_changing_another_ones() {
         })
     })
     .await;
-    world.ask("Faster please").await;
+    // Typed, so the rest of the reply is written, but they asked to hear this.
+    world.submit("Faster please");
     world.hears("How's this?").await;
     let view = world.ready().await;
     assert_eq!(view.roster.current().speed, Some(speed(1.5)));
     assert_eq!(world.pretend.length_of("How's this?"), Some(1_600));
-    world.ask("Faster still").await;
+    world.call().await;
+    world.tell("Faster still.").await;
     world.hears("Sorry, I can't talk at that speed.").await;
-    world.ready().await;
+    world.hears("Okay.").await;
+    world.see("listening", is_listening).await;
     let asked = world.sent_to("main").into_iter().find(|it| it.starts_with("Faster still")).unwrap();
     assert!(asked.contains("[Your voice]\nHarper, at 1.5× speed"), "so it knows where a bit faster goes on from");
     assert!(world.last_sent().contains("3 is no speed. They go from 0.7 to 1.5."));
-    world.ask("Make a slow bot").await;
+    world.tell("Make a slow bot.").await;
     world.hears("Done.").await;
-    let view = world.ready().await;
+    let view = world.see("listening", is_listening).await;
     assert_eq!(view.roster.named("Sloth").unwrap().speed, Some(speed(0.7)));
     assert_eq!(view.roster.current().speed, Some(speed(1.5)));
     assert_eq!(world.pretend.length_of("Done."), Some(1_600));
@@ -963,9 +998,10 @@ async fn a_bot_talks_at_everyones_speed_until_it_has_its_own() {
     world.until("everyone's speed again", || world.pretend.length_of("Hi, I'm Harper.") == Some(1_600)).await;
     let view = world.ready().await;
     assert_eq!((view.speed, view.roster.current().speed), (speed(1.5), None));
-    world.ask("Hello").await;
+    world.call().await;
+    world.tell("Hello.").await;
     world.hears("Okay.").await;
-    world.ready().await;
+    world.see("listening", is_listening).await;
     assert_eq!(world.pretend.length_of("Okay."), Some(1_600));
 }
 

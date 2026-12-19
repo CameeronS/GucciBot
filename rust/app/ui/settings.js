@@ -54,7 +54,7 @@ const General = ({ view, version, speech }) => html`
     <${Choice} label="Speech speed" value=${view.speed} shown=${speedName(view.speed)} onChange=${(speed) => act("chooseSpeed", { speed: Number(speed) })}>
       ${speedOptions()}
     </${Choice}>
-    <${Switch} label="Announce thread updates" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
+    <${Switch} label="Announce thread updates in calls" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
     <${Choice} label="Bot alerts" value=${view.alerts} shown=${alerts[view.alerts]} onChange=${(alerts) => act("chooseAlerts", { alerts })}>
       ${Object.entries(alerts).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
