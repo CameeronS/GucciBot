@@ -12,7 +12,7 @@ use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
     roster::{Appearance, Profile, Roster},
-    rules::Rule,
+    rules::{Kind as RuleKind, Rule},
     speed::Speed,
 };
 
@@ -507,7 +507,8 @@ struct Bot<'a> {
     group: Option<&'a str>,
     rounds: &'a [t3bot_core::rounds::Round],
     away: bool,
-    rules: &'a [Rule],
+    /// Each with its kind, also when that goes by its words.
+    rules: Vec<Rule>,
 }
 
 #[derive(Serialize)]
@@ -544,7 +545,7 @@ impl Serialize for View {
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
-                rules: &it.rules,
+                rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
             })
@@ -744,6 +745,11 @@ pub enum Act {
         #[serde(rename = "isOn")]
         is_on: bool,
     },
+    SetRuleKind {
+        id: String,
+        rule: String,
+        kind: RuleKind,
+    },
     /// Approve or Decline for the change to its rules a bot proposed.
     AnswerProposal {
         yes: bool,
@@ -867,7 +873,11 @@ mod tests {
         );
         assert_eq!(
             read(json!({"do":"switchRule", "id":"max", "rule":"r1", "isOn":false})),
-            Act::SwitchRule { id, rule, is_on: false }
+            Act::SwitchRule { id: id.clone(), rule: rule.clone(), is_on: false }
+        );
+        assert_eq!(
+            read(json!({"do":"setRuleKind", "id":"max", "rule":"r1", "kind":"askFirst"})),
+            Act::SetRuleKind { id, rule, kind: RuleKind::AskFirst }
         );
         assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
 
@@ -882,11 +892,14 @@ mod tests {
             allows: None,
             kind: None,
         };
-        view.roster.current_mut().rules = vec![rule];
+        let asks = Rule { id: "r2".into(), text: "Ask before releasing".into(), is_on: true, ..rule.clone() };
+        view.roster.current_mut().rules = vec![rule, asks];
         view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: "Should I?".into() });
         let shown = json!(view);
         let expected = json!([{"id": "r1", "text": "Never push to main", "isOn": false,
-            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5}]);
+            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "remember"},
+            {"id": "r2", "text": "Ask before releasing", "isOn": true,
+            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "askFirst"}]);
         assert_eq!((&shown["bots"][0]["rules"], &shown["bots"][1]["rules"]), (&expected, &json!([])));
         assert_eq!(shown["proposed"]["question"], "Should I?");
     }

@@ -1151,6 +1151,7 @@ impl Bots {
             }
             Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
             Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
+            Act::SetRuleKind { id, rule, kind } => self.change_rules(&id, &RuleChange::Kind { rule, kind }, Author::User),
             Act::AnswerProposal { yes } => self.answer_proposal(yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
             Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),

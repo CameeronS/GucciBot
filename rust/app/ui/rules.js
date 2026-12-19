@@ -1,5 +1,6 @@
 // A bot's rules: the button in the chat's header, the panel it opens, and the card for a change the bot proposed.
-// Some rules are what the user always allows a bot to do. The bot never reads those, and they can't be edited.
+// Each rule is of a kind, which the app works out from its words until the user picks one. Some are what the user
+// chose Always allow for. The bot never reads those, and they can't be edited or moved.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
 import { Icon } from "./icons.js";
@@ -33,11 +34,21 @@ export function Proposal({ proposed, bot }) {
   </section>`;
 }
 
+/** Each kind of rule, in the order the panel shows them, with what it does. */
+const kinds = [
+  { kind: "remember", title: "Remember", says: (name) => `${name} keeps these in mind and uses them when they matter.` },
+  { kind: "askFirst", title: "Ask first", says: (name) => `${name} asks you before an action that matches, even if something else would allow it.` },
+  {
+    kind: "allowAutomatically",
+    title: "Allow automatically",
+    says: (name) => `${name} does matching actions without asking, unless an Ask first rule matches. A quick model decides what matches, so it’s a judgment, not a guarantee.`,
+  },
+];
+
 /** The rules of the bot whose chat the window shows, over the conversation. */
 export function Rules({ view, bot, onClose }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
   const field = useRef(), [text, setText] = useState("");
-  const rules = bot.rules.filter((rule) => !rule.allows), allowed = bot.rules.filter((rule) => rule.allows);
   useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
   const add = (event) => {
     event.preventDefault();
@@ -45,26 +56,32 @@ export function Rules({ view, bot, onClose }) {
     act("addRule", { id: bot.id, text });
     setText("");
   };
+  const [remember, ...others] = kinds.map(({ kind, title, says }) => {
+    const rules = bot.rules.filter((rule) => rule.kind === kind);
+    const list = html`<ul aria-label=${title}>${rules.map((rule) => rule.allows
+      ? html`<${Allowed} key=${rule.id} rule=${rule} bot=${bot} />` : html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`;
+    const empty = html`<p class="empty">Rules are things ${bot.name} should always or never do, whatever its job.</p>`;
+    return (rules.length > 0 || kind === "remember") && html`
+      <h3>${title}</h3>
+      <p class="says">${says(bot.name)}</p>
+      ${rules.length ? list : empty}`;
+  });
   return html`<section class="rules" id="rules" aria-label=${`${bot.name}’s rules`}>
     <div class="rules-head">
-      <div><h2>Rules</h2><p>${bot.name} follows these in every message, over its job. A rule like “Ask before deleting files” makes it ask you first.</p></div>
+      <div><h2>Rules</h2><p>${bot.name} goes by these over its job. They count when it’s about to do something, not with every message.</p></div>
       <button class="tool" aria-label="Close Rules" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
     ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
-    ${rules.length ? html`<ul>${rules.map((rule) => html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`
-      : html`<p class="empty">Rules are things ${bot.name} should always or never do, whatever its job.</p>`}
+    ${remember}
     <form class="add-rule" onSubmit=${add}>
       <input ref=${field} value=${text} placeholder="Add a rule" aria-label="New rule" maxlength="500" onInput=${(event) => setText(event.target.value)} />
       <button class="push large default" disabled=${!text.trim()}>Add</button>
     </form>
-    ${allowed.length > 0 && html`
-      <h3>Always allowed</h3>
-      <p class="allowed">What you chose Always allow for. ${bot.name} doesn’t ask first, unless a rule says to.</p>
-      <ul aria-label="Always allowed">${allowed.map((rule) => html`<${Allowed} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`}
+    ${others}
   </section>`;
 }
 
-/** What the user always allows. It can be switched off or removed, but not edited. */
+/** What the user chose Always allow for. It can be switched off or removed, but not edited or moved. */
 function Allowed({ rule, bot }) {
   const { id, text, isOn } = rule;
   return html`<li class=${isOn ? "" : "off"}>
@@ -72,7 +89,7 @@ function Allowed({ rule, bot }) {
       onChange=${(event) => act("switchRule", { id: bot.id, rule: id, isOn: event.target.checked })} />
     <div>
       <span class="rule-text fixed selectable"><${Shown} text=${text} /></span>
-      <small>${byline(rule, bot)}</small>
+      <small>Always allow · ${byline(rule, bot)}</small>
     </div>
     <button class="tool" aria-label=${`Remove: ${text}`} title="Remove" onClick=${() => act("removeRule", { id: bot.id, rule: id })}><${Icon} name="cross" size=${11} /></button>
   </li>`;
@@ -87,10 +104,20 @@ function Rule({ rule, bot }) {
     <div>
       ${editing ? html`<${Editing} rule=${rule} bot=${bot} onClose=${() => setEditing(false)} />`
         : html`<button class="rule-text" title="Edit" aria-label=${`Edit rule: ${text}`} onClick=${() => setEditing(true)}>${text}</button>`}
-      <small>${byline(rule, bot)}</small>
+      <div class="rule-meta"><small>${byline(rule, bot)}</small><${KindChoice} rule=${rule} bot=${bot} /></div>
     </div>
     <button class="tool" aria-label=${`Remove rule: ${text}`} title="Remove" onClick=${() => act("removeRule", { id: bot.id, rule: id })}><${Icon} name="cross" size=${11} /></button>
   </li>`;
+}
+
+/** Moves a rule to another kind. The system draws the menu. */
+function KindChoice({ rule, bot }) {
+  const shown = kinds.find(({ kind }) => kind === rule.kind)?.title;
+  return html`<span class="choice kind" title="Kind of rule"><span>${shown}</span><i><${Icon} name="updown" size=${8} /></i>
+    <select aria-label=${`Kind of rule: ${rule.text}`} value=${rule.kind} onChange=${(event) => act("setRuleKind", { id: bot.id, rule: rule.id, kind: event.target.value })}>
+      ${kinds.map(({ kind, title }) => html`<option value=${kind}>${title}</option>`)}
+    </select>
+  </span>`;
 }
 
 /** The rule's text while the user changes it. Return or clicking away keeps it, and Escape leaves it as it was. */
