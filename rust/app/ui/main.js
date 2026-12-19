@@ -14,15 +14,31 @@ import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
-/** The view for the window while it shows another chat than the one the call is with, whose bot is `caller`. */
-function glancing(view, caller) {
+/** The view of the chat the window shows. During a call that can be another one than the call is with, whose bot is
+ * `caller` then. */
+function looking(view) {
+  const caller = view.glance && view.bots.find((it) => it.id === view.current);
+  if (!caller) return { ...view, isOpening: view.phase.is === "opening" && !view.lines.length };
   const { bot, lines } = view.glance;
-  const status = lines ? `On a call with ${caller.name}` : "Opening chat…";
-  return { ...view, current: bot, lines: lines ?? [], contact: null, phase: { is: "glancing" }, mood: "awake", status };
+  return { ...view, caller, current: bot, lines: lines ?? [], isOpening: !lines, contact: null, phase: { is: "glancing" },
+    mood: "awake", status: `On a call with ${caller.name}` };
+}
+
+/** The last chat, for the moment the next one takes to open. Then they change places at once, with no empty one in
+ * between. */
+function useOpened(view) {
+  const last = useRef(view), [late, setLate] = useState(false), waits = view.isOpening && !late;
+  useLayoutEffect(() => {
+    if (!view.isOpening) return;
+    const timer = setTimeout(() => setLate(true), 200);
+    return () => (clearTimeout(timer), setLate(false));
+  }, [view.isOpening, view.current]);
+  useLayoutEffect(() => { if (!waits) last.current = view; });
+  return waits ? last.current : view;
 }
 
 function Main({ view: now, open }) {
-  const caller = now.glance && now.bots.find((it) => it.id === now.current), view = caller ? glancing(now, caller) : now;
+  const latest = looking(now), view = useOpened(latest), { caller, isOpening } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
   const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
   const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
@@ -99,14 +115,16 @@ function Main({ view: now, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      ${showsSidebar && html`<${Sidebar} view=${latest} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : setPanel(name)}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
-          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />` : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
+          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`
+            : isOpening ? html`<div class="opening" role="status">Opening chat…</div>`
+            : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -137,6 +155,7 @@ function Main({ view: now, open }) {
 function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, panel, onPanel, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
+  const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
   useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
   const choose = (event) => setMenu(event.currentTarget);
@@ -156,7 +175,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
               <strong><${Middle} text=${bot.name} shrinks /></strong>
               ${isUnderName && !view.isMuted
                 ? html`<${SoundLevel} bot=${bot} title=${view.status} />`
-                : phase !== "ready" && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
+                : !isIdle && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
             </span>
             <${Icon} name="down" size=${10} />
           </button>`}

@@ -199,6 +199,9 @@ impl Bots {
                 }
             };
             let view = &mut state.view;
+            if view.phase == Phase::Opening {
+                view.draft.is_paused = false;
+            }
             if view.can_queue() || steer {
                 let id = uuid::Uuid::new_v4().to_string();
                 view.draft.queued.push(Queued {

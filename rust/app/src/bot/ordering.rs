@@ -355,7 +355,7 @@ impl Bots {
         }
     }
 
-    fn restarts_of(&self, bot: &str) -> Option<usize> {
+    pub(super) fn restarts_of(&self, bot: &str) -> Option<usize> {
         self.now().restarts.get(bot).copied()
     }
 
@@ -383,7 +383,7 @@ impl Bots {
         if let Some(brain) = brain {
             let now = self.history(&brain).await;
             if !now.is_empty() && is_here() {
-                self.change().view.lines = now;
+                self.change().view.show_lines(bot, now);
             }
         }
     }

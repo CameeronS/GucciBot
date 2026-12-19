@@ -1037,6 +1037,10 @@ impl Bots {
     async fn wake(self: &Rc<Self>, id: &str, brain: &Brain) -> Result<()> {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
         self.see_through(async move {
+            // It may have been deleted while its chat was opening.
+            if this.now().view.roster.get(&id).is_none() {
+                return Ok(());
+            }
             let thread = match brain.prepare().await {
                 // The approval ran out or was taken back. Carry on the slower way.
                 Err(Error::SignedOut) => {

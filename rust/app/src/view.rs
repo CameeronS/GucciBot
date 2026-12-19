@@ -1,7 +1,7 @@
 //! What the screens show and what the user can do on them. The screens only draw a `View` and send `Act`s
 //! back, so everything the app knows lives in Rust.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, mem};
 
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
@@ -19,7 +19,10 @@ use t3bot_core::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
 pub enum Phase {
+    /// The app itself isn't ready.
     Loading(String),
+    /// Reading the current bot's chat. Everything else goes on as usual.
+    Opening,
     Ready,
     /// Recording, or in a call and waiting for someone to talk.
     Listening,
@@ -282,6 +285,22 @@ pub struct View {
     pub is_looking: bool,
 }
 
+/// The lines of a chat that was read again, where the ones the page has already keep their ids and pictures. With new
+/// ones it would build the whole chat anew.
+fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
+    let mut before = &before[..];
+    for line in &mut now {
+        let is_same = |old: &Line| (&old.kind, &old.text, old.image_count) == (&line.kind, &line.text, line.image_count);
+        let Some(at) = before.iter().position(is_same) else { continue };
+        line.id = before[at].id;
+        if line.images.len() == before[at].images.len() {
+            line.images.clone_from(&before[at].images);
+        }
+        before = &before[at + 1..];
+    }
+    now
+}
+
 impl View {
     pub fn new(roster: Roster) -> Self {
         Self {
@@ -336,8 +355,11 @@ impl View {
     /// Puts a bot's conversation in the window, unless the user has moved on to another one.
     pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
         match &mut self.glance {
-            Some(glance) if glance.bot == bot => glance.lines = Some(lines),
-            _ if self.roster.current().id == bot => self.lines = lines,
+            Some(glance) if glance.bot == bot => {
+                let before = glance.lines.take().unwrap_or_default();
+                glance.lines = Some(kept(before, lines));
+            }
+            _ if self.roster.current().id == bot => self.lines = kept(mem::take(&mut self.lines), lines),
             _ => {}
         }
     }
@@ -427,16 +449,27 @@ impl View {
     }
 
     pub fn can_queue(&self) -> bool {
-        matches!(self.phase, Phase::Thinking | Phase::Speaking) && !self.draft.is_sending && self.glance.is_none()
+        matches!(self.phase, Phase::Opening | Phase::Thinking | Phase::Speaking)
+            && !self.draft.is_sending
+            && self.glance.is_none()
+    }
+
+    /// The phase as the user should see it. While a chat opens that's what comes next, so nothing changes twice.
+    pub fn seen_phase(&self) -> &Phase {
+        match &self.phase {
+            Phase::Opening if self.is_hands_free => &Phase::Listening,
+            Phase::Opening => &Phase::Ready,
+            phase => phase,
+        }
     }
 
     pub fn status(&self) -> String {
-        match &self.phase {
+        match self.seen_phase() {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
             Phase::Ready if self.has_microphone && self.has_hotkey => {
                 return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
-            Phase::Ready => "Ready to chat",
+            Phase::Opening | Phase::Ready => "Ready to chat",
             Phase::Dictating => "Dictating…",
             Phase::Transcribing => "Transcribing…",
             Phase::Listening if self.is_muted => "Microphone muted",
@@ -451,9 +484,9 @@ impl View {
     }
 
     pub fn mood(&self) -> Mood {
-        match self.phase {
+        match self.seen_phase() {
             Phase::Loading(_) | Phase::Broken(_) => Mood::Asleep,
-            Phase::Ready => Mood::Awake,
+            Phase::Opening | Phase::Ready => Mood::Awake,
             Phase::Listening if self.is_muted => Mood::Awake,
             Phase::Dictating | Phase::Listening => Mood::Listening,
             Phase::Transcribing | Phase::Thinking => Mood::Thinking,

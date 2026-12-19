@@ -16,6 +16,7 @@ export function Composer({ view, bot, canAttach, open }) {
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
+  const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
   const steer = (id) => act("steer", { bot: bot.id, id });
@@ -47,8 +48,9 @@ export function Composer({ view, bot, canAttach, open }) {
     grow(field.current, most);
     if (isDictating) field.current.scrollTop = field.current.scrollHeight;
   }, [shown]);
+  // Before the box is drawn without its ring.
+  useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
   useEffect(() => {
-    field.current.focus({ preventScroll: true });
     const stop = onDropping(setDropping);
     const resize = () => grow(field.current, most);
     addEventListener("resize", resize);
@@ -118,7 +120,7 @@ export function Composer({ view, bot, canAttach, open }) {
         <i />
         ${view.isDictating ? html`<${DictationControls} view=${view} />`
           : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
-              : view.canDictate && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" onClick=${() => act("startDictation")} />`}
+              : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
               : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"

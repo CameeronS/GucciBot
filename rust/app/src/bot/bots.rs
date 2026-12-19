@@ -203,13 +203,14 @@ impl Bots {
     /// Puts the user through to another bot, along with the call if there is one. It stays quiet: the window shows
     /// who they've got.
     pub(super) fn switch_to(self: &Rc<Self>, id: &str) {
-        let name = {
+        {
             let state = self.now();
-            let Some(next) = state.view.roster.get(id).filter(|_| state.brain.is_some() && id != state.current()) else { return };
-            next.name.clone()
-        };
+            if state.brain.is_none() || id == state.current() || state.view.roster.get(id).is_none() {
+                return;
+            }
+        }
         self.interrupt();
-        self.change().view.phase = Phase::Loading(format!("Getting {name}…"));
+        self.change().view.phase = Phase::Opening;
         let (id, brain) = (id.to_string(), self.choose(id));
         self.start_turn(async move |this| {
             this.recall(&id, &brain?).await;
@@ -251,10 +252,14 @@ impl Bots {
     /// Shows what was said before. Finishes even when the turn that asked for it is stopped.
     pub(super) async fn recall(self: &Rc<Self>, id: &str, brain: &Brain) {
         let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
+        let restarts = self.restarts_of(&id);
         self.see_through(async move {
             #[cfg(feature = "direct")]
             this.catch_up(&id).await;
             let before = this.history(&brain).await;
+            if this.restarts_of(&id) != restarts {
+                return;
+            }
             this.change().view.show_lines(&id, before);
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
