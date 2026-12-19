@@ -63,6 +63,12 @@ impl Bots {
                     this.say_aloud(words);
                 }
             };
+            // They asked for another voice or speed, so they hear it, in a call or not.
+            let preview = || {
+                if is_still_here() {
+                    this.say_aloud("How's this?");
+                }
+            };
             // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
             // wrote it hears why, so it can try again or tell them.
             let refuse = |line: &str, reason: &str, said: &str, can_retry: bool| {
@@ -194,9 +200,7 @@ impl Bots {
                             continue;
                         }
                         this.now().tune();
-                        if is_still_here() {
-                            confirm("How's this?");
-                        }
+                        preview();
                     }
                     Order::Speed(text) => {
                         let new = match text.parse::<Speed>() {
@@ -211,9 +215,7 @@ impl Bots {
                             continue;
                         }
                         this.now().tune();
-                        if is_still_here() {
-                            confirm("How's this?");
-                        }
+                        preview();
                     }
                     Order::Send { to: name, message } => {
                         let line = format!("(send {name})");

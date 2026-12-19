@@ -929,7 +929,8 @@ async fn a_bot_changes_its_own_speed_but_not_by_changing_another_ones() {
         })
     })
     .await;
-    world.ask("Faster please").await;
+    // Typed, so the rest of the reply is written, but they asked to hear this.
+    world.submit("Faster please");
     world.hears("How's this?").await;
     let view = world.ready().await;
     assert_eq!(view.roster.current().speed, Some(speed(1.5)));
