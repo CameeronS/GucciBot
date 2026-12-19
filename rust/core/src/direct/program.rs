@@ -1,4 +1,10 @@
-use std::{process::Stdio, time::Duration};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
 use serde_json::Value;
 use tokio::{
@@ -9,6 +15,36 @@ use tokio::{
     time::timeout,
 };
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::client::FOLDERS;
+
+/// Where the user's commands are, and what those need to run. An app opened from the Finder only gets macOS's own
+/// folders. A `codex` from npm is a script that needs `node` then, and one from nvm isn't found at all, so the user's
+/// shell is asked.
+pub async fn search_path() -> OsString {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let is_bare = |path: &OsStr| {
+        env::split_paths(path).all(|folder| ["/usr/bin", "/bin", "/usr/sbin", "/sbin", ""].map(Path::new).contains(&&*folder))
+    };
+    if cfg!(windows) || !is_bare(&path) {
+        return path;
+    }
+    let path = timeout(Duration::from_secs(5), shells_path()).await.ok().flatten().unwrap_or(path);
+    let folders = env::split_paths(&path).filter(|folder| folder.is_absolute());
+    env::join_paths(folders.chain(FOLDERS.iter().map(PathBuf::from))).unwrap_or_default()
+}
+
+/// The PATH in a terminal. What the user's shell prints while it starts is skipped, and what it leaves running in the
+/// background isn't waited for.
+async fn shells_path() -> Option<OsString> {
+    const MARK: &str = "__T3BOT_PATH__";
+    let mut shell = Command::new(env::var_os("SHELL").unwrap_or("/bin/zsh".into()));
+    shell.args(["-ilc", &format!("echo {MARK}; /usr/bin/printenv PATH")]);
+    let mut shell = shell.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+    let mut lines = BufReader::new(shell.stdout.take()?).lines();
+    while !lines.next_line().await.ok()??.ends_with(MARK) {}
+    lines.next_line().await.ok()?.map(Into::into)
+}
 
 /// A running command-line tool that speaks in lines of JSON. Dropping it ends the tool.
 pub(super) struct Program {
