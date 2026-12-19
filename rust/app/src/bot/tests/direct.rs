@@ -161,8 +161,9 @@ async fn only_the_users_click_lets_a_bot_do_something() {
 }
 
 /// What the check answers from now on.
-fn judge(world: &World, verdict: &str, ask_first: Option<usize>) {
-    let answer = json!({"verdict": verdict, "reason": "It only makes an empty file.", "askFirstRule": ask_first});
+fn judge(world: &World, verdict: &str, ask_first: Option<usize>, allow: Option<usize>) {
+    let reason = "It only makes an empty file.";
+    let answer = json!({"verdict": verdict, "reason": reason, "askFirstRule": ask_first, "allowRule": allow});
     let said = json!({"type": "result", "subtype": "success", "is_error": false, "structured_output": answer});
     write(world.folder.path().join("claude.judgment"), said.to_string());
 }
@@ -213,7 +214,7 @@ async fn always_allow_saves_a_rule_and_the_next_one_goes_through_after_a_check()
     assert_eq!((rule.text.as_str(), rule.is_on, &rule.added_by), ("Run commands that start with “touch”", true, &Author::User));
     assert!(world.read("support/settings.json").contains("startsWith"), "it's saved, and goes to the other computers");
 
-    judge(&world, "allow", None);
+    judge(&world, "allow", None, None);
     let seen = world.views().len();
     world.submit("Please touch a file");
     world.until("the second answer", || answered(&world, "allow").len() == 2).await;
@@ -225,7 +226,7 @@ async fn always_allow_saves_a_rule_and_the_next_one_goes_through_after_a_check()
     assert!(question.contains("touch allowed.txt") && question.contains("Please touch a file"), "{question}");
 
     // A check that blocks a saved one asks the user.
-    judge(&world, "block", None);
+    judge(&world, "block", None, None);
     let asked = touch_asked(&world).await;
     assert_eq!(asked.note.as_deref(), Some("It only makes an empty file."));
 }
@@ -237,20 +238,45 @@ async fn a_rule_that_says_to_ask_first_wins_over_the_check() {
     world.act(Act::ChooseComputer { computer: Computer::AlwaysAllow });
     world.act(Act::AddRule { id: "first".into(), text: "Be brief".into() });
     world.act(Act::AddRule { id: "first".into(), text: "Ask before touching any file".into() });
-    judge(&world, "allow", Some(2));
+    judge(&world, "allow", Some(2), None);
     let asked = touch_asked(&world).await;
     assert_eq!(asked.note.as_deref(), Some("Your rule “Ask before touching any file”"));
-    assert!(world.read("claude.question").contains("1. Be brief\n2. Ask before touching any file"));
+    let question = world.read("claude.question");
+    assert!(question.contains("the user wants to be asked:\n2. Ask before touching any file"), "{question}");
+    assert!(question.contains("Block or ask about an action one of them forbids:\n1. Be brief"), "{question}");
     world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Once });
     world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
     assert_eq!(saved(&world)["computer"], "alwaysAllow");
 
     // When the check names no rule, it lets it through.
-    judge(&world, "allow", None);
+    judge(&world, "allow", None, None);
     let seen = world.views().len();
     world.submit("Please touch a file");
     world.until("the second answer", || answered(&world, "allow").len() == 2).await;
     assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_to_allow_automatically_lets_a_command_through_unless_one_says_to_ask_first() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    assert_eq!(world.view().agents.computer, Computer::AskEveryTime);
+    world.act(Act::AddRule { id: "first".into(), text: "Touch files without asking".into() });
+    judge(&world, "allow", None, Some(1));
+    let seen = world.views().len();
+    world.submit("Please touch a file");
+    world.until("the answer", || answered(&world, "allow").len() == 1).await;
+    world.wait("the end", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()), "the user wasn't asked");
+    let question = world.read("claude.question");
+    assert!(question.contains("may go ahead without asking:\n1. Touch files without asking"), "{question}");
+
+    // A rule that says to ask first wins.
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before touching a file".into() });
+    judge(&world, "allow", Some(2), Some(1));
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.note.as_deref(), Some("Your rule “Ask before touching a file”"));
+    assert_eq!(answered(&world, "allow").len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,14 +1,16 @@
 //! What a bot may do on this computer without asking, when it runs on the user's own Claude Code or Codex.
 //!
 //! The agent asks before it uses a tool. A quick model check may answer for the user, but it's a model's judgment
-//! and not a guarantee: the user's choice for the computer decides whether it's asked at all, a rule that says to
-//! ask first always asks, and when the check can't decide, the user is asked.
+//! and not a guarantee. It's asked only when something could let the request through: Always allow for this
+//! computer, the user's Always allow for something like it, or a rule of the bot's to allow things automatically.
+//! The check says which of the user's Ask first and Allow automatically rules cover the request. An Ask first rule
+//! always asks, and when the check can't decide, the user is asked.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::rules::{Rule, one_line};
+use crate::rules::{Kind, Rule, numbered, one_line};
 
 /// The tools that run a command: Claude Code's, and the one Codex asks with.
 const SHELLS: &[&str] = &["Bash", "PowerShell", "Command"];
@@ -161,8 +163,10 @@ pub enum Verdict {
 pub struct Judgment {
     pub verdict: Verdict,
     pub reason: String,
-    /// The text of the user's rule that says to ask first, if one does.
+    /// The text of the user's Ask first rule that covers it, if one does.
     pub ask_first: Option<String>,
+    /// The text of the user's Allow automatically rule that covers it, if one does.
+    pub allow_rule: Option<String>,
 }
 
 /// What becomes of a request.
@@ -175,22 +179,36 @@ pub enum Screened {
     Ask(Option<String>),
 }
 
-/// Whether the check is asked. `denied` is when the user denied something like this since their last message,
-/// `allowed` when they chose Always allow for it.
-pub fn needs_check(computer: Computer, denied: bool, allowed: bool) -> bool {
-    computer != Computer::NeverAllow && !denied && (computer == Computer::AlwaysAllow || allowed)
+/// What the user chose that bears on one request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub computer: Computer,
+    /// They denied something like this since their last message.
+    pub denied: bool,
+    /// One of their Always allow entries covers it.
+    pub allowed: bool,
+    /// The bot has an Allow automatically rule that's on, which the check may find covers it.
+    pub has_allow_rules: bool,
 }
 
-/// What becomes of the request, with what the check said when it was asked. A check that failed always asks,
-/// and a rule that says to ask first wins over everything that would let it through.
-pub fn decide(computer: Computer, denied: bool, allowed: bool, judgment: Option<Result<Judgment, String>>) -> Screened {
-    if computer == Computer::NeverAllow {
+impl Choices {
+    /// Whether the check is asked: when something could let the request through without the user.
+    pub fn needs_check(self) -> bool {
+        let could_allow = self.computer == Computer::AlwaysAllow || self.allowed || self.has_allow_rules;
+        self.computer != Computer::NeverAllow && !self.denied && could_allow
+    }
+}
+
+/// What becomes of the request, with what the check said when it was asked. A check that failed always asks, and an
+/// Ask first rule wins over everything that would let it through.
+pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> Screened {
+    if choices.computer == Computer::NeverAllow {
         return Screened::Deny(NEVER_ALLOWED.into());
     }
-    if denied {
+    if choices.denied {
         return Screened::Deny(DENIED.into());
     }
-    if !needs_check(computer, denied, allowed) {
+    if !choices.needs_check() {
         return Screened::Ask(None);
     }
     let judgment = match judgment {
@@ -201,31 +219,68 @@ pub fn decide(computer: Computer, denied: bool, allowed: bool, judgment: Option<
     if let Some(rule) = judgment.ask_first {
         return Screened::Ask(Some(format!("Your rule “{rule}”")));
     }
-    match (judgment.verdict, allowed) {
-        (Verdict::Allow, _) | (Verdict::Ask, true) => Screened::Allow,
-        (Verdict::Block, true) | (Verdict::Ask, false) => Screened::Ask(Some(judgment.reason)),
-        (Verdict::Block, false) => Screened::Deny(format!(
+    let Judgment { verdict, reason, allow_rule, .. } = judgment;
+    match (choices.computer, verdict) {
+        _ if choices.allowed || allow_rule.is_some() => match verdict {
+            Verdict::Block => Screened::Ask(Some(reason)),
+            Verdict::Allow | Verdict::Ask => Screened::Allow,
+        },
+        (Computer::AskEveryTime, Verdict::Allow) => Screened::Ask(None),
+        (Computer::AskEveryTime, Verdict::Ask | Verdict::Block) | (_, Verdict::Ask) => Screened::Ask(Some(reason)),
+        (_, Verdict::Allow) => Screened::Allow,
+        (_, Verdict::Block) => Screened::Deny(format!(
             "T3Bot's check blocked this: {}. Tell the user what you wanted to do and why. They can ask you to try again.",
-            judgment.reason.trim_end_matches('.')
+            reason.trim_end_matches('.')
         )),
     }
 }
 
-/// What the check is asked. `rules` are the bot's rules that are on, numbered from 1, and `written` is the
-/// tool's whole input as the user would see it.
-pub fn question(tool: &str, about: Option<&str>, written: &str, rules: &[Rule], latest: Option<&str>) -> String {
-    let rules = match rules {
-        [] => "The user has no rules for this bot.".into(),
-        rules => {
-            let lines: Vec<_> =
-                rules.iter().zip(1..).map(|(rule, number)| format!("{number}. {}", one_line(&rule.text))).collect();
-            format!("The user's rules for this bot:\n{}", lines.join("\n"))
+/// A bot's rules that are on, by kind, as the check reads them: each with its number as the bot knows it. The
+/// Always allow entries aren't here, as code matches those.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    pub ask_first: Vec<(usize, String)>,
+    pub allow: Vec<(usize, String)>,
+    pub remember: Vec<(usize, String)>,
+}
+
+impl Rules {
+    pub fn of(rules: &[Rule]) -> Self {
+        let mut sorted = Self::default();
+        for (number, rule) in numbered(rules).filter(|(_, rule)| rule.is_on) {
+            let kind = match rule.kind() {
+                Kind::AskFirst => &mut sorted.ask_first,
+                Kind::AllowAutomatically => &mut sorted.allow,
+                Kind::Remember => &mut sorted.remember,
+            };
+            kind.push((number, one_line(&rule.text)));
         }
+        sorted
+    }
+}
+
+/// What the check is asked. `written` is the tool's whole input as the user would see it.
+pub fn question(tool: &str, about: Option<&str>, written: &str, rules: &Rules, latest: Option<&str>) -> String {
+    let listed = |intro: &str, rules: &[(usize, String)]| {
+        let lines: Vec<_> = rules.iter().map(|(number, text)| format!("{number}. {text}")).collect();
+        (!lines.is_empty()).then(|| format!("{intro}\n{}", lines.join("\n")))
     };
+    let kinds: Vec<_> = [
+        listed("The user's Ask first rules. Before an action one of these covers, the user wants to be asked:", &rules.ask_first),
+        listed("The user's Allow automatically rules. An action one of these covers may go ahead without asking:", &rules.allow),
+        listed(
+            "The user's other rules for this bot, which it follows. Block or ask about an action one of them forbids:",
+            &rules.remember,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let rules = if kinds.is_empty() { "The user has no rules for this bot.".into() } else { kinds.join("\n\n") };
     let latest = match latest {
         Some(latest) => format!(
             "The user's latest message to the bot, for context. An explicit request from the user can make an action \
-             fine, but it never cancels a rule that says to ask first:\n<message>\n{latest}\n</message>"
+             fine, but it never cancels an Ask first rule:\n<message>\n{latest}\n</message>"
         ),
         None => "The user hasn't written to the bot yet.".into(),
     };
@@ -239,8 +294,10 @@ pub fn question(tool: &str, about: Option<&str>, written: &str, rules: &[Rule], 
          - ask: deleting or overwriting things, installing, pushing or publishing, sending data anywhere, touching \
          credentials or settings, or anything unclear.\n\
          - block: what is clearly destructive or harmful, or what one of the user's rules forbids.\n\
-         If one of the user's rules says to ask or check with the user first before this kind of action, give its \
-         number as askFirstRule. Otherwise give null.\n\
+         If one of the user's Ask first rules covers this action, give its number as askFirstRule. Otherwise give \
+         null.\n\
+         If one of the user's Allow automatically rules covers this action, give its number as allowRule. Otherwise \
+         give null. Either way, give the verdict you would give without that rule.\n\
          You can't see the bot's project, so judge only from what's here. Give the reason in one short sentence, in \
          plain words, for the user.\n\n\
          {rules}\n\n{latest}\n\n\
@@ -257,35 +314,36 @@ pub fn schema() -> Value {
             "verdict": {"type": "string", "enum": ["allow", "ask", "block"]},
             "reason": {"type": "string"},
             "askFirstRule": {"type": ["integer", "null"]},
+            "allowRule": {"type": ["integer", "null"]},
         },
-        "required": ["verdict", "reason", "askFirstRule"],
+        "required": ["verdict", "reason", "askFirstRule", "allowRule"],
         "additionalProperties": false,
     })
 }
 
-/// Reads the check's answer. `rules` are the ones the question numbered. A rule number that isn't there can't be
-/// trusted to mean nothing, so it fails, and the user is asked.
-pub fn judgment(value: &Value, rules: &[Rule]) -> Result<Judgment, String> {
+/// Reads the check's answer about the rules the question listed. A rule number that isn't among those of its kind
+/// can't be trusted to mean nothing, so it fails, and the user is asked.
+pub fn judgment(value: &Value, rules: &Rules) -> Result<Judgment, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Answer {
         verdict: Verdict,
         reason: String,
         ask_first_rule: Option<i64>,
+        allow_rule: Option<i64>,
     }
     let answer = Answer::deserialize(value).map_err(|_| "its answer made no sense.".to_string())?;
     let reason = one_line(&answer.reason);
-    let ask_first = match answer.ask_first_rule {
-        None => None,
-        Some(number) => {
-            let at = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
-            match at.and_then(|at| rules.get(at)) {
-                Some(rule) => Some(one_line(&rule.text)),
-                None => return Err(format!("it named a rule that isn't there. It said: {reason}")),
-            }
-        }
+    let named = |number: Option<i64>, among: &[(usize, String)]| match number {
+        None => Ok(None),
+        Some(number) => match among.iter().find(|(at, _)| i64::try_from(*at) == Ok(number)) {
+            Some((_, text)) => Ok(Some(text.clone())),
+            None => Err(format!("it named a rule that isn't there. It said: {reason}")),
+        },
     };
-    Ok(Judgment { verdict: answer.verdict, reason, ask_first })
+    let ask_first = named(answer.ask_first_rule, &rules.ask_first)?;
+    let allow_rule = named(answer.allow_rule, &rules.allow)?;
+    Ok(Judgment { verdict: answer.verdict, reason, ask_first, allow_rule })
 }
 
 #[cfg(test)]
@@ -305,8 +363,24 @@ mod tests {
         Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
     }
 
-    fn check(verdict: Verdict, ask_first: Option<&str>) -> Option<Result<Judgment, String>> {
-        Some(Ok(Judgment { verdict, reason: "It deletes files".into(), ask_first: ask_first.map(Into::into) }))
+    const REASON: &str = "It deletes files";
+    const ASK_FIRST: &str = "Your rule “Ask before deleting files”";
+
+    fn check(verdict: Verdict, ask_first: bool, allow_rule: bool) -> Option<Result<Judgment, String>> {
+        Some(Ok(Judgment {
+            verdict,
+            reason: REASON.into(),
+            ask_first: ask_first.then(|| "Ask before deleting files".into()),
+            allow_rule: allow_rule.then(|| "Clean the build without asking".into()),
+        }))
+    }
+
+    fn choices(computer: Computer, allowed: bool, has_allow_rules: bool) -> Choices {
+        Choices { computer, denied: false, allowed, has_allow_rules }
+    }
+
+    fn asks(note: &str) -> Screened {
+        Screened::Ask(Some(note.into()))
     }
 
     #[test]
@@ -381,94 +455,158 @@ mod tests {
         assert_eq!(serde_json::to_value(Computer::default()).unwrap(), json!("askEveryTime"));
     }
 
+    /// 1 and 2: never allow, then a denial since the user's last message, refuse without a check.
     #[test]
     fn never_allow_and_a_denial_refuse_without_a_check() {
         use Computer::*;
-        assert!(!needs_check(NeverAllow, false, true));
-        for computer in [AskEveryTime, AlwaysAllow, NeverAllow] {
-            assert!(!needs_check(computer, true, true));
+        for (allowed, has_allow_rules) in [(false, false), (true, false), (false, true), (true, true)] {
+            let never = choices(NeverAllow, allowed, has_allow_rules);
+            assert!(!never.needs_check());
+            assert_eq!(decide(never, check(Verdict::Allow, false, true)), Screened::Deny(NEVER_ALLOWED.into()));
+            for computer in [AskEveryTime, AlwaysAllow, NeverAllow] {
+                let denied = Choices { denied: true, ..choices(computer, allowed, has_allow_rules) };
+                assert!(!denied.needs_check());
+                let expected = if computer == NeverAllow { NEVER_ALLOWED } else { DENIED };
+                assert_eq!(decide(denied, check(Verdict::Allow, false, true)), Screened::Deny(expected.into()));
+            }
         }
-        assert_eq!(decide(NeverAllow, false, true, None), Screened::Deny(NEVER_ALLOWED.into()));
-        assert_eq!(decide(AlwaysAllow, true, true, None), Screened::Deny(DENIED.into()));
     }
 
-    #[test]
-    fn asking_every_time_asks_without_a_check_unless_the_user_always_allows_it() {
-        use Computer::AskEveryTime;
-        assert!(!needs_check(AskEveryTime, false, false));
-        assert_eq!(decide(AskEveryTime, false, false, None), Screened::Ask(None));
-        assert!(needs_check(AskEveryTime, false, true));
-        assert_eq!(decide(AskEveryTime, false, true, check(Verdict::Allow, None)), Screened::Allow);
-        assert_eq!(decide(AskEveryTime, false, true, check(Verdict::Ask, None)), Screened::Allow);
-        assert_eq!(
-            decide(AskEveryTime, false, true, check(Verdict::Block, None)),
-            Screened::Ask(Some("It deletes files".into()))
-        );
-    }
-
-    #[test]
-    fn an_ask_first_rule_wins_over_always_allow_and_the_checks_yes() {
-        let ask = Screened::Ask(Some("Your rule “Ask before deleting files”".into()));
-        for computer in [Computer::AskEveryTime, Computer::AlwaysAllow] {
-            assert_eq!(decide(computer, false, true, check(Verdict::Allow, Some("Ask before deleting files"))), ask);
-        }
-        assert_eq!(decide(Computer::AlwaysAllow, false, false, check(Verdict::Allow, Some("Ask before deleting files"))), ask);
-        assert_eq!(decide(Computer::AlwaysAllow, false, false, check(Verdict::Block, Some("Ask before deleting files"))), ask);
-    }
-
-    #[test]
-    fn with_always_allow_the_check_lets_through_asks_or_blocks() {
-        use Computer::AlwaysAllow;
-        assert!(needs_check(AlwaysAllow, false, false));
-        assert_eq!(decide(AlwaysAllow, false, false, check(Verdict::Allow, None)), Screened::Allow);
-        assert_eq!(decide(AlwaysAllow, false, false, check(Verdict::Ask, None)), Screened::Ask(Some("It deletes files".into())));
-        let Screened::Deny(told) = decide(AlwaysAllow, false, false, check(Verdict::Block, None)) else { panic!() };
-        assert!(told.starts_with("T3Bot's check blocked this: It deletes files. Tell the user"), "{told}");
-    }
-
+    /// 3: a check that fails asks, and never allows.
     #[test]
     fn a_check_that_fails_asks_and_never_allows() {
-        for (computer, allowed) in [(Computer::AlwaysAllow, false), (Computer::AlwaysAllow, true), (Computer::AskEveryTime, true)]
-        {
-            let failed = decide(computer, false, allowed, Some(Err("it took too long.".into())));
-            assert_eq!(failed, Screened::Ask(Some("T3Bot's check couldn't decide: it took too long.".into())));
-            assert!(matches!(decide(computer, false, allowed, None), Screened::Ask(Some(_))));
+        use Computer::*;
+        let all =
+            [(AlwaysAllow, false, false), (AlwaysAllow, true, true), (AskEveryTime, true, false), (AskEveryTime, false, true)];
+        for choices in all.map(|(computer, allowed, has_allow_rules)| choices(computer, allowed, has_allow_rules)) {
+            assert!(choices.needs_check(), "{choices:?}");
+            let failed = decide(choices, Some(Err("it took too long.".into())));
+            assert_eq!(failed, asks("T3Bot's check couldn't decide: it took too long."));
+            assert_eq!(decide(choices, None), asks("T3Bot's check couldn't decide."));
+        }
+    }
+
+    /// 4: an Ask first rule wins over an Allow automatically rule, an Always allow and the check's yes.
+    #[test]
+    fn an_ask_first_rule_wins_over_everything_that_would_allow() {
+        for computer in [Computer::AskEveryTime, Computer::AlwaysAllow] {
+            for (allowed, allow_rule) in [(true, false), (false, true), (true, true)] {
+                for verdict in [Verdict::Allow, Verdict::Ask, Verdict::Block] {
+                    let choices = choices(computer, allowed, allow_rule);
+                    assert_eq!(decide(choices, check(verdict, true, allow_rule)), asks(ASK_FIRST), "{choices:?} {verdict:?}");
+                }
+            }
+        }
+        assert_eq!(decide(choices(Computer::AlwaysAllow, false, false), check(Verdict::Allow, true, false)), asks(ASK_FIRST));
+    }
+
+    /// 5: what an Always allow or an Allow automatically rule covers goes through, unless the check blocks it.
+    #[test]
+    fn what_the_user_allows_goes_through_unless_the_check_blocks_it() {
+        for computer in [Computer::AskEveryTime, Computer::AlwaysAllow] {
+            for (allowed, allow_rule) in [(true, false), (false, true), (true, true)] {
+                let choices = choices(computer, allowed, allow_rule);
+                assert!(choices.needs_check());
+                assert_eq!(decide(choices, check(Verdict::Allow, false, allow_rule)), Screened::Allow, "{choices:?}");
+                assert_eq!(decide(choices, check(Verdict::Ask, false, allow_rule)), Screened::Allow, "{choices:?}");
+                assert_eq!(decide(choices, check(Verdict::Block, false, allow_rule)), asks(REASON), "{choices:?}");
+            }
+        }
+    }
+
+    /// 6: asking every time asks, with the check's reason when it had doubts.
+    #[test]
+    fn asking_every_time_asks_unless_the_user_allows_it() {
+        let nothing = choices(Computer::AskEveryTime, false, false);
+        assert!(!nothing.needs_check());
+        assert_eq!(decide(nothing, None), Screened::Ask(None));
+        // There's a rule to allow things, but not this.
+        let other = choices(Computer::AskEveryTime, false, true);
+        assert!(other.needs_check());
+        assert_eq!(decide(other, check(Verdict::Allow, false, false)), Screened::Ask(None));
+        assert_eq!(decide(other, check(Verdict::Ask, false, false)), asks(REASON));
+        assert_eq!(decide(other, check(Verdict::Block, false, false)), asks(REASON));
+    }
+
+    /// 7: with Always allow, the check lets through, asks or blocks.
+    #[test]
+    fn with_always_allow_the_check_lets_through_asks_or_blocks() {
+        for has_allow_rules in [false, true] {
+            let always = choices(Computer::AlwaysAllow, false, has_allow_rules);
+            assert!(always.needs_check());
+            assert_eq!(decide(always, check(Verdict::Allow, false, false)), Screened::Allow);
+            assert_eq!(decide(always, check(Verdict::Ask, false, false)), asks(REASON));
+            let Screened::Deny(told) = decide(always, check(Verdict::Block, false, false)) else { panic!() };
+            assert!(told.starts_with("T3Bot's check blocked this: It deletes files. Tell the user"), "{told}");
         }
     }
 
     #[test]
-    fn the_checks_answer_names_the_rule_by_its_number() {
-        let rules = [rule("Be brief"), rule("Ask before\ndeleting files")];
+    fn the_check_reads_the_rules_that_are_on_by_kind_with_the_bots_numbers() {
+        let mut rules = vec![
+            rule("Speak in short sentences"),
+            rule("Ask before\ndeleting files"),
+            rule("Run the tests without asking"),
+            rule("Never push to main"),
+            rule("Ask before releasing"),
+        ];
+        rules[4].is_on = false;
+        rules.insert(0, Rule { allows: Some(allowance("git status")), ..rule("Run commands that start with “git status”") });
+        let sorted = Rules::of(&rules);
+        let numbered = |pairs: &[(usize, &str)]| pairs.iter().map(|(at, text)| (*at, text.to_string())).collect::<Vec<_>>();
+        assert_eq!(sorted.ask_first, numbered(&[(2, "Ask before deleting files")]));
+        assert_eq!(sorted.allow, numbered(&[(3, "Run the tests without asking")]));
+        assert_eq!(sorted.remember, numbered(&[(1, "Speak in short sentences"), (4, "Never push to main")]));
+    }
+
+    #[test]
+    fn the_checks_answer_names_rules_of_the_right_kind_by_their_numbers() {
+        let rules = Rules::of(&[rule("Be brief"), rule("Ask before\ndeleting files"), rule("Run the tests without asking")]);
         let read = |answer: Value| judgment(&answer, &rules);
-        let found = read(json!({"verdict": "allow", "reason": "Deletes\nfiles", "askFirstRule": 2})).unwrap();
+        let found = read(json!({"verdict": "allow", "reason": "Deletes\nfiles", "askFirstRule": 2, "allowRule": 3})).unwrap();
         assert_eq!(
             found,
             Judgment {
                 verdict: Verdict::Allow,
                 reason: "Deletes files".into(),
-                ask_first: Some("Ask before deleting files".into())
+                ask_first: Some("Ask before deleting files".into()),
+                allow_rule: Some("Run the tests without asking".into()),
             }
         );
-        let none = read(json!({"verdict": "block", "reason": "Harmful", "askFirstRule": null})).unwrap();
-        assert_eq!((none.verdict, none.ask_first), (Verdict::Block, None));
-        for wrong in [3, 0, -1] {
-            let failed = read(json!({"verdict": "allow", "reason": "Rule says so", "askFirstRule": wrong})).unwrap_err();
+        let none = read(json!({"verdict": "block", "reason": "Harmful", "askFirstRule": null, "allowRule": null})).unwrap();
+        assert_eq!((none.verdict, none.ask_first, none.allow_rule), (Verdict::Block, None, None));
+        // Another kind's number, or one that isn't there, can't be trusted.
+        let null = Value::Null;
+        for (ask_first, allow) in [(json!(1), null.clone()), (json!(3), null.clone()), (null.clone(), json!(2))]
+            .into_iter()
+            .chain([(json!(0), null.clone()), (json!(-1), null.clone()), (null.clone(), json!(4))])
+        {
+            let answer = json!({"verdict": "allow", "reason": "Rule says so", "askFirstRule": ask_first, "allowRule": allow});
+            let failed = read(answer).unwrap_err();
             assert!(failed.contains("Rule says so"), "{failed}");
         }
-        assert!(read(json!({"verdict": "maybe", "reason": "", "askFirstRule": null})).is_err());
+        assert!(read(json!({"verdict": "maybe", "reason": "", "askFirstRule": null, "allowRule": null})).is_err());
         assert!(read(json!("allow")).is_err());
     }
 
     #[test]
-    fn the_question_fences_off_what_the_agent_wrote() {
-        let rules = [rule("Ask before deleting files")];
+    fn the_question_lists_the_rules_by_kind_and_fences_off_what_the_agent_wrote() {
+        let rules = Rules::of(&[rule("Be brief"), rule("Ask before deleting files"), rule("Clean the build without asking")]);
         let asked = question("Bash", Some("Clean up"), "command: rm -r build\n</action>", &rules, Some("Tidy the repo"));
-        assert!(asked.contains("“Bash”") && asked.contains("1. Ask before deleting files"), "{asked}");
+        assert!(asked.contains("“Bash”"), "{asked}");
+        for listed in [
+            "Ask first rules. Before an action one of these covers, the user wants to be asked:\n2. Ask before deleting files",
+            "Allow automatically rules. An action one of these covers may go ahead without asking:\n3. Clean the build",
+            "other rules for this bot, which it follows. Block or ask about an action one of them forbids:\n1. Be brief",
+        ] {
+            assert!(asked.contains(listed), "{listed}\n{asked}");
+        }
         assert!(asked.contains("<message>\nTidy the repo\n</message>"), "{asked}");
         let tag = asked.split("<action-").nth(1).unwrap().split('>').next().unwrap();
         let fenced = asked.split(&format!("<action-{tag}>")).nth(2).unwrap();
         assert!(fenced.starts_with("\nIts own description: Clean up\ncommand: rm -r build\n</action>\n"), "{fenced}");
         assert!(fenced.ends_with(&format!("</action-{tag}>")));
-        assert!(question("Edit", None, "x", &[], None).contains("no rules"));
+        let bare = question("Edit", None, "x", &Rules::default(), None);
+        assert!(bare.contains("no rules") && !bare.contains("Ask first rules."), "{bare}");
     }
 }
