@@ -34,6 +34,7 @@ pub const ORIGINAL: &str = "original";
 struct Catalog {
     colors: [Swatch; COLORS],
     shapes: [Face; SHAPES],
+    #[cfg(debug_assertions)]
     app: Face,
     eyes: String,
     smile: String,
