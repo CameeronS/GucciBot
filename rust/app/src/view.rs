@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 
+use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 #[cfg(feature = "direct")]
 use t3bot_core::direct::{claude, codex, known_as};
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
+    replies::{Replies, Written},
     roster::{Appearance, Profile, Roster},
     rules::Rule,
     speed::Speed,
@@ -273,6 +275,8 @@ pub struct View {
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
     pub alerts: Alerts,
+    /// How many replies each bot wrote, by bot.
+    pub replies: BTreeMap<String, Replies>,
     pub proposed: Option<Proposed>,
     /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
     pub is_looking: bool,
@@ -317,6 +321,7 @@ impl View {
             agents: Agents::default(),
             attention: BTreeMap::new(),
             alerts: Alerts::default(),
+            replies: BTreeMap::new(),
             proposed: None,
             is_looking: false,
         }
@@ -488,6 +493,7 @@ struct Bot<'a> {
     rounds: &'a [t3bot_core::rounds::Round],
     away: bool,
     rules: &'a [Rule],
+    replies: Written,
 }
 
 #[derive(Serialize)]
@@ -509,6 +515,7 @@ fn serialize_contact<S: Serializer>(contact: &Option<Contact>, to: S) -> Result<
 
 impl Serialize for View {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let today = ZonedDateTime::now().date();
         let bot = |bot: &'_ Profile| self.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
         let bots: Vec<_> = self
             .roster
@@ -527,6 +534,7 @@ impl Serialize for View {
                 rules: &it.rules,
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
+                replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
         let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 40 } else { 39 })?;

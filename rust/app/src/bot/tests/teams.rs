@@ -142,6 +142,32 @@ async fn bots_on_no_team_hand_work_on_by_themselves() {
 }
 
 #[tokio::test]
+async fn every_reply_counts_also_the_ones_to_other_bots() {
+    let mut world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
+        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
+        ("w", false) => done("(send Zebra)\nWhat's left?"),
+        _ => done("Eggs."),
+    })
+    .await;
+    let written = |view: &View| {
+        let bots = json!(view)["bots"].as_array().unwrap().clone();
+        bots.iter()
+            .map(|bot| (bot["replies"]["today"]["user"].clone(), bot["replies"]["month"]["bots"].clone()))
+            .collect::<Vec<_>>()
+    };
+    world.say("Plan dinner").await;
+    // T3Bot wrote to the user and told them the answer. Waffle wrote to Zebra and then gave its answer.
+    let expected = [(2, 0), (0, 2), (0, 1), (0, 0)].map(|(user, bots)| (json!(user), json!(bots)));
+    world.wait("the counts", |view| view.can_submit() && written(view) == expected).await;
+    world.open();
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!(written(&view), expected);
+    world.act(Act::Delete { id: "w".into() });
+    world.wait("no Waffle", |view| names(view).len() == 3).await;
+    world.until("the save", || !world.read("support/settings.json").contains("\"w\": {\n      \"20")).await;
+}
+
+#[tokio::test]
 async fn bots_do_not_chat_for_ever() {
     let world = kitchen(&[], |thread, message| match thread {
         "main" if message.starts_with("Ask") => done("(send Waffle)\nWhat's left?"),

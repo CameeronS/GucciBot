@@ -226,6 +226,7 @@ impl Bot {
         view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
+        view.replies = saved.replies.unwrap_or_default();
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -917,6 +918,7 @@ impl Bots {
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 news: Some(state.news.waiting().to_vec()),
+                replies: Some(state.view.replies.clone()),
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),

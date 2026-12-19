@@ -140,6 +140,10 @@ A bot that another one asked can ask others too. The app brings it all their ans
 that asked first gets a single answer with everything in it. A message for a bot that already waits for that answer isn't
 sent, and after six messages between bots they stop until the user says something. `app/src/bot/ordering.rs` carries them.
 
+Every message the app sends a bot's thread is one more reply on the plan that runs the bot. The app counts them by day,
+to the user and to other bots, and Bot Profile in Settings shows today and the last 30 days. Getting a bot ready and waking
+it up aren't counted, nor is what the user types in T3 Code itself. `core/src/replies.rs` keeps the counts.
+
 ## Rules
 
 Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
