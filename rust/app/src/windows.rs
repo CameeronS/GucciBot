@@ -20,7 +20,7 @@ use tauri::{
 
 use crate::{
     bot::{Attachment, Bot},
-    menus,
+    journal, menus,
     view::{self, Act, Icon, Phase, View},
 };
 
@@ -249,6 +249,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 show_bar(app)
             } else if cfg!(windows) && !view.shows_in_tray {
                 // Nothing would be left on the screen to open or quit it with. A Mac has the Dock.
+                journal::closing("the user closed its window, and it has no tray icon");
                 app.exit(0)
             } else {
                 hide_bar(app)

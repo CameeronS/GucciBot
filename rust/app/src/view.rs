@@ -514,9 +514,9 @@ struct Bot<'a> {
     group: Option<&'a str>,
     rounds: &'a [t3bot_core::rounds::Round],
     away: bool,
-    replies: Written,
     /// Each with its kind, also when that goes by its words.
     rules: Vec<Rule>,
+    replies: Written,
 }
 
 #[derive(Serialize)]

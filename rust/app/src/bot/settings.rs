@@ -116,7 +116,7 @@ impl Settings {
         }
         let Some(saved) = swift() else { return };
         if let Err(error) = Self::from_swift(&saved).save(file) {
-            eprintln!("T3Bot couldn't take over the Swift app's settings: {error}");
+            log::warn!("T3Bot couldn't take over the Swift app's settings: {error}");
         }
     }
 

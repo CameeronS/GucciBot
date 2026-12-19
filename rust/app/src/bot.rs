@@ -21,6 +21,7 @@ mod senses;
 mod settings;
 mod shortcut;
 mod sync;
+mod trace;
 // They need a stand-in for the `t3` command, which is a shell script.
 #[cfg(all(test, unix))]
 mod tests;
@@ -191,9 +192,10 @@ impl Setup {
 }
 
 impl Bot {
-    /// Wakes the bots up. `tell` hears of every change, from any thread.
+    /// Wakes the bots up. `tell` hears of every change, from any thread. The user sees `notice` first.
     pub fn start(
         hotkey: Hotkey, tell: impl Fn(Change) + Send + Sync + 'static, elevenlabs: Arc<crate::elevenlabs::ElevenLabs>,
+        notice: Option<&str>,
     ) -> Self {
         let setup = Setup {
             support: place::support(),
@@ -212,7 +214,11 @@ impl Bot {
         };
         #[cfg(target_os = "macos")]
         Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
-        Self::open(setup, tell)
+        let bot = Self::open(setup, tell);
+        if let Some(notice) = notice.map(String::from) {
+            bot.run(|bots| bots.change().view.problem = Some(notice));
+        }
+        bot
     }
 
     fn open(setup: Setup, tell: impl Fn(Change) + Send + 'static) -> Self {
@@ -668,6 +674,7 @@ impl Bots {
             if view == before {
                 continue;
             }
+            trace::changes(&before, &view);
             (self.tell)(Change::View(Box::new(view)));
             sleep(FRAME).await;
         }
@@ -914,7 +921,7 @@ impl Bots {
 
     fn save(&self) {
         if let Err(error) = self.try_save() {
-            eprintln!("T3Bot couldn't save its settings: {error}");
+            log::warn!("T3Bot couldn't save its settings: {error}");
         }
     }
 
@@ -1082,6 +1089,7 @@ impl Bots {
     // MARK: Acting
 
     fn act(self: &Rc<Self>, act: Act) {
+        trace::act(&act);
         let current = self.now().current().to_string();
         match act {
             Act::Type { bot, text } => {

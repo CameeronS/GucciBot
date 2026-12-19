@@ -11,6 +11,7 @@ const shapes = {
   pause: { line: 2.4, paths: html`<path d="M8 5v14M16 5v14"/>` },
   task: { line: 1.7, paths: html`<path d="M13.5 2 4 14h7l-.5 8L20 10h-7Z"/>` },
   activity: { line: 1.7, paths: html`<path d="M2 12h5l3-9 4 18 3-9h5"/>` },
+  usage: { line: 1.65, paths: html`<path d="M5 18V12M9.7 18V6M14.3 18V10M19 18V4" />` },
   sidebar: { line: 1.2, paths: html`<rect x="3.95" y="5.85" width="16.1" height="12.25" rx="2.7" /><path d="M9.5 5.9V18.1" /><path stroke-width=".8" d="M6 8.75H7.6M6 10.65H7.6M6 12.55H7.6" />` },
   compose: { line: 1.2, paths: html`<path stroke-linecap="butt" d="M15.4 7.45H9.5A3.4 3.4 0 0 0 6.1 10.85V15.8A3.4 3.4 0 0 0 9.5 19.2H14.5A3.4 3.4 0 0 0 17.9 15.8V9.9" /><path class="fill" d="M10.25 15.1L10.95 13.5L17.7 6.7L18.7 7.65L11.9 14.45ZM18.3 6.05L18.75 5.6A.7 .7 0 0 1 19.8 6.6L19.3 7.05Z" />` },
   gear: { line: 1.25, paths: html`<circle cx="12" cy="12" r="2.15" /><path d="M10.75 4.76L13.25 4.76L14.01 7.15L16.24 5.99L18.01 7.76L16.85 9.99L19.24 10.75L19.24 13.25L16.85 14.01L18.01 16.24L16.24 18.01L14.01 16.85L13.25 19.24L10.75 19.24L9.99 16.85L7.76 18.01L5.99 16.24L7.15 14.01L4.76 13.25L4.76 10.75L7.15 9.99L5.99 7.76L7.76 5.99L9.99 7.15Z" />` },

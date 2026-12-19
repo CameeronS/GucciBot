@@ -4,7 +4,8 @@ import { act, openWindow } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Dialog, isMac, onArrows } from "./parts.js";
+import { Choice, Dialog, isDirect, isMac, onArrows } from "./parts.js";
+import { Usage } from "./usage.js";
 
 const least = 140, most = 230;
 
@@ -85,6 +86,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [folded, setFolded] = useState(() => JSON.parse(localStorage.getItem("foldedGroups")) ?? []);
   const { chosen, choose, clear, moving } = useSelection(view, creating, folded);
   useEffect(() => list.current.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }), [view.current, creating]);
@@ -149,10 +151,14 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
     </div>
     ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
-    <button class="preferences" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${15} />Settings</button>
+    <div class="preferences">
+      <button class="tool" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${15} /></button>
+      <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${15} /></button>
+    </div>
     <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${resize} />
     ${groups.open}
   </nav>
+  ${usageOpen && html`<${Usage} direct=${isDirect(view)} onClose=${() => setUsageOpen(false)} />`}
   ${drag && html`<${Dragged} ...${drag} />`}`;
 }
 

@@ -6,6 +6,7 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
+mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
@@ -15,6 +16,7 @@ mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
+mod usage;
 mod view;
 mod voice;
 mod windows;
@@ -107,6 +109,20 @@ fn open_link(address: String) {
 #[tauri::command]
 fn copy(text: String) -> Result<(), String> {
     arboard::Clipboard::new().and_then(|mut it| it.set_text(text)).map_err(|error| error.to_string())
+}
+
+/// Something went wrong in a page. It says what itself, so a broken page can't fill the journal.
+#[tauri::command]
+fn report(window: WebviewWindow, what: String) {
+    let what: String = what.chars().take(2_000).collect();
+    log::error!("In the {} window: {what}", window.label());
+}
+
+#[tauri::command]
+fn show_logs() {
+    if let Err(error) = open::that_detached(journal::folder()) {
+        log::warn!("Couldn't show the logs: {error}");
+    }
 }
 
 #[tauri::command]
@@ -220,6 +236,13 @@ fn main() {
         }
         value("--demo").map(|name| demo::shots().into_iter().find(|it| it.name == name).expect("a demo with that name"))
     };
+    #[cfg(debug_assertions)]
+    let is_real = demo.is_none();
+    #[cfg(not(debug_assertions))]
+    let is_real = true;
+    if is_real {
+        journal::start();
+    }
     let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
     let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, keys, event| {
         let is_escape = keys.key == Code::Escape && !HOTKEY.lock().unwrap().ends_with("Escape");
@@ -237,6 +260,12 @@ fn main() {
         let flags = StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED;
         app.plugin(Builder::new().with_state_flags(flags).with_filter(|window| window == "main").build())
     };
+    // WebKit would load it again by itself, but then nobody hears of the crash. With this, that's up to us.
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|page| {
+        log::error!("The page in the {} window crashed, so it loads again", page.label());
+        _ = page.reload();
+    });
     let app = app
         .register_uri_scheme_protocol("t3bot", |context, request| {
             pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
@@ -254,11 +283,14 @@ fn main() {
             paste_image,
             open_link,
             copy,
+            report,
+            show_logs,
             open_microphone_settings,
             show_microphone_modes,
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
+            usage::usage,
             update::update_state,
             update::install_update
         ])
@@ -272,9 +304,15 @@ fn main() {
             if let Some(shot) = demo {
                 return show_demo(app, shot);
             }
+            let notice = journal::begin(app);
+            #[cfg(unix)]
+            journal::heed_signals(app);
+            #[cfg(target_os = "macos")]
+            journal::heed_quitting();
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = elevenlabs::start(app);
-            let bot = Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs);
+            let bot =
+                Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs, notice);
             let view = bot.view();
             app.manage(bot);
             update::start(app);
@@ -284,12 +322,12 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .unwrap();
-    app.run(|_app, _event| {
+    app.run(move |_app, event| match event {
         // A click on the Dock icon.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = _event {
-            windows::chat(_app);
-        }
+        tauri::RunEvent::Reopen { .. } => windows::chat(_app),
+        tauri::RunEvent::Exit if is_real => journal::end(),
+        _ => {}
     });
 }
 

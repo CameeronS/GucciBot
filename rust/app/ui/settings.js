@@ -1,6 +1,6 @@
 // The settings window: how the app listens and connects, and the current bot's profile.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
+import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
@@ -106,6 +106,7 @@ const General = ({ view, version, speech }) => html`
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
     ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
+    <${Row} label="Logs" title="What T3Bot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
 
