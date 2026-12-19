@@ -1,9 +1,9 @@
-use std::collections::HashSet;
-
 use unicode_normalization::UnicodeNormalization;
 
+pub use crate::agreement::Answer;
 use crate::{
-    manners::{CUTS, NODS, split, words},
+    agreement::Agreement,
+    manners::{CUTS, split, words},
     roster::Profile,
 };
 
@@ -14,13 +14,6 @@ pub struct Deletion {
     /// The bot that was asked to do it.
     pub speaker: String,
     pub bots: Vec<Profile>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    Yes,
-    Unclear,
-    Other,
 }
 
 impl Deletion {
@@ -39,15 +32,10 @@ impl Deletion {
 
     /// What the user's next words mean. Only words known to agree make a yes, so "yes, but keep Max" doesn't.
     pub fn answer(&self, text: &str) -> Answer {
-        let telling = |text: &str| -> HashSet<String> { words(text).into_iter().filter(|word| !is_agreeing(word)).collect() };
-        let names: Vec<_> = self.bots.iter().map(|bot| telling(&bot.name)).collect();
-        let (said, named) = (words(text), telling(text));
-        let has = |word: &str| said.iter().any(|said| said == word);
-        if said.is_empty()
-            || text.contains(QUESTION_MARKS)
-            || !named.iter().all(|word| names.iter().any(|name| name.contains(word)))
-            || has("both") && self.bots.len() != 2
-        {
+        let names: Vec<_> = self.bots.iter().map(|bot| DELETING.telling(&bot.name)).collect();
+        let (said, named) = (words(text), DELETING.telling(text));
+        let answer = DELETING.answer(text, |word| names.iter().any(|name| name.contains(word)));
+        if answer == Answer::Other || said.iter().any(|word| word == "both") && self.bots.len() != 2 {
             return Answer::Other;
         }
         if said.iter().any(|word| is_refusing(word)) {
@@ -70,11 +58,7 @@ impl Deletion {
                 return Answer::Other;
             }
         }
-        let is_sure = ["yeah", "yep", "yup", "sure", "okay", "ok"].into_iter().any(has) && ASKING.iter().copied().any(has);
-        let is_go_ahead =
-            [&["go", "ahead"][..], &["go", "for", "it"], &["do", "it"]].iter().any(|all| all.iter().copied().all(has));
-        // Noise often comes through as "yeah", so that alone isn't enough.
-        if has("yes") || is_go_ahead || is_sure { Answer::Yes } else { Answer::Unclear }
+        answer
     }
 
     /// Whether the words that could be a no are only in "delete" with all the names right after it.
@@ -99,19 +83,9 @@ fn is_refusing(word: &str) -> bool {
     [CUTS, REFUSING].iter().any(|words| words.contains(&word))
 }
 
-fn is_agreeing(word: &str) -> bool {
-    [NODS, ASKING, AGREEING].iter().any(|words| words.contains(&word))
-}
-
-/// Also those of other scripts, and the ones that are pictures.
-const QUESTION_MARKS: [char; 15] = ['?', '？', '؟', '\u{37e}', '¿', '⸮', '՞', '፧', '﹖', '⁇', '⁈', '⁉', '‽', '❓', '❔'];
+const DELETING: Agreement = Agreement { doing: &["delete", "remove"], about: &["them", "both", "all", "bot", "bots"] };
 /// Along with `CUTS`, words that could mean no, or not all of it, when they aren't a name.
 const REFUSING: &[&str] = &[
     "nah", "can't", "won't", "dont", "leave", "save", "spare", "abort", "quit", "undo", "except", "only", "just", "without",
     "instead", "later", "maybe", "if", "unless", "until", "nothing", "none", "forget",
-];
-const ASKING: &[&str] = &["delete", "remove", "please", "definitely", "absolutely"];
-const AGREEING: &[&str] = &[
-    "go", "ahead", "do", "for", "it", "that", "them", "both", "all", "of", "the", "bot", "bots", "and", "now", "i'm", "correct",
-    "thanks", "thank", "you",
 ];

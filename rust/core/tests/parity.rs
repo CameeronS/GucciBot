@@ -69,6 +69,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Job(job) => json!({"job": job}),
             Order::Delete(name) => json!({"delete": name}),
             Order::Read(name) => json!({"read": name}),
+            Order::Rule(change) => json!({"rule": change}),
         })
         .collect();
     json!({"speech": reply.speech, "orders": orders, "passingOn": reply.is_passing_on})
