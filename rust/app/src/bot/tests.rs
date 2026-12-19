@@ -5,6 +5,7 @@
 mod direct;
 mod labels;
 mod news;
+mod opening;
 mod pretend;
 mod queue;
 mod rehearsal;

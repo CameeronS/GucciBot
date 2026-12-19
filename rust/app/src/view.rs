@@ -926,6 +926,31 @@ mod tests {
         (view.roster.current().id.clone(), chef, coach, view)
     }
 
+    fn line(id: u64, text: &str, images: &[&str]) -> Line {
+        let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
+        let (kind, image_count) = (t3bot_core::brain::Kind::User, images.len());
+        Line { created_at: None, id, kind, text: text.into(), images, image_count }
+    }
+
+    #[test]
+    fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
+        let (max, chef, _, mut view) = three();
+        let again = || vec![line(7, "Yes", &[]), line(8, "Look", &["new"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
+        let shown = |lines: &[Line]| -> Vec<(u64, Vec<String>)> {
+            lines.iter().map(|it| (it.id, it.images.iter().map(|image| image.id.clone()).collect())).collect()
+        };
+        let before = [line(1, "Older", &[]), line(2, "Yes", &[]), line(3, "Look", &["old"]), line(4, "Yes", &[])];
+        let kept = [(2, vec![]), (3, vec!["old".into()]), (4, vec![]), (10, vec![])];
+        view.show_lines(&max, before.to_vec());
+        view.show_lines(&max, again());
+        assert_eq!(shown(&view.lines), kept);
+
+        view.glance = Some(Glance { bot: chef.clone(), lines: None });
+        view.show_lines(&chef, before.to_vec());
+        view.show_lines(&chef, again());
+        assert_eq!(shown(view.glance.unwrap().lines.as_ref().unwrap()), kept);
+    }
+
     /// What the page shows for each bot, in order.
     fn marks(view: &View) -> Vec<Value> {
         json!(view)["bots"].as_array().unwrap().iter().map(|bot| bot["attention"].clone()).collect()
