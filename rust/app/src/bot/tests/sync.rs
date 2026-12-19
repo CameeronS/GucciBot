@@ -527,6 +527,24 @@ async fn news_waits_for_a_bot_whose_computer_cannot_be_reached() {
     world.act(switch("first"));
     let view = world.wait("Overlord", |view| name(view) == "Overlord" && last(view) == "The login page is fixed.").await;
     assert!(matches!(&view.lines.last().unwrap().kind, t3bot_core::brain::Kind::News(thread) if thread.contains("login")));
+
+    // This time it's gone right after it got the news. The bot has it, so it isn't told again.
+    world.act(switch("w"));
+    world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
+    let threads = world.threads.clone();
+    world.answer(move |_, message| {
+        let is_news = message.contains("Its turn ended: failed.");
+        threads.is_mac_off.fetch_or(is_news, SeqCst);
+        if is_news { running("") } else { done("(watch login)\nOn it.") }
+    });
+    world.threads.started.lock().unwrap()[0]["status"] = "running".into();
+    world.say("Watch the login page").await;
+    world.threads.started.lock().unwrap()[0]["status"] = "failed".into();
+    world.until("the news", || told().len() == 2).await;
+    world.wait("the mark", |view| view.attention.contains_key("first")).await;
+    world.threads.is_mac_off.store(false, SeqCst);
+    tokio::time::sleep(world.second * 150).await;
+    assert_eq!(told(), ["overlord-on-mac"; 2]);
 }
 
 #[tokio::test]

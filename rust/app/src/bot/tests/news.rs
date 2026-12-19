@@ -163,6 +163,35 @@ async fn a_bot_that_fails_while_its_chat_is_open_still_hears_the_next_news() {
 }
 
 #[tokio::test]
+async fn moving_on_while_a_bot_tells_its_news_does_not_bring_it_up_again() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.go_to("w").await;
+    world.answer(|thread, message| if message.starts_with(NEWS) { running("") } else { script(thread, message) });
+    world.login(json!({"status": "completed"}));
+    world.until("the news", || !world.news_for("w").is_empty()).await;
+    world.go_to("z").await;
+    world.answer(script);
+    world.wait("the mark", |view| view.attention.get("w") == Some(&Attention::Finished)).await;
+    assert!(world.kept().is_empty());
+    world.only("w").await;
+}
+
+#[tokio::test]
+async fn a_bot_deleted_while_it_is_told_does_not_come_back() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.answer(|thread, message| if thread == "w" { running("") } else { script(thread, message) });
+    world.login(json!({"status": "completed"}));
+    world.until("the news", || !world.news_for("w").is_empty()).await;
+    let threads = world.read("t3.log").matches("thread start").count();
+    world.act(Act::Delete { id: "w".into() });
+    world.wait("no Waffle", |view| names(view) == ["T3Bot", "Zebra", "Pumpkin"]).await;
+    world.answer(script);
+    world.until("the news", || !world.news_for("main").is_empty()).await;
+    world.until("the end", || world.kept().is_empty()).await;
+    assert_eq!(world.read("t3.log").matches("thread start").count(), threads);
+}
+
+#[tokio::test]
 async fn in_a_call_with_another_bot_they_hear_who_has_news_and_stay_on_the_line() {
     let world = World::waffle_works_while_they_talk_to_zebra().await;
     world.act(Act::StartCall);

@@ -144,6 +144,8 @@ impl Bots {
             view.glance = (view.roster.current().id != id).then(|| Glance { bot: id.into(), lines: None });
             view.read(id);
         }
+        self.state.borrow_mut().try_news_again(id);
+        self.pass_on_news();
         self.save();
         self.look_again();
     }

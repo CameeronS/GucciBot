@@ -1,15 +1,21 @@
 //! What the threads did, told in the chat of the bot whose thread it is.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 use t3bot_core::{
     Error, Result,
-    brain::{Ending, Outcome},
+    brain::{Brain, Ending, Event, Outcome},
     label,
     roster::Profile,
     watcher::News,
 };
-use tokio::time::sleep;
+use tokio::{
+    sync::mpsc::UnboundedSender,
+    time::{Instant, sleep},
+};
 
 use super::{Bots, State};
 use crate::view::{Attention, Phase};
@@ -22,13 +28,10 @@ const AGAIN: u32 = 120;
 pub(super) enum Hold {
     /// It's being told some.
     Telling,
-    /// It couldn't be told. The news stays until the user opens its chat, or its home may be back.
+    /// It couldn't be told. The news stays until the user opens its chat.
     Failed,
-}
-
-/// Whether the bot's home may be back later.
-pub(super) fn may_pass(error: &Error) -> bool {
-    matches!(error, Error::Unreachable(_) | Error::Closed(_))
+    /// Its home couldn't be reached then, but may be back.
+    Away(Instant),
 }
 
 impl State {
@@ -52,9 +55,10 @@ impl State {
         if self.holds.contains_key(bot) { None } else { waiting.find(|news| self.owner_of(news) == bot) }
     }
 
-    /// The user opened this bot's chat, so it's worth another try.
+    /// The user opened this bot's chat, so it's worth another try, and they see what's new.
     pub(super) fn try_news_again(&mut self, bot: &str) {
         self.holds.retain(|it, hold| it != bot || *hold == Hold::Telling);
+        self.mentions.retain(|(it, _)| it != bot);
     }
 }
 
@@ -68,6 +72,7 @@ impl Bots {
                 state.view.roster.others().into_iter().find_map(|bot| Some((bot.clone(), state.news_for(&bot.id)?.clone())))
             };
             let Some((bot, news)) = next else { return };
+            // Already now, or this would find the same news again.
             self.state.borrow_mut().holds.insert(bot.id.clone(), Hold::Telling);
             let this = self.clone();
             self.spawn(async move { this.tell_owner(bot, news).await });
@@ -75,39 +80,14 @@ impl Bots {
     }
 
     async fn tell_owner(self: &Rc<Self>, bot: Profile, news: News) {
-        let told = self.announce_to(&bot, &news).await;
-        self.state.borrow_mut().holds.remove(&bot.id);
-        // It may have been deleted meanwhile, and then the news is for another one.
-        let is_there = self.now().view.roster.get(&bot.id).is_some();
-        match told {
-            _ if !is_there => {}
-            Ok(outcome) => {
-                let is_question = news.needs_answer || outcome.ending == Ending::Asking;
-                {
-                    let state = &mut *self.state.borrow_mut();
-                    state.news.remove_all(|it| *it == news);
-                    if state.view.is_hands_free && state.view.speaks_up {
-                        let thread = label::take_off(&news.name, &state.labels_known());
-                        let what = if is_question { "a question" } else { "news" };
-                        state.mentions.push((bot.id.clone(), format!("{} has {what} about {thread}.", bot.name)));
-                    }
-                }
-                self.save();
-                self.notice(&bot.id, if is_question { Attention::Question } else { Attention::Finished });
-            }
-            Err(error) => {
-                eprintln!("T3Bot couldn't tell a bot about its thread: {error}");
-                if may_pass(&error) {
-                    self.hold_news(&bot.id);
-                } else {
-                    self.state.borrow_mut().holds.insert(bot.id.clone(), Hold::Failed);
-                    self.notice(&bot.id, if news.needs_answer { Attention::Question } else { Attention::Finished });
-                }
-            }
+        let brain = self.brain_of(&bot);
+        if let Err(error) = self.deliver(&bot.id, brain.clone(), news, None).await {
+            eprintln!("T3Bot couldn't tell a bot about its thread: {error}");
         }
-        self.look_again();
-        self.pass_on_news();
-        self.speak_up_when_quiet();
+        let Ok(brain) = brain else { return };
+        if self.now().brains.get(&bot.id).is_some_and(|known| known.is_same(&brain)) {
+            _ = self.wake(&bot.id, &brain).await;
+        }
         // They may have opened this chat meanwhile, and be in the middle of something there.
         let is_busy = || self.now().current() == bot.id && !matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
         while is_busy() {
@@ -116,34 +96,114 @@ impl Bots {
         self.show_latest(&bot.id).await;
     }
 
-    async fn announce_to(self: &Rc<Self>, bot: &Profile, news: &News) -> Result<Outcome> {
-        let brain = self.brain_of(bot)?;
-        let outcome = self.one_at_a_time(&bot.id, async || brain.announce(news, |_| ()).await).await?;
-        self.wake(&bot.id, &brain).await?;
-        match outcome.ending {
-            Ending::Stopped => Err(Error::new("It stopped before it finished.")),
-            _ => Ok(outcome),
+    /// Tells a bot its news, to the end, even when the user moves on meanwhile. With `events` its chat is open and
+    /// shows the reply as it comes.
+    pub(super) async fn deliver(
+        self: &Rc<Self>, bot: &str, brain: Result<Brain>, news: News, events: Option<UnboundedSender<Event>>,
+    ) -> Result<Outcome> {
+        self.state.borrow_mut().holds.insert(bot.into(), Hold::Telling);
+        let (this, bot) = (self.clone(), bot.to_string());
+        self.see_through(async move {
+            let has_arrived = AtomicBool::new(false);
+            let note = |event| {
+                if event == Event::Submitted {
+                    has_arrived.store(true, Relaxed);
+                }
+                if let Some(events) = &events {
+                    _ = events.send(event);
+                }
+            };
+            let told = match &brain {
+                Ok(brain) => this.one_at_a_time(&bot, async || brain.announce(&news, note).await).await,
+                Err(error) => Err(error.clone()),
+            };
+            let is_shown = events.as_ref().is_some_and(|events| !events.is_closed());
+            this.delivered(&bot, &news, &told, has_arrived.into_inner(), events.is_some(), is_shown);
+            told
+        })
+        .await
+    }
+
+    fn delivered(
+        self: &Rc<Self>, bot: &str, news: &News, told: &Result<Outcome>, has_arrived: bool, was_open: bool, is_shown: bool,
+    ) {
+        self.state.borrow_mut().holds.remove(bot);
+        let is_here = self.now().current() == bot;
+        let is_question = news.needs_answer || told.as_ref().is_ok_and(|outcome| outcome.ending == Ending::Asking);
+        let mark = if is_question { Attention::Question } else { Attention::Finished };
+        match told {
+            // It was deleted meanwhile, so the news is for another one.
+            _ if self.now().view.roster.get(bot).is_none() => {}
+            // `say` knows what they heard of it. What they talked over comes up again.
+            Ok(_) if is_here && was_open => {
+                if is_shown && told.as_ref().is_ok_and(|outcome| outcome.ending == Ending::Stopped) {
+                    self.drop_news(news);
+                }
+            }
+            Ok(outcome) if outcome.ending != Ending::Stopped => {
+                self.drop_news(news);
+                self.mention_later(bot, news, is_question);
+                self.notice(bot, mark);
+            }
+            // The bot has it, only its reply couldn't be read.
+            Err(_) if has_arrived => {
+                self.drop_news(news);
+                self.notice(bot, mark);
+            }
+            Err(Error::Unreachable(_) | Error::Closed(_)) => self.hold_news(bot),
+            // A lasting fault would bring it up forever.
+            _ if is_shown => self.drop_news(news),
+            // The open chat says what's wrong.
+            _ if is_here => {}
+            _ => {
+                self.state.borrow_mut().holds.insert(bot.into(), Hold::Failed);
+                self.notice(bot, mark);
+            }
         }
+        self.look_again();
+        self.pass_on_news();
+        self.speak_up_when_quiet();
+    }
+
+    fn drop_news(&self, news: &News) {
+        self.state.borrow_mut().news.remove_all(|it| it == news);
+        self.save();
     }
 
     /// Keeps the news of a bot whose home can't be reached, and tries again in a while.
-    pub(super) fn hold_news(self: &Rc<Self>, bot: &str) {
-        self.state.borrow_mut().holds.insert(bot.into(), Hold::Failed);
+    fn hold_news(self: &Rc<Self>, bot: &str) {
+        let hold = Hold::Away(Instant::now());
+        self.state.borrow_mut().holds.insert(bot.into(), hold);
         let (this, bot) = (self.clone(), bot.to_string());
         self.spawn(async move {
             sleep(this.setup.second * AGAIN).await;
-            this.state.borrow_mut().try_news_again(&bot);
-            this.pass_on_news();
-            this.speak_up_when_quiet();
+            if this.now().holds.get(&bot) == Some(&hold) {
+                this.state.borrow_mut().holds.remove(&bot);
+                this.pass_on_news();
+                this.speak_up_when_quiet();
+            }
         });
+    }
+
+    fn mention_later(&self, bot: &str, news: &News, is_question: bool) {
+        let state = &mut *self.state.borrow_mut();
+        if !state.view.is_hands_free || !state.view.speaks_up {
+            return;
+        }
+        let who = match state.view.roster.get(bot) {
+            Some(bot) if bot.id != state.current() => format!("{} has", bot.name),
+            _ => "I have".into(),
+        };
+        let what = if is_question { "a question" } else { "news" };
+        let thread = label::take_off(&news.name, &state.labels_known());
+        state.mentions.push((bot.into(), format!("{who} {what} about {thread}.")));
     }
 
     /// In a call they may not see the mark on the other bot. Returns whether there was anything to say.
     pub(super) fn mention_news(self: &Rc<Self>) -> bool {
         let words = {
             let state = &mut *self.state.borrow_mut();
-            let current = state.view.roster.current().id.clone();
-            state.mentions.retain(|(bot, _)| state.view.is_hands_free && *bot != current);
+            state.mentions.retain(|_| state.view.is_hands_free);
             if state.mentions.is_empty() {
                 return false;
             }

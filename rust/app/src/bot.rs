@@ -709,6 +709,7 @@ impl Bots {
             mouth.stop();
         }
         state.brain = None;
+        state.holds.clear();
         state.view.can_steer = false;
         for draft in state.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
@@ -763,7 +764,7 @@ impl Bots {
         let (current, model) = {
             let state = &mut *self.change();
             (state.models, state.brains) = (models, HashMap::new());
-            state.holds.clear();
+            state.holds.retain(|_, hold| *hold == news::Hold::Telling);
             let current = state.view.roster.current().clone();
             let Some(model) = state.model_for(&current).map(BrainModel::id) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));

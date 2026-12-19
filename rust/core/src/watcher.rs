@@ -90,10 +90,12 @@ impl Watcher {
             return;
         }
         state.is_watching = true;
-        let shared = self.shared.clone();
+        let shared = Arc::downgrade(&self.shared);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(3)).await;
+                // The app has another watcher by now, which would say the same.
+                let Some(shared) = shared.upgrade() else { return };
                 shared.check().await;
                 // One lock for both, so a watch added right now either keeps this going or starts it again.
                 let mut state = shared.state.lock().unwrap();

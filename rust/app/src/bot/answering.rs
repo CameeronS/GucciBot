@@ -14,7 +14,7 @@ use t3bot_core::{
 };
 use tokio::{sync::mpsc, time::sleep};
 
-use super::{Bots, Change, ORIGINAL_NAME, State, news::may_pass, ordering::Undelivered, rules};
+use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -840,17 +840,8 @@ impl Bots {
                 state.view.speaks_up && state.view.is_hands_free && state.mouth.is_ok()
             };
             let written = || this.state.borrow_mut().news.written(aloud, |news| *news == item);
-            let ask = async |events: mpsc::UnboundedSender<Event>| brain.announce(&item, |event| _ = events.send(event)).await;
-            if let Err(error) = this.say(aloud, None, written, ask).await {
-                if may_pass(&error) {
-                    this.hold_news(&current);
-                } else {
-                    // Drop it, or a lasting fault would bring it up forever.
-                    this.state.borrow_mut().news.remove_all(|news| *news == item);
-                    this.save();
-                }
-                return Err(error);
-            }
+            let ask = async |events| this.deliver(&current, Ok(brain), item.clone(), Some(events)).await;
+            this.say(aloud, None, written, ask).await?;
             this.save();
             this.finish_talking().await;
             this.told_everything();
