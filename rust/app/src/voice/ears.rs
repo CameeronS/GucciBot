@@ -25,17 +25,18 @@ pub fn load(models: &Path, progress: impl Fn(Progress) + Sync) -> Result<Arc<dyn
     static LOADED: Mutex<Option<Arc<dyn Ears>>> = Mutex::new(None);
     models::once(&LOADED, || {
         #[cfg(target_os = "macos")]
-        {
+        let ears = {
             _ = models;
-            warmed(fluid::Fluid::load(&progress)?)
-        }
+            warmed(fluid::Fluid::load(&progress)?)?
+        };
         #[cfg(windows)]
-        {
+        let ears = {
             let folder = models.to_owned();
             let open: parakeet::Open =
                 Arc::new(move |parakeet| warmed(sherpa::Sherpa::load(parakeet, &models::silero(&folder)?)?));
-            parakeet::hear(models, models::parakeet(), open, &progress, std::time::Duration::from_secs(600))
-        }
+            parakeet::hear(models, models::parakeet(), open, &progress, std::time::Duration::from_secs(600))?
+        };
+        Ok(ears)
     })
 }
 
