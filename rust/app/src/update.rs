@@ -78,11 +78,10 @@ impl Updates {
     }
 }
 
-/// Keeps looking for a newer release while the app is open. Builds for development never look, and neither do ones
-/// with the direct route, which the public releases would take away.
+/// Keeps looking for a newer release while the app is open. Builds for development never look.
 pub fn start(app: &AppHandle) {
     app.manage(Updates(Mutex::new(Stage::Looking)));
-    if cfg!(any(debug_assertions, feature = "direct")) {
+    if cfg!(debug_assertions) {
         return;
     }
     let config = app.config().plugins.0.get("updater");

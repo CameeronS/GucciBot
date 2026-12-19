@@ -110,6 +110,20 @@ With **Keep microphone ready** on in Settings, the microphone stays open while y
 hotkey catches your first word. Until you press it, T3Bot only holds the last half second in memory. Mute closes it.
 The small x hides the bar, also during a call, which goes on. It's back the next time you leave T3Bot for another app.
 
+### Run bots with Claude Code or Codex
+
+Your bots run in T3 Code unless you choose otherwise. In **Settings → General → Bots**, **Run bots with** can run them
+straight on the Claude Code or Codex on this computer instead.
+
+- Install Claude Code or Codex and sign in to it in a terminal first. T3Bot uses that sign-in and never reads or keeps it.
+- You still need T3 Code. Threads your bots start run there, and the bots need the
+  [direct connection](#make-it-fast) to see and start them.
+- When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the request with **Allow once** and
+  **Decline**. With Codex, bots can't run commands themselves.
+- Bots on Claude Code or Codex don't sync between your computers.
+- Each bot keeps its T3 Code conversation for when you switch back. Between Claude Code and Codex, it takes along what
+  was said.
+
 ### Talk to your threads
 
 Call a thread by its title, by a nickname, or just describe it. Try "tell the login thread to add tests".
