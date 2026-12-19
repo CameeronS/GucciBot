@@ -71,7 +71,8 @@ nav { position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 9px 10px
 nav .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0; }
 nav .bot, .new, .preferences { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
 nav .bot + .bot { margin-top: 3px; }
-nav .bot > span:not(.face, .unread) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+nav .bot { position: relative; }
+nav .bot > span:not(.face, .unread, .tick) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 nav .bot:focus-visible { outline-offset: -2px; }
 .making { flex: none; display: flex; align-items: center; margin-bottom: 4px; }
 nav .new { width: auto; min-width: 0; flex: 1; padding-right: 0; white-space: nowrap; font-weight: 600; }
@@ -96,14 +97,31 @@ nav .team .heading { padding-left: 1px; }
 .heading.current strong { color: var(--accent); }
 .heading input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--primary); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
 nav section p { padding: 3px 9px 8px 27px; font-size: 12px; color: var(--quiet); }
-/* Dragging a bot. */
-.lifted { opacity: .4; }
-nav .target { background: var(--selected); box-shadow: inset 0 0 0 2px var(--primary); }
+/* Bots picked to move together. */
+.chosen-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; margin-bottom: 4px; padding: 0 2px 0 9px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--selected); }
+.chosen-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chosen-bar .tool { width: 24px; height: 24px; border-radius: 6px; color: inherit; }
+nav .bot.chosen { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.tick { position: absolute; left: 28px; top: 23px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; color: var(--page); background: var(--accent); box-shadow: 0 0 0 2px var(--side); }
+/* Dragging bots. */
+nav .list .bot.lifted { opacity: .4; }
+nav .drop-before::before, nav .drop-after::after { content: ""; position: absolute; z-index: 1; left: 1px; right: 4px; height: 6px; pointer-events: none; background: radial-gradient(circle at 3px, var(--accent) 2.5px, transparent 3px), linear-gradient(var(--accent) 0 0) 0 50% / 100% 2px no-repeat; }
+nav .drop-before::before { top: -4.5px; }
+nav .drop-after::after { bottom: -4.5px; }
+nav section.drop-into { background: color-mix(in srgb, var(--accent) 9%, transparent); outline: 2px solid var(--primary); outline-offset: -2px; }
+nav section p.drop-here { color: var(--accent); border-radius: 9px; outline: 1.5px dashed var(--primary); outline-offset: -3px; }
+nav .list .bot.team-arming { background-image: linear-gradient(var(--ring) 0 0); background-repeat: no-repeat; background-size: 0 100%; animation: arming var(--hold) linear forwards; }
+@keyframes arming { to { background-size: 100% 100%; } }
+nav .list .bot.team-armed { background: var(--selected); color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
+nav .team-armed > .icon { margin-left: auto; }
 nav .leaving { padding-bottom: 44px; }
 .take-out { position: relative; flex: none; display: grid; align-items: center; height: 38px; margin-top: -38px; padding: 0 10px; border: 1.5px dashed var(--quiet); border-radius: 10px; font-size: 12px; text-align: center; color: var(--side-text); background: var(--side); }
 .take-out span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-nav .take-out.target { border-color: var(--primary); box-shadow: none; }
+nav .take-out.target { border-color: var(--primary); background: var(--selected); }
 .dragged { position: fixed; z-index: 3; left: calc(var(--x) + 12px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 6px 12px 6px 7px; border-radius: 11px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.25)), 0 6px 18px rgb(0 0 0 / 0.25); }
+.dragged .faces { flex: none; display: flex; }
+.dragged .faces > .face + .face { margin-left: -18px; z-index: -1; }
+.dragged .faces > .face:nth-child(3) { z-index: -2; }
 .dragged > span:last-child { min-width: 0; display: grid; }
 .dragged strong, .dragged small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dragged strong { font-weight: 600; }

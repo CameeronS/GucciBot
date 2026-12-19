@@ -1,10 +1,10 @@
 // The bots: in the sidebar, in the menu under the title, in groups and teams, making one and deleting one.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, openWindow } from "./app.js";
-import { Dragged, useDrag } from "./drag.js";
+import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Dialog, onArrows } from "./parts.js";
+import { Choice, Dialog, isMac, onArrows } from "./parts.js";
 
 const least = 140, most = 230;
 
@@ -82,10 +82,11 @@ function GroupName({ group, onClose }) {
 }
 
 export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }) {
-  const list = useRef(), groups = useGroups(view, onDelete);
-  const { drag, pick } = useDrag(view, list, (drop) => drop.act[0] === "teamUp" && groups.expect());
+  const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete);
+  const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
   const [folded, setFolded] = useState(() => JSON.parse(localStorage.getItem("foldedGroups")) ?? []);
+  const { chosen, choose, clear, moving } = useSelection(view, creating, folded);
   useEffect(() => list.current.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }), [view.current, creating]);
   useEffect(() => {
     document.documentElement.style.setProperty("--sidebar", `${width}px`);
@@ -97,45 +98,92 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
     setFolded(next);
     localStorage.setItem("foldedGroups", JSON.stringify(next));
   };
-  const home = view.groups.find((group) => group.id === drag?.bot.group);
-  const lit = (id, kind) => drag?.drop?.over === id ? `${kind} target` : kind;
+  const drop = drag?.drop, homes = drag ? homesOf(view, drag.bots) : [];
+  const click = (event, bot) => {
+    if (choose(event, bot.id)) return;
+    clear();
+    if (creating) onCancel();
+    act("switchTo", { id: bot.id });
+  };
 
-  const row = (bot) => html`<button key=${bot.id} class=${lit(bot.id, drag?.bot.id === bot.id ? "bot lifted" : "bot")} data-bot=${bot.id}
-      aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
-      title=${titled(bot, bot.name)} onPointerDown=${(event) => pick(event, bot.id)}
-      onClick=${() => { if (creating) onCancel(); act("switchTo", { id: bot.id }); }} onContextMenu=${groups.menu({ bot })}>
-    <${Face} bot=${bot} size=${30} still /><span>${bot.name}</span><${Alert} kind=${bot.attention} />
-  </button>`;
+  const row = (bot) => {
+    const isChosen = chosen.includes(bot.id), isArmed = drop?.kind === "team" && drop.with === bot.id;
+    const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
+      drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];
+    return html`<button key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id}
+        aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
+        title=${titled(bot, bot.name)} onPointerDown=${(event) => pick(event, moving(bot.id))}
+        onClick=${(event) => click(event, bot)} onContextMenu=${groups.menu({ bot })}>
+      <${Face} bot=${bot} size=${30} still />${isChosen && html`<span class="tick" role="img" aria-label="selected"><${Icon} name="check" size=${10} line=${2.4} /></span>`}
+      <span>${bot.name}</span>${isArmed && html`<${Icon} name="team" size=${14} />`}<${Alert} kind=${bot.attention} />
+    </button>`;
+  };
 
   const section = ({ group, bots }) => {
     const isOpen = !folded.includes(group.id), hidesCurrent = !isOpen && !creating && bots.some((bot) => bot.id === view.current);
-    return html`<${Group} key=${group.id} group=${group} class=${lit(group.id, group.isTeam ? "team" : "group")}>
+    const classes = [group.isTeam ? "team" : "group", drop?.into === group.id && "drop-into"];
+    return html`<${Group} key=${group.id} group=${group} class=${classes.filter(Boolean).join(" ")}>
       <div class=${hidesCurrent ? "heading current" : "heading"} onContextMenu=${groups.menu({ group })}>
         <button aria-expanded=${isOpen} aria-label=${group.name} onClick=${() => fold(group.id)}><${Icon} name="chevron" size=${10} /></button>
         ${groups.title(group)}${group.isTeam && html`<${Icon} name="team" size=${10} />`}
         ${!isOpen && html`<${Alert} kind=${pressing(bots)} />`}
       </div>
-      ${isOpen && (bots.length ? bots.map(row) : html`<p>Drag a bot here</p>`)}
+      ${isOpen && (bots.length ? bots.map(row) : html`<p class=${drop?.mark?.empty === group.id ? "drop-here" : null}>Drag a bot here</p>`)}
     </${Group}>`;
   };
 
-  return html`<nav aria-label="Bots" data-tauri-drag-region>
+  return html`<nav aria-label="Bots" data-tauri-drag-region style=${{ "--hold": `${holdFor}ms` }}>
     <div class="nav-title" data-tauri-drag-region>Bots</div>
     <div class="making">
       <button class="new" aria-current=${creating ? "page" : null} disabled=${!view.isUsable}
         onClick=${onMake}><${Icon} name="plus" size=${16} line=${1.8} />New Bot</button>
       <button class="tool" aria-label="New Group" title="New Group" disabled=${!view.isUsable} onClick=${() => groups.make()}><${Icon} name="newGroup" size=${15} /></button>
     </div>
-    <div class=${home ? "list leaving" : "list"} ref=${list} onKeyDown=${onArrows}>
+    ${chosen.length > 0 && html`<div class="chosen-bar" role="status">
+      <span>${chosen.length === 1 ? "1 bot" : `${chosen.length} bots`} selected</span>
+      <button class="tool" aria-label="Clear selection" title="Clear selection" onClick=${clear}><${Icon} name="close" size=${14} line=${1.6} /></button>
+    </div>`}
+    <div class=${homes.length ? "list leaving" : "list"} ref=${list} onKeyDown=${onArrows}
+      onClick=${(event) => event.target === list.current && clear()}>
       ${arranged(view).map((part) => part.group ? section(part) : part.bots.map(row))}
     </div>
-    ${home && html`<div class=${lit("out", "take-out")}><span>Take out of ${home.name}</span></div>`}
+    ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
     <button class="preferences" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${15} />Settings</button>
     <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${resize} />
     ${groups.open}
   </nav>
   ${drag && html`<${Dragged} ...${drag} />`}`;
+}
+
+/** The bots the user picked to move together. `choose` says whether a click on a row was for that. */
+function useSelection(view, creating, folded) {
+  const [picked, setPicked] = useState({ ids: [], anchor: null });
+  const chosen = picked.ids.filter((id) => view.bots.some((bot) => bot.id === id));
+  const shown = arranged(view).flatMap((part) => part.bots);
+  const visible = arranged(view).flatMap((part) => part.group && folded.includes(part.group.id) ? [] : part.bots).map((bot) => bot.id);
+  const clear = () => setPicked({ ids: [], anchor: null });
+  useEffect(() => {
+    if (!chosen.length) return;
+    const press = (event) => event.key === "Escape" && !event.defaultPrevented && clear();
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, [chosen.length > 0]);
+  const choose = (event, id) => {
+    if (event.shiftKey) {
+      const anchor = picked.anchor ?? view.current, [from, to] = [visible.indexOf(anchor), visible.indexOf(id)];
+      setPicked({ ids: from < 0 ? [id] : visible.slice(Math.min(from, to), Math.max(from, to) + 1), anchor });
+      return true;
+    }
+    if (isMac ? event.metaKey : event.ctrlKey) {
+      const ids = !chosen.length && !creating && id !== view.current ? [view.current] : chosen;
+      setPicked({ ids: ids.includes(id) ? ids.filter((it) => it !== id) : [...ids, id], anchor: id });
+      return true;
+    }
+    return false;
+  };
+  const moving = (id) => chosen.includes(id) ? shown.filter((bot) => chosen.includes(bot.id)).map((bot) => bot.id) : [id];
+  return { chosen, choose, clear, moving };
 }
 
 /** Everything in a group, as one thing for screen readers and for what's dragged there. */
@@ -181,7 +229,7 @@ const Menu = ({ by, label, view, rows, onClose, children }) => html`<${Dialog} b
 </${Dialog}>`;
 
 function RowMenu({ bot, by, view, onMake, onDelete, onClose }) {
-  const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("moveTo", { bot: bot.id, group });
+  const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("place", { bots: [bot.id], group, before: null });
   const rows = [
     ...view.groups.filter((group) => group !== home).map((group) => [`Move to ${group.name}`, () => move(group.id)]),
     [`New Group with ${bot.name}`, () => onMake(bot.id)],

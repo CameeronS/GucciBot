@@ -256,7 +256,7 @@ async fn teams_are_the_same_here_and_on_the_mac() {
     let team = view.roster.groups()[0].id.clone();
 
     world.act(Act::RenameGroup { id: team.clone(), name: "Stripes".into() });
-    world.act(Act::MoveTo { bot: "p".into(), group: Some(team) });
+    world.act(Act::Place { bots: vec!["p".into()], group: Some(team), before: None });
     let is_told = |page: &Page| page.groups.iter().any(|group| group.name.value == "Stripes");
     let is_in = |page: &Page| page.cards.iter().any(|card| card.id == "p" && card.group.value.is_some());
     let (page, _) = world.wait_for("the PC's", || told(&world).filter(|(page, _)| is_told(page) && is_in(page))).await;

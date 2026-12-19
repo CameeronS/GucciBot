@@ -1136,8 +1136,8 @@ impl Bots {
             Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
             Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
             Act::AnswerProposal { yes } => self.answer_proposal(yes),
-            Act::TeamUp { bot, with } => self.regroup(|roster| roster.team_up(&bot, &with)),
-            Act::MoveTo { bot, group } => self.regroup(|roster| roster.move_to(&bot, group.as_deref())),
+            Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
+            Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),
             Act::MakeGroup { bot } => self.regroup(|roster| roster.make_group(bot.as_deref())),
             Act::RenameGroup { id, name } => {
                 let name = tidy(&name);

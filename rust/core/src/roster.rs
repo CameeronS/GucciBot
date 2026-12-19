@@ -237,6 +237,43 @@ impl Roster {
         self.drop_empty_team(left.as_deref());
     }
 
+    /// Puts these bots, in this order, in `group` or on their own without one: just before `before`, or after the
+    /// last bot there without it.
+    pub fn place(&mut self, bots: &[impl AsRef<str>], group: Option<&str>, before: Option<&str>) {
+        if group.is_some_and(|id| self.groups.iter().all(|group| group.id != id)) {
+            return;
+        }
+        let is_moving = |bot: &Profile| bots.iter().any(|id| id.as_ref() == bot.id);
+        let from = before.and_then(|id| self.bots.iter().position(|bot| bot.id == id));
+        let stays = |bot: &&Profile| !is_moving(bot) && self.section(bot) == group;
+        let anchor = from.and_then(|from| self.bots[from..].iter().find(stays)).map(|bot| bot.id.clone());
+        let mut moving = Vec::new();
+        for id in bots {
+            if let Some(at) = self.bots.iter().position(|bot| bot.id == id.as_ref()) {
+                moving.push(self.bots.remove(at));
+            }
+        }
+        let at = match anchor {
+            Some(id) => self.bots.iter().position(|bot| bot.id == id).unwrap_or(self.bots.len()),
+            None => self.bots.iter().rposition(|bot| self.section(bot) == group).map_or(self.bots.len(), |at| at + 1),
+        };
+        let mut left = Vec::new();
+        for bot in &mut moving {
+            if self.section(bot) != group {
+                left.push(mem::replace(&mut bot.group, group.map(String::from)));
+            }
+        }
+        self.bots.splice(at..at, moving);
+        for group in left {
+            self.drop_empty_team(group.as_deref());
+        }
+    }
+
+    /// The group a bot shows in, or none when it's on its own.
+    fn section<'a>(&self, bot: &'a Profile) -> Option<&'a str> {
+        bot.group.as_deref().filter(|id| self.groups.iter().any(|group| group.id == *id))
+    }
+
     /// A team goes away with its last bot. A plain group stays until the user removes it. Only for what the user
     /// does here: one that's empty after hearing from another computer may be about to get a bot from a third.
     pub fn drop_empty_team(&mut self, id: Option<&str>) {
