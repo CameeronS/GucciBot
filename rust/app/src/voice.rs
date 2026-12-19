@@ -48,6 +48,14 @@ pub trait Ears: Send + Sync {
     fn sense(&self) -> Box<dyn Sense>;
 }
 
+/// How far getting the ears ready is: `part` goes from 0 to 1, and `bytes` is all that's downloaded, when that's
+/// known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub part: f64,
+    pub bytes: Option<u64>,
+}
+
 pub trait Sense: Send {
     /// How surely there's a voice in the next `BLOCK` of the stream, from 0 to 1. None when it can't tell.
     fn voice(&mut self, block: &[f32]) -> Option<f32>;
