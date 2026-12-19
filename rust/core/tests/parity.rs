@@ -161,11 +161,18 @@ fn manners_on_a_call() {
 fn instructions() {
     hold("instructions", |case| {
         vec![
-            // The rules about seeing into other bots are this app's own, so Swift's are the rest.
             (
                 "instructions",
                 brain::instructions(text(&case["job"])).replacen(&brain::oversight(), "", 1).into(),
-                case["out"].clone(),
+                text(&case["out"])
+                    .replacen("icon, voice and job.", "icon and voice.", 1)
+                    .replacen(
+                        "- When they change what you're for, put (job JOB) on the first line, written the same way, \
+                         then your reply.\n",
+                        "",
+                        1,
+                    )
+                    .into(),
             ),
             ("lesson", brain::lesson(text(&case["job"])).into(), lesson_now(&case["lesson"])),
         ]

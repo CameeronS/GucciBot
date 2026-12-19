@@ -102,7 +102,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
 
   const row = (bot) => html`<button key=${bot.id} class=${lit(bot.id, drag?.bot.id === bot.id ? "bot lifted" : "bot")} data-bot=${bot.id}
       aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
-      title=${titled(bot, bot.job ? `${bot.name} · ${bot.job}` : bot.name)} onPointerDown=${(event) => pick(event, bot.id)}
+      title=${titled(bot, bot.name)} onPointerDown=${(event) => pick(event, bot.id)}
       onClick=${() => { if (creating) onCancel(); act("switchTo", { id: bot.id }); }} onContextMenu=${groups.menu({ bot })}>
     <${Face} bot=${bot} size=${30} still /><span>${bot.name}</span><${Alert} kind=${bot.attention} />
   </button>`;
