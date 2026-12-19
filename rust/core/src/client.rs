@@ -1,5 +1,6 @@
 use std::{
     env,
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -24,7 +25,7 @@ use crate::{
 const TIMEOUT: Duration = Duration::from_secs(30);
 const NAMES: &[&str] = if cfg!(windows) { &["t3.exe", "t3.cmd"] } else { &["t3"] };
 /// Where Homebrew and others put commands. An app opened from the Finder doesn't have these on its PATH.
-const FOLDERS: &[&str] = if cfg!(windows) { &[] } else { &["/opt/homebrew/bin", "/usr/local/bin"] };
+pub(crate) const FOLDERS: &[&str] = if cfg!(windows) { &[] } else { &["/opt/homebrew/bin", "/usr/local/bin"] };
 
 /// A message T3 Code has accepted, and the turn that will answer it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -102,7 +103,7 @@ impl T3Client {
     /// Finds the `t3` command, or uses the one given.
     pub fn new(executable: Option<PathBuf>) -> Result<Self> {
         let own = [place::home().join(".t3").join("bin")];
-        find_program(executable, "T3BOT_T3", NAMES, &own)
+        find_program(executable, "T3BOT_T3", NAMES, &own, &env::var_os("PATH").unwrap_or_default())
             .map(|executable| Self { executable, connection: None })
             .ok_or_else(|| Error::new("I can't find the t3 command. Install it from T3 Code, then reopen T3Bot."))
     }
@@ -277,12 +278,13 @@ fn far_away() -> Error {
     Error::new("I need the direct connection to reach other machines. Press Connect in settings.")
 }
 
-/// The program given, the one in `variable`, or the first with one of `names` in `own`, the usual folders or the PATH.
-pub(crate) fn find_program(given: Option<PathBuf>, variable: &str, names: &[&str], own: &[PathBuf]) -> Option<PathBuf> {
-    let path = env::var_os("PATH").unwrap_or_default();
+/// The program given, the one in `variable`, or the first with one of `names` in `own`, the PATH or the usual folders.
+pub(crate) fn find_program(
+    given: Option<PathBuf>, variable: &str, names: &[&str], own: &[PathBuf], path: &OsStr,
+) -> Option<PathBuf> {
     let folders = (own.iter().cloned())
-        .chain(FOLDERS.iter().map(PathBuf::from))
-        .chain(env::split_paths(&path).filter(|folder| folder.is_absolute()));
+        .chain(env::split_paths(path).filter(|folder| folder.is_absolute()))
+        .chain(FOLDERS.iter().map(PathBuf::from));
     given
         .into_iter()
         .chain(env::var_os(variable).map(PathBuf::from))

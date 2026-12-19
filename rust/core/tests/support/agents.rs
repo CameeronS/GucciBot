@@ -1,6 +1,8 @@
 //! What the tests of every command-line agent share.
 
 use std::{
+    env,
+    process::Command as Program,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -31,6 +33,17 @@ while IFS= read -r line; do
 done < script
 cat <&3 >> heard
 "#;
+
+/// Variables can't be changed safely in here, so the test runs itself again with them. True the second time.
+pub fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
+    if env::var_os("T3BOT_TEST_AGAIN").is_some() {
+        return true;
+    }
+    let mut again = Program::new(env::current_exe().unwrap());
+    let output = again.args(["--exact", test]).env("T3BOT_TEST_AGAIN", "1").envs(variables.iter().copied()).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    false
+}
 
 /// Has one tool that answers, one that fails and one that waits.
 #[derive(Default)]

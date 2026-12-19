@@ -4,7 +4,9 @@
 #[path = "support/agents.rs"]
 mod agents;
 
-use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command as Program, sync::Arc, time::Duration};
+use std::{
+    env, ffi::OsString, fs, os::unix::fs::PermissionsExt, path::Path, process::Command as Program, sync::Arc, time::Duration,
+};
 
 use agents::*;
 use serde_json::{Value, json};
@@ -12,7 +14,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude},
+    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude, search_path},
     place,
 };
 use tempfile::TempDir;
@@ -40,7 +42,7 @@ impl Fake {
         let file = folder.path().join("claude");
         fs::write(&file, REPLAY).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        Self { claude: Claude::new(Some(file)).unwrap(), folder }
+        Self { claude: Claude::new(Some(file), env::var_os("PATH").unwrap()).unwrap(), folder }
     }
 
     fn opening(&self, tools: Arc<dyn Tools>) -> Opening {
@@ -86,17 +88,6 @@ impl Fake {
         }
         true
     }
-}
-
-/// Variables can't be changed safely in here, so the test runs itself again with them. True the second time.
-fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
-    if env::var_os("T3BOT_TEST_AGAIN").is_some() {
-        return true;
-    }
-    let mut again = Program::new(env::current_exe().unwrap());
-    let output = again.args(["--exact", test]).env("T3BOT_TEST_AGAIN", "1").envs(variables.iter().copied()).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-    false
 }
 
 fn model(slug: &str, fast_option: Option<&str>) -> BrainModel {
@@ -170,7 +161,7 @@ fn it_is_found_where_it_installs_itself_unless_another_is_chosen() {
     if !is_again("it_is_found_where_it_installs_itself_unless_another_is_chosen", &[("HOME", path), ("PATH", "")]) {
         return;
     }
-    let found = || Claude::new(None).map(|claude| format!("{claude:?}"));
+    let found = || Claude::new(None, OsString::new()).map(|claude| format!("{claude:?}"));
     // Homebrew's folders are always looked in, and the computer that runs this may have the real one there.
     if let Err(error) = found() {
         assert_eq!(error, Error::new("I can't find the claude command. Install Claude Code, then reopen T3Bot."));
@@ -183,7 +174,7 @@ fn it_is_found_where_it_installs_itself_unless_another_is_chosen() {
         assert!(found().unwrap().contains(folder));
     }
     let chosen = env::current_exe().unwrap();
-    assert!(format!("{:?}", Claude::new(Some(chosen.clone())).unwrap()).contains(chosen.to_str().unwrap()));
+    assert!(format!("{:?}", Claude::new(Some(chosen.clone()), OsString::new()).unwrap()).contains(chosen.to_str().unwrap()));
 }
 
 // MARK: Opening
@@ -494,11 +485,11 @@ async fn broken_lines_and_chatter_are_skipped() {
 
 /// With the real Claude Code and the user's own sign-in, on their account:
 ///
-///     cargo test -p t3bot-core --features direct --test claude live -- --ignored --nocapture
+///     cargo test -p t3bot-core --test claude live -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "uses the real Claude Code"]
 async fn live() {
-    let claude = Claude::new(None).unwrap();
+    let claude = Claude::new(None, search_path().await).unwrap();
     let found = claude.check().await.unwrap();
     println!("{}, {} models", found.name, found.models.len());
     let model = BrainModel::preferred(&found.models, None).unwrap();
