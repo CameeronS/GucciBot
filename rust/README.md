@@ -96,8 +96,21 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
   that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.
-- A bot may use those tools and the web. For anything else the window shows the whole request with **Allow once** and
-  **Decline**.
+- A bot may use those tools and the web. For anything else the window shows the whole request with **Deny**, **Always
+  allow** and **Allow once**. Answers are clicks only: a spoken yes couldn't say which command it's for.
+- A gate sees each request first (`core/src/permissions.rs`, `app/src/bot/permissions.rs`). It goes by **Settings →
+  General → Computer**: **Ask every time** (the default), **Always allow** or **Never allow**. A check asks the bot's own
+  agent, with no tools and nothing kept (Claude Code with haiku, Codex with low effort, about 3 and 5 seconds), when the
+  choice is Always allow, the request matches one the user always allows, or the bot has an Allow automatically rule.
+  It reads the bot's rules by kind, lets routine things through, asks about the rest, blocks what's clearly harmful or
+  what a rule forbids, and names the Ask first and Allow automatically rules that cover the request. It's a model's
+  judgment, not a guarantee, so a check that fails, takes over 20 seconds or names a rule that isn't there asks the
+  user. An Ask first rule always asks. What an Allow automatically rule or an Always allow covers goes through unless
+  the check blocks it, which asks. Otherwise Ask every time asks, and Always allow follows the check. `decide` has the
+  whole order. While the gate decides, the user sees nothing and the bot isn't said to wait for them.
+- **Deny** tells the agent not to try the same again, and the gate denies anything like it until the user writes to the
+  bot again. **Always allow** saves the request's command by its program and subcommand, such as `git status`, or exactly
+  as it is when it does more than one thing.
 - With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
@@ -168,13 +181,41 @@ it up aren't counted, nor is what the user types in T3 Code itself. `core/src/re
 
 Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
 shows how many are on and opens the list, where the user adds, edits, removes and switches them on and off. Each one
-says who wrote it down and when. The ones that are on go along with every message to the bot's own thread, so a change
-counts from the next message.
+says who wrote it down and when. Rules count when the bot is about to do something, not with every message.
+
+Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a menu on each to move it:
+
+- **Remember**, such as "Speak in short sentences" or "Never push to main": what the bot keeps in mind and uses when it
+  matters.
+- **Ask first**, such as "Ask before releasing". Only the gate's check reads these as such. A match always asks.
+- **Allow automatically**, such as "Run the tests without asking". The check decides what matches, and a match goes
+  through without asking, unless an Ask first rule matches or the check blocks it. The user's Always allow entries are
+  this kind too, matched by code.
+
+Until the user picks a kind, a rule goes by its words (`Kind::of`): "ask before", "ask first", "check with me" and the
+like make Ask first, "without asking", "no need to ask" and the like make Allow automatically, and anything else is
+Remember. Words for both make Ask first, so a rule never asks less. A kind the user picked is saved with the rule and
+stays through an edit. Older T3Bots ignore it.
+
+The bot hears its rules that aren't Always allow entries, all kinds and the ones that are off, each with its number,
+with the first message it acts on in a conversation, and again only when they change (`Brain::use_rules`). When the
+last one goes, it hears that once. A message that didn't arrive counts as unheard. A new conversation, a switch of
+runner and a restart of the app start again with the rules.
+
+For rules saved by an earlier version, nothing is removed and nothing saved changes. They're no longer added to every
+message, and each falls into a kind by its words, which the panel shows and the user can change. A Remember rule
+reaches the bot when it changes and at the start of each conversation, so an agent that condenses a very long
+conversation could lose one, and a new conversation brings it back. Starting threads in T3 Code isn't checked, and
+changes to Rounds still need the user's own yes.
 
 The user can also ask the bot, by voice or typing. It only proposes the change with a `(rule …)` line, and the app asks
 the user itself, out loud and with **Approve** and **Decline**. Only the user's own yes or a click carries it out, as
 with deleting bots. A bot can't start a change while it answers another bot, and nothing another bot says answers the
 question. `core/src/rules.rs` has the rules, and `app/src/bot/rules.rs` carries out the changes.
+
+A bot on Claude Code or Codex may also have the user's **Always allow** entries among its rules. The Rules panel lists
+them under Allow automatically, to switch off or remove. They aren't sent to the bot, can't be edited or moved, and
+don't change the numbers of the other rules.
 
 ## Rounds
 

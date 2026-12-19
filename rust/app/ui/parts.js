@@ -198,3 +198,21 @@ export const WindowButtons = ({ canResize = true }) => isMac ? null : html`
     ${canResize && html`<${SizeButtons} />`}
     <button class="close" aria-label="Close" onClick=${() => thisWindow?.close()}><${Icon} name="close" size=${15} /></button>
   </div>`;
+
+/** Characters that change how text looks or reads without showing themselves: controls, the ones that turn text
+ * around, those with no width, and spaces that aren't plain ones. Line breaks and tabs show as they are. */
+const hidden = /\r(?!\n)|(?![\n\t\r ])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Z}\u034f\u115f\u1160\u3164\uffa0]/gu;
+
+/** Agent's text as text, with every hidden character written out as its code, such as U+202E. */
+export function Shown({ text }) {
+  const parts = [];
+  let from = 0;
+  for (const found of text.matchAll(hidden)) {
+    parts.push(text.slice(from, found.index));
+    const code = `U+${found[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+    parts.push(html`<span class="hidden" title="Hidden character">${code}</span>`);
+    from = found.index + found[0].length;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}

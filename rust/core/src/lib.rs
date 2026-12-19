@@ -19,6 +19,7 @@ pub mod manners;
 pub mod orders;
 pub mod overview;
 pub mod pending;
+pub mod permissions;
 pub mod place;
 pub mod provider;
 pub mod replies;

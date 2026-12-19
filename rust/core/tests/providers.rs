@@ -22,7 +22,7 @@ use t3bot_core::{
     brain_model::BrainModel,
     client::{Question, Snapshot, T3Client},
     connection::Mode,
-    direct::{Agent, Command, Ending as Turn, Found, Happening, Opening, Reply, Request, Session, threads::Direct},
+    direct::{Agent, Command, DECLINED, Ending as Turn, Found, Happening, Opening, Reply, Request, Session, threads::Direct},
     orders::ThreadRef,
     provider::{NewThread, Provider},
 };
@@ -265,6 +265,10 @@ impl Agent for Scripted {
         }
         .boxed()
     }
+
+    fn judge(&self, _: String, _: serde_json::Value) -> BoxFuture<'_, Result<serde_json::Value>> {
+        async { Err(t3bot_core::Error::new("This script doesn't judge.")) }.boxed()
+    }
 }
 
 impl Script {
@@ -306,11 +310,11 @@ impl Script {
                     if working.as_ref().and_then(|working| working.request.as_ref()) != Some(&request) {
                         continue;
                     }
-                    self.replies.lock().unwrap().push((request, reply));
                     let piece = match reply {
                         Reply::Allow => "Allowed.",
-                        Reply::Decline => "Declined.",
+                        Reply::Deny(_) => "Declined.",
                     };
+                    self.replies.lock().unwrap().push((request, reply));
                     finish(working.take().unwrap(), piece);
                 }
                 Some(Command::Interrupt) => {
@@ -471,7 +475,7 @@ async fn direct_only_allows_what_the_user_allows() {
 
     let (declined, _) = start(&*direct, &folder.path().join("second"), "approve").await;
     let turned_down = waiting(&direct, &declined).await;
-    direct.respond(&declined.id, &turned_down.id, Reply::Decline).unwrap();
+    direct.respond(&declined.id, &turned_down.id, Reply::Deny(DECLINED.into())).unwrap();
     let (allowed, run) = start(&*direct, &folder.path().join("third"), "approve").await;
     let yes = waiting(&direct, &allowed).await;
     direct.respond(&allowed.id, &yes.id, Reply::Allow).unwrap();
@@ -483,5 +487,5 @@ async fn direct_only_allows_what_the_user_allows() {
 
     assert_eq!(script.allowed(), [yes.id]);
     let replies = script.replies.lock().unwrap().clone();
-    assert!(replies.contains(&(turned_down.id, Reply::Decline)), "{replies:?}");
+    assert!(replies.contains(&(turned_down.id, Reply::Deny(DECLINED.into()))), "{replies:?}");
 }

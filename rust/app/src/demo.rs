@@ -220,6 +220,8 @@ pub fn shots() -> Vec<Shot> {
         is_on,
         added_by,
         added_at,
+        allows: None,
+        kind: None,
     };
     let rules = || {
         vec![
@@ -339,8 +341,10 @@ pub fn shots() -> Vec<Shot> {
     shot("rules-proposal-panel", "main", SMALL, false, Some("rules"), proposing());
     #[cfg(feature = "direct")]
     {
+        use t3bot_core::permissions::{Computer, allowance_for, describe};
+
         // Tall enough for all of General.
-        const TALL: (u32, u32) = (470, 820);
+        const TALL: (u32, u32) = (470, 960);
         let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
             agents: Agents {
@@ -349,6 +353,7 @@ pub fn shots() -> Vec<Shot> {
                 found: found.map(Into::into),
                 problem: problem.map(Into::into),
                 approvals,
+                computer: Computer::AskEveryTime,
             },
             ..view
         };
@@ -359,6 +364,8 @@ pub fn shots() -> Vec<Shot> {
             tool: tool.into(),
             input: input.into(),
             about: about.map(Into::into),
+            note: None,
+            always: describe(&allowance_for(tool, &serde_json::json!({"command": input}))),
         };
         let short = vec![ask(1, "T3Bot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
         // Hidden characters among them, which the card writes out.
@@ -391,6 +398,44 @@ pub fn shots() -> Vec<Shot> {
         shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));
+        // The check would have let it through, but the user's rule says to ask first.
+        let ruled = Approval {
+            note: Some("Your rule “Ask before deleting files.”".into()),
+            ..ask(1, "Potato", "Bash", "rm -r build", Some("Remove the old build"))
+        };
+        let mut asked = direct(potato(rules(), talk()), Some("Claude Code 2.1.352"), None, vec![ruled]);
+        asked.agents.computer = Computer::AlwaysAllow;
+        shot("approval-rule", "main", USUAL, true, None, asked.clone());
+        shot("approval-rule-dark", "main", SMALL, false, None, asked);
+        // Each kind of rule: to remember, to ask first, and to allow automatically, with what the user chose Always
+        // allow for.
+        let mut allowed = vec![
+            rule("6", "Speak in short sentences.", true, Author::User, 1_797_689_000_000),
+            rule("7", "Ask before releasing.", true, Author::User, 1_797_689_300_000),
+            rule("8", "Run the tests without asking.", true, Author::Bot("Potato".into()), 1_797_689_600_000),
+        ];
+        let mut always = |id: &str, tool: &str, command: &str, added_at: i64, is_on: bool| {
+            let allows = allowance_for(tool, &serde_json::json!({"command": command}));
+            allowed.push(Rule { allows: Some(allows.clone()), ..rule(id, &describe(&allows), is_on, Author::User, added_at) });
+        };
+        always("4", "Bash", "git status --short", 1_797_690_000_000, true);
+        always("5", "Bash", "cargo fmt --check", 1_797_690_600_000, false);
+        shot(
+            "rules-allowed",
+            "main",
+            (640, 700),
+            false,
+            Some("rules"),
+            direct(potato(allowed.clone(), talk()), Some("Claude Code 2.1.352"), None, vec![]),
+        );
+        shot(
+            "rules-allowed-light",
+            "main",
+            (640, 700),
+            true,
+            Some("rules"),
+            direct(potato(allowed, talk()), Some("Claude Code 2.1.352"), None, vec![]),
+        );
         // One chat that went from T3 Code to Claude Code, and is on Codex from here on.
         let moved = |to: &str| Line { kind: Kind::Moved(to.into()), ..line(false, "") };
         let mut lines = talk();

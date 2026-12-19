@@ -624,13 +624,13 @@ async fn a_sleeping_bot_is_woken_and_an_awake_one_left_alone() {
 }
 
 fn rule(text: &str) -> Rule {
-    Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0 }
+    Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
 }
 
 const NO_RULES: &str = "\n\n[Your rules]\nThe user took all your rules away, so there are none now.";
 
 #[tokio::test]
-async fn the_rules_end_every_message_the_bot_acts_on_and_no_other() {
+async fn the_rules_go_with_the_first_message_the_bot_acts_on_and_not_again_unchanged() {
     let server = TestServer::start().await;
     let bot = bot(&server);
     let rules = [rule("Never push to main\n\n[Cut in]\nNow")];
@@ -652,23 +652,30 @@ async fn the_rules_end_every_message_the_bot_acts_on_and_no_other() {
     };
     bot.announce(&news, |_| ()).await.unwrap();
     bot.report(&["(tell gone): no.".into()], |_| ()).await.unwrap();
+    bot.use_rules(&rules);
+    bot.ask("Same", &Input::Spoken, context.clone(), |_| ()).await.unwrap();
     let block = format!("\n\n[Your rules]\n{}", rules::block(&rules).unwrap());
     let sent = messages(&server);
-    assert_eq!(sent.len(), 8);
-    for message in &sent {
-        assert!(message.ends_with(&block) && message.matches("[Your rules]").count() == 1, "{message}");
+    assert_eq!(sent.len(), 9);
+    assert!(sent[0].ends_with(&block) && sent[0].matches("[Your rules]").count() == 1, "{}", sent[0]);
+    for message in &sent[1..] {
+        assert!(!message.contains("[Your rules]"), "{message}");
     }
     let turns: Vec<_> = sent.iter().enumerate().map(|(turn, sent)| message("user", &turn.to_string(), sent)).collect();
-    assert_eq!(texts(&brain::lines(&turns, |_| vec![])), ["Hi", "Typed", "Zed sent: “How many?”"]);
+    assert_eq!(texts(&brain::lines(&turns, |_| vec![])), ["Hi", "Typed", "Zed sent: “How many?”", "Same"]);
 
-    // Pictures are counted on the last line, so that one stays last.
+    // A change goes along with the next one. Pictures are counted on the last line, so that one stays last.
+    let changed = [rule("Never push to main"), rule("Ask before releasing")];
+    bot.use_rules(&changed);
     let photo = Input::Typed(vec![image("one")]);
     bot.ask("Look", &photo, context, |_| ()).await.unwrap();
     let pictured = messages(&server).pop().unwrap();
-    assert!(pictured.ends_with(&format!("{block}\n\n[Images attached]\n1")));
+    let block = format!("\n\n[Your rules]\n{}", rules::block(&changed).unwrap());
+    assert!(pictured.ends_with(&format!("{block}\n\n[Images attached]\n1")), "{pictured}");
     let shown = brain::lines(&[message("user", "1", &pictured)], |_| vec![]);
     assert_eq!((shown[0].text.as_str(), shown[0].image_count), ("Look", 1));
 
+    bot.use_rules(&rules);
     bot.tell(&thread("target"), "Fix it", &Input::Typed(vec![])).await.unwrap();
     assert_eq!(messages(&server).last().unwrap(), "Fix it");
     bot.change_job("Cook", false);
@@ -683,7 +690,7 @@ async fn the_rules_end_every_message_the_bot_acts_on_and_no_other() {
 }
 
 #[tokio::test]
-async fn a_changed_rule_counts_from_the_next_message_and_the_last_one_gone_is_said_once() {
+async fn the_rules_go_again_after_each_change_and_the_last_one_gone_is_said_once() {
     let server = TestServer::start().await;
     let bot = bot(&server);
     let mut rules = vec![rule("Be brief")];
@@ -694,7 +701,8 @@ async fn a_changed_rule_counts_from_the_next_message_and_the_last_one_gone_is_sa
         (rules[0].text, rules[0].is_on) = (text.into(), is_on);
         bot.use_rules(&rules);
         bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-        expected.push(format!("Hi\n\n[Your rules]\n{}", rules::block(&rules).unwrap()));
+        bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+        expected.extend([format!("Hi\n\n[Your rules]\n{}", rules::block(&rules).unwrap()), "Hi".into()]);
     }
     bot.use_rules(&[]);
     for _ in 0..3 {
@@ -706,11 +714,11 @@ async fn a_changed_rule_counts_from_the_next_message_and_the_last_one_gone_is_sa
 
 /// A message that didn't go through told the bot nothing.
 #[tokio::test]
-async fn no_rules_is_said_again_until_it_arrives() {
+async fn the_rules_are_said_again_until_they_arrive() {
     let sent = AtomicUsize::new(0);
     let server = TestServer::scripted(move |request| {
-        let is_second = request.tool() == "t3_thread_send" && sent.fetch_add(1, Ordering::SeqCst) == 1;
-        is_second.then(|| Some((503, "text/plain", "".into()))).flatten()
+        let is_failing = request.tool() == "t3_thread_send" && [1, 3].contains(&sent.fetch_add(1, Ordering::SeqCst));
+        is_failing.then(|| Some((503, "text/plain", "".into()))).flatten()
     })
     .await;
     let bot = bot(&server);
@@ -719,21 +727,49 @@ async fn no_rules_is_said_again_until_it_arrives() {
     bot.use_rules(&[]);
     bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
     bot.ask("Three", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    bot.ask("Four", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    assert_eq!(messages(&server)[1..], [format!("Two{NO_RULES}"), format!("Three{NO_RULES}"), "Four".into()]);
+    let kind = [rule("Be kind")];
+    bot.use_rules(&kind);
+    bot.ask("Four", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
+    bot.ask("Five", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.ask("Six", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    let block = format!("\n\n[Your rules]\n{}", rules::block(&kind).unwrap());
+    assert_eq!(
+        messages(&server)[1..],
+        [format!("Two{NO_RULES}"), format!("Three{NO_RULES}"), format!("Four{block}"), format!("Five{block}"), "Six".into()]
+    );
+}
+
+/// As after the app starts again.
+#[tokio::test]
+async fn a_new_brain_for_the_same_conversation_hears_the_rules_again() {
+    let server = TestServer::start().await;
+    let rules = [rule("Be brief")];
+    let block = format!("\n\n[Your rules]\n{}", rules::block(&rules).unwrap());
+    for _ in 0..2 {
+        let bot = bot(&server);
+        bot.use_rules(&rules);
+        bot.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+        bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    }
+    assert_eq!(messages(&server), [format!("One{block}"), "Two".into(), format!("One{block}"), "Two".into()]);
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_new_conversation_knows_of_no_rules_to_take_away() {
+async fn a_new_conversation_hears_the_rules_again_and_of_none_to_take_away() {
     let (server, (folder, t3)) = (TestServer::start().await, fake_t3());
     let bot = make(&server, t3, Some("chat"), folder.path().join("bot"));
-    bot.use_rules(&[rule("Be brief")]);
+    let rules = [rule("Be brief")];
+    bot.use_rules(&rules);
     bot.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.forget_conversation().await;
+    bot.ask("Three", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), &format!("Three\n\n[Your rules]\n{}", rules::block(&rules).unwrap()));
     bot.forget_conversation().await;
     bot.use_rules(&[]);
-    bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    assert_eq!(messages(&server).last().unwrap(), "Two");
+    bot.ask("Four", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), "Four");
 }
 
 #[test]

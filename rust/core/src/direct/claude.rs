@@ -11,7 +11,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools, program::Program};
+use super::{
+    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools,
+    program::{Program, complaint, run_once},
+};
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
 const NAME: &str = "Claude Code";
@@ -40,6 +43,9 @@ const SERVER: &str = "t3bot";
 /// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
 pub const PROVIDER: &str = "claudeAgent";
 const HELLO: &str = "hello";
+/// Claude Code runs some commands it takes for harmless without asking. Its hook for these makes it ask about every one.
+const SHELLS: &str = "Bash|PowerShell";
+const ASK: &str = "t3bot-ask";
 /// With many tools, Claude Code shows only their names until it looks one up. It then may guess what one takes, and
 /// start a thread without its task. A tool with this in its `_meta` is there in full from the start.
 const ALWAYS: &str = "anthropic/alwaysLoad";
@@ -136,6 +142,24 @@ impl Agent for Claude {
         }
         .boxed()
     }
+
+    fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>> {
+        async move {
+            let mut program = self.program();
+            program.args(["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project"]);
+            program.args(["--no-session-persistence", "--output-format", "json", "--json-schema", &schema.to_string()]);
+            program.current_dir(env::temp_dir());
+            let output = run_once(program, question).await.ok_or_else(failed)?;
+            let mut said: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+                complaint(&output).map_or_else(unfamiliar, |said| Error::new(format!("Claude Code said: {said}")))
+            })?;
+            match said["structured_output"].take() {
+                Value::Null => Err(Error::new(said["result"].as_str().unwrap_or("Claude Code gave no answer."))),
+                answer => Ok(answer),
+            }
+        }
+        .boxed()
+    }
 }
 
 /// What it answers to the first request. It also tells about the user's account, which is left where it is.
@@ -205,8 +229,11 @@ impl Running {
             message: String::new(),
             is_streamed: false,
         };
-        let servers = if running.tools.is_some() { json!([SERVER]) } else { json!([]) };
-        running.request(HELLO, json!({"subtype": "initialize", "hooks": null, "sdkMcpServers": servers}));
+        let (servers, hooks) = match running.tools.is_some() {
+            true => (json!([SERVER]), json!({"PreToolUse": [{"matcher": SHELLS, "hookCallbackIds": [ASK]}]})),
+            false => (json!([]), Value::Null),
+        };
+        running.request(HELLO, json!({"subtype": "initialize", "hooks": hooks, "sdkMcpServers": servers}));
         let hello = timeout(TIMEOUT, running.greet()).await.map_err(|_| too_slow())??;
         Ok((running, hello))
     }
@@ -237,7 +264,7 @@ impl Running {
                     None => {
                         // Nobody is left to answer.
                         for (id, input) in mem::take(&mut self.open) {
-                            self.respond(&id, decision(input, Reply::Decline));
+                            self.respond(&id, decision(input, Reply::Deny(DECLINED.into())));
                         }
                         self.program.end();
                     }
@@ -347,6 +374,9 @@ impl Running {
                 }
                 _ => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
             },
+            "hook_callback" if request["callback_id"] == ASK => {
+                self.respond(id, json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}))
+            }
             "mcp_message" if request["server_name"] == SERVER && self.tools.is_some() => {
                 let (tools, input) = (self.tools.clone(), self.program.input());
                 let (id, message) = (id.to_string(), request["message"].clone());
@@ -384,7 +414,7 @@ impl Running {
 fn decision(input: Value, reply: Reply) -> Value {
     match reply {
         Reply::Allow => json!({"behavior": "allow", "updatedInput": input}),
-        Reply::Decline => json!({"behavior": "deny", "message": "The user declined this."}),
+        Reply::Deny(message) => json!({"behavior": "deny", "message": message}),
     }
 }
 

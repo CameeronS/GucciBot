@@ -42,6 +42,9 @@ pub struct Settings {
     pub sync: Option<Ledger>,
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
+    /// What bots may do on this computer without asking.
+    #[cfg(feature = "direct")]
+    pub computer: Option<t3bot_core::permissions::Computer>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
@@ -76,6 +79,8 @@ impl Settings {
             sync: take(&mut saved, "sync", &mut is_whole),
             #[cfg(feature = "direct")]
             direct: take(&mut saved, "direct", &mut is_whole),
+            #[cfg(feature = "direct")]
+            computer: take(&mut saved, "computer", &mut is_whole),
             rest: Map::new(),
         };
         settings.rest = saved;
@@ -156,6 +161,8 @@ impl Settings {
             sync: None,
             #[cfg(feature = "direct")]
             direct: None,
+            #[cfg(feature = "direct")]
+            computer: None,
             rest: Map::new(),
         }
     }
@@ -175,6 +182,21 @@ mod tests {
         fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn the_choice_for_this_computer_survives_a_restart() {
+        use t3bot_core::permissions::Computer;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).computer, None);
+        Settings { computer: Some(Computer::AlwaysAllow), ..Settings::default() }.save(&file).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains(r#""computer": "alwaysAllow""#));
+        assert_eq!(Settings::load(&file).computer, Some(Computer::AlwaysAllow));
+        fs::write(&file, r#"{"computer": "sometimes", "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.computer, saved.speaks_up), (None, Some(false)));
     }
 
     #[test]

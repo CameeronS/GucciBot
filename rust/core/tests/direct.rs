@@ -4,7 +4,7 @@ mod support;
 
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -21,15 +21,19 @@ use t3bot_core::{
     client::{Snapshot, Started, T3Client},
     connection::Mode,
     direct::{
-        Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session,
+        Agent, Command, DECLINED, Ending, Found, Gate, Happening, Opening, Reply, Request, Session,
         threads::{Direct, Limits},
     },
     orders::ThreadRef,
+    permissions::Screened,
     provider::{NewThread, Provider},
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    sync::{
+        Notify,
+        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    },
     time::timeout,
 };
 
@@ -104,6 +108,34 @@ impl Agent for Script {
             let conversation = if self.provider == "codex" { "its own".into() } else { opening.conversation.clone() };
             _ = self.opened.send(Program { opening, commands: commands_in, happenings: happenings_out });
             Ok(Session { conversation, commands, happenings })
+        }
+        .boxed()
+    }
+
+    fn judge(&self, _: String, _: Value) -> BoxFuture<'_, Result<Value>> {
+        async { Err(Error::new("The script doesn't judge.")) }.boxed()
+    }
+}
+
+/// Decides by the command: lets `ls` through, asks about `git push`, holds `sleep` until let go, and denies the rest.
+struct Screen {
+    held: Notify,
+}
+
+impl Gate for Screen {
+    fn screen<'a>(&'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>) -> BoxFuture<'a, Screened> {
+        async move {
+            assert_eq!(agent.provider(), "claude", "the thread's own agent, for a check");
+            assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+            match request.input["command"].as_str().unwrap_or_default() {
+                "ls" => Screened::Allow,
+                "git push" => Screened::Ask(Some("It publishes".into())),
+                "sleep" => {
+                    self.held.notified().await;
+                    Screened::Allow
+                }
+                _ => Screened::Deny("No.".into()),
+            }
         }
         .boxed()
     }
@@ -311,12 +343,56 @@ async fn nothing_is_allowed_unless_the_user_allows_it() {
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
     direct.respond(thread, "a1", Reply::Allow).unwrap();
     assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Allow });
-    direct.respond(thread, "a3", Reply::Decline).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Decline });
+    direct.respond(thread, "a3", Reply::Deny(DECLINED.into())).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Deny(DECLINED.into()) });
     assert!(direct.respond(thread, "a1", Reply::Allow).is_err());
 
     program.says(Happening::Withdrawn("a2".into()));
     until(direct, thread, |now| now.thread.pending_request_count == Some(0)).await;
+    assert!(direct.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn the_gate_answers_for_the_user_or_has_them_asked() {
+    let mut setup = Setup::usual();
+    let gate = Arc::new(Screen { held: Notify::new() });
+    setup.direct.use_gate(gate.clone());
+    let (started, mut program) = setup.busy().await;
+    let (direct, thread) = (setup.direct.clone(), started.thread_id.clone());
+    let asks = |id: &str, command: &str| {
+        Happening::Asks(Request { id: id.into(), tool: "Bash".into(), input: json!({"command": command}), about: None })
+    };
+    let reply = |id: &str, reply| Command::Reply { request: id.into(), reply };
+    program.says(asks("a1", "ls"));
+    assert_eq!(program.next().await, reply("a1", Reply::Allow));
+    program.says(asks("a2", "rm -r build"));
+    assert_eq!(program.next().await, reply("a2", Reply::Deny("No.".into())));
+    program.says(asks("a3", "git push"));
+    until(&direct, &thread, |now| now.thread.pending_request_count == Some(1)).await;
+    let waiting = direct.waiting();
+    assert_eq!((waiting[0].request.id.as_str(), waiting[0].note.as_deref()), ("a3", Some("It publishes")));
+    direct.respond(&thread, "a3", Reply::Allow).unwrap();
+    assert_eq!(program.next().await, reply("a3", Reply::Allow));
+
+    // While the gate decides, the user sees nothing yet, and the thread isn't idle.
+    program.says(Happening::Finished(Ending::Completed));
+    program.says(asks("a4", "sleep"));
+    until(&direct, &thread, |now| now.thread.status == "completed").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let now = direct.show(&chat(&thread), 1).await.unwrap();
+    assert_eq!((now.thread.pending_request_count, direct.waiting().len(), direct.busy()), (Some(0), 0, true));
+    // Withdrawn meanwhile, it's never answered.
+    program.says(Happening::Withdrawn("a4".into()));
+    timeout(PATIENCE, async {
+        while direct.busy() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    gate.held.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
     assert!(direct.waiting().is_empty());
 }
 
@@ -415,8 +491,8 @@ async fn an_idle_program_closes_unless_work_runs_in_the_background() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
 
-    setup.direct.respond(&started.thread_id, "a1", Reply::Decline).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Decline });
+    setup.direct.respond(&started.thread_id, "a1", Reply::Deny(DECLINED.into())).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Deny(DECLINED.into()) });
     assert!(program.is_closed().await);
     setup.send(&started.thread_id, "More", Mode::Queue).await;
     let mut program = setup.program().await;

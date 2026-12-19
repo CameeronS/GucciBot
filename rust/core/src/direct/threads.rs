@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs, io,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -21,7 +21,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, tools::T3Tools};
+use super::{Agent, Command, Ending, Gate, Happening, Opening, Reply, Request, Session, tools::T3Tools};
 use crate::{
     Error, Result,
     brain::{lesson_for_retry, user_words},
@@ -31,6 +31,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
+    permissions::Screened,
     provider::{Capabilities, Continuation, NewThread, Provider},
 };
 
@@ -62,6 +63,8 @@ impl Default for Limits {
 pub struct Direct {
     /// By their provider. A conversation stays with the one it began with.
     agents: Mutex<HashMap<&'static str, Arc<dyn Agent>>>,
+    /// What every request goes through before the user sees it, if anything.
+    gate: Mutex<Option<Arc<dyn Gate>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -78,8 +81,20 @@ pub struct Direct {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiting {
     pub thread: String,
+    /// The thread's, which tells whose it is.
+    pub folder: PathBuf,
     pub title: String,
     pub request: Request,
+    /// Why the gate asks, if it says.
+    pub note: Option<String>,
+}
+
+/// A request that waits for the user.
+struct Open {
+    /// When it was asked, to keep them in order.
+    asked: u64,
+    request: Request,
+    note: Option<String>,
 }
 
 #[derive(Default)]
@@ -105,8 +120,9 @@ struct Thread {
     outbox: Vec<Command>,
     /// Messages that wait for the turn to end, each with its run.
     queue: VecDeque<(String, String, Vec<ChatImage>)>,
-    /// Each with when it was asked.
-    requests: Vec<(u64, Request)>,
+    requests: Vec<Open>,
+    /// The ids of the requests the gate is still deciding about. The user doesn't see them yet.
+    screening: HashSet<String>,
     background: usize,
     is_stopping: bool,
     /// Whether it got words during the turn, which it may take up in a turn of their own once this one ends.
@@ -227,6 +243,7 @@ impl Thread {
             outbox: vec![],
             queue: VecDeque::new(),
             requests: vec![],
+            screening: HashSet::new(),
             background: 0,
             is_stopping: false,
             has_said_more: false,
@@ -248,7 +265,8 @@ impl Thread {
 
     /// Whether its program could be closed without cutting anything off.
     fn is_quiet(&mut self) -> bool {
-        self.active().is_none() && self.background == 0 && self.requests.is_empty() && self.outbox.is_empty()
+        let is_waiting = !self.requests.is_empty() || !self.screening.is_empty();
+        self.active().is_none() && self.background == 0 && !is_waiting && self.outbox.is_empty()
     }
 
     fn idle_since(&self) -> Option<Instant> {
@@ -378,6 +396,7 @@ impl Direct {
         let state = State { threads: load(folder), ..State::default() };
         Arc::new_cyclic(|me| Self {
             agents: Mutex::default(),
+            gate: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -392,6 +411,11 @@ impl Direct {
     /// Runs the conversations that began with this agent, too.
     pub fn use_agent(&self, agent: Arc<dyn Agent>) {
         self.agents.lock().unwrap().insert(agent.provider(), agent);
+    }
+
+    /// Has every request from now on go through this first.
+    pub fn use_gate(&self, gate: Arc<dyn Gate>) {
+        *self.gate.lock().unwrap() = Some(gate);
     }
 
     /// Reaches T3 Code over this connection from now on, or without one.
@@ -482,9 +506,10 @@ impl Direct {
             .threads
             .values()
             .flat_map(|thread| {
-                thread.requests.iter().map(|(asked, request)| {
-                    let title = thread.saved.title.clone();
-                    (*asked, Waiting { thread: thread.saved.id.clone(), title, request: request.clone() })
+                thread.requests.iter().map(|Open { asked, request, note }| {
+                    let (id, folder) = (thread.saved.id.clone(), thread.saved.folder.clone());
+                    let (title, request, note) = (thread.saved.title.clone(), request.clone(), note.clone());
+                    (*asked, Waiting { thread: id, folder, title, request, note })
                 })
             })
             .collect();
@@ -496,7 +521,7 @@ impl Direct {
     pub fn respond(&self, thread: &str, request: &str, reply: Reply) -> Result<()> {
         let mut state = self.lock();
         let found = state.thread(thread)?;
-        let index = found.requests.iter().position(|(_, open)| open.id == request);
+        let index = found.requests.iter().position(|open| open.request.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
         let Program::Open { commands, .. } = &found.program else {
             return Err(Error::new("That request is no longer open."));
@@ -525,6 +550,7 @@ impl Direct {
                 thread.outbox.clear();
                 thread.queue.clear();
                 thread.requests.clear();
+                thread.screening.clear();
                 thread.background = 0;
                 end(thread, INTERRUPTED, None);
                 state.changed(&id);
@@ -763,12 +789,28 @@ impl Direct {
             }
             // Work in the background may ask between turns, so this begins none.
             Happening::Asks(request) => {
+                let gate = self.gate.lock().unwrap().clone();
+                let agent = self.agents.lock().unwrap().get(thread.saved.model.provider.as_str()).cloned();
                 let asked = state.next();
-                state.threads.get_mut(id).unwrap().requests.push((asked, request));
-                state.changed(id);
+                let thread = state.threads.get_mut(id).unwrap();
+                match gate.zip(agent) {
+                    Some((gate, agent)) => {
+                        thread.screening.insert(request.id.clone());
+                        let (this, id, folder) = (self.me.upgrade().unwrap(), id.to_string(), thread.saved.folder.clone());
+                        state.keep(tokio::spawn(async move {
+                            let screened = gate.screen(&folder, &request, agent).await;
+                            this.screened(&id, generation, Open { asked, request, note: None }, screened);
+                        }));
+                    }
+                    None => {
+                        thread.requests.push(Open { asked, request, note: None });
+                        state.changed(id);
+                    }
+                }
             }
             Happening::Withdrawn(request) => {
-                thread.requests.retain(|(_, open)| open.id != request);
+                thread.requests.retain(|open| open.request.id != request);
+                thread.screening.remove(&request);
                 state.changed(id);
             }
             Happening::Background(count) => {
@@ -792,6 +834,7 @@ impl Direct {
             Happening::Gone(reason) => {
                 thread.program = Program::Closed;
                 thread.requests.clear();
+                thread.screening.clear();
                 (thread.background, thread.has_said_more, thread.awaits_leftover) = (0, false, false);
                 match thread.is_stopping {
                     true => end(thread, INTERRUPTED, None),
@@ -802,6 +845,30 @@ impl Direct {
                 self.open_programs(&mut state);
             }
         }
+        self.settle(&mut state, id);
+    }
+
+    /// What the gate decided, unless the request was withdrawn meanwhile, or its program is gone.
+    fn screened(&self, id: &str, generation: u64, mut open: Open, screened: Screened) {
+        let mut state = self.lock();
+        let thread = state.threads.get_mut(id).unwrap();
+        if !thread.screening.remove(&open.request.id) {
+            return;
+        }
+        if let Program::Open { commands, generation: now, .. } = &thread.program
+            && *now == generation
+        {
+            let reply = |reply| Command::Reply { request: open.request.id.clone(), reply };
+            match screened {
+                Screened::Allow => _ = commands.send(reply(Reply::Allow)),
+                Screened::Deny(message) => _ = commands.send(reply(Reply::Deny(message))),
+                Screened::Ask(note) => {
+                    open.note = note;
+                    thread.requests.push(open);
+                }
+            }
+        }
+        state.changed(id);
         self.settle(&mut state, id);
     }
 

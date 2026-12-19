@@ -12,7 +12,7 @@ use t3bot_core::{
     brain_model::BrainModel,
     client::T3Client,
     direct::{
-        Agent, Reply, Request,
+        Agent, Request,
         claude::Claude,
         codex::Codex,
         search_path,
@@ -20,13 +20,14 @@ use t3bot_core::{
     },
     handoff::{self, Kept, Past},
     orders::ThreadRef,
+    permissions::{allowance_for, describe},
     provider::Provider,
     roster::{Profile, Roster},
 };
 
 use tokio::time::timeout;
 
-use super::{Bots, Change, State};
+use super::{Bots, Change, State, permissions::Screen};
 use crate::view::{Approval, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -205,7 +206,9 @@ impl Bots {
             return direct.use_connection(t3.connection);
         }
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
+        direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
         self.state.borrow_mut().direct = Some(direct.clone());
+        self.refresh_policy();
         let this = self.clone();
         self.spawn(async move { this.show_approvals(direct).await });
     }
@@ -272,9 +275,10 @@ impl Bots {
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         loop {
-            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request }| {
+            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request, note, .. }| {
+                let always = describe(&allowance_for(&request.tool, &request.input));
                 let Request { id, tool, input, about } = request;
-                Approval { thread, title, request: id, tool, input: written(&input), about }
+                Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
             });
             let approvals = approvals.collect();
             if self.now().view.agents.approvals != approvals {
@@ -298,19 +302,11 @@ impl Bots {
             (this.tell)(Change::Quit);
         });
     }
-
-    /// Only ever from the user's click.
-    pub(super) fn decide(&self, thread: &str, request: &str, allows: bool) {
-        let Some(direct) = self.now().direct.clone() else { return };
-        if let Err(error) = direct.respond(thread, request, if allows { Reply::Allow } else { Reply::Decline }) {
-            self.change().view.problem = Some(error.to_string());
-        }
-    }
 }
 
 /// What a tool is asked to do, with nothing left out. Every line of a longer part is set in, so it can't pass for
 /// another part of the input.
-fn written(input: &Value) -> String {
+pub(super) fn written(input: &Value) -> String {
     let set_in = |name: String, value: &Value| {
         let text = written(value);
         match text.contains('\n') {
