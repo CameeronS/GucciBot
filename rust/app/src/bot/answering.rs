@@ -119,7 +119,7 @@ impl Bots {
             let brain = self.choose(&id)?;
             self.recall(&id, &brain).await;
         }
-        let (brain, speaker, voice, others, waiting, contact, overview, undelivered, interruption) = {
+        let (brain, speaker, voice, others, team, waiting, contact, overview, undelivered, interruption) = {
             let state = &mut *self.state.borrow_mut();
             (state.exchanges, state.has_retried) = (0, false);
             let speaker = state.view.roster.current().clone();
@@ -129,6 +129,7 @@ impl Bots {
                 speed => format!("{}, at {speed}× speed", speaker.voice),
             };
             let others: Vec<Profile> = state.view.roster.others().into_iter().cloned().collect();
+            let team = state.view.roster.team_of(&speaker.id);
             let waiting = state.view.waiting(&speaker.id);
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker.id);
             let failed: Vec<String> = failed.map(|order| order.why).collect();
@@ -147,7 +148,7 @@ impl Bots {
                 }
             }
             let (contact, overview) = (state.view.contact.clone(), state.overview.clone());
-            (brain, speaker, voice, others, waiting, contact, overview, failed, interruption)
+            (brain, speaker, voice, others, team, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
         let message = &*message;
@@ -165,6 +166,7 @@ impl Bots {
                 name: Some(speaker.name.as_str()).filter(|name| *name != ORIGINAL_NAME),
                 voice: Some(&voice),
                 others: &others,
+                team: team.as_ref(),
                 undelivered: &undelivered,
                 waiting: &waiting,
                 interruption,

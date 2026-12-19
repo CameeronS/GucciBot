@@ -361,6 +361,8 @@ struct State {
     answers: Pending<Answer>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
+    /// Held while a bot hears something from another one.
+    hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
     /// What the bots are on all the user's computers, as far as this one knows.
     ledger: Ledger,
     keeps_in_sync: bool,
@@ -417,6 +419,7 @@ impl State {
             news: Pending::default(),
             answers: Pending::default(),
             exchanges: 0,
+            hearing: HashMap::new(),
             ledger: Ledger::default(),
             keeps_in_sync: false,
             small_pictures: HashMap::new(),
