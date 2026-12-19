@@ -122,7 +122,7 @@ function Main({ view: now, open }) {
       </${Header}>
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
-          ${view.lines.length ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`
+          ${view.lines.length || view.earlier ? html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`
             : isOpening ? html`<div class="opening" role="status">Opening chat…</div>`
             : html`<${Welcome} view=${view} bot=${bot} isBroken=${isBroken} />`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
@@ -217,18 +217,35 @@ function Welcome({ view, bot, isBroken }) {
   </div>`;
 }
 
+function readingPosition(node) {
+  const rows = node.firstElementChild.children, top = node.scrollTop;
+  let first = 0, last = rows.length - 1;
+  while (first < last) {
+    const middle = Math.floor((first + last) / 2), row = rows[middle];
+    if (row.offsetTop + row.offsetHeight <= top) first = middle + 1;
+    else last = middle;
+  }
+  const line = rows[first]?.matches(".earlier") ? rows[first + 1] : rows[first];
+  return line && { line, offset: line.offsetTop - top };
+}
+
 function Transcript({ view, bot }) {
-  const place = useRef(), isAtEnd = useRef(true);
+  const place = useRef(), anchor = useRef(null);
   const [away, setAway] = useState(false);
   const scroll = () => {
-    const node = place.current;
-    isAtEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 12;
-    setAway(!isAtEnd.current);
+    const node = place.current, at = anchor.current;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 12;
+    if (atEnd && (!at || node.scrollHeight > node.clientHeight)) anchor.current = null;
+    else if (!at?.line.isConnected || at.line.offsetTop - node.scrollTop !== at.offset) anchor.current = readingPosition(node);
+    setAway(!atEnd);
   };
   const follow = () => {
-    if (isAtEnd.current) place.current.scrollTop = place.current.scrollHeight;
+    const node = place.current, at = anchor.current;
+    if (!at) node.scrollTop = node.scrollHeight;
+    else if (at.line.isConnected) node.scrollTop = at.line.offsetTop - at.offset;
     scroll();
   };
+  useLayoutEffect(follow, [view.lines]);
   // Pictures and the size of the window change the height too.
   useLayoutEffect(() => {
     const watcher = new ResizeObserver(follow);
@@ -237,13 +254,16 @@ function Transcript({ view, bot }) {
     return () => watcher.disconnect();
   }, []);
   const latest = () => {
-    isAtEnd.current = true;
+    anchor.current = null;
     follow();
   };
-  const pause = () => { isAtEnd.current = false; };
+  const pause = () => { anchor.current = readingPosition(place.current); };
 
   return html`<div class="timeline"><div class="transcript" ref=${place} onScroll=${scroll} tabindex="-1">
     <div role="log">
+      ${view.earlier && html`<button class="link earlier" disabled=${view.earlier === "loading"} onClick=${() => { pause(); act("loadEarlier", { id: bot.id }); }}>
+        ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
+      </button>`}
       ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]?.kind.type} pause=${pause} bot=${bot} bots=${view.bots} />`)}
       ${view.phase.is === "thinking" && !view.draft.isSending && html`<div class="thinking"><${Icon} name="dots" size=${15} />Thinking…</div>`}
     </div>

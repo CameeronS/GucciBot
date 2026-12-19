@@ -247,8 +247,9 @@ main { flex: 1; position: relative; min-height: 0; width: 100%; max-width: 760px
 kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 500 12px/21px system-ui; text-align: center; background: light-dark(rgb(0 0 0 / 0.0425), rgb(255 255 255 / 0.0425)); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1)); }
 
 .timeline { flex: 1; min-height: 0; position: relative; margin: 8px 0; }
-.transcript { height: 100%; overflow-y: auto; overflow-anchor: none; }
+.transcript { position: relative; height: 100%; overflow-y: auto; overflow-anchor: none; }
 .transcript > div { padding: 16px 22px; display: flex; flex-direction: column; gap: 22px; font-size: 15px; line-height: 22px; }
+.earlier { align-self: center; }
 .line { display: flex; align-items: flex-start; gap: 10px; min-height: 31px; padding-right: 22px; }
 .line > .face { margin-top: -4px; }
 .line p { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
