@@ -954,7 +954,9 @@ impl Bots {
                 this.label(unlabelled);
             });
         }
-        if let Some(brain) = brain {
+        if !self.now().is_direct()
+            && let Some(brain) = brain
+        {
             self.spawn(async move { brain.wake_if_asleep().await });
         }
     }

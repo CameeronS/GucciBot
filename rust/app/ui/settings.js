@@ -69,6 +69,7 @@ const General = ({ view, version, speech }) => html`
         disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
         ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
       </${Choice}>
+      ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
       ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
     </section>`}
   <h5>T3 Code</h5>
