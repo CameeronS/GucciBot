@@ -11,7 +11,7 @@ const themes = { system: "System", light: "Light", dark: "Dark" };
 const runners = { t3Code: "T3 Code", claude: "Claude Code", codex: "Codex" };
 /** What bots may do on this computer without asking, and what that means. The check is a model's, so never a promise. */
 const computers = {
-  askEveryTime: ["Ask every time", "Bots ask before every command, showing the exact command, unless you chose Always allow for it."],
+  askEveryTime: ["Ask every time", "Bots ask before every command, showing the exact command, unless an Always allow or Allow automatically rule covers it."],
   alwaysAllow: ["Always allow", "A quick model check lets routine commands through and asks about the rest. Ask first rules still ask. It’s a judgment, not a guarantee."],
   neverAllow: ["Never allow", "Bots can’t run commands or change files on this computer."],
 };

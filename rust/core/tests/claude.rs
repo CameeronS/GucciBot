@@ -265,9 +265,17 @@ async fn dropping_a_task_during_the_handshake_ends_its_program() {
 async fn every_command_is_asked_about_even_one_claude_takes_for_harmless() {
     let hook = r#"< {"type": "control_request", "request_id": "hook-1", "request": {"subtype": "hook_callback", "callback_id": "t3bot-ask", "input": {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "tool_input": {"command": "whoami"}}}}"#;
     let (fake, session) = Fake::bot(&[hook, "> answer"]).await;
-    let heard = fake.heard(session).await;
+    let raw = || fake.lines("heard").into_iter().map(|line| serde_json::from_str::<Value>(&line).unwrap()).collect::<Vec<_>>();
+    for _ in 0..500 {
+        if raw().iter().any(|said| said["response"]["request_id"] == "hook-1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let hello = raw().into_iter().find(|said| said["request_id"] == "hello").expect("the handshake");
     let hooks = json!({"PreToolUse": [{"matcher": "Bash|PowerShell", "hookCallbackIds": ["t3bot-ask"]}]});
-    assert_eq!(heard[0]["request"]["hooks"], hooks);
+    assert_eq!(hello["request"]["hooks"], hooks);
+    let heard = fake.heard(session).await;
     let ask = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}});
     assert_eq!(answer(&heard, "hook-1")["response"], ask);
 }
