@@ -214,7 +214,10 @@ Select **Add Round → Task or skill**, enter the instructions, and review the w
 say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
 the build log every two hours". Listen to the readback and say "yes" to confirm.
 
-Start a skill instruction with `Run the free-disk-space skill` or `/free-disk-space`. At each run,
+Type `/` at the start of **Instructions** to browse installed skills. Type to filter by name or
+description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
+You can add details after the command, as in `/free-disk-space report only`, or start with
+`Run the free-disk-space skill`. At each run,
 T3Bot reads the named skill's `SKILL.md` under `~/.claude/skills` or `~/.codex/skills` for the chosen
 runner, then tries `~/.agents/skills`. The file must contain at most 64 KiB of text. The bot gets the
 instructions, its job, and its current rules in a separate session. It has no T3 Code tools. Codex

@@ -16,6 +16,7 @@ export const openBarMenu = (what) => ask("open_bar_menu", { what });
 export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
+export const roundSkills = () => tauri ? ask("round_skills") : Promise.resolve(window.demo?.skills ?? []);
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
