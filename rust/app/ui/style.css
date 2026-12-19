@@ -69,7 +69,7 @@ nav { position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 9px 10px
 .nav-title { flex: none; display: flex; align-items: center; height: 50px; padding-left: 9px; font-size: 14px; font-weight: 600; }
 .mac .nav-title { color: transparent; }
 nav .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0; }
-nav .bot, .new, .preferences { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
+nav .bot, .new { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
 nav .bot + .bot { margin-top: 3px; }
 nav .bot { position: relative; }
 nav .bot > span:not(.face, .unread, .tick) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -78,8 +78,9 @@ nav .bot:focus-visible { outline-offset: -2px; }
 nav .new { width: auto; min-width: 0; flex: 1; padding-right: 0; white-space: nowrap; font-weight: 600; }
 /* In the narrowest sidebar it moves out of the way of the words. */
 .making .tool { width: 24px; margin-right: min(0px, var(--nav) - 146px); }
-nav .new .icon, .preferences .icon { width: 30px; }
-.preferences { color: var(--tool); margin-top: 6px; }
+nav .new .icon { width: 30px; }
+.preferences { flex: none; display: flex; gap: 6px; padding: 8px 0 2px 6px; }
+.preferences .tool { width: 36px; height: 36px; }
 nav button:disabled { opacity: 0.52; }
 nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .disclosure:hover { background: var(--hover); }
 nav .bot[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
@@ -388,6 +389,16 @@ dialog, .tags { box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 /
 dialog.popover::backdrop { background: none; }
 dialog.sheet { margin: auto; border-radius: 10px; background: var(--panel); }
 dialog.sheet::backdrop { background: light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.3)); }
+.usage { width: min(394px, 100vw - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; padding: 16px; gap: 8px; overflow-wrap: anywhere; }
+.usage h2 { margin-right: auto; font-size: 17px; line-height: 22px; font-weight: 600; }
+.usage small { color: var(--quiet); font-size: 12px; }
+.usage-list { overflow-y: auto; scrollbar-width: thin; margin-right: -9px; padding-right: 9px; }
+.usage-list section, .usage-list p { display: grid; gap: 12px; background: var(--card); border: 1px solid var(--card-edge); border-radius: 9px; padding: 12px; }
+.usage-list section + section { margin-top: 8px; }
+.usage-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.usage-line span { flex: none; font-variant-numeric: tabular-nums; }
+.usage-track { height: 6px; border-radius: 3px; margin: 5px 0 3px; background: var(--line); }
+.usage-track div { height: 100%; border-radius: inherit; background: var(--accent); }
 .menu { padding: 5px; min-width: 120px; max-width: 320px; }
 .menu button { display: flex; align-items: center; gap: 2px; width: 100%; height: 22px; padding: 0 9px 0 4px; border-radius: 4px; }
 .menu button > i { width: 17px; flex: none; }

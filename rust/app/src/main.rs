@@ -15,6 +15,7 @@ mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
+mod usage;
 mod view;
 mod voice;
 mod windows;
@@ -253,6 +254,7 @@ fn main() {
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
+            usage::usage,
             update::update_state,
             update::install_update
         ])
