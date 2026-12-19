@@ -29,7 +29,6 @@ pub struct Undelivered {
     pub why: String,
     pub can_retry: bool,
     pub input: Input,
-    pub aloud: bool,
 }
 
 impl Bots {
@@ -91,7 +90,7 @@ impl Bots {
                     why += " The user hasn't heard about this yet, so tell them.";
                 }
                 if state.restarts.get(&speaker).copied() == before {
-                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone(), aloud });
+                    state.undelivered.push(Undelivered { to: speaker.clone(), why, can_retry, input: input.clone() });
                 }
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
@@ -158,7 +157,7 @@ impl Bots {
                                 state.view.roster.get(&speaker).cloned().zip(state.view.roster.get(&id).cloned())
                             };
                             if let Some((sender, new)) = bots.filter(|(_, new)| !new.job.is_empty()) {
-                                this.send(new.job.clone(), sender, new, input.clone(), aloud);
+                                this.send(new.job.clone(), sender, new, input.clone());
                             }
                             subject = id;
                         }
@@ -237,7 +236,7 @@ impl Bots {
                             this.change().add_line(Kind::Sent(to.name.clone()), &message, vec![]);
                             confirm(&format!("Sent to {}.", to.name));
                         }
-                        this.send(message, sender, to, input.clone(), aloud);
+                        this.send(message, sender, to, input.clone());
                     }
                     Order::Read(name) => {
                         let Some(bot) = named(&name).filter(|bot| bot.id != speaker) else {
@@ -248,7 +247,7 @@ impl Bots {
                         if is_chatty() {
                             return;
                         }
-                        this.read(&speaker, bot, aloud);
+                        this.read(&speaker, bot);
                     }
                     Order::Tell(thread, message) => {
                         let to = {
@@ -317,14 +316,14 @@ impl Bots {
     }
 
     /// Gives a message to another bot, which thinks about it on its own while the user carries on.
-    fn send(self: &Rc<Self>, message: String, sender: Profile, receiver: Profile, input: Input, aloud: bool) {
+    fn send(self: &Rc<Self>, message: String, sender: Profile, receiver: Profile, input: Input) {
         self.change().exchanges += 1;
         let (this, before) = (self.clone(), self.restarts_of(&sender.id));
         self.spawn(async move {
             let text = this.ask_another(&message, &sender, &[], &receiver, &input).await;
             if this.restarts_of(&sender.id) == before {
                 this.notice(&sender.id, Attention::Message);
-                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer, aloud });
+                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer });
             }
             this.show_latest(&receiver.id).await;
             this.look_again();
@@ -346,7 +345,7 @@ impl Bots {
     }
 
     /// Has the speaker hear what another bot has been saying and doing. Only reads: the other bot isn't asked anything.
-    fn read(self: &Rc<Self>, speaker: &str, bot: Profile, aloud: bool) {
+    fn read(self: &Rc<Self>, speaker: &str, bot: Profile) {
         self.change().exchanges += 1;
         let (this, speaker, before) = (self.clone(), speaker.to_string(), self.restarts_of(speaker));
         self.spawn(async move {
@@ -357,7 +356,7 @@ impl Bots {
             let text = found.unwrap_or_else(|error| format!("Its conversation couldn't be read: {error}"));
             if this.restarts_of(&speaker) == before {
                 this.notice(&speaker, Attention::Message);
-                this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation, aloud });
+                this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation });
             }
             this.look_again();
             this.speak_up_when_quiet();

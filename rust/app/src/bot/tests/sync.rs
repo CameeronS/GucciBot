@@ -443,11 +443,11 @@ async fn the_pc_talks_and_listens_in_the_macs_thread() {
     let reads = world.server.calls("t3_thread_read").into_iter().map(|call| call.args());
     assert!(reads.filter(|it| it["threadId"] == "overlord-on-mac").all(|it| it["environmentId"] == "mac"));
 
-    // Spoken, and the reply is spoken.
-    world.act(Act::Talk);
-    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
-    world.pretend.say("What's up");
-    world.act(Act::SendRecording);
+    // Spoken in a call, and the reply is spoken.
+    world.act(Act::StartCall);
+    world.wait("the call", |view| view.phase == Phase::Listening).await;
+    world.pretend.say("What's up?");
+    world.pretend.quiet(5).await;
     world.until("the spoken reply", || world.pretend.has_heard("Here, on the Mac.")).await;
     assert_eq!(world.sent_to("overlord-on-mac").len(), 2);
 
@@ -481,10 +481,10 @@ async fn a_mac_that_cannot_be_reached_is_said_so_and_the_draft_stays() {
     let view = world.wait("the problem", |view| view.problem.as_deref() == Some(words) && view.can_submit()).await;
     assert_eq!((view.draft.text.as_str(), view.draft.is_sending), ("Are you there?", false));
     assert_eq!(view.roster.current().thread.as_deref(), Some("overlord-on-mac"), "no conversation of its own here");
-    world.act(Act::Talk);
-    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    world.act(Act::StartCall);
+    world.wait("the call", |view| view.phase == Phase::Listening).await;
     world.pretend.say("Hello?");
-    world.act(Act::SendRecording);
+    world.pretend.quiet(5).await;
     world.until("the words out loud", || world.pretend.has_heard(words)).await;
     // The others are still there to talk to.
     world.act(switch("w"));
@@ -541,10 +541,10 @@ async fn a_conversation_closed_on_the_mac_stays_closed_and_the_new_one_is_picked
     let words = "Overlord's conversation on Mac was closed. I'll pick up the new one in a moment.";
     let view = world.wait("the problem", |view| view.problem.as_deref() == Some(words) && view.can_submit()).await;
     assert_eq!((view.draft.text.as_str(), view.draft.is_sending), ("Are you there?", false));
-    world.act(Act::Talk);
-    world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
+    world.act(Act::StartCall);
+    world.wait("the call", |view| view.phase == Phase::Listening).await;
     world.pretend.say("Hello?");
-    world.act(Act::SendRecording);
+    world.pretend.quiet(5).await;
     world.until("the words out loud", || world.pretend.has_heard(words)).await;
     // Nothing went to it, and it wasn't opened again from here.
     assert!(world.sent_to("overlord-on-mac").is_empty());

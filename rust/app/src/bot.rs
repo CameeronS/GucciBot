@@ -322,7 +322,6 @@ struct Answer {
     from: String,
     text: String,
     heard: Heard,
-    aloud: bool,
 }
 
 /// What the bot is doing for the user right now.
@@ -677,9 +676,11 @@ impl Bots {
         let current = self.now().current().to_string();
         let error = self.explain(&current, error);
         self.change().view.problem = Some(error.to_string());
-        match &error {
-            Error::Unreachable(words) | Error::Closed(words) => self.say_aloud(words),
-            _ => self.say_aloud("Sorry, something went wrong."),
+        if self.now().view.is_hands_free {
+            match &error {
+                Error::Unreachable(words) | Error::Closed(words) => self.say_aloud(words),
+                _ => self.say_aloud("Sorry, something went wrong."),
+            }
         }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
         self.change().view.phase = Phase::Thinking;
