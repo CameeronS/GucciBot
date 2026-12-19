@@ -691,3 +691,62 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
     again.send(&thread, "more", Mode::Queue, &[]).await.unwrap();
     assert_eq!(fresh.next().await, say("more"));
 }
+
+#[tokio::test]
+async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
+    use t3bot_core::{
+        brain::{self, Brain, Context, Event, Input, Steer},
+        orders::Order,
+    };
+
+    for delay in [0, 150] {
+        let mut setup = Setup::usual();
+        let (initial, mut program) = setup.busy().await;
+        program.says(Happening::Finished(Ending::Completed));
+        until(&setup.direct, &initial.thread_id, |now| now.thread.status == "completed").await;
+        let bot = Brain::new(
+            setup.direct.clone() as Arc<dyn Provider>,
+            model("sonnet"),
+            Some(initial.thread_id.clone()),
+            Some(brain::lesson("")),
+            "T3Bot",
+            "",
+            setup.folder.path().to_owned(),
+        );
+        let first = Input::Typed(vec![support::image("one")]);
+        let second = Input::Typed(vec![support::image("two")]);
+        assert!(bot.can_steer(&second));
+        let (send, mut steers) = mpsc::unbounded_channel();
+        let ask = bot.ask_steerable("First", &first, Context::default(), &mut steers, |event| {
+            if event == Event::CanSteer(true) {
+                send.send(Steer { id: "two".into(), text: "Second".into(), input: second.clone(), contact: None }).unwrap();
+            }
+        });
+        let answer = async {
+            assert!(matches!(program.next().await, Command::Say { text, .. } if text.starts_with("First")));
+            program.says(Happening::Began);
+            let Command::Say { text, images } = program.next().await else { panic!("missing steer") };
+            assert!(text.starts_with("Second\n\n[Typed message]") && text.ends_with("[Images attached]\n1"));
+            assert_eq!(images, second.images());
+            program.text("one", "First answer.\n(tell dash)\nDone.");
+            program.says(Happening::Finished(Ending::Completed));
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            program.says(Happening::Began);
+            program.text("two", "Second answer.\n(name Sky)");
+            program.says(Happening::Finished(Ending::Completed));
+        };
+        let (outcome, ()) = timeout(PATIENCE, async { tokio::join!(ask, answer) }).await.unwrap();
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.orders, [Order::Tell(chat("dash"), "Done.".into()), Order::Name("Sky".into())]);
+        assert_eq!(
+            outcome.display.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+            ["First answer.", "Second answer."]
+        );
+        assert_eq!(outcome.run, setup.direct.show(&chat(&initial.thread_id), 1).await.unwrap().thread.latest_run_id);
+        let history = bot.history().await.unwrap();
+        let images = history.into_iter().filter(|line| line.image_count > 0).map(|line| line.input).collect::<Vec<_>>();
+        assert_eq!(images, [first, second]);
+    }
+}

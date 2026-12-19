@@ -328,6 +328,7 @@ struct Answer {
 /// What the bot is doing for the user right now.
 #[derive(Clone)]
 struct Turn {
+    steer: Option<mpsc::UnboundedSender<brain::Steer>>,
     task: AbortHandle,
     is_stopped: Rc<Cell<bool>>,
 }
@@ -643,7 +644,7 @@ impl Bots {
                 this.fail(error);
             }
         });
-        self.change().turn = Some(Turn { task, is_stopped: Rc::default() });
+        self.change().turn = Some(Turn { steer: None, task, is_stopped: Rc::default() });
     }
 
     fn stop_turn(&self) {
@@ -663,6 +664,7 @@ impl Bots {
             mouth.stop();
         }
         state.brain = None;
+        state.view.can_steer = false;
         for draft in state.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
             draft.pause_queue();
@@ -1014,7 +1016,15 @@ impl Bots {
             }
             Act::Submit { bot } => {
                 if bot == current {
-                    self.submit();
+                    self.submit(false);
+                }
+            }
+            Act::Steer { bot, id } => {
+                if bot == current {
+                    match id {
+                        Some(id) => self.steer(&id),
+                        None => self.submit(true),
+                    }
                 }
             }
             Act::EditQueued { id } => self.edit_queued(&id),

@@ -239,6 +239,10 @@ const T3: &str = r#"#!/bin/sh
 echo "$@" >> "$0.log"
 cat >> "$0.said"
 run=$(cat "$0.run" 2> /dev/null || echo t3)
+if [ "$2" = show ] && [ -f "$0.hold" ]; then
+    echo '{"thread":{"status":"running","latestRunId":"t3"},"messages":[{"role":"assistant","runId":"t3","text":"Thinking. "}]}'
+    exit
+fi
 case "$1 $2" in
 "thread start") echo "{\"threadId\": \"new-$(grep -c 'thread start' "$0.log")\", \"runId\": \"0\"}" ;;
 "thread send") echo '{"threadId": "'$3'", "runId": "'$run'"}' ;;
