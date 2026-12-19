@@ -169,10 +169,14 @@ impl Bots {
         let Some(item) = view.draft.queued.iter().find(|item| item.id == id) else { return };
         match self.typed(state, &item.text, &item.images, &item.contact) {
             Ok(Message { text, input, contact, .. }) => {
+                #[cfg(feature = "direct")]
+                let heard = text.clone();
                 if state.brain.as_ref().is_some_and(|brain| brain.can_steer(&input))
                     && sender.send(Steer { id: id.into(), text, input, contact }).is_ok()
                 {
                     state.view.draft.steering = Some(Steering::Requested(id.into()));
+                    #[cfg(feature = "direct")]
+                    state.policy.lock().unwrap().heard(state.current(), heard);
                 }
             }
             Err(error) => state.view.problem = Some(error.to_string()),
@@ -364,6 +368,8 @@ impl Bots {
             (brain, speaker, voice, others, team, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
+        #[cfg(feature = "direct")]
+        self.now().policy.lock().unwrap().heard(&speaker.id, message.text.clone());
         let message = &*message;
         let aloud = self.now().view.is_hands_free;
         let Message { text, input, .. } = message;

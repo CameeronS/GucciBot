@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 #[cfg(feature = "direct")]
 use t3bot_core::direct::{claude, codex, known_as};
+#[cfg(feature = "direct")]
+use t3bot_core::permissions::Computer;
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
@@ -208,6 +210,8 @@ pub struct Agents {
     pub problem: Option<String>,
     /// What bots wait for the user to allow, the oldest first.
     pub approvals: Vec<Approval>,
+    /// What bots may do on this computer without asking.
+    pub computer: Computer,
 }
 
 #[cfg(feature = "direct")]
@@ -222,6 +226,22 @@ pub struct Approval {
     /// The whole command, file or other input.
     pub input: String,
     pub about: Option<String>,
+    /// Why it's asked, when T3Bot's check or a rule says.
+    pub note: Option<String>,
+    /// What Always allow would let the bot do from now on, such as Run commands that start with “git status”.
+    pub always: String,
+}
+
+/// The user's answer to a bot that asks.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    Once,
+    /// Saves a rule that lets it do the same without asking.
+    Always,
+    /// It doesn't try anything like it again until the user writes to it.
+    Deny,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -782,12 +802,16 @@ pub enum Act {
     /// Looks again whether they can run that way.
     #[cfg(feature = "direct")]
     CheckAgents,
-    /// Allows what a bot asks for this once, or declines it.
+    /// The user's answer to what a bot asks for.
     #[cfg(feature = "direct")]
     Decide {
         thread: String,
         request: String,
-        allows: bool,
+        answer: Answer,
+    },
+    #[cfg(feature = "direct")]
+    ChooseComputer {
+        computer: Computer,
     },
     NewConversation,
     DismissProblem,
@@ -857,6 +881,19 @@ mod tests {
             "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5}]);
         assert_eq!((&shown["bots"][0]["rules"], &shown["bots"][1]["rules"]), (&expected, &json!([])));
         assert_eq!(shown["proposed"]["question"], "Should I?");
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn the_page_answers_a_bot_and_chooses_for_this_computer() {
+        let read = |act: Value| serde_json::from_value::<Act>(act);
+        let decide = |answer| Act::Decide { thread: "t".into(), request: "r".into(), answer };
+        assert_eq!(read(json!({"do":"decide", "thread":"t", "request":"r", "answer":"always"})).unwrap(), decide(Answer::Always));
+        assert_eq!(read(json!({"do":"decide", "thread":"t", "request":"r", "answer":"deny"})).unwrap(), decide(Answer::Deny));
+        assert!(read(json!({"do":"decide", "thread":"t", "request":"r", "allows":true})).is_err());
+        let choose = json!({"do":"chooseComputer", "computer":"neverAllow"});
+        assert_eq!(read(choose).unwrap(), Act::ChooseComputer { computer: Computer::NeverAllow });
+        assert_eq!(json!(three().3)["agents"]["computer"], "askEveryTime");
     }
 
     #[test]

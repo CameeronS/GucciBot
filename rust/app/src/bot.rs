@@ -12,6 +12,8 @@ mod icon;
 mod listening;
 mod mouth;
 mod ordering;
+#[cfg(feature = "direct")]
+mod permissions;
 mod rounds;
 mod rules;
 mod senses;
@@ -225,6 +227,10 @@ impl Bot {
         view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
+        #[cfg(feature = "direct")]
+        {
+            view.agents.computer = saved.computer.unwrap_or_default();
+        }
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -373,6 +379,9 @@ struct State {
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
     kept: HashMap<String, Arc<t3bot_core::handoff::Kept>>,
+    /// What the gate goes by. See `permissions`.
+    #[cfg(feature = "direct")]
+    policy: Arc<Mutex<permissions::Policy>>,
     /// What other versions of T3Bot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     models: Vec<BrainModel>,
@@ -443,6 +452,8 @@ impl State {
             parked: Default::default(),
             #[cfg(feature = "direct")]
             kept: HashMap::new(),
+            #[cfg(feature = "direct")]
+            policy: Arc::default(),
             others_settings: Default::default(),
             models: vec![],
             brains: HashMap::new(),
@@ -910,9 +921,14 @@ impl Bots {
                 sync: Some(state.ledger.clone()),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
+                #[cfg(feature = "direct")]
+                computer: Some(state.view.agents.computer),
                 rest: state.others_settings.clone(),
             }
         };
+        // Whatever changed, the gate goes by it from now on.
+        #[cfg(feature = "direct")]
+        self.refresh_policy();
         if let Err(error) = settings.save(&self.setup.settings()) {
             eprintln!("T3Bot couldn't save its settings: {error}");
         }
@@ -1210,7 +1226,12 @@ impl Bots {
             #[cfg(feature = "direct")]
             Act::CheckAgents => self.act(Act::TryAgain),
             #[cfg(feature = "direct")]
-            Act::Decide { thread, request, allows } => self.decide(&thread, &request, allows),
+            Act::Decide { thread, request, answer } => self.decide(&thread, &request, answer),
+            #[cfg(feature = "direct")]
+            Act::ChooseComputer { computer } => {
+                self.change().view.agents.computer = computer;
+                self.save();
+            }
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
