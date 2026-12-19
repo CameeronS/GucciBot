@@ -11,10 +11,10 @@ function dropOn({ bots, groups }, bot, place) {
   const at = (what) => place?.closest(`[data-${what}]`)?.dataset[what];
   const home = groups.find((group) => group.id === bot.group), group = groups.find(({ id }) => id === at("group"));
   const other = bots.find(({ id }) => id === at("bot") && id !== bot.id);
-  if (home && place?.closest(".take-out")) return { over: "out", text: `Take out of ${home.name}`, act: ["moveTo", { bot: bot.id, group: null }] };
-  if (other && !group?.isTeam) return { over: other.id, text: `Team up with ${other.name}`, act: ["teamUp", { bot: bot.id, with: other.id }] };
+  if (home && place?.closest(".take-out")) return { over: "out", text: `Take out of ${home.name}`, act: ["place", { bots: [bot.id], group: null, before: null }] };
+  if (other && !group?.isTeam) return { over: other.id, text: `Team up with ${other.name}`, act: ["teamUp", { bots: [bot.id], with: other.id }] };
   if (!group || group === home) return null;
-  return { over: group.id, text: `${other ? "Join" : "Add to"} ${group.name}`, act: ["moveTo", { bot: bot.id, group: group.id }] };
+  return { over: group.id, text: `${other ? "Join" : "Add to"} ${group.name}`, act: ["place", { bots: [bot.id], group: group.id, before: null }] };
 }
 
 /** Lets the bots in `list` be dragged. `drag` is what's going on, and `pick` goes on every row. The system's own dragging

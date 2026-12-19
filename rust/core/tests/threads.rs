@@ -156,6 +156,58 @@ fn a_bot_whose_group_is_gone_is_on_its_own() {
     assert_eq!(serde_json::from_str::<Roster>(&serde_json::to_string(&roster).unwrap()).unwrap(), roster);
 }
 
+fn order(roster: &Roster) -> Vec<&str> {
+    roster.bots().iter().map(|bot| bot.name.as_str()).collect()
+}
+
+#[test]
+fn bots_are_placed_before_another_or_last() {
+    let (mut roster, [overlord, chef, coach, scout]) = four();
+    roster.place(&[&scout], None, Some(&chef));
+    assert_eq!(order(&roster), ["Overlord", "Scout", "Chef", "Coach"]);
+    roster.place(&[&overlord], None, None);
+    assert_eq!(order(&roster), ["Scout", "Chef", "Coach", "Overlord"]);
+    roster.place(&[&overlord, &scout, &overlord, &"gone".to_string()], None, Some(&chef));
+    assert_eq!(order(&roster), ["Overlord", "Scout", "Chef", "Coach"], "in the order given, once each");
+    let before = roster.clone();
+    roster.place(&[&scout, &chef], None, Some(&chef));
+    assert_eq!(roster, before, "before one of the bots it's placing is where they are");
+    roster.place(&[&chef], Some("gone"), None);
+    assert_eq!(roster, before);
+    roster.place(&[&coach, &scout], None, Some(&coach));
+    assert_eq!(order(&roster), ["Overlord", "Chef", "Coach", "Scout"], "nothing after them, so last");
+}
+
+#[test]
+fn bots_are_placed_in_and_out_of_groups() {
+    let (mut roster, [overlord, chef, coach, scout]) = four();
+    roster.make_group(Some(&chef));
+    let kitchen = roster.groups()[0].id.clone();
+    roster.place(&[&scout, &overlord], Some(&kitchen), Some(&chef));
+    assert_eq!(groups(&roster), [("New Group".into(), vec!["Scout", "Overlord", "Chef"])]);
+    roster.place(&[&coach], Some(&kitchen), None);
+    assert_eq!(order(&roster), ["Scout", "Overlord", "Chef", "Coach"]);
+    roster.place(&[&chef], None, None);
+    assert_eq!(order(&roster), ["Scout", "Overlord", "Coach", "Chef"]);
+    assert_eq!(groups(&roster), [("New Group".into(), vec!["Scout", "Overlord", "Coach"])]);
+
+    roster.get_mut(&overlord).unwrap().group = Some("gone".into());
+    roster.place(&[&chef], None, Some(&overlord));
+    assert_eq!(order(&roster), ["Scout", "Chef", "Overlord", "Coach"], "a bot whose group is gone is on its own");
+}
+
+#[test]
+fn a_team_goes_when_its_last_bots_are_placed_elsewhere() {
+    let (mut roster, [overlord, chef, coach, scout]) = four();
+    roster.team_up(&coach, &chef);
+    let team = roster.groups()[0].id.clone();
+    roster.place(&[&scout], Some(&team), Some(&coach));
+    assert_eq!(groups(&roster), [("Chef & Coach (team)".into(), vec!["Chef", "Scout", "Coach"])]);
+    roster.place(&[&chef, &coach, &scout], None, Some(&overlord));
+    assert!(roster.groups().is_empty());
+    assert_eq!(order(&roster), ["Chef", "Coach", "Scout", "Overlord"]);
+}
+
 /// Each answer is what Foundation's compare gives.
 #[test]
 fn names_match_whatever_their_case_and_accents() {

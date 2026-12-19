@@ -181,7 +181,7 @@ const Menu = ({ by, label, view, rows, onClose, children }) => html`<${Dialog} b
 </${Dialog}>`;
 
 function RowMenu({ bot, by, view, onMake, onDelete, onClose }) {
-  const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("moveTo", { bot: bot.id, group });
+  const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("place", { bots: [bot.id], group, before: null });
   const rows = [
     ...view.groups.filter((group) => group !== home).map((group) => [`Move to ${group.name}`, () => move(group.id)]),
     [`New Group with ${bot.name}`, () => onMake(bot.id)],

@@ -657,15 +657,17 @@ pub enum Act {
         id: String,
         name: String,
     },
-    /// Puts a bot on another one's team, or makes the two of them one.
+    /// Puts bots on another one's team, or makes them a team with it.
     TeamUp {
-        bot: String,
+        bots: Vec<String>,
         with: String,
     },
-    /// Puts a bot in a group or team, or on its own without one.
-    MoveTo {
-        bot: String,
+    /// Puts bots, in this order, in a group or team, or on their own without one: just before `before`, or last
+    /// there without it.
+    Place {
+        bots: Vec<String>,
         group: Option<String>,
+        before: Option<String>,
     },
     /// Makes a group, with this bot in it if there is one.
     MakeGroup {
@@ -868,12 +870,13 @@ mod tests {
     #[test]
     fn the_page_groups_bots_and_sees_who_is_where() {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        let (bot, with, id) = (String::from("chef"), String::from("coach"), String::from("kitchen"));
-        let team_up = json!({"do":"teamUp", "bot":"chef", "with":"coach"});
-        assert_eq!(read(team_up), Act::TeamUp { bot: bot.clone(), with });
-        let move_to = |group: Option<String>| Act::MoveTo { bot: bot.clone(), group };
-        assert_eq!(read(json!({"do":"moveTo", "bot":"chef", "group":"kitchen"})), move_to(Some(id.clone())));
-        assert_eq!(read(json!({"do":"moveTo", "bot":"chef", "group":null})), move_to(None));
+        let (bots, with, id) = (vec![String::from("chef"), String::from("max")], String::from("coach"), String::from("kitchen"));
+        let team_up = json!({"do":"teamUp", "bots":["chef", "max"], "with":"coach"});
+        assert_eq!(read(team_up), Act::TeamUp { bots: bots.clone(), with: with.clone() });
+        let place = |group: Option<String>, before: Option<String>| Act::Place { bots: bots.clone(), group, before };
+        let into = json!({"do":"place", "bots":["chef", "max"], "group":"kitchen", "before":"coach"});
+        assert_eq!(read(into), place(Some(id.clone()), Some(with)));
+        assert_eq!(read(json!({"do":"place", "bots":["chef", "max"], "group":null, "before":null})), place(None, None));
         assert_eq!(read(json!({"do":"makeGroup", "bot":null})), Act::MakeGroup { bot: None });
         let name = String::from("Kitchen");
         assert_eq!(
