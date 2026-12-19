@@ -307,7 +307,8 @@ async fn messages_that_are_not_from_the_user() {
     let server = TestServer::start().await;
     let bot = bot(&server);
     let far = ThreadRef { id: "t1".into(), environment: Some("e1".into()) };
-    let mut news = News { thread: far, name: "Bob".into(), needs_answer: true, status: "waiting".into(), text: "".into() };
+    let mut news =
+        News { owner: None, thread: far, name: "Bob".into(), needs_answer: true, status: "waiting".into(), text: "".into() };
     bot.announce(&news, |_| ()).await.unwrap();
     news = News { thread: thread("t1"), needs_answer: false, status: "failed".into(), text: "é".repeat(8001), ..news };
     bot.announce(&news, |_| ()).await.unwrap();
@@ -638,7 +639,14 @@ async fn the_rules_end_every_message_the_bot_acts_on_and_no_other() {
     bot.hear_team(&[("Zed".into(), "Two.".into())], "Chef").await.unwrap();
     bot.hear("Two.", "Zed", Heard::Answer, |_| ()).await.unwrap();
     bot.hear("Two.", "Zed", Heard::Conversation, |_| ()).await.unwrap();
-    let news = News { thread: thread("t1"), name: "Bob".into(), needs_answer: false, status: "failed".into(), text: "".into() };
+    let news = News {
+        owner: None,
+        thread: thread("t1"),
+        name: "Bob".into(),
+        needs_answer: false,
+        status: "failed".into(),
+        text: "".into(),
+    };
     bot.announce(&news, |_| ()).await.unwrap();
     bot.report(&["(tell gone): no.".into()], |_| ()).await.unwrap();
     let block = format!("\n\n[Your rules]\n{}", rules::block(&rules).unwrap());
@@ -1029,6 +1037,7 @@ async fn news_of_a_question_on_another_machine_reads_it_out_with_what_it_takes_t
     let server = asking().await;
     let mac = ThreadRef { id: "toggle".into(), environment: Some("mac".into()) };
     let news = News {
+        owner: None,
         thread: mac,
         name: "Light and dark mode toggle".into(),
         needs_answer: true,

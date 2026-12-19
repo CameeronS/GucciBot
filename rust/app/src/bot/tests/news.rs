@@ -44,6 +44,12 @@ impl World {
         world
     }
 
+    /// The news that was saved because its bot hasn't been told yet.
+    fn kept(&self) -> Vec<Value> {
+        let settings: Value = serde_json::from_str(&self.read("support/settings.json")).unwrap();
+        settings["news"].as_array().cloned().unwrap_or_default()
+    }
+
     fn news_for(&self, thread: &str) -> Vec<String> {
         self.sent_to(thread).into_iter().filter(|message| message.starts_with(NEWS)).collect()
     }
@@ -113,14 +119,67 @@ async fn news_the_app_could_not_pass_on_before_it_quit_is_not_lost() {
     );
     world.login(json!({"status": "completed"}));
     world.wait("the mark", |view| view.attention.contains_key("w")).await;
-    world.until("the save", || world.read("support/settings.json").contains("The login page works.")).await;
+    assert_eq!(world.kept().len(), 1);
     let before = world.news_for("w").len();
     world.answer(script);
     world.open();
     world.until("the news", || world.news_for("w").len() == before + 1).await;
     let view = world.go_to("w").await;
     assert_eq!(last(&view), "The login page is fixed.");
-    world.until("nothing left", || !world.read("support/settings.json").contains("The login page works.")).await;
+    assert!(world.kept().is_empty());
+}
+
+#[tokio::test]
+async fn a_bot_that_could_not_be_told_hears_it_once_the_user_opens_its_chat() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.answer(
+        |thread, message| {
+            if thread == "w" && message.starts_with(NEWS) { (String::new(), "failed") } else { script(thread, message) }
+        },
+    );
+    world.login(json!({"status": "completed"}));
+    let view = world.wait("the mark", |view| view.attention.contains_key("w")).await;
+    assert_eq!((name(&view), view.problem.as_deref(), world.news_for("w").len()), ("Zebra", None, 1));
+    world.answer(script);
+    world.act(switch("w"));
+    world.wait("the news", |view| name(view) == "Waffle" && last(view) == "The login page is fixed.").await;
+    assert!(world.kept().is_empty());
+}
+
+#[tokio::test]
+async fn a_bot_that_fails_while_its_chat_is_open_still_hears_the_next_news() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.go_to("w").await;
+    world.answer(
+        |thread, message| {
+            if thread == "w" && message.starts_with(NEWS) { (String::new(), "failed") } else { script(thread, message) }
+        },
+    );
+    world.login(json!({"pendingRequestCount": 1}));
+    world.wait("the problem", |view| view.problem.is_some() && view.can_submit()).await;
+    world.answer(script);
+    world.login(json!({"status": "completed", "pendingRequestCount": 0, "latestRunId": "2"}));
+    world.wait("the news", |view| last(view) == "The login page is fixed.").await;
+}
+
+#[tokio::test]
+async fn in_a_call_with_another_bot_they_hear_who_has_news_and_stay_on_the_line() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.act(Act::StartCall);
+    world.wait("the call", |view| view.phase == Phase::Listening).await;
+    world.login(json!({"pendingRequestCount": 1}));
+    world.until("the words", || !world.pretend.heard().is_empty()).await;
+    assert_eq!(world.pretend.heard(), ["Waffle has a question about Fix the login page."]);
+    let view = world.wait("listening", |view| view.phase == Phase::Listening).await;
+    assert_eq!((name(&view), texts(&view), view.is_hands_free), ("Zebra", vec![], true));
+
+    // They don't want to hear of threads.
+    world.act(Act::SpeakUp { on: false });
+    world.login(json!({"status": "completed", "pendingRequestCount": 0, "latestRunId": "2"}));
+    world.until("the result", || world.kept().is_empty() && world.news_for("w").len() == 2).await;
+    world.act(Act::HangUp);
+    world.wait("the end", |view| view.phase == Phase::Ready).await;
+    assert_eq!(world.pretend.heard().len(), 1);
 }
 
 /// Another computer's T3Bot started it, so all this one has to go by is the name on the thread.

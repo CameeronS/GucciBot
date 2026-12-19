@@ -497,6 +497,39 @@ async fn a_mac_that_cannot_be_reached_is_said_so_and_the_draft_stays() {
 }
 
 #[tokio::test]
+async fn news_waits_for_a_bot_whose_computer_cannot_be_reached() {
+    let (mut world, _) = moved(PCS[0]).await;
+    world.answer(|_, message| {
+        done(match message {
+            _ if message.starts_with("[News from a thread]") => "The login page is fixed.",
+            _ if message.starts_with("Fix") => "(watch login)\nOn it.",
+            _ => "Okay.",
+        })
+    });
+    world.threads.start("login", "Fix the login page", None);
+    world.threads.started.lock().unwrap()[0]["status"] = "running".into();
+    world.say("Fix the login page").await;
+    world.act(switch("w"));
+    world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
+    world.second = Duration::from_millis(10);
+    world.threads.is_mac_off.store(true, SeqCst);
+    world.open();
+    world.wait("the start", View::can_submit).await;
+    world.threads.started.lock().unwrap()[0]["status"] = "completed".into();
+    world.until("the save", || world.read("support/settings.json").contains("needsAnswer")).await;
+    let is_news = |(_, message): &&(String, String)| message.starts_with("[News from a thread]");
+    let told = || world.threads.sent.lock().unwrap().iter().filter(is_news).map(|(to, _)| to.clone()).collect::<Vec<_>>();
+    assert_eq!((told(), texts(&world.view())), (vec![], vec!["Okay."; 0]));
+
+    world.threads.is_mac_off.store(false, SeqCst);
+    world.until("the news", || !told().is_empty()).await;
+    assert_eq!(told(), ["overlord-on-mac"]);
+    world.act(switch("first"));
+    let view = world.wait("Overlord", |view| name(view) == "Overlord" && last(view) == "The login page is fixed.").await;
+    assert!(matches!(&view.lines.last().unwrap().kind, t3bot_core::brain::Kind::News(thread) if thread.contains("login")));
+}
+
+#[tokio::test]
 async fn deleting_puts_away_only_on_the_bots_home() {
     let (world, mut mac) = moved(PCS[1]).await;
     world.until("put away", || put_away(&world).len() == 2).await;

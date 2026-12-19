@@ -14,7 +14,7 @@ use t3bot_core::{
 };
 use tokio::{sync::mpsc, time::sleep};
 
-use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, rules};
+use super::{Bots, Change, ORIGINAL_NAME, State, news::may_pass, ordering::Undelivered, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -630,6 +630,7 @@ impl Bots {
 
     /// Nothing is going on: wait for the user, or bring up what has been waiting for them.
     pub(super) fn settle(self: &Rc<Self>) {
+        self.pass_on_news();
         {
             let state = &mut *self.change();
             state.view.is_hearing_speech = false;
@@ -663,7 +664,7 @@ impl Bots {
             (
                 !state.has_retried && state.undelivered.iter().any(is_failed),
                 state.answers.waiting().iter().any(|answer| answer.to == state.current()),
-                !state.news.waiting().is_empty(),
+                state.news_for(state.current()).is_some(),
             )
         };
         if can_retry {
@@ -672,7 +673,7 @@ impl Bots {
             self.pass_on_answer();
         } else if has_news {
             self.announce();
-        } else {
+        } else if !self.mention_news() {
             self.send_next();
         }
     }
@@ -828,22 +829,29 @@ impl Bots {
     }
 
     fn announce(self: &Rc<Self>) {
-        let item = self.now().news.waiting().first().cloned();
+        let current = self.now().current().to_string();
+        let item = self.now().news_for(&current).cloned();
         let Some((brain, item)) = self.now().brain.clone().zip(item) else { return };
         self.change().view.phase = Phase::Thinking;
-        let current = self.now().current().to_string();
         self.notice(&current, if item.needs_answer { Attention::Question } else { Attention::Finished });
         self.start_turn(async move |this| {
             let aloud = {
                 let state = this.now();
                 state.view.speaks_up && state.view.is_hands_free && state.mouth.is_ok()
             };
-            let written = || this.state.borrow_mut().news.written(aloud, |_| true);
+            let written = || this.state.borrow_mut().news.written(aloud, |news| *news == item);
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.announce(&item, |event| _ = events.send(event)).await;
             if let Err(error) = this.say(aloud, None, written, ask).await {
-                this.state.borrow_mut().news.remove_all(|_| true);
+                if may_pass(&error) {
+                    this.hold_news(&current);
+                } else {
+                    // Drop it, or a lasting fault would bring it up forever.
+                    this.state.borrow_mut().news.remove_all(|news| *news == item);
+                    this.save();
+                }
                 return Err(error);
             }
+            this.save();
             this.finish_talking().await;
             this.told_everything();
             this.settle();

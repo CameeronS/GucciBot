@@ -376,7 +376,7 @@ impl Bots {
     }
 
     /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
-    async fn show_latest(&self, bot: &str) {
+    pub(super) async fn show_latest(&self, bot: &str) {
         let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
         let is_here = || self.now().current() == bot && is_idle();
         let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
@@ -533,7 +533,7 @@ impl Bots {
 
     /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
     /// the first would wait for ever, as its thread goes straight on to the second.
-    async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
+    pub(super) async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
         let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
         let _turn = turn.lock().await;
         match hear().await {

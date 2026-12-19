@@ -11,8 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::{Result, client::Snapshot, orders::ThreadRef};
 
 /// Something a watched thread did that the user should hear about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct News {
+    /// The bot the thread was watched for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub thread: ThreadRef,
     pub name: String,
     pub needs_answer: bool,
@@ -147,6 +151,7 @@ pub fn step(watch: &Watch, snapshot: Option<&Snapshot>, now: Timestamp) -> (Opti
     let news = |needs_answer| {
         let last = messages.iter().rfind(|message| message.role == "assistant" && message.run_id == thread.latest_run_id);
         News {
+            owner: watch.owner.clone(),
             thread: watch.thread.clone(),
             name: thread.title.clone().unwrap_or_else(|| "That thread".into()),
             needs_answer,
