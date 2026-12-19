@@ -69,17 +69,45 @@ nav { position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 9px 10px
 .nav-title { flex: none; display: flex; align-items: center; height: 50px; padding-left: 9px; font-size: 14px; font-weight: 600; }
 .mac .nav-title { color: transparent; }
 nav .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0; }
-nav .list button, .new, .preferences { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
-nav .list button + button { margin-top: 3px; }
-nav .list button > span:not(.face, .unread) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-nav .list button:focus-visible { outline-offset: -2px; }
-nav .new { margin-bottom: 4px; font-weight: 600; }
+nav .bot, .new, .preferences { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
+nav .bot + .bot { margin-top: 3px; }
+nav .bot > span:not(.face, .unread) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+nav .bot:focus-visible { outline-offset: -2px; }
+.making { flex: none; display: flex; align-items: center; margin-bottom: 4px; }
+nav .new { width: auto; min-width: 0; flex: 1; padding-right: 0; white-space: nowrap; font-weight: 600; }
+/* In the narrowest sidebar it moves out of the way of the words. */
+.making .tool { width: 24px; margin-right: min(0px, var(--nav) - 146px); }
 nav .new .icon, .preferences .icon { width: 30px; }
 .preferences { color: var(--tool); margin-top: 6px; }
 nav button:disabled { opacity: 0.52; }
 nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .contact:hover:enabled, .disclosure:hover { background: var(--hover); }
-nav .list button[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
+nav .bot[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
 nav button:active:enabled, .tool:active:enabled { opacity: .7; }
+/* Groups, and teams in a box of their own. A bot's face is in the same place in all of them. */
+nav section { margin-top: 8px; border-radius: 12px; }
+nav .team { padding: 0 3px 3px; background: var(--hover); }
+nav .team .bot { padding-inline: 6px; }
+nav .team .heading { padding-left: 1px; }
+.heading { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 9px 0 4px; font-size: 12px; color: var(--quiet); }
+.heading button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; }
+.heading [aria-expanded="true"] .icon { transform: rotate(90deg); }
+.heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.heading > .icon { margin: 0 1px; opacity: .8; }
+.heading.current strong { color: var(--accent); }
+.heading input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--primary); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+nav section p { padding: 3px 9px 8px 27px; font-size: 12px; color: var(--quiet); }
+/* Dragging a bot. */
+.lifted { opacity: .4; }
+nav .target { background: var(--selected); box-shadow: inset 0 0 0 2px var(--primary); }
+nav .leaving { padding-bottom: 44px; }
+.take-out { position: relative; flex: none; display: grid; align-items: center; height: 38px; margin-top: -38px; padding: 0 10px; border: 1.5px dashed var(--quiet); border-radius: 10px; font-size: 12px; text-align: center; color: var(--side-text); background: var(--side); }
+.take-out span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav .take-out.target { border-color: var(--primary); box-shadow: none; }
+.dragged { position: fixed; z-index: 3; left: calc(var(--x) + 12px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 6px 12px 6px 7px; border-radius: 11px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.25)), 0 6px 18px rgb(0 0 0 / 0.25); }
+.dragged > span:last-child { min-width: 0; display: grid; }
+.dragged strong, .dragged small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dragged strong { font-weight: 600; }
+.dragged small { font-size: 11px; line-height: 14px; color: var(--accent); }
 /* What a bot has for the user that they haven't seen. */
 .unread { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent); }
 .unread[data-kind="finished"] { background: var(--finished); }
@@ -304,8 +332,10 @@ dialog.sheet::backdrop { background: light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.
 .bot-menu .list button { flex: none; display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 10px; border-radius: 10px; }
 .bot-menu .list button > span:not(.face, .unread) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bot-menu .list button:focus-visible { outline-offset: -3px; }
+.bot-menu section { flex: none; margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
+.bot-menu .heading { flex: none; padding-left: 11px; }
 .bot-menu strong, .bot-menu small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-menu strong { font-weight: 500; }
+.bot-menu button strong { font-weight: 500; }
 .bot-menu small { font-size: 10px; line-height: 13px; color: var(--quiet); }
 .bot-menu button:hover, .bot-menu [aria-current] { background: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.06)); }
 .bot-menu button:active { background: light-dark(rgb(0 0 0 / 0.11), rgb(255 255 255 / 0.11)); }

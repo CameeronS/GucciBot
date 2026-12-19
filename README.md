@@ -148,13 +148,18 @@ Change its icon or upload an image later in **Settings → Bot Profile**.
 The sidebar lists your bots. In a narrow window, the sidebar button opens the list as a menu.
 Click a face or say "let me talk to Max" to
 switch. Hover over a name to see the bot's job. Choose **New Bot** to add one, or
-right-click a bot to delete it. You can also say "delete Max and Chef". T3Bot asks whether you're sure and
+right-click a bot to move or delete it. You can also say "delete Max and Chef". T3Bot asks whether you're sure and
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
 Bots can also message each other. Try "ask Max what I can make with eggs and rice". Max works it out
 in the background and the bot you asked tells you the answer. The incoming message appears as a note
 in Max's conversation.
+
+Drag a bot onto another one in the sidebar to make them a team. They then know about each other and can ask
+each other for help while they work, without you passing anything on. Drop more bots on a team to add them. To only
+keep the sidebar tidy, choose the **New Group** button next to **New Bot** and drag bots in. Double-click a name to
+change it. Right-click it to turn a group into a team, or to ungroup the bots.
 
 ### Make it fast
 

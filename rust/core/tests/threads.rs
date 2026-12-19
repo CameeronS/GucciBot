@@ -78,6 +78,84 @@ fn new_bots_look_and_sound_different() {
     assert_eq!(roster.bots().iter().map(|bot| bot.id.as_str()).collect::<Vec<_>>(), ["first"]);
 }
 
+/// Overlord, Chef, Coach and Scout, by id, all on their own.
+fn four() -> (Roster, [String; 4]) {
+    let mut roster = Roster::new(Profile::new("Overlord", "Zoey"));
+    let mut add = |name| roster.add(name, "", None, &[]).id.clone();
+    let [chef, coach, scout] = ["Chef", "Coach", "Scout"].map(&mut add);
+    let overlord = roster.current().id.clone();
+    (roster, [overlord, chef, coach, scout])
+}
+
+/// The name of each group, with whether it's a team, and who's in it.
+fn groups(roster: &Roster) -> Vec<(String, Vec<&str>)> {
+    let is_in = |bot: &&Profile, id: &str| roster.group_of(&bot.id).is_some_and(|group| group.id == id);
+    let names = |id: &str| roster.bots().iter().filter(|bot| is_in(bot, id)).map(|bot| bot.name.as_str()).collect();
+    let kind = |is_team| if is_team { " (team)" } else { "" };
+    roster.groups().iter().map(|group| (format!("{}{}", group.name, kind(group.is_team)), names(&group.id))).collect()
+}
+
+#[test]
+fn two_bots_become_a_team_and_others_join_it() {
+    let (mut roster, [overlord, chef, coach, scout]) = four();
+    roster.team_up(&chef, &chef);
+    assert!(roster.groups().is_empty());
+    roster.team_up(&coach, &chef);
+    assert_eq!(groups(&roster), [("Chef & Coach (team)".into(), vec!["Chef", "Coach"])]);
+    roster.team_up(&scout, &coach);
+    assert_eq!(groups(&roster), [("Chef & Coach (team)".into(), vec!["Chef", "Coach", "Scout"])]);
+    let before = roster.clone();
+    roster.team_up(&chef, &scout);
+    assert_eq!(roster, before, "they're on the same team already");
+
+    let team = roster.team_of(&coach).unwrap();
+    assert_eq!(team.name, "Chef & Coach");
+    assert_eq!(team.mates.iter().map(|bot| bot.name.as_str()).collect::<Vec<_>>(), ["Chef", "Scout"]);
+    assert_eq!(roster.team_of(&overlord), None);
+}
+
+#[test]
+fn bots_leave_the_group_they_were_in_to_start_a_team() {
+    let (mut roster, [_, chef, coach, scout]) = four();
+    roster.make_group(Some(&chef));
+    let kitchen = roster.groups()[0].id.clone();
+    roster.move_to(&coach, Some(&kitchen));
+    assert_eq!(groups(&roster), [("New Group".into(), vec!["Chef", "Coach"])]);
+    assert_eq!(roster.team_of(&chef), None, "a group is no team");
+    roster.team_up(&scout, &coach);
+    assert_eq!(groups(&roster), [("New Group".into(), vec!["Chef"]), ("Coach & Scout (team)".into(), vec!["Coach", "Scout"])]);
+    roster.group_mut(&kitchen).unwrap().is_team = true;
+    assert_eq!(roster.team_of(&chef), None, "nobody else is on it");
+}
+
+#[test]
+fn a_team_goes_with_its_last_bot_and_a_group_stays() {
+    let (mut roster, [_, chef, coach, _]) = four();
+    roster.make_group(Some(&chef));
+    let kitchen = roster.groups()[0].id.clone();
+    roster.team_up(&coach, &chef);
+    roster.move_to(&chef, None);
+    assert_eq!(groups(&roster), [("New Group".into(), vec![]), ("Chef & Coach (team)".into(), vec!["Coach"])]);
+    roster.move_to(&coach, Some(&kitchen));
+    assert_eq!(groups(&roster), [("New Group".into(), vec!["Coach"])]);
+    roster.remove_group(&kitchen);
+    assert!(roster.groups().is_empty() && roster.get(&coach).unwrap().group.is_none());
+}
+
+#[test]
+fn a_bot_whose_group_is_gone_is_on_its_own() {
+    let (mut roster, [_, chef, coach, _]) = four();
+    roster.get_mut(&chef).unwrap().group = Some("gone".into());
+    roster.get_mut(&coach).unwrap().group = Some("gone".into());
+    assert_eq!((roster.group_of(&chef), roster.team_of(&chef)), (None, None));
+    let before = roster.clone();
+    roster.move_to(&chef, Some("gone too"));
+    assert_eq!(roster, before);
+    roster.team_up(&chef, &coach);
+    assert_eq!(groups(&roster), [("Coach & Chef (team)".into(), vec!["Chef", "Coach"])]);
+    assert_eq!(serde_json::from_str::<Roster>(&serde_json::to_string(&roster).unwrap()).unwrap(), roster);
+}
+
 /// Each answer is what Foundation's compare gives.
 #[test]
 fn names_match_whatever_their_case_and_accents() {

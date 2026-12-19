@@ -42,6 +42,7 @@ impl Mac {
         self.ledger.merge(page);
         for step in self.ledger.plan(&self.roster) {
             match step {
+                Step::Group(groups) => self.roster.adopt_groups(groups),
                 Step::Add(bot) => self.roster.adopt(bot),
                 Step::Change(bot) => {
                     let here = self.roster.get_mut(&bot.id).unwrap();
@@ -216,6 +217,61 @@ async fn a_picture_chosen_on_the_mac_is_worn_here_and_handed_on() {
         .await;
     mac.hear(&page);
     assert!(mac.ledger.plan(&mac.roster).contains(&Step::Wear { bot: "w".into(), picture: None }));
+}
+
+/// Putting on a picture saves, and by then the other bots must be as the Mac has them.
+#[tokio::test]
+async fn a_picture_among_other_changes_undoes_none_of_them() {
+    let world = start().await;
+    let (page, _) = world.wait_for("the first page", || told(&world)).await;
+    let mut mac = Mac::new();
+    mac.hear(&page);
+    let mut png = vec![];
+    let picture = image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 30, 30, 255]));
+    picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    mac.pictures.insert("first".into(), 0xabc);
+    mac.pngs.insert(name_of(0xabc), png);
+    mac.roster.get_mut("z").unwrap().job = "Counts stripes".into();
+    let amy = mac.roster.add("Amy", "", None, &[]).id.clone();
+    mac.save();
+    mac.publish(&world).await;
+    world.until("the picture", || world.bot().icon("first").is_some()).await;
+    let view = world.wait("the rest", |view| view.roster.get("z").is_some_and(|bot| bot.job == "Counts stripes")).await;
+    assert!(view.roster.get(&amy).is_some());
+    let (page, _) = world.wait_for("the PC's page", || told(&world).filter(|(page, _)| page.cards.len() == 5)).await;
+    assert!(has(&page, "Amy"));
+}
+
+#[tokio::test]
+async fn teams_are_the_same_here_and_on_the_mac() {
+    let world = start().await;
+    let (page, _) = world.wait_for("the first page", || told(&world)).await;
+    let mut mac = Mac::new();
+    mac.hear(&page);
+    mac.roster.team_up("z", "w");
+    mac.save();
+    mac.publish(&world).await;
+    let view = world.wait("the team", |view| view.roster.team_of("w").is_some()).await;
+    assert_eq!(view.roster.team_of("z").unwrap().name, "Waffle & Zebra");
+    let team = view.roster.groups()[0].id.clone();
+
+    world.act(Act::RenameGroup { id: team.clone(), name: "Stripes".into() });
+    world.act(Act::MoveTo { bot: "p".into(), group: Some(team) });
+    let is_told = |page: &Page| page.groups.iter().any(|group| group.name.value == "Stripes");
+    let is_in = |page: &Page| page.cards.iter().any(|card| card.id == "p" && card.group.value.is_some());
+    let (page, _) = world.wait_for("the PC's", || told(&world).filter(|(page, _)| is_told(page) && is_in(page))).await;
+    mac.hear(&page);
+    let names = |bot: &str| mac.roster.team_of(bot).map(|team| (team.name, team.mates.len()));
+    assert_eq!(names("w"), Some(("Stripes".into(), 2)));
+
+    // Deleted there one after the other, they leave an empty team for the Mac to decide on.
+    mac.roster.remove("w");
+    mac.roster.remove("z");
+    mac.roster.remove("p");
+    mac.save();
+    mac.publish(&world).await;
+    let view = world.wait("only T3Bot", |view| view.roster.bots().len() == 1).await;
+    assert_eq!(view.roster.groups().len(), 1);
 }
 
 #[tokio::test]

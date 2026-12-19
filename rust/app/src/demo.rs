@@ -154,6 +154,19 @@ pub fn shots() -> Vec<Shot> {
         }
         view
     };
+    // Two bots on their own, a group and a team.
+    let teams = || {
+        let mut view = ready(talk(), &["Atlas", "Chef", "Coach", "Scout", "Editor"]);
+        let id = |view: &View, name: &str| view.roster.named(name).unwrap().id.clone();
+        let [chef, coach, scout, editor] = ["Chef", "Coach", "Scout", "Editor"].map(|name| id(&view, name));
+        view.roster.make_group(Some(&scout));
+        let research = view.roster.groups()[0].id.clone();
+        view.roster.group_mut(&research).unwrap().name = "Research".into();
+        view.roster.move_to(&editor, Some(&research));
+        view.roster.team_up(&coach, &chef);
+        view.notice(&coach, Attention::Message);
+        view
+    };
     // On a call with T3Bot, while the window shows what Chef had for them.
     let glance = || {
         let mut view = call(&["Chef", "Coach"]);
@@ -227,6 +240,9 @@ pub fn shots() -> Vec<Shot> {
     shot("alerts-dark", "main", (760, 600), false, None, alerts());
     shot("alerts-cleared", "main", (760, 600), true, None, quiet());
     shot("alerts-small", "main", SMALL, true, None, alerts());
+    shot("teams", "main", USUAL, false, None, teams());
+    shot("teams-light", "main", USUAL, true, None, teams());
+    shot("teams-menu", "main", SMALL, false, Some("bots"), teams());
     shot("draft", "main", USUAL, true, None, with_draft(ready(talk()[..2].to_vec(), &[]), question, 1));
     shot("sent", "main", USUAL, false, None, ready(sent, &[]));
     shot("inbox", "main", USUAL, true, None, demo(Phase::Ready, inbox, "Coach", &["Chef"]));
