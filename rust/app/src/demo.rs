@@ -5,11 +5,12 @@ use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
     roster::{Profile, Roster},
+    rules::{Author, Rule},
 };
 
 #[cfg(feature = "direct")]
 use crate::view::{Agents, Approval, Runner};
-use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Theme, View};
+use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, Theme, View};
 use t3bot_core::brain::Kind;
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -21,7 +22,7 @@ pub struct Shot {
     width: u32,
     height: u32,
     light: bool,
-    /// Something to open on the page first: `bots`, `newBot`, `profile` or `tag`.
+    /// Something to open on the page first: `bots`, `newBot`, `profile`, `tag` or `rules`.
     open: Option<&'static str>,
     /// The last sounds from the microphone.
     levels: Vec<f32>,
@@ -212,6 +213,35 @@ pub fn shots() -> Vec<Shot> {
         demo(Phase::Broken(what.into()), vec![], "T3Bot", &[])
     };
 
+    // Potato's rules: from the user, from Potato with their yes, and one that's off.
+    let rule = |id: &str, text: &str, is_on: bool, added_by: Author, added_at: i64| Rule {
+        id: id.into(),
+        text: text.into(),
+        is_on,
+        added_by,
+        added_at,
+    };
+    let rules = || {
+        vec![
+            rule("1", "Never push to main. Open a pull request instead.", true, Author::User, 1_797_685_320_000),
+            rule("2", "Answer in British English.", true, Author::Bot("Potato".into()), 1_797_598_920_000),
+            rule("3", "Ask before starting a thread on another computer.", false, Author::User, 1_797_426_120_000),
+        ]
+    };
+    let potato = |rules: Vec<Rule>, lines| {
+        let mut view = demo(Phase::Ready, lines, "Potato", &["Chef"]);
+        view.roster.current_mut().rules = rules;
+        view
+    };
+    // Potato asked to add a rule, and the app asks the user.
+    let proposing = || {
+        let question = "Add the rule “Run the tests before every commit”?";
+        let lines = vec![line(true, "From now on, always run the tests before you commit."), line(false, question)];
+        let mut view = potato(rules(), lines);
+        view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: question.into() });
+        view
+    };
+
     let mut shots = vec![];
     let mut shot = |name, page, (width, height), light, open, mut view: View| {
         view.theme = if light { Theme::Light } else { Theme::Dark };
@@ -284,6 +314,13 @@ pub fn shots() -> Vec<Shot> {
     shot("tag-small", "main", SMALL, false, Some("tag"), tagging(talk(), "Could you ask @sco"));
     shot("tagged", "main", USUAL, false, None, tagged());
     shot("tagged-light", "main", USUAL, true, None, tagged());
+    shot("rules", "main", USUAL, false, Some("rules"), potato(rules(), talk()));
+    shot("rules-light", "main", USUAL, true, Some("rules"), potato(rules(), talk()));
+    shot("rules-small", "main", SMALL, true, Some("rules"), potato(rules(), talk()));
+    shot("rules-empty", "main", USUAL, false, Some("rules"), potato(vec![], talk()));
+    shot("rules-proposal", "main", USUAL, true, None, proposing());
+    shot("rules-proposal-dark", "main", USUAL, false, None, proposing());
+    shot("rules-proposal-panel", "main", SMALL, false, Some("rules"), proposing());
     #[cfg(feature = "direct")]
     {
         // Tall enough for all of General.
