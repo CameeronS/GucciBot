@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use t3bot_core::{label::Label, roster::Roster, speed::Speed, sync::Ledger};
+use t3bot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News};
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -30,6 +30,10 @@ pub struct Settings {
     pub shortcut: Option<String>,
     /// The threads the user is waiting for, the way `Watcher` saves them.
     pub watches: Option<Value>,
+    /// What those threads did that their bots haven't been told yet.
+    pub news: Option<Vec<News>>,
+    /// How much each bot has been writing, by bot.
+    pub replies: Option<BTreeMap<String, Replies>>,
     /// The last threads bots started, and which bot each is labelled with in T3 Code.
     pub labels: Option<Vec<Label>>,
     /// The id of the group in T3 Code that the bots' chats are in, made once for this computer.
@@ -68,6 +72,8 @@ impl Settings {
             attention: take(&mut saved, "attention", &mut is_whole),
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
+            news: take(&mut saved, "news", &mut is_whole),
+            replies: take(&mut saved, "replies", &mut is_whole),
             labels: take(&mut saved, "labels", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
             sync: take(&mut saved, "sync", &mut is_whole),
@@ -148,6 +154,8 @@ impl Settings {
             attention: None,
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
+            news: None,
+            replies: None,
             labels: None,
             group: saved.text("group"),
             sync: None,

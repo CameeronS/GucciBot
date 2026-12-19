@@ -210,6 +210,9 @@ function ElevenLabs({ status, ready }) {
     </${Dialog}>`}`;
 }
 
+/** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
+const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} to other bots`].filter(Boolean).join(", ") || "None";
+
 function Profile({ view, bot, speech }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
   useEffect(() => setName(bot.name), [bot.name]);
@@ -261,6 +264,12 @@ function Profile({ view, bot, speech }) {
         ${speedOptions()}
       </${Choice}>
       ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
+    </section>
+    <h5>Replies</h5>
+    <section>
+      <${Row} label="Today"><span>${written(bot.replies.today)}</span></${Row}>
+      <${Row} label="Last 30 days"><span>${written(bot.replies.month)}</span></${Row}>
+      <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what T3Bot asked for on this computer is counted.</p>
     </section>
   </fieldset>`;
 }

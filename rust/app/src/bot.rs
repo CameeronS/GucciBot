@@ -11,6 +11,7 @@ mod draft;
 mod icon;
 mod listening;
 mod mouth;
+mod news;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
@@ -231,6 +232,7 @@ impl Bot {
         {
             view.agents.computer = saved.computer.unwrap_or_default();
         }
+        view.replies = saved.replies.unwrap_or_default();
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -246,7 +248,6 @@ impl Bot {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let ledger = saved.sync.unwrap_or_default();
             let labels = saved.labels.unwrap_or_default();
-            #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
             let mut state = State {
                 shortcut,
                 watches: saved.watches,
@@ -258,6 +259,7 @@ impl Bot {
             };
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
+            saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
             let bots = Rc::new(Bots {
                 microphone: Microphone::new(setup.senses.line.clone()),
                 setup,
@@ -402,6 +404,10 @@ struct State {
     running_rounds: std::collections::HashSet<String>,
     round_speech: Vec<(String, String, String)>,
     news: Pending<News>,
+    /// The bots that aren't told their news now.
+    holds: HashMap<String, news::Hold>,
+    /// What to say in a call about the news other bots got, with the bot.
+    mentions: Vec<(String, String)>,
     answers: Pending<Answer>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
@@ -468,6 +474,8 @@ impl State {
             running_rounds: Default::default(),
             round_speech: vec![],
             news: Pending::default(),
+            holds: HashMap::new(),
+            mentions: vec![],
             answers: Pending::default(),
             exchanges: 0,
             hearing: HashMap::new(),
@@ -712,6 +720,7 @@ impl Bots {
             mouth.stop();
         }
         state.brain = None;
+        state.holds.clear();
         state.view.can_steer = false;
         for draft in state.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
@@ -766,6 +775,7 @@ impl Bots {
         let (current, model) = {
             let state = &mut *self.change();
             (state.models, state.brains) = (models, HashMap::new());
+            state.holds.retain(|_, hold| *hold == news::Hold::Telling);
             let current = state.view.roster.current().clone();
             let Some(model) = state.model_for(&current).map(BrainModel::id) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
@@ -817,6 +827,8 @@ impl Bots {
         self.shelve_all();
         self.watch_threads(brain);
         self.keep_in_sync();
+        // There may be news from before a restart.
+        self.speak_up_when_quiet();
         Ok(())
     }
 
@@ -916,6 +928,8 @@ impl Bots {
                 attention: Some(state.view.attention.clone()),
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
+                news: Some(state.news.waiting().to_vec()),
+                replies: Some(state.view.replies.clone()),
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),
