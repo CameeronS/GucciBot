@@ -493,18 +493,31 @@ input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px
 
 .rounds, .round-editor { overflow-wrap: anywhere; }
 .rounds li { padding: 14px; }
-.rounds .selectable { margin-top: 4px; white-space: pre-wrap; }
+.rounds .selectable { margin-top: 4px; white-space: pre-wrap; max-height: 9em; overflow-y: auto; scrollbar-width: thin; }
+.rounds .round-task { margin-bottom: 5px; padding-left: 9px; border-left: 2px solid var(--ring); }
 .rounds .failures { color: var(--danger); }
 .round-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
 .rounds .danger { margin-left: auto; }
 .rounds > dialog { width: fit-content; }
 .round-editor { width: min(384px, calc(100vw - 16px)); padding: 20px; }
 .round-editor h3 { margin: 0 0 14px; font: 600 16px/21px system-ui; }
+.round-editor .tabs { width: 100%; margin-bottom: 10px; }
 .round-editor section { margin: 0; }
+.round-editor .round-instructions { display: grid; justify-content: stretch; padding: 10px 0; }
+.round-instructions textarea { text-align: left; width: 100%; scrollbar-width: thin; }
+.round-instructions:focus-within { color: var(--accent); }
+.round-warning { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; line-height: 16px; background: color-mix(in srgb, var(--question) 10%, transparent); }
+.round-warning strong { display: block; margin-bottom: 3px; }
+.round-consent { display: flex; gap: 7px; align-items: baseline; margin-top: 12px; }
 .round-editor input[type="number"] { flex: 1; min-width: 0; text-align: right; background: none; border: 0; cursor: text; user-select: text; }
 .round-editor .row:focus-within > span:first-child { color: var(--accent); }
 .round-editor small { display: block; margin-top: 8px; color: var(--quiet); }
-.round-editor .round-actions { justify-content: flex-end; margin-top: 18px; }
+.round-editor .round-actions { justify-content: flex-end; margin-top: 14px; }
+@media (max-height: 550px) {
+  .round-editor { padding-block: 14px; }
+  .round-editor h3 { margin-bottom: 8px; }
+  .round-warning, .round-consent, .round-editor .round-actions { margin-top: 9px; }
+}
 @media (max-width: 740px) {
   .with-sidebar .rules-button { padding-inline: 5px; }
   .with-sidebar .call > .level { width: 36px; }

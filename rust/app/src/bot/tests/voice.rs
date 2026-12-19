@@ -1244,6 +1244,7 @@ async fn declining_a_round_delete_keeps_the_paused_round() {
         round: None,
         name: "Watcher".into(),
         source: t3bot_core::rounds::Source::Watched,
+        consent: None,
         minutes: 60,
     });
     world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
@@ -1261,4 +1262,65 @@ async fn declining_a_round_delete_keeps_the_paused_round() {
     let view = world.see("declined", |v| is_listening(v) && last(v) == "Okay, no changes.").await;
     assert!(view.roster.current().rounds[0].paused);
     assert_eq!(world.sent_to("main"), before);
+}
+
+#[tokio::test]
+async fn voice_task_round_on_t3_code_explains_how_to_enable_it_without_sending_the_task() {
+    let world = World::start(|_, _| done("unexpected")).await;
+    world.call().await;
+    world.tell("Missing, run the free disk space skill every hour.").await;
+    world.see("unknown bot", |v| is_listening(v) && last(v).contains("find that bot")).await;
+    world.tell("Waffle, run the free disk space skill every hour.").await;
+    let view = world.see("runner choice", |v| is_listening(v) && last(v).contains("Claude Code or Codex")).await;
+    assert!(view.roster.get("w").unwrap().rounds.is_empty());
+    assert!(world.sent_to("main").is_empty());
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
+    use crate::view::Runner;
+    use t3bot_core::rounds::Source;
+
+    let world = direct::world().await;
+    direct::run_with(&world, Runner::Claude).await;
+    world.call().await;
+    world.tell("Waffle, run the free-disk-space skill every hour.").await;
+    let view = world.see("skill readback", |v| is_listening(v) && last(v).contains("every hour")).await;
+    let question = last(&view);
+    for part in [
+        "Waffle",
+        "Claude Code",
+        "run the free-disk-space skill",
+        "uses your plan",
+        "change or delete files unattended",
+        "approval",
+        "pauses",
+    ] {
+        assert!(question.contains(part), "{question}");
+    }
+    world.hears(question).await;
+    assert!(view.roster.get("w").unwrap().rounds.is_empty());
+    world.tell("Yes.").await;
+    let view = world.see("saved", |v| is_listening(v) && !v.roster.get("w").unwrap().rounds.is_empty()).await;
+    let round = &view.roster.get("w").unwrap().rounds[0];
+    assert_eq!(round.source, Source::Task("run the free-disk-space skill".into()));
+    assert_eq!(round.minutes, 60);
+    assert!(view.roster.current().rounds.is_empty());
+
+    world.tell("Waffle run the free-disk-space round now.").await;
+    world.see("run readback", |v| is_listening(v) && last(v).contains("once now")).await;
+    world.act(Act::SaveRound {
+        id: "w".into(),
+        round: Some(round.id.clone()),
+        name: round.name.clone(),
+        source: Source::Task("Different instruction".into()),
+        consent: Some("Claude Code".into()),
+        minutes: 120,
+    });
+    world.see("edited", |v| v.roster.get("w").unwrap().rounds[0].minutes == 120).await;
+    world.tell("Yes.").await;
+    let view = world.see("rejected", |v| is_listening(v) && last(v).contains("ask again")).await;
+    assert!(view.roster.get("w").unwrap().rounds[0].last.is_none());
+    assert!(!world.read("claude.said").contains("Different instruction"));
 }

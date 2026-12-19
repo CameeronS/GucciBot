@@ -401,7 +401,6 @@ struct State {
     overview: Option<Overview>,
     /// Along with the brain that looks at the threads for it.
     watcher: Option<(Watcher, Brain)>,
-    running_rounds: std::collections::HashSet<String>,
     round_speech: Vec<(String, String, String)>,
     news: Pending<News>,
     /// The bots that aren't told their news now.
@@ -471,7 +470,6 @@ impl State {
             put_through: None,
             overview: None,
             watcher: None,
-            running_rounds: Default::default(),
             round_speech: vec![],
             news: Pending::default(),
             holds: HashMap::new(),
@@ -909,6 +907,12 @@ impl Bots {
     }
 
     fn save(&self) {
+        if let Err(error) = self.try_save() {
+            eprintln!("T3Bot couldn't save its settings: {error}");
+        }
+    }
+
+    fn try_save(&self) -> std::io::Result<()> {
         self.observe();
         let settings = {
             let state = self.now();
@@ -943,9 +947,7 @@ impl Bots {
         // Whatever changed, the gate goes by it from now on.
         #[cfg(feature = "direct")]
         self.refresh_policy();
-        if let Err(error) = settings.save(&self.setup.settings()) {
-            eprintln!("T3Bot couldn't save its settings: {error}");
-        }
+        settings.save(&self.setup.settings())
     }
 
     // MARK: Connection
@@ -1149,7 +1151,9 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, minutes } => self.save_round(&id, round, &name, source, minutes),
+            Act::SaveRound { id, round, name, source, minutes, consent } => {
+                self.save_round(&id, round, &name, source, minutes, consent.as_deref())
+            }
             Act::RunRound { id, round } => self.run_round(&id, &round),
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),
             Act::SwitchRound { id, round, paused } => self.switch_round(&id, &round, paused),

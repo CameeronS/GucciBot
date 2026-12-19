@@ -75,6 +75,16 @@ Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. 
 voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the
 current bot's name, job, icon, brain and local voice. Closing the window leaves T3Bot running.
 
+### Schedule a bot task
+
+**Tasks can change or delete files unattended and use your provider plan.** Choose Claude Code or Codex
+under **Settings → General → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
+"Janitor, run the free-disk-space skill every hour" and confirm the readback.
+
+T3Bot must be running and the computer awake. A task skips missed runs and pauses if a command needs
+approval. Open **Rounds** to see the last report. See [Rounds](rust/README.md#rounds) for skill folders,
+permissions, and read-only checks.
+
 ### Use an ElevenLabs voice
 
 Speech runs locally by default. In **Settings → General → Voice**, turn on **Use ElevenLabs**, enter

@@ -1,0 +1,175 @@
+use std::rc::Rc;
+
+use super::{Bots, Round, now};
+use crate::view::Attention;
+
+pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code or Codex in Settings to run tasks.";
+
+impl Bots {
+    pub(super) fn task_runner(&self) -> Option<&'static str> {
+        #[cfg(feature = "direct")]
+        if self.now().is_direct() {
+            return Some(self.now().view.agents.runner.name());
+        }
+        None
+    }
+
+    pub(super) fn run_task(self: &Rc<Self>, id: &str, round: Round, previous: Option<i64>) {
+        let start = now();
+        if previous.is_some_and(|last| round.next <= last || start - last > 10_000) {
+            self.edit(id, |bot| {
+                if let Some(r) = bot.rounds.iter_mut().find(|r| r.id == round.id) {
+                    r.advance(start);
+                }
+            });
+            return;
+        }
+
+        let mut claim = round.clone();
+        claim.advance(start);
+        claim.last = Some(start);
+        claim.paused = true;
+        claim.result = "Interrupted. Check what changed before resuming.".into();
+        {
+            let mut state = self.change();
+            let view = &mut state.view;
+            let Some(bot) = view.roster.get_mut(id) else { return };
+            let Some(r) = bot.rounds.iter_mut().find(|r| r.id == round.id) else { return };
+            *r = claim.clone();
+            view.running_rounds.insert(round.id.clone());
+        }
+        if self.try_save().is_err() {
+            self.finish_task(id, &claim, round, Err("Couldn’t save the start of this run. Nothing ran.".into()));
+            return;
+        }
+        let this = self.clone();
+        let id = id.to_owned();
+        self.spawn(async move {
+            let result = this.execute_task(&id, &claim).await;
+            this.finish_task(&id, &claim, round, result);
+        });
+    }
+
+    fn finish_task(&self, id: &str, claim: &Round, mut round: Round, result: Result<String, String>) {
+        self.change().view.running_rounds.remove(&claim.id);
+        let finished = now();
+        round.advance(finished);
+        round.last = Some(finished);
+        let (text, attention) = match result {
+            Ok(text) => (text, Attention::Finished),
+            Err(error) => {
+                round.paused = true;
+                (error, Attention::Question)
+            }
+        };
+        round.result = text.chars().take(4000).collect();
+        if text.chars().nth(4000).is_some() {
+            round.result.push('…');
+        }
+        let mut recorded = false;
+        self.edit(id, |bot| {
+            if let Some(r) = bot.rounds.iter_mut().find(|r| *r == claim) {
+                *r = round;
+                recorded = true;
+            }
+        });
+        if recorded {
+            self.notice(id, attention);
+        }
+    }
+
+    #[cfg(not(feature = "direct"))]
+    async fn execute_task(&self, _: &str, _: &Round) -> Result<String, String> {
+        Err(CHOOSE_RUNNER.into())
+    }
+
+    #[cfg(feature = "direct")]
+    async fn execute_task(&self, id: &str, round: &Round) -> Result<String, String> {
+        use std::time::Duration;
+        use t3bot_core::{direct::threads::TaskError, lean_workspace, provider::NewThread, rounds::Source, rules};
+
+        let Some(runner) = self.task_runner() else { return Err(CHOOSE_RUNNER.into()) };
+        if round.runner.as_deref() != Some(runner) {
+            return Err("The runner changed. Review and save the task before resuming.".into());
+        }
+        let (bot, model, direct) = {
+            let state = self.now();
+            let bot = state.view.roster.get(id).ok_or("Bot unavailable.")?;
+            let model = state.model_for(bot).filter(|_| state.view.is_usable()).ok_or("The bot isn’t ready.")?;
+            (bot.clone(), model.clone(), state.direct.clone().ok_or(CHOOSE_RUNNER)?)
+        };
+        let Source::Task(task) = &round.source else { unreachable!() };
+        let folder = self.setup.folder(id);
+        lean_workspace::prepare(&folder, &self.setup.home).map_err(|e| e.to_string())?;
+        let skill = skill_instructions(task, &self.setup.home, runner)?;
+        let rules = rules::block(&bot.rules).unwrap_or_default();
+        let message = format!(
+            "You are {}. Your job: {}\n{rules}\n\nThis is one unattended T3Bot round. Do only the task below. \
+             Never bypass approval or delegate work. If blocked, stop and explain why. Finish with a short plain-text \
+             report of what you did and what changed.\n\n{task}{skill}",
+            bot.name, bot.job
+        );
+        let run = direct.run_task(
+            NewThread { folder: &folder, title: &round.name, model: &model, message: &message },
+            task,
+            self.counter(id),
+        );
+        tokio::pin!(run);
+        let deadline = tokio::time::sleep(Duration::from_secs(600));
+        tokio::pin!(deadline);
+        loop {
+            if !self.owns(id)
+                || self.task_runner() != Some(runner)
+                || !self.now().view.roster.get(id).is_some_and(|b| b.rules == bot.rules && b.rounds.contains(round))
+            {
+                return Err("Stopped because the bot or its rules changed. Check what changed before resuming.".into());
+            }
+            tokio::select! {
+                result = &mut run => return match result {
+                    Ok(text) => Ok(text),
+                    Err(TaskError::Approval(tool)) => Err(format!("Stopped. {tool} needs approval. Ask the bot in chat to continue.")),
+                    Err(TaskError::Failed(problem)) => Err(format!("Run failed. {problem}")),
+                },
+                _ = &mut deadline => return Err("Stopped after 10 minutes. Check what changed before resuming.".into()),
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+        }
+    }
+}
+
+#[cfg(feature = "direct")]
+fn skill_instructions(task: &str, home: &std::path::Path, runner: &str) -> Result<String, String> {
+    use std::{fs::File, io::Read};
+
+    let lower = task.trim().to_lowercase();
+    let name = if let Some(slash) = lower.strip_prefix('/') {
+        slash.split_whitespace().next()
+    } else {
+        lower.strip_prefix("run ").or_else(|| lower.strip_prefix("use ")).and_then(|words| {
+            let words = words.strip_prefix("the ").unwrap_or(words);
+            let (name, rest) = words.split_once(" skill")?;
+            (!rest.starts_with(char::is_alphanumeric)).then_some(name)
+        })
+    };
+    let Some(name) = name else { return Ok(String::new()) };
+    let name = name.split_whitespace().collect::<Vec<_>>().join("-");
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return Err("Use a skill name like free-disk-space.".into());
+    }
+    let own = if runner == "Codex" { ".codex" } else { ".claude" };
+    for root in [own, ".agents"] {
+        let file = home.join(root).join("skills").join(&name).join("SKILL.md");
+        let mut body = String::new();
+        let mut input = match File::open(&file) {
+            Ok(file) => file.take(65537),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("Couldn’t open {name}. {e}")),
+        };
+        input.read_to_string(&mut body).map_err(|e| format!("Couldn’t read {name}. {e}"))?;
+        if body.len() > 65536 || body.trim().is_empty() {
+            return Err(format!("The {name} skill must contain instructions of at most 64 KB."));
+        }
+        return Ok(format!("\n\nUse the skill in {}:\n{body}", file.display()));
+    }
+    Err(format!("Couldn’t find {name}/SKILL.md in ~/{own}/skills or ~/.agents/skills."))
+}

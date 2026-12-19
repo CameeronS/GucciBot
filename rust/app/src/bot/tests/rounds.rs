@@ -5,7 +5,14 @@ use t3bot_core::rounds::Source;
 async fn paused_round_checks_status_without_sending_anything_and_survives_restart() {
     let mut world = World::start(|_, _| done("hello")).await;
     let before = world.sent_to("main");
-    world.act(Act::SaveRound { id: "first".into(), round: None, name: "Sweep".into(), source: Source::Activity, minutes: 120 });
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Sweep".into(),
+        source: Source::Activity,
+        consent: None,
+        minutes: 120,
+    });
     let view = world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
     let round = view.roster.current().rounds[0].clone();
     world.act(Act::SwitchRound { id: "first".into(), round: round.id.clone(), paused: true });
@@ -53,6 +60,7 @@ async fn read_linked_pr_state_without_waking_the_working_thread() {
         round: None,
         name: "Changes".into(),
         source: Source::PullRequests,
+        consent: None,
         minutes: 60,
     });
     let view = world.wait("created", |v| !v.roster.current().rounds.is_empty()).await;
@@ -77,7 +85,14 @@ async fn only_this_bots_watched_threads_are_reported() {
         };
         bots.state.borrow_mut().watches = Some(json!([watch("mine", "first"), watch("other", "w")]));
     });
-    world.act(Act::SaveRound { id: "first".into(), round: None, name: "Watcher".into(), source: Source::Watched, minutes: 60 });
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Watcher".into(),
+        source: Source::Watched,
+        consent: None,
+        minutes: 60,
+    });
     let view = world.wait("created", |v| !v.roster.current().rounds.is_empty()).await;
     world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
     let view = world.wait("read watched threads", |v| v.roster.current().rounds[0].last.is_some()).await;
