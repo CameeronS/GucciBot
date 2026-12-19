@@ -494,3 +494,16 @@ async fn handoff_keeps_bots_separate_and_waits_for_a_running_turn() {
     let first = sent.lines().find(|line| line.contains("for first")).unwrap();
     assert!(first.contains("first secret") && !first.contains("second secret"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_conversation_discards_the_incoming_handoff() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.say("old violet kite").await;
+    let before = run_with(&world, Runner::Codex).await.roster.current().thread.clone();
+    world.act(Act::NewConversation);
+    world.wait("new conversation", |v| v.can_submit() && v.roster.current().thread != before).await;
+    world.say("fresh start").await;
+    assert!(!world.read("codex.said").contains("old violet kite"));
+    assert!(saved(&world)["direct"]["handoffs"]["codex"]["first"].is_null());
+}

@@ -83,6 +83,12 @@ impl Parked {
         self.handoffs.get(&runner)?.get(bot).cloned()
     }
 
+    pub(super) fn forget_source(&mut self, runner: Runner, bot: &str) {
+        if let Some(targets) = self.handoffs.get_mut(&runner) {
+            targets.remove(bot);
+        }
+    }
+
     fn switch(&mut self, old: Runner, new: Runner, roster: &mut Roster) {
         if old != Runner::T3Code && new != Runner::T3Code {
             let targets = self.handoffs.entry(new).or_default();

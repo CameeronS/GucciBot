@@ -298,9 +298,12 @@ impl Running {
                 }
             }
             "result" => {
-                self.begin();
+                let outcome = ending(&said);
+                if matches!(outcome, Ending::Completed) {
+                    self.begin();
+                }
                 self.is_in_turn = false;
-                self.tell(Happening::Finished(ending(&said)));
+                self.tell(Happening::Finished(outcome));
             }
             "control_request" => self.asked(&text(&said["request_id"]), &said["request"]),
             "control_cancel_request" => {

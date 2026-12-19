@@ -1111,11 +1111,16 @@ pub(crate) fn lesson_for_retry(message: &str) -> Option<&str> {
 
 #[cfg(feature = "direct")]
 pub(crate) fn user_words(message: &str) -> Option<&str> {
+    if message.starts_with(OPENING)
+        || message.starts_with("Your instructions changed.\n\n")
+        || message == WAKE_UP
+        || received(message).is_some()
+        || said(message).is_empty()
+    {
+        return None;
+    }
     if let Some(at) = find_last(message, TYPED_MARKER) {
         return Some(&message[..at]);
-    }
-    if message.contains(OPENING) || message == WAKE_UP || received(message).is_some() {
-        return None;
     }
     if message.starts_with(NO_CAPTION) {
         return Some("");
@@ -1286,7 +1291,7 @@ mod tests {
             format!("Your instructions changed.\n\n{}", instructions("new job")),
             WAKE_UP.into(),
             format!("[{BOT_HEADING}]\nMax: hello"),
-            format!("[{NEWS_HEADING}]\nDone"),
+            format!("[{NEWS_HEADING}]\nDone{TYPED_MARKER}"),
             format!("[{ANSWER_HEADING}]\nFrom Max"),
             format!("[{UNDELIVERED_HEADING}]\nFailed"),
             format!("[{CONVERSATION_HEADING}]\nAnother conversation"),
