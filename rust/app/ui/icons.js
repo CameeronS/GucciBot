@@ -29,6 +29,8 @@ const shapes = {
   cross: { line: 1.6, paths: html`<path d="M6.9 6.9L17.1 17.1M17.1 6.9L6.9 17.1" />` },
   check: { line: 1.65, paths: html`<path d="M6.4 12.5L10.45 17.35L17.5 6.6" />` },
   plus: { line: 1.3, paths: html`<path d="M6.6 12H17.4M12 6.6V17.4" />` },
+  newGroup: { line: 1.2, paths: html`<path d="M11 18H6.9A2.6 2.6 0 0 1 4.3 15.4V8.4A2.4 2.4 0 0 1 6.7 6H9.3L11.3 8.2H17.1A2.6 2.6 0 0 1 19.7 10.8V11.6M16.8 14.2V20.2M13.8 17.2H19.8" />` },
+  team: { line: 1.5, paths: html`<circle cx="9.3" cy="8.7" r="2.9" /><path d="M3.9 18.2C3.9 15.1 6.1 13.7 9.3 13.7S14.7 15.1 14.7 18.2M15.2 6A2.9 2.9 0 0 1 15.2 11.4M17.2 14.3C19.1 14.9 20.2 16.1 20.2 18.2" />` },
   photo: { line: 1.2, paths: html`<rect x="4" y="5.85" width="16" height="12.3" rx="2" /><circle class="fill" cx="8.8" cy="10.3" r="1.7" /><path class="fill" d="M4.5 15.7L6.9 13.6Q7.7 13 8.5 13.6L10 14.9L13.4 11.9Q14.4 11.2 15.4 11.9L19.5 15.7V18H4.5Z" />` },
   dots: { paths: html`<g class="fill"><circle cx="6.55" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="17.45" cy="12" r="1.4" /></g>` },
   warning: { line: 1.25, paths: html`<circle cx="12" cy="12" r="6.85" /><path d="M12 8.9V12.7" /><circle class="fill" cx="12" cy="14.95" r=".8" />` },
