@@ -14,9 +14,9 @@ use serde_json::Value;
 use tokio::{
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender},
-        watch,
+        oneshot, watch,
     },
-    task::JoinHandle,
+    task::{AbortHandle, JoinHandle},
     time::{Instant, timeout},
 };
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{Agent, Command, Ending, Gate, Happening, Opening, Reply, Request, Session, tools::T3Tools};
 use crate::{
     Error, Result,
-    brain::{lesson_for_retry, user_words},
+    brain::{Counter, lesson_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
@@ -33,6 +33,7 @@ use crate::{
     orders::ThreadRef,
     permissions::Screened,
     provider::{Capabilities, Continuation, NewThread, Provider},
+    replies::Reader,
 };
 
 const QUEUED: &str = "queued";
@@ -97,6 +98,36 @@ struct Open {
     note: Option<String>,
 }
 
+/// A task stops at the first request left for a person.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TaskError {
+    Approval(String),
+    Failed(String),
+}
+
+type TaskResult = std::result::Result<String, TaskError>;
+
+struct Task {
+    count: Option<Counter>,
+    instruction: String,
+    answer: oneshot::Sender<TaskResult>,
+    worker: Option<AbortHandle>,
+}
+
+struct TaskGuard<'a> {
+    direct: &'a Direct,
+    id: String,
+}
+
+impl Drop for TaskGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.direct.lock();
+        if state.remove_task(&self.id).is_some() {
+            self.direct.open_programs(&mut state);
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     threads: HashMap<String, Thread>,
@@ -115,6 +146,7 @@ struct State {
 
 struct Thread {
     saved: Saved,
+    task: Option<Task>,
     program: Program,
     /// What to tell the program once it's open.
     outbox: Vec<Command>,
@@ -239,6 +271,7 @@ impl Thread {
     fn new(saved: Saved) -> Self {
         Self {
             saved,
+            task: None,
             program: Program::Closed,
             outbox: vec![],
             queue: VecDeque::new(),
@@ -251,6 +284,43 @@ impl Thread {
             refusal: None,
             since: 0,
             lacks_tools: false,
+        }
+    }
+
+    fn belongs_to(&self, folder: &Path) -> bool {
+        self.task.is_none() && !self.saved.archived && self.saved.folder == folder
+    }
+
+    fn task_result(&self) -> Option<TaskResult> {
+        if let Some(open) = self.requests.first() {
+            let tool = &open.request.tool;
+            return Some(Err(TaskError::Approval(match &open.note {
+                None => tool.clone(),
+                Some(reason) => format!("{tool} ({reason})"),
+            })));
+        }
+        if let Some(error) = &self.refusal {
+            return Some(Err(TaskError::Failed(error.to_string())));
+        }
+        let run = self.saved.runs.last()?;
+        let mut messages = self.saved.messages.iter().filter(|said| said.role == "assistant" && said.run == run.id);
+        match run.status.as_str() {
+            COMPLETED if matches!(self.program, Program::Closed) => {
+                Some(Err(TaskError::Failed("The agent stopped with work still in progress.".into())))
+            }
+            COMPLETED if self.background == 0 && self.screening.is_empty() => {
+                let text: Vec<_> = messages.filter(|said| said.agent_id.is_some()).map(|said| said.text.as_str()).collect();
+                match text.join("\n").trim() {
+                    "" => Some(Err(TaskError::Failed("The agent returned no text.".into()))),
+                    text => Some(Ok(text.into())),
+                }
+            }
+            INTERRUPTED => Some(Err(TaskError::Failed("The task was interrupted.".into()))),
+            FAILED => {
+                let problem = messages.rfind(|said| said.agent_id.is_none());
+                Some(Err(TaskError::Failed(problem.map_or("The task failed.", |said| &said.text).into())))
+            }
+            _ => None,
         }
     }
 
@@ -359,18 +429,36 @@ impl Drop for Locked<'_> {
 
 impl State {
     fn thread(&mut self, id: &str) -> Result<&mut Thread> {
-        self.threads.get_mut(id).ok_or_else(|| missing(id))
+        self.threads.get_mut(id).filter(|thread| thread.task.is_none()).ok_or_else(|| missing(id))
     }
 
     /// Saves the thread and says it changed.
     fn changed(&mut self, id: &str) {
-        self.unsaved.insert(id.into());
+        if self.threads[id].task.is_none() {
+            self.unsaved.insert(id.into());
+        }
         self.is_changed = true;
     }
 
     fn next(&mut self) -> u64 {
         self.counter += 1;
         self.counter
+    }
+
+    fn remove_task(&mut self, id: &str) -> Option<Task> {
+        let task = self.threads.remove(id)?.task?;
+        self.is_changed = true;
+        if let Some(worker) = &task.worker {
+            worker.abort();
+        }
+        Some(task)
+    }
+
+    fn keep_worker(&mut self, id: &str, task: JoinHandle<()>) {
+        if let Some(run) = &mut self.threads.get_mut(id).unwrap().task {
+            run.worker = Some(task.abort_handle());
+        }
+        self.keep(task);
     }
 
     fn keep(&mut self, task: JoinHandle<()>) {
@@ -433,7 +521,7 @@ impl Direct {
 
     pub fn interrupt(&self, id: &str) {
         let mut state = self.lock();
-        if let Some(thread) = state.threads.get_mut(id)
+        if let Ok(thread) = state.thread(id)
             && thread.active().is_some()
             && !thread.is_stopping
         {
@@ -456,7 +544,7 @@ impl Direct {
     }
 
     fn parts(state: &State, folder: &Path, except: Option<&str>) -> Vec<Part> {
-        let own = state.threads.values().filter(|thread| !thread.saved.archived && thread.saved.folder == folder);
+        let own = state.threads.values().filter(|thread| thread.belongs_to(folder));
         let mut own: Vec<_> = own.filter(|thread| Some(thread.saved.id.as_str()) != except).collect();
         own.sort_by_key(|thread| (&thread.saved.created_at, &thread.saved.id));
         let kept = state.kept.get(folder).and_then(|kept| kept.part()).filter(|part| Some(part.thread.as_str()) != except);
@@ -466,7 +554,7 @@ impl Direct {
     /// The bot in this folder starts over, or is gone.
     pub fn put_away(&self, folder: &Path) {
         let mut state = self.lock();
-        let threads = state.threads.values_mut().filter(|thread| thread.saved.folder == folder && !thread.saved.archived);
+        let threads = state.threads.values_mut().filter(|thread| thread.belongs_to(folder));
         let old: Vec<_> = threads
             .map(|thread| {
                 thread.saved.archived = true;
@@ -479,7 +567,7 @@ impl Direct {
     /// What this conversation hasn't heard yet of the bot's others. When nobody knows whether the agent got it the last
     /// time, its side begins anew, and then it needs all of it and what was said here.
     fn earlier(state: &State, id: &str) -> Option<(Told, String)> {
-        let thread = state.threads.get(id)?;
+        let thread = state.threads.get(id).filter(|thread| thread.task.is_none())?;
         let mut parts = Self::parts(state, &thread.saved.folder, Some(id));
         let Some(pending) = &thread.saved.pending else {
             return handoff::carry(&parts, &thread.saved.told, BUDGET, Place::Before);
@@ -505,6 +593,7 @@ impl Direct {
         let mut all: Vec<_> = state
             .threads
             .values()
+            .filter(|thread| thread.task.is_none())
             .flat_map(|thread| {
                 thread.requests.iter().map(|Open { asked, request, note }| {
                     let (id, folder) = (thread.saved.id.clone(), thread.saved.folder.clone());
@@ -543,6 +632,7 @@ impl Direct {
         let tasks = {
             let mut state = self.lock();
             state.is_closed = true;
+            state.threads.retain(|_, thread| thread.task.is_none());
             let ids: Vec<_> = state.threads.keys().cloned().collect();
             for id in ids {
                 let thread = state.threads.get_mut(&id).unwrap();
@@ -590,6 +680,47 @@ impl Direct {
                 return Ok(());
             }
         }
+    }
+
+    /// One unattended turn, with neither a saved conversation nor a handoff. Dropping the future ends its program.
+    pub async fn run_task(&self, new: NewThread<'_>, instruction: &str, count: Counter) -> TaskResult {
+        let (answer, result) = oneshot::channel();
+        let started =
+            self.start_thread(new, Some(Task { count: Some(count), instruction: instruction.into(), answer, worker: None }));
+        let _guard = TaskGuard { direct: self, id: started.thread_id };
+        result.await.unwrap_or_else(|_| Err(TaskError::Failed("The task was stopped.".into())))
+    }
+
+    fn start_thread(&self, new: NewThread<'_>, task: Option<Task>) -> Started {
+        let (id, run) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let now = Timestamp::now().to_string();
+        let saved = Saved {
+            id: id.clone(),
+            title: new.title.into(),
+            folder: new.folder.into(),
+            model: new.model.into(),
+            created_at: now.clone(),
+            updated_at: now,
+            archived: false,
+            has_begun: false,
+            conversation: None,
+            told: Told::new(),
+            delivered: None,
+            pending: None,
+            runs: vec![],
+            messages: vec![],
+        };
+        {
+            let mut state = self.lock();
+            if state.is_closed && task.is_some() {
+                return Started { thread_id: id, run_id: Some(run) };
+            }
+            let mut thread = Thread::new(saved);
+            thread.task = task;
+            state.threads.insert(id.clone(), thread);
+            self.begin(&mut state, &id, run.clone(), new.message.into(), vec![]);
+        }
+        Started { thread_id: id, run_id: Some(run) }
     }
 
     /// Makes a new run of the message, which the program gets once it's open.
@@ -650,10 +781,14 @@ impl Direct {
                     end(thread, FAILED, Some(problem));
                     thread.program = Program::Closed;
                     state.changed(id);
+                    self.settle(state, id);
                     return;
                 }
                 if let Some(run) = thread.saved.runs.last_mut().filter(|run| run.status == QUEUED) {
                     run.status = RUNNING.into();
+                    if let Some(count) = thread.task.as_mut().and_then(|task| task.count.take()) {
+                        count(Reader::User);
+                    }
                     state.changed(id);
                 }
                 self.settle(state, id);
@@ -663,12 +798,24 @@ impl Direct {
         }
     }
 
-    /// Opens programs for the threads that wait for one, the longest waiting first, as far as the limit allows.
+    /// Chats go first. Tasks for the same bot take turns in its folder.
     fn open_programs(&self, state: &mut State) {
         while !state.is_closed {
             let waiting =
                 state.threads.values().filter(|thread| matches!(thread.program, Program::Closed) && !thread.outbox.is_empty());
-            let Some(id) = waiting.min_by_key(|thread| thread.since).map(|thread| thread.saved.id.clone()) else { return };
+            let available = waiting.filter(|thread| {
+                thread.task.is_none()
+                    || !state.threads.values().any(|other| {
+                        other.task.is_some()
+                            && other.saved.folder == thread.saved.folder
+                            && !matches!(other.program, Program::Closed)
+                    })
+            });
+            let Some(id) =
+                available.min_by_key(|thread| (thread.task.is_some(), thread.since)).map(|thread| thread.saved.id.clone())
+            else {
+                return;
+            };
             let open = state.threads.values().filter(|thread| !matches!(thread.program, Program::Closed)).count();
             if open >= self.limits.programs {
                 let idle = state.threads.values().filter_map(|thread| Some((thread.idle_since()?, thread.saved.id.clone())));
@@ -678,7 +825,8 @@ impl Direct {
             let thread = state.threads.get_mut(&id).unwrap();
             thread.program = Program::Opening;
             let this = self.me.upgrade().unwrap();
-            state.keep(tokio::spawn(this.open(id)));
+            let is_task = thread.task.is_some();
+            state.keep_worker(&id, tokio::spawn(this.open(id.clone(), is_task)));
         }
     }
 
@@ -691,18 +839,19 @@ impl Direct {
         T3Tools { direct: self.me.clone(), listed: self.tools.lock().unwrap().clone() }
     }
 
-    async fn open(self: Arc<Self>, id: String) {
-        let tools = self.tools().await;
-        let lacks_tools = tools.listed.is_empty();
+    async fn open(self: Arc<Self>, id: String, is_task: bool) {
+        let tools = if is_task { None } else { Some(self.tools().await) };
+        let lacks_tools = tools.as_ref().is_some_and(|tools| tools.listed.is_empty());
         let opening = {
             let state = self.lock();
-            let saved = &state.threads[&id].saved;
+            let Some(thread) = state.threads.get(&id) else { return };
+            let saved = &thread.saved;
             Opening {
                 conversation: saved.conversation.clone().unwrap_or_else(|| id.clone()),
                 is_resuming: saved.has_begun,
                 folder: saved.folder.clone(),
                 model: (&saved.model).into(),
-                tools: Arc::new(tools),
+                tools: tools.map(|tools| Arc::new(tools) as _),
             }
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
@@ -715,7 +864,7 @@ impl Direct {
             return;
         }
         let generation = state.next();
-        let thread = state.threads.get_mut(&id).unwrap();
+        let Some(thread) = state.threads.get_mut(&id) else { return };
         match opened {
             Ok(Session { conversation, commands, happenings }) => {
                 thread.saved.conversation = (conversation != id).then_some(conversation);
@@ -723,7 +872,7 @@ impl Direct {
                 thread.refusal = None;
                 thread.lacks_tools = lacks_tools;
                 let this = self.clone();
-                state.keep(tokio::spawn(this.pump(id.clone(), generation, happenings)));
+                state.keep_worker(&id, tokio::spawn(this.pump(id.clone(), generation, happenings)));
                 self.deliver(&mut state, &id);
             }
             Err(error) => {
@@ -736,8 +885,12 @@ impl Direct {
                 }
                 thread.refusal = Some(error);
                 state.changed(&id);
-                self.go_on(&mut state, &id);
-                self.open_programs(&mut state);
+                if is_task {
+                    self.settle(&mut state, &id);
+                } else {
+                    self.go_on(&mut state, &id);
+                    self.open_programs(&mut state);
+                }
             }
         }
     }
@@ -756,7 +909,7 @@ impl Direct {
 
     fn happen(&self, id: &str, generation: u64, happening: Happening) {
         let mut state = self.lock();
-        let thread = state.threads.get_mut(id).unwrap();
+        let Some(thread) = state.threads.get_mut(id) else { return };
         if !matches!(thread.program, Program::Open { generation: current, .. } if current == generation) {
             return;
         }
@@ -797,8 +950,9 @@ impl Direct {
                     Some((gate, agent)) => {
                         thread.screening.insert(request.id.clone());
                         let (this, id, folder) = (self.me.upgrade().unwrap(), id.to_string(), thread.saved.folder.clone());
+                        let task = thread.task.as_ref().map(|task| task.instruction.clone());
                         state.keep(tokio::spawn(async move {
-                            let screened = gate.screen(&folder, &request, agent).await;
+                            let screened = gate.screen(&folder, &request, agent, task.as_deref()).await;
                             this.screened(&id, generation, Open { asked, request, note: None }, screened);
                         }));
                     }
@@ -851,7 +1005,7 @@ impl Direct {
     /// What the gate decided, unless the request was withdrawn meanwhile, or its program is gone.
     fn screened(&self, id: &str, generation: u64, mut open: Open, screened: Screened) {
         let mut state = self.lock();
-        let thread = state.threads.get_mut(id).unwrap();
+        let Some(thread) = state.threads.get_mut(id) else { return };
         if !thread.screening.remove(&open.request.id) {
             return;
         }
@@ -861,6 +1015,10 @@ impl Direct {
             let reply = |reply| Command::Reply { request: open.request.id.clone(), reply };
             match screened {
                 Screened::Allow => _ = commands.send(reply(Reply::Allow)),
+                Screened::Deny(message) if thread.task.is_some() => {
+                    self.end_task(&mut state, id, Err(TaskError::Failed(message)));
+                    return;
+                }
                 Screened::Deny(message) => _ = commands.send(reply(Reply::Deny(message))),
                 Screened::Ask(note) => {
                     open.note = note;
@@ -927,9 +1085,21 @@ impl Direct {
         false
     }
 
+    fn end_task(&self, state: &mut State, id: &str, result: TaskResult) {
+        let task = state.remove_task(id).unwrap();
+        self.open_programs(state);
+        _ = task.answer.send(result);
+    }
+
     /// Closes the program once it has been idle a while, unless something comes up first.
     fn settle(&self, state: &mut State, id: &str) {
         let thread = state.threads.get_mut(id).unwrap();
+        if thread.task.is_some() {
+            if let Some(result) = thread.task_result() {
+                self.end_task(state, id, result);
+            }
+            return;
+        }
         let is_quiet = thread.is_quiet();
         // One that's connected but lacks T3 Code's tools looks for them again at the next message.
         let looks_again = thread.lacks_tools && self.t3().connection.is_some();
@@ -1037,30 +1207,7 @@ impl Provider for Direct {
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {
         async move {
             let changes = self.changes.subscribe();
-            let (id, run) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-            let now = Timestamp::now().to_string();
-            let saved = Saved {
-                id: id.clone(),
-                title: new.title.into(),
-                folder: new.folder.into(),
-                model: new.model.into(),
-                created_at: now.clone(),
-                updated_at: now,
-                archived: false,
-                has_begun: false,
-                conversation: None,
-                told: Told::new(),
-                delivered: None,
-                pending: None,
-                runs: vec![],
-                messages: vec![],
-            };
-            {
-                let mut state = self.lock();
-                state.threads.insert(id.clone(), Thread::new(saved));
-                self.begin(&mut state, &id, run.clone(), new.message.into(), vec![]);
-            }
-            let started = Started { thread_id: id, run_id: Some(run) };
+            let started = self.start_thread(new, None);
             self.opened(&started, changes).await?;
             Ok(started)
         }

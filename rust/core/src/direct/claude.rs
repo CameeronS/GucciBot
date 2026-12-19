@@ -127,13 +127,23 @@ impl Agent for Claude {
                 program.args(["--effort", effort]);
             }
             // The user's own settings may allow more than a bot should do by itself.
-            program.args(["--strict-mcp-config", "--setting-sources", "project", "--permission-mode", "manual"]);
-            program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
+            program.args(["--strict-mcp-config", "--permission-mode", "manual"]);
+            if tools.is_some() {
+                program.args(["--setting-sources", "project"]);
+                program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
+            } else {
+                program.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+                program.args(["--safe-mode", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands"]);
+                // Manual mode alone lets some commands and file reads through without asking.
+                let ask = ["Read", "Glob", "Grep", "Bash", "Write", "Edit"];
+                program.arg(format!("--tools={}", ask.join(",")));
+                program.arg("--settings").arg(json!({"permissions": {"ask": ask}}).to_string());
+            }
             // A bot asks in its own words.
             program.arg("--disallowedTools=AskUserQuestion");
             let (commands, orders) = unbounded_channel();
             let (happened, happenings) = unbounded_channel();
-            let (running, _) = Running::start(program, conversation.clone(), Some(tools), happened).await?;
+            let (running, _) = Running::start(program, conversation.clone(), tools, happened).await?;
             tokio::spawn(running.run(orders));
             Ok(Session { conversation, commands, happenings })
         }
