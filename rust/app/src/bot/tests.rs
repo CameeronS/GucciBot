@@ -5,6 +5,7 @@
 mod direct;
 mod labels;
 mod pretend;
+mod queue;
 mod rehearsal;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
@@ -140,10 +141,11 @@ impl Threads {
                     let sent = self.sent.lock().unwrap();
                     sent.iter().filter(|(to, _)| *to == thread).map(|(_, message)| message.clone()).collect()
                 };
-                let (mut items, mut status) = (vec![], "completed");
+                let (mut items, mut runs, mut status) = (vec![], vec![], "completed");
                 for (message, run) in messages.iter().zip(1..) {
                     let reply = (self.script.lock().unwrap())(&thread, message);
                     status = reply.1;
+                    runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
                     items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
                 }
@@ -156,7 +158,7 @@ impl Threads {
                 if let Some(work) = work {
                     state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
                 }
-                json!({"thread": state, "items": items})
+                json!({"thread": state, "items": items, "recentRuns": runs})
             }
             "t3_thread_list" => {
                 self.looks.fetch_add(1, SeqCst);
@@ -393,8 +395,8 @@ impl World {
 
     fn submit(&self, text: &str) {
         let bot = self.bot().view().roster.current().id.clone();
-        self.act(Act::Type { bot, text: text.into() });
-        self.act(Act::Submit);
+        self.act(Act::Type { bot: bot.clone(), text: text.into() });
+        self.act(Act::Submit { bot });
     }
 
     /// Types this and waits until the bot is done with it.
@@ -597,7 +599,7 @@ async fn a_failed_send_keeps_the_draft() {
     assert!(view.can_submit() && view.lines.is_empty());
 
     world.threads.is_failing.store(false, SeqCst);
-    world.act(Act::Submit);
+    world.act(Act::Submit { bot: "first".into() });
     let view = world.wait("the answer", |view| view.can_submit() && view.lines.len() == 2).await;
     assert_eq!((texts(&view), &view.problem), (vec!["Are you there?", "Here."], &None));
 }
