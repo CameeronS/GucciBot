@@ -9,6 +9,12 @@ const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
 const runners = { t3Code: "T3 Code", claude: "Claude Code", codex: "Codex" };
+/** What bots may do on this computer without asking, and what that means. The check is a model's, so never a promise. */
+const computers = {
+  askEveryTime: ["Ask every time", "Bots ask before every command, showing the exact command, unless you chose Always allow for it."],
+  alwaysAllow: ["Always allow", "A quick model check lets routine commands through and asks about the rest. Ask first rules still ask. It’s a judgment, not a guarantee."],
+  neverAllow: ["Never allow", "Bots can’t run commands or change files on this computer."],
+};
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
@@ -71,6 +77,15 @@ const General = ({ view, version, speech }) => html`
       </${Choice}>
       ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
       ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
+    </section>
+    <h5>Computer</h5>
+    <section>
+      <${Choice} label="Commands and actions" value=${view.agents.computer} shown=${computers[view.agents.computer][0]}
+        onChange=${(computer) => act("chooseComputer", { computer })}>
+        ${Object.entries(computers).map(([id, [name]]) => html`<option value=${id}>${name}</option>`)}
+      </${Choice}>
+      <div class="row about">${computers[view.agents.computer][1]}</div>
+      <div class="row about">Applies when bots run with Claude Code or Codex. With T3 Code, T3 Code asks.</div>
     </section>`}
   <h5>T3 Code</h5>
   <section>

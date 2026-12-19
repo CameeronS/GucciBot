@@ -1,7 +1,9 @@
 // A bot's rules: the button in the chat's header, the panel it opens, and the card for a change the bot proposed.
+// Some rules are what the user always allows a bot to do. The bot never reads those, and they can't be edited.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
 import { Icon } from "./icons.js";
+import { Shown } from "./parts.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
@@ -35,6 +37,7 @@ export function Proposal({ proposed, bot }) {
 export function Rules({ view, bot, onClose }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
   const field = useRef(), [text, setText] = useState("");
+  const rules = bot.rules.filter((rule) => !rule.allows), allowed = bot.rules.filter((rule) => rule.allows);
   useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
   const add = (event) => {
     event.preventDefault();
@@ -44,17 +47,35 @@ export function Rules({ view, bot, onClose }) {
   };
   return html`<section class="rules" id="rules" aria-label=${`${bot.name}’s rules`}>
     <div class="rules-head">
-      <div><h2>Rules</h2><p>${bot.name} follows these in every message, over its job.</p></div>
+      <div><h2>Rules</h2><p>${bot.name} follows these in every message, over its job. A rule like “Ask before deleting files” makes it ask you first.</p></div>
       <button class="tool" aria-label="Close Rules" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
     ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
-    ${bot.rules.length ? html`<ul>${bot.rules.map((rule) => html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`
+    ${rules.length ? html`<ul>${rules.map((rule) => html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`
       : html`<p class="empty">Rules are things ${bot.name} should always or never do, whatever its job.</p>`}
     <form class="add-rule" onSubmit=${add}>
       <input ref=${field} value=${text} placeholder="Add a rule" aria-label="New rule" maxlength="500" onInput=${(event) => setText(event.target.value)} />
       <button class="push large default" disabled=${!text.trim()}>Add</button>
     </form>
+    ${allowed.length > 0 && html`
+      <h3>Always allowed</h3>
+      <p class="allowed">What you chose Always allow for. ${bot.name} doesn’t ask first, unless a rule says to.</p>
+      <ul aria-label="Always allowed">${allowed.map((rule) => html`<${Allowed} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`}
   </section>`;
+}
+
+/** What the user always allows. It can be switched off or removed, but not edited. */
+function Allowed({ rule, bot }) {
+  const { id, text, isOn } = rule;
+  return html`<li class=${isOn ? "" : "off"}>
+    <input type="checkbox" role="switch" checked=${isOn} aria-label=${`${isOn ? "Turn off" : "Turn on"}: ${text}`}
+      onChange=${(event) => act("switchRule", { id: bot.id, rule: id, isOn: event.target.checked })} />
+    <div>
+      <span class="rule-text fixed selectable"><${Shown} text=${text} /></span>
+      <small>${byline(rule, bot)}</small>
+    </div>
+    <button class="tool" aria-label=${`Remove: ${text}`} title="Remove" onClick=${() => act("removeRule", { id: bot.id, rule: id })}><${Icon} name="cross" size=${11} /></button>
+  </li>`;
 }
 
 function Rule({ rule, bot }) {
