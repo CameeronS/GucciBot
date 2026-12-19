@@ -105,6 +105,125 @@ async fn typed_text_and_images_are_one_turn() {
 }
 
 #[tokio::test]
+async fn earlier_pages_join_split_replies_and_skip_activity_without_repeating_the_boundary() {
+    let server = TestServer::scripted(|request| {
+        if request.tool() != "t3_thread_read" {
+            return None;
+        }
+        let (items, earlier) = match request.args()["beforePosition"].as_i64() {
+            None => (json!([
+                {"type":"assistant_message","position":10,"runId":"b","text":"Second answer"},
+                {"type":"user_message","position":8,"runId":"b","text":"Second"},
+                {"type":"assistant_message","position":7,"runId":"a","text":"First answer"}
+            ]), 7),
+            Some(7) => (json!([
+                {"type":"tool_call","position":5},
+                {"type":"assistant_message","position":7,"runId":"a","text":"First answer"}
+            ]), 5),
+            Some(5) => (json!([
+                {"type":"user_message","position":1,"runId":"setup","text":"You are T3Bot, a voice assistant that runs tests."},
+                {"type":"assistant_message","position":2,"runId":"setup","text":"Ready."},
+                {"type":"user_message","position":4,"runId":"a","text":"First"}
+            ]), 1),
+            _ => panic!("read past the end"),
+        };
+        result(json!({"thread":{"status":"completed"},"items":items,"hasMore":earlier != 7,"earlierPosition":(earlier > 1).then_some(earlier)}))
+    }).await;
+    let bot = bot(&server).elsewhere(Some("pc".into()));
+    let latest = bot.history_page().await.unwrap();
+    assert_eq!(texts(&latest.lines), ["Second", "Second answer"]);
+    assert_eq!(server.calls("t3_thread_read").len(), 1);
+    let older = bot.earlier(&latest.earlier.unwrap()).await.unwrap();
+    assert_eq!(texts(&older.lines), ["First", "First answer"]);
+    assert!(older.earlier.is_none());
+    let calls = server.calls("t3_thread_read");
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|call| call.args()["environmentId"] == "pc" && call.args()["threadId"] == "chat"));
+}
+
+#[tokio::test]
+async fn a_follow_up_at_the_read_boundary_stays_with_its_run() {
+    let server = TestServer::scripted(|request| {
+        let latest = request.args()["beforePosition"].is_null();
+        let items = if latest {
+            json!([
+                {"type":"user_message","position":3,"runId":"a","text":"Follow up"},
+                {"type":"assistant_message","position":4,"runId":"a","text":"Answer"},
+                {"type":"user_message","position":5,"runId":"b","text":"Next"}
+            ])
+        } else {
+            json!([{"type":"user_message","position":1,"runId":"a","text":"Start"}])
+        };
+        result(json!({"thread":{"status":"completed"},"items":items,"earlierPosition":latest.then_some(3)}))
+    })
+    .await;
+    let bot = bot(&server);
+    let page = bot.history_page().await.unwrap();
+    assert_eq!(texts(&page.lines), ["Next"]);
+    let older = bot.earlier(&page.earlier.unwrap()).await.unwrap();
+    assert_eq!(texts(&older.lines), ["Start", "Follow up", "Answer"]);
+    assert!(older.earlier.is_none());
+}
+
+#[tokio::test]
+async fn empty_and_stalled_pages_stop_even_when_the_server_claims_more() {
+    let server = TestServer::scripted(|request| {
+        if request.tool() != "t3_thread_read" {
+            return None;
+        }
+        let items = json!([
+            {"type":"user_message","position":2,"runId":"r","text":"You are T3Bot, a voice assistant that runs tests."},
+            {"type":"assistant_message","position":3,"runId":"r","text":"Ready."}
+        ]);
+        result(json!({"thread":{"status":"completed"},"items":items,"earlierPosition":2,"hasMore":true}))
+    })
+    .await;
+    let page = bot(&server).history_page().await.unwrap();
+    assert!(page.lines.is_empty() && page.earlier.is_none());
+    assert_eq!(server.calls("t3_thread_read").len(), 2);
+}
+
+#[tokio::test]
+async fn a_page_can_hold_one_oversized_turn_and_the_previous_provider_ends_with_the_switch() {
+    use t3bot_core::handoff::{PROBLEM, Part, Past};
+    let server = TestServer::scripted(|request| {
+        if request.tool() != "t3_thread_read" {
+            return None;
+        }
+        result(json!({"thread":{"status":"completed"},"items":[
+            {"type":"user_message","runId":"q","text":"Question","updatedAt":"2026-02-01T00:00:00Z"},
+            {"type":"assistant_message","runId":"q","text":"x".repeat(70_000)}
+        ]}))
+    })
+    .await;
+    let parked = Part {
+        thread: "claude".into(),
+        runner: "Claude".into(),
+        first: 10,
+        messages: (0..40)
+            .flat_map(|i| {
+                let run = i.to_string();
+                [message("user", &run, &run), message(PROBLEM, &run, "problem")]
+            })
+            .collect(),
+    };
+    let bot =
+        bot(&server).with_past(Past { runner: "T3 Code".into(), others: Arc::new(move |_| vec![parked.clone()]), kept: None });
+    let latest = bot.history_page().await.unwrap();
+    assert_eq!(texts(&latest.lines), ["Question", &"x".repeat(70_000)]);
+    let older = bot.earlier(&latest.earlier.unwrap()).await.unwrap();
+    let mut all = bot.earlier(&older.earlier.unwrap()).await.unwrap();
+    assert!(all.earlier.is_none());
+    all.lines.extend(older.lines);
+    assert_eq!(all.lines.pop().unwrap().kind, brain::Kind::Moved("T3 Code".into()));
+    assert_eq!(all.lines.len(), 80);
+    for (i, pair) in all.lines.as_chunks::<2>().0.iter().enumerate() {
+        assert_eq!(texts(pair), [i.to_string(), "problem".to_owned()]);
+    }
+    assert_eq!(server.calls("t3_thread_read").len(), 1);
+}
+
+#[tokio::test]
 async fn history_keeps_images_with_their_caption_and_bot() {
     let server = TestServer::start().await;
     let (bot, photo) = (bot(&server), image("one"));
@@ -1336,4 +1455,22 @@ async fn a_steer_without_an_acknowledgement_is_never_retried() {
         "{heard:?}"
     );
     assert_eq!(server.sends().len(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_command_line_has_no_earlier_position() {
+    let (folder, t3) = fake_t3();
+    std::fs::write(
+        &t3,
+        r#"#!/bin/sh
+echo '{"thread":{"status":"completed"},"messages":[{"role":"user","text":"only"}],"hasMore":true,"earlierPosition":5}'
+"#,
+    )
+    .unwrap();
+    let client = T3Client::new(Some(t3)).unwrap();
+    let brain = Brain::new(client, model(), Some("bot".into()), None, "Bot", "", folder.path().into());
+    let page = brain.history_page().await.unwrap();
+    assert_eq!(texts(&page.lines), ["only"]);
+    assert!(page.earlier.is_none());
 }

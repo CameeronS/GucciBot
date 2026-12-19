@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use futures_util::future::BoxFuture;
 
 use crate::{
-    Result,
+    Error, Result,
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{Question, Snapshot, Started},
@@ -37,6 +37,16 @@ pub trait Provider: Send + Sync {
     /// How the thread is doing, with its latest messages.
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>>;
 
+    /// Older messages for display. A provider with only a latest snapshot stops there.
+    fn read<'a>(&'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>) -> BoxFuture<'a, Result<MessagePage>> {
+        Box::pin(async move {
+            if before.is_some() {
+                return Err(Error::new("This connection can't load older messages."));
+            }
+            Ok(MessagePage { snapshot: self.show(thread, limit).await?, earlier: None })
+        })
+    }
+
     /// What the thread is waiting for the user to answer. Approvals aren't among them.
     fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>>;
 
@@ -50,6 +60,18 @@ pub trait Provider: Send + Sync {
     fn with_connection(&self, _connection: Option<T3Connection>) -> Option<Arc<dyn Provider>> {
         None
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Before {
+    Position(i64),
+    #[cfg(feature = "direct")]
+    Saved(usize),
+}
+
+pub struct MessagePage {
+    pub snapshot: Snapshot,
+    pub earlier: Option<Before>,
 }
 
 pub enum Continuation {

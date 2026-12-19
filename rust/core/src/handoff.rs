@@ -27,7 +27,7 @@ pub const BUDGET_WITH_IMAGES: usize = 12_000;
 pub const PROBLEM: &str = "problem";
 /// What the user knows T3 Code by.
 pub const T3_CODE: &str = "T3 Code";
-/// How many of the last messages of each conversation the user gets to see.
+/// How many recent messages to read for a digest or a provider handoff.
 pub const SHOWN: usize = 60;
 /// How many messages of T3 Code's conversation are kept here.
 const MOST_KEPT: usize = 400;

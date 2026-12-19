@@ -19,7 +19,7 @@ use crate::{
     connection::{Mode, T3Connection, unreadable},
     orders::ThreadRef,
     place,
-    provider::{Capabilities, NewThread, Provider},
+    provider::{Before, Capabilities, MessagePage, NewThread, Provider},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -263,6 +263,25 @@ impl Provider for T3Client {
 
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>> {
         self.show(thread, messages).boxed()
+    }
+
+    fn read<'a>(&'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>) -> BoxFuture<'a, Result<MessagePage>> {
+        async move {
+            let position = match before {
+                Some(Before::Position(at)) => Some(at),
+                None => None,
+                #[cfg(feature = "direct")]
+                _ => return Err(Error::new("This conversation has changed.")),
+            };
+            if let Some(connection) = &self.connection {
+                return connection.read(&thread.id, limit, thread.environment.as_deref(), position).await;
+            }
+            if position.is_some() {
+                return Err(Error::new("Connect to T3 Code in Settings to load older messages."));
+            }
+            Ok(MessagePage { snapshot: self.show(thread, limit).await?, earlier: None })
+        }
+        .boxed()
     }
 
     fn questions<'a>(&'a self, thread: &'a ThreadRef) -> BoxFuture<'a, Result<Vec<Question>>> {

@@ -23,6 +23,7 @@ use crate::{
     chat_image::{ChatImage, MAX_COUNT},
     client::{Asked, Message, Question, Run, Snapshot, Started, ThreadState},
     place::COMPUTER,
+    provider::{Before, MessagePage},
 };
 
 /// How a message reaches a thread that is busy.
@@ -319,6 +320,7 @@ impl T3Connection {
 struct ReadResult {
     thread: ThreadState,
     items: Vec<Item>,
+    earlier_position: Option<i64>,
     #[serde(default)]
     recent_runs: Vec<Run>,
 }
@@ -422,24 +424,49 @@ impl T3Connection {
     }
 
     pub async fn show(&self, thread: &str, messages: usize, environment: Option<&str>) -> Result<Snapshot> {
-        let arguments = json!({"threadId": thread, "limit": messages, "runLimit": 10, "maxCharsPerItem": 20_000});
+        Ok(self.read(thread, messages, environment, None).await?.snapshot)
+    }
+
+    pub(crate) async fn read(
+        &self, thread: &str, messages: usize, environment: Option<&str>, before: Option<i64>,
+    ) -> Result<MessagePage> {
+        let mut arguments = json!({"threadId": thread, "limit": messages, "runLimit": 10, "maxCharsPerItem": 20_000});
+        if let Some(position) = before {
+            arguments["beforePosition"] = position.into();
+        }
         let read: ReadResult = self.call("t3_thread_read", place(environment, arguments)).await?;
-        let messages = read.items.into_iter().filter_map(|item| {
-            let role = match item.r#type.as_str() {
-                "user_message" => "user",
-                "assistant_message" => "assistant",
-                _ => return None,
-            };
-            Some(Message {
-                // T3 Code only says when a message was last changed, which for one of the user's is when it was sent.
-                created_at: item.created_at.or(item.updated_at),
-                role: role.into(),
-                run_id: item.run_id,
-                text: item.text.unwrap_or_default(),
-                position: item.position,
+        // hasMore points forward, even on a backward read. Only earlierPosition goes back.
+        let earlier = read.earlier_position.filter(|&at| at > 0 && before.is_none_or(|end| at < end));
+        let mut messages: Vec<_> = read
+            .items
+            .into_iter()
+            .filter_map(|item| {
+                if let (Some(at), Some(end)) = (item.position, before)
+                    && at >= end
+                {
+                    return None;
+                }
+                let role = match item.r#type.as_str() {
+                    "user_message" => "user",
+                    "assistant_message" => "assistant",
+                    _ => return None,
+                };
+                Some(Message {
+                    // T3 Code only says when a message was last changed, which for one of the user's is when it was sent.
+                    created_at: item.created_at.or(item.updated_at),
+                    role: role.into(),
+                    run_id: item.run_id,
+                    text: item.text.unwrap_or_default(),
+                    position: item.position,
+                })
             })
-        });
-        Ok(Snapshot { thread: read.thread, messages: messages.collect(), runs: read.recent_runs })
+            .collect();
+        if messages.iter().all(|message| message.position.is_some()) {
+            messages.sort_by_key(|message| message.position);
+            messages.dedup_by_key(|message| message.position);
+        }
+        let snapshot = Snapshot { thread: read.thread, messages, runs: read.recent_runs };
+        Ok(MessagePage { snapshot, earlier: earlier.map(Before::Position) })
     }
 
     pub async fn questions(&self, thread: &str, environment: Option<&str>) -> Result<Vec<Question>> {

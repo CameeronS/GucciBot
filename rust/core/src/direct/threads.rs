@@ -31,7 +31,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
-    provider::{Capabilities, Continuation, NewThread, Provider},
+    provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
 };
 
 const QUEUED: &str = "queued";
@@ -277,7 +277,7 @@ impl Thread {
         Part { thread: id.clone(), runner: super::known_as(&model.provider).into(), first: 0, messages: messages.collect() }
     }
 
-    fn snapshot(&self, messages: usize) -> Snapshot {
+    fn page(&self, limit: usize, before: Option<usize>) -> MessagePage {
         let runs = &self.saved.runs;
         let thread = ThreadState {
             status: runs.last().map_or("idle", |run| &run.status).into(),
@@ -290,7 +290,9 @@ impl Thread {
             pending_background_tasks: Some(vec![IgnoredAny; self.background]),
         };
         let all = &self.saved.messages;
-        let messages = all[all.len().saturating_sub(messages)..]
+        let end = before.unwrap_or(all.len()).min(all.len());
+        let start = end.saturating_sub(limit);
+        let messages = all[start..end]
             .iter()
             .map(|said| Message {
                 created_at: said.created_at.clone(),
@@ -301,7 +303,8 @@ impl Thread {
             })
             .collect();
         let runs = runs.iter().rev().take(10).map(|run| client::Run { run_id: run.id.clone(), status: run.status.clone() });
-        Snapshot { thread, messages, runs: runs.collect() }
+        let snapshot = Snapshot { thread, messages, runs: runs.collect() };
+        MessagePage { snapshot, earlier: (start > 0).then_some(Before::Saved(start)) }
     }
 }
 
@@ -1016,16 +1019,25 @@ impl Provider for Direct {
     }
 
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>> {
+        async move { Ok(self.read(thread, messages, None).await?.snapshot) }.boxed()
+    }
+
+    fn read<'a>(&'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>) -> BoxFuture<'a, Result<MessagePage>> {
         async move {
             if !self.is_own(thread) {
-                return self.t3().show(thread, messages).await;
+                return self.t3().read(thread, limit, before).await;
             }
+            let end = match before {
+                Some(Before::Saved(end)) => Some(end),
+                None => None,
+                _ => return Err(Error::new("This conversation has changed.")),
+            };
             let mut state = self.lock();
             let found = state.thread(&thread.id)?;
             match &found.refusal {
                 // What was said is still here, but a bot can't go on without the agent's side of it.
                 Some(gone @ Error::MissingThread(_)) => Err(gone.clone()),
-                _ => Ok(found.snapshot(messages)),
+                _ => Ok(found.page(limit, end)),
             }
         }
         .boxed()
