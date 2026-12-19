@@ -873,7 +873,15 @@ mod tests {
 
         let mut view = three().3;
         let added_by = t3bot_core::rules::Author::Bot("Potato".into());
-        let rule = Rule { id: "r1".into(), text: "Never push to main".into(), is_on: false, added_by, added_at: 5, allows: None };
+        let rule = Rule {
+            id: "r1".into(),
+            text: "Never push to main".into(),
+            is_on: false,
+            added_by,
+            added_at: 5,
+            allows: None,
+            kind: None,
+        };
         view.roster.current_mut().rules = vec![rule];
         view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: "Should I?".into() });
         let shown = json!(view);

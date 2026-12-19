@@ -302,7 +302,7 @@ mod tests {
     }
 
     fn rule(text: &str) -> Rule {
-        Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None }
+        Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
     }
 
     fn check(verdict: Verdict, ask_first: Option<&str>) -> Option<Result<Judgment, String>> {

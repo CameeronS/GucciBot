@@ -221,6 +221,7 @@ pub fn shots() -> Vec<Shot> {
         added_by,
         added_at,
         allows: None,
+        kind: None,
     };
     let rules = || {
         vec![

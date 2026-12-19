@@ -42,6 +42,7 @@ pub fn verb<R>(change: &Change<R>) -> (&'static str, &'static str) {
         Change::Remove { .. } => ("removing", "remove"),
         Change::Switch { is_on: true, .. } => ("turning on", "turn on"),
         Change::Switch { is_on: false, .. } => ("turning off", "turn off"),
+        Change::Kind { .. } => ("moving", "move"),
     }
 }
 
@@ -54,6 +55,7 @@ pub fn doing(change: &Change<String>, rules: &[Rule]) -> String {
         Change::Edit { rule, text } => format!("Changing {} to “{text}”", named(rule)),
         Change::Remove { rule } => format!("Removing {}", named(rule)),
         Change::Switch { rule, is_on } => format!("Turning {} {}", named(rule), if *is_on { "on" } else { "off" }),
+        Change::Kind { rule, kind } => format!("Making {} {}", named(rule), kind.named()),
     }
 }
 
@@ -64,6 +66,8 @@ pub fn written(change: &Change<usize>) -> String {
         Change::Edit { rule, text } => format!("(rule edit {rule}: {text})"),
         Change::Remove { rule } => format!("(rule remove {rule})"),
         Change::Switch { rule, is_on } => format!("(rule {} {rule})", if *is_on { "on" } else { "off" }),
+        // Bots can't write it, so this only says what it is.
+        Change::Kind { rule, kind } => format!("(rule {rule}: {})", kind.named()),
     }
 }
 
@@ -75,6 +79,7 @@ pub fn wanted(change: &Change<usize>) -> String {
         Change::Edit { rule, text } => format!("change its rule {rule} to “{text}”"),
         Change::Remove { rule } => format!("remove its rule {rule}"),
         Change::Switch { rule, is_on } => format!("turn its rule {rule} {}", if *is_on { "on" } else { "off" }),
+        Change::Kind { rule, kind } => format!("make its rule {rule} {}", kind.named()),
     };
     format!("to change its rules: {what}")
 }
@@ -83,7 +88,9 @@ pub fn wanted(change: &Change<usize>) -> String {
 pub fn number(change: &Change<usize>) -> Option<usize> {
     match change {
         Change::Add { .. } => None,
-        Change::Edit { rule, .. } | Change::Remove { rule } | Change::Switch { rule, .. } => Some(*rule),
+        Change::Edit { rule, .. } | Change::Remove { rule } | Change::Switch { rule, .. } | Change::Kind { rule, .. } => {
+            Some(*rule)
+        }
     }
 }
 
@@ -92,7 +99,7 @@ mod tests {
     use super::*;
 
     fn rule(id: &str, text: &str) -> Rule {
-        Rule { id: id.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None }
+        Rule { id: id.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
     }
 
     #[test]
