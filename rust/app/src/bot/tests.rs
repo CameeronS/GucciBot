@@ -140,10 +140,11 @@ impl Threads {
                     let sent = self.sent.lock().unwrap();
                     sent.iter().filter(|(to, _)| *to == thread).map(|(_, message)| message.clone()).collect()
                 };
-                let (mut items, mut status) = (vec![], "completed");
+                let (mut items, mut runs, mut status) = (vec![], vec![], "completed");
                 for (message, run) in messages.iter().zip(1..) {
                     let reply = (self.script.lock().unwrap())(&thread, message);
                     status = reply.1;
+                    runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
                     items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
                 }
@@ -156,7 +157,7 @@ impl Threads {
                 if let Some(work) = work {
                     state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
                 }
-                json!({"thread": state, "items": items})
+                json!({"thread": state, "items": items, "recentRuns": runs})
             }
             "t3_thread_list" => {
                 self.looks.fetch_add(1, SeqCst);

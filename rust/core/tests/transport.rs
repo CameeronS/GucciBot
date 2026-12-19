@@ -146,7 +146,7 @@ async fn tools_get_the_arguments_they_know() {
     assert_eq!(seen, [("user", "Now"), ("assistant", "Received.")]);
     assert_eq!(
         server.calls("t3_thread_read")[0].args(),
-        json!({"threadId": "chat", "limit": 5, "runLimit": 1, "maxCharsPerItem": 20_000, "environmentId": "other"})
+        json!({"threadId": "chat", "limit": 5, "runLimit": 10, "maxCharsPerItem": 20_000, "environmentId": "other"})
     );
     server.connection().organize("chat", "archive").await.unwrap();
     assert_eq!(server.calls("t3_thread_organize")[0].args(), json!({"threadId": "chat", "action": "archive"}));

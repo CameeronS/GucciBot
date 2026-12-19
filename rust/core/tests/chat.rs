@@ -2,7 +2,10 @@
 
 mod support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use serde_json::{Value, json};
 use support::{Request, TestServer, image};
@@ -613,6 +616,64 @@ async fn a_sleeping_bot_is_woken_and_an_awake_one_left_alone() {
     bot.wake_if_asleep().await;
     assert_eq!(messages(&server), ["(The user just started talking. Reply with only: ok)"]);
     assert_eq!(bot.history().await, Ok(vec![]));
+}
+
+/// The look at a thread on another computer takes a moment, and the user's words may overtake it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_that_hears_the_user_meanwhile_isnt_woken_after_them() {
+    const READY: usize = 1;
+    const LOOKING: usize = 2;
+    const SENT: usize = 3;
+    let (step, is_step) = (Arc::new(AtomicUsize::new(0)), |step: &AtomicUsize, it| step.load(Ordering::SeqCst) == it);
+    let shared = step.clone();
+    let server = TestServer::scripted(move |request| {
+        if request.tool() == "t3_thread_send" {
+            shared.store(SENT, Ordering::SeqCst);
+        } else if request.args()["limit"] == 1 && is_step(&shared, READY) {
+            shared.store(LOOKING, Ordering::SeqCst);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !is_step(&shared, SENT) && std::time::Instant::now() < until {
+                tokio::task::block_in_place(|| std::thread::sleep(std::time::Duration::from_millis(5)));
+            }
+        }
+        None
+    })
+    .await;
+    let bot = bot(&server).elsewhere(Some("mac".into()));
+    bot.prepare().await.unwrap();
+    step.store(READY, Ordering::SeqCst);
+    let hears = async {
+        while !is_step(&step, LOOKING) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await
+    };
+    let (_, outcome) = tokio::join!(bot.wake_if_asleep(), hears);
+    assert_eq!(outcome.unwrap().speech(), "Received.");
+    assert_eq!(messages(&server), ["Hi"]);
+}
+
+/// Another computer talks in the same thread, so the thread's status isn't about this reply anymore.
+#[tokio::test]
+async fn a_reply_ends_even_when_another_message_came_after_it() {
+    for (status, ending) in [("completed", Ending::Finished), ("failed", Ending::Stopped)] {
+        let looks = AtomicUsize::new(0);
+        let server = TestServer::scripted(move |request| {
+            if !is_following(request) {
+                return None;
+            }
+            let now = if looks.fetch_add(1, Ordering::SeqCst) == 0 { "running" } else { status };
+            let runs = json!([{"runId": "later", "status": "queued"}, {"runId": "turn", "status": now}]);
+            let items = json!([{"type": "assistant_message", "runId": "turn", "text": "On it."}]);
+            result(json!({"thread": {"status": "running", "latestRunId": "later"}, "recentRuns": runs, "items": items}))
+        })
+        .await;
+        let bot = bot(&server);
+        let ask = bot.ask("Hi", &Input::Spoken, Context::default(), |_| ());
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.expect("it ended").unwrap();
+        assert_eq!((outcome.ending, outcome.speech().as_str()), (ending, "On it."));
+        assert_eq!(server.calls("t3_thread_read").iter().filter(|call| is_following(call)).count(), 2);
+    }
 }
 
 /// The app runs these in the background, on any thread.
