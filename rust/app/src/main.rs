@@ -47,6 +47,11 @@ fn act(bot: State<Bot>, act: Act) {
 }
 
 #[tauri::command]
+async fn round_skills(app: AppHandle) -> Vec<bot::RoundSkill> {
+    app.state::<Bot>().round_skills().await
+}
+
+#[tauri::command]
 fn open_window(app: AppHandle, what: &str) {
     if what == "settings" { windows::settings(&app) } else { windows::chat(&app) }
 }
@@ -239,6 +244,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             view,
             act,
+            round_skills,
             open_window,
             open_bar_menu,
             close_bar,

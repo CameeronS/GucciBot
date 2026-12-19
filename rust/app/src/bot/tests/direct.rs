@@ -862,6 +862,71 @@ async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn round_skills_follow_the_selected_runner_and_use_the_same_file_as_the_task() {
+    let world = world().await;
+    let home = world.folder.path().join("home");
+    write(home.join(".agents/skills/shared/SKILL.md"), "# Shared skill\n\nDo the work.");
+    write(home.join(".agents/skills/check/SKILL.md"), "Shared instructions.");
+    write(
+        home.join(".claude/skills/check/SKILL.md"),
+        "---\nname: alias\ndescription: \"Check: the files.\"\n---\nClaude instructions.",
+    );
+    write(
+        home.join(".codex/skills/clean_up/SKILL.md"),
+        "---\r\ndescription: >-\r\n  Remove\r\n  temp files.\r\nname: clean\r\n---\r\nCodex instructions.",
+    );
+    assert!(world.bot().round_skills().await.is_empty());
+    run_with(&world, Runner::Claude).await;
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "check", "description": "Check: the files."},
+            {"name": "shared", "description": "Shared skill"}
+        ])
+    );
+    let task = add_task(&world, "/check dry-run").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    world.wait("task report", |v| v.roster.current().rounds[0].result == "Claude here.").await;
+    let sent = world.read("claude.said");
+    assert!(sent.contains("Claude instructions.") && sent.contains("/check dry-run"));
+    assert!(!sent.contains("Shared instructions."));
+    run_with(&world, Runner::Codex).await;
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "check", "description": "Shared instructions."},
+            {"name": "clean_up", "description": "Remove temp files."},
+            {"name": "shared", "description": "Shared skill"}
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn round_skills_skip_unusable_files_and_refresh_on_request() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let home = world.folder.path().join("home");
+    let folder = home.join(".claude/skills");
+    write(folder.join("missing/other.md"), "Other file");
+    write(folder.join("not.valid/SKILL.md"), "Invalid token.");
+    write(folder.join("empty/SKILL.md"), "  \n ");
+    write(folder.join("bad/SKILL.md"), [0xff]);
+    write(folder.join("large/SKILL.md"), "x".repeat(65537));
+    write(home.join(".agents/skills/large/SKILL.md"), "Shadowed.");
+    fs::create_dir_all(folder.join("directory/SKILL.md")).unwrap();
+    assert!(world.bot().round_skills().await.is_empty());
+    write(folder.join("large/SKILL.md"), "y".repeat(65536));
+    write(folder.join("fallback/SKILL.md"), "---\ndescription: ''\nname: alias\n---\n\nRead the report.\nMore instructions.");
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "fallback", "description": "Read the report."},
+            {"name": "large", "description": format!("{}…", "y".repeat(240))}
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
     let mut world = world().await;
     run_with(&world, Runner::Claude).await;

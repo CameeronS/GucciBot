@@ -1,9 +1,27 @@
-use std::rc::Rc;
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use super::{Bots, Round, now};
+use crate::bot::{Bot, RoundSkill, elsewhere};
 use crate::view::Attention;
 
 pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code or Codex in Settings to run tasks.";
+
+impl Bot {
+    pub(crate) async fn round_skills(&self) -> Vec<RoundSkill> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.run(move |bots| {
+            _ = send.send(bots.task_runner().map(|runner| (bots.setup.home.clone(), runner)));
+        });
+        let Ok(Some((home, runner))) = receive.await else { return vec![] };
+        elsewhere(move || installed_skills(&home, runner)).await
+    }
+}
 
 impl Bots {
     pub(super) fn task_runner(&self) -> Option<&'static str> {
@@ -138,9 +156,7 @@ impl Bots {
 }
 
 #[cfg(feature = "direct")]
-fn skill_instructions(task: &str, home: &std::path::Path, runner: &str) -> Result<String, String> {
-    use std::{fs::File, io::Read};
-
+fn skill_instructions(task: &str, home: &Path, runner: &str) -> Result<String, String> {
     let lower = task.trim().to_lowercase();
     let name = if let Some(slash) = lower.strip_prefix('/') {
         slash.split_whitespace().next()
@@ -153,12 +169,24 @@ fn skill_instructions(task: &str, home: &std::path::Path, runner: &str) -> Resul
     };
     let Some(name) = name else { return Ok(String::new()) };
     let name = name.split_whitespace().collect::<Vec<_>>().join("-");
+    let (file, body) = read_skill(home, runner, &name)?;
+    Ok(format!("\n\nUse the skill in {}:\n{body}", file.display()))
+}
+
+fn skill_roots(runner: &str) -> [&'static str; 2] {
+    [if runner == "Codex" { ".codex" } else { ".claude" }, ".agents"]
+}
+
+fn read_skill(home: &Path, runner: &str, name: &str) -> Result<(PathBuf, String), String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
         return Err("Use a skill name like free-disk-space.".into());
     }
-    let own = if runner == "Codex" { ".codex" } else { ".claude" };
-    for root in [own, ".agents"] {
-        let file = home.join(root).join("skills").join(&name).join("SKILL.md");
+    let roots = skill_roots(runner);
+    for root in roots {
+        let file = home.join(root).join("skills").join(name).join("SKILL.md");
+        if file.metadata().is_ok_and(|info| !info.is_file()) {
+            return Err(format!("Couldn’t open {name}. Expected a regular file."));
+        }
         let mut body = String::new();
         let mut input = match File::open(&file) {
             Ok(file) => file.take(65537),
@@ -169,7 +197,65 @@ fn skill_instructions(task: &str, home: &std::path::Path, runner: &str) -> Resul
         if body.len() > 65536 || body.trim().is_empty() {
             return Err(format!("The {name} skill must contain instructions of at most 64 KB."));
         }
-        return Ok(format!("\n\nUse the skill in {}:\n{body}", file.display()));
+        return Ok((file, body));
     }
-    Err(format!("Couldn’t find {name}/SKILL.md in ~/{own}/skills or ~/.agents/skills."))
+    Err(format!("Couldn’t find {name}/SKILL.md in ~/{}/skills or ~/.agents/skills.", roots[0]))
+}
+
+fn installed_skills(home: &Path, runner: &str) -> Vec<RoundSkill> {
+    let mut names = BTreeSet::new();
+    for root in skill_roots(runner) {
+        let Ok(entries) = fs::read_dir(home.join(root).join("skills")) else { continue };
+        for entry in entries.flatten() {
+            if let Ok(name) = entry.file_name().into_string() {
+                names.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let (_, body) = read_skill(home, runner, &name).ok()?;
+            Some(RoundSkill { name, description: skill_description(&body) })
+        })
+        .collect()
+}
+
+fn skill_description(body: &str) -> String {
+    let mut lines = body.trim_start_matches('\u{feff}').lines();
+    let mut description = String::new();
+    if lines.clone().next().is_some_and(|line| line.trim_end() == "---") {
+        lines.next();
+        let fields: Vec<_> = lines.by_ref().take_while(|line| line.trim_end() != "---").collect();
+        let mut header = fields.into_iter();
+        if let Some(value) = header.find_map(|line| line.strip_prefix("description:")) {
+            let value = value.trim();
+            if !matches!(value, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+                description.push_str(value);
+            }
+            for line in header.take_while(|line| line.is_empty() || line.starts_with(char::is_whitespace)) {
+                description.push(' ');
+                description.push_str(line.trim());
+            }
+        }
+    }
+    let value = description.trim();
+    let mut text = if let Some(quoted) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        quoted.replace("''", "'")
+    } else {
+        serde_json::from_str::<String>(value).unwrap_or_else(|_| value.to_owned())
+    };
+    if text.trim().is_empty() {
+        text = lines.map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().trim_start_matches('#').to_owned();
+    }
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return "No description provided.".into();
+    }
+    let mut chars = line.chars();
+    let mut summary: String = chars.by_ref().take(240).collect();
+    if chars.next().is_some() {
+        summary.push('…');
+    }
+    summary
 }

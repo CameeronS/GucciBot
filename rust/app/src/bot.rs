@@ -110,6 +110,12 @@ pub enum Attachment {
     Pasted { name: String, data: Vec<u8> },
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct RoundSkill {
+    name: String,
+    description: String,
+}
+
 /// The same bots however often it's cloned. Nothing here waits, so it's safe to call from any window.
 #[derive(Clone)]
 pub struct Bot {
