@@ -27,6 +27,7 @@ fn folder() -> PathBuf {
 }
 
 fn all_ears() -> Vec<(&'static str, Arc<dyn Ears>)> {
+    println!("before the ears, {}", memory());
     let start = Instant::now();
     let ears = load(&folder(), |_| {}).unwrap();
     println!("ears loaded in {:.1?}, {}", start.elapsed(), memory());
