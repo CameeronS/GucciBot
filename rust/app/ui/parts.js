@@ -5,6 +5,9 @@ import { faceColor } from "./face.js";
 import { Icon } from "./icons.js";
 
 export const isMac = navigator.platform.startsWith("Mac");
+
+/** Whether the bots themselves run outside T3 Code. */
+export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code";
 const root = document.documentElement.classList;
 root.add(isMac ? "mac" : "windows");
 

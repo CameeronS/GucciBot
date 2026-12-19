@@ -8,7 +8,7 @@ use t3bot_core::{
 };
 
 #[cfg(feature = "direct")]
-use crate::view::{Agents, Approval};
+use crate::view::{Agents, Approval, Runner};
 use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Theme, View};
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -270,7 +270,7 @@ pub fn shots() -> Vec<Shot> {
         const TALL: (u32, u32) = (470, 820);
         let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
-            agents: Agents { is_direct: true, found: found.map(Into::into), problem: problem.map(Into::into), approvals },
+            agents: Agents { runner: Runner::Claude, found: found.map(Into::into), problem: problem.map(Into::into), approvals },
             ..view
         };
         let ask = |at: usize, title: &str, tool: &str, input: &str, about: Option<&str>| Approval {
@@ -303,6 +303,9 @@ pub fn shots() -> Vec<Shot> {
         ];
         let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
         shot("direct", "settings", TALL, false, None, direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]));
+        let mut codex = direct(ready(vec![], &[]), Some("Codex 0.179.0"), None, vec![]);
+        codex.agents.runner = Runner::Codex;
+        shot("direct-codex", "settings", TALL, false, None, codex);
         shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));

@@ -1,40 +1,63 @@
 //! Running the bots' own conversations outside T3 Code. See `t3bot_core::direct`.
 //!
-//! Each bot has a conversation on both routes, and only the one in use is in the roster. The settings keep T3 Code's
+//! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
 //! where they always were, so a T3Bot without this feature finds them. The threads bots work with are the same ones.
 
 use std::{collections::BTreeMap, mem, rc::Rc, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use t3bot_core::{
-    Result,
+    Error, Result,
     brain_model::BrainModel,
     client::T3Client,
     direct::{
         Agent, Reply, Request,
         claude::Claude,
+        codex::Codex,
         threads::{Direct, Waiting},
     },
     roster::{Profile, Roster},
 };
 
 use super::{Bots, Change, State};
-use crate::view::{Approval, Phase};
+use crate::view::{Approval, Phase, Runner};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Saved {
-    is_on: bool,
-    parked: Parked,
+    /// This was `isOn` when Claude Code was the only other one.
+    #[serde(alias = "isOn", deserialize_with = "runner")]
+    runner: Runner,
+    #[serde(alias = "parked")]
+    claude: Conversations,
+    codex: Conversations,
 }
 
-/// The bots' conversations on the route that isn't in use.
+fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Runner, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        IsOn(bool),
+        Runner(Runner),
+    }
+    Ok(match Either::deserialize(saved)? {
+        Either::IsOn(true) => Runner::Claude,
+        Either::IsOn(false) => Runner::T3Code,
+        Either::Runner(runner) => runner,
+    })
+}
+
+/// The bots' conversations with one runner, by bot.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Parked {
+struct Conversations {
     bots: BTreeMap<String, Conversation>,
 }
+
+/// The conversations with the runners that aren't in use.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Parked(BTreeMap<Runner, Conversations>);
 
 /// Everything in a `Profile` that is about its thread.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -49,48 +72,53 @@ struct Conversation {
 }
 
 impl Parked {
-    /// Puts the other route's conversations in the roster, and parks the ones that were there.
-    fn swap(&mut self, roster: &mut Roster) {
+    /// Takes the conversations with `old` out of the roster, and puts the ones with `new` in.
+    fn exchange(&mut self, old: Runner, new: Runner, roster: &mut Roster) {
+        let mut arriving = self.0.remove(&new).unwrap_or_default().bots;
         let ids: Vec<_> = roster.bots().iter().map(|bot| bot.id.clone()).collect();
-        self.bots.retain(|id, _| ids.contains(id));
+        self.0.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
+        let leaving = self.0.entry(old).or_default();
         for id in ids {
             let Some(Profile { thread, taught, model, home, placed, shown, .. }) = roster.get_mut(&id) else { continue };
-            let other = self.bots.entry(id).or_default();
+            let mut other = arriving.remove(&id).unwrap_or_default();
             mem::swap(&mut other.thread, thread);
             mem::swap(&mut other.taught, taught);
             mem::swap(&mut other.model, model);
             mem::swap(&mut other.home, home);
             mem::swap(&mut other.placed, placed);
             mem::swap(&mut other.shown, shown);
+            leaving.bots.insert(id, other);
         }
     }
 }
 
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
-        self.parked = saved.parked;
-        self.view.agents.is_direct = saved.is_on;
-        if saved.is_on {
-            self.parked.swap(&mut self.view.roster);
+        let Saved { runner, claude, codex } = saved;
+        self.parked = Parked(BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]));
+        self.view.agents.runner = runner;
+        if runner != Runner::T3Code {
+            self.parked.exchange(Runner::T3Code, runner, &mut self.view.roster);
         }
     }
 
-    /// What to save: T3 Code's side of the bots, and everything about this route.
+    /// What to save: T3 Code's side of the bots, and everything about the others.
     pub(super) fn saved(&self) -> (Roster, Saved) {
-        let (mut roster, mut parked, is_on) = (self.view.roster.clone(), self.parked.clone(), self.view.agents.is_direct);
-        if is_on {
-            parked.swap(&mut roster);
+        let (mut roster, mut parked, runner) = (self.view.roster.clone(), self.parked.clone(), self.view.agents.runner);
+        if runner != Runner::T3Code {
+            parked.exchange(runner, Runner::T3Code, &mut roster);
         }
-        (roster, Saved { is_on, parked })
+        let mut of = |runner| parked.0.remove(&runner).unwrap_or_default();
+        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex) })
     }
 }
 
 impl Bots {
-    /// Takes every bot to its conversation on the other route and starts over there.
-    pub(super) fn run_directly(self: &Rc<Self>, on: bool) {
+    /// Takes every bot to its conversation with this runner and starts over there.
+    pub(super) fn run_with(self: &Rc<Self>, runner: Runner) {
         {
             let state = self.now();
-            if state.view.agents.is_direct == on || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
+            if state.view.agents.runner == runner || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
                 return;
             }
         }
@@ -115,33 +143,40 @@ impl Bots {
                 // What still arrives from the old conversation isn't for the new one.
                 *state.restarts.entry(bot.id.clone()).or_default() += 1;
             }
-            state.view.agents.is_direct = on;
-            state.parked.swap(&mut state.view.roster);
+            let old = mem::replace(&mut state.view.agents.runner, runner);
+            state.parked.exchange(old, runner, &mut state.view.roster);
         }
         self.save();
         self.load();
     }
 
-    /// Finds Claude Code and returns its models.
+    /// Finds the agent the user chose and returns its models.
     pub(super) async fn reach_agents(self: &Rc<Self>, t3: T3Client) -> Result<Vec<BrainModel>> {
         {
             let agents = &mut self.change().view.agents;
             (agents.found, agents.problem) = (None, None);
         }
-        let agent = Claude::new(self.setup.claude.clone());
-        let found = match &agent {
-            Ok(agent) => agent.check().await,
-            Err(error) => Err(error.clone()),
+        let runner = self.now().view.agents.runner;
+        let look = async {
+            let agent: Arc<dyn Agent> = match runner {
+                Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone())?),
+                _ => Arc::new(Claude::new(self.setup.claude.clone())?),
+            };
+            let found = agent.check().await?;
+            Ok((agent, found))
         };
-        let (agent, found) = agent.and_then(|agent| Ok((agent, found?))).inspect_err(|error| {
+        let (agent, found) = look.await.inspect_err(|error: &Error| {
             self.change().view.agents.problem = Some(error.to_string());
         })?;
         self.change().view.agents.found = Some(found.name);
         let known = self.now().direct.clone();
         match known {
-            Some(direct) => direct.use_connection(t3.connection),
+            Some(direct) => {
+                direct.use_agent(agent);
+                direct.use_connection(t3.connection);
+            }
             None => {
-                let direct = Direct::new(Arc::new(agent), t3, &self.setup.support.join("direct"));
+                let direct = Direct::new(agent, t3, &self.setup.support.join("direct"));
                 self.state.borrow_mut().direct = Some(direct.clone());
                 let this = self.clone();
                 self.spawn(async move { this.show_approvals(direct).await });
@@ -186,19 +221,27 @@ impl Bots {
     }
 }
 
-/// What a tool is asked to do, with nothing left out. Every line of a longer text is set in, so it can't pass for
+/// What a tool is asked to do, with nothing left out. Every line of a longer part is set in, so it can't pass for
 /// another part of the input.
 fn written(input: &Value) -> String {
-    let Value::Object(parts) = input else { return input.to_string() };
-    let write = |(name, value): (&String, &Value)| {
-        let name = name.escape_debug();
-        match value {
-            Value::String(text) if text.contains('\n') => format!("{name}:\n    {}", text.replace('\n', "\n    ")),
-            Value::String(text) => format!("{name}: {text}"),
-            value => format!("{name}: {value}"),
+    let set_in = |name: String, value: &Value| {
+        let text = written(value);
+        match text.contains('\n') {
+            true => format!("{name}:\n    {}", text.replace('\n', "\n    ")),
+            false => format!("{name}: {text}"),
         }
     };
-    parts.iter().map(write).collect::<Vec<_>>().join("\n")
+    let parts: Vec<_> = match input {
+        Value::String(text) => return text.clone(),
+        Value::Object(parts) if !parts.is_empty() => {
+            parts.iter().map(|(name, value)| set_in(name.escape_debug().to_string(), value)).collect()
+        }
+        Value::Array(all) if all.iter().any(|part| part.is_object()) => {
+            all.iter().enumerate().map(|(at, value)| set_in(format!("{}", at + 1), value)).collect()
+        }
+        value => return value.to_string(),
+    };
+    parts.join("\n")
 }
 
 #[cfg(test)]
@@ -208,20 +251,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_route_keeps_its_own_conversations() {
-        let mut max = Profile { thread: Some("t3 max".into()), home: Some("pc".into()), ..Profile::new("Max", "Alfie") };
-        max.model = Some("codex/gpt".into());
-        let before = Roster::new(max.clone());
-        let (mut roster, mut parked) = (before.clone(), Parked::default());
-        parked.swap(&mut roster);
-        assert_eq!((&roster.current().thread, &roster.current().home, &roster.current().model), (&None, &None, &None));
-        roster.current_mut().thread = Some("direct max".into());
-        roster.current_mut().name = "Maxine".into();
+    fn each_runner_keeps_its_own_conversations() {
+        let max = Profile { thread: Some("t3 max".into()), home: Some("pc".into()), ..Profile::new("Max", "Alfie") };
+        let mut state = (Roster::new(max.clone()), Parked::default());
+        let go = |(roster, parked): &mut (Roster, Parked), old, new| {
+            parked.exchange(old, new, roster);
+            roster.current().thread.clone()
+        };
+        assert_eq!(go(&mut state, Runner::T3Code, Runner::Claude), None);
+        assert_eq!(state.0.current().home, None);
+        state.0.current_mut().thread = Some("claude max".into());
+        state.0.current_mut().name = "Maxine".into();
+        assert_eq!(go(&mut state, Runner::Claude, Runner::Codex), None);
+        state.0.current_mut().thread = Some("codex max".into());
 
-        parked.swap(&mut roster);
-        assert_eq!(roster.current(), &Profile { name: "Maxine".into(), ..max });
-        parked.swap(&mut roster);
-        assert_eq!(roster.current().thread.as_deref(), Some("direct max"));
+        assert_eq!(go(&mut state, Runner::Codex, Runner::Claude).as_deref(), Some("claude max"));
+        assert_eq!(go(&mut state, Runner::Claude, Runner::T3Code).as_deref(), Some("t3 max"));
+        assert_eq!(state.0.current(), &Profile { name: "Maxine".into(), ..max });
+        assert_eq!(go(&mut state, Runner::T3Code, Runner::Codex).as_deref(), Some("codex max"));
+    }
+
+    #[test]
+    fn the_choice_from_before_codex_still_counts() {
+        let before = json!({"isOn": true, "parked": {"bots": {"first": {"thread": "claude max"}}}});
+        let saved: Saved = serde_json::from_value(before).unwrap();
+        assert_eq!((saved.runner, saved.claude.bots["first"].thread.as_deref()), (Runner::Claude, Some("claude max")));
+        assert_eq!(serde_json::from_value::<Saved>(json!({"isOn": false})).unwrap().runner, Runner::T3Code);
+        assert_eq!(serde_json::from_value::<Saved>(serde_json::to_value(&saved).unwrap()).unwrap(), saved);
     }
 
     #[test]
@@ -231,5 +287,8 @@ mod tests {
         assert!(shown.contains("command:\n    echo hi\n    timeout: 1"), "{shown}");
         assert!(shown.contains("\ntimeout: 5") || shown.starts_with("timeout: 5"), "{shown}");
         assert!(shown.contains("description: Says hi"), "{shown}");
+
+        let edit = json!({"changes": [{"path": "/a.txt", "diff": "hi\npath: /b.txt\n"}]});
+        assert!(written(&edit).contains("        diff:\n            hi\n            path: /b.txt"), "{}", written(&edit));
     }
 }

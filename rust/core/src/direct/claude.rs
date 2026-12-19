@@ -5,18 +5,16 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Split},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command as Program},
+    process::Command as Invocation,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    task::JoinHandle,
     time::timeout,
 };
-use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tools};
+use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools, program::Program};
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
+const NAME: &str = "Claude Code";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const NAMES: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
 /// What Claude Code sets for the programs it runs. With these, ours would take itself for a part of that session.
@@ -39,7 +37,12 @@ const NESTED: &[&str] = &[
 ];
 /// What Claude Code calls T3Bot's tools.
 const SERVER: &str = "t3bot";
+/// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
+const PROVIDER: &str = "claudeAgent";
 const HELLO: &str = "hello";
+/// With many tools, Claude Code shows only their names until it looks one up. It then may guess what one takes, and
+/// start a thread without its task. A tool with this in its `_meta` is there in full from the start.
+const ALWAYS: &str = "anthropic/alwaysLoad";
 
 /// The Claude Code the user has installed.
 #[derive(Debug, Clone)]
@@ -56,16 +59,16 @@ impl Claude {
             .ok_or_else(|| Error::new("I can't find the claude command. Install Claude Code, then reopen T3Bot."))
     }
 
-    fn program(&self) -> Program {
-        let mut program = Program::new(&self.executable);
-        program.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    fn program(&self) -> Invocation {
+        let mut program = Invocation::new(&self.executable);
+        program.kill_on_drop(true);
         NESTED.iter().for_each(|name| _ = program.env_remove(name));
         #[cfg(windows)]
         program.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         program
     }
 
-    fn conversation(&self) -> Program {
+    fn conversation(&self) -> Invocation {
         let mut program = self.program();
         program.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
         program.args(["--include-partial-messages", "--permission-prompt-tool", "stdio"]);
@@ -87,6 +90,10 @@ impl Claude {
 }
 
 impl Agent for Claude {
+    fn provider(&self) -> &'static str {
+        PROVIDER
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async {
             if !self.is_signed_in().await? {
@@ -122,9 +129,9 @@ impl Agent for Claude {
             program.arg("--disallowedTools=AskUserQuestion");
             let (commands, orders) = unbounded_channel();
             let (happened, happenings) = unbounded_channel();
-            let (running, _) = Running::start(program, conversation, Some(tools), happened).await?;
+            let (running, _) = Running::start(program, conversation.clone(), Some(tools), happened).await?;
             tokio::spawn(running.run(orders));
-            Ok(Session { commands, happenings })
+            Ok(Session { conversation, commands, happenings })
         }
         .boxed()
     }
@@ -151,11 +158,10 @@ struct Model {
     overflow: bool,
 }
 
-/// Named as T3 Code names them, so a bot keeps its model when the user changes between the two.
 impl From<Model> for BrainModel {
     fn from(model: Model) -> Self {
         Self {
-            provider: "claudeAgent".into(),
+            provider: PROVIDER.into(),
             provider_name: "Claude".into(),
             slug: model.resolved_model.unwrap_or(model.value),
             name: model.display_name,
@@ -171,11 +177,7 @@ fn effort(model: &BrainModel) -> Option<&str> {
 }
 
 struct Running {
-    child: Child,
-    output: Split<BufReader<ChildStdout>>,
-    complaints: JoinHandle<String>,
-    /// Gone once the session is to end.
-    input: Option<UnboundedSender<Value>>,
+    program: Program,
     happenings: UnboundedSender<Happening>,
     conversation: String,
     tools: Option<Arc<dyn Tools>>,
@@ -190,19 +192,10 @@ struct Running {
 impl Running {
     /// Returns once the program has shown that it's there and understands.
     async fn start(
-        mut program: Program, conversation: String, tools: Option<Arc<dyn Tools>>, happenings: UnboundedSender<Happening>,
+        program: Invocation, conversation: String, tools: Option<Arc<dyn Tools>>, happenings: UnboundedSender<Happening>,
     ) -> Result<(Self, Hello)> {
-        let mut child = program.stdin(Stdio::piped()).spawn().map_err(|_| failed())?;
-        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-            return Err(failed());
-        };
-        let (input, lines) = unbounded_channel();
-        tokio::spawn(write(stdin, lines));
         let mut running = Self {
-            child,
-            output: BufReader::new(stdout).split(b'\n'),
-            complaints: tokio::spawn(last_words(stderr)),
-            input: Some(input),
+            program: Program::start(program).ok_or_else(failed)?,
             happenings,
             conversation,
             tools,
@@ -218,8 +211,7 @@ impl Running {
     }
 
     async fn greet(&mut self) -> Result<Hello> {
-        while let Ok(Some(line)) = self.output.next_segment().await {
-            let Ok(said) = serde_json::from_slice::<Value>(&line) else { continue };
+        while let Some(said) = self.program.next().await {
             let response = &said["response"];
             if said["type"] == "control_response" && response["request_id"] == HELLO {
                 return Hello::deserialize(&response["response"]).map_err(|_| unfamiliar());
@@ -229,44 +221,32 @@ impl Running {
             }
             self.hear(said);
         }
-        Err(Error::new(self.reason().await))
+        Err(Error::new(self.program.reason(NAME).await))
     }
 
     async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
         loop {
             tokio::select! {
-                line = self.output.next_segment() => match line {
-                    // A line that can't be read is left out. It never counts as a yes to anything.
-                    Ok(Some(line)) => _ = serde_json::from_slice(&line).map(|said| self.hear(said)),
-                    _ => break,
+                said = self.program.next() => match said {
+                    Some(said) => self.hear(said),
+                    None => break,
                 },
-                command = commands.recv(), if self.input.is_some() => match command {
+                command = commands.recv(), if !self.program.is_ending() => match command {
                     Some(command) => self.obey(command),
                     None => {
                         // Nobody is left to answer.
                         for (id, input) in mem::take(&mut self.open) {
                             self.respond(&id, decision(input, Reply::Decline));
                         }
-                        self.input = None;
+                        self.program.end();
                     }
                 },
                 () = self.happenings.closed() => return,
             }
         }
-        let was_asked = self.input.is_none();
-        let reason = self.reason().await;
+        let was_asked = self.program.is_ending();
+        let reason = self.program.reason(NAME).await;
         self.tell(Happening::Gone((!was_asked).then_some(reason)));
-    }
-
-    /// Why the program ended, for the user.
-    async fn reason(&mut self) -> String {
-        _ = timeout(Duration::from_secs(2), self.child.wait()).await;
-        let said = timeout(Duration::from_secs(1), &mut self.complaints).await;
-        let said = said.ok().and_then(|said| said.ok()).unwrap_or_default();
-        match said.trim() {
-            "" => "Claude Code stopped unexpectedly.".into(),
-            said => format!("Claude Code stopped. It said: {said}"),
-        }
     }
 
     fn obey(&mut self, command: Command) {
@@ -274,7 +254,7 @@ impl Running {
             Command::Say { text, images } => {
                 let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
                 let content: Vec<_> = text.into_iter().chain(images.iter().map(picture)).collect();
-                self.send(json!({
+                self.program.send(json!({
                     "type": "user",
                     "message": {"role": "user", "content": content},
                     "parent_tool_use_id": null,
@@ -364,7 +344,7 @@ impl Running {
                 _ => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
             },
             "mcp_message" if request["server_name"] == SERVER && self.tools.is_some() => {
-                let (tools, input) = (self.tools.clone(), self.input.clone());
+                let (tools, input) = (self.tools.clone(), self.program.input());
                 let (id, message) = (id.to_string(), request["message"].clone());
                 // On its own, since a tool may take long.
                 tokio::spawn(async move {
@@ -373,7 +353,7 @@ impl Running {
                     }
                 });
             }
-            _ => self.send(json!({
+            _ => self.program.send(json!({
                 "type": "control_response",
                 "response": {"subtype": "error", "request_id": id, "error": "T3Bot doesn't know this request."},
             })),
@@ -385,44 +365,16 @@ impl Running {
     }
 
     fn request(&self, id: &str, request: Value) {
-        self.send(json!({"type": "control_request", "request_id": id, "request": request}));
+        self.program.send(json!({"type": "control_request", "request_id": id, "request": request}));
     }
 
     fn respond(&self, id: &str, response: Value) {
-        self.send(success(id, response));
-    }
-
-    fn send(&self, message: Value) {
-        if let Some(input) = &self.input {
-            _ = input.send(message);
-        }
+        self.program.send(success(id, response));
     }
 
     fn tell(&self, happening: Happening) {
         _ = self.happenings.send(happening);
     }
-}
-
-/// On its own, or a long message could fill the pipe while the program waits to be read.
-async fn write(mut stdin: ChildStdin, mut lines: UnboundedReceiver<Value>) {
-    while let Some(line) = lines.recv().await {
-        if stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-            return;
-        }
-    }
-}
-
-/// Reads everything, or the program would hang once the pipe is full, and keeps the end.
-async fn last_words(mut stderr: ChildStderr) -> String {
-    let (mut kept, mut more) = (vec![], [0; 4096]);
-    while let Ok(count @ 1..) = stderr.read(&mut more).await {
-        kept.extend_from_slice(&more[..count]);
-        kept.drain(..kept.len().saturating_sub(4096));
-    }
-    let said = String::from_utf8_lossy(&kept);
-    let said = said.trim();
-    let start = said.grapheme_indices(true).rev().nth(299).map_or(0, |(at, _)| at);
-    said[start..].into()
 }
 
 fn decision(input: Value, reply: Reply) -> Value {
@@ -441,7 +393,7 @@ async fn serve(tools: &dyn Tools, message: Value) -> Value {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
         }),
-        "tools/list" => json!({"tools": tools.list()}),
+        "tools/list" => json!({"tools": tools.list().into_iter().map(described).collect::<Vec<_>>()}),
         "tools/call" => {
             let called = tools.call(params["name"].as_str().unwrap_or_default(), params["arguments"].clone()).await;
             let failed = |error: Error| json!({"content": [{"type": "text", "text": error.to_string()}], "isError": true});
@@ -453,6 +405,13 @@ async fn serve(tools: &dyn Tools, message: Value) -> Value {
         _ => return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
     };
     json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn described(Tool { mut spec, is_usual }: Tool) -> Value {
+    if is_usual {
+        spec["_meta"][ALWAYS] = true.into();
+    }
+    spec
 }
 
 fn ending(result: &Value) -> Ending {

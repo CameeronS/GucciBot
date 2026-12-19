@@ -9,6 +9,10 @@ publish = false
 direct = []
 
 [[test]]
+name = "codex"
+required-features = ["direct"]
+
+[[test]]
 name = "claude"
 required-features = ["direct"]
 

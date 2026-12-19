@@ -6,7 +6,7 @@ import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { DictationControls, HangUpButton, HotkeyLabel, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, MicrophoneButton, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -99,8 +99,8 @@ function Main({ view: now, open }) {
               <button class="link" onClick=${() => openWindow("settings")}>Settings</button>
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
-          ${isBroken && view.agents?.isDirect ? html`<div class="try">
-              <button class="push large" onClick=${() => act("runDirectly", { on: false })}>Use T3 Code</button>
+          ${isBroken && isDirect(view) ? html`<div class="try">
+              <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
             </div>`
             : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`

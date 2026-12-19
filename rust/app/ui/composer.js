@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { Dialog, DictationControls, grow, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
+import { Dialog, DictationControls, grow, isDirect, isMac, Middle, Notice, onArrows, Round, Spinner, useEscape } from "./parts.js";
 import { useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
@@ -12,7 +12,7 @@ const most = 108;
 export function Composer({ view, bot, canAttach, open }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
-  const needsConnection = draft.images.length > 0 && !view.isConnected && (!view.agents?.isDirect || contact);
+  const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
