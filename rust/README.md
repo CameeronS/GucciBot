@@ -133,6 +133,24 @@ the user itself, out loud and with **Approve** and **Decline**. Only the user's 
 with deleting bots. A bot can't start a change while it answers another bot, and nothing another bot says answers the
 question. `core/src/rules.rs` has the rules, and `app/src/bot/rules.rs` carries out the changes.
 
+## Rounds
+
+Open **Rounds** in a bot's chat header to schedule a read-only check every minute to every seven days.
+**Run Now** works while paused and keeps the existing schedule. Checks run on the bot's home computer
+while T3Bot is running, even with its window hidden. After sleep or a restart, each overdue round runs once.
+Three consecutive failures pause that round. **Settings → General → App** offers launch at login.
+
+- **Recent activity** checks the latest turn in the bot's conversation, including turns started outside T3Bot.
+- **Watched threads** checks the threads this bot is still waiting for.
+- **Pull requests** reads GitHub PR links from the bot's working threads through the direct T3 Code connection.
+  Open PRs need GitHub CLI signed in on this computer. Older watches and thread labels without a bot ID
+  are left out because another bot can take the same name.
+
+For voice control, try “Janitor, sweep every 2 hours”, “What rounds are running?” or “Pause the watcher”.
+Say “yes” after the readback to confirm. A sweep checks activity. Use “check watched threads” or
+“check pull requests” to choose another source. Checks never send an agent message or execute orders.
+Changes and problems can be spoken during a call when the line is quiet.
+
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the

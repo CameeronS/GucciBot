@@ -11,6 +11,8 @@ use crate::{orders::ThreadRef, roster::plain};
 pub struct Label {
     pub thread: ThreadRef,
     pub bot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 /// The title with this bot's label, in place of any it had. `bots` are the names that count as labels.

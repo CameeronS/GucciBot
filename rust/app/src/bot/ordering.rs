@@ -137,12 +137,12 @@ impl Bots {
                             }
                             Ok(found) => {
                                 if let Some(name) = &name {
-                                    this.sign(&thread, &found.thread, name, began);
+                                    this.sign(&thread, &found.thread, &speaker, name, began);
                                 }
                             }
                             Err(_) => {}
                         }
-                        this.keep_an_eye_on(thread);
+                        this.keep_an_eye_on(&speaker, thread);
                     }
                     Order::Name(new) => this.rename(&speaker, &new),
                     // All at once below, as one question.
@@ -304,7 +304,7 @@ impl Bots {
                             }
                             confirm(&if is_same { "Sent.".into() } else { format!("Sent to {name}.") });
                         }
-                        this.keep_an_eye_on(thread);
+                        this.keep_an_eye_on(&speaker, thread);
                     }
                 }
             }

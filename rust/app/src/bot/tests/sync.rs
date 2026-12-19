@@ -469,7 +469,10 @@ async fn a_thread_a_bot_starts_on_its_own_computer_is_watched_and_labelled_there
     world.until("the label", || world.threads.title("gone-to-mac") == "[Overlord] Fix the login page").await;
     let settings = || serde_json::from_str::<Value>(&world.read("support/settings.json")).unwrap_or_default();
     world.until("the save", || !settings()["labels"].as_array().is_none_or(Vec::is_empty)).await;
-    assert_eq!(settings()["labels"], json!([{"thread": {"id": "gone-to-mac", "environment": "mac"}, "bot": "Overlord"}]));
+    assert_eq!(
+        settings()["labels"],
+        json!([{"thread": {"id": "gone-to-mac", "environment": "mac"}, "bot": "Overlord","owner":view.roster.current().id}])
+    );
 }
 
 #[tokio::test]

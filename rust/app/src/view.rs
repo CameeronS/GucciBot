@@ -249,6 +249,8 @@ pub struct View {
     pub pause: Pause,
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
+    pub launch_at_login: bool,
+    pub remote_bots: Vec<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
@@ -292,6 +294,8 @@ impl View {
             is_connecting: false,
             pause: Pause::default(),
             speed: Speed::NORMAL,
+            launch_at_login: false,
+            remote_bots: vec![],
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
@@ -467,6 +471,8 @@ struct Bot<'a> {
     attention: Option<Attention>,
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
+    rounds: &'a [t3bot_core::rounds::Round],
+    away: bool,
     rules: &'a [Rule],
 }
 
@@ -505,9 +511,11 @@ impl Serialize for View {
                 attention: self.attention.get(&it.id).copied(),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: &it.rules,
+                rounds: &it.rounds,
+                away: it.home.is_some() || self.remote_bots.contains(&it.id),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 38 } else { 37 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 40 } else { 39 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -541,6 +549,8 @@ impl Serialize for View {
         view.serialize_field("isConnecting", &self.is_connecting)?;
         view.serialize_field("pause", &self.pause)?;
         view.serialize_field("speed", &self.speed)?;
+        view.serialize_field("canLaunchAtLogin", &cfg!(any(windows, target_os = "macos")))?;
+        view.serialize_field("launchAtLogin", &self.launch_at_login)?;
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
@@ -556,6 +566,29 @@ impl Serialize for View {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Act {
+    LaunchAtLogin {
+        enabled: bool,
+    },
+    SaveRound {
+        id: String,
+        round: Option<String>,
+        name: String,
+        source: t3bot_core::rounds::Source,
+        minutes: u32,
+    },
+    RunRound {
+        id: String,
+        round: String,
+    },
+    RemoveRound {
+        id: String,
+        round: String,
+    },
+    SwitchRound {
+        id: String,
+        round: String,
+        paused: bool,
+    },
     /// The user typed. Nothing comes back for this, so a slow answer can't undo their next key.
     Type {
         /// The bot they were writing to, which may no longer be the current one.

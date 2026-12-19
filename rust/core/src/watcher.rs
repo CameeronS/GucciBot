@@ -24,6 +24,8 @@ pub struct News {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub thread: ThreadRef,
     #[serde(with = "crate::place::apple_time")]
     pub since: Timestamp,
@@ -65,10 +67,14 @@ impl Watcher {
     }
 
     pub fn add(&self, thread: ThreadRef) {
+        self.add_for(thread, None);
+    }
+
+    pub fn add_for(&self, thread: ThreadRef, owner: Option<String>) {
         {
             let mut state = self.shared.state.lock().unwrap();
             state.watches.retain(|watch| watch.thread != thread);
-            state.watches.push(Watch { thread, since: Timestamp::now(), told: None, has_asked: false });
+            state.watches.push(Watch { owner, thread, since: Timestamp::now(), told: None, has_asked: false });
             self.shared.store(&state);
         }
         self.start();

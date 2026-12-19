@@ -1220,3 +1220,45 @@ async fn the_mouth_keeps_voices_and_replies_apart() {
     mouth.finish().await;
     assert_eq!((mouth.heard_of_reply().as_str(), pretend.heard()), ("Three.", vec!["One.".into(), "Three.".into()]));
 }
+
+#[tokio::test]
+async fn rounds_by_voice_need_a_yes_and_never_send_a_turn() {
+    let world = World::start(|_, _| done("unexpected")).await;
+    world.call().await;
+    let before = world.sent_to("main");
+    world.tell("Waffle, sweep every 2 hours.").await;
+    world.hears("Add sweep for Waffle to report on bot activity every 2 hours while T3Bot is open?").await;
+    let v = world.see("listening", is_listening).await;
+    assert!(v.roster.get("w").unwrap().rounds.is_empty());
+    world.tell("Yes.").await;
+    let v = world.see("saved", |v| is_listening(v) && !v.roster.get("w").unwrap().rounds.is_empty()).await;
+    assert_eq!(v.roster.get("w").unwrap().rounds[0].minutes, 120);
+    assert_eq!(world.sent_to("main"), before);
+}
+
+#[tokio::test]
+async fn declining_a_round_delete_keeps_the_paused_round() {
+    let world = World::start(|_, _| done("unexpected")).await;
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Watcher".into(),
+        source: t3bot_core::rounds::Source::Watched,
+        minutes: 60,
+    });
+    world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
+    world.call().await;
+    let before = world.sent_to("main");
+    world.tell("Pause the watcher.").await;
+    world.hears("Should I pause the Watcher round for T3Bot?").await;
+    world.see("listening", is_listening).await;
+    world.tell("Yes.").await;
+    world.see("paused", |v| is_listening(v) && v.roster.current().rounds[0].paused).await;
+    world.tell("Delete the watcher.").await;
+    world.hears("Should I delete the Watcher round for T3Bot?").await;
+    world.see("listening", is_listening).await;
+    world.tell("No.").await;
+    let view = world.see("declined", |v| is_listening(v) && last(v) == "Okay, no changes.").await;
+    assert!(view.roster.current().rounds[0].paused);
+    assert_eq!(world.sent_to("main"), before);
+}

@@ -46,12 +46,14 @@ impl Message {
 pub(super) enum Asked {
     Deletion(Deletion),
     Rules(Proposal),
+    Round(super::rounds::Proposal),
 }
 
 impl Asked {
     /// The bot that was asked to do it.
     pub fn speaker(&self) -> &str {
         match self {
+            Self::Round(p) => &p.speaker,
             Self::Deletion(deletion) => &deletion.speaker,
             Self::Rules(proposal) => &proposal.speaker,
         }
@@ -60,6 +62,7 @@ impl Asked {
     /// `rules` are the speaker's, here and below.
     fn question(&self, rules: &[Rule]) -> Vec<String> {
         match self {
+            Self::Round(p) => vec![p.question.clone()],
             Self::Deletion(deletion) => deletion.question().to_vec(),
             Self::Rules(proposal) => proposal.question(rules),
         }
@@ -67,6 +70,10 @@ impl Asked {
 
     fn answer(&self, text: &str) -> deletion::Answer {
         match self {
+            Self::Round(_) => match text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str() {
+                "yes" | "yes please" | "yes, please" | "confirm" => deletion::Answer::Yes,
+                _ => deletion::Answer::Other,
+            },
             Self::Deletion(deletion) => deletion.answer(text),
             Self::Rules(proposal) => proposal.answer(text),
         }
@@ -75,6 +82,7 @@ impl Asked {
     /// What it would have done, as in "Deleting Waffle".
     fn what(&self, rules: &[Rule]) -> String {
         match self {
+            Self::Round(p) => p.question.clone(),
             Self::Deletion(deletion) => format!("Deleting {}", deletion.names()),
             Self::Rules(proposal) => rules::doing(&proposal.change, rules),
         }
@@ -83,6 +91,7 @@ impl Asked {
     /// What the app says to a yes, or to an answer that isn't clear.
     fn reply(&self, is_yes: bool) -> String {
         match (self, is_yes) {
+            (Self::Round(_), _) => "Okay.".into(),
             (Self::Deletion(deletion), true) => format!("Okay, deleting {}.", deletion.names()),
             (Self::Deletion(deletion), false) => format!("Please say yes if I should delete {}.", deletion.names()),
             (Self::Rules(proposal), true) => format!("Okay, {} that rule.", rules::verb(&proposal.change).0),
@@ -256,7 +265,23 @@ impl Bots {
         if self.answer(&message) {
             return;
         }
+        let declined = matches!(self.now().asked, Some(Asked::Round(_)))
+            && message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
         self.call_off("The user didn't say yes.");
+        if declined {
+            let mut state = self.change();
+            state.add_line(Kind::User, &message.text, vec![]);
+            state.add_line(Kind::Reply, "Okay, no changes.", vec![]);
+            if !message.is_spoken() {
+                state.view.draft.clear();
+            }
+            drop(state);
+            self.settle();
+            return;
+        }
+        if message.is_spoken() && self.spoken_round(&message.text) {
+            return;
+        }
         {
             let view = &mut self.change().view;
             (view.phase, view.problem) = (Phase::Thinking, None);
@@ -711,6 +736,9 @@ impl Bots {
     }
 
     pub(super) fn report(&self, asked: &Asked, reason: &str) {
+        if matches!(asked, Asked::Round(_)) {
+            return;
+        }
         let what = asked.what(&self.rules_of(asked.speaker()));
         let why = format!("{what} wasn't carried out. {reason}");
         let to = asked.speaker().to_string();
@@ -721,6 +749,7 @@ impl Bots {
     /// Does what the user said yes to.
     fn grant(self: &Rc<Self>, asked: &Asked) {
         match asked {
+            Asked::Round(p) => self.confirm_round(p),
             Asked::Deletion(deletion) => deletion.bots.iter().for_each(|bot| self.delete(&bot.id)),
             Asked::Rules(proposal) => {
                 self.change_rules(&proposal.speaker, &proposal.change, Author::Bot(proposal.speaker_name.clone()));

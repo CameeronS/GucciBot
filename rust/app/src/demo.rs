@@ -314,6 +314,22 @@ pub fn shots() -> Vec<Shot> {
     shot("tag-small", "main", SMALL, false, Some("tag"), tagging(talk(), "Could you ask @sco"));
     shot("tagged", "main", USUAL, false, None, tagged());
     shot("tagged-light", "main", USUAL, true, None, tagged());
+    let rounds = || {
+        use t3bot_core::rounds::{Round, Source};
+        let mut view = potato(rules(), talk());
+        let time = 1_797_685_320_000;
+        let mut sweep = Round::new("Morning sweep", Source::Activity, 120, time).unwrap();
+        sweep.finish(time, Ok(("Latest turn: completed.".into(), vec![], false)));
+        let mut watch = Round::new("Watcher", Source::Watched, 30, time).unwrap();
+        watch.pause(true, time);
+        view.roster.current_mut().rounds = vec![sweep, watch];
+        view
+    };
+    shot("rounds", "main", USUAL, false, Some("rounds"), rounds());
+    shot("rounds-small", "main", SMALL, true, Some("rounds"), rounds());
+    shot("rounds-empty", "main", USUAL, false, Some("rounds"), chat());
+    shot("round-add", "main", USUAL, true, Some("roundAdd"), rounds());
+    shot("round-edit", "main", USUAL, false, Some("roundEdit"), rounds());
     shot("rules", "main", USUAL, false, Some("rules"), potato(rules(), talk()));
     shot("rules-light", "main", USUAL, true, Some("rules"), potato(rules(), talk()));
     shot("rules-small", "main", SMALL, true, Some("rules"), potato(rules(), talk()));

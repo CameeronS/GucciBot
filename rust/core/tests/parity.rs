@@ -249,8 +249,13 @@ fn overview_in_words() {
 #[test]
 fn watching_threads() {
     hold("watcher", |case| {
-        let mut watch =
-            watcher::Watch { thread: ThreadRef { id: "t1".into(), environment: None }, since: NOW, told: None, has_asked: false };
+        let mut watch = watcher::Watch {
+            owner: None,
+            thread: ThreadRef { id: "t1".into(), environment: None },
+            since: NOW,
+            told: None,
+            has_asked: false,
+        };
         let mut all = vec![];
         for step in case["steps"].as_array().unwrap() {
             let look: Option<client::Snapshot> = Deserialize::deserialize(&step["look"]).unwrap();

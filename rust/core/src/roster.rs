@@ -48,6 +48,8 @@ pub struct Profile {
     /// The rules the user set for it, apart from its job. See `rules`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<crate::rounds::Round>,
 }
 
 impl Profile {
@@ -68,6 +70,7 @@ impl Profile {
             shape: None,
             group: None,
             rules: Vec::new(),
+            rounds: Vec::new(),
         }
     }
 

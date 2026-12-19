@@ -6,6 +6,10 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(windows, path = "login_windows.rs")]
+#[cfg_attr(target_os = "macos", path = "login_mac.rs")]
+mod login;
 mod menus;
 mod pictures;
 #[cfg(target_os = "macos")]
