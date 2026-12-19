@@ -4,7 +4,7 @@ use std::{pin::pin, rc::Rc, time::Duration};
 
 use t3bot_core::{
     Error, Result,
-    brain::{Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome},
+    brain::{self, Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome, Steer},
     deletion::{self, Deletion},
     overview::Contact,
     place::COMPUTER,
@@ -14,7 +14,7 @@ use t3bot_core::{
 use tokio::{sync::mpsc, time::sleep};
 
 use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered};
-use crate::view::{Attention, Phase, Picture, Queued};
+use crate::view::{Attention, Phase, Picture, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -37,6 +37,30 @@ impl Message {
 
     fn is_spoken(&self) -> bool {
         self.input == Input::Spoken
+    }
+}
+
+impl State {
+    fn finish_segment(&mut self, answer: Option<u64>, shown: &[brain::Line], rows: &[brain::Line]) {
+        let mut rows = rows.iter().enumerate().filter_map(|(i, row)| {
+            let text = match shown.get(i).and_then(|line| row.text.strip_prefix(&line.text)) {
+                Some(rest) => rest.trim_start(),
+                None => &row.text,
+            };
+            (!text.is_empty()).then_some((&row.kind, text))
+        });
+
+        if let Some(line) = self.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
+            if let Some((kind, text)) = rows.next() {
+                line.text = text.to_string();
+                line.kind.clone_from(kind);
+            } else {
+                self.view.lines.retain(|line| Some(line.id) != answer);
+            }
+        }
+        for (kind, text) in rows {
+            self.add_line(kind.clone(), text, vec![]);
+        }
     }
 }
 
@@ -73,9 +97,30 @@ impl Bots {
         })
     }
 
-    pub(super) fn submit(self: &Rc<Self>) {
+    pub(super) fn steer(&self, id: &str) {
+        let state = &mut *self.change();
+        let view = &state.view;
+        if !view.can_steer || !view.can_queue() || view.draft.steering.is_some() {
+            return;
+        }
+        let Some(sender) = state.turn.as_ref().and_then(|turn| turn.steer.as_ref()) else { return };
+        let Some(item) = view.draft.queued.iter().find(|item| item.id == id) else { return };
+        match self.typed(state, &item.text, &item.images, &item.contact) {
+            Ok(Message { text, input, contact, .. }) => {
+                if state.brain.as_ref().is_some_and(|brain| brain.can_steer(&input))
+                    && sender.send(Steer { id: id.into(), text, input, contact }).is_ok()
+                {
+                    state.view.draft.steering = Some(Steering::Requested(id.into()));
+                }
+            }
+            Err(error) => state.view.problem = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn submit(self: &Rc<Self>, steer: bool) {
         let message = {
-            let state = &mut *self.change();
+            let mut change = self.change();
+            let state = &mut *change;
             let view = &state.view;
             if state.brain.is_none()
                 || view.glance.is_some()
@@ -92,14 +137,20 @@ impl Bots {
                 }
             };
             let view = &mut state.view;
-            if view.can_queue() {
+            if view.can_queue() || steer {
+                let id = uuid::Uuid::new_v4().to_string();
                 view.draft.queued.push(Queued {
-                    id: uuid::Uuid::new_v4().to_string(),
+                    id: id.clone(),
                     text: std::mem::take(&mut view.draft.text),
                     images: message.pictures,
                     contact: message.contact,
                 });
                 view.draft.clear();
+                if steer {
+                    drop(change);
+                    self.steer(&id);
+                    self.speak_up_when_quiet();
+                }
                 return;
             }
             view.draft.is_sending = true;
@@ -259,7 +310,11 @@ impl Bots {
             if self.now().view.draft.pending.is_some() {
                 Self::check_queue(&brain).await?;
             }
-            match brain.ask(text, input, informed, |event| _ = events.send(event)).await {
+            let (send, mut steers) = mpsc::unbounded_channel();
+            if let Some(turn) = &mut self.change().turn {
+                turn.steer = Some(send);
+            }
+            match brain.ask_steerable(text, input, informed, &mut steers, |event| _ = events.send(event)).await {
                 Err(Error::SignedOut) => {
                     self.sign_out();
                     if !input.images().is_empty() {
@@ -270,7 +325,7 @@ impl Bots {
                 outcome => outcome,
             }
         };
-        let outcome = self.say(aloud, Some(message), || (), ask).await?;
+        let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
         // Bots rarely say (back), so one that answers for itself has the user back. They may have picked another
         // thread while it was thinking.
         if outcome.is_for_bot() {
@@ -278,7 +333,7 @@ impl Bots {
             self.change().view.contact.take_if(|now| Some(&now.thread) == thread.as_ref());
         }
         // Cutting in on the bot now must not stop a message half way.
-        self.see_through(self.carry_out(outcome.orders, outcome.began, &speaker.id, &brain, input.clone(), aloud)).await;
+        self.see_through(self.carry_out(outcome.orders, outcome.began, &speaker.id, &brain, delivered, aloud)).await;
         self.wake(&speaker.id, &brain).await
     }
 
@@ -287,7 +342,7 @@ impl Bots {
     async fn say(
         &self, aloud: bool, message: Option<&Message>, unasked: impl FnOnce(),
         ask: impl AsyncFnOnce(mpsc::UnboundedSender<Event>) -> Result<Outcome>,
-    ) -> Result<Outcome> {
+    ) -> Result<(Outcome, Input)> {
         // The user may move on to another bot while this one answers.
         let speaker = self.now().current().to_string();
         let (feed, mut events) = mpsc::unbounded_channel();
@@ -302,6 +357,8 @@ impl Bots {
         }
         let show = async {
             let mut answer = None;
+            let mut shown = vec![];
+            let mut delivered = message.map(|message| message.input.clone()).unwrap_or_default();
             // They already know they were heard, so only speak up about a wait that's truly long.
             let mut long_wait = pin!(sleep(self.setup.second * 6));
             let mut is_waiting = aloud && message.is_some();
@@ -315,9 +372,38 @@ impl Bots {
                         continue;
                     }
                 };
-                is_waiting = false;
                 let Some(event) = event else { break };
+                if !matches!(event, Event::CanSteer(_)) {
+                    is_waiting = false;
+                }
                 match event {
+                    Event::CanSteer(can) => self.change().view.can_steer = can,
+                    Event::SteerQueued(id) => {
+                        let draft = &mut self.change().view.draft;
+                        draft.steering.take_if(|pending| pending.id() == id);
+                    }
+                    Event::Steering(id) => {
+                        let draft = &mut self.change().view.draft;
+                        draft.steering = Some(Steering::Sending(id));
+                    }
+                    Event::SteerFailed(id, error) => {
+                        let draft = &mut self.change().view.draft;
+                        if draft.steering.take_if(|pending| pending.id() == id).is_some() {
+                            draft.remove_queued(&id);
+                            draft.problem = Some(format!("The message may have arrived. Check before sending it again. {error}"));
+                        }
+                    }
+                    Event::Steered(id, rows, input) => {
+                        delivered = Input::Typed([delivered.images(), input.images()].concat());
+                        let state = &mut *self.change();
+                        let draft = &mut state.view.draft;
+                        draft.steering = None;
+                        if let Some(item) = draft.remove_queued(&id) {
+                            state.finish_segment(answer.take(), &shown, &rows);
+                            shown = rows;
+                            state.add_line(Kind::User, item.text.trim(), item.images);
+                        }
+                    }
                     Event::Submitted => {
                         let Some(message) = message else { continue };
                         let state = &mut *self.change();
@@ -365,25 +451,19 @@ impl Bots {
                     }
                 }
             }
-            answer
+            (answer, shown, delivered)
         };
-        let (outcome, answer) = tokio::join!(ask(feed), show);
+        let (outcome, (answer, shown, delivered)) = tokio::join!(ask(feed), show);
+        if message.is_some() {
+            let view = &mut self.change().view;
+            view.can_steer = false;
+            view.draft.finish_steering();
+        }
         let outcome = outcome?;
         let wrote = !outcome.display.is_empty();
         if self.now().current() == speaker {
             let state = &mut *self.change();
-            let mut rows = outcome.display.iter();
-            if let Some(line) = state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
-                if let Some(first) = rows.next() {
-                    line.text.clone_from(&first.text);
-                    line.kind.clone_from(&first.kind);
-                } else {
-                    state.view.lines.retain(|line| Some(line.id) != answer);
-                }
-            }
-            for row in rows {
-                state.add_line(row.kind.clone(), &row.text, vec![]);
-            }
+            state.finish_segment(answer, &shown, &outcome.display);
         }
         match outcome.ending {
             Ending::Finished | Ending::Working => {}
@@ -403,7 +483,7 @@ impl Bots {
             self.notice(&speaker, Attention::Message);
         }
         tell();
-        Ok(outcome)
+        Ok((outcome, delivered))
     }
 
     // MARK: Stopping
@@ -455,6 +535,7 @@ impl Bots {
         }
         let state = &mut *self.change();
         state.view.is_hearing_speech = false;
+        state.view.can_steer = false;
         state.view.draft.pause_queue();
         state.all_drafts().for_each(|draft| draft.is_sending = false);
     }
@@ -665,7 +746,7 @@ impl Bots {
                 brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
             };
             match this.say(aloud, None, written, ask).await {
-                Ok(outcome) => {
+                Ok((outcome, _)) => {
                     this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, Input::Spoken, aloud)).await;
                     this.finish_talking().await;
                     this.told_everything();
@@ -696,7 +777,7 @@ impl Bots {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
             let aloud = failed.iter().any(|order| order.aloud);
-            let outcome = this.say(aloud, None, || (), ask).await?;
+            let (outcome, _) = this.say(aloud, None, || (), ask).await?;
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();
             this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, input, aloud)).await;

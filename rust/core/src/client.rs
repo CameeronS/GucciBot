@@ -232,6 +232,11 @@ impl Provider for T3Client {
         }
     }
 
+    fn can_steer(&self, _thread: &ThreadRef, has_images: bool) -> bool {
+        // Only t3_thread_send takes a mode. Attachments have their own endpoint.
+        self.connection.is_some() && !has_images
+    }
+
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>> {
         async move {
             let folder = new.folder.to_string_lossy();

@@ -27,6 +27,8 @@ while IFS= read -r line; do
     *'"behavior":"deny"'*) sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says ;;
     *'touch a file'*) sed '/"behavior"/,$d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'dawdle'*) sed '/"interrupt"/,$d' "$RECORDINGS/interrupted.ndjson" | says ;;
+    *'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
+    *'Ask Dashboard for blue'*) answers 'How about red?' | sed -n '$p'; answers 'Blue it is.\\n(tell dash)\\nUse blue.' ;;
     *'the dashboard'*) answers '(tell dash)\\nMake it blue.' ;;
     *'[News from a thread]'*) answers 'Dashboard is done.' ;;
     *'"type":"user"'*) answers 'Claude here.' ;;
@@ -50,6 +52,8 @@ while IFS= read -r line; do
     printf '%s\n' "$line" >> codex.said
     case "$line" in
     *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
+    *'"method":"turn/start"'*'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
+    *'"method":"turn/start"'*'Ask Dashboard for blue'*) answers 'Blue it is.\\n(tell dash)\\nUse blue.' | sed '1d' ;;
     *'"method":"turn/start"'*) answers 'Codex here.' ;;
     *'"decision":"decline"'*) sed '1,/"decision"/d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"account/read"'*) cat codex.status; echo ;;
@@ -167,6 +171,59 @@ async fn a_direct_reply_can_be_stopped() {
     world.wait("the end", View::can_submit).await;
     assert_eq!(last(&world.say("Something else").await), "Claude here.");
     assert!(world.read("claude.said").contains(r#""interrupt""#));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
+    for (runner, log, answer) in [(Runner::Claude, "claude.said", "Claude here."), (Runner::Codex, "codex.said", "Codex here.")] {
+        let world = world().await;
+        world.answer(|_, _| running(""));
+        run_with(&world, runner).await;
+        world.wait("Dashboard", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+        world.submit("Pick a color");
+        world.wait("the suggestion", |view| view.can_steer && last(view) == "How about red?").await;
+        world.submit("What else?");
+        world.wait("the queue", |view| view.draft.queued.len() == 1).await;
+        world.act(Act::Type { bot: "first".into(), text: "Ask Dashboard for blue".into() });
+        world.act(Act::Steer { bot: "first".into(), id: None });
+
+        let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
+        assert_eq!(
+            texts(&view),
+            ["Pick a color", "How about red?", "Ask Dashboard for blue", "Blue it is.", "Use blue.", "What else?", answer]
+        );
+        assert_eq!(view.lines[2].kind, t3bot_core::brain::Kind::User);
+        assert!(view.draft.text.is_empty() && view.draft.queued.is_empty() && !view.can_steer);
+        assert_eq!(world.sent_to("dash"), ["Use blue."]);
+        let said = world.read(log);
+        for words in ["Pick a color", "Ask Dashboard for blue", "What else?"] {
+            assert_eq!(said.matches(words).count(), 1, "{said}");
+        }
+        assert!(said.contains(r"Ask Dashboard for blue\n\n[Typed message]"), "{said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
+    for (runner, request, log) in
+        [(Runner::Claude, "Please touch a file", "claude.said"), (Runner::Codex, "Create the file", "codex.said")]
+    {
+        let world = world().await;
+        run_with(&world, runner).await;
+        world.submit(request);
+        let view = world.wait("the question", |view| !view.agents.approvals.is_empty() && !view.can_steer).await;
+        let asked = view.agents.approvals[0].clone();
+        world.act(Act::Type { bot: "first".into(), text: "What else?".into() });
+        world.act(Act::Steer { bot: "first".into(), id: None });
+        let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
+        assert_eq!(view.draft.queued[0].text, "What else?");
+        assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
+        assert!(!world.read(log).contains("What else?"));
+
+        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+        world.wait("the queued message", |view| view.can_submit() && texts(view).contains(&"What else?")).await;
+        assert_eq!(world.read(log).matches("What else?").count(), 1);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

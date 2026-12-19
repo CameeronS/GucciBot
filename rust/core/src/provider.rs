@@ -18,6 +18,16 @@ pub trait Provider: Send + Sync {
     /// What works right now. Anything left out must fail in plain words rather than pretend.
     fn can(&self) -> Capabilities;
 
+    /// Whether this thread can take a message while its agent is working.
+    fn can_steer(&self, _thread: &ThreadRef, _has_images: bool) -> bool {
+        false
+    }
+
+    /// Some agents answer words sent mid-turn in a separate run, without returning its id when sent.
+    fn continuation(&self, _thread: &ThreadRef, _run: &str) -> Option<Continuation> {
+        None
+    }
+
     fn start<'a>(&'a self, new: NewThread<'a>) -> BoxFuture<'a, Result<Started>>;
 
     fn send<'a>(
@@ -40,6 +50,11 @@ pub trait Provider: Send + Sync {
     fn with_connection(&self, _connection: Option<T3Connection>) -> Option<Arc<dyn Provider>> {
         None
     }
+}
+
+pub enum Continuation {
+    Pending,
+    Next { run: String, completed_previous: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

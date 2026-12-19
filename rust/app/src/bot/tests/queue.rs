@@ -168,3 +168,91 @@ async fn resume_rechecks_for_a_question_that_arrived_after_stop() {
     world.wait("the reply", |view| view.can_submit() && view.draft.queued.is_empty()).await;
     assert_eq!(world.sent_to("main").len(), 2);
 }
+
+#[tokio::test]
+async fn send_now_follows_the_run_t3_code_returns_and_keeps_the_draft() {
+    let world = World::start(|_, text| if text.starts_with("First") { running("One moment.\n") } else { done("Revised.") }).await;
+    world.submit("First");
+    world.wait("can steer", |view| view.can_steer).await;
+    world.submit("Change direction");
+    let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
+    world.act(Act::Type { bot: "first".into(), text: "Still writing".into() });
+    world.act(Act::Steer { bot: "first".into(), id: Some(view.draft.queued[0].id.clone()) });
+    let view = world.wait("the replacement run", View::can_submit).await;
+    assert_eq!(texts(&view), ["First", "One moment.", "Change direction", "Revised."]);
+    assert_eq!(view.draft.text, "Still writing");
+    assert!(view.draft.queued.is_empty() && !view.can_steer);
+    assert_eq!(world.sent_to("main").len(), 2);
+    assert_eq!(world.server.sends().last().unwrap().args()["mode"], "auto");
+    assert!(world.last_sent().starts_with("Change direction\n\n[Typed message]"));
+}
+
+#[tokio::test]
+async fn an_unconfirmed_steer_is_never_sent_again() {
+    let world = busy().await;
+    world.wait("can steer", |view| view.can_steer).await;
+    world.threads.is_failing.store(true, SeqCst);
+    world.act(Act::Type { bot: "first".into(), text: "Change direction".into() });
+    world.act(Act::Steer { bot: "first".into(), id: None });
+    let view = world.wait("uncertain delivery", |view| view.draft.problem.is_some()).await;
+    assert!(view.draft.problem.unwrap().contains("may have arrived"));
+    assert!(view.draft.queued.is_empty());
+    world.threads.is_failing.store(false, SeqCst);
+    world.answer(|_, _| done("Okay."));
+    world.wait("the original reply", View::can_submit).await;
+    let attempts = world
+        .server
+        .sends()
+        .into_iter()
+        .filter(|request| request.args()["message"].as_str().unwrap().starts_with("Change direction"))
+        .count();
+    assert_eq!(attempts, 1);
+}
+
+#[tokio::test]
+async fn without_a_connection_even_a_steer_waits_for_the_reply() {
+    let world = World::start(|_, _| done("Quick.")).await;
+    world.threads.is_signed_out.store(true, SeqCst);
+    write(world.folder.path().join("t3.hold"), "");
+    world.submit("First");
+    let view = world.wait("the command", |view| last(view) == "Thinking.").await;
+    assert!(!view.can_steer && !view.is_connected);
+    world.act(Act::Type { bot: "first".into(), text: "Wait for me".into() });
+    world.act(Act::Steer { bot: "first".into(), id: None });
+    world.wait("the queue", |view| view.draft.queued.len() == 1).await;
+    assert!(!world.read("t3.said").contains("Wait for me"));
+    fs::remove_file(world.folder.path().join("t3.hold")).unwrap();
+    world.wait("both replies", |view| view.can_submit() && view.lines.len() == 4).await;
+    assert_eq!(world.read("t3.said").matches("Wait for me").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_during_a_steer_preserves_only_the_unsent_messages() {
+    let world = busy().await;
+    world.wait("can steer", |view| view.can_steer).await;
+    world.submit("Keep this");
+    world.threads.is_slow.store(true, SeqCst);
+    world.act(Act::Type { bot: "first".into(), text: "In flight".into() });
+    world.act(Act::Steer { bot: "first".into(), id: None });
+    world
+        .until("the provider received the steer", || world.server.sends().iter().any(|request| request.args()["mode"] == "auto"))
+        .await;
+    world.act(Act::Stop);
+    let view = world.wait("the pause", |view| view.can_submit() && view.draft.is_paused).await;
+    world.threads.is_slow.store(false, SeqCst);
+    assert_eq!(view.draft.queued.len(), 1);
+    assert_eq!(view.draft.queued[0].text, "Keep this");
+    assert!(view.draft.problem.unwrap().contains("may have arrived"));
+    world.answer(|_, _| done("Okay."));
+    world.act(resume());
+    world.wait("the remaining reply", |view| view.can_submit() && view.draft.queued.is_empty()).await;
+    assert_eq!(
+        world
+            .server
+            .sends()
+            .iter()
+            .filter(|request| request.args()["message"].as_str().unwrap().starts_with("In flight"))
+            .count(),
+        1
+    );
+}

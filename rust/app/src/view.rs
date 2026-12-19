@@ -116,6 +116,21 @@ pub struct Queued {
     pub contact: Option<Contact>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Steering {
+    Requested(String),
+    Sending(String),
+}
+
+impl Steering {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Requested(id) | Self::Sending(id) => id,
+        }
+    }
+}
+
 /// A bot's unsent messages. They survive switching bots and failed sends.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +148,7 @@ pub struct Draft {
     pub is_importing: bool,
     pub queued: Vec<Queued>,
     pub is_paused: bool,
+    pub steering: Option<Steering>,
     /// Held until the thread accepts it, so a failed send can put it back.
     #[serde(skip)]
     pub pending: Option<Queued>,
@@ -218,6 +234,7 @@ pub struct View {
     pub is_locked: bool,
     /// Whether the microphone stays open between recordings, so they start at once.
     pub keeps_ready: bool,
+    pub can_steer: bool,
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
@@ -261,6 +278,7 @@ impl View {
             is_hearing_speech: false,
             is_locked: false,
             keeps_ready: true,
+            can_steer: false,
             is_connected: false,
             is_connecting: false,
             pause: Pause::default(),
@@ -485,6 +503,7 @@ impl Serialize for View {
         view.serialize_field("isDictating", &self.is_dictating())?;
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
+        view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
@@ -532,6 +551,10 @@ pub enum Act {
     },
     Submit {
         bot: String,
+    },
+    Steer {
+        bot: String,
+        id: Option<String>,
     },
     EditQueued {
         id: String,

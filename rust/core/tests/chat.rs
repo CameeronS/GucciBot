@@ -1048,3 +1048,165 @@ async fn live_replies_keep_the_same_markdown_and_boundaries_as_history() {
     assert_eq!(answer.display[0].created_at.as_deref(), Some("2026-03-10T10:00:00Z"));
     assert_eq!(heard, ["Ready.", "Try this.", "I left some code in the thread."].map(|s| Event::Sentence(s.into())));
 }
+
+fn steer() -> brain::Steer {
+    brain::Steer {
+        id: "blue".into(),
+        text: "Use blue".into(),
+        input: Input::Typed(vec![]),
+        contact: Some(Contact { thread: thread("dash"), name: "Dashboard".into(), machine: "here".into() }),
+    }
+}
+
+#[tokio::test]
+async fn a_steer_keeps_the_typed_message_and_contact_and_splits_the_reply() {
+    let reads = AtomicUsize::new(0);
+    let server = TestServer::scripted(move |request| {
+        if !is_following(request) {
+            return None;
+        }
+        match reads.fetch_add(1, Ordering::SeqCst) {
+            0 | 1 => reply("running", "**First**"),
+            _ => reply("completed", "**First** and second."),
+        }
+    })
+    .await;
+    let (send, mut steers) = tokio::sync::mpsc::unbounded_channel();
+    let mut heard = vec![];
+    let bot = bot(&server);
+    assert!(bot.can_steer(&Input::Typed(vec![])));
+    assert!(!bot.can_steer(&Input::Typed(vec![image("photo")])));
+    let outcome = bot
+        .ask_steerable("Pick one", &Input::Spoken, Context::default(), &mut steers, |event| {
+            if event == Event::CanSteer(true) {
+                send.send(steer()).unwrap();
+            }
+            heard.push(event);
+        })
+        .await
+        .unwrap();
+    let first = brain::lines(&[message("assistant", "turn", "**First**")], |_| vec![]);
+    assert_eq!(
+        heard,
+        [
+            Event::CanSteer(true),
+            Event::Steering("blue".into()),
+            Event::Sentence("First".into()),
+            Event::Steered("blue".into(), first, Input::Typed(vec![])),
+            Event::CanSteer(false),
+            Event::Sentence("and second.".into()),
+        ]
+    );
+    assert_eq!(texts(&outcome.display), ["**First** and second."]);
+    let calls = server.sends();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].args()["mode"], "auto");
+    let text = &messages(&server)[1];
+    assert!(text.starts_with("Use blue\n\n[Typed message]") && text.ends_with("[Talking to]\n\"Dashboard\" [dash]"), "{text}");
+}
+
+#[tokio::test]
+async fn a_steer_follows_a_new_run_and_keeps_only_completed_orders() {
+    for previous in ["completed", "interrupted", "skipped", "queued"] {
+        let reads = AtomicUsize::new(0);
+        let server = TestServer::scripted(move |request| {
+            if request.tool() == "t3_thread_send" && request.args()["mode"] == "auto" {
+                return result(json!({"threadId": "chat", "runId": "two"}));
+            }
+            if !is_following(request) {
+                return None;
+            }
+            match reads.fetch_add(1, Ordering::SeqCst) {
+                0 => reply("running", "First.\n(tell dash)\nPartial"),
+                step @ (1 | 2) if previous == "queued" => {
+                    let (status, order) = if step == 1 { ("running", "Partial") } else { ("completed", "Complete") };
+                    result(json!({
+                        "thread": {"status": "running", "latestRunId": "two"},
+                        "recentRuns": [{"runId":"turn","status":status},{"runId":"two","status":"queued"}],
+                        "items": [{"type":"assistant_message","runId":"turn","text":format!("First.\n(tell dash)\n{order}")}],
+                    }))
+                }
+                1 if previous != "skipped" => reply(previous, "First.\n(tell dash)\nComplete"),
+                _ => result(json!({
+                    "thread": {"status": "completed", "latestRunId": "two"},
+                    "items": [{"type":"assistant_message", "runId":"two", "text":"Second.\n(name Sky)"}],
+                })),
+            }
+        })
+        .await;
+        let (send, mut steers) = tokio::sync::mpsc::unbounded_channel();
+        send.send(steer()).unwrap();
+        let bot = bot(&server);
+        let ask = bot.ask_steerable("Pick one", &Input::Spoken, Context::default(), &mut steers, |_| ());
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(3), ask).await.unwrap().unwrap();
+        assert_eq!(outcome.run.as_deref(), Some("two"));
+        assert_eq!(texts(&outcome.display), ["First.", "Second."]);
+        let mut orders = vec![];
+        if matches!(previous, "completed" | "queued") {
+            orders.push(Order::Tell(thread("dash"), "Complete".into()));
+        }
+        orders.push(Order::Name("Sky".into()));
+        assert_eq!(outcome.orders, orders, "{previous}");
+        assert_eq!(server.sends().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_question_or_finished_reply_beats_a_steer_that_has_not_left() {
+    for pending in [0, 1] {
+        let reads = AtomicUsize::new(0);
+        let server = TestServer::scripted(move |request| {
+            if !is_following(request) {
+                return None;
+            }
+            if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                return reply("running", "");
+            }
+            let status = if pending == 1 { "running" } else { "completed" };
+            result(json!({"thread":{"status":status, "latestRunId":"turn", "pendingRequestCount":pending}, "items":[]}))
+        })
+        .await;
+        let (send, mut steers) = tokio::sync::mpsc::unbounded_channel();
+        let mut heard = vec![];
+        bot(&server)
+            .ask_steerable("First", &Input::Spoken, Context::default(), &mut steers, |event| {
+                if event == Event::CanSteer(true) {
+                    send.send(steer()).unwrap();
+                }
+                heard.push(event);
+            })
+            .await
+            .unwrap();
+        assert_eq!(heard, [Event::CanSteer(true), Event::CanSteer(false), Event::SteerQueued("blue".into())]);
+        assert_eq!(server.sends().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_steer_without_an_acknowledgement_is_never_retried() {
+    let reads = AtomicUsize::new(0);
+    let server = TestServer::scripted(move |request| {
+        if request.tool() == "t3_thread_send" && request.args()["mode"] == "auto" {
+            return Some((503, "text/plain", String::new()));
+        }
+        if is_following(request) && reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            return reply("running", "");
+        }
+        None
+    })
+    .await;
+    let (send, mut steers) = tokio::sync::mpsc::unbounded_channel();
+    send.send(steer()).unwrap();
+    let mut heard = vec![];
+    let outcome = bot(&server)
+        .ask_steerable("First", &Input::Spoken, Context::default(), &mut steers, |event| heard.push(event))
+        .await
+        .unwrap();
+    assert_eq!(outcome.text, "Received.");
+    assert!(
+        matches!(&heard[..], [Event::CanSteer(true), Event::Steering(id), Event::SteerFailed(failed, _),
+        Event::CanSteer(false), Event::Sentence(_)] if id == "blue" && failed == id),
+        "{heard:?}"
+    );
+    assert_eq!(server.sends().len(), 2);
+}
