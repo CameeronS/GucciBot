@@ -13,6 +13,7 @@ use tauri::{
 
 use crate::{
     bot::Bot,
+    journal,
     view::{Act, Phase, View},
     windows,
 };
@@ -179,10 +180,13 @@ pub fn choose(app: &AppHandle, id: &str) {
     match id {
         "open" => windows::chat(app),
         "settings" => windows::settings(app),
-        #[cfg(feature = "direct")]
-        "quit" => bot.quit(),
-        #[cfg(not(feature = "direct"))]
-        "quit" => app.exit(0),
+        "quit" => {
+            journal::closing("the user chose Quit T3Bot");
+            #[cfg(feature = "direct")]
+            bot.quit();
+            #[cfg(not(feature = "direct"))]
+            app.exit(0)
+        }
         "microphone" => crate::open_microphone_settings(),
         "newBot" => {
             windows::chat(app);

@@ -376,7 +376,7 @@ impl Bots {
     }
 
     /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
-    async fn show_latest(&self, bot: &str) {
+    pub(super) async fn show_latest(&self, bot: &str) {
         let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
         let is_here = || self.now().current() == bot && is_idle();
         let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
@@ -420,9 +420,9 @@ impl Bots {
     ) -> Result<String> {
         let (other, before) = (self.brain_of(receiver)?, self.restarts_of(&receiver.id));
         let roster = self.now().view.roster.clone();
-        let bots: Vec<_> = roster.bots().iter().map(|bot| bot.name.as_str()).collect();
+        let others: Vec<_> = roster.bots().iter().filter(|bot| bot.id != receiver.id).collect();
         let team = roster.team_of(&receiver.id);
-        let receive = || other.receive(message, &sender.name, &receiver.name, team.as_ref(), &bots, input.images());
+        let receive = || other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images());
         let mut outcome = self.one_at_a_time(&receiver.id, receive).await?;
         let (mut said, mut wanted, mut held_back) = (vec![], vec![], vec![]);
         let asking: Vec<_> = above.iter().chain([sender]).cloned().collect();
@@ -452,7 +452,7 @@ impl Bots {
                             Some(Profile { id, name, .. }) if above.iter().any(|it| it.id == id) => {
                                 held_back.push(format!("It has words for {name} too, which waits for this answer: “{message}”"))
                             }
-                            Some(bot) if !message.is_empty() && self.may_ask(&receiver.id, &bot, outcome.ending) => {
+                            Some(bot) if !message.is_empty() && self.may_ask(outcome.ending) => {
                                 self.change().exchanges += 1;
                                 questions.push((bot, message));
                             }
@@ -470,10 +470,10 @@ impl Bots {
             if questions.is_empty() {
                 break outcome.ending;
             }
-            let answers = join_all(questions.iter().map(async |(mate, message)| {
-                let answer = self.ask_another(message, receiver, &asking, mate, input).await;
-                self.show_latest(&mate.id).await;
-                (mate.name.clone(), answer)
+            let answers = join_all(questions.iter().map(async |(bot, message)| {
+                let answer = self.ask_another(message, receiver, &asking, bot, input).await;
+                self.show_latest(&bot.id).await;
+                (bot.name.clone(), answer)
             }));
             let answers = answers.await;
             let hear = async || {
@@ -482,12 +482,12 @@ impl Bots {
                 if !is_same || self.restarts_of(&receiver.id) != before {
                     return Err(Error::new("It started a new conversation."));
                 }
-                other.hear_team(&answers, &sender.name).await
+                other.hear_bots(&answers, &sender.name).await
             };
             match self.one_at_a_time(&receiver.id, hear).await {
                 Ok(next) => outcome = next,
                 Err(_) => {
-                    said.extend(answers.iter().map(|(mate, answer)| format!("It had asked {mate}, which answered: {answer}")));
+                    said.extend(answers.iter().map(|(bot, answer)| format!("It had asked {bot}, which answered: {answer}")));
                     break Ending::Stopped;
                 }
             }
@@ -524,16 +524,14 @@ impl Bots {
         })
     }
 
-    /// Whether a bot that answers another one can message this one now. The user put them on a team for that.
-    fn may_ask(&self, bot: &str, mate: &Profile, ending: Ending) -> bool {
-        let state = self.now();
-        let is_mate = state.view.roster.team_of(bot).is_some_and(|team| team.mates.iter().any(|it| it.id == mate.id));
-        is_mate && state.exchanges < MOST_EXCHANGES && matches!(ending, Ending::Finished | Ending::Working)
+    /// Whether a bot that answers another one can message a third now.
+    fn may_ask(&self, ending: Ending) -> bool {
+        self.now().exchanges < MOST_EXCHANGES && matches!(ending, Ending::Finished | Ending::Working)
     }
 
     /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
     /// the first would wait for ever, as its thread goes straight on to the second.
-    async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
+    pub(super) async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
         let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
         let _turn = turn.lock().await;
         match hear().await {

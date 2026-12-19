@@ -187,7 +187,6 @@ impl Bots {
             state.looks.clear();
             state.undelivered.clear();
             state.answers.remove_all(|_| true);
-            state.news.remove_all(|_| true);
             for bot in state.view.roster.bots() {
                 // What still arrives from the old conversation isn't for the new one.
                 *state.restarts.entry(bot.id.clone()).or_default() += 1;

@@ -51,6 +51,26 @@ to the front.
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
+## Logs
+
+The app writes down what happens in `logs/t3bot.log` in its folder: `~/Library/Application Support/T3Bot` on a Mac and
+`%APPDATA%\T3Bot` on Windows. **Settings → App → Logs** opens it. A full file becomes `t3bot.1.log`, and at most five
+are kept, 10 MB in all. In them:
+
+- every start, with the version and system, and every close with its cause. On a Mac that names the program that asked,
+  such as "asked to quit by osascript (1763), started by zsh (1760), started by codex (1201)".
+- every panic with its place and backtrace, also one the app recovers from, and errors in the pages.
+- what the bots are doing, such as "Thinking", what the user clicked, every problem the user was shown, updates, and the
+  `claude` and `codex` programs as they start and end.
+
+It leaves out messages, drafts, rules, jobs and keys. A problem the user was shown is there word for word, so it can name a
+bot or a thread. Write to it with `log::info!`, `log::warn!` and `log::error!`, also from `core`, and keep to that.
+
+While the app runs there's a `running.json` next to them, touched every minute. If it's still there at the next start, the
+app didn't close by itself. The log then says when it was last alive and where macOS's crash report is, and the user
+gets a notice. It doesn't count when the whole computer stopped. `app/src/journal.rs` has all this, and
+`app/src/bot/trace.rs` what the bots add.
+
 ## Bots outside T3 Code
 
 The app can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
@@ -121,6 +141,16 @@ back in front of the new title. It never touches any other thread. The label kee
 itself leaves it off where it names a thread. This needs the direct connection. `core/src/label.rs` puts it on and takes
 it off.
 
+## Whose chat a thread's news goes to
+
+When a thread a bot waits for finishes or asks something, the news goes to the chat of the bot that started the thread,
+even when another bot passed something on to it since. Without that bot it goes to the one that did, and then to the
+first bot. If another chat is open, the bot is told in the background and gets a mark in the sidebar. In a call with
+another bot, the one on the line says in a few words who has news, unless the user turned that off.
+
+News a bot couldn't be told is kept in `settings.json`. The app tries again when the user opens that bot's chat and after
+a restart, and every two minutes while the bot's home computer can't be reached. `app/src/bot/news.rs` does this.
+
 ## Tagging bots
 
 Typing "@" in the message box opens a menu of the other bots, and "@Scout" in a message means exactly that bot. The text
@@ -132,12 +162,20 @@ has the menu.
 ## Groups and teams
 
 The user puts bots together in the sidebar. A group only keeps the list tidy. Bots on a team also read a block that says
-who else is on it and what each is for, and they may message each other without being told to. `core/src/roster.rs` has
-the rules, and `app/ui/drag.js` the dragging.
+who else is on it, and choose each other first. `core/src/roster.rs` has the rules, and `app/ui/drag.js` the dragging.
 
-A bot that another one asked can ask its teammates too. The app brings it all their answers in one message, and the one
+## Bots that hand work on
+
+Bots message each other by themselves, on a team or not. Each reads a block with the others and what they're for, also
+when another bot asks it something. The user isn't asked first. A rule can tell a bot not to, but the app doesn't enforce it.
+
+A bot that another one asked can ask others too. The app brings it all their answers in one message, and the one
 that asked first gets a single answer with everything in it. A message for a bot that already waits for that answer isn't
 sent, and after six messages between bots they stop until the user says something. `app/src/bot/ordering.rs` carries them.
+
+Every message the app sends a bot's thread is one more reply on the plan that runs the bot. The app counts them by day,
+to the user and to other bots, and Bot Profile in Settings shows today and the last 30 days. Getting a bot ready and waking
+it up aren't counted, nor is what the user types in T3 Code itself. `core/src/replies.rs` keeps the counts.
 
 ## Rules
 

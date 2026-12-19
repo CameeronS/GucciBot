@@ -141,7 +141,8 @@ or return to your bot. If you send a message with images to a thread, the images
 
 - **Nicknames:** say "call that thread Bob". This changes the thread's title in T3 Code.
 - **Answers:** T3Bot speaks up with a short version when the thread finishes or needs you. Say "let me
-  know when it's done" to wait for any other thread. You can turn speaking up off in settings.
+  know when it's done" to wait for any other thread. You can turn speaking up off in settings. The answer goes to the
+  chat of the bot that started the thread, whichever chat you have open.
 - **Questions:** when a thread asks you something in T3 Code, T3Bot reads out the question and its options,
   and passes your spoken answer back to it. Approvals still need a click in T3 Code.
 - **Your other bots:** ask "what is Scout up to?" and your bot reads Scout's latest messages and tells you.
@@ -200,12 +201,14 @@ right-click a bot to move or delete it. You can also say "delete Max and Chef". 
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
-Bots can also message each other. Try "ask Max what I can make with eggs and rice". Max works it out
+Bots also hand work to each other. Try "ask Max what I can make with eggs and rice". Max works it out
 in the background and the bot you asked tells you the answer. The incoming message appears as a note
-in Max's conversation.
+in Max's conversation. They do this by themselves too, without asking you first, when another bot's job fits
+better. So say in each bot's profile what it does. After six messages between bots they wait for you to say something.
+To keep a bot from it, give it a rule such as "don't message other bots".
 
-Drag a bot onto another one in the sidebar to make them a team. They then know about each other and can ask
-each other for help while they work, without you passing anything on. Drop more bots on a team to add them. To only
+Drag a bot onto another one in the sidebar to make them a team. They then know they work together and choose
+each other first. Drop more bots on a team to add them. To only
 keep the sidebar tidy, choose the **New Group** button next to **New Bot** and drag bots in. Double-click a name to
 change it. Right-click it to turn a group into a team, or to ungroup the bots.
 

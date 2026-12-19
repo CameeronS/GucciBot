@@ -993,7 +993,7 @@ impl Direct {
         let saved = thread.saved.clone();
         drop(state);
         if let Err(error) = self.write(&saved) {
-            eprintln!("T3Bot couldn't save a thread: {error}");
+            log::warn!("T3Bot couldn't save a thread: {error}");
         }
     }
 

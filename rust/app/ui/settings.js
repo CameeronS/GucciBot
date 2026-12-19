@@ -1,6 +1,6 @@
 // The settings window: how the app listens and connects, and the current bot's profile.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
+import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
@@ -106,6 +106,7 @@ const General = ({ view, version, speech }) => html`
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
     ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
+    <${Row} label="Logs" title="What T3Bot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
 
@@ -210,6 +211,9 @@ function ElevenLabs({ status, ready }) {
     </${Dialog}>`}`;
 }
 
+/** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
+const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} to other bots`].filter(Boolean).join(", ") || "None";
+
 function Profile({ view, bot, speech }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
   useEffect(() => setName(bot.name), [bot.name]);
@@ -261,6 +265,12 @@ function Profile({ view, bot, speech }) {
         ${speedOptions()}
       </${Choice}>
       ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
+    </section>
+    <h5>Replies</h5>
+    <section>
+      <${Row} label="Today"><span>${written(bot.replies.today)}</span></${Row}>
+      <${Row} label="Last 30 days"><span>${written(bot.replies.month)}</span></${Row}>
+      <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what T3Bot asked for on this computer is counted.</p>
     </section>
   </fieldset>`;
 }
