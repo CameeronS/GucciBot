@@ -194,6 +194,8 @@ async fn the_window_changes_rules_and_the_next_message_carries_them() {
     assert!(rules_of(&view, "first").iter().all(|rule| rule.added_by == Author::User && rule.added_at > 0));
     world.say("Hello").await;
     assert!(world.last_sent().contains("1. Never push to main\n2. Answer in British English"));
+    world.say("Hello again").await;
+    assert!(!world.last_sent().contains("[Your rules]"), "only when they changed");
 
     world.act(Act::EditRule { id: id(), rule: push.clone(), text: "Never push to main or release".into() });
     world.act(Act::SwitchRule { id: id(), rule: english.clone(), is_on: false });
