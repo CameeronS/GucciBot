@@ -10,10 +10,7 @@ export const holdFor = 600;
 /** How far past its edges a row or group still counts, so the gaps between them do too. */
 const slack = 4;
 
-/** A drop either places the bots, or makes a team with `with`. A placement is in `group`, or on their own without
- * one, just before `before` or last there. `mark` is what shows it: "out" for the strip, `{ bot, edge }` for a line
- * above or below a row, or `{ empty }` for a group with no bots. `into` is a group the bots would join, and `hold`
- * a bot that holding still on makes a team with. */
+/** Letting go either places the bots in `group` before `before`, or teams them up `with` a bot. */
 const place = (group, before, mark, into, text, hold = null) => ({ kind: "place", group, before, mark, into, text, hold });
 const team = (bot) => ({ kind: "team", with: bot.id, text: `Release to team up with ${bot.name}` });
 
@@ -29,7 +26,7 @@ const within = (y, { top, bottom }) => y >= top - slack && y < bottom + slack;
 /** What dropping `moving` at `x`, `y` in `list` does, if anything. */
 function aim(view, moving, x, y, list, strip) {
   const box = strip?.getBoundingClientRect(), homes = homesOf(view, moving);
-  if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return place(null, null, "out", null, takeOut(homes));
+  if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return place(null, null, { out: true }, null, takeOut(homes));
   const { left, right, top, bottom } = list.getBoundingClientRect();
   if (x < left || x > right || y < top || y > bottom) return null;
   const into = (group) => group && moving.some((bot) => bot.group !== group.id) ? group.id : null;
@@ -67,8 +64,7 @@ export function useDrag(view, list, strip, onDrop) {
     const from = event, over = new AbortController(), { signal } = over;
     let at = event, frame = null, dwell = null;
     const bots = () => ids.map((id) => now.current.bots.find((bot) => bot.id === id)).filter(Boolean);
-    /** Holding still on a bot long enough turns the drop there into a team. */
-    const settle = (drop) => {
+    const holdToTeam = (drop) => {
       const id = drop?.hold ?? null;
       if (dwell?.id !== id) {
         clearTimeout(dwell?.timer);
@@ -77,7 +73,7 @@ export function useDrag(view, list, strip, onDrop) {
       const bot = dwell?.isDone && now.current.bots.find((bot) => bot.id === id);
       return bot ? team(bot) : drop;
     };
-    const find = () => settle(aim(now.current, bots(), at.clientX, at.clientY, list.current, strip.current));
+    const find = () => holdToTeam(aim(now.current, bots(), at.clientX, at.clientY, list.current, strip.current));
     const show = () => bots().length ? setDrag({ bots: bots(), x: at.clientX, y: at.clientY, drop: find() }) : stop.current();
     const scroll = () => {
       frame = requestAnimationFrame(scroll);

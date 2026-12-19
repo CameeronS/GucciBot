@@ -13,8 +13,7 @@ fn team_up(bot: &str, with: &str) -> Act {
     Act::TeamUp { bots: vec![bot.into()], with: with.into() }
 }
 
-/// Puts a bot last in a group, or last of the bots on their own.
-fn move_to(bot: &str, group: Option<&str>) -> Act {
+fn place_last(bot: &str, group: Option<&str>) -> Act {
     Act::Place { bots: vec![bot.into()], group: group.map(String::from), before: None }
 }
 
@@ -28,7 +27,7 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
     world.act(Act::RenameGroup { id: team.clone(), name: " Breakfast (club) ".into() });
     world.act(Act::RenameGroup { id: group.clone(), name: " () ".into() });
     world.act(Act::SetTeam { id: group.clone(), on: true });
-    world.act(move_to("first", Some(&group)));
+    world.act(place_last("first", Some(&group)));
     let expected = [("Breakfast club", true, vec!["Waffle", "Zebra"]), ("New Group", true, vec!["Pumpkin", "T3Bot"])];
     world.wait("all of it", |view| groups(view) == expected).await;
 
@@ -36,7 +35,7 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
     assert_eq!(groups(&world.bot().view()), expected);
     world.wait("the start", View::can_submit).await;
     world.act(Act::RemoveGroup { id: group });
-    world.act(move_to("w", None));
+    world.act(place_last("w", None));
     world.act(Act::Delete { id: "z".into() });
     let view = world.wait("no groups", |view| view.roster.groups().is_empty()).await;
     assert_eq!(names(&view), ["Pumpkin", "T3Bot", "Waffle"], "only Zebra was deleted, and Waffle is last");
@@ -62,7 +61,7 @@ async fn what_changes_no_group_saves_nothing() {
     fs::remove_file(&settings).unwrap();
     world.act(team_up("w", "z"));
     world.act(team_up("w", "gone"));
-    world.act(move_to("p", Some("gone")));
+    world.act(place_last("p", Some("gone")));
     world.act(Act::RenameGroup { id: team.clone(), name: "Waffle & Zebra".into() });
     world.act(Act::SetTeam { id: team, on: true });
     world.act(Act::Type { bot: "first".into(), text: "Still here".into() });
@@ -224,7 +223,7 @@ async fn a_teammate_that_cannot_be_reached_does_not_keep_the_others_waiting() {
     write(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
     world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.wait("Max", |view| view.roster.named("Max").is_some()).await;
-    world.act(move_to(&view.roster.named("Max").unwrap().id, Some("kitchen")));
+    world.act(place_last(&view.roster.named("Max").unwrap().id, Some("kitchen")));
     world.act(switch("first"));
     world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
     world.say("Ask Waffle").await;

@@ -147,7 +147,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
       onClick=${(event) => event.target === list.current && clear()}>
       ${arranged(view).map((part) => part.group ? section(part) : part.bots.map(row))}
     </div>
-    ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark === "out" ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
+    ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
     <button class="preferences" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${15} />Settings</button>
     <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${resize} />
@@ -156,8 +156,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
   ${drag && html`<${Dragged} ...${drag} />`}`;
 }
 
-/** The bots the user picked to move together. `choose` takes a click on a row and says whether all it did was change
- * which. `moving` is who dragging a row takes along, in the order they're shown. */
+/** The bots the user picked to move together. `choose` says whether a click on a row was for that. */
 function useSelection(view, creating, folded) {
   const [picked, setPicked] = useState({ ids: [], anchor: null });
   const chosen = picked.ids.filter((id) => view.bots.some((bot) => bot.id === id));
