@@ -11,6 +11,7 @@ mod support;
 mod sync;
 #[cfg(target_os = "macos")]
 mod take_over;
+mod teams;
 mod voice;
 
 use std::{

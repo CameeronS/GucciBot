@@ -86,7 +86,7 @@ pub fn shots() -> Vec<Shot> {
     // With the 52 and the 28 points of their title bars, as the Swift windows come out.
     const SMALL: (u32, u32) = (400, 524);
     const PANEL: (u32, u32) = (470, 512);
-    const BAR: (u32, u32) = (350, 62);
+    const BAR: (u32, u32) = (376, 62);
     let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
     let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
     let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "T3Bot", &[]) };
@@ -152,6 +152,19 @@ pub fn shots() -> Vec<Shot> {
         for (bot, what) in others.iter().zip([Attention::Question, Attention::Finished, Attention::Message]) {
             view.notice(bot, what);
         }
+        view
+    };
+    // Two bots on their own, a group and a team.
+    let teams = || {
+        let mut view = ready(talk(), &["Atlas", "Chef", "Coach", "Scout", "Editor"]);
+        let id = |view: &View, name: &str| view.roster.named(name).unwrap().id.clone();
+        let [chef, coach, scout, editor] = ["Chef", "Coach", "Scout", "Editor"].map(|name| id(&view, name));
+        view.roster.make_group(Some(&scout));
+        let research = view.roster.groups()[0].id.clone();
+        view.roster.group_mut(&research).unwrap().name = "Research".into();
+        view.roster.move_to(&editor, Some(&research));
+        view.roster.team_up(&coach, &chef);
+        view.notice(&coach, Attention::Message);
         view
     };
     // On a call with T3Bot, while the window shows what Chef had for them.
@@ -227,6 +240,9 @@ pub fn shots() -> Vec<Shot> {
     shot("alerts-dark", "main", (760, 600), false, None, alerts());
     shot("alerts-cleared", "main", (760, 600), true, None, quiet());
     shot("alerts-small", "main", SMALL, true, None, alerts());
+    shot("teams", "main", USUAL, false, None, teams());
+    shot("teams-light", "main", USUAL, true, None, teams());
+    shot("teams-menu", "main", SMALL, false, Some("bots"), teams());
     shot("draft", "main", USUAL, true, None, with_draft(ready(talk()[..2].to_vec(), &[]), question, 1));
     shot("sent", "main", USUAL, false, None, ready(sent, &[]));
     shot("inbox", "main", USUAL, true, None, demo(Phase::Ready, inbox, "Coach", &["Chef"]));

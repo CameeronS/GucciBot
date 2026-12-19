@@ -2,10 +2,14 @@
 
 use std::rc::Rc;
 
+use futures_util::{
+    FutureExt,
+    future::{LocalBoxFuture, join_all},
+};
 use jiff::Timestamp;
 use t3bot_core::{
-    Error,
-    brain::{Brain, Ending, Heard, Input, NOT_FOR_ME, sent_line},
+    Error, Result,
+    brain::{Brain, Ending, Heard, Input, NOT_FOR_ME, Outcome, sent_line},
     deletion::Deletion,
     orders::Order,
     overview::Contact,
@@ -315,27 +319,28 @@ impl Bots {
         self.change().exchanges += 1;
         let (this, before) = (self.clone(), self.restarts_of(&sender.id));
         self.spawn(async move {
-            let text = match this.ask_another(&message, &sender, &receiver, &input).await {
-                Ok(answer) => answer,
-                Err(error) => format!("It couldn't be reached: {error}"),
-            };
+            let text = this.ask_another(&message, &sender, &[], &receiver, &input).await;
             if this.restarts_of(&sender.id) == before {
                 this.notice(&sender.id, Attention::Message);
                 this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer, aloud });
             }
-            // Someone who switched to the other bot meanwhile sees what it was asked and what it said.
-            let is_idle = || matches!(this.now().view.phase, Phase::Ready | Phase::Listening);
-            let is_here = || this.now().current() == receiver.id && is_idle();
-            let brain = this.now().brains.get(&receiver.id).cloned().filter(|_| is_here());
-            if let Some(brain) = brain {
-                let now = this.history(&brain).await;
-                if !now.is_empty() && is_here() {
-                    this.change().view.lines = now;
-                }
-            }
+            this.show_latest(&receiver.id).await;
             this.look_again();
             this.speak_up_when_quiet();
         });
+    }
+
+    /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
+    async fn show_latest(&self, bot: &str) {
+        let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
+        let is_here = || self.now().current() == bot && is_idle();
+        let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
+        if let Some(brain) = brain {
+            let now = self.history(&brain).await;
+            if !now.is_empty() && is_here() {
+                self.change().view.lines = now;
+            }
+        }
     }
 
     /// Has the speaker hear what another bot has been saying and doing. Only reads: the other bot isn't asked anything.
@@ -357,68 +362,109 @@ impl Bots {
         });
     }
 
-    async fn ask_another(
-        self: &Rc<Self>, message: &str, sender: &Profile, receiver: &Profile, input: &Input,
-    ) -> t3bot_core::Result<String> {
-        let other = self.brain_of(receiver)?;
-        let bots: Vec<_> = self.now().view.roster.bots().iter().map(|bot| bot.name.clone()).collect();
-        let bots: Vec<_> = bots.iter().map(String::as_str).collect();
-        let outcome = match other.receive(message, &sender.name, &receiver.name, &bots, input.images()).await {
-            Err(Error::SignedOut) => {
-                self.sign_out();
-                other.receive(message, &sender.name, &receiver.name, &bots, input.images()).await?
+    /// Has a bot answer another one, or says why it couldn't. `above` are the bots that wait for the sender's own answer.
+    fn ask_another<'a>(
+        self: &'a Rc<Self>, message: &'a str, sender: &'a Profile, above: &'a [Profile], receiver: &'a Profile, input: &'a Input,
+    ) -> LocalBoxFuture<'a, String> {
+        let answer = self.answer_from(message, sender, above, receiver, input);
+        answer.map(|answer| answer.unwrap_or_else(|error| format!("It couldn't be reached: {error}"))).boxed_local()
+    }
+
+    async fn answer_from(
+        self: &Rc<Self>, message: &str, sender: &Profile, above: &[Profile], receiver: &Profile, input: &Input,
+    ) -> Result<String> {
+        let (other, before) = (self.brain_of(receiver)?, self.restarts_of(&receiver.id));
+        let roster = self.now().view.roster.clone();
+        let bots: Vec<_> = roster.bots().iter().map(|bot| bot.name.as_str()).collect();
+        let team = roster.team_of(&receiver.id);
+        let receive = || other.receive(message, &sender.name, &receiver.name, team.as_ref(), &bots, input.images());
+        let mut outcome = self.one_at_a_time(&receiver.id, receive).await?;
+        let (mut said, mut wanted, mut held_back) = (vec![], vec![], vec![]);
+        let asking: Vec<_> = above.iter().chain([sender]).cloned().collect();
+        let ending = loop {
+            _ = self.wake(&receiver.id, &other).await;
+            // Anything else needs the user to be there.
+            let is_allowed = |order: &&Order| {
+                matches!(
+                    order,
+                    Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Job(_)
+                )
+            };
+            let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
+            self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
+            let speech = outcome.speech();
+            if !speech.starts_with(NOT_FOR_ME) {
+                said.push(speech);
             }
-            outcome => outcome?,
+            let mut questions = vec![];
+            // Say what it wanted done, so the bot that asked can offer it to the user.
+            for order in outcome.orders {
+                match order {
+                    Order::Tell(thread, words) => wanted.push(format!("to pass on to thread {}: “{words}”", thread.id)),
+                    Order::Send { to, message } => {
+                        let named = self.now().view.roster.named(&tidy(&to)).cloned();
+                        match named {
+                            // Bots often write their answer as a message back to the one that asked. That is the
+                            // answer itself.
+                            Some(bot) if bot.id == sender.id => said.push(message),
+                            Some(Profile { id, name, .. }) if above.iter().any(|it| it.id == id) => {
+                                held_back.push(format!("It has words for {name} too, which waits for this answer: “{message}”"))
+                            }
+                            Some(bot) if !message.is_empty() && self.may_ask(&receiver.id, &bot, outcome.ending) => {
+                                self.change().exchanges += 1;
+                                questions.push((bot, message));
+                            }
+                            _ => wanted.push(format!("to send a message to {to}: “{message}”")),
+                        }
+                    }
+                    Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
+                    Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    _ => {}
+                }
+            }
+            if questions.is_empty() {
+                break outcome.ending;
+            }
+            let answers = join_all(questions.iter().map(async |(mate, message)| {
+                let answer = self.ask_another(message, receiver, &asking, mate, input).await;
+                self.show_latest(&mate.id).await;
+                (mate.name.clone(), answer)
+            }));
+            let answers = answers.await;
+            let hear = async || {
+                // Its new conversation, here or on another computer, knows nothing of this.
+                let is_same = self.now().brains.get(&receiver.id).is_some_and(|brain| brain.is_same(&other));
+                if !is_same || self.restarts_of(&receiver.id) != before {
+                    return Err(Error::new("It started a new conversation."));
+                }
+                other.hear_team(&answers, &sender.name).await
+            };
+            match self.one_at_a_time(&receiver.id, hear).await {
+                Ok(next) => outcome = next,
+                Err(_) => {
+                    said.extend(answers.iter().map(|(mate, answer)| format!("It had asked {mate}, which answered: {answer}")));
+                    break Ending::Stopped;
+                }
+            }
         };
-        _ = self.wake(&receiver.id, &other).await;
-        // Anything else needs the user to be there.
-        let is_allowed = |order: &&Order| {
-            matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Job(_))
-        };
-        let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
-        self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
-        // Bots often write their answer as a message back to the one that asked. That is the answer itself.
-        let is_sender = |to: &str| self.now().view.roster.named(&tidy(to)).is_some_and(|bot| bot.id == sender.id);
-        let replies: Vec<_> = outcome
-            .orders
-            .iter()
-            .filter_map(|order| match order {
-                Order::Send { to, message } if is_sender(to) && !message.is_empty() => Some(message.as_str()),
-                _ => None,
-            })
-            .collect();
-        // Say what it wanted done, so the bot that asked can offer it to the user.
-        let wanted: Vec<_> = outcome
-            .orders
-            .iter()
-            .filter_map(|order| match order {
-                Order::Tell(thread, words) => Some(format!("to pass on to thread {}: “{words}”", thread.id)),
-                Order::Send { to, .. } if is_sender(to) => None,
-                Order::Send { to, message } => Some(format!("to send a message to {to}: “{message}”")),
-                Order::Switch(name) => Some(format!("to put the user through to {name}")),
-                Order::Delete(name) => Some(format!("to delete {name}")),
-                _ => None,
-            })
-            .collect();
-        let mut said = outcome.speech();
-        if said.starts_with(NOT_FOR_ME) {
-            said.clear();
-        }
-        let said = [said].into_iter().chain(replies.into_iter().map(String::from)).filter(|part| !part.is_empty());
-        let mut said = said.collect::<Vec<_>>().join("\n\n");
+        said.retain(|part| !part.is_empty());
+        let mut said = said.join("\n\n");
         if !wanted.is_empty() {
+            held_back.insert(0, format!("It wanted {}, which it can only do when the user asks it.", wanted.join(", and ")));
+        }
+        for sentence in held_back {
             let gap = if said.is_empty() { "" } else { " " };
-            said += &format!("{gap}It wanted {}, which it can only do when the user asks it.", wanted.join(", and "));
+            said += &format!("{gap}{sentence}");
         }
         let gap = if said.is_empty() { "" } else { "\n\n" };
         // What it did is in its own conversation too, for the user to see there.
-        let news = match outcome.ending {
+        let news = match ending {
             Ending::Finished => Attention::Finished,
             Ending::Asking => Attention::Question,
             Ending::Working | Ending::Stopped => Attention::Message,
         };
         self.notice(&receiver.id, news);
-        Ok(match outcome.ending {
+        Ok(match ending {
             Ending::Finished if said.is_empty() => "It's done, without anything to add.".into(),
             Ending::Finished => said,
             Ending::Working => format!("{said}{gap}It's still working on part of this in the background."),
@@ -431,5 +477,26 @@ impl Bots {
             }
             Ending::Stopped => format!("{said}{gap}It stopped before it finished."),
         })
+    }
+
+    /// Whether a bot that answers another one can message this one now. The user put them on a team for that.
+    fn may_ask(&self, bot: &str, mate: &Profile, ending: Ending) -> bool {
+        let state = self.now();
+        let is_mate = state.view.roster.team_of(bot).is_some_and(|team| team.mates.iter().any(|it| it.id == mate.id));
+        is_mate && state.exchanges < MOST_EXCHANGES && matches!(ending, Ending::Finished | Ending::Working)
+    }
+
+    /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
+    /// the first would wait for ever, as its thread goes straight on to the second.
+    async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
+        let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
+        let _turn = turn.lock().await;
+        match hear().await {
+            Err(Error::SignedOut) => {
+                self.sign_out();
+                hear().await
+            }
+            outcome => outcome,
+        }
     }
 }

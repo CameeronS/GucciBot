@@ -117,6 +117,7 @@ impl Computer {
         }
         for step in &steps {
             match step {
+                Step::Group(groups) => self.roster.adopt_groups(groups.clone()),
                 Step::Add(bot) => self.roster.adopt(bot.clone()),
                 Step::Change(bot) => *self.roster.get_mut(&bot.id).unwrap() = bot.clone(),
                 Step::Delete(id) => self.roster.remove(id),
@@ -154,6 +155,20 @@ impl Computer {
         all
     }
 
+    /// Every group's name, whether it's a team, and the names of its bots.
+    fn groups(&self) -> Vec<(String, bool, Vec<String>)> {
+        let is_in = |bot: &&Profile, id: &str| self.roster.group_of(&bot.id).is_some_and(|group| group.id == id);
+        let names = |id: &str| {
+            let mut names: Vec<_> = self.roster.bots().iter().filter(|bot| is_in(bot, id)).map(|bot| bot.name.clone()).collect();
+            names.sort();
+            names
+        };
+        let mut all: Vec<_> =
+            self.roster.groups().iter().map(|group| (group.name.clone(), group.is_team, names(&group.id))).collect();
+        all.sort();
+        all
+    }
+
     fn names(&self) -> Vec<String> {
         self.bots().into_iter().map(|(name, _, _)| name).collect()
     }
@@ -165,12 +180,19 @@ fn meet(mac: &mut Computer, pc: &mut Computer) {
     mac.hear(pc);
     pc.hear(mac);
     assert_eq!(mac.bots(), pc.bots());
+    assert_eq!(mac.groups(), pc.groups());
     let cards = |computer: &Computer| {
         let mut cards = computer.ledger.cards.clone();
         cards.sort_by(|a, b| a.id.cmp(&b.id));
         cards
     };
     assert_eq!(cards(mac), cards(pc));
+    let groups = |computer: &Computer| {
+        let mut groups = computer.ledger.groups.clone();
+        groups.sort_by(|a, b| a.id.cmp(&b.id));
+        groups
+    };
+    assert_eq!(groups(mac), groups(pc));
 }
 
 #[test]
@@ -232,6 +254,98 @@ fn a_speed_goes_everywhere_and_cards_from_before_speeds_still_read() {
     pc.edit(&amy, |bot| bot.speed = None);
     meet(&mut mac, &mut pc);
     assert_eq!(mac.roster.get(&amy).unwrap().speed, None);
+}
+
+/// Amy and Bugsy on a team, Cleo in a group, on both computers.
+fn grouped() -> (Computer, Computer, [String; 3]) {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let bots = ["Amy", "Bugsy", "Cleo"].map(|name| mac.make(name, ""));
+    mac.roster.team_up(&bots[1], &bots[0]);
+    mac.roster.make_group(Some(&bots[2]));
+    mac.save();
+    meet(&mut mac, &mut pc);
+    (mac, pc, bots)
+}
+
+fn group(name: &str, is_team: bool, bots: &[&str]) -> (String, bool, Vec<String>) {
+    (name.into(), is_team, bots.iter().map(|bot| bot.to_string()).collect())
+}
+
+#[test]
+fn groups_and_teams_go_everywhere_and_changes_made_apart_all_survive() {
+    let (mut mac, mut pc, [amy, _, cleo]) = grouped();
+    assert_eq!(pc.groups(), [group("Amy & Bugsy", true, &["Amy", "Bugsy"]), group("New Group", false, &["Cleo"])]);
+
+    let [team, plain] = [&amy, &cleo].map(|bot| pc.roster.group_of(bot).unwrap().id.clone());
+    pc.roster.group_mut(&team).unwrap().name = "Kitchen".into();
+    pc.roster.move_to("first", Some(&plain));
+    pc.save();
+    mac.roster.group_mut(&team).unwrap().is_team = false;
+    mac.roster.group_mut(&plain).unwrap().is_team = true;
+    mac.roster.move_to(&amy, None);
+    mac.save();
+    meet(&mut mac, &mut pc);
+    assert_eq!(mac.groups(), [group("Kitchen", false, &["Bugsy"]), group("New Group", true, &["Cleo", "Overlord"])]);
+}
+
+#[test]
+fn a_group_that_was_removed_stays_gone_even_with_a_bot_moved_there_meanwhile() {
+    let (mut mac, mut pc, [amy, _, cleo]) = grouped();
+    let team = mac.roster.group_of(&amy).unwrap().id.clone();
+    mac.roster.remove_group(&team);
+    mac.save();
+    pc.roster.move_to(&cleo, Some(&team));
+    pc.roster.group_mut(&team).unwrap().name = "Kitchen".into();
+    pc.save();
+    meet(&mut mac, &mut pc);
+    assert_eq!(pc.groups(), [group("New Group", false, &[])]);
+    assert_eq!((mac.roster.group_of(&cleo), pc.roster.group_of(&cleo)), (None, None));
+}
+
+#[test]
+fn a_team_that_empties_while_hearing_from_another_computer_waits_for_the_rest() {
+    let (mut mac, mut pc, [amy, bugsy, _]) = grouped();
+    pc.delete(&amy);
+    pc.edit(&bugsy, |bot| bot.group = None);
+    meet(&mut mac, &mut pc);
+    assert_eq!(mac.groups(), [group("Amy & Bugsy", true, &[]), group("New Group", false, &["Cleo"])]);
+}
+
+#[test]
+fn a_computer_that_knows_no_groups_undoes_none_and_gets_them_once_it_does() {
+    let (mut mac, mut pc, [amy, ..]) = grouped();
+    // The page and the ledger of a T3Bot from before groups.
+    let forget = |mut saved: Value| {
+        saved.as_object_mut().unwrap().remove("groups");
+        for card in saved["cards"].as_array_mut().unwrap() {
+            card.as_object_mut().unwrap().remove("group");
+        }
+        saved
+    };
+    let old: Page = serde_json::from_value(forget(json!(pc.page()))).unwrap();
+    let before = mac.groups();
+    assert!(!mac.ledger.merge(&old));
+    assert!(mac.ledger.plan(&mac.roster).is_empty());
+
+    pc.ledger = serde_json::from_value(forget(json!(pc.ledger))).unwrap();
+    pc.roster.adopt_groups(vec![]);
+    let ids: Vec<_> = pc.roster.bots().iter().map(|bot| bot.id.clone()).collect();
+    ids.iter().for_each(|id| pc.roster.get_mut(id).unwrap().group = None);
+    pc.edit(&amy, |bot| bot.job = "Plans meals".into());
+    meet(&mut mac, &mut pc);
+    assert_eq!((mac.groups(), mac.roster.get(&amy).unwrap().job.as_str()), (before, "Plans meals"));
+}
+
+#[test]
+fn groups_made_apart_keep_their_order_on_each_computer_without_any_back_and_forth() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    mac.roster.make_group(None);
+    pc.roster.make_group(None);
+    let first = |computer: &Computer| computer.roster.groups()[0].id.clone();
+    let before = (first(&mac), first(&pc));
+    meet(&mut mac, &mut pc);
+    assert_eq!((first(&mac), first(&pc)), before);
+    assert!(mac.hear(&pc).is_empty() && pc.hear(&mac).is_empty());
 }
 
 #[test]

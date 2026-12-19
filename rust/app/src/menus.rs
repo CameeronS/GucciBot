@@ -120,7 +120,8 @@ fn bar_items(view: &View) -> Vec<Item> {
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
         items.insert(0, Item::Do("stop", "Stop Reply".into(), true));
     }
-    if !view.is_hands_free && !view.is_dictating() {
+    // The bar is what stops a dictation or a recording.
+    if !view.is_dictating() && !view.is_recording() {
         items.push(Item::Do("hideBar", "Hide Bar".into(), true));
     }
     items
@@ -199,7 +200,7 @@ pub fn choose(app: &AppHandle, id: &str) {
         "mute" => bot.act(Act::ToggleMute),
         "hangUp" => bot.act(Act::HangUp),
         "stop" => bot.act(Act::Stop),
-        "hideBar" => windows::hide_bar(app),
+        "hideBar" => windows::close_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
                 bot.act(Act::PutThrough { id: id.into() });
@@ -418,9 +419,11 @@ mod tests {
     }
 
     #[test]
-    fn a_call_cannot_lose_its_bar() {
+    fn the_bar_can_be_hidden_unless_it_is_recording() {
         assert_eq!(written(bar_items(&view("chat"))), "Open Chat, Hide Bar");
-        assert_eq!(written(bar_items(&view("call"))), "Open Chat");
+        assert_eq!(written(bar_items(&view("call"))), "Open Chat, Hide Bar");
         assert_eq!(written(bar_items(&view("talking"))), "Stop Reply, Open Chat, Hide Bar");
+        assert_eq!(written(bar_items(&view("recording"))), "Open Chat");
+        assert_eq!(written(bar_items(&view("dictation"))), "Open Chat");
     }
 }

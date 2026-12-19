@@ -1,7 +1,8 @@
 // The small bar that floats over other apps during a call.
 import { html } from "./preact.js";
-import { act, openBarMenu, openWindow, start, thisWindow } from "./app.js";
+import { act, closeBar, openBarMenu, openWindow, start, thisWindow } from "./app.js";
 import { Face } from "./face.js";
+import { Icon } from "./icons.js";
 import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
 function Bar({ view }) {
@@ -26,6 +27,7 @@ function Bar({ view }) {
           : html`<${Round} size=${40} icon="mic" label="Talk" disabled=${!view.isUsable} onClick=${() => act("talk")} />`}
         ${view.isRecording ? html`<${Round} size=${40} icon="cross" label="Cancel Recording" help="Cancel recording (Esc)" onClick=${() => act("cancelRecording")} />`
           : html`<${Round} size=${40} icon="phone" kind="green" label="Start Hands-free" help="Start a hands-free call" disabled=${!view.isUsable || !view.hasMicrophone} onClick=${() => act("startCall")} />`}`}
+    <button class="plain close" aria-label="Hide Bar" title="Hide until the next time you leave T3Bot" disabled=${view.isDictating || view.isRecording} onClick=${closeBar}><${Icon} name="cross" size=${12} /></button>
   </div>`;
 }
 

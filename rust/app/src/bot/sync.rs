@@ -106,18 +106,22 @@ impl Bots {
         if steps.is_empty() {
             return vec![];
         }
-        let (mut deletions, mut moves) = (vec![], vec![]);
+        let (mut wears, mut deletions, mut moves) = (vec![], vec![], vec![]);
         for step in steps {
             match step {
+                Step::Group(groups) => self.change().view.roster.adopt_groups(groups),
                 Step::Add(bot) => self.change().view.roster.adopt(bot),
                 Step::Change(bot) => self.take_change(bot),
-                Step::Wear { bot, picture } => self.wear(&bot, picture, pages),
+                Step::Wear { bot, picture } => wears.push((bot, picture)),
                 Step::Delete(id) => deletions.push(id),
                 step @ (Step::Move { .. } | Step::Return(_)) => moves.push(step),
             }
         }
         self.save();
-        // Deleting saves as well, and by now nothing else is left to do that could look like a change made here.
+        // These save as well, and by now nothing else is left to do that could look like a change made here.
+        for (bot, picture) in wears {
+            self.wear(&bot, picture, pages);
+        }
         for id in deletions {
             self.delete(&id);
         }
