@@ -8,12 +8,13 @@ use t3bot_core::{
     deletion::{self, Deletion},
     place::COMPUTER,
     roster::Profile,
+    rules::{Author, Proposal, Rule},
     speed::Speed,
 };
 use tokio::{sync::mpsc, time::sleep};
 
-use super::{Bots, Change, ORIGINAL_NAME, ordering::Undelivered};
-use crate::view::{Attention, Phase, Picture};
+use super::{Bots, Change, ORIGINAL_NAME, ordering::Undelivered, rules};
+use crate::view::{Attention, Phase, Picture, Proposed};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -35,6 +36,58 @@ impl Message {
 
     fn is_spoken(&self) -> bool {
         self.input == Input::Spoken
+    }
+}
+
+/// What the app asked the user to say yes to. Only their own yes carries it out, so no bot can.
+#[derive(Debug, Clone)]
+pub(super) enum Asked {
+    Deletion(Deletion),
+    Rules(Proposal),
+}
+
+impl Asked {
+    /// The bot that was asked to do it.
+    pub fn speaker(&self) -> &str {
+        match self {
+            Self::Deletion(deletion) => &deletion.speaker,
+            Self::Rules(proposal) => &proposal.speaker,
+        }
+    }
+
+    /// `rules` are the speaker's, here and below.
+    fn question(&self, rules: &[Rule]) -> Vec<String> {
+        match self {
+            Self::Deletion(deletion) => deletion.question().to_vec(),
+            Self::Rules(proposal) => proposal.question(rules),
+        }
+    }
+
+    fn answer(&self, text: &str) -> deletion::Answer {
+        match self {
+            Self::Deletion(deletion) => deletion.answer(text),
+            Self::Rules(proposal) => proposal.answer(text),
+        }
+    }
+
+    /// What it would have done, as in "Deleting Waffle".
+    fn what(&self, rules: &[Rule]) -> String {
+        match self {
+            Self::Deletion(deletion) => format!("Deleting {}", deletion.names()),
+            Self::Rules(proposal) => rules::doing(&proposal.change, rules),
+        }
+    }
+
+    /// What the app says to a yes, or to an answer that isn't clear.
+    fn reply(&self, is_yes: bool) -> String {
+        match (self, is_yes) {
+            (Self::Deletion(deletion), true) => format!("Okay, deleting {}.", deletion.names()),
+            (Self::Deletion(deletion), false) => format!("Please say yes if I should delete {}.", deletion.names()),
+            (Self::Rules(proposal), true) => format!("Okay, {} that rule.", rules::verb(&proposal.change).0),
+            (Self::Rules(proposal), false) => {
+                format!("Please say yes if I should {} that rule.", rules::verb(&proposal.change).1)
+            }
+        }
     }
 }
 
@@ -80,7 +133,7 @@ impl Bots {
         if self.answer(&message) {
             return;
         }
-        self.call_off_deletion("The user didn't say yes.");
+        self.call_off("The user didn't say yes.");
         {
             let view = &mut self.change().view;
             (view.phase, view.problem) = (Phase::Thinking, None);
@@ -353,7 +406,7 @@ impl Bots {
         // Until the bot is done talking, they may not know what they'd be saying yes to.
         let is_busy = matches!(self.now().view.phase, Phase::Thinking | Phase::Speaking);
         if is_busy || mouth.as_ref().is_some_and(|mouth| mouth.is_talking()) {
-            self.call_off_deletion("The user cut in.");
+            self.call_off("The user cut in.");
         }
         // News or an answer they talked over before it made a sound comes up again later.
         self.told(!self.heard_of_reply().is_empty());
@@ -397,7 +450,7 @@ impl Bots {
             return;
         }
         // Anything else said now could make their yes mean something else.
-        if self.now().deletion.is_some() {
+        if self.now().asked.is_some() {
             return self.wait_for_answer();
         }
         let next = self.change().put_through.take();
@@ -424,24 +477,36 @@ impl Bots {
         }
     }
 
-    // MARK: Deleting when asked
+    // MARK: Asking the user
 
-    pub(super) fn set_deletion(&self, deletion: Option<Deletion>) {
-        let state = &mut *self.state.borrow_mut();
-        state.deletion = deletion;
+    pub(super) fn set_asked(&self, asked: Option<Asked>) {
+        let state = &mut *self.change();
+        state.view.proposed = match &asked {
+            Some(Asked::Rules(proposal)) => {
+                let rules = state.view.roster.get(&proposal.speaker).map_or(&[][..], |bot| &bot.rules);
+                Some(Proposed { bot: proposal.speaker.clone(), question: proposal.question(rules).join(" ") })
+            }
+            _ => None,
+        };
+        state.asked = asked;
         if let Some(waiting) = state.waiting_for_answer.take() {
             waiting.abort();
         }
     }
 
     /// Says something in the app's own words, such as the question whether to delete these bots.
-    pub(super) fn ask_about(&self, asked: Deletion, sentences: &[String], aloud: bool) {
-        self.set_deletion(Some(asked));
+    pub(super) fn ask_about(&self, asked: Asked, sentences: &[String], aloud: bool) {
+        self.set_asked(Some(asked));
         self.change().add_line(Kind::Reply, &sentences.join(" "), vec![]);
         if aloud {
             self.change().view.phase = Phase::Speaking;
             sentences.iter().for_each(|sentence| self.say_aloud(sentence));
         }
+    }
+
+    /// The question, last, as the app asks it now.
+    pub(super) fn question(&self, asked: &Asked) -> Vec<String> {
+        asked.question(&self.rules_of(asked.speaker()))
     }
 
     /// A yes long after the question is probably about something else.
@@ -456,31 +521,43 @@ impl Bots {
             while !this.is_quiet() {
                 sleep(this.setup.second).await;
             }
-            this.call_off_deletion("The user didn't answer.");
+            this.call_off("The user didn't answer.");
             this.settle();
         });
         self.state.borrow_mut().waiting_for_answer = Some(waiting);
     }
 
-    pub(super) fn call_off_deletion(&self, reason: &str) {
-        let asked = self.now().deletion.clone();
+    pub(super) fn call_off(&self, reason: &str) {
+        let asked = self.now().asked.clone();
         if let Some(asked) = asked {
-            self.set_deletion(None);
+            self.set_asked(None);
             self.report(&asked, reason);
         }
     }
 
-    pub(super) fn report(&self, asked: &Deletion, reason: &str) {
-        let why = format!("Deleting {} wasn't carried out. {reason}", asked.names());
-        let order = Undelivered { to: asked.speaker.clone(), why, can_retry: false, input: Input::Spoken, aloud: false };
+    pub(super) fn report(&self, asked: &Asked, reason: &str) {
+        let what = asked.what(&self.rules_of(asked.speaker()));
+        let why = format!("{what} wasn't carried out. {reason}");
+        let to = asked.speaker().to_string();
+        let order = Undelivered { to, why, can_retry: false, input: Input::Spoken, aloud: false };
         self.state.borrow_mut().undelivered.push(order);
+    }
+
+    /// Does what the user said yes to.
+    fn grant(self: &Rc<Self>, asked: &Asked) {
+        match asked {
+            Asked::Deletion(deletion) => deletion.bots.iter().for_each(|bot| self.delete(&bot.id)),
+            Asked::Rules(proposal) => {
+                self.change_rules(&proposal.speaker, &proposal.change, Author::Bot(proposal.speaker_name.clone()));
+            }
+        }
     }
 
     /// Takes the user's words when they answer the question, and returns whether they did.
     fn answer(self: &Rc<Self>, message: &Message) -> bool {
         let asked = {
             let state = self.now();
-            state.deletion.clone().filter(|asked| asked.speaker == state.current() && message.pictures.is_empty())
+            state.asked.clone().filter(|asked| asked.speaker() == state.current() && message.pictures.is_empty())
         };
         let Some(asked) = asked else { return false };
         let answer = asked.answer(&message.text);
@@ -503,20 +580,31 @@ impl Bots {
                 mouth.start_reply();
             }
             let is_yes = answer == deletion::Answer::Yes;
-            let names = asked.names();
-            let words =
-                if is_yes { format!("Okay, deleting {names}.") } else { format!("Please say yes if I should delete {names}.") };
-            this.ask_about(asked.clone(), &[words], aloud);
+            this.ask_about(asked.clone(), &[asked.reply(is_yes)], aloud);
             // They can still stop it while the bot says so.
             this.finish_talking().await;
             if is_yes {
-                this.set_deletion(None);
-                asked.bots.iter().for_each(|bot| this.delete(&bot.id));
+                this.set_asked(None);
+                this.grant(&asked);
             }
             this.settle();
             Ok(())
         });
         true
+    }
+
+    /// Approve or Decline on the card in the window, which only the user can click.
+    pub(super) fn answer_proposal(self: &Rc<Self>, is_yes: bool) {
+        let Some(asked @ Asked::Rules(_)) = self.now().asked.clone() else { return };
+        self.set_asked(None);
+        if is_yes {
+            self.change().add_line(Kind::Reply, &asked.reply(true), vec![]);
+            self.grant(&asked);
+        } else {
+            self.change().add_line(Kind::Reply, "Okay, I'll leave my rules as they are.", vec![]);
+            self.report(&asked, "The user said no.");
+        }
+        self.speak_up_when_quiet();
     }
 
     // MARK: Speaking up

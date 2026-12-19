@@ -14,11 +14,12 @@ use t3bot_core::{
     orders::Order,
     overview::Contact,
     roster::Profile,
+    rules::Proposal,
     speed::Speed,
     voices,
 };
 
-use super::{Answer, Bots, bots::tidy, icon};
+use super::{Answer, Asked, Bots, bots::tidy, icon, rules};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
@@ -104,7 +105,7 @@ impl Bots {
             };
             // An icon or voice right after a new bot is for that bot.
             let mut subject = speaker.clone();
-            let mut doomed = vec![];
+            let (mut doomed, mut proposals) = (vec![], vec![]);
             for order in orders {
                 match order {
                     Order::Back => {
@@ -140,7 +141,18 @@ impl Bots {
                     Order::Name(new) => this.rename(&speaker, &new),
                     // All at once below, as one question.
                     Order::Delete(name) => doomed.push(name),
-                    Order::Rule(_) => todo!("rules: propose"),
+                    // Asked about below, after the rest.
+                    Order::Rule(change) => {
+                        let line = rules::written(&change);
+                        let number = rules::number(&change);
+                        match change.find(&this.rules_of(&speaker)) {
+                            Some(change) => proposals.push((line, change)),
+                            None => {
+                                let reason = format!("There's no rule {}.", number.unwrap_or_default());
+                                refuse(&line, &reason, "couldn't find that rule", true);
+                            }
+                        }
+                    }
                     Order::Job(job) => {
                         this.edit(&speaker, |bot| bot.job = job.clone());
                         brain.change_job(&job, true);
@@ -284,26 +296,46 @@ impl Bots {
                     }
                 }
             }
-            if doomed.is_empty() {
+            // One question at a time. The bot hears of the other changes once the user has answered.
+            let first = (doomed.is_empty() && !proposals.is_empty()).then(|| proposals.remove(0));
+            for (line, _) in proposals {
+                let why = format!(
+                    "{line} wasn't carried out. The user is asked about one thing at a time, so ask about this once they've answered."
+                );
+                if this.restarts_of(&speaker) == before {
+                    let order = Undelivered { to: speaker.clone(), why, can_retry: true, input: input.clone(), aloud };
+                    this.state.borrow_mut().undelivered.push(order);
+                }
+            }
+            let asked = if let Some((line, change)) = first {
+                let Some(speaker_name) = this.now().view.roster.get(&speaker).map(|bot| bot.name.clone()) else { return };
+                let asked = Asked::Rules(Proposal { speaker: speaker.clone(), speaker_name, change });
+                // The rule was removed in the window meanwhile.
+                if this.question(&asked).is_empty() {
+                    return refuse(&line, "That rule is gone now.", "couldn't find that rule", true);
+                }
+                asked
+            } else if doomed.is_empty() {
                 return;
-            }
-            let line = doomed.iter().map(|name| format!("(delete {name})")).collect::<Vec<_>>().join(" ");
-            let mut bots: Vec<Profile> = vec![];
-            for name in doomed {
-                let Some(bot) = named(&name) else {
-                    let reason = format!("There's no bot called {name}.");
-                    return refuse(&line, &reason, &format!("couldn't find {name}"), true);
-                };
-                if bot.id == speaker {
-                    return refuse(&line, "A bot can't delete itself.", "can't delete myself", true);
+            } else {
+                let line = doomed.iter().map(|name| format!("(delete {name})")).collect::<Vec<_>>().join(" ");
+                let mut bots: Vec<Profile> = vec![];
+                for name in doomed {
+                    let Some(bot) = named(&name) else {
+                        let reason = format!("There's no bot called {name}.");
+                        return refuse(&line, &reason, &format!("couldn't find {name}"), true);
+                    };
+                    if bot.id == speaker {
+                        return refuse(&line, "A bot can't delete itself.", "can't delete myself", true);
+                    }
+                    if !bots.contains(&bot) {
+                        bots.push(bot);
+                    }
                 }
-                if !bots.contains(&bot) {
-                    bots.push(bot);
-                }
-            }
-            let asked = Deletion { speaker: speaker.clone(), bots };
+                Asked::Deletion(Deletion { speaker: speaker.clone(), bots })
+            };
             if is_still_here() && !is_user_talking() {
-                let question = asked.question();
+                let question = this.question(&asked);
                 this.ask_about(asked, &question, aloud);
             } else if this.restarts_of(&speaker) == before {
                 this.report(&asked, "The user was busy, so they haven't been asked.");
@@ -420,6 +452,8 @@ impl Bots {
                     }
                     Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
                     Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    // Only the user can start a change to a bot's rules.
+                    Order::Rule(change) => wanted.push(rules::wanted(&change)),
                     _ => {}
                 }
             }

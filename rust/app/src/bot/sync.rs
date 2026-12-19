@@ -198,6 +198,9 @@ impl Bots {
         {
             brain.change_job(&bot.job, false);
         }
+        if before.rules != bot.rules {
+            self.follow_rules(&bot.id);
+        }
         if bot.id == self.now().current() {
             self.now().tune();
         }

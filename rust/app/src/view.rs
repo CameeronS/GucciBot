@@ -8,6 +8,7 @@ use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
     roster::{Appearance, Profile, Roster},
+    rules::Rule,
     speed::Speed,
 };
 
@@ -123,6 +124,13 @@ pub struct Draft {
     pub is_importing: bool,
 }
 
+/// A change to a bot's rules that the bot proposed, while the app waits for the user's yes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Proposed {
+    pub bot: String,
+    pub question: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
@@ -217,6 +225,7 @@ pub struct View {
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
     pub alerts: Alerts,
+    pub proposed: Option<Proposed>,
     /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
     pub is_looking: bool,
 }
@@ -257,6 +266,7 @@ impl View {
             agents: Agents::default(),
             attention: BTreeMap::new(),
             alerts: Alerts::default(),
+            proposed: None,
             is_looking: false,
         }
     }
@@ -420,6 +430,7 @@ struct Bot<'a> {
     attention: Option<Attention>,
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
+    rules: &'a [Rule],
 }
 
 #[derive(Serialize)]
@@ -452,9 +463,10 @@ impl Serialize for View {
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
+                rules: &it.rules,
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 37 } else { 36 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 38 } else { 37 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -493,6 +505,7 @@ impl Serialize for View {
         #[cfg(feature = "direct")]
         view.serialize_field("agents", &self.agents)?;
         view.serialize_field("alerts", &self.alerts)?;
+        view.serialize_field("proposed", &self.proposed)?;
         view.end()
     }
 }
@@ -584,6 +597,30 @@ pub enum Act {
     ChangeJob {
         id: String,
         job: String,
+    },
+    /// The user's own change to a bot's rules. `rule` is the rule's id.
+    AddRule {
+        id: String,
+        text: String,
+    },
+    EditRule {
+        id: String,
+        rule: String,
+        text: String,
+    },
+    RemoveRule {
+        id: String,
+        rule: String,
+    },
+    SwitchRule {
+        id: String,
+        rule: String,
+        #[serde(rename = "isOn")]
+        is_on: bool,
+    },
+    /// Approve or Decline for the change to its rules a bot proposed.
+    AnswerProposal {
+        yes: bool,
     },
     UseOriginalIcon,
     ChooseModel {
@@ -679,6 +716,41 @@ mod tests {
         assert_eq!(view["bots"][0]["color"], 9);
         assert_eq!(Icon::for_bot(&bot, Some(99)), Icon::Picture(99));
         assert_eq!(Icon::for_bot(&bot, None), Icon::Face(appearance));
+    }
+
+    #[test]
+    fn the_page_sees_each_bots_rules_and_changes_them() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        let (id, rule) = (String::from("max"), String::from("r1"));
+        let text = String::from("Be brief");
+        assert_eq!(
+            read(json!({"do":"addRule", "id":"max", "text":"Be brief"})),
+            Act::AddRule { id: id.clone(), text: text.clone() }
+        );
+        assert_eq!(
+            read(json!({"do":"editRule", "id":"max", "rule":"r1", "text":"Be brief"})),
+            Act::EditRule { id: id.clone(), rule: rule.clone(), text }
+        );
+        assert_eq!(
+            read(json!({"do":"removeRule", "id":"max", "rule":"r1"})),
+            Act::RemoveRule { id: id.clone(), rule: rule.clone() }
+        );
+        assert_eq!(
+            read(json!({"do":"switchRule", "id":"max", "rule":"r1", "isOn":false})),
+            Act::SwitchRule { id, rule, is_on: false }
+        );
+        assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
+
+        let mut view = three().3;
+        let added_by = t3bot_core::rules::Author::Bot("Potato".into());
+        let rule = Rule { id: "r1".into(), text: "Never push to main".into(), is_on: false, added_by, added_at: 5 };
+        view.roster.current_mut().rules = vec![rule];
+        view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: "Should I?".into() });
+        let shown = json!(view);
+        let expected = json!([{"id": "r1", "text": "Never push to main", "isOn": false,
+            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5}]);
+        assert_eq!((&shown["bots"][0]["rules"], &shown["bots"][1]["rules"]), (&expected, &json!([])));
+        assert_eq!(shown["proposed"]["question"], "Should I?");
     }
 
     #[test]

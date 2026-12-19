@@ -185,7 +185,7 @@ impl Bots {
                 return;
             }
         }
-        self.set_deletion(None);
+        self.set_asked(None);
         self.interrupt();
         self.leave_call();
         {

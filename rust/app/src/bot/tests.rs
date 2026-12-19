@@ -6,6 +6,7 @@ mod direct;
 mod labels;
 mod pretend;
 mod rehearsal;
+mod rules;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
 mod sync;

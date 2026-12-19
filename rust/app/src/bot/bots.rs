@@ -100,6 +100,7 @@ impl Bots {
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);
         }
+        new.use_rules(&bot.rules);
         state.brains.insert(bot.id.clone(), new.clone());
         Ok(new)
     }
@@ -202,7 +203,7 @@ impl Bots {
     pub(super) fn choose(self: &Rc<Self>, id: &str) -> Result<Brain> {
         let next = self.now().view.roster.get(id).cloned().ok_or_else(|| Error::new("That bot is gone."))?;
         let brain = self.brain_of(&next)?;
-        self.call_off_deletion("The user moved on to another bot.");
+        self.call_off("The user moved on to another bot.");
         {
             let state = &mut *self.change();
             let (draft, contact) = state.drafts.remove(id).unwrap_or_default();
@@ -348,7 +349,7 @@ impl Bots {
             self.change().view.problem = Some(format!("{name}'s conversation lives on {home}, so start a new one there."));
             return;
         }
-        self.set_deletion(None);
+        self.set_asked(None);
         self.interrupt();
         let id = {
             let state = &mut *self.change();

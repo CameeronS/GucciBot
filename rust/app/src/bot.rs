@@ -12,6 +12,7 @@ mod icon;
 mod listening;
 mod mouth;
 mod ordering;
+mod rules;
 mod senses;
 mod settings;
 mod shortcut;
@@ -42,7 +43,6 @@ use t3bot_core::{
     chat_image::ChatImage,
     client::T3Client,
     connection::T3Connection,
-    deletion::Deletion,
     label::{self, Label},
     orders::ThreadRef,
     overview::{Contact, Overview},
@@ -50,6 +50,7 @@ use t3bot_core::{
     place::{self, COMPUTER},
     provider::Provider,
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
+    rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
     sync::{Conversation, Ledger},
     voices,
@@ -66,7 +67,9 @@ use uuid::Uuid;
 pub use self::icon::make_app_icons;
 pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
-use self::{bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings};
+use self::{
+    answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings,
+};
 use crate::{
     view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::{Ears, Progress},
@@ -384,7 +387,7 @@ struct State {
     /// round in circles. After that it hears what failed along with the user's next words.
     has_retried: bool,
     /// What the app has asked the user to say yes to.
-    deletion: Option<Deletion>,
+    asked: Option<Asked>,
     waiting_for_answer: Option<AbortHandle>,
     turn: Option<Turn>,
     /// Listens for as long as a call goes on, alongside every reply.
@@ -433,7 +436,7 @@ impl State {
             undelivered: vec![],
             restarts: HashMap::new(),
             has_retried: false,
-            deletion: None,
+            asked: None,
             waiting_for_answer: None,
             turn: None,
             call: None,
@@ -654,7 +657,7 @@ impl Bots {
     fn break_down(&self) {
         self.stop_turn();
         self.leave_call();
-        self.set_deletion(None);
+        self.set_asked(None);
         let state = &mut *self.change();
         if let Ok(mouth) = &state.mouth {
             mouth.stop();
@@ -1032,6 +1035,20 @@ impl Bots {
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
+            // The user's own changes, so nobody has to say yes to them.
+            Act::AddRule { id, text } => {
+                if let Some(text) = rules::typed(&text) {
+                    self.change_rules(&id, &RuleChange::Add { text }, Author::User);
+                }
+            }
+            Act::EditRule { id, rule, text } => {
+                if let Some(text) = rules::typed(&text) {
+                    self.change_rules(&id, &RuleChange::Edit { rule, text }, Author::User);
+                }
+            }
+            Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
+            Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
+            Act::AnswerProposal { yes } => self.answer_proposal(yes),
             Act::TeamUp { bot, with } => self.regroup(|roster| roster.team_up(&bot, &with)),
             Act::MoveTo { bot, group } => self.regroup(|roster| roster.move_to(&bot, group.as_deref())),
             Act::MakeGroup { bot } => self.regroup(|roster| roster.make_group(bot.as_deref())),
@@ -1166,7 +1183,7 @@ impl Bots {
     }
 
     fn preview_voice(self: &Rc<Self>) {
-        if self.now().view.phase != Phase::Ready || self.now().deletion.is_some() {
+        if self.now().view.phase != Phase::Ready || self.now().asked.is_some() {
             return;
         }
         let Ok(mouth) = self.now().mouth.clone() else {

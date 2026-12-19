@@ -682,7 +682,7 @@ impl Bots {
     /// room is quieter, and what leaks through of the bot's own voice is far quieter still. A yes from the TV must
     /// not delete anything either.
     fn is_faint(&self, turns: &TurnDetector, words: &Words) -> bool {
-        let is_busy = words.mouth.is_talking() || self.now().view.phase == Phase::Thinking || self.now().deletion.is_some();
+        let is_busy = words.mouth.is_talking() || self.now().view.phase == Phase::Thinking || self.now().asked.is_some();
         is_busy && turns.loudness < (words.usual * 0.7).max(0.08)
     }
 
