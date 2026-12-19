@@ -1,14 +1,20 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
 use super::*;
-use crate::view::{Alerts, Runner};
+use t3bot_core::{permissions::Computer, rules::Author};
 
-/// Answers anything, asks before it touches a file, and takes for ever when told to dawdle.
+use crate::view::{Alerts, Answer, Runner};
+
+/// Answers anything, asks before it touches a file, and takes for ever when told to dawdle. Asked to check something,
+/// it keeps the question and says what `claude.judgment` has. After a denial it asks for the same once more if there's
+/// a `claude.again`.
 const CLAUDE: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "$@" >> claude.log
 if [ "$1" = auth ]; then cat claude.status; exit; fi
+case "$*" in *--json-schema*) cat > claude.question; cat claude.judgment; exit ;; esac
 says() { sed -n 's/^< //p'; }
+again() { says < "$RECORDINGS/allowed.ndjson" | grep '"control_request"' | sed 's/request-4/again/'; }
 case "$*" in *--resume*) if [ -f claude.forgot ]; then says < "$RECORDINGS/no_conversation.ndjson"; exit 1; fi ;; esac
 answers() {
     echo '{"type": "system", "subtype": "init"}'
@@ -24,7 +30,7 @@ while IFS= read -r line; do
     *'"initialize"'*'"sdkMcpServers"'*|*'"sdkMcpServers"'*'"initialize"'*) says < "$RECORDINGS/hello.ndjson" ;;
     *'"interrupt"'*) sed '1,/"interrupt"/d' "$RECORDINGS/interrupted.ndjson" | says ;;
     *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says ;;
-    *'"behavior":"deny"'*) sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says ;;
+    *'"behavior":"deny"'*) if [ -f claude.again ]; then rm claude.again; again; else sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says; fi ;;
     *'touch a file'*) sed '/"behavior"/,$d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'dawdle'*) sed '/"interrupt"/,$d' "$RECORDINGS/interrupted.ndjson" | says ;;
     *'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
@@ -66,7 +72,7 @@ done
 const RECORDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/recordings");
 
 /// The app on T3 Code, with a Claude Code and a Codex that are installed and signed in.
-async fn world() -> World {
+pub(super) async fn world() -> World {
     let world = World::start(|_, _| done("T3 Code here.")).await;
     install(&world);
     world
@@ -82,7 +88,7 @@ fn install(world: &World) {
     }
 }
 
-async fn run_with(world: &World, runner: Runner) -> View {
+pub(super) async fn run_with(world: &World, runner: Runner) -> View {
     world.act(Act::RunWith { runner });
     world.wait("the other route", |view| view.agents.runner == runner && view.can_submit()).await
 }
@@ -143,11 +149,147 @@ async fn only_the_users_click_lets_a_bot_do_something() {
         assert!(asked.input.contains("command: touch allowed.txt"), "{}", asked.input);
         assert!(!world.read("claude.said").contains(behavior));
 
-        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows });
+        world.act(Act::Decide {
+            thread: asked.thread,
+            request: asked.request,
+            answer: if allows { Answer::Once } else { Answer::Deny },
+        });
         let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with(answer)).await;
         assert!(view.agents.approvals.is_empty());
         assert!(world.read("claude.said").contains(&format!(r#""behavior":"{behavior}""#)));
     }
+}
+
+/// What the check answers from now on.
+fn judge(world: &World, verdict: &str, ask_first: Option<usize>, allow: Option<usize>) {
+    let reason = "It only makes an empty file.";
+    let answer = json!({"verdict": verdict, "reason": reason, "askFirstRule": ask_first, "allowRule": allow});
+    let said = json!({"type": "result", "subtype": "success", "is_error": false, "structured_output": answer});
+    write(world.folder.path().join("claude.judgment"), said.to_string());
+}
+
+/// The bot asks to touch a file, and the user gets to answer.
+async fn touch_asked(world: &World) -> crate::view::Approval {
+    world.submit("Please touch a file");
+    world.wait("the question", |view| !view.agents.approvals.is_empty()).await.agents.approvals[0].clone()
+}
+
+/// The lines T3Bot sent Claude Code that answer a request this way.
+fn answered(world: &World, behavior: &str) -> Vec<String> {
+    let said = world.read("claude.said");
+    said.lines().filter(|line| line.contains(&format!(r#""behavior":"{behavior}""#))).map(String::from).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_command_is_not_asked_about_again_until_the_user_writes() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    write(world.folder.path().join("claude.again"), "");
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.always, "Run commands that start with “touch”");
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
+    let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with("The command was refused")).await;
+    assert!(world.views().iter().all(|view| view.agents.approvals.iter().all(|it| it.request != "again")));
+    assert!(view.agents.approvals.is_empty());
+    let denied = answered(&world, "deny");
+    assert_eq!(denied.len(), 2, "{denied:?}");
+    assert!(denied[1].contains(r#""request_id":"again""#) && denied[1].contains("The user denied this."), "{denied:?}");
+    assert!(!world.read("claude.log").contains("--json-schema"), "nothing was checked");
+
+    // What they write next may be asking for it after all.
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.input.lines().next(), Some("command: touch allowed.txt"));
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Once });
+    world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_saves_a_rule_and_the_next_one_goes_through_after_a_check() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let asked = touch_asked(&world).await;
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Always });
+    let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    let rule = view.roster.current().rules.iter().find(|rule| rule.allows.is_some()).cloned().expect("a saved Always allow");
+    assert_eq!((rule.text.as_str(), rule.is_on, &rule.added_by), ("Run commands that start with “touch”", true, &Author::User));
+    assert!(world.read("support/settings.json").contains("startsWith"), "it's saved, and goes to the other computers");
+
+    judge(&world, "allow", None, None);
+    let seen = world.views().len();
+    world.submit("Please touch a file");
+    world.until("the second answer", || answered(&world, "allow").len() == 2).await;
+    world.wait("the end", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()), "the user wasn't asked");
+    let log = world.read("claude.log");
+    assert!(log.contains("--model haiku") && log.contains("--json-schema"), "{log}");
+    let question = world.read("claude.question");
+    assert!(question.contains("touch allowed.txt") && question.contains("Please touch a file"), "{question}");
+
+    // A check that blocks a saved one asks the user.
+    judge(&world, "block", None, None);
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.note.as_deref(), Some("It only makes an empty file."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_that_says_to_ask_first_wins_over_the_check() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.act(Act::ChooseComputer { computer: Computer::AlwaysAllow });
+    world.act(Act::AddRule { id: "first".into(), text: "Be brief".into() });
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before touching any file".into() });
+    judge(&world, "allow", Some(2), None);
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.note.as_deref(), Some("Your rule “Ask before touching any file”"));
+    let question = world.read("claude.question");
+    assert!(question.contains("the user wants to be asked:\n2. Ask before touching any file"), "{question}");
+    assert!(question.contains("Block or ask about an action one of them forbids:\n1. Be brief"), "{question}");
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Once });
+    world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    assert_eq!(saved(&world)["computer"], "alwaysAllow");
+
+    // When the check names no rule, it lets it through.
+    judge(&world, "allow", None, None);
+    let seen = world.views().len();
+    world.submit("Please touch a file");
+    world.until("the second answer", || answered(&world, "allow").len() == 2).await;
+    assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_to_allow_automatically_lets_a_command_through_unless_one_says_to_ask_first() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    assert_eq!(world.view().agents.computer, Computer::AskEveryTime);
+    world.act(Act::AddRule { id: "first".into(), text: "Touch files without asking".into() });
+    judge(&world, "allow", None, Some(1));
+    let seen = world.views().len();
+    world.submit("Please touch a file");
+    world.until("the answer", || answered(&world, "allow").len() == 1).await;
+    world.wait("the end", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()), "the user wasn't asked");
+    let question = world.read("claude.question");
+    assert!(question.contains("may go ahead without asking:\n1. Touch files without asking"), "{question}");
+
+    // A rule that says to ask first wins.
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before touching a file".into() });
+    judge(&world, "allow", Some(2), Some(1));
+    let asked = touch_asked(&world).await;
+    assert_eq!(asked.note.as_deref(), Some("Your rule “Ask before touching a file”"));
+    assert_eq!(answered(&world, "allow").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn never_allow_refuses_without_asking_anyone() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
+    let seen = world.views().len();
+    world.submit("Please touch a file");
+    world.wait("the answer", |view| view.can_submit() && last(view).starts_with("The command was refused")).await;
+    assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()));
+    assert!(answered(&world, "deny")[0].contains("Settings → Computer"));
+    assert!(!world.read("claude.log").contains("--json-schema"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -221,7 +363,7 @@ async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
         assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
         assert!(!world.read(log).contains("What else?"));
 
-        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+        world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
         world.wait("the queued message", |view| view.can_submit() && texts(view).contains(&"What else?")).await;
         assert_eq!(world.read(log).matches("What else?").count(), 1);
     }
@@ -302,7 +444,7 @@ async fn codex_runs_the_bots_too() {
     let asked = view.agents.approvals[0].clone();
     assert_eq!(asked.tool, "Edit");
     assert!(asked.input.contains("path: /work/note.txt") && asked.input.contains("diff:"), "{}", asked.input);
-    world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
     world.wait("the answer", |view| view.can_submit() && view.agents.approvals.is_empty()).await;
     assert!(world.read("codex.said").contains(r#""decision":"decline""#));
 
@@ -411,7 +553,11 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
         let asked = view.agents.approvals[0].clone();
         println!("  asked: {} / {} / {}", asked.title, asked.tool, asked.input.replace('\n', " | "));
         assert!(asked.input.contains(name) && !home.join(name).exists());
-        world.act(Act::Decide { thread: asked.thread, request: asked.request, allows });
+        world.act(Act::Decide {
+            thread: asked.thread,
+            request: asked.request,
+            answer: if allows { Answer::Once } else { Answer::Deny },
+        });
         eventually(&world, "the rest", |view| view.can_submit() && view.agents.approvals.is_empty()).await;
         println!("  {}", last(&world.view()));
         assert_eq!(home.join(name).exists(), allows);
@@ -550,7 +696,7 @@ async fn handoff_waits_for_an_explicit_retry_after_approval() {
     assert_eq!(view.agents.runner, Runner::Claude);
     assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
     assert!(world.read("codex.said").is_empty());
-    world.act(Act::Decide { thread: asked.thread, request: asked.request, allows: false });
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
     let view = world.wait("idle", |v| v.can_submit() && !v.agents.switch_blocked).await;
     assert_eq!(view.agents.runner, Runner::Claude);
     assert!(run_with(&world, Runner::Codex).await.agents.approvals.is_empty());
@@ -700,4 +846,228 @@ async fn conversations_no_bot_points_to_come_back() {
     assert_eq!(texts(&view), ["violet kite", "Claude here.", "T3 Code"]);
     world.say("green boat").await;
     assert!(world.last_sent().contains("violet kite"));
+}
+
+async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Janitor".into(),
+        source: t3bot_core::rounds::Source::Task(text.into()),
+        consent: Some("Claude Code".into()),
+        minutes: 60,
+    });
+    let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
+    view.roster.current().rounds[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn round_skills_follow_the_selected_runner_and_use_the_same_file_as_the_task() {
+    let world = world().await;
+    let home = world.folder.path().join("home");
+    write(home.join(".agents/skills/shared/SKILL.md"), "# Shared skill\n\nDo the work.");
+    write(home.join(".agents/skills/check/SKILL.md"), "Shared instructions.");
+    write(
+        home.join(".claude/skills/check/SKILL.md"),
+        "---\nname: alias\ndescription: \"Check: the files.\"\n---\nClaude instructions.",
+    );
+    write(
+        home.join(".codex/skills/clean_up/SKILL.md"),
+        "---\r\ndescription: >-\r\n  Remove\r\n  temp files.\r\nname: clean\r\n---\r\nCodex instructions.",
+    );
+    assert!(world.bot().round_skills().await.is_empty());
+    run_with(&world, Runner::Claude).await;
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "check", "description": "Check: the files."},
+            {"name": "shared", "description": "Shared skill"}
+        ])
+    );
+    let task = add_task(&world, "/check dry-run").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    world.wait("task report", |v| v.roster.current().rounds[0].result == "Claude here.").await;
+    let sent = world.read("claude.said");
+    assert!(sent.contains("Claude instructions.") && sent.contains("/check dry-run"));
+    assert!(!sent.contains("Shared instructions."));
+    run_with(&world, Runner::Codex).await;
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "check", "description": "Shared instructions."},
+            {"name": "clean_up", "description": "Remove temp files."},
+            {"name": "shared", "description": "Shared skill"}
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn round_skills_skip_unusable_files_and_refresh_on_request() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let home = world.folder.path().join("home");
+    let folder = home.join(".claude/skills");
+    write(folder.join("missing/other.md"), "Other file");
+    write(folder.join("not.valid/SKILL.md"), "Invalid token.");
+    write(folder.join("empty/SKILL.md"), "  \n ");
+    write(folder.join("bad/SKILL.md"), [0xff]);
+    write(folder.join("large/SKILL.md"), "x".repeat(65537));
+    write(home.join(".agents/skills/large/SKILL.md"), "Shadowed.");
+    fs::create_dir_all(folder.join("directory/SKILL.md")).unwrap();
+    assert!(world.bot().round_skills().await.is_empty());
+    write(folder.join("large/SKILL.md"), "y".repeat(65536));
+    write(folder.join("fallback/SKILL.md"), "---\ndescription: ''\nname: alias\n---\n\nRead the report.\nMore instructions.");
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name": "fallback", "description": "Read the report."},
+            {"name": "large", "description": format!("{}…", "y".repeat(240))}
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let before = world.say("Hello").await;
+    write(world.folder.path().join("home/.agents/skills/free-disk-space/SKILL.md"), "Report fixture cache sizes.");
+    let task = add_task(&world, "Run the free disk space skill in dry-run mode").await;
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before deleting files".into() });
+    world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
+    let view = world.wait("task report", |v| v.roster.current().rounds[0].result == "Claude here.").await;
+    let completed = &view.roster.current().rounds[0];
+    assert!(!completed.paused);
+    assert_eq!(completed.next, task.next);
+    let today = jiff::ZonedDateTime::now().date();
+    assert_eq!(before.replies["first"].written(today).today.user, 1);
+    assert_eq!(view.replies["first"].written(today).today.user, 2);
+    assert_eq!(before.lines, view.lines);
+    assert_eq!(before.roster.current().thread, view.roster.current().thread);
+    assert!(world.read("claude.said").lines().any(|line| {
+        line.contains("Report fixture cache sizes.")
+            && line.contains("Ask before deleting files")
+            && line.contains("dry-run mode")
+    }));
+    world.open();
+    let after = world.wait("restored", View::can_submit).await;
+    assert_eq!(after.roster.current().rounds[0], *completed);
+    assert_eq!(texts(&after), texts(&before));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_pauses_at_an_approval_and_never_approves_or_leaves_a_live_prompt() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "Please touch a file").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
+    let view = world.wait("blocked", |v| v.roster.current().rounds[0].result.contains("needs approval")).await;
+    let stopped = &view.roster.current().rounds[0];
+    assert!(stopped.paused && stopped.result.contains("Bash"));
+    assert!(view.agents.approvals.is_empty());
+    assert!(!world.read("claude.said").contains(r#""behavior":"allow""#));
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_round_is_already_paused_on_disk_and_cannot_overlap() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "Please dawdle").await;
+    for _ in 0..2 {
+        world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
+    }
+    world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
+    let claim = &saved(&world)["bots"]["bots"][0]["rounds"][0];
+    assert_eq!(claim["paused"], true);
+    assert!(claim["result"].as_str().unwrap().contains("Interrupted"));
+    world.act(Act::AddRule { id: "first".into(), text: "Stop doing that".into() });
+    world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("rules changed")).await;
+    assert_eq!(world.read("claude.said").matches("Please dawdle").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_round_skips_to_the_next_slot_and_never_switches_runners() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "A recurring report").await;
+    let mut settings = saved(&world);
+    settings["bots"]["bots"][0]["rounds"][0]["next"] = 0.into();
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    world.open();
+    let after = world.wait("skipped", |v| v.can_submit() && v.roster.current().rounds[0].next > 0).await;
+    assert!(after.roster.current().rounds[0].last.is_none());
+    run_with(&world, Runner::Codex).await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    let view = world.wait("runner changed", |v| v.roster.current().rounds[0].result.contains("runner changed")).await;
+    assert!(view.roster.current().rounds[0].paused);
+    for file in ["claude.said", "codex.said"] {
+        assert!(!world.read(file).contains("A recurring report"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_checks_the_instruction_instead_of_the_last_chat_and_ask_first_wins() {
+    for ask_first in [None, Some(1)] {
+        let world = world().await;
+        run_with(&world, Runner::Claude).await;
+        world.say("Unrelated chat message").await;
+        world.act(Act::ChooseComputer { computer: Computer::AlwaysAllow });
+        if ask_first.is_some() {
+            world.act(Act::AddRule { id: "first".into(), text: "Ask before creating files".into() });
+        }
+        judge(&world, "allow", ask_first, None);
+        let task = add_task(&world, "Janitor, touch a file").await;
+        world.act(Act::RunRound { id: "first".into(), round: task.id });
+        let view = world.wait("checked", |v| v.running_rounds.is_empty() && v.roster.current().rounds[0].last.is_some()).await;
+        let check = world.read("claude.question");
+        assert!(check.contains("Janitor, touch a file") && !check.contains("Unrelated chat message"), "{check}");
+        let report = &view.roster.current().rounds[0];
+        assert_eq!(report.paused, ask_first.is_some(), "{report:?}");
+        assert_eq!(answered(&world, "allow").len(), usize::from(ask_first.is_none()));
+        assert!(view.agents.approvals.is_empty());
+        if ask_first.is_some() {
+            assert!(report.result.contains("Ask before creating files"), "{report:?}");
+        } else {
+            assert!(report.result.contains("I ran"), "{report:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn never_allow_stops_a_round_without_a_check_or_an_approval() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
+    let task = add_task(&world, "Please touch a file").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    let view = world.wait("denied", |v| v.roster.current().rounds[0].result.contains("Settings → Computer")).await;
+    assert!(view.roster.current().rounds[0].paused);
+    assert!(answered(&world, "allow").is_empty() && view.agents.approvals.is_empty());
+    assert!(world.read("claude.question").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    for consent in [None, Some("Codex".into())] {
+        world.act(Act::DismissProblem);
+        world.act(Act::SaveRound {
+            id: "first".into(),
+            round: None,
+            name: "Unconfirmed".into(),
+            source: t3bot_core::rounds::Source::Task("Do something".into()),
+            minutes: 1,
+            consent,
+        });
+    }
+    let task = add_task(&world, "/missing-skill").await;
+    assert_eq!(task.name, "Janitor");
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    let view = world.wait("missing", |v| v.roster.current().rounds[0].result.contains("missing-skill/SKILL.md")).await;
+    assert!(view.roster.current().rounds[0].paused);
+    assert_eq!(view.roster.current().rounds.len(), 1);
+    assert!(!world.read("claude.said").contains("missing-skill"));
+    assert!(!view.replies.contains_key("first"));
 }

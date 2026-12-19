@@ -2,8 +2,8 @@ use std::{
     collections::{HashMap, VecDeque},
     env,
     ffi::OsString,
-    mem,
-    path::PathBuf,
+    fs, mem,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -18,7 +18,12 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools, program::Program};
+use uuid::Uuid;
+
+use super::{
+    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools,
+    program::{Program, complaint, run_once},
+};
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
 const NAME: &str = "Codex";
@@ -74,17 +79,23 @@ impl Codex {
             .ok_or_else(|| Error::new("I can't find the codex command. Install Codex, then reopen T3Bot."))
     }
 
-    /// Starts it and introduces T3Bot.
-    async fn greet(&self, folder: PathBuf) -> Result<(Program, Hello)> {
+    /// Its command, in this folder, with what a bot does without.
+    fn command(&self, what: &str, folder: &Path) -> Invocation {
         let mut command = Invocation::new(&self.executable);
-        command.arg("app-server").env("PATH", &self.path).current_dir(folder);
+        command.arg(what).env("PATH", &self.path).current_dir(folder);
         LEFT_OUT.iter().for_each(|feature| _ = command.args(["--disable", feature]));
         // A bot's helpers are threads in T3 Code, where the user sees them.
         command.args(["-c", "agents.enabled=false"]);
         NESTED.iter().for_each(|name| _ = command.env_remove(name));
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        let mut program = Program::start(command).ok_or_else(|| Error::new("I couldn't start Codex."))?;
+        command
+    }
+
+    /// Starts it and introduces T3Bot.
+    async fn greet(&self, folder: PathBuf) -> Result<(Program, Hello)> {
+        let command = self.command("app-server", &folder);
+        let mut program = Program::start(command).ok_or_else(failed)?;
         let client = json!({"name": "t3bot", "title": "T3Bot", "version": env!("CARGO_PKG_VERSION")});
         // Tools over the same pipe are still experimental there.
         let capabilities = json!({"experimentalApi": true, "requestAttestation": false});
@@ -136,21 +147,33 @@ impl Agent for Codex {
                 "sandbox": "read-only",
                 "config": {"mcp_servers": servers, "web_search": "live"},
             });
-            let opened: Opened = if is_resuming {
-                thread["threadId"] = conversation.into();
-                thread["excludeTurns"] = true.into();
-                ask(&mut program, RESUME, thread).await?
-            } else {
-                let tools: Vec<_> = tools.list().into_iter().map(described).collect();
-                // A conversation keeps the tools it began with.
-                thread["dynamicTools"] = json!([{
-                    "type": "namespace",
-                    "name": GROUP,
-                    "description": "T3 Code, where the user's projects and threads are.",
-                    "tools": tools,
-                }]);
-                ask(&mut program, START, thread).await?
+            let method = match (&tools, is_resuming) {
+                (None, _) => {
+                    thread["ephemeral"] = true.into();
+                    thread["config"]["web_search"] = "disabled".into();
+                    START
+                }
+                (Some(_), true) => {
+                    thread["threadId"] = conversation.into();
+                    thread["excludeTurns"] = true.into();
+                    RESUME
+                }
+                (Some(tools), false) => {
+                    let tools: Vec<_> = tools.list().into_iter().map(described).collect();
+                    // A conversation keeps the tools it began with.
+                    thread["dynamicTools"] = json!([{
+                        "type": "namespace",
+                        "name": GROUP,
+                        "description": "T3 Code, where the user's projects and threads are.",
+                        "tools": tools,
+                    }]);
+                    START
+                }
             };
+            let opened: Opened = ask(&mut program, method, thread).await?;
+            if tools.is_none() && (!opened.thread.ephemeral || opened.sandbox["networkAccess"] != false) {
+                return Err(Error::new("Codex couldn't start a temporary task with network access disabled."));
+            }
             // Whoever manages this computer may have decided otherwise.
             let is_asking = opened.approval_policy == "untrusted" && opened.approvals_reviewer == "user";
             if !is_asking || opened.sandbox["type"] != "readOnly" {
@@ -177,6 +200,35 @@ impl Agent for Codex {
             Ok(Session { conversation, commands, happenings: happened })
         }
         .boxed()
+    }
+
+    fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>> {
+        async move {
+            let folder = Scratch(env::temp_dir().join(format!("t3bot-check-{}", Uuid::new_v4())));
+            let (rules, answer) = (folder.0.join("schema.json"), folder.0.join("answer.json"));
+            fs::create_dir_all(&folder.0).and_then(|()| fs::write(&rules, schema.to_string())).map_err(|_| failed())?;
+            let mut command = self.command("exec", &folder.0);
+            command.args(["--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-rules"]);
+            command.args(["-c", "model_reasoning_effort=low", "--output-schema"]).arg(&rules).arg("-o").arg(&answer).arg("-");
+            let output = run_once(command, question).await.ok_or_else(failed)?;
+            let Ok(written) = fs::read_to_string(&answer) else {
+                let said = complaint(&output).unwrap_or_else(|| "nothing".into());
+                return Err(Error::new(format!("Codex gave no answer. It said: {said}")));
+            };
+            // It may write the answer twice.
+            let first = serde_json::Deserializer::from_str(&written).into_iter::<Value>().next();
+            first.and_then(|first| first.ok()).ok_or_else(unfamiliar)
+        }
+        .boxed()
+    }
+}
+
+/// A folder of its own for one check, gone afterwards, even when the check is given up on.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -216,6 +268,8 @@ struct Opened {
 #[derive(Deserialize)]
 struct Thread {
     id: String,
+    #[serde(default)]
+    ephemeral: bool,
 }
 
 #[derive(Deserialize)]
@@ -258,7 +312,7 @@ struct Running {
     happenings: UnboundedSender<Happening>,
     conversation: String,
     model: BrainModel,
-    tools: Arc<dyn Tools>,
+    tools: Option<Arc<dyn Tools>>,
     /// What waits for the user: the ids as Codex wrote them, by how T3Bot does.
     open: HashMap<String, Value>,
     /// The edits it's about to make, by item. It asks about one without saying again what it is.
@@ -305,7 +359,7 @@ impl Running {
                     None => {
                         self.is_leaving = true;
                         for id in mem::take(&mut self.open).into_values() {
-                            self.decide(id, Reply::Decline);
+                            self.decide(id, Reply::Deny(DECLINED.into()));
                         }
                     }
                 },
@@ -436,7 +490,7 @@ impl Running {
 
     fn asked(&mut self, id: &Value, method: &str, params: &Value) {
         let (tool, input) = match method {
-            "item/tool/call" => return self.call(id.clone(), params),
+            "item/tool/call" if let Some(tools) = &self.tools => return self.call(id.clone(), params, tools.clone()),
             "item/commandExecution/requestApproval" => ("Command", Some(params.clone())),
             "item/fileChange/requestApproval" => {
                 let changes = self.changes.get(&text(&params["itemId"]));
@@ -448,16 +502,18 @@ impl Running {
             }
         };
         // Nobody can say yes to what they can't see, or once nobody listens.
-        let Some(input) = input.filter(|_| !self.is_leaving) else { return self.decide(id.clone(), Reply::Decline) };
+        let Some(input) = input.filter(|_| !self.is_leaving) else {
+            return self.decide(id.clone(), Reply::Deny(DECLINED.into()));
+        };
         self.open.insert(id.to_string(), id.clone());
         let about = params["reason"].as_str().map(String::from);
         self.tell(Happening::Asks(Request { id: id.to_string(), tool: tool.into(), input, about }));
     }
 
     /// On its own, since a tool may take long.
-    fn call(&self, id: Value, params: &Value) {
+    fn call(&self, id: Value, params: &Value, tools: Arc<dyn Tools>) {
         let Some(input) = self.program.input() else { return };
-        let (tools, name, arguments) = (self.tools.clone(), text(&params["tool"]), params["arguments"].clone());
+        let (name, arguments) = (text(&params["tool"]), params["arguments"].clone());
         tokio::spawn(async move {
             let result = match tools.call(&name, arguments).await {
                 Ok(result) => shown(&result),
@@ -467,10 +523,11 @@ impl Running {
         });
     }
 
+    /// Codex has no way to tell it why.
     fn decide(&self, id: Value, reply: Reply) {
         let decision = match reply {
             Reply::Allow => "accept",
-            Reply::Decline => "decline",
+            Reply::Deny(_) => "decline",
         };
         self.program.send(json!({"id": id, "result": {"decision": decision}}));
     }
@@ -546,6 +603,10 @@ fn picture(image: &ChatImage) -> Value {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().into()
+}
+
+fn failed() -> Error {
+    Error::new("I couldn't start Codex.")
 }
 
 fn unfamiliar() -> Error {

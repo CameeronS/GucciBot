@@ -12,7 +12,7 @@ use t3bot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
-    direct::{Agent, Command, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
+    direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
 };
 use tempfile::TempDir;
 
@@ -46,7 +46,7 @@ impl Fake {
             is_resuming: false,
             folder: self.folder.path().into(),
             model: model("gpt-6.1-sol"),
-            tools,
+            tools: Some(tools),
         }
     }
 
@@ -191,6 +191,36 @@ async fn a_bot_gets_its_tools_and_the_web_and_nothing_else_of_the_users() {
 }
 
 #[tokio::test]
+async fn a_task_is_ephemeral_without_web_shell_or_relay() {
+    let relay = r#"< {"id":7,"method":"item/tool/call","params":{"tool":"t3_code","arguments":{}}}"#;
+    let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
+    let fake = Fake::new(&[&open, &begins("turn"), relay, "> refused", &ends("completed", Value::Null)]);
+    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let mut session = fake.codex.open(opening).await.unwrap();
+    say(&session, "Check it");
+    assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
+    let asked = fake.got("thread/start").remove(0);
+    assert_eq!(asked["ephemeral"], true);
+    assert_eq!(asked["config"]["web_search"], "disabled");
+    assert!(asked["dynamicTools"].is_null());
+    assert_eq!(asked["config"]["mcp_servers"]["mail"]["enabled"], false);
+    assert_eq!(asked["sandbox"], "read-only");
+    let args = fake.lines("arguments");
+    for feature in ["shell_tool", "unified_exec", "hooks", "plugins"] {
+        assert!(args.windows(2).any(|pair| pair == ["--disable", feature]));
+    }
+    assert!(fake.heard().iter().any(|answer| answer["id"] == 7 && answer["error"]["code"] == -32601));
+}
+
+#[tokio::test]
+async fn a_task_refuses_a_codex_that_would_save_it() {
+    let fake = Fake::new(&["open"]);
+    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    assert!(fake.codex.open(opening).await.is_err());
+    assert!(fake.got("turn/start").is_empty());
+}
+
+#[tokio::test]
 async fn a_codex_that_would_not_ask_is_left_alone() {
     let usual = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/recordings/codex/open.ndjson")).unwrap();
     for (usually, instead) in
@@ -282,7 +312,7 @@ async fn a_tool_that_fails_or_takes_long_does_not_hold_it_up() {
 #[tokio::test]
 async fn an_edit_shows_what_it_changes_and_waits_for_the_user() {
     for (recording, id, reply_with, decision) in
-        [("declined", 1, Reply::Decline, "decline"), ("allowed", 2, Reply::Allow, "accept")]
+        [("declined", 1, Reply::Deny(DECLINED.into()), "decline"), ("allowed", 2, Reply::Allow, "accept")]
     {
         let (fake, mut session) = Fake::bot(&[recording]).await;
         say(&session, "Create the file");
@@ -494,7 +524,7 @@ async fn live() {
         is_resuming,
         folder: folder.path().into(),
         model: model("gpt-6.1-sol"),
-        tools: toolbox(),
+        tools: Some(toolbox()),
     };
     let missing = codex.open(opening("01a28c8b-7b64-71c3-bb19-33b66dc2852f", true)).await.map(drop).unwrap_err();
     assert!(matches!(missing, Error::MissingThread(_)), "{missing:?}");
@@ -521,7 +551,7 @@ async fn live() {
                 }
                 Happening::Asks(request) => {
                     println!("  asks: {request:?}");
-                    reply(session, &request.id, with.expect("no request"));
+                    reply(session, &request.id, with.clone().expect("no request"));
                 }
                 Happening::Finished(ending) => break ending,
                 other => assert_eq!(other, Happening::Began),
@@ -535,7 +565,7 @@ async fn live() {
     assert!(said.contains("Giraffe"));
     let edit =
         format!("Create the file {} with the text hi, using apply_patch once. Don't retry if it's refused.", file.display());
-    ask(&mut session, &edit, Some(Reply::Decline)).await;
+    ask(&mut session, &edit, Some(Reply::Deny(DECLINED.into()))).await;
     assert!(!file.exists());
     ask(&mut session, &edit, Some(Reply::Allow)).await;
     assert_eq!(fs::read_to_string(&file).unwrap().trim(), "hi");

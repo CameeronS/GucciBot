@@ -7,6 +7,10 @@ const gap = html`<mask id="gap"><rect width="24" height="24" fill="#fff" stroke=
 
 // On a square of 24, for text of 15. `fill` is for the solid parts, `line` for the width of the lines.
 const shapes = {
+  play: { line: 1.8, paths: html`<path d="M6.5 4.8q0-1.6 1.5-.7l11 7q1.4.9 0 1.8l-11 7q-1.5.9-1.5-.7Z"/>` },
+  pause: { line: 2.4, paths: html`<path d="M8 5v14M16 5v14"/>` },
+  task: { line: 1.7, paths: html`<path d="M13.5 2 4 14h7l-.5 8L20 10h-7Z"/>` },
+  activity: { line: 1.7, paths: html`<path d="M2 12h5l3-9 4 18 3-9h5"/>` },
   usage: { line: 1.65, paths: html`<path d="M5 18V12M9.7 18V6M14.3 18V10M19 18V4" />` },
   sidebar: { line: 1.2, paths: html`<rect x="3.95" y="5.85" width="16.1" height="12.25" rx="2.7" /><path d="M9.5 5.9V18.1" /><path stroke-width=".8" d="M6 8.75H7.6M6 10.65H7.6M6 12.55H7.6" />` },
   compose: { line: 1.2, paths: html`<path stroke-linecap="butt" d="M15.4 7.45H9.5A3.4 3.4 0 0 0 6.1 10.85V15.8A3.4 3.4 0 0 0 9.5 19.2H14.5A3.4 3.4 0 0 0 17.9 15.8V9.9" /><path class="fill" d="M10.25 15.1L10.95 13.5L17.7 6.7L18.7 7.65L11.9 14.45ZM18.3 6.05L18.75 5.6A.7 .7 0 0 1 19.8 6.6L19.3 7.05Z" />` },

@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
     Activity,
     Watched,
     PullRequests,
+    Task(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub struct Round {
     pub id: String,
     pub name: String,
     pub source: Source,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
     pub minutes: u32,
     pub next: i64,
     pub paused: bool,
@@ -30,10 +33,21 @@ impl Round {
         if !(1..=60).contains(&name.chars().count()) || name.contains(char::is_control) || !(1..=10080).contains(&minutes) {
             return None;
         }
+        let source = match source {
+            Source::Task(text) => {
+                let task = text.trim();
+                if !(1..=4000).contains(&task.chars().count()) || task.contains('\0') {
+                    return None;
+                }
+                Source::Task(task.to_owned())
+            }
+            check => check,
+        };
         Some(Self {
             id: Uuid::new_v4().to_string(),
             name: name.into(),
             source,
+            runner: None,
             minutes,
             next: now + i64::from(minutes) * 60000,
             paused: false,
@@ -56,11 +70,15 @@ impl Round {
         self.paused = paused;
     }
 
-    pub fn finish(&mut self, now: i64, report: Result<(String, Vec<String>, bool), &'static str>) -> bool {
+    pub fn advance(&mut self, now: i64) {
         if self.next <= now {
             let period = i64::from(self.minutes.max(1)) * 60000;
             self.next = now + period - (now.saturating_sub(self.next) % period);
         }
+    }
+
+    pub fn finish(&mut self, now: i64, report: Result<(String, Vec<String>, bool), &'static str>) -> bool {
+        self.advance(now);
         let announce = match report {
             Ok((text, runs, problem)) => {
                 let changed = self.last.is_some() && (self.result != text || self.runs != runs);

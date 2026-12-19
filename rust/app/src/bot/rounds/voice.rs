@@ -1,0 +1,325 @@
+use std::rc::Rc;
+
+use super::super::{Asked, Bots};
+use crate::view::Phase;
+use t3bot_core::{
+    brain::Kind,
+    roster::Profile,
+    rounds::{Round, Source},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::bot) struct Proposal {
+    pub speaker: String,
+    pub question: String,
+    words: String,
+    target: String,
+    command: Command,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Command {
+    Save(Option<Box<Round>>, String, Source, u32),
+    Switch(Box<Round>, bool),
+    Remove(Box<Round>),
+    Run(Box<Round>),
+}
+
+impl Bots {
+    pub(in crate::bot) fn confirm_round(self: &Rc<Self>, proposal: &Proposal) {
+        if self.propose_round(&proposal.words).and_then(|(_, p)| p).as_ref() != Some(proposal) {
+            self.change().add_line(Kind::Reply, "The bot or round changed. I made no changes. Please ask again.", vec![]);
+            return;
+        }
+        let id = &proposal.target;
+        match &proposal.command {
+            Command::Save(old, name, source, minutes) => {
+                self.save_round(id, old.as_ref().map(|r| r.id.clone()), name, source.clone(), *minutes, self.task_runner())
+            }
+            Command::Switch(r, paused) => self.switch_round(id, &r.id, *paused),
+            Command::Remove(r) => self.remove_round(id, &r.id),
+            Command::Run(r) => self.run_round(id, &r.id),
+        }
+    }
+
+    fn propose_round(&self, words: &str) -> Option<(String, Option<Proposal>)> {
+        let state = self.now();
+        let roster = &state.view.roster;
+        let request = words.trim().trim_end_matches(['.', '?', '!']);
+        let address = request.split_once(',');
+        let named = |name: &str| roster.named(name.trim().trim_start_matches('@'));
+        let addressed = address.and_then(|(name, rest)| named(name).map(|b| (b, rest.trim()))).or_else(|| {
+            request
+                .match_indices(' ')
+                .take(30)
+                .filter_map(|(at, _)| {
+                    let (name, rest) = request.split_at(at);
+                    named(name).map(|b| (b, rest.trim()))
+                })
+                .last()
+        });
+        let (target, request) = addressed.unwrap_or((roster.current(), request));
+        let runner = self.task_runner();
+        let Some((text, command)) = interpret(target, request, runner) else {
+            if addressed.is_none()
+                && let Some((_, rest)) = address
+                && interpret(target, rest.trim(), runner).is_some()
+            {
+                return Some(("I couldn't find that bot. Select the bot first.".into(), None));
+            }
+            return None;
+        };
+        if addressed.is_some() && roster.bots().iter().any(|b| b.id != target.id && roster.named(&b.name) == Some(target)) {
+            return Some(("More than one bot has that name. Select the bot first.".into(), None));
+        }
+        if !self.owns(&target.id) {
+            return Some((format!("Manage {}'s rounds on its home computer.", target.name), None));
+        }
+        if let Some(old) = command.as_ref().and_then(Command::previous)
+            && state.view.running_rounds.contains(&old.id)
+        {
+            return Some(("Wait for this run to finish, then ask again.".into(), None));
+        }
+        let proposal = command.map(|command| Proposal {
+            speaker: roster.current().id.clone(),
+            words: words.to_owned(),
+            target: target.id.clone(),
+            question: text.clone(),
+            command,
+        });
+        Some((text, proposal))
+    }
+
+    pub(in crate::bot) fn spoken_round(self: &Rc<Self>, words: &str) -> bool {
+        let Some((text, proposal)) = self.propose_round(words) else { return false };
+        self.change().add_line(Kind::User, words, vec![]);
+        self.change().view.phase = Phase::Thinking;
+        self.start_turn(async move |this| {
+            let aloud = this.now().view.is_hands_free;
+            if let Ok(mouth) = &this.now().mouth {
+                mouth.start_reply();
+            }
+            if let Some(proposal) = proposal {
+                this.ask_about(Asked::Round(proposal), &[text], aloud);
+            } else {
+                this.change().add_line(Kind::Reply, &text, vec![]);
+                if aloud {
+                    this.change().view.phase = Phase::Speaking;
+                    this.say_aloud(&text);
+                }
+            }
+            this.finish_talking().await;
+            this.settle();
+            Ok(())
+        });
+        true
+    }
+}
+
+impl Command {
+    fn previous(&self) -> Option<&Round> {
+        match self {
+            Self::Save(old, ..) => old.as_deref(),
+            Self::Switch(r, _) | Self::Remove(r) | Self::Run(r) => Some(r),
+        }
+    }
+}
+
+fn task_question(name: &str, task: &str, runner: &str, interval: &str, action: &str) -> String {
+    let limit = if runner == "Codex" { "Codex can’t run shell commands in T3Bot. " } else { "" };
+    format!(
+        "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while T3Bot is open. \
+         Each run uses your plan and may change or delete files unattended. If a command needs approval, the round pauses. \
+         {limit}{action}?"
+    )
+}
+
+fn schedule(words: &str, existing: bool) -> Option<(&str, Option<&str>)> {
+    let lower = words.to_ascii_lowercase();
+    for prefix in ["add round ", "change round ", "round "] {
+        if let Some(after) = lower.strip_prefix(prefix) {
+            let rest = &words[prefix.len()..];
+            if let Some(at) = after.find(" to ") {
+                return Some((rest[..at].trim(), Some(rest[at + 4..].trim())));
+            }
+            return Some((rest[..after.trim_end_matches(" to").len()].trim(), None));
+        }
+    }
+    for prefix in ["schedule task ", "add task ", "run task ", "task "] {
+        if lower.starts_with(prefix) {
+            let task = words[prefix.len()..].trim();
+            return Some((task, Some(task)));
+        }
+    }
+    for prefix in ["run the ", "run ", "use the ", "use "] {
+        if let Some(skill) = lower.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(" skill")) {
+            return Some((&words[prefix.len()..prefix.len() + skill.len()], Some(words)));
+        }
+    }
+    (existing
+        || matches!(lower.as_str(), "sweep" | "watcher" | "check activity" | "check watched threads" | "check pull requests"))
+    .then_some((words, None))
+}
+
+fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(String, Option<Command>)> {
+    let name = &bot.name;
+    let rounds = &bot.rounds;
+    let lower = request.to_ascii_lowercase();
+    if matches!(lower.as_str(), "what rounds are running" | "list rounds" | "list my rounds" | "show rounds") {
+        let list = rounds
+            .iter()
+            .map(|r| format!("{}, every {} minutes{}", r.name, r.minutes, if r.paused { ", paused" } else { "" }))
+            .collect::<Vec<_>>()
+            .join(". ");
+        return Some((
+            if list.is_empty() { format!("{name} has no rounds.") } else { format!("{name}'s rounds. {list}.") },
+            None,
+        ));
+    }
+    let find = |title: &str| {
+        let title = title.to_lowercase();
+        rounds.iter().filter(|r| r.name.to_lowercase() == title).collect::<Vec<_>>()
+    };
+    if let Some((words, interval)) = lower.rsplit_once(" every ") {
+        let (title, task) = schedule(request[..words.len()].trim(), !find(words).is_empty())?;
+        let (count, unit) = interval.split_once(' ').unwrap_or(("1", interval));
+        let count = match count {
+            "one" | "an" | "a" => Some(1u32),
+            "two" => Some(2),
+            n => n.parse().ok(),
+        };
+        let scale = match unit.trim_end_matches('s') {
+            "minute" => 1,
+            "hour" => 60,
+            "day" => 1440,
+            _ => 0,
+        };
+        let minutes = count.unwrap_or_default().saturating_mul(scale);
+        let existing = find(title);
+        if existing.len() > 1 {
+            return Some(("More than one round has that name. Choose one in Rounds.".into(), None));
+        }
+        let old = existing.first().copied();
+        let source = match (task, old) {
+            (Some(task), _) => Source::Task(task.to_owned()),
+            (_, Some(old)) => old.source.clone(),
+            _ if title.to_ascii_lowercase().contains("pull request") => Source::PullRequests,
+            _ if title.to_ascii_lowercase().contains("watch") => Source::Watched,
+            _ => Source::Activity,
+        };
+        let title = old.map_or(title, |r| &r.name);
+        let Some(new) = Round::new(title, source, minutes, 0) else {
+            return Some((
+                "Use a short round name, valid instructions and an interval between one minute and seven days.".into(),
+                None,
+            ));
+        };
+        let how = if old.is_some() { "Change" } else { "Add" };
+        let check = |what| format!("{how} {title} for {name} to report on {what} every {interval} while T3Bot is open?");
+        let question = match &new.source {
+            Source::Watched => check("watched threads"),
+            Source::Activity => check("bot activity"),
+            Source::PullRequests => check("pull requests"),
+            Source::Task(task) => {
+                let Some(runner) = runner else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
+                let paused = if old.is_some_and(|r| r.paused) { " and keep it paused" } else { "" };
+                task_question(name, task, runner, interval, &format!("{how} the {title} round{paused}"))
+            }
+        };
+        return Some((question, Some(Command::Save(old.cloned().map(Box::new), new.name, new.source, minutes))));
+    }
+    let (verb, title) = lower.split_once(' ')?;
+    if !matches!(verb, "pause" | "resume" | "delete" | "remove" | "run") {
+        return None;
+    }
+    let title = title.trim_start_matches("the ").trim_start_matches("round ").trim_end_matches(" now").trim_end_matches(" round");
+    let matches = find(title);
+    let [r] = matches.as_slice() else {
+        return (lower.split_whitespace().any(|w| w == "round") || matches.len() > 1)
+            .then(|| ("I couldn't identify one round with that name.".into(), None));
+    };
+    let question = if let Source::Task(task) = &r.source
+        && matches!(verb, "run" | "resume")
+    {
+        let Some(runner) = runner else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
+        if r.runner.as_deref() != Some(runner) {
+            return Some(("That task uses a different runner. Edit the round to choose this one.".into(), None));
+        }
+        let action =
+            if verb == "run" { format!("Run the {} round once now", r.name) } else { format!("Resume the {} round", r.name) };
+        task_question(name, task, runner, &format!("{} minutes", r.minutes), &action)
+    } else {
+        format!("Should I {verb} the {} round for {name}?", r.name)
+    };
+    let old = Box::new((*r).clone());
+    let command = match verb {
+        "pause" | "resume" => Command::Switch(old, verb == "pause"),
+        "run" => Command::Run(old),
+        _ => Command::Remove(old),
+    };
+    Some((question, Some(command)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_speech_is_left_to_the_bot() {
+        let bot = Profile::new("Janitor", "Harper");
+        for text in [
+            "rename it in every file",
+            "run the tests every day",
+            "remove the background",
+            "run around the block",
+            "play a round every day",
+            "run the free disk space skill",
+        ] {
+            assert!(interpret(&bot, text, Some("Codex")).is_none(), "{text}");
+        }
+        assert!(interpret(&bot, "sweep every 2 hours", None).unwrap().1.is_some());
+    }
+
+    #[test]
+    fn task_readback_preserves_case_and_only_the_final_interval_sets_the_schedule() {
+        let bot = Profile::new("Janitor", "Harper");
+        for (request, task) in [
+            ("Add round Cleanup to Check every file in /tmp/MyCache every hour", "Check every file in /tmp/MyCache"),
+            ("Schedule task Rebuild ProjectX every hour", "Rebuild ProjectX"),
+            ("Run the free disk space skill every hour", "Run the free disk space skill"),
+        ] {
+            let (question, proposal) = interpret(&bot, request, Some("Codex")).unwrap();
+            assert!(question.contains(task) && question.contains("every hour"), "{question}");
+            assert!(matches!(proposal, Some(Command::Save(None, _, Source::Task(t), 60)) if t == task));
+        }
+    }
+
+    #[test]
+    fn editing_resuming_or_running_a_task_repeats_the_warning() {
+        let mut bot = Profile::new("Janitor", "Harper");
+        let mut round = Round::new("Cleanup", Source::Task("Clean /tmp/MyCache".into()), 30, 0).unwrap();
+        round.runner = Some("Codex".into());
+        round.paused = true;
+        bot.rounds.push(round.clone());
+        for request in ["Change round Cleanup to every day", "Resume Cleanup", "Run Cleanup now"] {
+            let (question, proposal) = interpret(&bot, request, Some("Codex")).unwrap();
+            assert!(proposal.is_some());
+            for part in [
+                "Janitor",
+                "Clean /tmp/MyCache",
+                "Codex",
+                "uses your plan",
+                "delete files unattended",
+                "approval",
+                "can’t run shell commands",
+            ] {
+                assert!(question.contains(part), "{question}");
+            }
+            assert!(interpret(&bot, request, None).unwrap().1.is_none());
+        }
+        assert!(interpret(&bot, "Resume Cleanup", Some("Claude Code")).unwrap().1.is_none());
+        bot.rounds.push(round);
+        assert!(interpret(&bot, "Run Cleanup now", Some("Codex")).unwrap().1.is_none());
+        assert!(interpret(&bot, "Change round Cleanup to Print OK every day", Some("Codex")).unwrap().1.is_none());
+    }
+}

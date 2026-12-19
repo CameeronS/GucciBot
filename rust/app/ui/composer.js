@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Spinner, useEscape } from "./parts.js";
+import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, useEscape } from "./parts.js";
 import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
@@ -142,7 +142,8 @@ const settling = 600;
 
 function Approval({ approval, more }) {
   const place = useRef(), written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
-  const { thread, request, title, tool, input, about } = approval;
+  const { thread, request, title, tool, input, about, note, always } = approval;
+  const caption = `approval-always-${request}`;
   useLayoutEffect(() => {
     setLong(written.current.scrollHeight > written.current.clientHeight);
     const wait = setTimeout(() => setReady(true), settling);
@@ -157,36 +158,21 @@ function Approval({ approval, more }) {
     };
   }, []);
   // Always this card's own request. Answering one that's no longer open does nothing.
-  const decide = (allows) => act("decide", { thread, request, allows });
+  const decide = (answer) => act("decide", { thread, request, answer });
   return html`<section class="approval" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
     <div class="asking" role="alert">
       <span><strong><${Shown} text=${title} /></strong> asks to use <strong><${Shown} text=${tool} /></strong></span>
       ${more > 0 && html`<small>${more} more waiting</small>`}
     </div>
     ${about && html`<p><${Shown} text=${about} /></p>`}
+    ${note && html`<p class="note"><${Shown} text=${note} /></p>`}
     <pre class="input selectable" ref=${written} tabindex="0" role="group" aria-label="Input"><${Shown} text=${input} /></pre>
     <div class="answers">
       ${isLong && html`<small>Scroll to read all of it</small>`}
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(false)}>Decline</button>
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide(true)}>Allow once</button>
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("deny")}>Deny</button>
+      <button type="button" class="push large" disabled=${!isReady} aria-describedby=${caption} onClick=${() => decide("always")}>Always allow</button>
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
     </div>
+    <small class="always" id=${caption}>Always allow: <${Shown} text=${always} /></small>
   </section>`;
-}
-
-/** Characters that change how text looks or reads without showing themselves: controls, the ones that turn text
- * around, those with no width, and spaces that aren't plain ones. Line breaks and tabs show as they are. */
-const hidden = /\r(?!\n)|(?![\n\t\r ])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Z}\u034f\u115f\u1160\u3164\uffa0]/gu;
-
-/** Agent's text as text, with every hidden character written out as its code, such as U+202E. */
-function Shown({ text }) {
-  const parts = [];
-  let from = 0;
-  for (const found of text.matchAll(hidden)) {
-    parts.push(text.slice(from, found.index));
-    const code = `U+${found[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
-    parts.push(html`<span class="hidden" title="Hidden character">${code}</span>`);
-    from = found.index + found[0].length;
-  }
-  parts.push(text.slice(from));
-  return parts;
 }

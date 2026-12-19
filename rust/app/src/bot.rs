@@ -14,6 +14,8 @@ mod listening;
 mod mouth;
 mod news;
 mod ordering;
+#[cfg(feature = "direct")]
+mod permissions;
 mod rounds;
 mod rules;
 mod senses;
@@ -108,6 +110,12 @@ pub enum Change {
 pub enum Attachment {
     File(PathBuf),
     Pasted { name: String, data: Vec<u8> },
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct RoundSkill {
+    name: String,
+    description: String,
 }
 
 /// The same bots however often it's cloned. Nothing here waits, so it's safe to call from any window.
@@ -233,6 +241,10 @@ impl Bot {
         view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
+        #[cfg(feature = "direct")]
+        {
+            view.agents.computer = saved.computer.unwrap_or_default();
+        }
         view.replies = saved.replies.unwrap_or_default();
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
@@ -385,6 +397,9 @@ struct State {
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
     kept: HashMap<String, Arc<t3bot_core::handoff::Kept>>,
+    /// What the gate goes by. See `permissions`.
+    #[cfg(feature = "direct")]
+    policy: Arc<Mutex<permissions::Policy>>,
     /// What other versions of T3Bot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     models: Vec<BrainModel>,
@@ -402,7 +417,6 @@ struct State {
     overview: Option<Overview>,
     /// Along with the brain that looks at the threads for it.
     watcher: Option<(Watcher, Brain)>,
-    running_rounds: std::collections::HashSet<String>,
     round_speech: Vec<(String, String, String)>,
     news: Pending<News>,
     /// The bots that aren't told their news now.
@@ -462,6 +476,8 @@ impl State {
             parked: Default::default(),
             #[cfg(feature = "direct")]
             kept: HashMap::new(),
+            #[cfg(feature = "direct")]
+            policy: Arc::default(),
             others_settings: Default::default(),
             models: vec![],
             brains: HashMap::new(),
@@ -473,7 +489,6 @@ impl State {
             put_through: None,
             overview: None,
             watcher: None,
-            running_rounds: Default::default(),
             round_speech: vec![],
             news: Pending::default(),
             holds: HashMap::new(),
@@ -920,6 +935,12 @@ impl Bots {
     }
 
     fn save(&self) {
+        if let Err(error) = self.try_save() {
+            log::warn!("T3Bot couldn't save its settings: {error}");
+        }
+    }
+
+    fn try_save(&self) -> std::io::Result<()> {
         self.observe();
         let settings = {
             let state = self.now();
@@ -946,12 +967,15 @@ impl Bots {
                 sync: Some(state.ledger.clone()),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
+                #[cfg(feature = "direct")]
+                computer: Some(state.view.agents.computer),
                 rest: state.others_settings.clone(),
             }
         };
-        if let Err(error) = settings.save(&self.setup.settings()) {
-            log::warn!("T3Bot couldn't save its settings: {error}");
-        }
+        // Whatever changed, the gate goes by it from now on.
+        #[cfg(feature = "direct")]
+        self.refresh_policy();
+        settings.save(&self.setup.settings())
     }
 
     // MARK: Connection
@@ -1161,7 +1185,9 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, minutes } => self.save_round(&id, round, &name, source, minutes),
+            Act::SaveRound { id, round, name, source, minutes, consent } => {
+                self.save_round(&id, round, &name, source, minutes, consent.as_deref())
+            }
             Act::RunRound { id, round } => self.run_round(&id, &round),
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),
             Act::SwitchRound { id, round, paused } => self.switch_round(&id, &round, paused),
@@ -1177,6 +1203,7 @@ impl Bots {
             }
             Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
             Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
+            Act::SetRuleKind { id, rule, kind } => self.change_rules(&id, &RuleChange::Kind { rule, kind }, Author::User),
             Act::AnswerProposal { yes } => self.answer_proposal(yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
             Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),
@@ -1252,7 +1279,12 @@ impl Bots {
             #[cfg(feature = "direct")]
             Act::CheckAgents => self.act(Act::TryAgain),
             #[cfg(feature = "direct")]
-            Act::Decide { thread, request, allows } => self.decide(&thread, &request, allows),
+            Act::Decide { thread, request, answer } => self.decide(&thread, &request, answer),
+            #[cfg(feature = "direct")]
+            Act::ChooseComputer { computer } => {
+                self.change().view.agents.computer = computer;
+                self.save();
+            }
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {

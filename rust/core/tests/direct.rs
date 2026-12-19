@@ -4,7 +4,7 @@ mod support;
 
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -21,15 +21,19 @@ use t3bot_core::{
     client::{Snapshot, Started, T3Client},
     connection::Mode,
     direct::{
-        Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session,
-        threads::{Direct, Limits},
+        Agent, Command, DECLINED, Ending, Found, Gate, Happening, Opening, Reply, Request, Session,
+        threads::{Direct, Limits, TaskError},
     },
     orders::ThreadRef,
+    permissions::Screened,
     provider::{NewThread, Provider},
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    sync::{
+        Notify,
+        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    },
     time::timeout,
 };
 
@@ -107,6 +111,36 @@ impl Agent for Script {
         }
         .boxed()
     }
+
+    fn judge(&self, _: String, _: Value) -> BoxFuture<'_, Result<Value>> {
+        async { Err(Error::new("The script doesn't judge.")) }.boxed()
+    }
+}
+
+/// Decides by the command: lets `ls` through, asks about `git push`, holds `sleep` until let go, and denies the rest.
+struct Screen {
+    held: Notify,
+}
+
+impl Gate for Screen {
+    fn screen<'a>(
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, _: Option<&'a str>,
+    ) -> BoxFuture<'a, Screened> {
+        async move {
+            assert_eq!(agent.provider(), "claude", "the thread's own agent, for a check");
+            assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+            match request.input["command"].as_str().unwrap_or_default() {
+                "ls" => Screened::Allow,
+                "git push" => Screened::Ask(Some("It publishes".into())),
+                "sleep" => {
+                    self.held.notified().await;
+                    Screened::Allow
+                }
+                _ => Screened::Deny("No.".into()),
+            }
+        }
+        .boxed()
+    }
 }
 
 struct Setup {
@@ -140,6 +174,15 @@ impl Setup {
     async fn start(&self, message: &str) -> Result<Started> {
         let model = model("sonnet");
         self.direct.start(NewThread { folder: &self.project, title: "Fix the app", model: &model, message }).await
+    }
+
+    fn task(&self) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
+        let (direct, folder) = (self.direct.clone(), self.project.clone());
+        async move {
+            let new = NewThread { folder: &folder, title: "Max", model: &model("opus"), message: "Check it" };
+            timeout(PATIENCE, direct.run_task(new, "Check it", Arc::new(|_| {}))).await.unwrap()
+        }
+        .boxed()
     }
 
     async fn program(&mut self) -> Program {
@@ -311,12 +354,56 @@ async fn nothing_is_allowed_unless_the_user_allows_it() {
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
     direct.respond(thread, "a1", Reply::Allow).unwrap();
     assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Allow });
-    direct.respond(thread, "a3", Reply::Decline).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Decline });
+    direct.respond(thread, "a3", Reply::Deny(DECLINED.into())).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Deny(DECLINED.into()) });
     assert!(direct.respond(thread, "a1", Reply::Allow).is_err());
 
     program.says(Happening::Withdrawn("a2".into()));
     until(direct, thread, |now| now.thread.pending_request_count == Some(0)).await;
+    assert!(direct.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn the_gate_answers_for_the_user_or_has_them_asked() {
+    let mut setup = Setup::usual();
+    let gate = Arc::new(Screen { held: Notify::new() });
+    setup.direct.use_gate(gate.clone());
+    let (started, mut program) = setup.busy().await;
+    let (direct, thread) = (setup.direct.clone(), started.thread_id.clone());
+    let asks = |id: &str, command: &str| {
+        Happening::Asks(Request { id: id.into(), tool: "Bash".into(), input: json!({"command": command}), about: None })
+    };
+    let reply = |id: &str, reply| Command::Reply { request: id.into(), reply };
+    program.says(asks("a1", "ls"));
+    assert_eq!(program.next().await, reply("a1", Reply::Allow));
+    program.says(asks("a2", "rm -r build"));
+    assert_eq!(program.next().await, reply("a2", Reply::Deny("No.".into())));
+    program.says(asks("a3", "git push"));
+    until(&direct, &thread, |now| now.thread.pending_request_count == Some(1)).await;
+    let waiting = direct.waiting();
+    assert_eq!((waiting[0].request.id.as_str(), waiting[0].note.as_deref()), ("a3", Some("It publishes")));
+    direct.respond(&thread, "a3", Reply::Allow).unwrap();
+    assert_eq!(program.next().await, reply("a3", Reply::Allow));
+
+    // While the gate decides, the user sees nothing yet, and the thread isn't idle.
+    program.says(Happening::Finished(Ending::Completed));
+    program.says(asks("a4", "sleep"));
+    until(&direct, &thread, |now| now.thread.status == "completed").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let now = direct.show(&chat(&thread), 1).await.unwrap();
+    assert_eq!((now.thread.pending_request_count, direct.waiting().len(), direct.busy()), (Some(0), 0, true));
+    // Withdrawn meanwhile, it's never answered.
+    program.says(Happening::Withdrawn("a4".into()));
+    timeout(PATIENCE, async {
+        while direct.busy() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    gate.held.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
     assert!(direct.waiting().is_empty());
 }
 
@@ -415,8 +502,8 @@ async fn an_idle_program_closes_unless_work_runs_in_the_background() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
 
-    setup.direct.respond(&started.thread_id, "a1", Reply::Decline).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Decline });
+    setup.direct.respond(&started.thread_id, "a1", Reply::Deny(DECLINED.into())).unwrap();
+    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Deny(DECLINED.into()) });
     assert!(program.is_closed().await);
     setup.send(&started.thread_id, "More", Mode::Queue).await;
     let mut program = setup.program().await;
@@ -522,7 +609,7 @@ async fn t3_code_with_tools(is_open: Arc<AtomicBool>) -> TestServer {
 }
 
 fn names(program: &Program) -> Vec<String> {
-    program.opening.tools.list().iter().map(|tool| tool.spec["name"].as_str().unwrap().into()).collect()
+    program.opening.tools.as_ref().unwrap().list().iter().map(|tool| tool.spec["name"].as_str().unwrap().into()).collect()
 }
 
 #[tokio::test]
@@ -532,7 +619,7 @@ async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
     setup.direct.use_connection(Some(server.connection()));
     let (_, program) = setup.busy().await;
     assert_eq!(names(&program), ["t3_thread_launch", "t3_queue"]);
-    let tools = &program.opening.tools;
+    let tools = program.opening.tools.as_ref().unwrap();
     let listed: Vec<_> = tools.list().into_iter().map(|tool| (tool.is_usual, tool.spec["_meta"].clone())).collect();
     assert_eq!(listed, [(true, Value::Null), (false, json!({"kept": true}))]);
 
@@ -631,7 +718,7 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
     let server = t3_code_with_tools(Arc::new(true.into())).await;
     let mut setup = Setup::usual();
     let (_, program) = setup.busy().await;
-    let tools = &program.opening.tools;
+    let tools = program.opening.tools.as_ref().unwrap();
     assert_eq!(names(&program), ["t3_code"]);
     let error = tools.call("t3_code", json!({})).await.unwrap_err();
     assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
@@ -880,4 +967,116 @@ async fn what_an_older_version_passed_on_is_not_told_again() {
     let again = setup.restarted();
     again.send(&chat(&target), "Go on", Mode::Queue, &[]).await.unwrap();
     assert_eq!(setup.program().await.next().await, say("Go on"));
+}
+
+#[tokio::test]
+async fn a_task_shares_neither_history_nor_tools_with_chat() {
+    let mut setup = Setup::usual();
+    let (chat, mut normal) = setup.busy().await;
+    normal.text("m1", "Chat only");
+    normal.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &chat.thread_id, |now| now.thread.status == "completed").await;
+    let server = t3_code_with_tools(Arc::new(true.into())).await;
+    setup.direct.use_connection(Some(server.connection()));
+    let result = tokio::spawn(setup.task());
+    let mut task = setup.program().await;
+    assert_eq!(task.opening.folder, setup.project);
+    assert_eq!(task.opening.model, model("opus"));
+    assert!(!task.opening.is_resuming && task.opening.tools.is_none());
+    assert_eq!(task.next().await, say("Check it"));
+    task.text("a", "One");
+    task.text("a", " piece.");
+    task.text("b", "Another.");
+    task.says(Happening::Background(1));
+    task.says(Happening::Finished(Ending::Completed));
+    tokio::task::yield_now().await;
+    assert!(!result.is_finished());
+    assert!(setup.direct.others(&setup.project, Some(&chat.thread_id)).is_empty());
+    assert!(setup.restarted().others(&setup.project, Some(&chat.thread_id)).is_empty());
+    task.says(Happening::Background(0));
+    assert_eq!(result.await.unwrap(), Ok("One piece.\nAnother.".into()));
+    timeout(PATIENCE, task.happenings.closed()).await.unwrap();
+    assert!(setup.restarted().others(&setup.project, Some(&chat.thread_id)).is_empty());
+    setup.send(&chat.thread_id, "Continue", Mode::Queue).await;
+    normal = setup.program().await;
+    assert_eq!(normal.next().await, say("Continue"));
+}
+
+#[tokio::test]
+async fn a_task_stops_on_approval_even_if_the_agent_immediately_withdraws_it() {
+    let mut setup = Setup::usual();
+    let (chat, mut normal) = setup.busy().await;
+    normal.says(Happening::Asks(approval("a")));
+    until(&setup.direct, &chat.thread_id, |now| now.thread.pending_request_count == Some(1)).await;
+    let result = tokio::spawn(setup.task());
+    let mut task = setup.program().await;
+    assert_eq!(task.next().await, say("Check it"));
+    task.text("m", "Unfinished");
+    task.says(Happening::Asks(approval("a")));
+    task.says(Happening::Withdrawn("a".into()));
+    task.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap(), Err(TaskError::Approval("Bash".into())));
+    assert!(setup.direct.respond(&task.opening.conversation, "a", Reply::Allow).is_err());
+    assert_eq!(task.commands.recv().await, None);
+    assert_eq!(setup.direct.waiting().len(), 1);
+    setup.direct.respond(&chat.thread_id, "a", Reply::Deny(DECLINED.into())).unwrap();
+    assert_eq!(normal.next().await, Command::Reply { request: "a".into(), reply: Reply::Deny(DECLINED.into()) });
+}
+
+#[tokio::test]
+async fn cancelling_a_queued_or_running_task_releases_its_place_in_the_pool() {
+    let mut setup = Setup::new(Limits { programs: 1, ..Limits::default() });
+    let (chat, normal) = setup.busy().await;
+    assert!(setup.task().now_or_never().is_none());
+    normal.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &chat.thread_id, |now| now.thread.status == "completed").await;
+    assert!(!setup.direct.busy());
+    let mut running = setup.task();
+    assert!(futures_util::poll!(&mut running).is_pending());
+    let mut task = setup.program().await;
+    assert_eq!(task.next().await, say("Check it"));
+    let waiting = setup.start("Another chat").await.unwrap();
+    assert!(setup.programs.try_recv().is_err());
+    drop(running);
+    timeout(PATIENCE, task.happenings.closed()).await.unwrap();
+    assert_eq!(setup.program().await.opening.conversation, waiting.thread_id);
+}
+
+#[tokio::test]
+async fn a_task_reports_failures_instead_of_partial_text() {
+    let mut setup = Setup::usual();
+    setup.agent.failures.lock().unwrap().push(Error::new("No agent"));
+    assert_eq!(setup.task().await, Err(TaskError::Failed("No agent".into())));
+    let result = tokio::spawn(setup.task());
+    let task = setup.program().await;
+    task.text("a", "Still working");
+    task.says(Happening::Finished(Ending::Failed("Out of space".into())));
+    assert_eq!(result.await.unwrap(), Err(TaskError::Failed("Out of space".into())));
+    let result = tokio::spawn(setup.task());
+    let task = setup.program().await;
+    setup.direct.close().await;
+    assert!(task.happenings.is_closed());
+    assert!(matches!(result.await.unwrap(), Err(TaskError::Failed(_))));
+    assert!(matches!(setup.task().await, Err(TaskError::Failed(_))));
+}
+
+#[tokio::test]
+async fn tasks_in_the_same_bot_folder_take_turns() {
+    let mut setup = Setup::usual();
+    let mut first = setup.task();
+    assert!(futures_util::poll!(&mut first).is_pending());
+    let mut running = setup.program().await;
+    assert_eq!(running.next().await, say("Check it"));
+    let mut second = setup.task();
+    assert!(futures_util::poll!(&mut second).is_pending());
+    tokio::task::yield_now().await;
+    assert!(setup.programs.try_recv().is_err());
+    running.text("one", "First");
+    running.says(Happening::Finished(Ending::Completed));
+    assert_eq!(first.await, Ok("First".into()));
+    let mut next = setup.program().await;
+    assert_eq!(next.next().await, say("Check it"));
+    next.text("two", "Second");
+    next.says(Happening::Finished(Ending::Completed));
+    assert_eq!(second.await, Ok("Second".into()));
 }

@@ -7,12 +7,14 @@ use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 #[cfg(feature = "direct")]
 use t3bot_core::direct::{claude, codex, known_as};
+#[cfg(feature = "direct")]
+use t3bot_core::permissions::Computer;
 use t3bot_core::{
     orders::ThreadRef,
     overview::Contact,
     replies::{Replies, Written},
     roster::{Appearance, Profile, Roster},
-    rules::Rule,
+    rules::{Kind as RuleKind, Rule},
     speed::Speed,
 };
 
@@ -213,6 +215,8 @@ pub struct Agents {
     pub problem: Option<String>,
     /// What bots wait for the user to allow, the oldest first.
     pub approvals: Vec<Approval>,
+    /// What bots may do on this computer without asking.
+    pub computer: Computer,
 }
 
 #[cfg(feature = "direct")]
@@ -227,6 +231,22 @@ pub struct Approval {
     /// The whole command, file or other input.
     pub input: String,
     pub about: Option<String>,
+    /// Why it's asked, when T3Bot's check or a rule says.
+    pub note: Option<String>,
+    /// What Always allow would let the bot do from now on, such as Run commands that start with “git status”.
+    pub always: String,
+}
+
+/// The user's answer to a bot that asks.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    Once,
+    /// Saves a rule that lets it do the same without asking.
+    Always,
+    /// It doesn't try anything like it again until the user writes to it.
+    Deny,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +290,7 @@ pub struct View {
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
     pub launch_at_login: bool,
+    pub running_rounds: std::collections::HashSet<String>,
     pub remote_bots: Vec<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
@@ -349,6 +370,7 @@ impl View {
             speed: Speed::NORMAL,
             launch_at_login: false,
             remote_bots: vec![],
+            running_rounds: Default::default(),
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
@@ -546,7 +568,8 @@ struct Bot<'a> {
     group: Option<&'a str>,
     rounds: &'a [t3bot_core::rounds::Round],
     away: bool,
-    rules: &'a [Rule],
+    /// Each with its kind, also when that goes by its words.
+    rules: Vec<Rule>,
     replies: Written,
 }
 
@@ -585,13 +608,13 @@ impl Serialize for View {
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
-                rules: &it.rules,
+                rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 41 } else { 40 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 43 } else { 42 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -605,6 +628,7 @@ impl Serialize for View {
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
+        view.serialize_field("runningRounds", &self.running_rounds)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("groups", self.roster.groups())?;
         view.serialize_field("current", &self.roster.current().id)?;
@@ -654,6 +678,7 @@ pub enum Act {
         round: Option<String>,
         name: String,
         source: t3bot_core::rounds::Source,
+        consent: Option<String>,
         minutes: u32,
     },
     RunRound {
@@ -790,6 +815,11 @@ pub enum Act {
         #[serde(rename = "isOn")]
         is_on: bool,
     },
+    SetRuleKind {
+        id: String,
+        rule: String,
+        kind: RuleKind,
+    },
     /// Approve or Decline for the change to its rules a bot proposed.
     AnswerProposal {
         yes: bool,
@@ -848,12 +878,16 @@ pub enum Act {
     /// Looks again whether they can run that way.
     #[cfg(feature = "direct")]
     CheckAgents,
-    /// Allows what a bot asks for this once, or declines it.
+    /// The user's answer to what a bot asks for.
     #[cfg(feature = "direct")]
     Decide {
         thread: String,
         request: String,
-        allows: bool,
+        answer: Answer,
+    },
+    #[cfg(feature = "direct")]
+    ChooseComputer {
+        computer: Computer,
     },
     NewConversation,
     DismissProblem,
@@ -909,20 +943,48 @@ mod tests {
         );
         assert_eq!(
             read(json!({"do":"switchRule", "id":"max", "rule":"r1", "isOn":false})),
-            Act::SwitchRule { id, rule, is_on: false }
+            Act::SwitchRule { id: id.clone(), rule: rule.clone(), is_on: false }
+        );
+        assert_eq!(
+            read(json!({"do":"setRuleKind", "id":"max", "rule":"r1", "kind":"askFirst"})),
+            Act::SetRuleKind { id, rule, kind: RuleKind::AskFirst }
         );
         assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
 
         let mut view = three().3;
         let added_by = t3bot_core::rules::Author::Bot("Potato".into());
-        let rule = Rule { id: "r1".into(), text: "Never push to main".into(), is_on: false, added_by, added_at: 5 };
-        view.roster.current_mut().rules = vec![rule];
+        let rule = Rule {
+            id: "r1".into(),
+            text: "Never push to main".into(),
+            is_on: false,
+            added_by,
+            added_at: 5,
+            allows: None,
+            kind: None,
+        };
+        let asks = Rule { id: "r2".into(), text: "Ask before releasing".into(), is_on: true, ..rule.clone() };
+        view.roster.current_mut().rules = vec![rule, asks];
         view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: "Should I?".into() });
         let shown = json!(view);
         let expected = json!([{"id": "r1", "text": "Never push to main", "isOn": false,
-            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5}]);
+            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "remember"},
+            {"id": "r2", "text": "Ask before releasing", "isOn": true,
+            "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "askFirst"}]);
         assert_eq!((&shown["bots"][0]["rules"], &shown["bots"][1]["rules"]), (&expected, &json!([])));
         assert_eq!(shown["proposed"]["question"], "Should I?");
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn the_page_answers_a_bot_and_chooses_for_this_computer() {
+        let read = |act: Value| serde_json::from_value::<Act>(act);
+        let decide = |answer| Act::Decide { thread: "t".into(), request: "r".into(), answer };
+        assert_eq!(read(json!({"do":"decide", "thread":"t", "request":"r", "answer":"always"})).unwrap(), decide(Answer::Always));
+        assert_eq!(read(json!({"do":"decide", "thread":"t", "request":"r", "answer":"deny"})).unwrap(), decide(Answer::Deny));
+        assert!(read(json!({"do":"decide", "thread":"t", "request":"r", "allows":true})).is_err());
+        let choose = json!({"do":"chooseComputer", "computer":"neverAllow"});
+        assert_eq!(read(choose).unwrap(), Act::ChooseComputer { computer: Computer::NeverAllow });
+        assert_eq!(json!(three().3)["agents"]["computer"], "askEveryTime");
     }
 
     #[test]

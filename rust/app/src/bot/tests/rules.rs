@@ -1,6 +1,6 @@
 //! A bot's rules, changed in its window or by the user's yes to what the bot proposed.
 
-use t3bot_core::rules::{Author, Rule};
+use t3bot_core::rules::{Author, Kind, Rule};
 
 use super::*;
 
@@ -182,6 +182,24 @@ async fn a_teammates_yes_does_not_count() {
 }
 
 #[tokio::test]
+async fn a_new_rule_is_sorted_by_its_words_and_the_user_can_move_it() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before releasing".into() });
+    let view = world.wait("the rule", |view| !rules_of(view, "first").is_empty()).await;
+    let rule = rules_of(&view, "first")[0].clone();
+    assert_eq!(rule.kind(), Kind::AskFirst);
+    world.say("Hello").await;
+    assert!(world.last_sent().contains("and asks the user):\n1. Ask before releasing"), "{}", world.last_sent());
+
+    world.act(Act::SetRuleKind { id: "first".into(), rule: rule.id.clone(), kind: Kind::Remember });
+    let view = world.wait("the move", |view| rules_of(view, "first")[0].kind() == Kind::Remember).await;
+    assert!(world.read("support/settings.json").contains(r#""kind": "remember""#));
+    assert_eq!(rules_of(&view, "first")[0].text, "Ask before releasing");
+    world.say("Hello").await;
+    assert!(world.last_sent().contains("Remember:\n1. Ask before releasing"), "{}", world.last_sent());
+}
+
+#[tokio::test]
 async fn the_window_changes_rules_and_the_next_message_carries_them() {
     let world = World::start(|_, _| done("Okay.")).await;
     let id = || String::from("first");
@@ -194,6 +212,8 @@ async fn the_window_changes_rules_and_the_next_message_carries_them() {
     assert!(rules_of(&view, "first").iter().all(|rule| rule.added_by == Author::User && rule.added_at > 0));
     world.say("Hello").await;
     assert!(world.last_sent().contains("1. Never push to main\n2. Answer in British English"));
+    world.say("Hello again").await;
+    assert!(!world.last_sent().contains("[Your rules]"), "only when they changed");
 
     world.act(Act::EditRule { id: id(), rule: push.clone(), text: "Never push to main or release".into() });
     world.act(Act::SwitchRule { id: id(), rule: english.clone(), is_on: false });
