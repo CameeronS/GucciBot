@@ -20,7 +20,11 @@ use guccibot_core::{
 use jiff::Timestamp;
 use tokio::time::timeout;
 
-use super::{Bots, direct::written};
+use super::{
+    Bots,
+    direct::written,
+    skills::{Library, Shelf},
+};
 use crate::view::Answer;
 
 /// How long the check may take before the user is asked instead.
@@ -32,6 +36,8 @@ pub struct Policy {
     /// Each bot by its folder.
     folders: HashMap<PathBuf, String>,
     bots: HashMap<String, Known>,
+    skills: Library,
+    runner: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -71,6 +77,11 @@ impl Policy {
 
     pub(super) fn bot_id(&self, folder: &Path) -> Option<String> {
         self.folders.get(folder).cloned()
+    }
+
+    pub(super) fn shelf(&self, folder: &Path, home: &Path) -> Option<Shelf> {
+        let on_team = self.is_on_team(folder)?;
+        Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into()))
     }
 
     fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
@@ -148,6 +159,8 @@ impl Bots {
         let mut policy = state.policy.lock().unwrap();
         let bots = state.view.roster.bots();
         policy.computer = state.view.agents.computer;
+        policy.skills.clone_from(&state.skills);
+        policy.runner = state.task_runner();
         policy.folders = bots.iter().map(|bot| (self.setup.folder(&bot.id), bot.id.clone())).collect();
         policy.bots.retain(|id, _| bots.iter().any(|bot| bot.id == *id));
         for bot in bots {
@@ -172,7 +185,6 @@ impl Bots {
                 }
                 Reply::Allow
             }
-            // A round's no is for that run only.
             (Answer::Deny, Some(Waiting { folder, request, is_round: false, .. })) => {
                 if let Some(known) = self.now().policy.lock().unwrap().known(&folder) {
                     known.denied.push(allowance(&request));
@@ -180,7 +192,8 @@ impl Bots {
                 Reply::Deny(DENIED.into())
             }
             (Answer::Deny, _) => Reply::Deny(DENIED.into()),
-            (Answer::Once | Answer::Always, _) => Reply::Allow,
+            (Answer::Once, Some(_)) => Reply::Allow,
+            (Answer::Once | Answer::Always, _) => return,
         };
         if let Err(error) = direct.respond(thread, request, reply) {
             self.change().view.problem = Some(error.to_string());

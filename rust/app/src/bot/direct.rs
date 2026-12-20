@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use tokio::time::timeout;
 
-use super::{Bots, Change, State, permissions::Screen, secrets::Lender};
+use super::{Bots, Change, State, permissions::Screen, secrets::Lender, skills::Reader};
 use crate::view::{Activity, Approval, Attention, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -218,6 +218,7 @@ impl Bots {
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
         direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
         direct.use_secrets(Arc::new(Lender { policy: self.now().policy.clone(), vault: self.setup.vault.clone() }));
+        direct.use_skills(Arc::new(Reader { policy: self.now().policy.clone(), home: self.setup.home.clone() }));
         self.state.borrow_mut().direct = Some(direct.clone());
         self.refresh_policy();
         let this = self.clone();
@@ -289,7 +290,6 @@ impl Bots {
         let mut known = HashSet::new();
         loop {
             let waiting = direct.waiting();
-            // Nobody follows a round as a chat's turn is, so this tells the user that it waits.
             let rounds = waiting.iter().filter(|open| open.is_round);
             let asked: HashSet<_> =
                 rounds.map(|open| (open.folder.clone(), open.thread.clone(), open.request.id.clone())).collect();

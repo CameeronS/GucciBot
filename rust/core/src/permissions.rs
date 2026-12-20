@@ -147,7 +147,6 @@ fn command(tool: &str, input: &Value) -> Option<String> {
 /// once too often. Each pattern stays within one command of a chain.
 pub fn publishes(tool: &str, input: &Value) -> bool {
     static PUBLISHING: LazyLock<Regex> = LazyLock::new(|| {
-        // What comes between two words and after one, the rest of a command, and flags with their values.
         let gap = r"[^\S\n]+";
         let end = r#"(?:$|[\s"'`);&|<>])"#;
         let any = r"[^\n;&|]*";
@@ -156,14 +155,12 @@ pub fn publishes(tool: &str, input: &Value) -> bool {
         let after = |program: &str, words: &str| format!(r"\b(?:{program})\b{any}{}", word(words));
         let gh = |on: &str, does: &str| format!(r#"\bgh\b{any}{gap}["']?{on}["']?{flags}{}"#, word(does));
 
-        // A push that moves or removes what's there, or names a tag or a version.
         let forced = concat!(
             r"--tags|--follow-tags|--mirror|--delete|--force[\w-]*(?:=\S*)?|-[a-z]*[df][a-z]*|[+:]\S+|tag|\S*refs/tags/\S*",
             r"|(?:\S*[:@/])?(?:v\d+|v?\d+\.\d+[\w.+-]*)",
         );
         let push = format!(r#"\bgit\b{any}{gap}["']?push(?:["']?{gap}{any})?{}"#, word(forced));
 
-        // A program by its own file name, at the start of a command or after one that runs what comes next.
         let runs = WRAPPERS.join("|");
         let runs = format!(
             r"(?:{runs}|node|deno|python[\d.]*|ruby|perl|php|npx|bunx|tsx|ts-node|make|just|rake|source|\.|if|then|do|else|(?:npm|pnpm|yarn|bun|uv|poetry)(?:{flags}{gap}(?:run|run-script|exec|dlx|x))?)",
@@ -177,7 +174,8 @@ pub fn publishes(tool: &str, input: &Value) -> bool {
         );
 
         let all = [
-            gh("release", "create|edit|upload|delete"),
+            gh("release", "create|edit|upload|delete|delete-asset"),
+            format!(r"\b(?:gh|curl|wget|Invoke-RestMethod|Invoke-WebRequest)\b{any}/releases\b"),
             gh("pr", "merge"),
             gh("workflow", "run"),
             gh("repo", "delete"),
@@ -585,6 +583,9 @@ mod tests {
             "bash -lc \"npm test && gh release create v1\"",
             "bash -lc gh release create v1",
             "C:\\Tools\\gh.exe release create v1",
+            "gh api repos/owner/app/releases -f tag_name=v1",
+            "curl -X POST https://api.github.com/repos/owner/app/releases",
+            "gh release delete-asset v1 app.zip",
             "gh pr merge 12 --squash",
             "gh workflow run release.yml",
             "gh repo delete you/app",
@@ -677,7 +678,6 @@ mod tests {
         }
     }
 
-    /// Publishing asks under every computer setting, allowance and rule, and an Ask first rule still says so itself.
     #[test]
     fn publishing_always_asks_whatever_would_allow_it() {
         use Computer::*;

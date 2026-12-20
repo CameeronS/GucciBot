@@ -23,10 +23,10 @@ use uuid::Uuid;
 
 use super::{
     Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
-    Tools,
+    Skills, Tools,
     rounds::{Continued, RoundTools},
     secrets,
-    tools::T3Tools,
+    tools::{T3Tools, USE_SKILL},
 };
 use crate::{
     Error, Result,
@@ -77,6 +77,7 @@ pub struct Direct {
     gate: Mutex<Option<Arc<dyn Gate>>>,
     /// Where `run_with_secrets` gets them, if there's a Vault.
     secrets: Mutex<Option<Arc<dyn Secrets>>>,
+    skills: Mutex<Option<Arc<dyn Skills>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -532,6 +533,7 @@ impl Direct {
             agents: Mutex::default(),
             gate: Mutex::default(),
             secrets: Mutex::default(),
+            skills: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -559,16 +561,20 @@ impl Direct {
         *self.secrets.lock().unwrap() = Some(secrets);
     }
 
+    /// Has bots' chats offer `use_skill` from the next time their program opens.
+    pub fn use_skills(&self, skills: Arc<dyn Skills>) {
+        *self.skills.lock().unwrap() = Some(skills);
+    }
+
     /// Codex can only add tools at thread/start. The first instructions, unlike later updates,
-    /// tell whether this session predates the Vault. Keep it as part of the bot's history.
-    pub fn predates_vault(&self, id: &str) -> bool {
+    /// tell whether this session predates the newest one. Keep it as part of the bot's history.
+    pub fn predates_tools(&self, id: &str) -> bool {
         let state = self.lock();
         let Some(thread) = state.threads.get(id) else { return false };
         thread.saved.model.provider == super::codex::PROVIDER
             && thread.saved.has_begun
             && thread.saved.messages.first().is_some_and(|first| {
-                first.role == "user"
-                    && lesson_for_retry(&first.text).is_some_and(|lesson| !lesson.contains("approved destination ID"))
+                first.role == "user" && lesson_for_retry(&first.text).is_some_and(|lesson| !lesson.contains(USE_SKILL))
             })
     }
 
@@ -940,8 +946,8 @@ impl Direct {
             None => {
                 let listed = self.listed().await;
                 let lacks_tools = listed.is_empty();
-                let has_vault = self.secrets.lock().unwrap().is_some();
-                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_vault })), lacks_tools)
+                let (has_skills, has_vault) = (self.skills.lock().unwrap().is_some(), self.secrets.lock().unwrap().is_some());
+                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault })), lacks_tools)
             }
         };
         let opening = {
@@ -1146,7 +1152,6 @@ impl Direct {
         self.settle(&mut state, id);
     }
 
-    /// The user sees the request from now on. A task ends when nobody answers it for too long.
     fn leave_to_user(&self, thread: &mut Thread, open: Open) {
         let (asked, id) = (open.asked, thread.saved.id.clone());
         thread.requests.push(open);
@@ -1191,6 +1196,21 @@ impl Direct {
             text.push_str(&output);
         }
         Ok(())
+    }
+
+    pub(super) async fn use_skill(&self, id: &str, arguments: &Value) -> Result<Value> {
+        let skills = self.skills.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no skills here."))?;
+        let folder = self.lock().threads.get(id).map(|thread| thread.saved.folder.clone()).ok_or_else(|| missing(id))?;
+        let name = arguments["name"].as_str().map(|name| name.trim().trim_start_matches('/').to_lowercase());
+        let found = tokio::task::spawn_blocking(move || {
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                return skills.read(&folder, &name);
+            }
+            let listed: Vec<_> = skills.list(&folder)?.iter().map(|(name, about)| format!("{name}: {about}")).collect();
+            Ok(if listed.is_empty() { "You have no skills yet.".into() } else { listed.join("\n") })
+        });
+        let found = found.await.map_err(|_| Error::new("GucciBot couldn't read the skill."))?;
+        Ok(said(&found.map_err(Error::new)?))
     }
 
     /// A bot's `run_with_secrets`. What it returns is what the bot gets back.

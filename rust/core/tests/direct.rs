@@ -20,7 +20,7 @@ use guccibot_core::{
     connection::Mode,
     direct::{
         Agent, Command, DECLINED, Ending, Errand, Found, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets,
-        Session,
+        Session, Skills,
         threads::{Direct, Limits, TaskError, Waiting},
     },
     orders::ThreadRef,
@@ -1043,7 +1043,6 @@ async fn a_task_waits_for_the_users_answer_and_goes_on_with_it() {
     assert_eq!(waiting.iter().map(|it| it.is_round).collect::<Vec<_>>(), [false, true, true]);
     assert_eq!((waiting[1].folder.as_path(), waiting[1].title.as_str()), (setup.project.as_path(), "Max"));
 
-    // The chat's has the same id, and is another one.
     setup.direct.respond(&chat.thread_id, "a", Reply::Deny(DECLINED.into())).unwrap();
     assert_eq!(normal.next().await, Command::Reply { request: "a".into(), reply: Reply::Deny(DECLINED.into()) });
     assert!(task.commands.try_recv().is_err());
@@ -1313,6 +1312,43 @@ async fn a_command_that_takes_too_long_is_stopped() {
     setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
     let said = called(call).await.unwrap();
     assert!(said.starts_with("It took longer than 3 seconds, so GucciBot stopped it.") && said.contains("started"), "{said}");
+}
+
+struct Audit;
+
+impl Skills for Audit {
+    fn list(&self, folder: &Path) -> std::result::Result<Vec<(String, String)>, String> {
+        assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+        Ok(vec![("audit".into(), "Checks the report.".into())])
+    }
+
+    fn read(&self, folder: &Path, name: &str) -> std::result::Result<String, String> {
+        assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+        if name == "audit" { Ok("Check every number.".into()) } else { Err(format!("No {name} here.")) }
+    }
+}
+
+#[tokio::test]
+async fn a_bot_looks_up_its_own_skills_in_a_chat_and_a_round_does_not() {
+    let mut setup = Setup::usual();
+    setup.direct.use_skills(Arc::new(Audit));
+    let (_, program) = setup.busy().await;
+    assert!(names(&program).contains(&"use_skill".into()));
+    let used = |arguments: Value| {
+        let tools = program.opening.tools.clone().unwrap();
+        called(tokio::spawn(async move { tools.call("use_skill", arguments).await }))
+    };
+    assert_eq!(used(json!({})).await.unwrap(), "audit: Checks the report.");
+    assert_eq!(used(json!({"name": "audit"})).await.unwrap(), "Check every number.");
+    assert_eq!(used(json!({"name": " /Audit"})).await.unwrap(), "Check every number.");
+    assert_eq!(used(json!({"name": "other"})).await, Err(Error::new("No other here.")));
+    assert!(setup.direct.waiting().is_empty(), "nobody is asked");
+
+    let (_, server) = Work::start().await;
+    setup.direct.use_connection(Some(server.connection()));
+    let _run = tokio::spawn(setup.round(Threads::Read));
+    let task = setup.program().await;
+    assert!(!names(&task).contains(&"use_skill".into()), "a round has only its own task");
 }
 
 /// T3 Code with threads by their id: what a read says of each, which a sent message changes to a new running turn.

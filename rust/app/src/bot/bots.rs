@@ -105,7 +105,7 @@ impl Bots {
         #[cfg(feature = "direct")]
         let past = state.past(&bot.id, folder.clone(), self.setup.chat(&bot.id));
         #[cfg(feature = "direct")]
-        let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_vault(id)));
+        let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_tools(id)));
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);

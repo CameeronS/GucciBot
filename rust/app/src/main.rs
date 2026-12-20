@@ -65,6 +65,14 @@ async fn skill_connections(app: AppHandle, bot: String) -> Result<bot::Connectio
 }
 
 #[tauri::command]
+async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
+    let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
+    let Some(file) = dialog.pick_file().await else { return Ok(false) };
+    window.state::<Bot>().import_skill(bot, file.into()).await?;
+    Ok(true)
+}
+
+#[tauri::command]
 async fn set_skill(app: AppHandle, bot: String, name: String, on: bool) -> Result<(), String> {
     app.state::<Bot>().set_skill(bot, name, on).await
 }
@@ -313,6 +321,7 @@ fn main() {
             act,
             round_skills,
             skill_connections,
+            import_skill,
             set_skill,
             open_window,
             open_bar_menu,

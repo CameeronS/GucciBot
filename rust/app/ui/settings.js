@@ -75,7 +75,7 @@ export function Settings({ view, open, speech, onClose }) {
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
       <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
         : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
-        : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
+        : html`<${Profile} onClose=${onClose} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }
 
@@ -331,7 +331,7 @@ function Notion({ bot }) {
 /** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
 const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} to other bots`].filter(Boolean).join(", ") || "None";
 
-function Profile({ view, bot, speech }) {
+function Profile({ view, bot, speech, onClose }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
   useEffect(() => setName(bot.name), [bot.name]);
   useEffect(() => setJob(bot.job), [bot.job]);
@@ -385,7 +385,7 @@ function Profile({ view, bot, speech }) {
           ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
         </section>
         <${Replies} bot=${bot} />
-        <${SkillConnections} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
+        <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <${Notion} bot=${bot} />
       </div>
     </div>

@@ -1334,7 +1334,8 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
         "uses your plan",
         "change or delete files unattended",
         "approval",
-        "pauses",
+        "waits up to an hour",
+        "always asks before publishing",
     ] {
         assert!(question.contains(part), "{question}");
     }
