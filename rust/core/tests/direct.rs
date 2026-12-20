@@ -131,6 +131,7 @@ impl Gate for Screen {
             assert_eq!(agent.provider(), "claude", "the thread's own agent, for a check");
             assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
             if let Some(title) = request.input["thread"].as_str() {
+                assert_eq!(request.input["error"], "Usage limit reached. Try again later.");
                 assert_eq!(errand, Some(Errand { instruction: "Check it", is_granted: true }));
                 return if title == "Guarded" { Screened::Ask(Some("Your rule".into())) } else { Screened::Allow };
             }
@@ -1129,7 +1130,11 @@ impl Work {
                     ];
                     json!({"tools": names.map(|name| json!({"name": name, "inputSchema": takes}))})
                 }
-                (_, "t3_thread_read") => json!({"structuredContent": {"thread": thread, "items": []}}),
+                (_, "t3_thread_read") => json!({"structuredContent": {"thread": thread, "items": [
+                    {"type": "assistant_message", "title": null, "text": "Working on it."},
+                    {"type": "error", "title": "Usage limit reached", "text": "Try again later."},
+                    {"type": "checkpoint", "title": null, "text": "[]"},
+                ]}}),
                 (_, "orchestrator_capabilities") => json!({"structuredContent": {"providers": [
                     {"providerInstanceId": "codex", "canRunChildTask": true, "models": [{"id": "gpt-6.3-astra"}]},
                 ]}}),

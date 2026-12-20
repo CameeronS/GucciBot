@@ -131,7 +131,7 @@ struct Stopped {
     run: String,
     project: Option<String>,
     model: Option<String>,
-    last_words: Option<String>,
+    error: Option<String>,
 }
 
 /// The thread as it stopped, or why it isn't one to continue.
@@ -143,10 +143,13 @@ async fn stopped(connection: &T3Connection, thread: &str) -> Result<Stopped> {
     }
     #[derive(Deserialize)]
     struct Item {
+        r#type: String,
+        title: Option<String>,
         text: Option<String>,
     }
-    let arguments = json!({"threadId": thread, "limit": 1, "runLimit": 1, "maxCharsPerItem": 300});
+    let arguments = json!({"threadId": thread, "view": "activity", "limit": 5, "runLimit": 1, "maxCharsPerItem": 300});
     let Read { thread, items } = connection.call("t3_thread_read", arguments).await?;
+    let error = items.into_iter().rfind(|item| item.r#type == "error");
     let title = thread.title.unwrap_or_else(|| "Untitled".into());
     let refuse = |why: &str| Err(Error::new(format!("“{title}” wasn't continued: {why}")));
     match thread.latest_run_id {
@@ -157,7 +160,7 @@ async fn stopped(connection: &T3Connection, thread: &str) -> Result<Stopped> {
             run,
             project: thread.project_id,
             model: thread.model,
-            last_words: items.into_iter().filter_map(|item| item.text).next_back(),
+            error: error.map(|error| [error.title, error.text].into_iter().flatten().collect::<Vec<_>>().join(". ")),
         }),
         _ => refuse(&format!("it didn't stop with an error. Its status is {}.", thread.status)),
     }
@@ -204,7 +207,7 @@ async fn project_title(connection: &T3Connection, project: Option<&str>) -> Resu
 
 async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str, wanted: Wanted) -> Result<String> {
     let Wanted { thread_id: id, model_selection: model } = wanted;
-    let Stopped { title, run, project, model: before, last_words } = stopped(connection, &id).await?;
+    let Stopped { title, run, project, model: before, error } = stopped(connection, &id).await?;
     let continued = &direct.continued;
     continued.check(&id, &run)?;
     if let Some(model) = &model {
@@ -213,7 +216,7 @@ async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str,
     let input = json!({
         "thread": title,
         "project": project_title(connection, project.as_deref()).await?,
-        "lastWords": last_words,
+        "error": error,
         "message": MESSAGE,
         "stoppedWithModel": before,
         "continueWithModel": model.as_ref().map(|model| &model.model).or(before.as_ref()),
