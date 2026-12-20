@@ -1,123 +1,338 @@
+//! The system's own store for secrets: the Keychain on a Mac and Credential Manager on Windows. It keeps the
+//! ElevenLabs key and the Vault. Items stay on this computer, and only their names can be listed. Nothing here gives
+//! a page a value.
+
+use t3bot_core::vault::{Secret, SecretName};
+use tauri::{Manager, WebviewWindow};
+
+use crate::bot::Bot;
+
+const FAILED: &str = "Couldn't reach secure storage. Check your permissions and try again.";
+/// The most Credential Manager keeps in one item.
+const MOST: usize = 5 * 512;
+
+/// Where one secret is kept: by service and account on a Mac, by target on Windows.
+pub struct Item {
+    #[cfg_attr(windows, expect(dead_code))]
+    service: String,
+    #[cfg_attr(windows, expect(dead_code))]
+    account: String,
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    target: String,
+}
+
+/// One item of the app's own, such as the ElevenLabs key or a bot's Notion connection.
 pub trait Vault: Send + Sync {
+    /// Empty when there's nothing.
     fn read(&self) -> Result<Vec<u8>, &'static str>;
     fn write(&self, key: &[u8]) -> Result<(), &'static str>;
     fn delete(&self) -> Result<(), &'static str>;
 }
 
+/// An item in the system's store, by service and account on a Mac, and by service alone on Windows.
 pub struct System {
     pub service: String,
-    #[cfg_attr(windows, allow(dead_code))]
     pub account: &'static str,
     pub problem: &'static str,
 }
 
+impl System {
+    fn item(&self) -> Item {
+        Item { service: self.service.clone(), account: self.account.into(), target: self.service.clone() }
+    }
+}
+
+impl Vault for System {
+    fn read(&self) -> Result<Vec<u8>, &'static str> {
+        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|_| self.problem)
+    }
+
+    fn write(&self, key: &[u8]) -> Result<(), &'static str> {
+        store::write(&self.item(), key).map_err(|_| self.problem)
+    }
+
+    fn delete(&self) -> Result<(), &'static str> {
+        store::delete(&self.item()).map_err(|_| self.problem)
+    }
+}
+
+/// The Vault: secrets for bots, each an item of its own under one service. Nothing else lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotVault {
+    service: String,
+}
+
+impl BotVault {
+    pub fn system() -> Self {
+        Self::named("dev.t3bot.app.vault")
+    }
+
+    /// A Vault of its own, for tests.
+    pub fn named(service: &str) -> Self {
+        Self { service: service.into() }
+    }
+
+    fn item(&self, name: &SecretName) -> Item {
+        Item { service: self.service.clone(), account: name.to_string(), target: format!("{}/{name}", self.service) }
+    }
+
+    /// Read from the store's own list, without a single value.
+    pub fn names(&self) -> Result<Vec<SecretName>, String> {
+        let mut names: Vec<_> = store::accounts(&self.service)?.iter().filter_map(|name| SecretName::parse(name)).collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// Adds it, or replaces what it had.
+    pub fn save(&self, name: &SecretName, value: &Secret) -> Result<(), String> {
+        let value = value.reveal().as_bytes();
+        if value.is_empty() {
+            return Err("Enter a value to save.".into());
+        }
+        if cfg!(windows) && value.len() > MOST {
+            return Err(format!("Windows keeps at most {MOST} bytes in one secret."));
+        }
+        Ok(store::write(&self.item(name), value)?)
+    }
+
+    /// The values for one use, or why there are none.
+    pub fn lend(&self, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
+        let lend = |name: &SecretName| {
+            let missing = || format!("There's no {name} in the Vault. Ask the user for it with (secret {name}: why).");
+            let bytes = store::read(&self.item(name))?.ok_or_else(missing)?;
+            let value = String::from_utf8(bytes).map_err(|wrong| {
+                wrong.into_bytes().fill(0);
+                format!("{name} isn't text, so it can't be used.")
+            })?;
+            Ok((name.clone(), Secret::new(value)))
+        };
+        names.iter().map(lend).collect()
+    }
+
+    pub fn forget(&self, name: &SecretName) -> Result<(), String> {
+        Ok(store::delete(&self.item(name))?)
+    }
+}
+
+/// The Vault for Settings, which demos don't have.
+fn settings_vault(window: &WebviewWindow) -> Result<BotVault, String> {
+    if window.label() != "main" {
+        return Err("Open Settings to change the Vault.".into());
+    }
+    window.try_state::<BotVault>().map(|vault| vault.inner().clone()).ok_or_else(|| "There's no Vault in demos.".into())
+}
+
+/// Away from the window, as the system may ask the user something first.
+async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| FAILED.to_string())?
+}
+
+#[tauri::command]
+pub async fn vault_names(window: WebviewWindow) -> Result<Vec<SecretName>, String> {
+    let vault = settings_vault(&window)?;
+    away(move || vault.names()).await
+}
+
+/// Adds a secret or replaces one, and returns what's there now. No command gives a value back.
+#[tauri::command]
+pub async fn save_secret(window: WebviewWindow, name: SecretName, value: String) -> Result<Vec<SecretName>, String> {
+    let (vault, value) = (settings_vault(&window)?, Secret::new(value));
+    away(move || {
+        vault.save(&name, &value)?;
+        log::info!("Saved the secret {name} in the Vault");
+        vault.names()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn forget_secret(window: WebviewWindow, name: SecretName) -> Result<Vec<SecretName>, String> {
+    let vault = settings_vault(&window)?;
+    away(move || {
+        vault.forget(&name)?;
+        log::info!("Forgot the secret {name}");
+        vault.names()
+    })
+    .await
+}
+
+/// Save securely or Cancel on the card in a bot's chat. Cancel has no value.
+#[tauri::command]
+pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName, value: Option<String>) -> Result<(), String> {
+    let bots = window.try_state::<Bot>().ok_or("T3Bot isn't ready yet.")?;
+    let answered = bots.answer_secret(bot, name, value.map(Secret::new));
+    answered.await
+}
+
 #[cfg(target_os = "macos")]
-mod mac {
-    use super::*;
-    use security_framework::passwords;
+mod store {
+    use security_framework::{
+        item::{ItemClass, ItemSearchOptions, Limit},
+        passwords,
+    };
 
-    impl Vault for System {
-        fn read(&self) -> Result<Vec<u8>, &'static str> {
-            match passwords::get_generic_password(&self.service, self.account) {
-                Ok(key) => Ok(key),
-                Err(error) if error.code() == -25300 => Ok(vec![]),
-                Err(_) => Err(self.problem),
-            }
+    use super::{FAILED, Item};
+
+    /// errSecItemNotFound
+    const NOT_FOUND: i32 = -25300;
+
+    /// Without kSecAttrSynchronizable, an item never goes to iCloud.
+    pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
+        match passwords::get_generic_password(&item.service, &item.account) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.code() == NOT_FOUND => Ok(None),
+            Err(_) => Err(FAILED),
         }
+    }
 
-        fn write(&self, key: &[u8]) -> Result<(), &'static str> {
-            passwords::set_generic_password(&self.service, self.account, key).map_err(|_| self.problem)
+    pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
+        passwords::set_generic_password(&item.service, &item.account, value).map_err(|_| FAILED)
+    }
+
+    pub fn delete(item: &Item) -> Result<(), &'static str> {
+        match passwords::delete_generic_password(&item.service, &item.account) {
+            Err(error) if error.code() != NOT_FOUND => Err(FAILED),
+            _ => Ok(()),
         }
+    }
 
-        fn delete(&self) -> Result<(), &'static str> {
-            match passwords::delete_generic_password(&self.service, self.account) {
-                Ok(()) => Ok(()),
-                Err(error) if error.code() == -25300 => Ok(()), // errSecItemNotFound
-                Err(_) => Err(self.problem),
-            }
+    /// The accounts under a service, from their attributes alone.
+    pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
+        let mut search = ItemSearchOptions::new();
+        search.class(ItemClass::generic_password()).service(service).load_attributes(true).limit(Limit::All);
+        match search.search() {
+            Ok(found) => Ok(found.iter().filter_map(|item| item.simplify_dict()?.remove("acct")).collect()),
+            Err(error) if error.code() == NOT_FOUND => Ok(vec![]),
+            Err(_) => Err(FAILED),
         }
     }
 }
 
 #[cfg(windows)]
-mod windows {
-    use super::*;
+mod store {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr, slice};
+
     use windows_sys::Win32::{
         Foundation::{ERROR_NOT_FOUND, GetLastError},
         Security::Credentials::*,
     };
 
-    impl Vault for System {
-        fn read(&self) -> Result<Vec<u8>, &'static str> {
-            let target: Vec<_> = self.service.encode_utf16().chain([0]).collect();
-            let mut item = std::ptr::null_mut();
-            // The returned blob belongs to the credential until CredFree.
-            unsafe {
-                if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut item) == 0 {
-                    return if GetLastError() == ERROR_NOT_FOUND { Ok(vec![]) } else { Err(self.problem) };
-                }
-                let blob = (*item).CredentialBlob;
-                let key = if blob.is_null() {
-                    Err(self.problem)
-                } else {
-                    Ok(std::slice::from_raw_parts(blob, (*item).CredentialBlobSize as usize).to_vec())
-                };
-                CredFree(item.cast());
-                key
-            }
-        }
+    use super::{FAILED, Item};
 
-        fn write(&self, key: &[u8]) -> Result<(), &'static str> {
-            let target: Vec<_> = self.service.encode_utf16().chain([0]).collect();
-            let item = CREDENTIALW {
-                Type: CRED_TYPE_GENERIC,
-                TargetName: target.as_ptr().cast_mut(),
-                CredentialBlobSize: key.len() as u32,
-                CredentialBlob: key.as_ptr().cast_mut(),
-                Persist: CRED_PERSIST_LOCAL_MACHINE,
-                ..Default::default()
-            };
-            // CredWrite only reads the buffers, both valid for the duration of this call.
-            if unsafe { CredWriteW(&item, 0) } == 0 { Err(self.problem) } else { Ok(()) }
-        }
+    fn wide(text: &str) -> Vec<u16> {
+        OsStr::new(text).encode_wide().chain([0]).collect()
+    }
 
-        fn delete(&self) -> Result<(), &'static str> {
-            let target: Vec<_> = self.service.encode_utf16().chain([0]).collect();
-            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 || GetLastError() == ERROR_NOT_FOUND } {
-                Ok(())
-            } else {
-                Err(self.problem)
+    pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
+        let (target, mut found) = (wide(&item.target), ptr::null_mut());
+        // The returned blob belongs to the credential until CredFree, so it's copied, and wiped before that.
+        unsafe {
+            if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) == 0 {
+                return if GetLastError() == ERROR_NOT_FOUND { Ok(None) } else { Err(FAILED) };
             }
+            let (blob, size) = ((*found).CredentialBlob, (*found).CredentialBlobSize as usize);
+            let value = (!blob.is_null()).then(|| {
+                let value = slice::from_raw_parts(blob, size).to_vec();
+                ptr::write_bytes(blob, 0, size);
+                value
+            });
+            CredFree(found.cast());
+            value.map(Some).ok_or(FAILED)
+        }
+    }
+
+    /// Kept for this computer alone, so it never roams with the user's profile.
+    pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
+        let target = wide(&item.target);
+        let credential = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_ptr().cast_mut(),
+            CredentialBlobSize: value.len() as u32,
+            CredentialBlob: value.as_ptr().cast_mut(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            ..Default::default()
+        };
+        // CredWrite only reads the buffers, both valid for the duration of this call.
+        if unsafe { CredWriteW(&credential, 0) } == 0 { Err(FAILED) } else { Ok(()) }
+    }
+
+    pub fn delete(item: &Item) -> Result<(), &'static str> {
+        let target = wide(&item.target);
+        if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 || GetLastError() == ERROR_NOT_FOUND } {
+            Ok(())
+        } else {
+            Err(FAILED)
+        }
+    }
+
+    /// What comes after "service/" in the targets that have it. Only the names are read.
+    pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
+        let filter = wide(&format!("{service}/*"));
+        let (mut count, mut found) = (0, ptr::null_mut());
+        unsafe {
+            if CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut found) == 0 {
+                return if GetLastError() == ERROR_NOT_FOUND { Ok(vec![]) } else { Err(FAILED) };
+            }
+            let credentials = slice::from_raw_parts(found, count as usize);
+            let targets = credentials.iter().map(|credential| {
+                let target = (**credential).TargetName;
+                let length = (0..).take_while(|at| *target.add(*at) != 0).count();
+                String::from_utf16_lossy(slice::from_raw_parts(target, length))
+            });
+            let prefix = format!("{service}/");
+            let accounts = targets.filter_map(|target| target.strip_prefix(&prefix).map(String::from)).collect();
+            CredFree(found.cast());
+            Ok(accounts)
         }
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    struct Tidy(System);
+    /// The real store on this computer, under a service of the test's own that's gone afterwards.
+    struct Scratch(BotVault);
 
-    impl Drop for Tidy {
+    impl Drop for Scratch {
         fn drop(&mut self) {
-            _ = self.0.delete();
+            for name in self.0.names().unwrap_or_default() {
+                _ = self.0.forget(&name);
+            }
         }
     }
 
     #[test]
-    fn this_computer_keeps_replaces_and_forgets_a_secret() {
-        let service = format!("dev.t3bot.app.test.{}", uuid::Uuid::new_v4());
-        let tidy = Tidy(System { service, account: "test", problem: "problem" });
-        let vault = &tidy.0;
-        assert_eq!(vault.read(), Ok(vec![]));
-        vault.write(b"first").unwrap();
-        assert_eq!(vault.read().unwrap(), b"first");
-        // As long as Windows allows, and more than text.
-        let long: Vec<u8> = (0..2560).map(|it| it as u8).collect();
-        vault.write(&long).unwrap();
-        assert_eq!(vault.read().unwrap(), long);
-        vault.delete().unwrap();
-        assert_eq!(vault.read(), Ok(vec![]));
-        vault.delete().unwrap();
+    fn a_secret_goes_in_and_out_of_the_systems_store_by_name() {
+        let vault = Scratch(BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())));
+        let (vault, name) = (&vault.0, SecretName::parse("T3BOT_TEST_TOKEN").unwrap());
+        let names = std::slice::from_ref(&name);
+        assert_eq!(vault.names().unwrap(), []);
+        assert!(vault.lend(names).unwrap_err().contains("There's no T3BOT_TEST_TOKEN"));
+
+        vault.save(&name, &Secret::new("t3bot-fake-secret-9f2c".into())).unwrap();
+        assert_eq!(vault.names().unwrap(), names);
+        let lent = vault.lend(names).unwrap();
+        assert_eq!((&lent[0].0, lent[0].1.reveal()), (&name, "t3bot-fake-secret-9f2c"));
+        vault.save(&name, &Secret::new("t3bot-fake-secret-0a1b".into())).unwrap();
+        assert_eq!(vault.lend(names).unwrap()[0].1.reveal(), "t3bot-fake-secret-0a1b");
+        assert_eq!(vault.names().unwrap().len(), 1, "replaced, not added");
+
+        vault.forget(&name).unwrap();
+        assert_eq!(vault.names().unwrap(), []);
+        vault.forget(&name).unwrap();
+        assert!(vault.save(&name, &Secret::new(String::new())).is_err());
+    }
+
+    #[test]
+    fn an_item_of_the_apps_own_goes_in_and_out() {
+        let service = format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple());
+        let item = System { service, account: "test", problem: "problem" };
+        assert_eq!(item.read(), Ok(vec![]));
+        // As much as Windows allows, and more than text.
+        let long: Vec<u8> = (0..MOST).map(|it| it as u8).collect();
+        let written = item.write(b"first").and_then(|()| item.write(&long)).and_then(|()| item.read());
+        item.delete().unwrap();
+        assert_eq!((written, item.read()), (Ok(long), Ok(vec![])));
     }
 }

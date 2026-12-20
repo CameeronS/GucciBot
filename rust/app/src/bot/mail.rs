@@ -268,7 +268,7 @@ impl Bots {
         // From here on there's a sign-in to keep, so giving up now is too late.
         let this = self.clone();
         let keep = async move {
-            let (vault, secret) = (this.setup.vault.clone(), account.saved());
+            let (vault, secret) = (this.setup.gmail.clone(), account.saved());
             if let Err(why) = elsewhere(move || vault.write(&secret)).await {
                 _ = account.revoke().await;
                 return Err(why.into());
@@ -321,7 +321,7 @@ impl Bots {
             (state.mailbox.account.take(), std::mem::take(&mut state.mailbox.saved.is_connected))
         };
         self.save();
-        let (this, vault) = (self.clone(), self.setup.vault.clone());
+        let (this, vault) = (self.clone(), self.setup.gmail.clone());
         self.spawn(async move {
             if let Err(why) = elsewhere(move || vault.delete()).await {
                 this.change().view.problem = Some(why.into());
@@ -357,7 +357,7 @@ impl Bots {
         let this = self.clone();
         self.spawn(async move {
             if this.now().mailbox.saved.is_connected {
-                let vault = this.setup.vault.clone();
+                let vault = this.setup.gmail.clone();
                 let saved = elsewhere(move || vault.read()).await;
                 match saved.map(|secret| Account::restore(this.setup.google.clone(), &secret)) {
                     Ok(Some(account)) => this.use_gmail(account),

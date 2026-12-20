@@ -4,6 +4,7 @@ import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
 import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice } from "./parts.js";
+import { VaultSettings } from "./vault.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
@@ -30,18 +31,19 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 export function Settings({ view, open, speech, onClose }) {
   const version = useVersion(), heading = useRef();
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
-  const [page, setPage] = useState(open === "profile" ? "bot" : "general");
+  const [page, setPage] = useState(open === "profile" ? "bot" : open === "vault" ? "vault" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
   return html`
     <div class="settings form">
       <div class="settings-head">
         <h2 tabindex="-1" ref=${heading}>Settings</h2>
-        <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
+        <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}${tab("vault", "Vault")}</div>
         <button class="tool" aria-label="Close Settings" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
       </div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
+      <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
+        : page === "vault" ? html`<${VaultSettings} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }
 

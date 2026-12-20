@@ -7,6 +7,7 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use crate::{
     rules::Change,
     speech_text::{is_newline, trim},
+    vault::SecretName,
 };
 
 /// A thread on this computer, or on a linked machine when `environment` is set.
@@ -58,6 +59,9 @@ pub enum Order {
     /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
     /// click in the app sends it.
     Email { to: Vec<String>, subject: String, body: String },
+    /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
+    /// that can't be one leaves the line as it is.
+    Secret { name: SecretName, why: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,6 +78,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
+        r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
         r")\)\s*",
     ))
@@ -209,6 +214,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
     } else if let Some(to) = trimmed("email") {
         let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
         Order::Email { to, subject: String::new(), body: String::new() }
+    } else if let Some(name) = trimmed("secret") {
+        Order::Secret { name: SecretName::parse(&name)?, why: trimmed("why").unwrap_or_default() }
     } else if let Some(text) = trimmed("rule") {
         Order::Rule(Change::Add { text })
     } else if let Some(text) = trimmed("its_text") {

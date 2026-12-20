@@ -19,7 +19,7 @@ use t3bot_core::{
     voices,
 };
 
-use super::{Answer, Asked, Bots, bots::tidy, icon, rules};
+use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
@@ -172,6 +172,20 @@ impl Bots {
                                 refuse(&line, &reason, "couldn't find that rule", None);
                             }
                         }
+                    }
+                    Order::Secret { name, why } => {
+                        let line = format!("(secret {name})");
+                        if this.now().view.roster.team_of(&speaker).is_some() {
+                            refuse(&line, secrets::TEAM, "can't use the Vault on a team", Some(WHEN_ASKED));
+                            continue;
+                        }
+                        let open = this.now().view.secret.as_ref().map(|asked| (asked.bot.clone(), asked.name.clone()));
+                        if open.is_some_and(|open| open != (speaker.clone(), name.clone())) {
+                            let why = format!("{line} wasn't carried out. The user is asked for one secret at a time.");
+                            tell_bot(format!("{why} Ask again once they've answered."), false);
+                            continue;
+                        }
+                        this.ask_for_secret(&speaker, name, why);
                     }
                     Order::Job(_) => {
                         this.change().view.problem = Some(JOB_UNCHANGED.into());
@@ -502,6 +516,7 @@ impl Bots {
                             Err(why) => format!("It couldn't prepare an email. {why}"),
                         })
                     }
+                    Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }

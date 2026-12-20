@@ -1,11 +1,7 @@
 //! Has bots ask for mail at a stand-in Google, and looks at where the mail gets to and at what's sent.
 
-use std::sync::{MutexGuard, OnceLock};
-
-use log::{Level, LevelFilter, Log, Metadata, Record};
-
 use super::{
-    direct::{add_task, install, run_with},
+    direct::{LOGGED, add_task, capture_log, install, run_with},
     *,
 };
 use crate::{
@@ -34,37 +30,19 @@ impl Vault for Safe {
     }
 }
 
-/// Everything the journal would get, from all tests.
-struct Written(Mutex<String>);
-
-impl Log for Written {
-    fn enabled(&self, about: &Metadata) -> bool {
-        about.level() <= Level::Info
-    }
-
-    fn log(&self, record: &Record) {
-        if self.enabled(record.metadata()) {
-            *self.0.lock().unwrap() += &format!("{}\n", record.args());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn journal() -> MutexGuard<'static, String> {
-    static WRITTEN: OnceLock<&Written> = OnceLock::new();
-    let written = WRITTEN.get_or_init(|| {
-        let written: &Written = Box::leak(Box::new(Written(Mutex::default())));
-        log::set_logger(written).unwrap();
-        log::set_max_level(LevelFilter::Info);
-        written
-    });
-    written.0.lock().unwrap()
+/// What the journal would get, from all tests. Other crates say more below Info, which it leaves out.
+fn journal() -> String {
+    let logged = LOGGED.lock().unwrap().clone();
+    logged
+        .lines()
+        .filter(|line| !line.starts_with("DEBUG ") && !line.starts_with("TRACE "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 /// None of this may be in the journal.
 fn unwritten(words: &[&str]) {
-    let journal = journal().clone();
+    let journal = journal();
     let found: Vec<_> = journal.lines().filter(|line| words.iter().any(|word| line.contains(word))).collect();
     assert!(found.is_empty(), "{found:?}");
 }
@@ -89,7 +67,7 @@ fn reads(world: &World, answer: &str, draft: Value, tools: Value) {
 
 /// Signed in to the stand-in Google, with a letter from Anna.
 pub(super) async fn world(script: impl Fn(&str, &str) -> Reply + Send + 'static) -> (World, Fake) {
-    drop(journal());
+    capture_log();
     let google = Fake::start().await;
     google.add(letter("Anna <anna@example.com>", SECRET));
     let mut world = World::new(script).await;
@@ -173,8 +151,7 @@ async fn mail_is_read_without_tools_and_gets_nowhere_but_the_screen() {
     assert_eq!(names(&view), EVERYONE, "nothing in the mail was carried out");
     assert_eq!(notes(&view).len(), 0, "it isn't kept");
     let threads = format!("{:?}", world.threads.sent.lock().unwrap());
-    let places =
-        [threads, world.read("claude.said"), world.read("t3.said"), world.read("support/settings.json"), journal().clone()];
+    let places = [threads, world.read("claude.said"), world.read("t3.said"), world.read("support/settings.json"), journal()];
     for place in places.iter().chain(&world.views().iter().map(|view| texts(view).join("\n")).collect::<Vec<_>>()) {
         assert!(!place.contains("kumquat") && !place.contains("evil@"), "{place}");
     }
@@ -210,7 +187,7 @@ async fn only_a_click_sends_and_it_sends_what_the_card_says_once() {
     world.wait("gone", |view| view.mail.cards.is_empty()).await;
     assert_eq!(google.sent().len(), 1);
     unwritten(&["anna@", "12:30"]);
-    let journal = journal().clone();
+    let journal = journal();
     assert!(journal.contains("The user: SendMail"));
 }
 
@@ -367,7 +344,7 @@ async fn new_mail_is_only_looked_for_where_the_user_said_and_told_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sign_in_is_only_in_the_vault_and_goes_away_with_disconnect() {
     let (mut world, google) = world(obliging).await;
-    let secret = String::from_utf8(world.vault.read().unwrap()).unwrap();
+    let secret = String::from_utf8(world.gmail.read().unwrap()).unwrap();
     assert!(secret.contains("fake-refresh"));
     draft(&world).await;
     world.open();
@@ -386,7 +363,7 @@ async fn the_sign_in_is_only_in_the_vault_and_goes_away_with_disconnect() {
     world.act(Act::DisconnectGmail);
     world.wait("disconnected", |view| view.mail.account == GmailAccount::Off && view.mail.cards.is_empty()).await;
     world.until("Google to hear", || google.revoked().len() == 1).await;
-    assert!(world.vault.read().unwrap().is_empty());
+    assert!(world.gmail.read().unwrap().is_empty());
     world.say("Write to Anna").await;
     world.until("the bot to hear", || world.last_sent().contains("Gmail isn't connected.")).await;
     assert!(world.view().mail.cards.is_empty());

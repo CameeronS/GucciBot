@@ -281,7 +281,17 @@ struct World {
     #[cfg(feature = "direct")]
     google: crate::gmail::Google,
     #[cfg(feature = "direct")]
-    vault: Arc<mail::Safe>,
+    gmail: Arc<mail::Safe>,
+    /// A Vault of the test's own in the system's store, emptied at the end.
+    vault: crate::vault::BotVault,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for name in self.vault.names().unwrap_or_default() {
+            _ = self.vault.forget(&name);
+        }
+    }
 }
 
 /// Makes a thread for a bot that has none, as the real command would. It can also carry on a conversation.
@@ -349,7 +359,8 @@ impl World {
             #[cfg(feature = "direct")]
             google: crate::gmail::Google::real(),
             #[cfg(feature = "direct")]
-            vault: Arc::default(),
+            gmail: Arc::default(),
+            vault: crate::vault::BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
         write(file("t3"), T3);
@@ -396,7 +407,7 @@ impl World {
             #[cfg(feature = "direct")]
             google: self.google.clone(),
             #[cfg(feature = "direct")]
-            vault: self.vault.clone(),
+            gmail: self.gmail.clone(),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             senses,
             hotkey: Arc::new(move |new| {
@@ -406,6 +417,7 @@ impl World {
             }),
             second: self.second,
             sync_every: self.sync_every,
+            vault: self.vault.clone(),
         };
         let changes = self.changes.clone();
         self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));

@@ -1,0 +1,106 @@
+//! The Vault for bots: the user's secrets, which a bot asks for by name and uses without seeing them. See
+//! `t3bot_core::vault` and `crate::vault`.
+
+use std::rc::Rc;
+#[cfg(feature = "direct")]
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+#[cfg(feature = "direct")]
+use t3bot_core::direct::Secrets;
+use t3bot_core::{
+    brain::{Heard, Kind},
+    vault::{Secret, SecretName},
+};
+use tokio::sync::oneshot;
+
+#[cfg(feature = "direct")]
+use super::permissions::Policy;
+use super::{Answer, Bots};
+use crate::{vault::BotVault, view::SecretAsked};
+
+pub const TEAM: &str = "Bots on a team can't use the Vault.";
+
+impl Bots {
+    /// Shows the bot's card where the user types the secret, click and type only.
+    pub(super) fn ask_for_secret(&self, bot: &str, name: SecretName, why: String) {
+        log::info!("A bot asks for the secret {name}");
+        self.change().view.secret = Some(SecretAsked { bot: bot.into(), name, why });
+    }
+
+    /// Save securely, with the value, or Cancel on the card. The value goes straight to the system's store, and the
+    /// bot only hears whether it's there.
+    pub(super) fn answer_secret(
+        self: &Rc<Self>, bot: &str, name: &SecretName, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>,
+    ) {
+        let is_open = self.now().view.secret.as_ref().is_some_and(|asked| asked.bot == bot && asked.name == *name);
+        if !is_open {
+            _ = done.send(Err("This request is no longer open.".into()));
+            return;
+        }
+        let Some(value) = value else {
+            log::info!("The user didn't give the secret {name}");
+            self.close_secret(bot, format!("The user cancelled, so {name} wasn't saved."));
+            _ = done.send(Ok(()));
+            return;
+        };
+        let (this, vault, bot, name) = (self.clone(), self.setup.vault.clone(), bot.to_string(), name.clone());
+        self.spawn(async move {
+            let saving = name.clone();
+            let saved = tokio::task::spawn_blocking(move || vault.save(&saving, &value)).await;
+            let saved = saved.unwrap_or_else(|_| Err("T3Bot couldn't save it.".into()));
+            if saved.is_ok() {
+                log::info!("Saved the secret {name} in the Vault");
+                this.close_secret(&bot, format!("Saved {name} securely."));
+            }
+            _ = done.send(saved);
+        });
+    }
+
+    /// Puts the card away. The chat keeps what became of it, and the bot hears that and nothing more.
+    fn close_secret(self: &Rc<Self>, bot: &str, outcome: String) {
+        {
+            let state = &mut *self.change();
+            state.view.secret = None;
+            if state.current() == bot {
+                state.add_line(Kind::Note, &outcome, vec![]);
+            }
+            state.answers.add(Answer { to: bot.into(), from: "T3Bot".into(), text: outcome, heard: Heard::Vault });
+        }
+        self.speak_up_when_quiet();
+    }
+}
+
+/// Lends the bots T3Bot runs the Vault, by the folder their conversation is in. Whether a bot is on a team counts as
+/// it is when the bot asks, since its conversation keeps the tools it began with.
+#[cfg(feature = "direct")]
+pub struct Lender {
+    pub policy: Arc<Mutex<Policy>>,
+    pub vault: BotVault,
+}
+
+#[cfg(feature = "direct")]
+impl Lender {
+    fn may_use(&self, folder: &Path) -> Result<(), String> {
+        match self.policy.lock().unwrap().is_on_team(folder) {
+            Some(false) => Ok(()),
+            Some(true) => Err(TEAM.into()),
+            None => Err("Only the user's own bots can use the Vault.".into()),
+        }
+    }
+}
+
+#[cfg(feature = "direct")]
+impl Secrets for Lender {
+    fn names(&self, folder: &Path) -> Result<Vec<SecretName>, String> {
+        self.may_use(folder)?;
+        self.vault.names()
+    }
+
+    fn lend(&self, folder: &Path, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
+        self.may_use(folder)?;
+        self.vault.lend(names)
+    }
+}

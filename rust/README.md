@@ -222,6 +222,42 @@ A bot on Claude Code or Codex may also have the user's **Always allow** entries 
 them under Allow automatically, to switch off or remove. They aren't sent to the bot, can't be edited or moved, and
 don't change the numbers of the other rules.
 
+## The Vault
+
+Bots get secrets such as API keys, tokens and passwords without ever seeing them. Instead of asking in the chat, a bot
+writes `(secret NAME: why)`, such as `(secret GITHUB_TOKEN: to open the pull request)`. Its chat then shows a card with
+the name, the reason and a masked field, and **Save securely** and **Cancel**. Only clicks and typing fill it, never
+speech, and it's never in a draft. The value goes straight to the Keychain on a Mac or Credential Manager on Windows.
+The chat keeps only "Saved GITHUB_TOKEN securely." or that the user cancelled, and the bot hears that and nothing more.
+
+**Settings → Vault** lists the names, with **Replace** and **Forget** on each, and **Add**. A value is never shown
+again: no command gives one back.
+
+- A bot on Claude Code or Codex uses them with `run_with_secrets`, a tool T3Bot answers itself. The bot names the
+  secrets and writes `$NAME` in the command, or `$env:NAME` on Windows. T3Bot runs it with `/bin/sh` on a Mac and
+  Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
+  chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
+  with its exit code. It stops after 120 seconds, or up to 600 if the bot asks, and when the turn stops.
+- Every run asks the user, with the command, the secrets and the folder, and only **Deny** and **Allow once**. The
+  gate sees it first: what it would deny, such as with Never allow, stays denied, and what it would let through is
+  asked about all the same.
+- A bot on a team has no Vault, as it is when it asks. Rounds tasks have no tools, so they have none either. On T3
+  Code's route a bot can't use it, as T3Bot doesn't run its agent, and its instructions say so. A Codex conversation
+  keeps the tools it began with, so one from before needs **New Conversation**.
+- Each secret is an item of its own: service `dev.t3bot.app.vault` and the name as account in the Keychain, and a
+  generic credential `dev.t3bot.app.vault/NAME` kept on this computer in Credential Manager. Neither syncs. No file,
+  `settings.json` or sync has a list of them: the names come from the store. The ElevenLabs key stays where it was.
+- The log may say a secret was asked for, saved or used, by its name.
+
+What it doesn't do:
+
+- Fill in a password on a web page, as T3Bot has no browser it controls. It keeps no cards or contact details either.
+- Hide a value the command changes first, such as into base64. That's why every run asks.
+- Keep the value from other programs that run as the user, which can read the store, as with the ElevenLabs key.
+
+`core/src/vault.rs` has the names, values and hiding, `core/src/direct/secrets.rs` the tool, `app/src/vault.rs` the
+store and `app/src/bot/secrets.rs` the card.
+
 ## Rounds
 
 Open **Rounds** in a bot's chat header. Set the interval between one minute and seven days. Rounds run

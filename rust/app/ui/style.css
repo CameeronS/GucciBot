@@ -385,6 +385,9 @@ div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .answers .push { padding-inline: 14px; }
 .approval > p.note { padding-left: 8px; border-left: 2px solid var(--accent); color: var(--text); }
 .approval .always { margin-top: -3px; text-align: right; overflow-wrap: anywhere; white-space: pre-wrap; }
+.secret input { padding: 8px 10px; background: var(--box); color: var(--text); font-size: 13px; border: 1px solid var(--card-edge); border-radius: 8px; }
+.secret input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
+.approval small.trouble { color: var(--danger); }
 
 .mail { flex: none; max-height: 55vh; overflow-y: auto; scrollbar-width: thin; }
 .mail .asking { justify-content: space-between; align-items: center; min-height: 20px; }

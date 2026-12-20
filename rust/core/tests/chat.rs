@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use support::{Request, TestServer, image};
 use t3bot_core::{
     Error,
-    brain::{self, Brain, Context, Ending, Event, Heard, Input, Interruption, Line},
+    brain::{self, Brain, Context, Ending, Event, Heard, Input, Interruption, Kind, Line},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{Message, T3Client},
@@ -19,6 +19,7 @@ use t3bot_core::{
     overview::{Contact, Report},
     roster::{Profile, Team},
     rules::{self, Author, Rule},
+    vault::SecretName,
     watcher::News,
 };
 
@@ -898,6 +899,29 @@ fn bots_know_how_to_propose_a_rule() {
     for line in ["(rule add TEXT)", "(rule edit N: TEXT)", "(rule remove N)", "(rule on N)", "(rule off N)"] {
         assert!(told.contains(&format!("\n{line}\n")), "{line}");
     }
+}
+
+#[test]
+fn a_bot_asks_for_a_secret_by_its_name_with_a_line() {
+    let token = || SecretName::parse("GITHUB_TOKEN").unwrap();
+    let asked = orders::read("(secret GITHUB_TOKEN: to open the pull request)\nPlease enter it.", true);
+    assert_eq!(asked.orders, [Order::Secret { name: token(), why: "to open the pull request".into() }]);
+    assert_eq!(asked.speech, "Please enter it.");
+    assert_eq!(orders::read("(secret GITHUB_TOKEN)", true).orders, [Order::Secret { name: token(), why: String::new() }]);
+    let wrong = orders::read("(secret github token: for git)", true);
+    assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(secret github token: for git)"));
+    assert!(brain::instructions("").contains("(secret NAME: why)"));
+}
+
+#[tokio::test]
+async fn what_became_of_a_secret_is_told_to_the_bot_and_shown_as_a_note() {
+    let server = TestServer::start().await;
+    bot(&server).hear("Saved GITHUB_TOKEN securely.", "T3Bot", Heard::Vault, |_| ()).await.unwrap();
+    let told = messages(&server).pop().unwrap();
+    assert_eq!(told, "[From the Vault]\nSaved GITHUB_TOKEN securely.");
+    let lines = brain::lines(&[message("user", "r", &told), message("assistant", "r", "Thanks.")], |_| vec![]);
+    assert_eq!(texts(&lines), ["Saved GITHUB_TOKEN securely.", "Thanks."]);
+    assert_eq!(lines[0].kind, Kind::Note);
 }
 
 /// The look at a thread on another computer takes a moment, and the user's words may overtake it.

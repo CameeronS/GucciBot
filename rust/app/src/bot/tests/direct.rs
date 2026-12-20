@@ -5,7 +5,8 @@ use t3bot_core::{permissions::Computer, rounds::Threads, rules::Author};
 
 use crate::view::{Alerts, Answer, Runner};
 
-/// Answers anything, asks before it touches a file, and takes for ever when told to dawdle. Asked to check something,
+/// Answers anything, asks before it touches a file, asks for a secret and then deploys with it, and takes for ever
+/// when told to dawdle. Asked to check something,
 /// it keeps the question and says what `claude.judgment` has. After a denial it asks for the same once more if there's
 /// a `claude.again`. To anything else it says what's in `claude.says`, if that's there.
 const CLAUDE: &str = r#"#!/bin/sh
@@ -40,6 +41,10 @@ while IFS= read -r line; do
     *'Ask Dashboard for blue'*) answers 'How about red?' | sed -n '$p'; answers 'Blue it is.\\n(tell dash)\\nUse blue.' ;;
     *'the dashboard'*) answers '(tell dash)\\nMake it blue.' ;;
     *'[News from a thread]'*) answers 'Dashboard is done.' ;;
+    *'I need to deploy'*) answers '(secret TOKEN: to deploy)\\nEnter it below.' ;;
+    *'Deploy with the token'*) echo '{"type": "system", "subtype": "init"}'
+        echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
+    *'"request_id":"mcp-1"'*) answers 'Deployed.' ;;
     *'"type":"user"'*) answers "$(cat claude.says 2> /dev/null || echo 'Claude here.')" ;;
     esac
 done
@@ -189,7 +194,7 @@ async fn a_denied_command_is_not_asked_about_again_until_the_user_writes() {
     run_with(&world, Runner::Claude).await;
     write(world.folder.path().join("claude.again"), "");
     let asked = touch_asked(&world).await;
-    assert_eq!(asked.always, "Run commands that start with “touch”");
+    assert_eq!(asked.always.as_deref(), Some("Run commands that start with “touch”"));
     world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
     let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with("The command was refused")).await;
     assert!(world.views().iter().all(|view| view.agents.approvals.iter().all(|it| it.request != "again")));
@@ -1151,6 +1156,77 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     assert_eq!(view.roster.current().rounds.len(), 1);
     assert!(!world.read("claude.said").contains("missing-skill"));
     assert!(!view.replies.contains_key("first"));
+}
+
+// MARK: The Vault
+
+const FAKE: &str = "t3bot-fake-secret-9f2c";
+
+/// What the app writes down while these tests run, as it would in its log.
+pub(super) static LOGGED: Mutex<String> = Mutex::new(String::new());
+
+struct Capture;
+
+static CAPTURE: Capture = Capture;
+
+impl log::Log for Capture {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        LOGGED.lock().unwrap().push_str(&format!("{} {}\n", record.level(), record.args()));
+    }
+
+    fn flush(&self) {}
+}
+
+pub(super) fn capture_log() {
+    if log::set_logger(&CAPTURE).is_ok() {
+        log::set_max_level(log::LevelFilter::Trace);
+    }
+}
+
+/// Every file under the folder.
+fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    entries.flat_map(|path| if path.is_dir() { files(&path) } else { vec![path] }).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
+    capture_log();
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.submit("I need to deploy");
+    let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.secret.unwrap();
+    assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
+    let value = t3bot_core::vault::Secret::new(FAKE.into());
+    world.bot().answer_secret(asked.bot, asked.name, Some(value)).await.unwrap();
+    let view =
+        world.wait("the bot to hear", |view| view.secret.is_none() && view.can_submit() && last(view) == "Claude here.").await;
+    assert!(texts(&view).contains(&"Saved TOKEN securely."), "{:?}", texts(&view));
+    assert!(world.read("claude.said").contains(r"[From the Vault]\nSaved TOKEN securely."));
+
+    world.submit("Deploy with the token");
+    let asked = world.wait("the question", |view| !view.agents.approvals.is_empty()).await.agents.approvals[0].clone();
+    assert_eq!((asked.tool.as_str(), asked.always), ("secrets from the Vault", None), "only Deny and Allow once");
+    assert!(asked.input.contains(r#"secrets: ["TOKEN"]"#) && asked.input.contains("echo token $TOKEN"), "{}", asked.input);
+    world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Once });
+    world.wait("the run", |view| view.can_submit() && last(view) == "Deployed.").await;
+    let said = world.read("claude.said");
+    assert!(said.contains(r"token [secret TOKEN]\n[secret TOKEN]"), "the bot got the output with the value hidden: {said}");
+
+    let files = files(world.folder.path());
+    assert!(files.iter().any(|file| file.ends_with("support/settings.json")), "{files:?}");
+    assert!(files.iter().any(|file| file.starts_with(world.folder.path().join("support/direct"))), "{files:?}");
+    for file in &files {
+        let data = fs::read(file).unwrap();
+        assert!(!data.windows(FAKE.len()).any(|part| part == FAKE.as_bytes()), "the value is in {file:?}");
+    }
+    let logged = LOGGED.lock().unwrap().clone();
+    assert!(logged.contains("Saved the secret TOKEN in the Vault") && logged.contains("runs a command with TOKEN"), "{logged}");
+    assert!(!logged.contains(FAKE));
 }
 
 /// A round that may do this with threads, and a thread in T3 Code that stopped.

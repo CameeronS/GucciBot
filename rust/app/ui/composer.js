@@ -178,9 +178,9 @@ function Approval({ approval, more }) {
     <div class="answers">
       ${isLong && html`<small>Scroll to read all of it</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("deny")}>Deny</button>
-      <button type="button" class="push large" disabled=${!isReady} aria-describedby=${caption} onClick=${() => decide("always")}>Always allow</button>
+      ${always && html`<button type="button" class="push large" disabled=${!isReady} aria-describedby=${caption} onClick=${() => decide("always")}>Always allow</button>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
     </div>
-    <small class="always" id=${caption}>Always allow: <${Shown} text=${always} /></small>
+    ${always && html`<small class="always" id=${caption}>Always allow: <${Shown} text=${always} /></small>`}
   </section>`;
 }
