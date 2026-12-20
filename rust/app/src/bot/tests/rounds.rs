@@ -15,6 +15,35 @@ async fn loading_earlier_round_reports_gets_past_a_damaged_record() {
 }
 
 #[tokio::test]
+async fn usage_round_records_local_limits_without_asking_a_bot() {
+    let world = World::start(|_, _| done("unexpected")).await;
+    write(
+        world.folder.path().join("t3home/caches/codex.json"),
+        r#"{
+        "enabled":true, "instanceId":"codex","displayName":"private",
+        "usageLimits":{"checkedAt":"2026-03-04T08:30:00Z","windows":[{"label":"Weekly","usedPercent":90}]}
+    }"#,
+    );
+    let before = world.sent_to("main");
+    world.act(Act::SaveRound {
+        vault: None,
+        id: "first".into(),
+        round: None,
+        name: "Limits".into(),
+        source: Source::Usage,
+        threads: Default::default(),
+        consent: None,
+        minutes: 60,
+    });
+    let view = world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
+    world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
+    let view = world.wait("report", |v| last(v).starts_with("Plan usage\n\n")).await;
+    assert!(last(&view).contains("Weekly, 90% used, 10% left"));
+    assert!(!last(&view).contains("private"));
+    assert_eq!(world.sent_to("main"), before);
+}
+
+#[tokio::test]
 async fn paused_round_checks_status_without_sending_anything_and_survives_restart() {
     let mut world = World::start(|_, _| done("hello")).await;
     let before = world.sent_to("main");

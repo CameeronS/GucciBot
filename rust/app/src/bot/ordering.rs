@@ -128,6 +128,21 @@ impl Bots {
             let (mut doomed, mut proposals) = (vec![], vec![]);
             for order in orders {
                 match order {
+                    Order::Usage => {
+                        if is_chatty("(usage)") {
+                            continue;
+                        }
+                        this.change().exchanges += 1;
+                        let report = crate::usage::snapshot(&this.setup.t3_home).await;
+                        if this.restarts_of(&speaker) == before {
+                            this.change().answers.add(Answer {
+                                to: speaker.clone(),
+                                from: "GucciBot".into(),
+                                text: report.text,
+                                heard: Heard::Usage,
+                            });
+                        }
+                    }
                     Order::Back => {
                         if is_still_here() {
                             this.change().view.contact = None;
@@ -516,6 +531,7 @@ impl Bots {
                     }
                     Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
                     Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
                     Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
                     // Only the user can start a change to a bot's rules.
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),

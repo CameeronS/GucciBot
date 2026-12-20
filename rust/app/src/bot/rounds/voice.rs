@@ -186,7 +186,17 @@ fn schedule(words: &str, existing: bool) -> Option<(&str, Option<&str>)> {
         }
     }
     (existing
-        || matches!(lower.as_str(), "sweep" | "watcher" | "check activity" | "check watched threads" | "check pull requests"))
+        || matches!(
+            lower.as_str(),
+            "sweep"
+                | "watcher"
+                | "check activity"
+                | "check watched threads"
+                | "check pull requests"
+                | "check usage"
+                | "check plan usage"
+                | "check my usage"
+        ))
     .then_some((words, None))
 }
 
@@ -237,6 +247,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
         let source = match (task, old) {
             (Some(task), _) => Source::Task(task.to_owned()),
             (_, Some(old)) => old.source.clone(),
+            _ if title.to_ascii_lowercase().contains("usage") => Source::Usage,
             _ if title.to_ascii_lowercase().contains("pull request") => Source::PullRequests,
             _ if title.to_ascii_lowercase().contains("watch") => Source::Watched,
             _ => Source::Activity,
@@ -256,6 +267,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
         let check = |what| format!("{how} {title} for {name} to report on {what} every {interval} while GucciBot is open?");
         let question = match &new.source {
             Source::Watched => check("watched threads"),
+            Source::Usage => check("plan usage and alert you at 10% left or less"),
             Source::Activity => check("bot activity"),
             Source::PullRequests => check("pull requests"),
             Source::Task(task) => {
@@ -301,6 +313,14 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_usage_needs_no_task_runner() {
+        let bot = Profile::new("Janitor", "Harper");
+        let (question, proposal) = interpret(&bot, "Check plan usage every hour", None).unwrap();
+        assert!(question.contains("10% left"));
+        assert!(matches!(proposal, Some(Command::Save(None, _, Source::Usage, Threads::None, 60))));
+    }
 
     #[test]
     fn ordinary_speech_is_left_to_the_bot() {

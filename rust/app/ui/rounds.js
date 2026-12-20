@@ -5,7 +5,7 @@ import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
 
-const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests" };
+const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
 const threadAccess = {
   none: { name: "No access" },
   read: { name: "Read threads", can: "read my T3 Code threads", short: "Reads threads" },
@@ -185,6 +185,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
+          ${check === "usage" && html`<small>Alerts you when a Claude or Codex limit has 10% or less left. Uses the latest report T3 Code saved on this computer.</small>`}
           ${check === "pullRequests" && html`<small>Checks GitHub PRs linked to threads this bot started. Requires a direct T3 Code connection and signed-in GitHub CLI.</small>`}`}
         <div class="round-interval">
           <label for="round-count">Every</label>

@@ -67,6 +67,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Speed(speed) => json!({"speed": speed}),
             Order::Create { name, job } => json!({"create": name, "job": job}),
             Order::Switch(name) => json!({"switch": name}),
+            Order::Usage => json!({"usage": true}),
             Order::Job(job) => json!({"job": job}),
             Order::Delete(name) => json!({"delete": name}),
             Order::Read(name) => json!({"read": name}),

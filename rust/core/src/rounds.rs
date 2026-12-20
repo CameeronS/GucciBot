@@ -7,6 +7,7 @@ pub enum Source {
     Activity,
     Watched,
     PullRequests,
+    Usage,
     Task(String),
 }
 
@@ -104,11 +105,17 @@ impl Round {
         self.advance(now);
         let announce = match report {
             Ok((text, runs, problem)) => {
-                let changed = self.last.is_some() && (self.result != text || self.runs != runs);
+                let announce = if self.source == Source::Usage {
+                    runs.iter().any(|key| !self.runs.contains(key))
+                } else if self.last.is_some() {
+                    self.result != text || self.runs != runs
+                } else {
+                    problem
+                };
                 self.failures = 0;
                 self.result = text;
                 self.runs = runs;
-                changed || problem && self.last.is_none()
+                announce
             }
             Err(error) => {
                 self.failures = self.failures.saturating_add(1);
@@ -128,6 +135,19 @@ impl Round {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usage_alerts_only_when_a_limit_becomes_low() {
+        let mut r = Round::new("Limits", Source::Usage, 10, 0).unwrap();
+        let check = |text: &str, low: &[&str]| Ok((text.into(), low.iter().map(|s| s.to_string()).collect(), false));
+        assert!(r.finish(1, check("10% left", &["session"])));
+        let mut r: Round = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert!(!r.finish(2, check("9% left", &["session"])));
+        assert_eq!(r.result, "9% left");
+        assert!(r.finish(3, check("both low", &["weekly", "session"])));
+        assert!(!r.finish(4, check("one low", &["weekly"])));
+        assert!(!r.finish(5, check("all clear", &[])));
+        assert!(r.finish(6, check("10% left", &["weekly"])));
+    }
     #[test]
     fn one_catch_up_and_manual_runs_keep_the_cadence() {
         let mut r = Round::new("Sweep", Source::Activity, 2, 0).unwrap();

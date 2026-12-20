@@ -210,12 +210,13 @@ impl Bots {
             };
             // The bot itself only hears of these once the user talks to it.
             for answer in state.answers.waiting().iter().filter(|answer| answer.to == bot.id) {
-                state.last_line += 1;
                 let text = match answer.heard {
+                    Heard::Usage => continue,
                     Heard::Answer => format!("{} answered: “{}”", answer.from, answer.text),
                     Heard::Conversation => format!("{}’s conversation: “{}”", answer.from, answer.text),
                     Heard::Vault => answer.text.clone(),
                 };
+                state.last_line += 1;
                 lines.push(Line {
                     id: state.last_line,
                     created_at: None,

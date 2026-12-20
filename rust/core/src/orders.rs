@@ -32,6 +32,8 @@ pub enum Order {
     Watch(ThreadRef),
     /// `(back)`: the user is done talking to a thread.
     Back,
+    /// `(usage)`: read the local plan limits saved by T3 Code.
+    Usage,
     /// `(name NEW NAME)`: what the bot is called from now on.
     Name(String),
     /// `(tag TEXT)` sets the speaker's sidebar tag. `(tag)` clears it.
@@ -80,7 +82,7 @@ pub struct Reply {
 
 static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
+        r"^\((?:back|(?<usage>usage)|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
@@ -250,6 +252,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
             "off" => Change::Switch { rule, is_on: false },
             _ => Change::Remove { rule },
         })
+    } else if part("usage").is_some() {
+        Order::Usage
     } else {
         Order::Back
     };

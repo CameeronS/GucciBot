@@ -168,7 +168,7 @@ async fn only_the_users_click_lets_a_bot_do_something() {
         let asked = view.agents.approvals[0].clone();
         assert_eq!((asked.tool.as_str(), view.agents.approvals.len()), ("Bash", 1));
         assert!(asked.input.contains("command: touch allowed.txt"), "{}", asked.input);
-        assert!(!world.read("claude.said").contains(behavior));
+        assert!(answered(&world, behavior).is_empty());
 
         world.act(Act::Decide {
             thread: asked.thread,
@@ -178,7 +178,7 @@ async fn only_the_users_click_lets_a_bot_do_something() {
         let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with(answer)).await;
         assert!(view.agents.approvals.is_empty());
         assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
-        assert!(world.read("claude.said").contains(&format!(r#""behavior":"{behavior}""#)));
+        assert_eq!(answered(&world, behavior).len(), 1);
     }
 }
 
