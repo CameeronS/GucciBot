@@ -81,7 +81,7 @@ use self::{
     answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings,
 };
 use crate::{
-    view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
+    view::{Act, Activity, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::{Ears, Progress},
 };
 
@@ -411,6 +411,7 @@ struct Answer {
 #[derive(Clone)]
 struct Turn {
     steer: Option<mpsc::UnboundedSender<brain::Steer>>,
+    is_typing: bool,
     task: AbortHandle,
     is_stopped: Rc<Cell<bool>>,
 }
@@ -715,6 +716,18 @@ impl Bots {
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 let mut view = state.view.clone();
+                for (id, hearing) in &state.hearing {
+                    if hearing.try_lock().is_err() {
+                        view.activity.entry(id.clone()).or_insert(Activity::Working);
+                    }
+                }
+                if state.turn.as_ref().is_some_and(|turn| turn.is_typing && !turn.is_stopped.get()) {
+                    let activity = view.activity.entry(state.current().into()).or_insert(Activity::Typing);
+                    *activity = (*activity).max(Activity::Typing);
+                }
+                if let Some(asked) = &state.asked {
+                    view.activity.insert(asked.speaker().into(), Activity::Waiting);
+                }
                 view.earlier = state.earlier();
                 view.remote_bots =
                     view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
@@ -761,7 +774,7 @@ impl Bots {
                 this.fail(error);
             }
         });
-        self.change().turn = Some(Turn { steer: None, task, is_stopped: Rc::default() });
+        self.change().turn = Some(Turn { steer: None, is_typing: false, task, is_stopped: Rc::default() });
     }
 
     fn stop_turn(&self) {

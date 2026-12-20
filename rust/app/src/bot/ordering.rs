@@ -587,14 +587,18 @@ impl Bots {
     /// the first would wait for ever, as its thread goes straight on to the second.
     pub(super) async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
         let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
-        let _turn = turn.lock().await;
-        match hear().await {
+        let held = turn.lock().await;
+        self.changed.notify_one();
+        let outcome = match hear().await {
             Err(Error::SignedOut) => {
                 self.sign_out();
                 hear().await
             }
             outcome => outcome,
-        }
+        };
+        drop(held);
+        self.changed.notify_one();
+        outcome
     }
 }
 

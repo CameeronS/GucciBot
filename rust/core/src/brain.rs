@@ -180,6 +180,8 @@ pub enum Event {
     SteerQueued(String),
     /// It may have arrived. Don't send it again automatically.
     SteerFailed(String, String),
+    /// The current run has started writing a reply, before there's a full sentence to show.
+    Typing,
     Sentence(String),
     /// It is writing down a message for a thread, so there will be nothing to say for a moment.
     PassingOn,
@@ -1270,13 +1272,24 @@ impl LiveReply {
     fn read(
         &mut self, messages: &[Message], run: &Option<String>, ended: bool, on_event: &mut impl FnMut(Event),
     ) -> orders::Reply {
+        let before = self.text.len();
         let written = messages.iter().filter(|message| message.role == "assistant" && &message.run_id == run);
         if written.clone().next().is_some() {
             self.messages = written.cloned().collect();
             self.text = self.messages.iter().map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
         }
         let reply = orders::read(&self.text, ended);
-        self.feed.feed(&reply.speech, ended).into_iter().for_each(|sentence| on_event(Event::Sentence(sentence)));
+        let sentences = self.feed.feed(&reply.speech, ended);
+        if !ended
+            && run.is_some()
+            && self.text.len() > before
+            && sentences.is_empty()
+            && !reply.is_passing_on
+            && !reply.speech.trim().is_empty()
+        {
+            on_event(Event::Typing);
+        }
+        sentences.into_iter().for_each(|sentence| on_event(Event::Sentence(sentence)));
         if reply.is_passing_on && !self.passing_on {
             self.passing_on = true;
             on_event(Event::PassingOn);

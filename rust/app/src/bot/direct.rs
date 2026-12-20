@@ -28,7 +28,7 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use super::{Bots, Change, State, permissions::Screen, secrets::Lender};
-use crate::view::{Approval, Phase, Runner};
+use crate::view::{Activity, Approval, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
 const CATCHING_UP: Duration = Duration::from_secs(3);
@@ -277,7 +277,24 @@ impl Bots {
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         loop {
-            let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request, note, .. }| {
+            let waiting = direct.waiting();
+            let working = direct.working_folders();
+            let activity = self
+                .now()
+                .view
+                .roster
+                .bots()
+                .iter()
+                .filter_map(|bot| {
+                    let folder = self.setup.folder(&bot.id);
+                    if waiting.iter().any(|open| open.folder == folder) {
+                        Some((bot.id.clone(), Activity::Waiting))
+                    } else {
+                        working.contains(&folder).then(|| (bot.id.clone(), Activity::Working))
+                    }
+                })
+                .collect();
+            let approvals = waiting.into_iter().map(|Waiting { thread, title, request, note, .. }| {
                 // A run with secrets is allowed one at a time, every time.
                 let always = (request.tool != RUN_WITH_SECRETS).then(|| describe(&allowance_for(&request.tool, &request.input)));
                 let Request { id, tool, input, about } = request;
@@ -285,8 +302,9 @@ impl Bots {
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
             });
             let approvals = approvals.collect();
-            if self.now().view.agents.approvals != approvals {
-                self.change().view.agents.approvals = approvals;
+            if self.now().view.agents.approvals != approvals || self.now().view.activity != activity {
+                let view = &mut self.change().view;
+                (view.agents.approvals, view.activity) = (approvals, activity);
             }
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;

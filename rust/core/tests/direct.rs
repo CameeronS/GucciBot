@@ -339,6 +339,7 @@ async fn the_agent_starting_by_itself_makes_a_new_run() {
     program.says(Happening::Finished(Ending::Completed));
     let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
     assert_eq!(now.thread.pending_background_tasks.map(|tasks| tasks.len()), Some(1));
+    assert!(setup.direct.working_folders().contains(&setup.project));
 
     program.says(Happening::Background(0));
     program.says(Happening::Began);
@@ -446,6 +447,7 @@ async fn a_problem_the_agent_already_said_is_shown_once() {
     program.text("m1", "API Error: the limit is reached.");
     program.says(Happening::Finished(Ending::Failed("API Error: the limit is reached.".into())));
     let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "failed").await;
+    assert!(setup.direct.working_folders().is_empty());
     let run = &started.run_id;
     assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "API Error: the limit is reached.")]);
 }
@@ -995,6 +997,7 @@ async fn a_task_shares_neither_history_nor_tools_with_chat() {
     let result = tokio::spawn(setup.task());
     let mut task = setup.program().await;
     assert_eq!(task.opening.folder, setup.project);
+    assert!(setup.direct.working_folders().is_empty());
     assert_eq!(task.opening.model, model("opus"));
     assert!(!task.opening.is_resuming && task.opening.tools.is_none());
     assert_eq!(task.next().await, say("Check it"));

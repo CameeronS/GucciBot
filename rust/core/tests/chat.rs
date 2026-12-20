@@ -288,6 +288,8 @@ async fn the_bot_hears_what_was_not_carried_out_but_the_user_does_not() {
 #[tokio::test]
 async fn a_growing_reply_is_given_once() {
     let steps = [
+        ("running", "On"),
+        ("running", "On"),
         ("running", "On it. Let"),
         ("running", "On it. Let me look.\n(tell t1)\n"),
         ("running", "On it. Let me look.\n(tell t1)\nFix it. Now."),
@@ -300,7 +302,10 @@ async fn a_growing_reply_is_given_once() {
     .await;
     let mut events = vec![];
     let answer = bot(&server).ask("Fix it", &Input::Spoken, Context::default(), |event| events.push(event)).await.unwrap();
-    assert_eq!(events, [Event::Sentence("On it.".into()), Event::PassingOn, Event::Sentence("Let me look.".into())]);
+    assert_eq!(
+        events,
+        [Event::Typing, Event::Sentence("On it.".into()), Event::PassingOn, Event::Sentence("Let me look.".into())]
+    );
     assert_eq!(answer.orders, [Order::Tell(thread("t1"), "Fix it. Now.".into())]);
     assert_eq!(answer.speech(), "On it. Let me look.");
 }
@@ -1401,6 +1406,7 @@ async fn a_steer_keeps_the_typed_message_and_contact_and_splits_the_reply() {
         heard,
         [
             Event::CanSteer(true),
+            Event::Typing,
             Event::Steering("blue".into()),
             Event::Sentence("First".into()),
             Event::Steered("blue".into(), first, Input::Typed(vec![])),
