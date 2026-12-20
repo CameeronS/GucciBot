@@ -8,6 +8,7 @@
 pub mod claude;
 pub mod codex;
 mod program;
+mod rounds;
 mod secrets;
 pub mod threads;
 mod tools;
@@ -63,7 +64,7 @@ pub trait Gate: Send + Sync {
     /// `folder` is the thread's, which tells whose it is from its first turn on. `agent` is the one the thread runs
     /// with, for a check.
     fn screen<'a>(
-        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, task: Option<&'a str>,
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened>;
 }
 
@@ -74,6 +75,14 @@ pub trait Secrets: Send + Sync {
 
     /// The values for one run the user allowed, or why there are none.
     fn lend(&self, folder: &Path, names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String>;
+}
+
+/// The unattended task a request comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Errand<'a> {
+    pub instruction: &'a str,
+    /// Whether the user let the task do this when they set it up. Their rules still count.
+    pub is_granted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +99,10 @@ pub struct Opening {
     pub is_resuming: bool,
     pub folder: PathBuf,
     pub model: BrainModel,
-    /// Chats may use these and the web. None for a one-off task, which may use neither.
+    /// A chat may use these and the web. A task may not use the web, and has these only if the user let it.
     pub tools: Option<Arc<dyn Tools>>,
+    /// Runs once while nobody watches, and is kept nowhere.
+    pub is_task: bool,
 }
 
 /// What T3Bot itself offers an agent to call, without a server or a port.

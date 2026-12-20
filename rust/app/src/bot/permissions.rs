@@ -14,7 +14,7 @@ use std::{
 use futures_util::future::{BoxFuture, FutureExt};
 use jiff::Timestamp;
 use t3bot_core::{
-    direct::{Agent, Gate, RUN_WITH_SECRETS, Reply, Request, threads::Waiting},
+    direct::{Agent, Errand, Gate, RUN_WITH_SECRETS, Reply, Request, threads::Waiting},
     permissions::{self, Allowance, Choices, Computer, DENIED, NEVER_ALLOWED, Rules, Screened},
     rules::{self, Rule},
 };
@@ -89,7 +89,7 @@ pub struct Screen(pub Arc<Mutex<Policy>>);
 
 impl Gate for Screen {
     fn screen<'a>(
-        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, task: Option<&'a str>,
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened> {
         async move {
             let facts = {
@@ -101,19 +101,28 @@ impl Gate for Screen {
                     None => return Screened::Ask(None),
                 }
             };
-            let Facts { choices, ref rules, ref latest } = facts;
+            let Facts { mut choices, ref rules, ref latest } = facts;
+            if errand.is_some_and(|errand| errand.is_granted) && choices.computer == Computer::AskEveryTime {
+                choices.computer = Computer::AlwaysAllow;
+            }
             let mut judgment = None;
             if choices.needs_check() {
                 let written = written(&request.input);
-                let question =
-                    permissions::question(&request.tool, request.about.as_deref(), &written, rules, task.or(latest.as_deref()));
+                let instruction = errand.map(|errand| errand.instruction);
+                let question = permissions::question(
+                    &request.tool,
+                    request.about.as_deref(),
+                    &written,
+                    rules,
+                    instruction.or(latest.as_deref()),
+                );
                 judgment = Some(match timeout(CHECK, agent.judge(question, permissions::schema())).await {
                     Err(_) => Err("it took too long.".into()),
                     Ok(Err(error)) => Err(error.to_string()),
                     Ok(Ok(answer)) => permissions::judgment(&answer, rules),
                 });
             }
-            if task.is_some() && self.0.lock().unwrap().facts(folder, request).as_ref() != Some(&facts) {
+            if errand.is_some() && self.0.lock().unwrap().facts(folder, request).as_ref() != Some(&facts) {
                 return Screened::Ask(Some("The bot’s permissions or conversation changed during the check.".into()));
             }
             permissions::decide(choices, judgment)

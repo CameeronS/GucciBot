@@ -47,6 +47,7 @@ impl Fake {
             folder: self.folder.path().into(),
             model: model("gpt-6.1-sol"),
             tools: Some(tools),
+            is_task: false,
         }
     }
 
@@ -195,7 +196,7 @@ async fn a_task_is_ephemeral_without_web_shell_or_relay() {
     let relay = r#"< {"id":7,"method":"item/tool/call","params":{"tool":"t3_code","arguments":{}}}"#;
     let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
     let fake = Fake::new(&[&open, &begins("turn"), relay, "> refused", &ends("completed", Value::Null)]);
-    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let opening = Opening { tools: None, is_task: true, ..fake.opening(toolbox()) };
     let mut session = fake.codex.open(opening).await.unwrap();
     say(&session, "Check it");
     assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
@@ -215,7 +216,7 @@ async fn a_task_is_ephemeral_without_web_shell_or_relay() {
 #[tokio::test]
 async fn a_task_refuses_a_codex_that_would_save_it() {
     let fake = Fake::new(&["open"]);
-    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let opening = Opening { tools: None, is_task: true, ..fake.opening(toolbox()) };
     assert!(fake.codex.open(opening).await.is_err());
     assert!(fake.got("turn/start").is_empty());
 }
@@ -525,6 +526,7 @@ async fn live() {
         folder: folder.path().into(),
         model: model("gpt-6.1-sol"),
         tools: Some(toolbox()),
+        is_task: false,
     };
     let missing = codex.open(opening("01a28c8b-7b64-71c3-bb19-33b66dc2852f", true)).await.map(drop).unwrap_err();
     assert!(matches!(missing, Error::MissingThread(_)), "{missing:?}");
@@ -582,4 +584,14 @@ async fn live() {
     let (said, _) = ask(&mut session, "What did I ask you to say instead of counting? Then list the threads again.", None).await;
     assert!(said.contains("BANANA") && said.contains("Giraffe"));
     println!("conversation {conversation}");
+}
+
+#[tokio::test]
+async fn a_task_the_user_gave_tools_has_those_and_is_still_kept_nowhere() {
+    let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
+    let fake = Fake::new(&[&open]);
+    fake.codex.open(Opening { is_task: true, ..fake.opening(toolbox()) }).await.unwrap();
+    let asked = fake.got("thread/start").remove(0);
+    assert_eq!((&asked["ephemeral"], &asked["config"]["web_search"]), (&json!(true), &json!("disabled")));
+    assert_eq!(asked["dynamicTools"][0]["tools"][0]["name"], "list_threads");
 }

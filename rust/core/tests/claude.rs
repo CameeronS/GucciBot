@@ -52,6 +52,7 @@ impl Fake {
             folder: self.folder.path().into(),
             model: model("claude-sonnet-5-5", Some("effort=low")),
             tools: Some(tools),
+            is_task: false,
         }
     }
 
@@ -216,7 +217,7 @@ async fn a_bot_asks_about_everything_but_its_tools_and_the_web() {
 #[tokio::test]
 async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
     let fake = Fake::new(&["hello", &call("t3_code"), "> answer", r#"< {"type":"system","subtype":"init"}"#]);
-    let opening = Opening { tools: None, ..fake.opening(toolbox()) };
+    let opening = Opening { tools: None, is_task: true, ..fake.opening(toolbox()) };
     let mut session = fake.claude.open(opening).await.unwrap();
     assert_eq!(next(&mut session).await, Some(Happening::Began));
     let heard = fake.heard(session).await;
@@ -240,14 +241,14 @@ async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
 
 #[tokio::test]
 async fn dropping_a_task_during_the_handshake_ends_its_program() {
-    use t3bot_core::{client::T3Client, direct::threads::Direct, provider::NewThread};
+    use t3bot_core::{client::T3Client, direct::threads::Direct, provider::NewThread, rounds::Threads};
 
     let fake = Fake::new(&["! exec sleep 60"]);
     let t3 = T3Client::new(Some(env::current_exe().unwrap())).unwrap();
     let direct = Direct::new(Arc::new(fake.claude.clone()), t3, fake.folder.path());
     let model = model("claude-sonnet-5-5", None);
     let new = NewThread { folder: fake.folder.path(), title: "Max", model: &model, message: "Check it" };
-    let mut task = Box::pin(direct.run_task(new, "Check it", Arc::new(|_| {})));
+    let mut task = Box::pin(direct.run_task(new, "Check it", Threads::None, Arc::new(|_| {})));
     let started = async {
         while !fake.folder.path().join("pid").exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -567,7 +568,7 @@ async fn live() {
     let toolbox = Arc::new(Toolbox::default());
     let opening = |conversation: &str, is_resuming| {
         let (conversation, model, tools) = (conversation.into(), model.clone(), toolbox.clone());
-        Opening { conversation, is_resuming, folder: path.clone(), model, tools: Some(tools) }
+        Opening { conversation, is_resuming, folder: path.clone(), model, tools: Some(tools), is_task: false }
     };
     let words = |all: &[Happening]| -> String {
         println!("{all:?}");
@@ -665,4 +666,16 @@ async fn a_refusal_before_start_does_not_confirm_a_handoff() {
         Fake::bot(&[r#"> {"type":"user"}"#, r#"< {"type":"result","subtype":"error","errors":["refused"]}"#]).await;
     say(&session, "hi");
     assert_eq!(next(&mut session).await, Some(Happening::Finished(Ending::Failed("refused".into()))));
+}
+
+#[tokio::test]
+async fn a_task_the_user_gave_tools_has_those_and_still_no_web() {
+    let fake = Fake::new(&["hello", &call("list_threads"), "> answer", r#"< {"type":"system","subtype":"init"}"#]);
+    let mut session = fake.claude.open(Opening { is_task: true, ..fake.opening(toolbox()) }).await.unwrap();
+    assert_eq!(next(&mut session).await, Some(Happening::Began));
+    rest(session).await;
+    assert_eq!(results(&fake, 3)[0]["result"]["isError"], false);
+    let args = fake.lines("arguments");
+    assert!(args.contains(&"--allowedTools=mcp__t3bot__*".into()) && args.contains(&"--safe-mode".into()));
+    assert!(args.contains(&"--no-session-persistence".into()) && !args.iter().any(|arg| arg.contains("Web")));
 }
