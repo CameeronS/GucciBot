@@ -1,12 +1,17 @@
-use super::Bots;
+use super::{Bots, State};
 use crate::{
-    notion::{self, Proposal},
+    notion::{Proposal, Reader},
     view::{Attention, Phase},
 };
-use guccibot_core::brain::Kind;
+use guccibot_core::{
+    brain::Kind,
+    brain_model::BrainModel,
+    direct::{antigravity, claude, codex, search_path},
+};
 use std::rc::Rc;
 
 const RETRY: &str = "Say “retry Notion” or type /notion retry.";
+const CHANGED: &str = "The bot or provider changed. Ask again.";
 
 pub(super) enum Request {
     Pending(Retry),
@@ -26,7 +31,35 @@ pub(super) fn wants_change(text: &str) -> bool {
             .any(|w| matches!(w.to_ascii_lowercase().as_str(), "create" | "write" | "add" | "make" | "put" | "save" | "update"))
 }
 
+impl State {
+    fn notion_model(&self, bot: &str) -> Option<&BrainModel> {
+        if self.current() != bot || !self.view.is_open() {
+            return None;
+        }
+        self.models.iter().find(|model| model.id() == self.view.model)
+    }
+}
+
 impl Bots {
+    async fn notion_reader(&self, bot: &str) -> Result<Reader, String> {
+        let model = self.now().notion_model(bot).cloned().ok_or(CHANGED)?;
+        let path = search_path().await;
+        match model.provider.as_str() {
+            claude::PROVIDER => claude::Claude::new(self.setup.claude.clone(), path).map(Reader::Claude),
+            codex::PROVIDER => {
+                codex::Codex::new(self.setup.codex.clone(), path).map(|agent| Reader::Planner { agent: Box::new(agent), model })
+            }
+            antigravity::PROVIDER => antigravity::Antigravity::new(self.setup.antigravity.clone(), path)
+                .map(|agent| Reader::Planner { agent: Box::new(agent), model }),
+            _ => return Err("Notion needs a Codex, Claude Code or Antigravity model.".into()),
+        }
+        .map_err(|error| error.to_string())
+    }
+
+    fn notion_current(&self, bot: &str, provider: &str) -> bool {
+        self.now().notion_model(bot).is_some_and(|model| model.provider == provider)
+    }
+
     fn keep_notion_for_retry(&self) -> bool {
         let mut state = self.state.borrow_mut();
         let Some(Request::Pending(ask)) = &state.notion_request else { return false };
@@ -53,15 +86,18 @@ impl Bots {
         self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
         self.change().view.phase = Phase::Thinking;
         let run = async {
-            let reader = notion::reader(self.setup.claude.clone()).await?;
+            let reader = self.notion_reader(bot).await?;
             let proposal = Proposal::prepare(&self.setup.notion, bot, ask, &reader).await?;
+            if !self.notion_current(bot, proposal.provider) {
+                return Err(CHANGED.into());
+            }
             self.change().notion_request = None;
             if proposal.is_write() {
                 self.change().view.notion = Some(proposal);
                 self.notice(bot, Attention::Question);
                 return Ok("Review the Notion change in chat.".to_owned());
             }
-            proposal.execute(&self.setup.notion, &reader, || self.now().current() == bot).await
+            proposal.execute(&self.setup.notion, &reader, || self.notion_current(bot, reader.provider())).await
         };
         let answer = match run.await {
             Err(why) if self.keep_notion_for_retry() => format!("{why} {RETRY}"),
@@ -88,8 +124,11 @@ impl Bots {
         let this = self.clone();
         self.spawn(async move {
             let run = async {
-                let reader = notion::reader(this.setup.claude.clone()).await?;
-                proposal.execute(&this.setup.notion, &reader, || this.now().current() == bot).await
+                if !this.notion_current(&bot, proposal.provider) {
+                    return Err(CHANGED.into());
+                }
+                let reader = this.notion_reader(&bot).await?;
+                proposal.execute(&this.setup.notion, &reader, || this.notion_current(&bot, reader.provider())).await
             };
             let answer = run.await.unwrap_or_else(|why| why);
             this.change().writing_notion = false;

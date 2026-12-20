@@ -5,7 +5,7 @@ mod oauth;
 mod reader;
 
 #[cfg(feature = "direct")]
-use guccibot_core::direct::{claude::Claude, search_path};
+pub use reader::Reader;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 use uuid::Uuid;
@@ -159,6 +159,8 @@ pub struct Proposal {
     preview: String,
     pub check_first: bool,
     #[serde(skip)]
+    pub provider: &'static str,
+    #[serde(skip)]
     unconfirmed: Option<String>,
     #[serde(skip)]
     connection: String,
@@ -174,14 +176,15 @@ impl Proposal {
         self.action.is_write()
     }
 
-    pub async fn prepare(place: &Place, bot: &str, ask: &str, claude: &Claude) -> Result<Self, String> {
+    pub async fn prepare(place: &Place, bot: &str, ask: &str, reader: &Reader) -> Result<Self, String> {
         let store = place.store(bot)?;
         let connection = tokio::task::spawn_blocking(move || load(&*store)).await.map_err(|_| STORE)??.ok_or(OFF)?;
         let whole = connection.mode() == "whole";
-        let action = reader::plan(claude, ask, whole).await?;
+        let action = reader::plan(reader, ask, whole).await?;
         Ok(Self {
             id: Uuid::new_v4().to_string(),
             bot: bot.into(),
+            provider: reader.provider(),
             connection: connection.id,
             check_first: action.is_write() && connection.unconfirmed.is_some(),
             unconfirmed: connection.unconfirmed,
@@ -191,10 +194,10 @@ impl Proposal {
         })
     }
 
-    pub async fn execute(self, place: &Place, claude: &Claude, current: impl Fn() -> bool) -> Result<String, String> {
+    pub async fn execute(self, place: &Place, reader: &Reader, current: impl Fn() -> bool) -> Result<String, String> {
         let result = {
             let _guard = CREDENTIAL_CHANGES.lock().await;
-            if !current() {
+            if self.provider != reader.provider() || !current() {
                 return Err(CHANGED.into());
             }
             let store = place.store(&self.bot)?;
@@ -222,8 +225,8 @@ impl Proposal {
             api::call(place, connection.mode() == "whole", token, &self.action).await
         };
         let answer = match result {
-            Ok(reply @ api::Answer::Gave(_)) => Ok(reader::answer(claude, &self.ask, &self.action, reply).await?),
-            Ok(refusal) => reader::answer(claude, &self.ask, &self.action, refusal).await,
+            Ok(reply @ api::Answer::Gave(_)) => Ok(reader::answer(reader, &self.ask, &self.action, reply).await?),
+            Ok(refusal) => reader::answer(reader, &self.ask, &self.action, refusal).await,
             Err(api::Trouble::NoAnswer) => return Err(api::Trouble::NoAnswer.words(self.is_write()).into()),
             Err(error) => Err(error.words(self.is_write()).into()),
         };
@@ -240,10 +243,4 @@ impl Proposal {
         }
         answer
     }
-}
-
-#[cfg(feature = "direct")]
-pub async fn reader(path: Option<std::path::PathBuf>) -> Result<Claude, String> {
-    Claude::new(path, search_path().await)
-        .map_err(|_| "I need Claude Code to read Notion safely. Install it and sign in first.".into())
 }

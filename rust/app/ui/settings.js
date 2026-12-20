@@ -297,7 +297,7 @@ function Notion({ bot }) {
         ${connected && html`<button class="link" disabled=${busy} onClick=${() => update("off")}>${busy ? "Disconnecting…" : "Disconnect"}</button>`}
         ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
       </div>
-      <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. Once connected, this bot reads Notion automatically. Claude Code uses the results to answer with tools disabled.</p>
+      <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. This bot uses its provider to plan requests. GucciBot displays results locally for Codex and Gemini. Claude Code summarizes results with tools disabled.</p>
       ${status && html`<p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>`}
       <p class="row about">This connection isn’t a sandbox. Commands, T3 threads, external agents and other bots can independently access or relay data, including through shared history.</p>
       ${status === "off" && html`
