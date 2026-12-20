@@ -67,6 +67,29 @@ async fn a_spoken_preamble_can_finish_with_a_long_order_after_a_nod() {
 }
 
 #[tokio::test]
+async fn an_unclear_slash_request_gets_one_reply_and_can_be_retried() {
+    let (world, server, _) = connected().await;
+    plan(&world, Value::Null, "");
+    let ask = "/notion try create a page that says test";
+    let before = world.view().lines.len();
+    let view = world.say(ask).await;
+    assert_eq!(view.lines.len() - before, 2, "{:?}", &texts(&view)[before..]);
+    assert!(last(&view).contains("more detail"));
+    assert!(last(&view).contains("/notion retry"));
+    assert!(view.notion.is_none());
+    assert!(server.requests().is_empty());
+
+    plan(&world, json!({"tool":"createPage","title":"Test","text":"test"}), "Done.");
+    let card = world.say("/notion retry").await.notion.unwrap();
+    assert!(world.read("question").contains("try create a page that says test"));
+    assert!(server.requests().is_empty());
+    world.act(Act::DecideNotion { id: card.id, approve: true });
+    world.wait("confirmation", |v| last(v) == "Done.").await;
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], "test");
+}
+
+#[tokio::test]
 async fn retry_after_planning_fails_uses_the_complete_order_without_rerunning_the_brain() {
     let (world, server, _) = connected().await;
     world.answer(|_, _| done("I'll write it.\n(notion) Create Trip with Pack boots."));
