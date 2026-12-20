@@ -32,6 +32,25 @@ function drive(steps, activity) {
   });
   const settle = () => new Promise((done) => setTimeout(done, 100));
   (async () => {
+    if (window.demo.name === "skills") {
+      const actions = [];
+      console.log = (name) => actions.push(name);
+      const field = await wait('textarea[aria-label="Message"]');
+      field.focus();
+      const type = (text) => document.execCommand("insertText", false, text);
+      type("/pot");
+      await wait('[role="option"][aria-selected="true"]');
+      const accepted = !field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      await settle();
+      type("check this");
+      await settle();
+      const label = () => field.parentElement.innerText.includes("Poteto Mode");
+      const picked = { accepted, command: field.value, chip: label(), sent: actions.includes("submit") };
+      field.select();
+      type("/poteto-mode");
+      await settle();
+      return { picked, typed: label() };
+    }
     if (window.demo.name === "permissions") {
       const actions = [];
       console.log = (name, data) => actions.push({ name, data });
@@ -142,6 +161,11 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (open === "skills") {
+        demo.name = "skills";
+        demo.open = null;
+        demo.skills = [{ name: "poteto-mode", description: "Review a change" }];
+      }
       if (open?.permissions) {
         demo.name = "permissions";
         demo.open = open.permissions;
@@ -213,6 +237,13 @@ const other = "nav button.bot:not([aria-current])";
 const chat = { shown: [], chat: true };
 // Only skipped away from CI, where a missing browser fails instead.
 const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
+
+test("Tab completes a chat skill and typed commands show the same chip", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: [] }), {
+    picked: { accepted: true, command: "/poteto-mode check this", chip: true, sent: false },
+    typed: true,
+  });
+});
 
 test("idle bots stay still and reduced motion keeps every activity label", { skip }, async () => {
   const activity = [null, "working", "typing", "round", "waiting", "speaking"];
