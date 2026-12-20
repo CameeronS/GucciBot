@@ -1,0 +1,300 @@
+//! T3 Code for a round, which runs while nobody watches. It gets only what the user let it have: to look at the threads on
+//! this computer, and to continue ones that stopped with an error. Everything else T3 Code can do is out of its reach.
+//!
+//! It can't write to a thread in its own words. What a round reads may be anyone's, and would otherwise find its way into
+//! an agent that can do more than the round.
+
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::PathBuf,
+    sync::{Mutex, Weak},
+};
+
+use futures_util::future::{BoxFuture, FutureExt};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::{Value, json};
+
+use super::{Request, Tool, Tools, threads::Direct};
+use crate::{Error, Result, client::Started, connection::T3Connection, handoff::write_whole, rounds::Threads};
+
+const READ: [&str; 4] = ["t3_project_list", "t3_thread_list", "t3_thread_read", "t3_thread_search"];
+/// Tells which models there are to continue a thread with.
+const MODELS: &str = "orchestrator_capabilities";
+const CONTINUE: &str = "continue_thread";
+/// The only words a round can send.
+const MESSAGE: &str = "This thread stopped with an error before it was done. Continue where you left off.";
+
+pub(super) struct RoundTools {
+    pub direct: Weak<Direct>,
+    /// The task's id in `Direct`.
+    pub task: String,
+    pub threads: Threads,
+    pub listed: Vec<Value>,
+}
+
+impl RoundTools {
+    fn reads(&self, name: &str) -> bool {
+        READ.contains(&name) || name == MODELS && self.threads == Threads::Continue
+    }
+}
+
+impl Tools for RoundTools {
+    fn list(&self) -> Vec<Tool> {
+        let reads = self.listed.iter().filter(|spec| spec["name"].as_str().is_some_and(|name| self.reads(name)));
+        let mut all: Vec<_> = reads.cloned().collect();
+        for spec in &mut all {
+            if let Some(takes) = spec["inputSchema"]["properties"].as_object_mut() {
+                takes.remove("environmentId");
+            }
+        }
+        if self.threads == Threads::Continue {
+            all.push(json!({
+                "name": CONTINUE,
+                "description": "Tells a thread that stopped with an error to go on where it left off. Works once for each \
+                    stop. With `modelSelection` it goes on with that model, as `orchestrator_capabilities` names it.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "threadId": {"type": "string"},
+                        "modelSelection": {
+                            "type": "object",
+                            "properties": {"instanceId": {"type": "string"}, "model": {"type": "string"}},
+                            "required": ["instanceId", "model"],
+                        },
+                    },
+                    "required": ["threadId"],
+                },
+            }));
+        }
+        all.into_iter().map(|spec| Tool { spec, is_usual: true }).collect()
+    }
+
+    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
+        async move {
+            let direct = self.direct.upgrade().ok_or_else(|| Error::new("T3Bot is closing."))?;
+            let connection = direct.t3().connection.ok_or_else(|| Error::new("T3Bot isn't connected to T3 Code."))?;
+            if name == CONTINUE && self.threads == Threads::Continue {
+                let wanted = Wanted::deserialize(arguments).map_err(|_| Error::new("Give the thread's `threadId`."))?;
+                let said = continue_thread(&direct, &connection, &self.task, wanted).await?;
+                return Ok(json!({"content": [{"type": "text", "text": said}]}));
+            }
+            if !self.reads(name) {
+                return Err(Error::new("The user didn't let this round do that."));
+            }
+            if !arguments["environmentId"].is_null() {
+                return Err(Error::new("A round only reaches the threads on this computer."));
+            }
+            connection.relay(name, arguments).await
+        }
+        .boxed()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Wanted {
+    thread_id: String,
+    model_selection: Option<Model>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Model {
+    instance_id: String,
+    model: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thread {
+    status: String,
+    title: Option<String>,
+    latest_run_id: Option<String>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    settled: bool,
+    relationship_to_parent: Option<String>,
+}
+
+/// The thread's title and the turn that stopped, or why it isn't one to continue.
+async fn stopped(connection: &T3Connection, thread: &str) -> Result<(String, String)> {
+    #[derive(Deserialize)]
+    struct Read {
+        thread: Thread,
+    }
+    let Read { thread } = connection.call("t3_thread_read", json!({"threadId": thread, "limit": 1, "runLimit": 1})).await?;
+    let title = thread.title.unwrap_or_else(|| "Untitled".into());
+    let refuse = |why: &str| Err(Error::new(format!("“{title}” wasn't continued: {why}")));
+    match thread.latest_run_id {
+        _ if thread.archived || thread.settled => refuse("the user put it away."),
+        _ if thread.relationship_to_parent.as_deref() == Some("subagent") => refuse("it belongs to another thread."),
+        Some(run) if thread.status == "failed" => Ok((title, run)),
+        _ => refuse(&format!("it didn't stop with an error. Its status is {}.", thread.status)),
+    }
+}
+
+/// T3 Code takes any name for a model, and the thread then fails with it.
+async fn check_model(connection: &T3Connection, wanted: &Model) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Listed {
+        providers: Vec<Provider>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Provider {
+        provider_instance_id: String,
+        can_run_child_task: bool,
+        models: Vec<Known>,
+    }
+    #[derive(Deserialize)]
+    struct Known {
+        id: String,
+    }
+    let Listed { providers } = connection.call(MODELS, json!({"search": wanted.model})).await?;
+    let provider = providers.iter().find(|it| it.can_run_child_task && it.provider_instance_id == wanted.instance_id);
+    match provider.is_some_and(|it| it.models.iter().any(|model| model.id == wanted.model)) {
+        true => Ok(()),
+        false => Err(Error::new(format!(
+            "{} has no model {} that's ready. Look for it with `{MODELS}` and its `search`.",
+            wanted.instance_id, wanted.model
+        ))),
+    }
+}
+
+async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str, wanted: Wanted) -> Result<String> {
+    let Wanted { thread_id: id, model_selection: model } = wanted;
+    let (title, run) = stopped(connection, &id).await?;
+    let continued = &direct.continued;
+    continued.check(&id, &run)?;
+    if let Some(model) = &model {
+        check_model(connection, model).await?;
+    }
+    let input = json!({"thread": title, "message": MESSAGE, "modelSelection": model});
+    let request = Request {
+        id: task.into(),
+        tool: "Continue a T3 Code thread".into(),
+        input,
+        about: Some("It stopped with an error.".into()),
+    };
+    direct.permit(task, &format!("Continuing “{title}”"), request).await?;
+    // The user may have taken it up during the check.
+    if stopped(connection, &id).await?.1 != run {
+        return Err(Error::new(format!("“{title}” wasn't continued: it went on and stopped again just now.")));
+    }
+    continued.claim(&id, &run)?;
+    if let Some(model) = &model {
+        let arguments = json!({"threadId": id, "modelSelection": model});
+        if let Err(error) = connection.call::<IgnoredAny>("t3_thread_configure", arguments).await {
+            continued.release(&id);
+            return Err(error);
+        }
+    }
+    let arguments = json!({
+        "threadId": id, "message": MESSAGE, "mode": "queue", "clientRequestId": format!("t3bot-round:{run}"),
+    });
+    match connection.call::<Started>("t3_thread_send", arguments).await {
+        Ok(started) => {
+            continued.started(&id, started.run_id);
+            let with = model.map(|model| format!(" with {}", model.model)).unwrap_or_default();
+            Ok(format!("Continued “{title}”{with}. It works on its own now."))
+        }
+        // It may have arrived, so it's never sent again.
+        Err(error @ Error::NoAnswer(_)) => Err(error),
+        Err(error) => {
+            continued.release(&id);
+            Err(error)
+        }
+    }
+}
+
+/// The threads rounds continued. All rounds share it and it's on disk, so no stop is continued twice, not by another
+/// round or after a restart either.
+pub(super) struct Continued {
+    file: PathBuf,
+    /// Held while the file is read and written.
+    lock: Mutex<()>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Once {
+    /// The turn that stopped.
+    stopped: String,
+    /// The turn that went on with it, or none when T3 Code never said which.
+    started: Option<String>,
+}
+
+impl Once {
+    /// Whether the thread is still where the round left it. If the turn it started stopped as well, trying again every
+    /// few minutes wouldn't help. Once the user has gone on with the thread themselves, a new stop is a new one.
+    fn covers(&self, run: &str) -> bool {
+        self.started.as_deref().is_none_or(|started| started == run) || self.stopped == run
+    }
+}
+
+impl Continued {
+    pub fn new(file: PathBuf) -> Self {
+        Self { file, lock: Mutex::default() }
+    }
+
+    /// Fails if this stop was continued before, or nobody can tell.
+    fn check(&self, thread: &str, run: &str) -> Result<()> {
+        let _lock = self.lock.lock().unwrap();
+        self.read()?.get(thread).filter(|once| once.covers(run)).map_or(Ok(()), |_| Err(twice()))
+    }
+
+    /// Before the thread hears anything, so a crash leaves it uncontinued rather than continued twice.
+    fn claim(&self, thread: &str, run: &str) -> Result<()> {
+        let _lock = self.lock.lock().unwrap();
+        let mut all = self.read()?;
+        if all.get(thread).is_some_and(|once| once.covers(run)) {
+            return Err(twice());
+        }
+        all.insert(thread.into(), Once { stopped: run.into(), started: None });
+        self.write(&all)
+    }
+
+    fn started(&self, thread: &str, run: Option<String>) {
+        self.edit(|all| _ = all.get_mut(thread).map(|once| once.started = run));
+    }
+
+    /// The thread never heard of it.
+    fn release(&self, thread: &str) {
+        self.edit(|all| _ = all.remove(thread));
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut BTreeMap<String, Once>)) {
+        let _lock = self.lock.lock().unwrap();
+        let edited = self.read().and_then(|mut all| {
+            change(&mut all);
+            self.write(&all)
+        });
+        if let Err(error) = edited {
+            log::warn!("A thread a round continued stays marked as it was: {error}");
+        }
+    }
+
+    fn read(&self) -> Result<BTreeMap<String, Once>> {
+        match fs::read(&self.file) {
+            Ok(saved) => serde_json::from_slice(&saved).map_err(|_| unsure()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(_) => Err(unsure()),
+        }
+    }
+
+    fn write(&self, all: &BTreeMap<String, Once>) -> Result<()> {
+        serde_json::to_vec_pretty(all)
+            .map_err(io::Error::from)
+            .and_then(|all| write_whole(&self.file, &all))
+            .map_err(|_| unsure())
+    }
+}
+
+fn twice() -> Error {
+    Error::new("A round already continued this thread, and nobody has gone on with it since. Leave it to the user.")
+}
+
+fn unsure() -> Error {
+    Error::new("T3Bot can't keep track of which threads rounds continued, so it left this one alone.")
+}

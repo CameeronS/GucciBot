@@ -5,7 +5,7 @@ use crate::view::Phase;
 use t3bot_core::{
     brain::Kind,
     roster::Profile,
-    rounds::{Round, Source},
+    rounds::{Round, Source, Threads},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -19,7 +19,7 @@ pub(in crate::bot) struct Proposal {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Command {
-    Save(Option<Box<Round>>, String, Source, u32),
+    Save(Option<Box<Round>>, String, Source, Threads, u32),
     Switch(Box<Round>, bool),
     Remove(Box<Round>),
     Run(Box<Round>),
@@ -33,8 +33,10 @@ impl Bots {
         }
         let id = &proposal.target;
         match &proposal.command {
-            Command::Save(old, name, source, minutes) => {
-                self.save_round(id, old.as_ref().map(|r| r.id.clone()), name, source.clone(), *minutes, self.task_runner())
+            Command::Save(old, name, source, threads, minutes) => {
+                let key = old.as_ref().map(|r| r.id.clone());
+                let consent = self.task_runner().map(|runner| (runner, *threads));
+                self.save_round(id, key, name, source.clone(), *minutes, consent)
             }
             Command::Switch(r, paused) => self.switch_round(id, &r.id, *paused),
             Command::Remove(r) => self.remove_round(id, &r.id),
@@ -125,12 +127,29 @@ impl Command {
     }
 }
 
-fn task_question(name: &str, task: &str, runner: &str, interval: &str, action: &str) -> String {
+/// What the instructions need from T3 Code. The readback says it, so the user's yes covers it.
+fn threads_for(task: &str) -> Threads {
+    let lower = task.to_lowercase();
+    if !lower.contains("thread") && !lower.contains("t3 code") {
+        Threads::None
+    } else if ["continue", "resume", "go on"].iter().any(|word| lower.contains(word)) {
+        Threads::Continue
+    } else {
+        Threads::Read
+    }
+}
+
+fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interval: &str, action: &str) -> String {
+    let access = match threads {
+        Threads::None => "",
+        Threads::Read => "It can read your T3 Code threads. ",
+        Threads::Continue => "It can read your T3 Code threads and tell ones that stopped with an error to continue. ",
+    };
     let limit = if runner == "Codex" { "Codex can’t run shell commands in T3Bot. " } else { "" };
     format!(
         "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while T3Bot is open. \
          Each run uses your plan and may change or delete files unattended. If a command needs approval, the round pauses. \
-         {limit}{action}?"
+         {access}{limit}{action}?"
     )
 }
 
@@ -186,6 +205,11 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
         let count = match count {
             "one" | "an" | "a" => Some(1u32),
             "two" => Some(2),
+            "five" => Some(5),
+            "ten" => Some(10),
+            "fifteen" => Some(15),
+            "twenty" => Some(20),
+            "thirty" => Some(30),
             n => n.parse().ok(),
         };
         let scale = match unit.trim_end_matches('s') {
@@ -207,6 +231,10 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
             _ if title.to_ascii_lowercase().contains("watch") => Source::Watched,
             _ => Source::Activity,
         };
+        let threads = match (task, old) {
+            (Some(task), _) => threads_for(task),
+            (None, old) => old.map(|r| r.threads).unwrap_or_default(),
+        };
         let title = old.map_or(title, |r| &r.name);
         let Some(new) = Round::new(title, source, minutes, 0) else {
             return Some((
@@ -223,10 +251,10 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
             Source::Task(task) => {
                 let Some(runner) = runner else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
                 let paused = if old.is_some_and(|r| r.paused) { " and keep it paused" } else { "" };
-                task_question(name, task, runner, interval, &format!("{how} the {title} round{paused}"))
+                task_question(name, task, threads, runner, interval, &format!("{how} the {title} round{paused}"))
             }
         };
-        return Some((question, Some(Command::Save(old.cloned().map(Box::new), new.name, new.source, minutes))));
+        return Some((question, Some(Command::Save(old.cloned().map(Box::new), new.name, new.source, threads, minutes))));
     }
     let (verb, title) = lower.split_once(' ')?;
     if !matches!(verb, "pause" | "resume" | "delete" | "remove" | "run") {
@@ -247,7 +275,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
         }
         let action =
             if verb == "run" { format!("Run the {} round once now", r.name) } else { format!("Resume the {} round", r.name) };
-        task_question(name, task, runner, &format!("{} minutes", r.minutes), &action)
+        task_question(name, task, r.threads, runner, &format!("{} minutes", r.minutes), &action)
     } else {
         format!("Should I {verb} the {} round for {name}?", r.name)
     };
@@ -290,7 +318,34 @@ mod tests {
         ] {
             let (question, proposal) = interpret(&bot, request, Some("Codex")).unwrap();
             assert!(question.contains(task) && question.contains("every hour"), "{question}");
-            assert!(matches!(proposal, Some(Command::Save(None, _, Source::Task(t), 60)) if t == task));
+            assert!(matches!(proposal, Some(Command::Save(None, _, Source::Task(t), Threads::None, 60)) if t == task));
+        }
+    }
+
+    #[test]
+    fn the_readback_says_what_the_task_may_do_in_t3_code() {
+        let mut bot = Profile::new("Janitor", "Harper");
+        for (task, threads, says) in [
+            ("summarize the build log", Threads::None, None),
+            ("summarize my Claude threads", Threads::Read, Some("It can read your T3 Code threads. ")),
+            (
+                "check my Claude threads and continue any that ran out of usage on GPT Astra 6.3",
+                Threads::Continue,
+                Some("read your T3 Code threads and tell ones that stopped with an error to continue"),
+            ),
+        ] {
+            let request = format!("Add round Watch to {task} every ten minutes");
+            let (question, proposal) = interpret(&bot, &request, Some("Claude Code")).unwrap();
+            assert_eq!(says.is_some_and(|says| question.contains(says)), threads != Threads::None, "{question}");
+            assert_eq!(question.contains("T3 Code"), threads != Threads::None, "{question}");
+            assert!(matches!(proposal, Some(Command::Save(None, _, _, found, 10)) if found == threads), "{question}");
+        }
+        let mut round = Round::new("Watch", Source::Task("Check my threads".into()), 10, 0).unwrap();
+        (round.runner, round.threads) = (Some("Claude Code".into()), Threads::Continue);
+        bot.rounds.push(round);
+        for request in ["Change round Watch to every hour", "Run Watch now", "Resume Watch"] {
+            let (question, _) = interpret(&bot, request, Some("Claude Code")).unwrap();
+            assert!(question.contains("tell ones that stopped with an error to continue"), "{question}");
         }
     }
 

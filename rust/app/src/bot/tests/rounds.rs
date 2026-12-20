@@ -10,6 +10,7 @@ async fn paused_round_checks_status_without_sending_anything_and_survives_restar
         round: None,
         name: "Sweep".into(),
         source: Source::Activity,
+        threads: Default::default(),
         consent: None,
         minutes: 120,
     });
@@ -60,6 +61,7 @@ async fn read_linked_pr_state_without_waking_the_working_thread() {
         round: None,
         name: "Changes".into(),
         source: Source::PullRequests,
+        threads: Default::default(),
         consent: None,
         minutes: 60,
     });
@@ -90,6 +92,7 @@ async fn only_this_bots_watched_threads_are_reported() {
         round: None,
         name: "Watcher".into(),
         source: Source::Watched,
+        threads: Default::default(),
         consent: None,
         minutes: 60,
     });

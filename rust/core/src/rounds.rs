@@ -10,6 +10,23 @@ pub enum Source {
     Task(String),
 }
 
+/// What a task may do with the threads in T3 Code. The user confirms it with the task.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Threads {
+    #[default]
+    None,
+    Read,
+    /// Also tell ones that stopped with an error to go on.
+    Continue,
+}
+
+impl Threads {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Round {
     pub id: String,
@@ -17,6 +34,8 @@ pub struct Round {
     pub source: Source,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Threads::is_none")]
+    pub threads: Threads,
     pub minutes: u32,
     pub next: i64,
     pub paused: bool,
@@ -48,6 +67,7 @@ impl Round {
             name: name.into(),
             source,
             runner: None,
+            threads: Threads::None,
             minutes,
             next: now + i64::from(minutes) * 60000,
             paused: false,

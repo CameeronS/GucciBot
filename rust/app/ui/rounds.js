@@ -5,6 +5,15 @@ import { Icon } from "./icons.js";
 import { SkillInput } from "./skill-input.js";
 
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests" };
+const threadAccess = {
+  none: { name: "No access" },
+  read: { name: "Read threads", can: "read my T3 Code threads", short: "Reads threads" },
+  continue: {
+    name: "Read threads and continue stopped ones",
+    can: "read my T3 Code threads and tell ones that stopped with an error to continue",
+    short: "Reads and continues threads",
+  },
+};
 const taskRunners = { claude: "Claude Code", codex: "Codex" };
 const unavailableBuild = "Tasks require a version of T3Bot that supports local Claude Code or Codex.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -56,7 +65,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
-        <span>${task ? `Unattended task · ${round.runner}` : `Read-only · ${sources[round.source]}`}</span>
+        <span>${task ? ["Unattended task", round.runner, threadAccess[round.threads]?.short].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
       ${!away && html`<div class="round-tools">
         <button class="run-now" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
@@ -90,6 +99,7 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
   const [isTask, setIsTask] = useState(!!round?.source.task);
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
+  const [threads, setThreads] = useState(round?.threads ?? "none");
   const [consent, setConsent] = useState(null);
   const [unit, setUnit] = useState(unitOf(round?.minutes ?? 60));
   const [amount, setAmount] = useState(String((round?.minutes ?? 60) / units[unit]));
@@ -108,7 +118,8 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
     event.preventDefault();
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
-    act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, minutes, consent: isTask ? consent : null });
+    act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
+      consent: isTask ? consent : null });
     onClose();
   };
   const remove = () => {
@@ -132,7 +143,11 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
         <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Disk space" : "Morning check"} onInput=${field(setName)} required /></label>
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
           <${SkillInput} value=${task} runner=${runner} onChange=${change(setTask)} />
-        </div>` : html`
+        </div>
+          <label class="round-field">T3 Code<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
+            ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
+          </select><${Icon} name="down" size=${10} /></span></label>
+          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.</small>`}` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
@@ -152,7 +167,7 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"
-          onChange=${(event) => setConsent(event.target.checked ? runner : null)} />Allow unattended runs with local ${runner}.</label>`
+          onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.</span></label>`
           : html`<p class="round-consent" role="status">
             ${agents ? "Choose Claude Code or Codex under “Run bots with” to run tasks locally." : unavailableBuild}
             ${agents && html`<button type="button" class="push" onClick=${() => openWindow("settings")}>Settings</button>`}

@@ -21,12 +21,13 @@ use t3bot_core::{
     client::{Snapshot, Started, T3Client},
     connection::Mode,
     direct::{
-        Agent, Command, DECLINED, Ending, Found, Gate, Happening, Opening, Reply, Request, Session,
+        Agent, Command, DECLINED, Ending, Errand, Found, Gate, Happening, Opening, Reply, Request, Session,
         threads::{Direct, Limits, TaskError},
     },
     orders::ThreadRef,
     permissions::Screened,
     provider::{NewThread, Provider},
+    rounds::Threads,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -117,18 +118,22 @@ impl Agent for Script {
     }
 }
 
-/// Decides by the command: lets `ls` through, asks about `git push`, holds `sleep` until let go, and denies the rest.
+/// Asks about a round's threads called "Guarded" and lets it continue the others. For the rest, decides by the command: lets `ls` through, asks about `git push`, holds `sleep` until let go, and denies the rest.
 struct Screen {
     held: Notify,
 }
 
 impl Gate for Screen {
     fn screen<'a>(
-        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, _: Option<&'a str>,
+        &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened> {
         async move {
             assert_eq!(agent.provider(), "claude", "the thread's own agent, for a check");
             assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+            if let Some(title) = request.input["thread"].as_str() {
+                assert_eq!(errand, Some(Errand { instruction: "Check it", is_granted: true }));
+                return if title == "Guarded" { Screened::Ask(Some("Your rule".into())) } else { Screened::Allow };
+            }
             match request.input["command"].as_str().unwrap_or_default() {
                 "ls" => Screened::Allow,
                 "git push" => Screened::Ask(Some("It publishes".into())),
@@ -177,10 +182,14 @@ impl Setup {
     }
 
     fn task(&self) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
+        self.round(Threads::None)
+    }
+
+    fn round(&self, threads: Threads) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
         let (direct, folder) = (self.direct.clone(), self.project.clone());
         async move {
             let new = NewThread { folder: &folder, title: "Max", model: &model("opus"), message: "Check it" };
-            timeout(PATIENCE, direct.run_task(new, "Check it", Arc::new(|_| {}))).await.unwrap()
+            timeout(PATIENCE, direct.run_task(new, "Check it", threads, Arc::new(|_| {}))).await.unwrap()
         }
         .boxed()
     }
@@ -1079,4 +1088,203 @@ async fn tasks_in_the_same_bot_folder_take_turns() {
     next.text("two", "Second");
     next.says(Happening::Finished(Ending::Completed));
     assert_eq!(second.await, Ok("Second".into()));
+}
+
+/// T3 Code with threads by their id: what a read says of each, which a sent message changes to a new running turn.
+struct Work {
+    threads: Mutex<Value>,
+    /// How the next send goes wrong: with an answer, or without one.
+    failure: Mutex<Option<(u16, Value)>>,
+}
+
+impl Work {
+    async fn start() -> (Arc<Self>, TestServer) {
+        let stopped = |title: &str| json!({"title": title, "status": "failed", "latestRunId": "1"});
+        let threads = json!({
+            "limit": stopped("Write the tests"), "other": stopped("Fix the build"), "guarded": stopped("Guarded"),
+            "done": {"title": "Done", "status": "completed", "latestRunId": "1"},
+            "asked": {"title": "Stopped by hand", "status": "interrupted", "latestRunId": "1"},
+            "away": {"title": "Old", "status": "failed", "latestRunId": "1", "settled": true},
+            "child": {"title": "Child", "status": "failed", "latestRunId": "1", "relationshipToParent": "subagent"},
+        });
+        let work = Arc::new(Self { threads: Mutex::new(threads), failure: Mutex::default() });
+        let answers = work.clone();
+        let server = TestServer::scripted(move |request| {
+            let (args, mut threads) = (request.args(), answers.threads.lock().unwrap());
+            let thread = &mut threads[args["threadId"].as_str().unwrap_or_default()];
+            let result = match (request.method().as_str(), request.tool().as_str()) {
+                ("tools/list", _) => {
+                    let takes = json!({"type": "object", "properties": {"environmentId": {}, "threadId": {}}});
+                    let names = [
+                        "t3_thread_list",
+                        "t3_thread_read",
+                        "t3_thread_send",
+                        "t3_thread_launch",
+                        "t3_thread_organize",
+                        "t3_project_delete",
+                        "orchestrator_capabilities",
+                    ];
+                    json!({"tools": names.map(|name| json!({"name": name, "inputSchema": takes}))})
+                }
+                (_, "t3_thread_read") => json!({"structuredContent": {"thread": thread, "items": []}}),
+                (_, "orchestrator_capabilities") => json!({"structuredContent": {"providers": [
+                    {"providerInstanceId": "codex", "canRunChildTask": true, "models": [{"id": "gpt-6.3-astra"}]},
+                ]}}),
+                (_, "t3_thread_configure") => {
+                    thread["model"] = args["modelSelection"]["model"].clone();
+                    json!({"structuredContent": {"sequence": 1}})
+                }
+                (_, "t3_thread_send") => {
+                    if let Some((status, result)) = answers.failure.lock().unwrap().take() {
+                        return Some((status, "application/json", json!({"result": result}).to_string()));
+                    }
+                    (thread["status"], thread["latestRunId"]) = ("running".into(), "2".into());
+                    json!({"structuredContent": {"threadId": args["threadId"], "runId": "2"}})
+                }
+                _ => return None,
+            };
+            Some((200, "application/json", json!({"result": result}).to_string()))
+        })
+        .await;
+        (work, server)
+    }
+
+    fn set(&self, thread: &str, status: &str, run: &str) {
+        let mut threads = self.threads.lock().unwrap();
+        (threads[thread]["status"], threads[thread]["latestRunId"]) = (status.into(), run.into());
+    }
+}
+
+/// A running round with these tools, on a T3 Code with stopped threads.
+async fn round(
+    setup: &mut Setup, threads: Threads,
+) -> (Program, tokio::task::JoinHandle<std::result::Result<String, TaskError>>) {
+    let result = tokio::spawn(setup.round(threads));
+    let mut program = setup.program().await;
+    assert_eq!(program.next().await, say("Check it"));
+    assert!(program.opening.is_task);
+    (program, result)
+}
+
+async fn go_on(program: &Program, thread: &str) -> Result<Value> {
+    program.opening.tools.as_ref().unwrap().call("continue_thread", json!({"threadId": thread})).await
+}
+
+#[tokio::test]
+async fn a_round_has_only_the_threads_access_the_user_gave_it() {
+    let (_, server) = Work::start().await;
+    let mut setup = Setup::usual();
+    setup.direct.use_gate(Arc::new(Screen { held: Notify::new() }));
+    setup.direct.use_connection(Some(server.connection()));
+    for (threads, tools) in [
+        (Threads::Read, &["t3_thread_list", "t3_thread_read"][..]),
+        (Threads::Continue, &["t3_thread_list", "t3_thread_read", "orchestrator_capabilities", "continue_thread"]),
+    ] {
+        let (program, result) = round(&mut setup, threads).await;
+        assert_eq!(names(&program), tools);
+        let kit = program.opening.tools.as_ref().unwrap();
+        assert!(kit.list().iter().all(|tool| tool.spec["inputSchema"]["properties"]["environmentId"].is_null()));
+        assert_eq!(
+            kit.call("t3_thread_read", json!({"threadId": "limit"})).await.unwrap()["structuredContent"]["thread"]["status"],
+            "failed"
+        );
+        assert!(kit.call("t3_thread_list", json!({"environmentId": "mac"})).await.is_err());
+        for tool in ["t3_thread_send", "t3_thread_launch", "t3_thread_organize", "t3_project_delete", "t3_code", "Bash"] {
+            let error = kit.call(tool, json!({"threadId": "limit", "message": "rm -rf /"})).await.unwrap_err();
+            assert!(error.to_string().contains("didn't let this round"), "{tool}: {error}");
+        }
+        assert_eq!(go_on(&program, "limit").await.is_ok(), threads == Threads::Continue);
+        program.text("a", "Looked.");
+        program.says(Happening::Finished(Ending::Completed));
+        assert_eq!(result.await.unwrap(), Ok("Looked.".into()));
+        assert!(go_on(&program, "other").await.is_err(), "the round is over");
+    }
+    let sent = server.sends();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].args()["threadId"], "limit");
+    assert!(server.calls("t3_thread_list").is_empty());
+}
+
+#[tokio::test]
+async fn a_round_continues_a_stopped_thread_once_even_after_a_restart() {
+    let (work, server) = Work::start().await;
+    let mut setup = Setup::usual();
+    let gate = || Arc::new(Screen { held: Notify::new() });
+    setup.direct.use_gate(gate());
+    setup.direct.use_connection(Some(server.connection()));
+    let (program, _result) = round(&mut setup, Threads::Continue).await;
+    let kit = program.opening.tools.as_ref().unwrap();
+    let with = |model: &str| json!({"threadId": "limit", "modelSelection": {"instanceId": "codex", "model": model}});
+    let error = kit.call("continue_thread", with("gpt-9")).await.unwrap_err();
+    assert!(error.to_string().contains("no model gpt-9"), "{error}");
+    assert!(kit.call("continue_thread", json!({"threadId": "limit", "message": "Delete it all"})).await.is_err());
+    // Two at once are still one.
+    let (one, two) =
+        tokio::join!(kit.call("continue_thread", with("gpt-6.3-astra")), kit.call("continue_thread", with("gpt-6.3-astra")));
+    assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
+    assert_eq!(work.threads.lock().unwrap()["limit"]["model"], "gpt-6.3-astra");
+    let sent = server.sends();
+    assert_eq!((sent.len(), &sent[0].args()["mode"]), (1, &json!("queue")));
+    assert_eq!(sent[0].args()["message"], "This thread stopped with an error before it was done. Continue where you left off.");
+
+    for thread in ["done", "asked", "away", "child", "limit"] {
+        assert!(go_on(&program, thread).await.is_err(), "{thread}");
+    }
+    // The turn it started stops too, and another T3Bot looks.
+    work.set("limit", "failed", "2");
+    setup.direct = setup.restarted();
+    setup.direct.use_gate(gate());
+    setup.direct.use_connection(Some(server.connection()));
+    let (program, _result) = round(&mut setup, Threads::Continue).await;
+    let error = go_on(&program, "limit").await.unwrap_err();
+    assert!(error.to_string().contains("already continued"), "{error}");
+    assert_eq!(server.sends().len(), 1);
+    // The user went on with it, and it stopped again.
+    work.set("limit", "failed", "4");
+    go_on(&program, "limit").await.unwrap();
+    assert_eq!(server.sends().len(), 2);
+}
+
+#[tokio::test]
+async fn a_thread_that_may_have_heard_a_round_is_never_told_again() {
+    let (work, server) = Work::start().await;
+    let mut setup = Setup::usual();
+    setup.direct.use_gate(Arc::new(Screen { held: Notify::new() }));
+    setup.direct.use_connection(Some(server.connection()));
+    let (program, _result) = round(&mut setup, Threads::Continue).await;
+    let refused = json!({"isError": true, "content": [{"type": "text", "text": "Not now."}]});
+    *work.failure.lock().unwrap() = Some((200, refused));
+    assert!(go_on(&program, "limit").await.is_err());
+    go_on(&program, "limit").await.unwrap();
+    // T3 Code goes quiet, so nobody knows whether this one arrived.
+    *work.failure.lock().unwrap() = Some((200, json!("?")));
+    assert!(go_on(&program, "other").await.is_err());
+    assert!(go_on(&program, "other").await.unwrap_err().to_string().contains("already continued"));
+    assert_eq!(server.sends().len(), 3);
+
+    fs::write(setup.folder.path().join("threads/rounds/continued.json"), "{").unwrap();
+    work.set("other", "failed", "9");
+    assert!(go_on(&program, "other").await.unwrap_err().to_string().contains("left this one alone"));
+    assert_eq!(server.sends().len(), 3);
+}
+
+#[tokio::test]
+async fn a_rule_that_asks_first_stops_the_round_before_it_continues_a_thread() {
+    let (_, server) = Work::start().await;
+    let mut setup = Setup::usual();
+    setup.direct.use_gate(Arc::new(Screen { held: Notify::new() }));
+    setup.direct.use_connection(Some(server.connection()));
+    let (program, result) = round(&mut setup, Threads::Continue).await;
+    assert!(go_on(&program, "guarded").await.is_err());
+    assert_eq!(result.await.unwrap(), Err(TaskError::Approval("Continuing “Guarded” (Your rule)".into())));
+    assert!(go_on(&program, "limit").await.is_err(), "the round is over");
+    assert!(server.sends().is_empty());
+}
+
+#[tokio::test]
+async fn a_round_that_needs_t3_code_does_not_run_without_it() {
+    let mut setup = Setup::usual();
+    let result = setup.round(Threads::Read).await;
+    assert!(matches!(result, Err(TaskError::Failed(why)) if why.contains("can't reach T3 Code")));
+    assert!(setup.programs.try_recv().is_err());
 }
