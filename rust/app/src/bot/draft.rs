@@ -2,7 +2,7 @@
 
 use std::{fs, rc::Rc};
 
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     chat_image::{ChatImage, MAX_COUNT},
 };

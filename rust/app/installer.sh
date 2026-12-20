@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 target=${1:-}
-cargo build --release -p t3bot ${target:+--target "$target"}
+cargo build --release -p guccibot ${target:+--target "$target"}
 out=${CARGO_TARGET_DIR:-../target}/${target:+$target/}release
 # sherpa-onnx's build puts its DLLs next to the program. They're named here and not in tauri.windows.conf.json, which a
 # build reads before they're there.

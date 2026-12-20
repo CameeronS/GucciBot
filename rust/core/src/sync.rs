@@ -177,7 +177,7 @@ pub struct Ledger {
     #[serde(default)]
     pub machines: HashMap<String, Machine>,
     /// The threads each other computer last said it has for the bots it is home to, by computer and then bot.
-    /// A computer that's here has a T3Bot that tells of them, even when it has none.
+    /// A computer that's here has a GucciBot that tells of them, even when it has none.
     #[serde(default)]
     pub homes: HashMap<String, HashMap<String, Conversation>>,
 }
@@ -190,7 +190,7 @@ pub struct Page {
     pub cards: Vec<Card>,
     #[serde(default)]
     pub groups: Vec<GroupCard>,
-    /// The threads of the bots whose home this computer is, by bot. None from a T3Bot from before there were
+    /// The threads of the bots whose home this computer is, by bot. None from a GucciBot from before there were
     /// homes, which has a conversation of its own with every bot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversations: Option<BTreeMap<String, Conversation>>,
@@ -473,7 +473,7 @@ impl Ledger {
         is_changed
     }
 
-    /// A computer whose T3Bot was set up again signs with a new name, over the same T3 Code. What the old name said
+    /// A computer whose GucciBot was set up again signs with a new name, over the same T3 Code. What the old name said
     /// is of no use then: its claim to the first bot and its threads. That's only sure once its page is gone from
     /// there, as two pages in one T3 Code don't say which is newer. `pages` are all that were read this time.
     pub fn forget_replaced<'a>(&mut self, pages: impl IntoIterator<Item = &'a Page>) {
@@ -535,7 +535,7 @@ impl Ledger {
         self.since = None;
     }
 
-    /// Whether that computer has a T3Bot that tells where its bots' conversations are.
+    /// Whether that computer has a GucciBot that tells where its bots' conversations are.
     pub fn tells_homes(&self, machine: &str) -> bool {
         self.homes.contains_key(machine)
     }
@@ -683,7 +683,7 @@ fn latest(card: &Card) -> i64 {
 
 // MARK: Through T3 Code
 
-const TITLE: &str = "T3Bot sync";
+const TITLE: &str = "GucciBot sync";
 const PAGE: &str = "t3bot-sync";
 const PICTURE: &str = "t3bot-picture-";
 /// Saved scripts are the one thing a project keeps that another machine can read. Should anybody run one, it

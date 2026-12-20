@@ -1,9 +1,9 @@
 use std::{fs, io, path::Path};
 
+use guccibot_core::place;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use t3bot_core::place;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

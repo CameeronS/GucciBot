@@ -12,7 +12,7 @@ const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : conso
 export const openWindow = (what) => ask("open_window", { what });
 /** Opens a menu on the call bar: the `people` to talk to, or what's possible with the `bar`. */
 export const openBarMenu = (what) => ask("open_bar_menu", { what });
-/** Hides the call bar until the next time the user leaves T3Bot. */
+/** Hides the call bar until the next time the user leaves GucciBot. */
 export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
@@ -35,7 +35,7 @@ export const copy = (text) => ask("copy", { text });
 export const thisWindow = tauri?.window.getCurrentWindow();
 
 /** The address of a message's image, or of a bot's icon. */
-const address = (path) => (tauri ? tauri.core.convertFileSrc(path, "t3bot") : `t3bot://localhost/${encodeURIComponent(path)}`);
+const address = (path) => (tauri ? tauri.core.convertFileSrc(path, "guccibot") : `guccibot://localhost/${encodeURIComponent(path)}`);
 export const imageAddress = (image) => address(`image/${image.id}`);
 export const iconAddress = (bot) => `${address(`icon/${bot.id}`)}?${bot.icon}`;
 

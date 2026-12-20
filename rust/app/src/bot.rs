@@ -43,9 +43,7 @@ use std::{
 };
 
 use futures_util::FutureExt;
-use jiff::Timestamp;
-use serde_json::Value;
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{self, Brain, Heard, Interruption},
     brain_model::BrainModel,
@@ -66,6 +64,8 @@ use t3bot_core::{
     voices,
     watcher::{News, Watcher},
 };
+use jiff::Timestamp;
+use serde_json::Value;
 use tokio::{
     sync::{Notify, mpsc, oneshot},
     task::{AbortHandle, LocalSet, spawn_local},
@@ -369,7 +369,7 @@ impl Bot {
     ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let (done, answered) = oneshot::channel();
         self.run(move |bots| bots.answer_secret(&bot, &name, value, done));
-        async { answered.await.unwrap_or_else(|_| Err("T3Bot is quitting.".into())) }
+        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
     /// A picture in a message or a draft, and its type.
@@ -427,18 +427,18 @@ struct State {
     group: Option<String>,
     client: Option<T3Client>,
     #[cfg(feature = "direct")]
-    direct: Option<Arc<t3bot_core::direct::threads::Direct>>,
+    direct: Option<Arc<guccibot_core::direct::threads::Direct>>,
     #[cfg(feature = "direct")]
     parked: direct::Parked,
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
-    kept: HashMap<String, Arc<t3bot_core::handoff::Kept>>,
+    kept: HashMap<String, Arc<guccibot_core::handoff::Kept>>,
     /// What the gate goes by. See `permissions`.
     #[cfg(feature = "direct")]
     policy: Arc<Mutex<permissions::Policy>>,
     #[cfg(feature = "direct")]
     mailbox: mail::Mailbox,
-    /// What other versions of T3Bot saved and this one knows nothing of.
+    /// What other versions of GucciBot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
@@ -787,7 +787,7 @@ impl Bots {
             draft.pause_queue();
         }
         (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
-        state.view.phase = Phase::Broken("Something went wrong inside T3Bot. Try again to start over.".into());
+        state.view.phase = Phase::Broken("Something went wrong inside GucciBot. Try again to start over.".into());
     }
 
     fn fail(self: &Rc<Self>, error: Error) {
@@ -976,7 +976,7 @@ impl Bots {
 
     fn save(&self) {
         if let Err(error) = self.try_save() {
-            log::warn!("T3Bot couldn't save its settings: {error}");
+            log::warn!("GucciBot couldn't save its settings: {error}");
         }
     }
 
@@ -1022,7 +1022,7 @@ impl Bots {
 
     // MARK: Connection
 
-    /// Asks the user, in the browser, to let T3Bot talk to T3 Code directly.
+    /// Asks the user, in the browser, to let GucciBot talk to T3 Code directly.
     fn connect(self: &Rc<Self>) {
         if self.now().view.is_connecting || self.now().brain.is_none() {
             return;
@@ -1405,7 +1405,7 @@ impl Bots {
             return;
         }
         let Ok(mouth) = self.now().mouth.clone() else {
-            self.change().view.problem = Some("The voice isn’t ready. Try restarting T3Bot.".into());
+            self.change().view.problem = Some("The voice isn’t ready. Try restarting GucciBot.".into());
             return;
         };
         if !mouth.preview_elevenlabs() {

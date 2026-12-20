@@ -7,13 +7,13 @@ mod agents;
 use std::{env, fs, mem, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Instant};
 
 use agents::*;
-use serde_json::{Value, json};
-use t3bot_core::{
+use guccibot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
     direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
 };
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const CONVERSATION: &str = "00000000-0000-7000-8000-000000000001";
@@ -42,7 +42,7 @@ impl Fake {
 
     fn opening(&self, tools: Arc<dyn Tools>) -> Opening {
         Opening {
-            conversation: "chosen by T3Bot".into(),
+            conversation: "chosen by GucciBot".into(),
             is_resuming: false,
             folder: self.folder.path().into(),
             model: model("gpt-6.1-sol"),
@@ -66,7 +66,7 @@ impl Fake {
         self.lines("heard").iter().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
-    /// What T3Bot sent with this method, or answered to the request with this id.
+    /// What GucciBot sent with this method, or answered to the request with this id.
     fn got(&self, what: impl Into<Value>) -> Vec<Value> {
         let what = what.into();
         let said = self.heard().into_iter();
@@ -150,7 +150,7 @@ async fn one_from_npm_runs_in_an_app_opened_from_the_finder() {
 
 #[tokio::test]
 async fn check_says_what_the_user_has_to_do() {
-    let greeting = r#"< {"id": "initialize", "result": {"userAgent": "t3bot/0.179.0 (x)"}}"#;
+    let greeting = r#"< {"id": "initialize", "result": {"userAgent": "guccibot/0.179.0 (x)"}}"#;
     let account = |result: &str| format!(r#"< {{"id": "account/read", "result": {result}}}"#);
     let signed_out = account(r#"{"account": null, "requiresOpenaiAuth": true}"#);
     let check = async |parts: &[&str]| Fake::new(parts).codex.check().await.unwrap_err();
@@ -277,7 +277,7 @@ async fn pictures_and_another_model_go_along() {
 }
 
 #[tokio::test]
-async fn it_uses_t3bots_tools() {
+async fn it_uses_guccibots_tools() {
     let fake = Fake::new(&["open", "tool"]);
     let tools = Arc::new(Toolbox::default());
     let mut session = fake.codex.open(fake.opening(tools.clone())).await.unwrap();
@@ -504,7 +504,7 @@ async fn what_agents_under_it_say_is_left_out() {
 
 /// Talks to the real Codex, which takes a minute and some of the user's allowance:
 ///
-///     cargo test -p t3bot-core --test codex live -- --ignored --nocapture
+///     cargo test -p guccibot-core --test codex live -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "uses the real Codex"]
 async fn live() {

@@ -127,11 +127,11 @@ impl SignIn {
         }
         let heard = self.hear(&request);
         let (status, words) = match heard {
-            Some(_) => ("200 OK", "You can close this tab and go back to T3Bot."),
+            Some(_) => ("200 OK", "You can close this tab and go back to GucciBot."),
             None => ("404 Not Found", "Nothing here."),
         };
         let page = format!(
-            "<!doctype html><meta charset=utf-8><title>T3Bot</title><body style='font:18px system-ui;padding:3em'>{words}"
+            "<!doctype html><meta charset=utf-8><title>GucciBot</title><body style='font:18px system-ui;padding:3em'>{words}"
         );
         let reply = format!(
             "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{page}",

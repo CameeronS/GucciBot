@@ -2043,6 +2043,83 @@ dependencies = [
 ]
 
 [[package]]
+name = "guccibot"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "axum",
+ "base64 0.23.1",
+ "block2",
+ "bzip2 0.6.1",
+ "cpal",
+ "futures-util",
+ "getrandom 0.4.4",
+ "guccibot-core",
+ "image",
+ "jiff",
+ "libc",
+ "log",
+ "nanomp3-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "open",
+ "percent-encoding",
+ "ptts",
+ "reqwest",
+ "resvg",
+ "rfd",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sherpa-onnx",
+ "sonora",
+ "system-configuration",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "tokio",
+ "unicode-properties",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winreg",
+]
+
+[[package]]
+name = "guccibot-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures-util",
+ "image",
+ "jiff",
+ "log",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "unicode-normalization",
+ "unicode-properties",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4910,83 +4987,6 @@ dependencies = [
  "pkg-config",
  "toml",
  "version-compare",
-]
-
-[[package]]
-name = "t3bot"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "axum",
- "base64 0.23.1",
- "block2",
- "bzip2 0.6.1",
- "cpal",
- "futures-util",
- "getrandom 0.4.4",
- "image",
- "jiff",
- "libc",
- "log",
- "nanomp3-core",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "open",
- "percent-encoding",
- "ptts",
- "reqwest",
- "resvg",
- "rfd",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "sherpa-onnx",
- "sonora",
- "system-configuration",
- "t3bot-core",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tempfile",
- "tokio",
- "unicode-properties",
- "unicode-segmentation",
- "url",
- "uuid",
- "windows-sys 0.61.2",
- "winreg",
-]
-
-[[package]]
-name = "t3bot-core"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "futures-util",
- "image",
- "jiff",
- "log",
- "percent-encoding",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "unicode-normalization",
- "unicode-properties",
- "unicode-segmentation",
- "url",
- "uuid",
 ]
 
 [[package]]

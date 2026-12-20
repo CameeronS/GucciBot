@@ -6,8 +6,7 @@ use futures_util::{
     FutureExt,
     future::{LocalBoxFuture, join_all},
 };
-use jiff::Timestamp;
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{Brain, Ending, Heard, Input, Kind, NOT_FOR_ME, Outcome},
     deletion::Deletion,
@@ -18,6 +17,7 @@ use t3bot_core::{
     speed::Speed,
     voices,
 };
+use jiff::Timestamp;
 
 use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
@@ -601,10 +601,10 @@ impl Bots {
 #[cfg(not(feature = "direct"))]
 impl Bots {
     fn look_in_mail(&self, _: &str, _: String, _: String) -> std::result::Result<(), &'static str> {
-        Err("This version of T3Bot can't use Gmail.")
+        Err("This version of GucciBot can't use Gmail.")
     }
 
     fn prepare_mail(&self, _: &str, _: &[String], _: &str, _: &str) -> std::result::Result<(), &'static str> {
-        Err("This version of T3Bot can't use Gmail.")
+        Err("This version of GucciBot can't use Gmail.")
     }
 }

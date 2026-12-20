@@ -7,13 +7,13 @@ use std::{rc::Rc, time::Duration};
 
 use super::Bots;
 use crate::view::{Attention, Phase};
-use jiff::Timestamp;
-use t3bot_core::{
+use guccibot_core::{
     brain::Kind,
     orders::ThreadRef,
     rounds::{Round, Source, Threads},
     watcher::Watch,
 };
+use jiff::Timestamp;
 
 fn now() -> i64 {
     Timestamp::now().as_millisecond()
@@ -143,7 +143,7 @@ impl Bots {
             let check = async {
                 if round.source == Source::PullRequests {
                     let connection = this.now().connection().ok_or("Connect to T3 Code in Settings.")?;
-                    return t3bot_core::rounds_pr::check(&connection, &threads).await;
+                    return guccibot_core::rounds_pr::check(&connection, &threads).await;
                 }
                 let mut runs = vec![];
                 let mut statuses = vec![];

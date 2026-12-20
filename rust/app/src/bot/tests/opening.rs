@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The user is with Zebra, and T3 Code takes its time to say what's in T3Bot's chat.
+/// The user is with Zebra, and T3 Code takes its time to say what's in GucciBot's chat.
 async fn slow() -> World {
     let world = World::start(|_, _| done("Okay.")).await;
     world.say("Hello").await;
@@ -14,12 +14,12 @@ async fn slow() -> World {
 
 async fn open(world: &World) -> View {
     world.act(switch("first"));
-    world.wait("the switch", |view| name(view) == "T3Bot").await
+    world.wait("the switch", |view| name(view) == "GucciBot").await
 }
 
 async fn opened(world: &World) -> View {
     world.threads.held.lock().unwrap().clear();
-    world.wait("T3Bot's chat", |view| name(view) == "T3Bot" && view.can_submit()).await
+    world.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.can_submit()).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -134,7 +134,7 @@ async fn a_bot_deleted_while_its_chat_opens_starts_no_conversation() {
     let world = slow().await;
     open(&world).await;
     world.act(Act::Delete { id: "first".into() });
-    world.wait("another bot", |view| !names(view).contains(&"T3Bot") && view.can_submit()).await;
+    world.wait("another bot", |view| !names(view).contains(&"GucciBot") && view.can_submit()).await;
     world.until("the old chat put away", || !world.server.calls("t3_thread_organize").is_empty()).await;
     world.threads.held.lock().unwrap().clear();
     world.say("Hi").await;

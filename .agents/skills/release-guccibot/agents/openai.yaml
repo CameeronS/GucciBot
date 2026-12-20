@@ -1,0 +1,6 @@
+interface:
+  display_name: "Release GucciBot"
+  short_description: "Tag a new GucciBot version so GitHub builds and publishes it"
+  default_prompt: "Use $release-guccibot to release the next version of GucciBot."
+policy:
+  allow_implicit_invocation: false

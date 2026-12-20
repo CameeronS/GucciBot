@@ -1,5 +1,5 @@
 use super::*;
-use t3bot_core::rounds::Source;
+use guccibot_core::rounds::Source;
 
 #[tokio::test]
 async fn paused_round_checks_status_without_sending_anything_and_survives_restart() {
@@ -34,7 +34,7 @@ async fn paused_round_checks_status_without_sending_anything_and_survives_restar
 async fn overdue_check_reports_a_turn_started_outside_the_app_once() {
     let mut world = World::new(|_, _| done("outside")).await;
     let mut settings: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
-    let mut round = t3bot_core::rounds::Round::new("Sweep", Source::Activity, 60, 0).unwrap();
+    let mut round = guccibot_core::rounds::Round::new("Sweep", Source::Activity, 60, 0).unwrap();
     round.finish(0, Ok(("Latest turn: completed.".into(), vec!["main:0".into()], false)));
     settings["bots"]["bots"][0]["rounds"] = json!([round]);
     write(world.folder.path().join("support/settings.json"), settings.to_string());
@@ -50,7 +50,7 @@ async fn overdue_check_reports_a_turn_started_outside_the_app_once() {
 async fn read_linked_pr_state_without_waking_the_working_thread() {
     let world = World::start(|_, _| done("unexpected")).await;
     world.bot().run(|bots| {
-        bots.state.borrow_mut().labels.push(t3bot_core::label::Label {
+        bots.state.borrow_mut().labels.push(guccibot_core::label::Label {
             thread: ThreadRef { id: "work".into(), environment: None },
             bot: "Former name".into(),
             owner: Some("first".into()),
@@ -78,7 +78,7 @@ async fn only_this_bots_watched_threads_are_reported() {
     world.threads.start("mine", "My work", None);
     world.threads.start("other", "Other work", None);
     world.bot().run(|bots| {
-        let watch = |thread: &str, owner: &str| t3bot_core::watcher::Watch {
+        let watch = |thread: &str, owner: &str| guccibot_core::watcher::Watch {
             owner: Some(owner.into()),
             thread: ThreadRef { id: thread.into(), environment: None },
             since: jiff::Timestamp::now(),

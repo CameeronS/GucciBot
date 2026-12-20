@@ -1,5 +1,5 @@
 > {"id":"initialize","method":"initialize"}
-< {"id":"initialize","result":{"userAgent":"t3bot/0.179.0 (Mac OS 27.2.0; arm64) unknown (t3bot; 0.1.0)","platformOs":"macos"}}
+< {"id":"initialize","result":{"userAgent":"guccibot/0.179.0 (Mac OS 27.2.0; arm64) unknown (guccibot; 0.1.0)","platformOs":"macos"}}
 > {"method":"initialized"}
 > {"id":"config/read","method":"config/read"}
 < {"id":"config/read","result":{"config":{"model":"gpt-6.1-sol","mcp_servers":{"mail":{"url":"http://127.0.0.1:1/mcp"},"the.notes":{"command":"notes"}}}}}

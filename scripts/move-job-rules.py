@@ -1,4 +1,4 @@
-"""Preview exact excerpts from old T3Bot jobs. Quit T3Bot before applying on macOS.
+"""Preview exact excerpts from old GucciBot jobs. Quit GucciBot before applying on macOS.
 
 python3 scripts/move-job-rules.py settings.json plan.json [--apply]
 The plan maps each bot ID to {"job": "Cook. Never fry.", "move": ["Never fry."]}.
@@ -52,8 +52,8 @@ def main():
     preview(settings, json.loads(args.plan.read_bytes()))
     if not args.apply or input("Move exactly these excerpts to enabled rules? Type yes: ") != "yes":
         return
-    if subprocess.run(["pgrep", "-x", "T3Bot"], stdout=subprocess.DEVNULL).returncode != 1:
-        raise SystemExit("Quit T3Bot first.")
+    if subprocess.run(["pgrep", "-x", "GucciBot"], stdout=subprocess.DEVNULL).returncode != 1:
+        raise SystemExit("Quit GucciBot first.")
     backup = path.with_name(f"{path.name}.{time.time_ns()}.bak")
     with backup.open("xb") as out:
         os.fchmod(out.fileno(), 0o600)

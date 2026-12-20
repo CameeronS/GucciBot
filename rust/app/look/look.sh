@@ -1,7 +1,7 @@
 #!/bin/sh
 # Draws every screen in its demo states, without opening the app.
 #   look.sh OUT_FOLDER [REFERENCE_FOLDER] [NAME…]
-# With pictures of the Swift screens (`swift run T3Bot --snapshot FOLDER`) it also makes a NAME-compared.png
+# With pictures of the Swift screens (`swift run GucciBot --snapshot FOLDER`) it also makes a NAME-compared.png
 # for each: the Swift screen, the web one, and where they differ. Needs a Mac.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

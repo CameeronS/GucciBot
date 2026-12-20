@@ -1,7 +1,7 @@
 //! A bot's rules. The user changes them in the bot's window, or says yes when the bot proposes a change.
 
+use guccibot_core::rules::{self, Author, Change, Rule};
 use jiff::Timestamp;
-use t3bot_core::rules::{self, Author, Change, Rule};
 
 use super::Bots;
 

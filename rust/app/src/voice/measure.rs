@@ -2,7 +2,7 @@
 //! the slowest, normal and fastest speeds, through the stretch the mouth uses, saves each clip and prints a table:
 //!
 //! ```sh
-//! T3BOT_MODELS=… T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_the_real_voice -- --ignored --nocapture
+//! GUCCIBOT_MODELS=… GUCCIBOT_CLIPS=/tmp/clips cargo test -p guccibot speeds_with_the_real_voice -- --ignored --nocapture
 //! ```
 //!
 //! Next to normal speed, each clip should last 1/speed as long, keep its pitch within 3 %, be no louder, and have
@@ -31,8 +31,8 @@ struct Clip {
 #[test]
 #[ignore = "needs the real voice, which is a big download"]
 fn speeds_with_the_real_voice() {
-    let models = env::var_os("T3BOT_MODELS").map_or_else(|| env::temp_dir().join("t3bot-models"), PathBuf::from);
-    let clips = env::var_os("T3BOT_CLIPS").map_or_else(|| env::temp_dir().join("t3bot-speed-clips"), PathBuf::from);
+    let models = env::var_os("GUCCIBOT_MODELS").map_or_else(|| env::temp_dir().join("guccibot-models"), PathBuf::from);
+    let clips = env::var_os("GUCCIBOT_CLIPS").map_or_else(|| env::temp_dir().join("guccibot-speed-clips"), PathBuf::from);
     fs::create_dir_all(&clips).unwrap();
     let voice = speech::load(&models, |_| ()).expect("the voice");
     let rate = voice.rate();

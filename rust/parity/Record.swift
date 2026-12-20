@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import T3BotCore
+@testable import GucciBotCore
 
 /// Writes down what the Swift code answers, so the Rust code can be held to it. Run it with `record.sh`.
 /// The same seed always makes the same cases, so a changed answer means the Swift code changed.
@@ -87,8 +87,8 @@ private func text<T: Encodable>(_ value: T) throws -> String {
 
 @Test func record() throws {
     let environment = ProcessInfo.processInfo.environment
-    guard let file = environment["T3BOT_GOLDEN"] else { return }
-    let count = environment["T3BOT_GOLDEN_COUNT"].flatMap(Int.init) ?? 30
+    guard let file = environment["GUCCIBOT_GOLDEN"] else { return }
+    let count = environment["GUCCIBOT_GOLDEN_COUNT"].flatMap(Int.init) ?? 30
     var dice = Dice(state: 42)
     var all: [String: Any] = [:]
     func cases(_ name: String, times: Int = 1, _ make: (inout Dice) throws -> [String: Any]) rethrows {
@@ -156,7 +156,7 @@ private func text<T: Encodable>(_ value: T) throws -> String {
         for machine in machines where dice.up(to: 4) > 0 {
             let projects: [[String: Any]] = (0..<dice.up(to: 3)).map {
                 ["id": "p\($0)", "title": dice.pick(["App", "Site", "Max"]),
-                 "workspaceRoot": dice.pick(["/Users/me/app", "/Users/me/Library/Application Support/T3Bot/bots/1", NSNull()] as [Any])]
+                 "workspaceRoot": dice.pick(["/Users/me/app", "/Users/me/Library/Application Support/GucciBot/bots/1", NSNull()] as [Any])]
             }
             let threads: [[String: Any]] = (0..<dice.up(to: 4)).map { _ in
                 let updated = now.addingTimeInterval(-Double(dice.up(to: 60)) * dice.pick([7, 61, 3600, 90_000]))
@@ -199,7 +199,7 @@ private func text<T: Encodable>(_ value: T) throws -> String {
         return ["steps": steps]
     }
     cases("shelf") { dice in
-        let groups: [[String: Any]] = [["id": "b", "name": "Bots"], ["id": "p", "name": "Potato"], ["id": "a", "name": "T3Bot"], ["id": "s", "name": "Side"]]
+        let groups: [[String: Any]] = [["id": "b", "name": "Bots"], ["id": "p", "name": "Potato"], ["id": "a", "name": "GucciBot"], ["id": "s", "name": "Side"]]
         let threads: [[String: Any]] = (0..<dice.up(to: 8)).map {
             ["threadId": "\($0)", "projectId": "x", "createdBy": dice.pick(["agent", "agent", "user", NSNull()] as [Any]),
              "createdAt": dice.pick([now.addingTimeInterval(60).formatted(clock), now.addingTimeInterval(-60).formatted(clock), "never"]),

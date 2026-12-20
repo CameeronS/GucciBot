@@ -13,6 +13,6 @@ entry() {
   printf '"%s": { "signature": "%s", "url": "%s/%s" }' "$1" "$(cat "$2.sig")" "$base" "$2"
   rm "$2.sig"
 }
-windows=$(entry windows-x86_64 "T3Bot_${version}_x64-setup.exe")
-mac=$(entry darwin-aarch64 T3Bot.app.tar.gz)
+windows=$(entry windows-x86_64 "GucciBot_${version}_x64-setup.exe")
+mac=$(entry darwin-aarch64 GucciBot.app.tar.gz)
 printf '{ "version": "%s", "platforms": { %s, %s } }\n' "$version" "$windows" "$mac" >latest.json

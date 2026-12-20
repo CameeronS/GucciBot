@@ -159,6 +159,6 @@ export function Gmail({ mail }) {
               <option value="" disabled>Choose…</option>${other.map((kind) => html`<option value=${kind}>${kinds[kind]}</option>`)}
             </select>
           </span></label>`}
-        <div class="row about">T3Bot looks every few minutes while it runs, and only for what you add here.</div>`}
+        <div class="row about">GucciBot looks every few minutes while it runs, and only for what you add here.</div>`}
     </section>`;
 }

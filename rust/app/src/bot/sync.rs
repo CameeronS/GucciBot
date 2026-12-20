@@ -1,15 +1,15 @@
-//! The same bots on all the user's computers. See `t3bot_core::sync` for how.
+//! The same bots on all the user's computers. See `guccibot_core::sync` for how.
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use jiff::Timestamp;
-use t3bot_core::{
+use guccibot_core::{
     Result,
     connection::T3Connection,
     orders::ThreadRef,
     roster::Profile,
     sync::{Page, Post, Step},
 };
+use jiff::Timestamp;
 use tokio::time::sleep;
 
 use super::{Bots, bots::put_away, elsewhere, icon};
@@ -65,10 +65,10 @@ impl Bots {
                     self.start_conversations().await;
                 }
             }
-            Err(error) => log::warn!("T3Bot couldn't look at the bots on the other computers: {error}"),
+            Err(error) => log::warn!("GucciBot couldn't look at the bots on the other computers: {error}"),
         }
         if let Err(error) = self.share(&post).await {
-            log::warn!("T3Bot couldn't tell the other computers about its bots: {error}");
+            log::warn!("GucciBot couldn't tell the other computers about its bots: {error}");
         }
     }
 
@@ -142,7 +142,7 @@ impl Bots {
         if !leftovers.0.is_empty() || leftovers.1.is_some() {
             let _turn = self.shelf.lock().await;
             if let Err(error) = put_away(connection, leftovers).await {
-                return log::warn!("T3Bot couldn't put away a bot's old conversation: {error}");
+                return log::warn!("GucciBot couldn't put away a bot's old conversation: {error}");
             }
         }
         let ThreadRef { id: thread, environment } = thread.unwrap_or(ThreadRef { id: String::new(), environment: None });
@@ -184,7 +184,7 @@ impl Bots {
         for bot in waiting {
             let Ok(brain) = self.brain_of(&bot) else { continue };
             if let Err(error) = self.wake(&bot.id, &brain).await {
-                log::warn!("T3Bot couldn't start a conversation for a bot: {error}");
+                log::warn!("GucciBot couldn't start a conversation for a bot: {error}");
             }
         }
     }
@@ -264,7 +264,7 @@ impl Bots {
         let result = match post.publish(&page).await {
             // T3 Code may not take that much. The bots matter more than their looks.
             Err(error) if !page.pictures.is_empty() => {
-                log::warn!("T3Bot couldn't hand on the bots' icons: {error}");
+                log::warn!("GucciBot couldn't hand on the bots' icons: {error}");
                 page.pictures.clear();
                 post.publish(&page).await
             }

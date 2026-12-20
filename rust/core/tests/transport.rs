@@ -12,6 +12,14 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use guccibot_core::{
+    Error,
+    chat_image::{ChatImage, MAX_COUNT},
+    client::T3Client,
+    connection::{Mode, T3Connection},
+    orders::ThreadRef,
+    sign_in::{self, T3Credential},
+};
 use image::{
     ImageDecoder, ImageEncoder, ImageReader, RgbImage, RgbaImage,
     codecs::png::{CompressionType, FilterType, PngEncoder},
@@ -20,14 +28,6 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Request, TestServer, image};
-use t3bot_core::{
-    Error,
-    chat_image::{ChatImage, MAX_COUNT},
-    client::T3Client,
-    connection::{Mode, T3Connection},
-    orders::ThreadRef,
-    sign_in::{self, T3Credential},
-};
 use tokio::{io::AsyncWriteExt, net::TcpStream};
 use url::{Url, form_urlencoded};
 
@@ -366,7 +366,7 @@ async fn a_whole_sign_in() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     let register = json!({
-        "client_name": "T3Bot", "redirect_uris": [asked["redirect_uri"]], "token_endpoint_auth_method": "none",
+        "client_name": "GucciBot", "redirect_uris": [asked["redirect_uri"]], "token_endpoint_auth_method": "none",
     });
     assert_eq!(requests[0].json(), register);
     assert_eq!(requests[1].content_type.as_deref(), Some("application/x-www-form-urlencoded"));
@@ -398,7 +398,7 @@ async fn a_whole_sign_in() {
 async fn a_refused_sign_in_says_why() {
     let server = TestServer::scripted(sign_in_server).await;
     for (answer, words) in
-        [("error=access_denied", "You didn't approve T3Bot."), ("error=server_error", "T3 Code didn't approve T3Bot.")]
+        [("error=access_denied", "You didn't approve GucciBot."), ("error=server_error", "T3 Code didn't approve GucciBot.")]
     {
         let open = |url: &Url| {
             let asked = fields(url.query().unwrap());

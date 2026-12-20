@@ -52,7 +52,7 @@ export function useEscape(isOn, then) {
   }, [isOn]);
 }
 
-export const microphoneHelp = `To talk, allow microphone access in ${isMac ? "System " : ""}Settings and reopen T3Bot.`;
+export const microphoneHelp = `To talk, allow microphone access in ${isMac ? "System " : ""}Settings and reopen GucciBot.`;
 
 export const MicrophoneButton = ({ size }) => html`
   <${Round} size=${size} icon="micOff" label="Microphone Settings…" help=${microphoneHelp} onClick=${openMicrophoneSettings} />`;

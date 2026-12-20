@@ -10,8 +10,8 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
+use guccibot_core::{chat_image::ChatImage, connection::T3Connection};
 use serde_json::{Value, json};
-use t3bot_core::{chat_image::ChatImage, connection::T3Connection};
 use url::Url;
 
 #[derive(Debug, Clone)]

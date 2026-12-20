@@ -1,4 +1,4 @@
-//! Opens T3Bot when the user logs in, as one of the Mac's Login Items. macOS keeps the choice, and the user can also
+//! Opens GucciBot when the user logs in, as one of the Mac's Login Items. macOS keeps the choice, and the user can also
 //! change it in System Settings, so it's asked for each time and never saved here.
 
 use std::path::Path;
@@ -8,16 +8,16 @@ use objc2_foundation::{NSBundle, NSError};
 
 use crate::swift::DOMAIN;
 
-const APPROVE: &str = "macOS is keeping T3Bot from opening at login. Allow it in System Settings > General > Login Items.";
-const MOVE: &str = "Move T3Bot to the Applications folder and open it from there, so it can open at login.";
-const NOT_AN_APP: &str = "Only the T3Bot app can open at login, not its program on its own.";
+const APPROVE: &str = "macOS is keeping GucciBot from opening at login. Allow it in System Settings > General > Login Items.";
+const MOVE: &str = "Move GucciBot to the Applications folder and open it from there, so it can open at login.";
+const NOT_AN_APP: &str = "Only the GucciBot app can open at login, not its program on its own.";
 
-/// Whether T3Bot opens at login. Not while the user has it turned off in System Settings.
+/// Whether GucciBot opens at login. Not while the user has it turned off in System Settings.
 pub fn enabled() -> bool {
     is_app(&Running::now()) && MainApp::new().state() == State::On
 }
 
-/// Makes T3Bot open at login, or no longer. An error is for the user to read.
+/// Makes GucciBot open at login, or no longer. An error is for the user to read.
 pub fn set(enabled: bool) -> Result<(), String> {
     let running = Running::now();
     if !is_app(&running) {
@@ -104,13 +104,13 @@ impl LoginItem for MainApp {
     fn add(&self) -> Result<(), String> {
         // SAFETY: Takes only where to put an error, and returns whether it worked.
         let added: Result<(), Retained<NSError>> = unsafe { msg_send![&*self.0, registerAndReturnError: _] };
-        added.map_err(|error| format!("Couldn't make T3Bot open at login: {}", error.localizedDescription()))
+        added.map_err(|error| format!("Couldn't make GucciBot open at login: {}", error.localizedDescription()))
     }
 
     fn remove(&self) -> Result<(), String> {
         // SAFETY: As in `add`.
         let removed: Result<(), Retained<NSError>> = unsafe { msg_send![&*self.0, unregisterAndReturnError: _] };
-        removed.map_err(|error| format!("Couldn't stop T3Bot from opening at login: {}", error.localizedDescription()))
+        removed.map_err(|error| format!("Couldn't stop GucciBot from opening at login: {}", error.localizedDescription()))
     }
 }
 
@@ -211,7 +211,7 @@ mod tests {
         let is_app = |bundle: &str, identifier: Option<&str>| {
             is_app(&Running { bundle: bundle.into(), identifier: identifier.map(Into::into) })
         };
-        assert!(is_app("/Applications/T3Bot.app", Some(DOMAIN)));
+        assert!(is_app("/Applications/GucciBot.app", Some(DOMAIN)));
         assert!(!is_app("/repo/rust/target/debug", Some(DOMAIN)));
         assert!(!is_app("/repo/rust/target/debug", None));
         assert!(!is_app("/Applications/Other.app", Some("com.example.other")));
@@ -219,8 +219,8 @@ mod tests {
 
     #[test]
     fn knows_the_copy_macos_runs_a_download_from() {
-        assert!(is_translocated("/private/var/folders/ab/cd/T/AppTranslocation/1234/d/T3Bot.app"));
-        assert!(!is_translocated("/Applications/T3Bot.app"));
+        assert!(is_translocated("/private/var/folders/ab/cd/T/AppTranslocation/1234/d/GucciBot.app"));
+        assert!(!is_translocated("/Applications/GucciBot.app"));
     }
 
     #[test]

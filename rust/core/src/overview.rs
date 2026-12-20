@@ -87,7 +87,7 @@ pub struct State {
 }
 
 impl State {
-    /// Leaves out T3Bot's own threads, and helpers inside other threads, which can't be messaged.
+    /// Leaves out GucciBot's own threads, and helpers inside other threads, which can't be messaged.
     fn visible(&self) -> Vec<&Thread> {
         let own: HashSet<_> = self.projects.iter().filter(|project| project.is_own()).map(|project| &project.id).collect();
         let is_visible =

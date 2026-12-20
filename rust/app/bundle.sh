@@ -1,22 +1,22 @@
 #!/bin/sh
-# Builds T3Bot.app in the folder given. Only an app of its own can ask macOS for the microphone. It has the Swift
+# Builds GucciBot.app in the folder given. Only an app of its own can ask macOS for the microphone. It has the Swift
 # app's identifier and signature, so macOS keeps the permission that app had and this one finds its settings. Set
 # SIGN_IDENTITY to sign with a certificate; otherwise it's signed for this Mac only, under a fixed name so macOS
 # remembers the permission from one build to the next.
 set -eu
 to=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
-cargo build --release -p t3bot
-program=${CARGO_TARGET_DIR:-target}/release/t3bot
-app="$to/T3Bot.app"
+cargo build --release -p guccibot
+program=${CARGO_TARGET_DIR:-target}/release/guccibot
+app="$to/GucciBot.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$program" "$app/Contents/MacOS/T3Bot"
+cp "$program" "$app/Contents/MacOS/GucciBot"
 cp app/Info.plist "$app/Contents/Info.plist"
 set_to() { plutil -replace "$1" -string "$2" "$app/Contents/Info.plist"; }
 set_to CFBundleIdentifier dev.t3bot.app
-set_to CFBundleName T3Bot
-set_to CFBundleExecutable T3Bot
+set_to CFBundleName GucciBot
+set_to CFBundleExecutable GucciBot
 set_to CFBundlePackageType APPL
 # The version lives in tauri.conf.json, which scripts/release.sh raises.
 version=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' app/tauri.conf.json)

@@ -1,4 +1,4 @@
-//! T3Bot's windows. Everything they show comes from `bot`.
+//! GucciBot's windows. Everything they show comes from `bot`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -285,7 +285,7 @@ fn main() {
         _ = page.reload();
     });
     let app = app
-        .register_uri_scheme_protocol("t3bot", |context, request| {
+        .register_uri_scheme_protocol("guccibot", |context, request| {
             pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
         })
         .manage(notion::Pending::default())

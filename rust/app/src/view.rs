@@ -5,13 +5,11 @@ use std::{collections::BTreeMap, mem};
 
 #[cfg(feature = "direct")]
 use crate::gmail::Heading;
-use jiff::ZonedDateTime;
-use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 #[cfg(feature = "direct")]
-use t3bot_core::direct::{claude, codex, known_as};
+use guccibot_core::direct::{claude, codex, known_as};
 #[cfg(feature = "direct")]
-use t3bot_core::permissions::Computer;
-use t3bot_core::{
+use guccibot_core::permissions::Computer;
+use guccibot_core::{
     orders::ThreadRef,
     overview::Contact,
     replies::{Replies, Written},
@@ -20,6 +18,8 @@ use t3bot_core::{
     speed::Speed,
     vault::SecretName,
 };
+use jiff::ZonedDateTime;
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
@@ -91,7 +91,7 @@ pub enum Alerts {
     Off,
 }
 
-/// A picture the page gets from `t3bot://image/ID`, so it isn't sent along with every change.
+/// A picture the page gets from `guccibot://image/ID`, so it isn't sent along with every change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Picture {
     pub id: String,
@@ -104,7 +104,7 @@ pub struct Line {
     pub created_at: Option<String>,
     /// Stays the same while the line grows.
     pub id: u64,
-    pub kind: t3bot_core::brain::Kind,
+    pub kind: guccibot_core::brain::Kind,
     pub text: String,
     pub images: Vec<Picture>,
     /// Can be more than `images`, for messages from before the app started.
@@ -205,7 +205,7 @@ impl Runner {
     /// What the user knows it by.
     pub fn name(self) -> &'static str {
         match self {
-            Self::T3Code => t3bot_core::handoff::T3_CODE,
+            Self::T3Code => guccibot_core::handoff::T3_CODE,
             Self::Claude => known_as(claude::PROVIDER),
             Self::Codex => known_as(codex::PROVIDER),
         }
@@ -242,7 +242,7 @@ pub struct Approval {
     /// The whole command, file or other input.
     pub input: String,
     pub about: Option<String>,
-    /// Why it's asked, when T3Bot's check or a rule says.
+    /// Why it's asked, when GucciBot's check or a rule says.
     pub note: Option<String>,
     /// What Always allow would let the bot do from now on, such as Run commands that start with “git status”. None
     /// when it can only be allowed once.
@@ -359,7 +359,7 @@ pub struct View {
     pub problem: Option<String>,
     pub roster: Roster,
     /// The bots with an icon of their own, each with a number that changes along with the picture. The page
-    /// gets it from `t3bot://icon/ID?NUMBER`.
+    /// gets it from `guccibot://icon/ID?NUMBER`.
     pub icons: Vec<(String, u64)>,
     pub draft: Draft,
     /// The thread the user's words go to, or none when they're talking to the bot itself.
@@ -372,7 +372,7 @@ pub struct View {
     /// The hold-to-talk keys the way this computer writes them, such as ⌃ ⌥ Space or Ctrl Alt Space.
     pub shortcut: Vec<String>,
     pub has_microphone: bool,
-    /// Whether the system tells T3Bot about the hold-to-talk keys.
+    /// Whether the system tells GucciBot about the hold-to-talk keys.
     pub has_hotkey: bool,
     pub is_hands_free: bool,
     pub is_muted: bool,
@@ -671,7 +671,7 @@ struct Bot<'a> {
     attention: Option<Attention>,
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
-    rounds: &'a [t3bot_core::rounds::Round],
+    rounds: &'a [guccibot_core::rounds::Round],
     away: bool,
     /// Each with its kind, also when that goes by its words.
     rules: Vec<Rule>,
@@ -785,9 +785,9 @@ pub enum Act {
         id: String,
         round: Option<String>,
         name: String,
-        source: t3bot_core::rounds::Source,
+        source: guccibot_core::rounds::Source,
         #[serde(default)]
-        threads: t3bot_core::rounds::Threads,
+        threads: guccibot_core::rounds::Threads,
         consent: Option<String>,
         minutes: u32,
     },
@@ -1099,7 +1099,7 @@ mod tests {
         assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
 
         let mut view = three().3;
-        let added_by = t3bot_core::rules::Author::Bot("Potato".into());
+        let added_by = guccibot_core::rules::Author::Bot("Potato".into());
         let rule = Rule {
             id: "r1".into(),
             text: "Never push to main".into(),
@@ -1195,7 +1195,7 @@ mod tests {
 
     fn line(id: u64, text: &str, images: &[&str]) -> Line {
         let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
-        let (kind, image_count) = (t3bot_core::brain::Kind::User, images.len());
+        let (kind, image_count) = (guccibot_core::brain::Kind::User, images.len());
         Line { created_at: None, id, kind, text: text.into(), images, image_count }
     }
 

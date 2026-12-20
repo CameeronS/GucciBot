@@ -85,7 +85,7 @@ async fn stop_pauses_until_a_new_send_or_resume_and_a_switch_cannot_redirect_it(
     assert!(other.draft.queued.is_empty());
     world.act(resume());
     world.act(switch("first"));
-    let view = world.wait("the paused queue", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    let view = world.wait("the paused queue", |view| name(view) == "GucciBot" && view.can_submit()).await;
     assert_eq!(view.draft.queued, stopped.draft.queued);
     assert!(view.draft.is_paused);
     assert_eq!(world.sent_to("main").len(), 1);

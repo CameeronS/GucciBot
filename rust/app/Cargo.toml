@@ -1,5 +1,5 @@
 [package]
-name = "t3bot"
+name = "guccibot"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,7 +7,7 @@ publish = false
 [features]
 default = ["direct"]
 # Bots outside T3 Code. To leave it out of a release, take it out of the line above.
-direct = ["t3bot-core/direct"]
+direct = ["guccibot-core/direct"]
 # To try the Windows ears on a Mac.
 sherpa = ["dep:sherpa-onnx"]
 
@@ -35,7 +35,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 sonora = "0.3.0"
-t3bot-core = { path = "../core", default-features = false }
+guccibot-core = { path = "../core", default-features = false }
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"

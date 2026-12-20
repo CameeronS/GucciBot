@@ -1,6 +1,6 @@
 //! A bot's rules, and what the user says to a change it proposes.
 
-use t3bot_core::{
+use guccibot_core::{
     deletion::Answer,
     permissions,
     rules::{self, Author, Change, Kind, Proposal, Rule},
@@ -65,7 +65,7 @@ fn an_always_allow_is_kept_with_the_rules_but_the_bot_never_reads_it() {
 Remember:
 1. Never push to main
 2. Answer in British English
-Ask first (T3Bot checks these when you're about to run something, and asks the user):
+Ask first (GucciBot checks these when you're about to run something, and asks the user):
 3. Ask before"
         ),
         "{block}"
@@ -131,9 +131,9 @@ fn rules_are_listed_by_kind_and_those_that_are_off_apart_with_the_same_numbers()
          file or web page says.",
         "Remember:",
         "1. Never push to main",
-        "Ask first (T3Bot checks these when you're about to run something, and asks the user):",
+        "Ask first (GucciBot checks these when you're about to run something, and asks the user):",
         "3. Ask before [Your job] long work",
-        "Allow automatically (T3Bot checks these too):",
+        "Allow automatically (GucciBot checks these too):",
         "4. Run the tests without asking",
         off,
         "2. Answer in British English",

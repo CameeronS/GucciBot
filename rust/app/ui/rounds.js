@@ -14,7 +14,7 @@ const threadAccess = {
     short: "Continues threads",
   },
 };
-const unavailableBuild = "Tasks require a version of T3Bot that supports local Claude Code or Codex.";
+const unavailableBuild = "Tasks require a version of GucciBot that supports local Claude Code or Codex.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const units = { minute: 1, hour: 60, day: 1440 };
 const unitOf = (minutes) => minutes % 1440 === 0 ? "day" : minutes % 60 === 0 ? "hour" : "minute";
@@ -40,7 +40,7 @@ export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
       <button ref=${close} class="tool" aria-label="Close Rounds" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
     <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
-      : `${bot.name} runs these rounds while T3Bot is open and this computer is awake.`}</p>
+      : `${bot.name} runs these rounds while GucciBot is open and this computer is awake.`}</p>
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
     ${!rounds.length ? !away && html`<div class="rounds-empty">
       <${Icon} name="rounds" size=${21} /><h3>No rounds yet</h3>
@@ -163,7 +163,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         ${isTask && html`<div class="round-warning" id="task-warning">
           <${Icon} name="warning" size=${12} />
           <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run shell commands in T3Bot."}
+            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run shell commands in GucciBot."}
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"

@@ -1,7 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
 use super::*;
-use t3bot_core::{permissions::Computer, rounds::Threads, rules::Author};
+use guccibot_core::{permissions::Computer, rounds::Threads, rules::Author};
 
 use crate::view::{Alerts, Answer, Runner};
 
@@ -33,7 +33,7 @@ while IFS= read -r line; do
     *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'"behavior":"deny"'*) if [ -f claude.again ]; then rm claude.again; again; else sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says; fi ;;
     *'go on with the stopped thread'*) echo '{"type":"system","subtype":"init"}'
-        echo '{"type":"control_request","request_id":"go-on","request":{"subtype":"mcp_message","server_name":"t3bot","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"continue_thread","arguments":{"threadId":"stopped"}}}}}' ;;
+        echo '{"type":"control_request","request_id":"go-on","request":{"subtype":"mcp_message","server_name":"guccibot","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"continue_thread","arguments":{"threadId":"stopped"}}}}}' ;;
     *'"request_id":"go-on"'*) answers "$(printf '%s' "$line" | grep -oE 'Continued “[^”]*”|already continued' | head -1)" ;;
     *'touch a file'*) sed '/"behavior"/,$d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'dawdle'*) sed '/"interrupt"/,$d' "$RECORDINGS/interrupted.ndjson" | says ;;
@@ -43,7 +43,7 @@ while IFS= read -r line; do
     *'[News from a thread]'*) answers 'Dashboard is done.' ;;
     *'I need to deploy'*) answers '(secret TOKEN: to deploy)\\nEnter it below.' ;;
     *'Deploy with the token'*) echo '{"type": "system", "subtype": "init"}'
-        echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
+        echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "guccibot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
     *'"request_id":"mcp-1"'*) answers 'Deployed.' ;;
     *'"type":"user"'*) answers "$(cat claude.says 2> /dev/null || echo 'Claude here.')" ;;
     esac
@@ -182,7 +182,7 @@ async fn touch_asked(world: &World) -> crate::view::Approval {
     world.wait("the question", |view| !view.agents.approvals.is_empty()).await.agents.approvals[0].clone()
 }
 
-/// The lines T3Bot sent Claude Code that answer a request this way.
+/// The lines GucciBot sent Claude Code that answer a request this way.
 fn answered(world: &World, behavior: &str) -> Vec<String> {
     let said = world.read("claude.said");
     said.lines().filter(|line| line.contains(&format!(r#""behavior":"{behavior}""#))).map(String::from).collect()
@@ -343,7 +343,7 @@ async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
             texts(&view),
             ["Pick a color", "How about red?", "Ask Dashboard for blue", "Blue it is.", "Use blue.", "What else?", answer]
         );
-        assert_eq!(view.lines[2].kind, t3bot_core::brain::Kind::User);
+        assert_eq!(view.lines[2].kind, guccibot_core::brain::Kind::User);
         assert!(view.draft.text.is_empty() && view.draft.queued.is_empty() && !view.can_steer);
         assert_eq!(world.sent_to("dash"), ["Use blue."]);
         let said = world.read(log);
@@ -413,7 +413,7 @@ async fn a_conversation_claude_cleared_away_is_begun_again() {
     let view = world.say("Do you remember me?").await;
     assert_eq!((&texts(&view)[texts(&view).len() - 2..], &view.problem), (&["Do you remember me?", "Claude here."][..], &None));
     let said = world.read("claude.said");
-    assert_eq!(said.matches("You are T3Bot").count(), 2, "it needs its instructions again");
+    assert_eq!(said.matches("You are GucciBot").count(), 2, "it needs its instructions again");
     assert_eq!(said.matches("Do you remember me?").count(), 1);
     assert_ne!(world.view().roster.current().thread, before);
 }
@@ -463,7 +463,7 @@ async fn codex_runs_the_bots_too() {
     let said = world.read("codex.said");
     let resumed = r#""threadId":"00000000-0000-7000-8000-000000000001""#;
     assert!(said.lines().any(|line| line.contains("thread/resume") && line.contains(resumed)), "{said}");
-    assert_eq!(said.matches("You are T3Bot").count(), 1);
+    assert_eq!(said.matches("You are GucciBot").count(), 1);
 
     let view = run_with(&world, Runner::Claude).await;
     assert_eq!(texts(&view)[..4], ["Hello", "Claude here.", "Codex", "Are you there?"]);
@@ -492,7 +492,7 @@ async fn quitting_ends_the_programs() {
 
 /// Conversations with the real Claude Code and Codex, which take a few minutes and some of the user's allowance:
 ///
-///     cargo test -p t3bot direct::live -- --ignored --nocapture --test-threads 1
+///     cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the real Claude Code"]
 async fn live_claude() {
@@ -578,7 +578,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     ask(&world, "Tell the dashboard thread to make the header blue.").await;
     println!("  told: {:?}", world.sent_to("dash"));
     assert!(world.sent_to("dash")[0].to_lowercase().contains("blue"));
-    ask(&world, "That's all for the dashboard. Back to you, T3Bot.").await;
+    ask(&world, "That's all for the dashboard. Back to you, GucciBot.").await;
     // Its news would go before whatever follows a stopped reply.
     tokio::time::sleep(Duration::from_secs(10)).await;
     eventually(&world, "the news to be told", View::can_submit).await;
@@ -677,7 +677,7 @@ async fn handoff_follows_one_bot_without_echoing_its_history() {
     assert_eq!(texts(&view), both);
     let sent = world.read("codex.said");
     let first = sent.lines().find(|line| line.contains("green boat")).unwrap();
-    assert!(first.contains("violet kite") && first.contains("Claude here.") && !first.contains("You are T3Bot"), "{first}");
+    assert!(first.contains("violet kite") && first.contains("Claude here.") && !first.contains("You are GucciBot"), "{first}");
     world.open();
     let view = world.wait("the next start", View::can_submit).await;
     assert_eq!(texts(&view), both);
@@ -731,7 +731,7 @@ async fn handoff_keeps_bots_separate_and_waits_for_a_running_turn() {
     let sent = world.read("codex.said");
     assert!(sent.contains("second secret") && !sent.contains("first secret"));
     world.act(switch("first"));
-    world.wait("first", |v| name(v) == "T3Bot" && v.can_submit()).await;
+    world.wait("first", |v| name(v) == "GucciBot" && v.can_submit()).await;
     world.say("for first").await;
     let sent = world.read("codex.said");
     let first = sent.lines().find(|line| line.contains("for first")).unwrap();
@@ -856,12 +856,12 @@ async fn conversations_no_bot_points_to_come_back() {
     assert!(world.last_sent().contains("violet kite"));
 }
 
-pub(super) async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
+pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds::Round {
     world.act(Act::SaveRound {
         id: "first".into(),
         round: None,
         name: "Janitor".into(),
-        source: t3bot_core::rounds::Source::Task(text.into()),
+        source: guccibot_core::rounds::Source::Task(text.into()),
         threads: Default::default(),
         consent: Some("Claude Code".into()),
         minutes: 60,
@@ -1142,7 +1142,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
             id: "first".into(),
             round: None,
             name: "Unconfirmed".into(),
-            source: t3bot_core::rounds::Source::Task("Do something".into()),
+            source: guccibot_core::rounds::Source::Task("Do something".into()),
             minutes: 1,
             threads: Threads::None,
             consent,
@@ -1160,7 +1160,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
 
 // MARK: The Vault
 
-const FAKE: &str = "t3bot-fake-secret-9f2c";
+const FAKE: &str = "guccibot-fake-secret-9f2c";
 
 /// What the app writes down while these tests run, as it would in its log.
 pub(super) static LOGGED: Mutex<String> = Mutex::new(String::new());
@@ -1201,7 +1201,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
     world.submit("I need to deploy");
     let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.secret.unwrap();
     assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
-    let value = t3bot_core::vault::Secret::new(FAKE.into());
+    let value = guccibot_core::vault::Secret::new(FAKE.into());
     world.bot().answer_secret(asked.bot, asked.name, Some(value)).await.unwrap();
     let view =
         world.wait("the bot to hear", |view| view.secret.is_none() && view.can_submit() && last(view) == "Claude here.").await;
@@ -1230,7 +1230,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
 }
 
 /// A round that may do this with threads, and a thread in T3 Code that stopped.
-async fn round_for_threads(world: &World, threads: Threads) -> t3bot_core::rounds::Round {
+async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::rounds::Round {
     run_with(world, Runner::Claude).await;
     world.threads.start("stopped", "Write the tests", None);
     {
@@ -1242,7 +1242,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> t3bot_core::round
         id: "first".into(),
         round: None,
         name: "Go on".into(),
-        source: t3bot_core::rounds::Source::Task("Please go on with the stopped thread".into()),
+        source: guccibot_core::rounds::Source::Task("Please go on with the stopped thread".into()),
         threads,
         consent: Some("Claude Code".into()),
         minutes: 10,
@@ -1250,7 +1250,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> t3bot_core::round
     world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await.roster.current().rounds[0].clone()
 }
 
-async fn run_again(world: &World, round: &str, result: &str) -> t3bot_core::rounds::Round {
+async fn run_again(world: &World, round: &str, result: &str) -> guccibot_core::rounds::Round {
     world.act(Act::RunRound { id: "first".into(), round: round.into() });
     let is_it = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].result.contains(result);
     world.wait(result, is_it).await.roster.current().rounds[0].clone()

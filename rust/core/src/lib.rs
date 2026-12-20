@@ -1,6 +1,6 @@
-//! T3Bot's logic: talking to T3 Code, the bots, their messages and the sign-in. No sound and no windows.
+//! GucciBot's logic: talking to T3 Code, the bots, their messages and the sign-in. No sound and no windows.
 //!
-//! It answers exactly as the Swift code in `Sources/T3BotCore` does. `rust/parity` holds it to that.
+//! It answers exactly as the Swift code in `Sources/GucciBotCore` does. `rust/parity` holds it to that.
 
 mod agreement;
 pub mod brain;

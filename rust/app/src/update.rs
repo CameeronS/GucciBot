@@ -1,4 +1,4 @@
-//! Finds a newer T3Bot on GitHub and downloads it in the background, so updating only has to swap it in and restart.
+//! Finds a newer GucciBot on GitHub and downloads it in the background, so updating only has to swap it in and restart.
 
 use std::{mem, sync::Mutex, time::Duration};
 
@@ -13,7 +13,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::journal;
 
-/// How often to look while T3Bot is open, so a new release shows up within minutes rather than at the next launch.
+/// How often to look while GucciBot is open, so a new release shows up within minutes rather than at the next launch.
 const TIMING: Timing =
     Timing { every: Duration::from_secs(10 * 60), offline: Duration::from_secs(60), most: Duration::from_secs(4 * 60 * 60) };
 
@@ -90,7 +90,7 @@ pub fn start(app: &AppHandle) {
     }
     let config = app.config().plugins.0.get("updater");
     let Some(url) = config.and_then(|it| it["endpoints"][0].as_str()) else {
-        return log::warn!("T3Bot has nowhere to look for updates");
+        return log::warn!("GucciBot has nowhere to look for updates");
     };
     let (feed, app) = (Feed::new(url), app.clone());
     tauri::async_runtime::spawn(watch(feed, TIMING, is_online, move || download(app.clone())));
@@ -122,7 +122,7 @@ async fn download(app: AppHandle) -> Result<(), String> {
         Ok::<_, tauri_plugin_updater::Error>(Some((update, bytes)))
     };
     let Some((update, bytes)) = found.await.map_err(|error| error.to_string())? else { return Ok(()) };
-    log::info!("T3Bot {} is downloaded and ready to install", update.version);
+    log::info!("GucciBot {} is downloaded and ready to install", update.version);
     if updates.offer(&app, update, bytes) { Ok(()) } else { Err("another update is being installed".into()) }
 }
 
@@ -188,11 +188,11 @@ async fn watch<F: Future<Output = Result<(), String>>>(
                 timing.every
             }
             Err(Missed::Unreachable(why)) => {
-                log::warn!("T3Bot couldn't reach GitHub to look for an update: {why}");
+                log::warn!("GucciBot couldn't reach GitHub to look for an update: {why}");
                 timing.every
             }
             Err(Missed::Failed { why, retry_after }) => {
-                log::warn!("T3Bot couldn't look for an update: {why}");
+                log::warn!("GucciBot couldn't look for an update: {why}");
                 failures += 1;
                 let backoff = timing.every.saturating_mul(1 << (failures - 1).min(16));
                 backoff.max(retry_after.unwrap_or_default()).min(timing.most)
@@ -265,9 +265,9 @@ pub async fn install_update(app: AppHandle) {
         }
     };
     _ = app.emit("update", updates.shown());
-    log::info!("Installing T3Bot {}", update.version);
+    log::info!("Installing GucciBot {}", update.version);
     if let Err(error) = update.install(&bytes) {
-        log::warn!("T3Bot couldn't update: {error}");
+        log::warn!("GucciBot couldn't update: {error}");
         return updates.set(&app, Stage::Ready { update, bytes });
     }
     journal::closing(UPDATING);

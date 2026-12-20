@@ -7,9 +7,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use serde_json::{Value, json};
-use support::{Request, TestServer, image};
-use t3bot_core::{
+use guccibot_core::{
     Error,
     brain::{self, Brain, Context, Ending, Event, Heard, Input, Interruption, Kind, Line},
     brain_model::BrainModel,
@@ -22,6 +20,8 @@ use t3bot_core::{
     vault::SecretName,
     watcher::News,
 };
+use serde_json::{Value, json};
+use support::{Request, TestServer, image};
 
 type Answer = Option<(u16, &'static str, String)>;
 
@@ -33,7 +33,7 @@ fn bot(server: &TestServer) -> Brain {
 fn make(server: &TestServer, t3: std::path::PathBuf, thread: Option<&str>, folder: std::path::PathBuf) -> Brain {
     let mut client = T3Client::new(Some(t3)).unwrap();
     client.connection = Some(server.connection());
-    Brain::new(client, model(), thread.map(String::from), Some(brain::lesson("")), "T3Bot", "", folder)
+    Brain::new(client, model(), thread.map(String::from), Some(brain::lesson("")), "GucciBot", "", folder)
 }
 
 fn model() -> BrainModel {
@@ -122,7 +122,7 @@ async fn earlier_pages_join_split_replies_and_skip_activity_without_repeating_th
                 {"type":"assistant_message","position":7,"runId":"a","text":"First answer"}
             ]), 5),
             Some(5) => (json!([
-                {"type":"user_message","position":1,"runId":"setup","text":"You are T3Bot, a voice assistant that runs tests."},
+                {"type":"user_message","position":1,"runId":"setup","text":"You are GucciBot, a voice assistant that runs tests."},
                 {"type":"assistant_message","position":2,"runId":"setup","text":"Ready."},
                 {"type":"user_message","position":4,"runId":"a","text":"First"}
             ]), 1),
@@ -173,7 +173,7 @@ async fn empty_and_stalled_pages_stop_even_when_the_server_claims_more() {
             return None;
         }
         let items = json!([
-            {"type":"user_message","position":2,"runId":"r","text":"You are T3Bot, a voice assistant that runs tests."},
+            {"type":"user_message","position":2,"runId":"r","text":"You are GucciBot, a voice assistant that runs tests."},
             {"type":"assistant_message","position":3,"runId":"r","text":"Ready."}
         ]);
         result(json!({"thread":{"status":"completed"},"items":items,"earlierPosition":2,"hasMore":true}))
@@ -186,7 +186,7 @@ async fn empty_and_stalled_pages_stop_even_when_the_server_claims_more() {
 
 #[tokio::test]
 async fn a_page_can_hold_one_oversized_turn_and_the_previous_provider_ends_with_the_switch() {
-    use t3bot_core::handoff::{PROBLEM, Part, Past};
+    use guccibot_core::handoff::{PROBLEM, Part, Past};
     let server = TestServer::scripted(|request| {
         if request.tool() != "t3_thread_read" {
             return None;
@@ -256,7 +256,7 @@ async fn typed_messages_forward_without_transcription_warning() {
     bot.tell(&target, "First\nsecond", &Input::Typed(vec![])).await.unwrap();
     bot.tell(&target, "Voice", &Input::Spoken).await.unwrap();
     bot.tell(&target, "Image", &Input::Typed(vec![image("one")])).await.unwrap();
-    let warning = "(Spoken by the user. T3Bot wrote it down and passed it on, so a word may be wrong.)";
+    let warning = "(Spoken by the user. GucciBot wrote it down and passed it on, so a word may be wrong.)";
     assert_eq!(messages(&server), ["First\nsecond", &format!("Voice\n\n{warning}"), "Image"]);
     let sent = server.sends();
     assert_eq!(sent[2].tool(), "t3_thread_send_attachments");
@@ -369,7 +369,7 @@ async fn the_bot_hears_who_is_meant_by_a_tag_and_the_transcript_does_not_show_it
     bot.ask(text, &Input::Typed(vec![]), context(), |_| ()).await.unwrap();
     bot.ask("@Max hi", &Input::Spoken, context(), |_| ()).await.unwrap();
     bot.ask("Ask Scout", &Input::Spoken, context(), |_| ()).await.unwrap();
-    bot.ask("Are you there, @T3Bot?", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    bot.ask("Are you there, @GucciBot?", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
     bot.receive("Ask @Max, or do it yourself, @Scout", "Coach", "Scout", &[&Profile::new("Coach", "Fable"), &max], None, &[])
         .await
         .unwrap();
@@ -381,12 +381,12 @@ async fn the_bot_hears_who_is_meant_by_a_tag_and_the_transcript_does_not_show_it
     assert_eq!(sent[0], format!("{text}{typed}\n\n{along}\n\n{tags}"));
     assert_eq!(sent[1], format!("@Max hi\n\n{along}\n\n[Tagged bots]\nThe user {about}\n- @Max: the bot named Max"));
     assert_eq!(sent[2], format!("Ask Scout\n\n{along}"));
-    assert_eq!(sent[3], format!("Are you there, @T3Bot?\n\n[Tagged bots]\nThe user {about}\n- @T3Bot: you"));
+    assert_eq!(sent[3], format!("Are you there, @GucciBot?\n\n[Tagged bots]\nThe user {about}\n- @GucciBot: you"));
     let passed_on = "[Message from another bot]\nCoach: Ask @Max, or do it yourself, @Scout\n\n[Your name]\nScout\n\n[Other bots]\n- Coach\n- Max";
     let tags = format!("[Tagged bots]\nCoach {about}\n- @Max: the bot named Max\n- @Scout: you");
     assert_eq!(sent[4], format!("{passed_on}\n\n{tags}"));
     let turns: Vec<_> = sent.iter().enumerate().map(|(turn, sent)| message("user", &turn.to_string(), sent)).collect();
-    let shown = [text, "@Max hi", "Ask Scout", "Are you there, @T3Bot?", "Coach sent: “Ask @Max, or do it yourself, @Scout”"];
+    let shown = [text, "@Max hi", "Ask Scout", "Are you there, @GucciBot?", "Coach sent: “Ask @Max, or do it yourself, @Scout”"];
     assert_eq!(texts(&brain::lines(&turns, |_| vec![])), shown);
 }
 
@@ -655,7 +655,7 @@ fn history_reads_as_one_line_per_message() {
     );
     assert_eq!(texts(&lines), ["Start it", "I'll start [it](t3-thread://x).", "Done.", "Thanks"]);
     assert_eq!(
-        lines.iter().map(|line| line.kind == t3bot_core::brain::Kind::User).collect::<Vec<_>>(),
+        lines.iter().map(|line| line.kind == guccibot_core::brain::Kind::User).collect::<Vec<_>>(),
         [true, false, false, true]
     );
 }
@@ -916,7 +916,7 @@ fn a_bot_asks_for_a_secret_by_its_name_with_a_line() {
 #[tokio::test]
 async fn what_became_of_a_secret_is_told_to_the_bot_and_shown_as_a_note() {
     let server = TestServer::start().await;
-    bot(&server).hear("Saved GITHUB_TOKEN securely.", "T3Bot", Heard::Vault, |_| ()).await.unwrap();
+    bot(&server).hear("Saved GITHUB_TOKEN securely.", "GucciBot", Heard::Vault, |_| ()).await.unwrap();
     let told = messages(&server).pop().unwrap();
     assert_eq!(told, "[From the Vault]\nSaved GITHUB_TOKEN securely.");
     let lines = brain::lines(&[message("user", "r", &told), message("assistant", "r", "Thanks.")], |_| vec![]);
@@ -1087,7 +1087,7 @@ async fn an_answer_carries_on_when_the_sign_in_runs_out() {
     assert!(bot.is_signed_out());
     bot.use_connection(None);
     assert!(!bot.is_signed_out());
-    bot.receive("Hi", "Max", "T3Bot", &[], None, &[]).await.unwrap();
+    bot.receive("Hi", "Max", "GucciBot", &[], None, &[]).await.unwrap();
     assert_eq!(server.sends().len(), 1);
     assert_eq!(commands(&t3).iter().filter(|command| *command == "thread send chat").count(), 1);
 }
@@ -1097,7 +1097,7 @@ async fn an_answer_carries_on_when_the_sign_in_runs_out() {
 async fn a_message_from_another_bot_is_not_sent_again_either() {
     let (server, t3, folder) = expiring().await;
     let bot = make(&server, t3.clone(), Some("chat"), folder.path().into());
-    assert_eq!(bot.receive("Hi", "Max", "T3Bot", &[], None, &[]).await.unwrap().text, "One moment. Here it is.");
+    assert_eq!(bot.receive("Hi", "Max", "GucciBot", &[], None, &[]).await.unwrap().text, "One moment. Here it is.");
     assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
 }
 
@@ -1197,7 +1197,7 @@ async fn asking() -> TestServer {
         }
         ("t3_pending_request", Some("list")) => result(json!({"requestIds": ["r1"]})),
         ("t3_pending_request", Some("read")) => result(json!({"questions": [{
-            "id": "q1", "header": "Windows", "question": "Open T3Bot's windows for about three minutes?",
+            "id": "q1", "header": "Windows", "question": "Open GucciBot's windows for about three minutes?",
             "options": [{"label": "Yes", "description": "Go ahead"}, {"label": "No", "description": "Not now"}],
             "multiSelect": false,
         }]})),
@@ -1230,7 +1230,7 @@ async fn news_of_a_question_on_another_machine_reads_it_out_with_what_it_takes_t
     bot(&server).announce(&news, |_| ()).await.unwrap();
     let told = messages(&server).pop().unwrap();
     let expected = "\"Light and dark mode toggle\" [toggle on mac]. It is waiting for the user's answer in T3 Code \
-                    (threadId toggle, environmentId mac).\nrequestId r1:\n- \"Open T3Bot's windows for about three minutes?\" \
+                    (threadId toggle, environmentId mac).\nrequestId r1:\n- \"Open GucciBot's windows for about three minutes?\" \
                     (question id \"q1\"). Options: Yes; No.";
     assert!(told.contains(expected), "{told}");
     let asked = server.calls("t3_pending_request");
@@ -1283,7 +1283,7 @@ async fn a_bot_asked_by_another_answers_with_the_turn_its_background_work_wakes(
 #[tokio::test]
 async fn another_bot_reads_this_ones_latest_messages_and_what_it_is_doing_without_sending_anything() {
     let items = json!([
-        {"type": "user_message", "runId": "r0", "text": "You are T3Bot, a voice assistant that runs T3 Code for the user."},
+        {"type": "user_message", "runId": "r0", "text": "You are GucciBot, a voice assistant that runs T3 Code for the user."},
         {"type": "assistant_message", "runId": "r0", "text": "Ready."},
         {"type": "user_message", "runId": "r1", "text": "[Message from another bot]\nOverlord: Research Hex.\n\n[Your name]\nScout"},
         {"type": "assistant_message", "runId": "r1", "text": "(send Overlord)\nHex has no open mic."},
@@ -1331,7 +1331,10 @@ fn display_keeps_code_and_long_forwards_separate_from_speech() {
     let rows = brain::lines(&[message("assistant", "1", &text)], |_| vec![]);
     assert_eq!(texts(&rows), [code, body.trim()]);
     assert_eq!(rows[1].kind, brain::Kind::Sent("Potato".into()));
-    assert_eq!(t3bot_core::speech_text::spoken(&orders::read(&text, true).speech), "Try this. I left some code in the thread.");
+    assert_eq!(
+        guccibot_core::speech_text::spoken(&orders::read(&text, true).speech),
+        "Try this. I left some code in the thread."
+    );
 }
 
 #[tokio::test]

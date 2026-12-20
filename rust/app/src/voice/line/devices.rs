@@ -168,13 +168,13 @@ fn tell(lost: Lost) -> impl FnMut(cpal::Error) {
 const NO_MICROPHONE: &str = "I can't find a microphone.";
 
 fn no_microphone(error: cpal::Error) -> String {
-    log::warn!("T3Bot couldn't open the microphone: {error}");
+    log::warn!("GucciBot couldn't open the microphone: {error}");
     match error.kind() {
         ErrorKind::DeviceNotAvailable => NO_MICROPHONE,
         ErrorKind::DeviceBusy => "Another app is using the microphone.",
         // "Access denied", which is what Windows says when its privacy settings keep apps from the microphone.
         _ if error.to_string().contains("os error -2147024891") => {
-            "Windows doesn't let T3Bot use the microphone. Allow it in the microphone settings."
+            "Windows doesn't let GucciBot use the microphone. Allow it in the microphone settings."
         }
         _ => "I couldn't open the microphone.",
     }

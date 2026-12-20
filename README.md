@@ -1,40 +1,40 @@
-# T3Bot
+# GucciBot
 
-Talk to [T3 Code](https://github.com/pingdotgg/t3code) by voice or type in the chat. T3Bot starts
+Talk to [T3 Code](https://github.com/pingdotgg/t3code) by voice or type in the chat. GucciBot starts
 threads, checks on your agents and tells you what's going on.
 
-T3Bot is an independent project. It is not made or endorsed by the T3 Code team.
+GucciBot is an independent project. It is not made or endorsed by the T3 Code team.
 
 ## Install it with your coding agent
 
-Paste this into Claude Code, T3 Code or another coding agent on the computer where you want T3Bot:
+Paste this into Claude Code, T3 Code or another coding agent on the computer where you want GucciBot:
 
 ```text
-Install T3Bot for me from the latest release of https://github.com/CameeronS/t3bot. Ask before you install
+Install GucciBot for me from the latest release of https://github.com/CameeronS/t3bot. Ask before you install
 anything, and never click, type or approve anything in my place: tell me what to do instead.
 
-1. Check this computer: T3Bot runs on an Apple silicon Mac with macOS 15 or later, and on 64-bit Windows 10 or 11.
+1. Check this computer: GucciBot runs on an Apple silicon Mac with macOS 15 or later, and on 64-bit Windows 10 or 11.
    If it's neither, stop and tell me.
 2. Check that T3 Code is installed and its `t3` command works (`t3 --version`; on a Mac it may be in ~/.t3/bin).
    If not, stop and tell me to install T3 Code from https://github.com/pingdotgg/t3code and set up a provider first.
 3. Find the newest release at https://api.github.com/repos/CameeronS/t3bot/releases/latest: its version is
    `tag_name`, and its files are under `assets`. No GitHub account is needed. Tell me which version you'll install
-   and where, and wait for my OK. If T3Bot is running, ask me to quit it.
+   and where, and wait for my OK. If GucciBot is running, ask me to quit it.
 4. In a new empty temporary folder, download it:
-   - Mac: curl -fL -o T3Bot-mac.zip https://github.com/CameeronS/t3bot/releases/latest/download/T3Bot-mac.zip
+   - Mac: curl -fL -o GucciBot-mac.zip https://github.com/CameeronS/t3bot/releases/latest/download/GucciBot-mac.zip
    - Windows (PowerShell): the asset whose name ends in `-setup.exe`, e.g.
      $a = (Invoke-RestMethod https://api.github.com/repos/CameeronS/t3bot/releases/latest).assets |
        Where-Object name -like '*-setup.exe'; Invoke-WebRequest $a.browser_download_url -OutFile $a.name
 5. Install it:
-   - Mac: unzip with `ditto -x -k T3Bot-mac.zip .`, move T3Bot.app to /Applications (replacing an older one),
-     then `xattr -dr com.apple.quarantine /Applications/T3Bot.app`, because the app isn't notarized by Apple yet.
-     Open it with `open /Applications/T3Bot.app`.
+   - Mac: unzip with `ditto -x -k GucciBot-mac.zip .`, move GucciBot.app to /Applications (replacing an older one),
+     then `xattr -dr com.apple.quarantine /Applications/GucciBot.app`, because the app isn't notarized by Apple yet.
+     Open it with `open /Applications/GucciBot.app`.
    - Windows: run the installer with `Start-Process -Wait` in PowerShell. It installs for this user only, without
      administrator rights. If Windows shows "Windows protected your PC", tell me to click "More info" and then
-     "Run anyway", because the installer isn't signed yet. Then start T3Bot through Explorer, so it stays open
-     after your command ends: explorer.exe "$env:LOCALAPPDATA\T3Bot\t3bot.exe"
+     "Run anyway", because the installer isn't signed yet. Then start GucciBot through Explorer, so it stays open
+     after your command ends: explorer.exe "$env:LOCALAPPDATA\GucciBot\guccibot.exe"
 6. Delete the downloaded files, then tell me what to expect: the first start downloads a few hundred MB of speech
-   models, then T3Bot asks for the microphone (I should allow it) and says how to hold the hotkey to talk
+   models, then GucciBot asks for the microphone (I should allow it) and says how to hold the hotkey to talk
    (Control-Option-Space on a Mac, Ctrl+Alt+Space on Windows). Typing works without a microphone.
 ```
 
@@ -47,7 +47,7 @@ T3 Code running with at least one provider set up.
 
 ```sh
 ./scripts/build-app.sh
-open build/T3Bot.app
+open build/GucciBot.app
 ```
 
 That's the app in `rust`, which also runs on Windows. The first Swift app, in `Sources`, still builds with
@@ -56,15 +56,15 @@ starts with the Swift app's settings and keeps its own in that folder's `setting
 
 The first launch downloads about 550 MB of speech models and asks for microphone access.
 If you decline, you can still type and attach images. Allow access in System Settings and
-reopen T3Bot when you want to use voice.
+reopen GucciBot when you want to use voice.
 
-- **Hold Control-Option-Space** in any app to talk directly to T3Bot. Release the keys to send
-  what you said. Press the hotkey while T3Bot is answering to interrupt it.
+- **Hold Control-Option-Space** in any app to talk directly to GucciBot. Release the keys to send
+  what you said. Press the hotkey while GucciBot is answering to interrupt it.
   Tap it twice to talk without holding it; tap again to send. Escape calls a recording off.
 - **Click the microphone in the message box** to dictate. Words appear as you speak. Click the
-  checkmark to keep them in your draft, or × to cancel. T3Bot transcribes on your Mac.
+  checkmark to keep them in your draft, or × to cancel. GucciBot transcribes on your Mac.
   Click the up arrow or press Return when you're ready to send.
-- **Type a message** and press Return to send. Shift-Return adds a line. T3Bot reads replies and news
+- **Type a message** and press Return to send. Shift-Return adds a line. GucciBot reads replies and news
   aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
   the hotkey. Unsent drafts stay with their bot while you switch.
   With bots on Claude Code or Codex, type `/` to pick one of your skills and run it.
@@ -76,7 +76,7 @@ Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. 
 voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the
 current bot's name, job, icon, brain and local voice. **Vault** lists the secrets your bots can use without seeing
 them, such as API keys, and replaces or forgets them. See [the Vault](rust/README.md#the-vault). Closing the window
-leaves T3Bot running.
+leaves GucciBot running.
 
 ### Schedule a bot task
 
@@ -84,7 +84,7 @@ leaves T3Bot running.
 under **Settings → General → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
 "Janitor, run the free-disk-space skill every hour" and confirm the readback.
 
-T3Bot must be running and the computer awake. A task skips missed runs and pauses if a command needs
+GucciBot must be running and the computer awake. A task skips missed runs and pauses if a command needs
 approval. Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. Open **Rounds** to see the last report.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
@@ -102,7 +102,7 @@ longer and use more credits. **Audio format** also offers uncompressed 24 kHz PC
 
 The key is stored in macOS Keychain or Windows Credential Manager. Turn off **Use ElevenLabs** to
 return to each bot's local voice. **Edit** lets you change the voice ID, replace the key or choose
-**Forget key**. If streaming fails, T3Bot uses local speech and shows the problem in Settings.
+**Forget key**. If streaming fails, GucciBot uses local speech and shows the problem in Settings.
 Choose **Retry** to re-enable streaming.
 
 ### Use Gmail
@@ -122,24 +122,24 @@ Make your own Google client first. You do this once:
    after seven days.
 5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file. Keep that file to yourself,
    and out of any repository.
-6. In T3Bot, open **Settings → General → Gmail**, choose **Connect…** and pick the file. Your browser opens.
+6. In GucciBot, open **Settings → General → Gmail**, choose **Connect…** and pick the file. Your browser opens.
 7. Google warns that it hasn't verified the app, because it's your own. Choose **Advanced**, go on to it, and allow both
    reading and sending.
 
-T3Bot keeps the sign-in in macOS Keychain or Windows Credential Manager. It doesn't need the file again.
+GucciBot keeps the sign-in in macOS Keychain or Windows Credential Manager. It doesn't need the file again.
 
 Then ask a bot: "What did Anna write about Friday?" or "Tell Anna I'll be there at ten." The answer appears in the chat.
 An email appears there with its recipients, subject and message, and only goes out when you click **Send**. To change it, ask
-for another one. T3Bot can't archive, label or delete mail.
+for another one. GucciBot can't archive, label or delete mail.
 
-To hear about new mail, add an address, a domain or a kind of mail under **Gmail** in Settings. T3Bot looks every four minutes
-while it runs, and only for what you added. Answers, unsent emails and new mail are gone when you quit T3Bot.
+To hear about new mail, add an address, a domain or a kind of mail under **Gmail** in Settings. GucciBot looks every four minutes
+while it runs, and only for what you added. Answers, unsent emails and new mail are gone when you quit GucciBot.
 
 ### Hands-free calls
 
 Click the **Hands-free** phone beside the bot’s name to start a call while keeping the chat open.
 The waveform, mute button and red end-call button appear in the header. You can still type and
-attach images during a call. T3Bot replies when you pause, and you can talk over it to cut in.
+attach images during a call. GucciBot replies when you pause, and you can talk over it to cut in.
 "Mm-hm" and "okay" don't stop it. Hands-free turns off after five quiet minutes and is always off
 when the app starts.
 
@@ -152,18 +152,18 @@ When the call ends, you're with the bot whose chat is open.
 The microphone button mutes your end while you listen or type. The red phone ends the call.
 If you minimize while idle, the green phone starts a call. Minimizing alone starts nothing.
 With **Keep microphone ready** on in Settings, the microphone stays open while you're at the computer, so the
-hotkey catches your first word. Until you press it, T3Bot only holds the last half second in memory. Mute closes it.
-The small x hides the bar, also during a call, which goes on. It's back the next time you leave T3Bot for another app.
+hotkey catches your first word. Until you press it, GucciBot only holds the last half second in memory. Mute closes it.
+The small x hides the bar, also during a call, which goes on. It's back the next time you leave GucciBot for another app.
 
 ### Run bots with Claude Code or Codex
 
 Your bots run in T3 Code unless you choose otherwise. In **Settings → General → Bots**, **Run bots with** can run them
 straight on the Claude Code or Codex on this computer instead.
 
-- Install Claude Code or Codex and sign in to it in a terminal first. T3Bot uses that sign-in and never reads or keeps it.
+- Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
 - You still need T3 Code. Threads your bots start run there, and the bots need the
   [direct connection](#make-it-fast) to see and start them.
-- When a bot wants to do anything besides use T3 Code and the web, T3Bot shows you the exact request with **Deny**,
+- When a bot wants to do anything besides use T3 Code and the web, GucciBot shows you the exact request with **Deny**,
   **Always allow** and **Allow once**. Deny keeps the bot from asking for the same until you write to it again. Always
   allow saves a rule in the bot's **Rules**, where you can switch it off or remove it. With Codex, bots can't run commands
   themselves.
@@ -179,15 +179,15 @@ straight on the Claude Code or Codex on this computer instead.
 ### Talk to your threads
 
 Call a thread by its title, by a nickname, or just describe it. Try "tell the login thread to add tests".
-T3Bot passes your words on as your own message, and keeps talking to that thread until you talk to
-T3Bot itself again or 15 minutes pass between voice turns. The floating bar names whoever you're talking to. Pick **Threads** in the composer to change destinations
+GucciBot passes your words on as your own message, and keeps talking to that thread until you talk to
+GucciBot itself again or 15 minutes pass between voice turns. The floating bar names whoever you're talking to. Pick **Threads** in the composer to change destinations
 or return to your bot. If you send a message with images to a thread, the images go with it.
 
 - **Nicknames:** say "call that thread Bob". This changes the thread's title in T3 Code.
-- **Answers:** T3Bot speaks up with a short version when the thread finishes or needs you. Say "let me
+- **Answers:** GucciBot speaks up with a short version when the thread finishes or needs you. Say "let me
   know when it's done" to wait for any other thread. You can turn speaking up off in settings. The answer goes to the
   chat of the bot that started the thread, whichever chat you have open.
-- **Questions:** when a thread asks you something in T3 Code, T3Bot reads out the question and its options,
+- **Questions:** when a thread asks you something in T3 Code, GucciBot reads out the question and its options,
   and passes your spoken answer back to it. Approvals still need a click in T3 Code.
 - **Your other bots:** ask "what is Scout up to?" and your bot reads Scout's latest messages and tells you.
   Reading changes nothing in Scout's conversation.
@@ -199,7 +199,7 @@ or return to your bot. If you send a message with images to a thread, the images
 ### Make it yours
 
 Say "call yourself Max, and find a fox for your icon". The brain finds a picture, usually on
-[Iconify](https://iconify.design) or elsewhere on the web, or draws one, and T3Bot wears it in its window and in the Dock
+[Iconify](https://iconify.design) or elsewhere on the web, or draws one, and GucciBot wears it in its window and in the Dock
 while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
 or use settings, to undo it.
 
@@ -208,12 +208,12 @@ Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to c
 ### Give a bot rules
 
 The **Rules** button above the chat opens the bot's rules. Add one there, or say "from now on, never push to main" and
-say yes when T3Bot asks. Rules count when the bot is about to do something, not with every message. There are three
+say yes when GucciBot asks. Rules count when the bot is about to do something, not with every message. There are three
 kinds:
 
 - **Remember**, such as "Speak in short sentences" or "Never push to main". The bot keeps these in mind and uses them
   when they matter. It hears them at the start of each conversation and whenever they change.
-- **Ask first**, such as "Ask before releasing". When the bot runs on Claude Code or Codex, T3Bot asks you before an
+- **Ask first**, such as "Ask before releasing". When the bot runs on Claude Code or Codex, GucciBot asks you before an
   action that matches, even if something else would allow it.
 - **Allow automatically**, such as "Run the tests without asking". A matching action goes ahead without asking, unless
   an Ask first rule matches. A quick model decides what matches, so it's a judgment, not a guarantee. What you chose
@@ -241,7 +241,7 @@ Change its icon or upload an image later in **Settings → Bot Profile**.
 The sidebar lists your bots. In a narrow window, the sidebar button opens the list as a menu.
 Click a face or say "let me talk to Max" to
 switch. Hover over a name to see the bot's job. Choose **New Bot** to add one, or
-right-click a bot to move or delete it. You can also say "delete Max and Chef". T3Bot asks whether you're sure and
+right-click a bot to move or delete it. You can also say "delete Max and Chef". GucciBot asks whether you're sure and
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
@@ -259,12 +259,12 @@ change it. Right-click it to turn a group into a team, or to ungroup the bots.
 ### Read older messages
 
 Scroll to the top of a chat and choose **Load earlier**. The message you were reading stays in place.
-When you return to a bot, T3Bot shows the latest page saved on this computer while it checks for new replies.
+When you return to a bot, GucciBot shows the latest page saved on this computer while it checks for new replies.
 The saved page includes text and image counts. It leaves out image previews.
 
 - **T3 Code** can read back to the start of the thread when connected through **Settings**.
   The `t3` command alone can only return the latest messages.
-- **Claude Code and Codex** can show the history T3Bot saved locally when it ran them directly.
+- **Claude Code and Codex** can show the history GucciBot saved locally when it ran them directly.
   While either runs the bot, the T3 Code portion is limited to the local copy, up to 400 messages.
   Switch back to T3 Code and connect to read further.
 
@@ -273,7 +273,7 @@ Reading older messages leaves the agent's context and compaction alone.
 ### Make it fast
 
 For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
-`t3 auth pairing create --ttl 5m` and pick **Full access**, which T3Bot needs to message its own thread. It
+`t3 auth pairing create --ttl 5m` and pick **Full access**, which GucciBot needs to message its own thread. It
 then talks to T3 Code directly instead of launching the `t3` command for every step, and checks all your
 linked machines while you're still talking. The approval lasts 30 days. You can remove it in T3 Code
 under Settings, Sharing & access. Local voice and text chat also work without it.
@@ -287,7 +287,7 @@ Open **Settings → Bot Profile → Notion** for a local bot. Access starts **Of
   the password field. The bot can search titles and read pages. It has no Calendar access.
 - [**Whole Notion**](rust/docs/notion/whole.png). Sign in through [Notion MCP](https://developers.notion.com/guides/mcp/build-mcp-client).
   This grants your workspace access, including [connected calendars](https://developers.notion.com/guides/mcp/tools-calendars-reference).
-  T3Bot supports search, reads, creating and renaming pages, listing calendars and events, and creating or
+  GucciBot supports search, reads, creating and renaming pages, listing calendars and events, and creating or
   editing one event at a time. Event changes may send invitations. Delete, move and cancellation are disabled.
 
 Type `/notion find project notes` directly to the bot. Review the exact request and choose **Approve once**
@@ -295,7 +295,7 @@ or **Cancel**. Results open as untrusted text outside chat. To read a search res
 followed by its page ID. The model sees your request and its proposal, so keep secrets out of both.
 
 **Disconnect** removes the local credential from Keychain or Windows Credential Manager. Revoke access
-in Notion too if needed. These controls cover T3Bot's connection only. Commands, other bots, shared history,
+in Notion too if needed. These controls cover GucciBot's connection only. Commands, other bots, shared history,
 T3 threads and external agents can independently access or relay data. They are not sandboxed.
 
 ## How it works
@@ -313,24 +313,24 @@ memory. After you quit, the chat shows how many images were attached.
 ## Good to know
 
 - **The brain has full access.** Threads started by the `t3` command run in T3 Code's full access
-  mode. T3Bot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
+  mode. GucciBot tells the brain to ask before anything destructive, but that is an instruction, not a lock.
   Deleting bots by voice is stricter: the app itself asks you, and a message from another bot can't answer for you.
 - **Hands-free hears the whole room.** Speech from a TV or another person goes to the brain as text too. The
   brain is told to ignore what isn't meant for it, but it can guess wrong. With a TV on, press
   **Microphone Mode…** in settings and pick Voice Isolation, or use the hotkey instead.
-- **It doesn't hear itself.** In hands-free mode macOS removes T3Bot's voice from the microphone. A little can
-  still get through, so T3Bot also ignores anything too faint to be you or that matches its own words.
+- **It doesn't hear itself.** In hands-free mode macOS removes GucciBot's voice from the microphone. A little can
+  still get through, so GucciBot also ignores anything too faint to be you or that matches its own words.
 - **Your bots live in T3 Code too.** Each one is a T3 Code thread with its own name and face, in a group
   called Bots. T3 Code shows a project's icon next to a thread, so each bot gets a small project for it.
-  Move a chat out of the group if you like, and T3Bot leaves it there. This needs the direct connection.
+  Move a chat out of the group if you like, and GucciBot leaves it there. This needs the direct connection.
 - **It tidies up speech.** The brain fixes misheard words and identifies forwarded speech as a
   transcription. For typed messages, it is asked to preserve your wording. The chat shows what it sent.
 - **The brain travels light.** Claude loads every plugin and connector each time it wakes, which made
-  replies slow. T3Bot turns them off for its own thread only. Threads it starts for you still have them.
+  replies slow. GucciBot turns them off for its own thread only. Threads it starts for you still have them.
 - **Waking up costs a little.** T3 Code puts a quiet thread to sleep after two minutes. When you start
-  talking again, T3Bot sends it a tiny message so it's awake by the time you finish.
+  talking again, GucciBot sends it a tiny message so it's awake by the time you finish.
 - The Swift app records how long each reply took, never what was said, in
-  `~/Library/Application Support/T3Bot/timings.log`.
+  `~/Library/Application Support/GucciBot/timings.log`.
 - English only for now.
 - The brain list comes from files T3 Code keeps in `~/.t3/caches`. They aren't a public interface,
   so a T3 Code update could break the list.
@@ -342,19 +342,19 @@ The Rust app has its own README in `rust`. For the Swift app:
 ```sh
 swift test
 ./scripts/build-swift-app.sh
-build/T3Bot.app/Contents/MacOS/T3Bot --self-test "What's running right now?"
+build/GucciBot.app/Contents/MacOS/GucciBot --self-test "What's running right now?"
 ```
 
 The self-test runs the whole loop with no microphone or sound, using a real T3 Code thread. Set
-`T3BOT_MODEL=codex/gpt-6.1-terra` to try another brain, or add `--no-brain` to test only the speech parts.
+`GUCCIBOT_MODEL=codex/gpt-6.1-terra` to try another brain, or add `--no-brain` to test only the speech parts.
 `--call` plays a whole hands-free call, with interruptions, over a pretend line, and `--call --bots` makes and
 switches bots in one. `--line` is the one test
 that uses the real microphone and speakers: it talks out loud and checks that it doesn't interrupt itself.
-`swift run T3Bot --snapshot some/folder` renders the chat, bot picker, settings and call bar in
+`swift run GucciBot --snapshot some/folder` renders the chat, bot picker, settings and call bar in
 light and dark appearances without registering a hotkey or contacting T3 Code. Put an optional
 `image.png` or `icon.png` in the folder first to preview an attachment or custom bot icon.
 
 ## License
 
-T3Bot is MIT licensed. Phonon 31M is Apache 2.0, Parakeet is CC BY 4.0 and Silero VAD is MIT. They are
+GucciBot is MIT licensed. Phonon 31M is Apache 2.0, Parakeet is CC BY 4.0 and Silero VAD is MIT. They are
 downloaded, not included.

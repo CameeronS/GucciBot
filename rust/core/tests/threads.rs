@@ -10,11 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jiff::{SignedDuration, Timestamp};
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
-use support::{Request, TestServer};
-use t3bot_core::{
+use guccibot_core::{
     Error,
     brain_model::BrainModel,
     client::Snapshot,
@@ -28,6 +24,10 @@ use t3bot_core::{
     tag,
     watcher::{self, News, Watch, Watcher},
 };
+use jiff::{SignedDuration, Timestamp};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use support::{Request, TestServer};
 
 fn decoded<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).unwrap()
@@ -421,7 +421,7 @@ fn the_question_names_every_bot_and_ends_with_it() {
 #[test]
 fn work_a_bot_starts_goes_with_its_project() {
     let group = |id: &str, name: &str| Some(Group { id: id.into(), name: name.into(), icon: None });
-    let (bots, potato, app, side) = (group("b", "Bots"), group("p", "Potato"), group("a", "T3Bot"), group("s", "Side"));
+    let (bots, potato, app, side) = (group("b", "Bots"), group("p", "Potato"), group("a", "GucciBot"), group("s", "Side"));
     let made = |id: &str, group: &Option<Group>, by: &str, at: &str| StartedThread {
         thread_id: id.into(),
         project_id: "x".into(),
@@ -500,7 +500,7 @@ fn overview_says_what_is_running_where() {
     let now = time("2026-12-17T01:05:00Z");
     let machines = [(None, "This Mac"), (Some("e1"), "PC"), (Some("e2"), "VM")]
         .map(|(id, name)| Machine { id: id.map(String::from), name: name.into() });
-    let own = "/Users/me/Library/Application Support/T3Bot/bots/1";
+    let own = "/Users/me/Library/Application Support/GucciBot/bots/1";
     let states = HashMap::from([
         (
             "This Mac".to_string(),
@@ -870,7 +870,7 @@ async fn work_is_filed_with_its_project() {
             ("t3_thread_list", _) => answer(json!({"threads": []})),
             ("t3_project_list", _) => answer(json!({"projects": [
                 {"id": "app", "workspaceRoot": "/Users/me/app"}, {"id": "site", "workspaceRoot": "/Users/me/site"},
-                {"id": "own", "workspaceRoot": "C:\\Users\\me\\AppData\\Roaming\\T3Bot\\bots\\1"},
+                {"id": "own", "workspaceRoot": "C:\\Users\\me\\AppData\\Roaming\\GucciBot\\bots\\1"},
             ]})),
             _ => None,
         }

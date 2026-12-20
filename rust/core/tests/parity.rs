@@ -1,21 +1,21 @@
 //! Holds the Rust code to what the Swift code answers. `rust/parity/record.sh` makes the recording.
-//! `T3BOT_GOLDEN` points at another one, such as a much longer one for a deep check.
+//! `GUCCIBOT_GOLDEN` points at another one, such as a much longer one for a deep check.
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, json};
-use t3bot_core::{
+use guccibot_core::{
     brain, client,
     deletion::{Answer, Deletion},
     manners,
     orders::{self, Order, ThreadRef},
     overview, roster, shelf, sign_in, speech_text, voices, watcher,
 };
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
-    let file = std::env::var("T3BOT_GOLDEN").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/golden.json").into());
+    let file = std::env::var("GUCCIBOT_GOLDEN").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/golden.json").into());
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 });
 const NOW: Timestamp = Timestamp::constant(1_797_500_000, 0);

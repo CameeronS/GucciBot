@@ -9,6 +9,10 @@ use std::{
     time::Duration,
 };
 
+use guccibot_core::{
+    Error, Result,
+    roster::{Appearance, COLORS, Profile, SHAPES},
+};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage, imageops::FilterType};
 use resvg::{
     tiny_skia::{
@@ -19,17 +23,13 @@ use resvg::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use t3bot_core::{
-    Error, Result,
-    roster::{Appearance, COLORS, Profile, SHAPES},
-};
 
 use super::settings::write_whole;
 
 /// What the bot writes to get its own face back.
 pub const ORIGINAL: &str = "original";
 
-/// The same artwork and palette as the web views. `app` is T3Bot's own face, for its icon.
+/// The same artwork and palette as the web views. `app` is GucciBot's own face, for its icon.
 #[derive(Deserialize)]
 struct Catalog {
     colors: [Swatch; COLORS],
@@ -76,7 +76,7 @@ fn draw_face(Face { y, body, shade, shine }: &Face, fill: &str, side: u32) -> Op
     Picture::open(svg.as_bytes())?.draw(side, Fit::Whole)
 }
 
-/// Draws T3Bot's own icon into the folder: icon.png for the Mac and icon.ico for Windows. Each size comes from the
+/// Draws GucciBot's own icon into the folder: icon.png for the Mac and icon.ico for Windows. Each size comes from the
 /// drawing itself, so the small ones stay sharp.
 #[cfg(debug_assertions)]
 pub fn make_app_icons(folder: &Path) -> std::io::Result<()> {
@@ -115,7 +115,7 @@ pub async fn get(place: &str, folders: &[PathBuf]) -> Result<Vec<u8>> {
 }
 
 async fn download(address: &str) -> Result<Vec<u8>> {
-    let http = reqwest::Client::builder().https_only(true).user_agent("T3Bot").timeout(Duration::from_secs(15));
+    let http = reqwest::Client::builder().https_only(true).user_agent("GucciBot").timeout(Duration::from_secs(15));
     let http = http.build().map_err(unusable)?;
     let mut response = http.get(address).send().await.map_err(unusable)?;
     if response.status() != 200 {

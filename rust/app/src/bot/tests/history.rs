@@ -33,7 +33,7 @@ async fn earlier_turns_appear_once_and_the_latest_page_survives_a_restart() {
     assert!(world.server.calls("t3_thread_read").iter().any(|call| call.args()["beforePosition"].is_number()));
 
     world.act(switch("first"));
-    world.wait("back to T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    world.wait("back to GucciBot", |view| name(view) == "GucciBot" && view.can_submit()).await;
     world.open();
     world.wait("reopened", View::can_submit).await;
     world.threads.held.lock().unwrap().push("paged".into());
@@ -55,7 +55,7 @@ async fn starting_over_does_not_show_the_saved_conversation_again() {
     world.act(Act::NewConversation);
     world.wait("a new chat", |view| view.can_submit() && view.lines.is_empty() && view.earlier.is_none()).await;
     world.act(switch("first"));
-    world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    world.wait("GucciBot", |view| name(view) == "GucciBot" && view.can_submit()).await;
     let before = world.views().len();
     world.act(switch("w"));
     world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
@@ -85,7 +85,7 @@ async fn retry_uses_the_same_cursor_and_a_late_page_cannot_land_in_another_chat(
     let loading = world.wait("retrying", |view| view.earlier == Some(Earlier::Loading)).await;
     assert_eq!(loading.lines, failed.lines);
     world.act(switch("first"));
-    world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    world.wait("GucciBot", |view| name(view) == "GucciBot" && view.can_submit()).await;
     world.threads.held.lock().unwrap().clear();
     let view = world.say("Hi").await;
     assert_eq!(texts(&view), ["Hi", "Yes."]);
@@ -102,7 +102,7 @@ async fn a_completed_reply_is_visible_while_its_thread_is_unavailable() {
     world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
     world.threads.held.lock().unwrap().push("main".into());
     world.act(switch("first"));
-    let view = world.wait("the saved reply", |view| name(view) == "T3Bot").await;
+    let view = world.wait("the saved reply", |view| name(view) == "GucciBot").await;
     world.threads.held.lock().unwrap().clear();
     assert_eq!(texts(&view), ["Status?", "Just finished."]);
 }
@@ -111,7 +111,7 @@ async fn a_completed_reply_is_visible_while_its_thread_is_unavailable() {
 async fn loading_another_chat_during_a_call_leaves_the_callers_lines_alone() {
     let world = long_chat().await;
     world.act(switch("first"));
-    world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    world.wait("GucciBot", |view| name(view) == "GucciBot" && view.can_submit()).await;
     world.act(Act::StartCall);
     let caller = world.wait("the call", |view| view.phase == Phase::Listening).await;
     world.act(switch("w"));
@@ -123,7 +123,7 @@ async fn loading_another_chat_during_a_call_leaves_the_callers_lines_alone() {
             view.glance.as_ref().and_then(|glance| glance.lines.as_ref()).is_some_and(|lines| lines.len() > recent.len())
         })
         .await;
-    assert_eq!(name(&older), "T3Bot");
+    assert_eq!(name(&older), "GucciBot");
     assert_eq!(older.lines, caller.lines);
     assert!(older.glance.unwrap().lines.unwrap().ends_with(&recent));
     world.act(switch("first"));

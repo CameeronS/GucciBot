@@ -1,4 +1,4 @@
-//! What happened in the app, in `logs/t3bot.log` in its folder, for finding out later why it closed or went wrong.
+//! What happened in the app, in `logs/guccibot.log` in its folder, for finding out later why it closed or went wrong.
 //!
 //! A line is written with `log::info!` and the like. Never log what the user or a bot says, a bot's job or a key: people
 //! send these files along with a bug report.
@@ -17,10 +17,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use guccibot_core::place;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use log::{Level, LevelFilter, Log, Metadata, Record, error, info, warn};
 use serde::{Deserialize, Serialize};
-use t3bot_core::place;
 use tauri::AppHandle;
 
 /// When a file is this big, the next one begins. All of them together stay under 10 MB.
@@ -47,7 +47,7 @@ impl Journal {
 
     /// The current file, or an older one, counting back from 1.
     fn path(&self, age: usize) -> PathBuf {
-        self.folder.join(if age == 0 { "t3bot.log".into() } else { format!("t3bot.{age}.log") })
+        self.folder.join(if age == 0 { "guccibot.log".into() } else { format!("guccibot.{age}.log") })
     }
 
     fn write(&self, line: &str) -> io::Result<()> {
@@ -81,7 +81,7 @@ impl Journal {
 impl Log for Journal {
     /// From the libraries only what went wrong.
     fn enabled(&self, about: &Metadata) -> bool {
-        about.level() <= if about.target().starts_with("t3bot") { Level::Info } else { Level::Warn }
+        about.level() <= if about.target().starts_with("guccibot") { Level::Info } else { Level::Warn }
     }
 
     fn log(&self, record: &Record) {
@@ -132,7 +132,7 @@ struct Run {
 enum Last {
     /// Closed the usual way, or there was none.
     Fine,
-    /// The whole computer went down, so it says nothing about T3Bot.
+    /// The whole computer went down, so it says nothing about GucciBot.
     ComputerStopped(Run),
     Died {
         run: Run,
@@ -162,11 +162,11 @@ fn last(folder: &Path, booted: Option<Timestamp>) -> Last {
 pub fn begin(app: &AppHandle) -> Option<&'static str> {
     let (folder, run) = (folder(), Run { version: version(app), pid: std::process::id(), started: Timestamp::now() });
     let kind = if cfg!(debug_assertions) { " (development)" } else { "" };
-    info!("T3Bot {}{kind} starts on {} {}, process {}", run.version, system(), std::env::consts::ARCH, run.pid);
+    info!("GucciBot {}{kind} starts on {} {}, process {}", run.version, system(), std::env::consts::ARCH, run.pid);
     let last = last(&folder, booted());
     let noted = fs::create_dir_all(&folder).and_then(|()| fs::write(marker(&folder), serde_json::to_vec(&run)?));
     if let Err(error) = noted {
-        warn!("T3Bot couldn't note that it's running: {error}");
+        warn!("GucciBot couldn't note that it's running: {error}");
     }
     let app = app.clone();
     let beat = move || {
@@ -180,19 +180,19 @@ pub fn begin(app: &AppHandle) -> Option<&'static str> {
     match last {
         Last::Fine => None,
         Last::ComputerStopped(run) => {
-            warn!("The computer stopped while T3Bot {} was open, started {}", run.version, local(run.started));
+            warn!("The computer stopped while GucciBot {} was open, started {}", run.version, local(run.started));
             None
         }
         Last::Died { run, last_seen } => {
             error!(
-                "T3Bot {} closed unexpectedly the last time. It was process {}, started {} and last seen {}. {}",
+                "GucciBot {} closed unexpectedly the last time. It was process {}, started {} and last seen {}. {}",
                 run.version,
                 run.pid,
                 local(run.started),
                 local(last_seen),
                 crash_report(run.started)
             );
-            Some("T3Bot closed unexpectedly last time. To see what happened, open the logs in Settings.")
+            Some("GucciBot closed unexpectedly last time. To see what happened, open the logs in Settings.")
         }
     }
 }
@@ -214,9 +214,9 @@ pub fn end() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         let why = CAUSE.lock().unwrap().take();
-        info!("T3Bot closes: {}", why.as_deref().unwrap_or("the system told it to, without saying why"));
+        info!("GucciBot closes: {}", why.as_deref().unwrap_or("the system told it to, without saying why"));
         if let Err(error) = fs::remove_file(marker(&folder())) {
-            warn!("T3Bot couldn't note that it closed: {error}");
+            warn!("GucciBot couldn't note that it closed: {error}");
         }
     });
 }
@@ -266,7 +266,7 @@ fn crash_report(since: Timestamp) -> String {
 fn newest_report(folder: &Path, since: SystemTime) -> Option<PathBuf> {
     let reports = fs::read_dir(folder).ok()?.flatten().filter(|it| {
         let name = it.file_name().to_string_lossy().to_lowercase();
-        name.starts_with("t3bot-") && name.ends_with(".ips")
+        name.starts_with("guccibot-") && name.ends_with(".ips")
     });
     let dated = reports.filter_map(|it| Some((it.metadata().ok()?.modified().ok()?, it.path())));
     dated.filter(|(at, _)| *at >= since).max().map(|(_, path)| path)
@@ -328,7 +328,7 @@ pub fn heed_quitting() {
         })
     };
     if !added {
-        warn!("T3Bot won't know which program tells it to quit");
+        warn!("GucciBot won't know which program tells it to quit");
     }
 }
 
@@ -402,7 +402,7 @@ mod tests {
         let mut files: Vec<_> = fs::read_dir(&journal.folder).unwrap().map(|it| it.unwrap()).collect();
         files.sort_by_key(|it| it.file_name());
         let names: Vec<_> = files.iter().map(|it| it.file_name().into_string().unwrap()).collect();
-        assert_eq!(names, ["t3bot.1.log", "t3bot.2.log", "t3bot.3.log", "t3bot.4.log", "t3bot.log"]);
+        assert_eq!(names, ["guccibot.1.log", "guccibot.2.log", "guccibot.3.log", "guccibot.4.log", "guccibot.log"]);
         assert!(files.iter().all(|it| it.metadata().unwrap().len() <= FULL));
     }
 
@@ -412,7 +412,7 @@ mod tests {
         for line in ["one\n", "two\n"] {
             Journal::new(folder.path().into()).write(line).unwrap();
         }
-        assert_eq!(fs::read_to_string(folder.path().join("t3bot.log")).unwrap(), "one\ntwo\n");
+        assert_eq!(fs::read_to_string(folder.path().join("guccibot.log")).unwrap(), "one\ntwo\n");
     }
 
     #[test]
@@ -457,19 +457,19 @@ mod tests {
             file.set_modified(now - Duration::from_secs(hours_ago * 3_600)).unwrap();
         };
         let found = || newest_report(folder.path(), now - Duration::from_secs(3 * 3_600));
-        report("T3Bot-old.ips", 5);
+        report("GucciBot-old.ips", 5);
         report("Safari-new.ips", 1);
         assert_eq!(found(), None);
-        report("T3Bot-first.ips", 2);
-        report("T3Bot-second.ips", 1);
-        assert_eq!(found(), Some(folder.path().join("T3Bot-second.ips")));
+        report("GucciBot-first.ips", 2);
+        report("GucciBot-second.ips", 1);
+        assert_eq!(found(), Some(folder.path().join("GucciBot-second.ips")));
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn it_knows_who_started_a_program() {
         let (name, parent) = program(std::process::id() as i32).unwrap();
-        assert!(name.starts_with("t3bot"), "{name}");
+        assert!(name.starts_with("guccibot"), "{name}");
         assert_eq!(parent, unsafe { libc::getppid() });
         assert!(booted().unwrap() < Timestamp::now());
         assert_eq!(asked_by(), None);

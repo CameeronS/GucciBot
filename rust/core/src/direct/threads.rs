@@ -65,8 +65,8 @@ impl Default for Limits {
     }
 }
 
-/// The bots' conversations, which T3Bot runs itself with an agent on this computer. They're kept on disk, so they can
-/// go on after a restart. The programs end with T3Bot. Every other thread is T3 Code's, and goes there.
+/// The bots' conversations, which GucciBot runs itself with an agent on this computer. They're kept on disk, so they can
+/// go on after a restart. The programs end with GucciBot. Every other thread is T3 Code's, and goes there.
 pub struct Direct {
     /// By their provider. A conversation stays with the one it began with.
     agents: Mutex<HashMap<&'static str, Arc<dyn Agent>>>,
@@ -169,7 +169,7 @@ struct State {
     counter: u64,
     /// What opens a program or follows one. Stopping these ends the programs.
     tasks: Vec<JoinHandle<()>>,
-    /// T3Bot is quitting, so no program may open any more.
+    /// GucciBot is quitting, so no program may open any more.
     is_closed: bool,
     /// What to save and whether to say so, once the lock is let go.
     unsaved: BTreeSet<String>,
@@ -925,9 +925,9 @@ impl Direct {
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
         let opened = match agent {
-            _ if is_task && lacks_tools => Err(Error::new("T3Bot can't reach T3 Code. Open it, and connect it in Settings.")),
+            _ if is_task && lacks_tools => Err(Error::new("GucciBot can't reach T3 Code. Open it, and connect it in Settings.")),
             Some(agent) => agent.open(opening).await,
-            None => Err(Error::new(format!("{} isn't set up in T3Bot.", opening.model.provider_name))),
+            None => Err(Error::new(format!("{} isn't set up in GucciBot.", opening.model.provider_name))),
         };
         let mut state = self.lock();
         if state.is_closed {
@@ -1104,7 +1104,7 @@ impl Direct {
 
     /// A bot's `run_with_secrets`. What it returns is what the bot gets back.
     pub(super) async fn run_with_secrets(&self, id: &str, arguments: Value) -> Result<Value> {
-        let secrets = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("T3Bot has no Vault here."))?;
+        let secrets = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no Vault here."))?;
         let folder = self.state.lock().unwrap().threads.get(id).map(|thread| thread.saved.folder.clone());
         let folder = folder.ok_or_else(|| missing(id))?;
         let names = from_vault(&secrets, &folder, |secrets, folder| secrets.names(folder)).await?;
@@ -1136,7 +1136,7 @@ impl Direct {
         Ok(said(&output))
     }
 
-    /// The gate, and then the user, decide about a request of T3Bot's own. Whatever the gate would let through, the
+    /// The gate, and then the user, decide about a request of GucciBot's own. Whatever the gate would let through, the
     /// user is asked about all the same, and only once.
     async fn ask(&self, id: &str, request: Request) -> Result<Reply> {
         let (gate, agent, folder) = {
@@ -1230,7 +1230,7 @@ impl Direct {
         false
     }
 
-    /// Whether the task may go on with something T3Bot does for it, which the user let it do in general. One that may not
+    /// Whether the task may go on with something GucciBot does for it, which the user let it do in general. One that may not
     /// ends here, as with any other request. `what` is how the user knows it.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
@@ -1345,7 +1345,7 @@ impl Direct {
         let saved = thread.saved.clone();
         drop(state);
         if let Err(error) = self.write(&saved) {
-            log::warn!("T3Bot couldn't save a thread: {error}");
+            log::warn!("GucciBot couldn't save a thread: {error}");
         }
     }
 
@@ -1504,7 +1504,7 @@ async fn from_vault<T: Send + 'static>(
 ) -> Result<T> {
     let (secrets, folder) = (secrets.clone(), folder.to_path_buf());
     let asked = tokio::task::spawn_blocking(move || ask(&*secrets, &folder)).await;
-    asked.map_err(|_| Error::new("T3Bot couldn't reach the Vault."))?.map_err(Error::new)
+    asked.map_err(|_| Error::new("GucciBot couldn't reach the Vault."))?.map_err(Error::new)
 }
 
 /// A tool's result that's only text.
@@ -1521,7 +1521,7 @@ fn missing(id: &str) -> Error {
     Error::MissingThread(format!("Thread {id} is no longer available."))
 }
 
-/// Every thread in the folder. A file that can't be read is left alone. What was going on when T3Bot ended
+/// Every thread in the folder. A file that can't be read is left alone. What was going on when GucciBot ended
 /// was cut off.
 fn load(folder: &Path) -> HashMap<String, Thread> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());

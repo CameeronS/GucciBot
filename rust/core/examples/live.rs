@@ -7,7 +7,7 @@
 
 use std::{env, path::PathBuf, process::Command, time::Instant};
 
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{Brain, Context, Event, Input, Interruption},
     brain_model::BrainModel,
@@ -51,7 +51,7 @@ async fn main() -> Result<()> {
     println!("{} models, using {}", models.len(), model.id());
     lean_workspace::prepare(&folder, &place::home()).expect("a folder to work in");
     let make = |client: &T3Client, thread: Option<String>, taught: Option<String>| {
-        Brain::new(client.clone(), model.clone(), thread, taught, "T3Bot Rust check", "", folder.clone())
+        Brain::new(client.clone(), model.clone(), thread, taught, "GucciBot Rust check", "", folder.clone())
     };
     let brain = make(&client, None, None);
     let start = Instant::now();
@@ -98,7 +98,7 @@ async fn main() -> Result<()> {
         let images = if line.image_count > 0 { format!(" [{} image]", line.image_count) } else { String::new() };
         println!(
             "{}: {}{images}",
-            if line.kind == t3bot_core::brain::Kind::User { "user" } else { "bot" },
+            if line.kind == guccibot_core::brain::Kind::User { "user" } else { "bot" },
             line.text.chars().take(160).collect::<String>()
         );
     }

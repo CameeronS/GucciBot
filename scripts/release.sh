@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Releases T3Bot: sets the new version, commits it on main, tags it and pushes both. GitHub then builds the Windows
+# Releases GucciBot: sets the new version, commits it on main, tags it and pushes both. GitHub then builds the Windows
 # installer and the Mac app and publishes them as a release (.github/workflows/build.yml).
 #
 #   scripts/release.sh [patch | minor | major | 1.2.3] [--dry-run]

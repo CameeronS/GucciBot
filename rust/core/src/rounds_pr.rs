@@ -63,7 +63,7 @@ pub async fn check(connection: &T3Connection, threads: &[ThreadRef]) -> Result<(
         }
         let gh = find_program(
             None,
-            "T3BOT_GH",
+            "GUCCIBOT_GH",
             if cfg!(windows) { &["gh.exe"] } else { &["gh"] },
             &[],
             &env::var_os("PATH").unwrap_or_default(),

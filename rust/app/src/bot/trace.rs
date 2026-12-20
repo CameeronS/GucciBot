@@ -71,7 +71,7 @@ fn stage(phase: &Phase) -> String {
 
 #[cfg(test)]
 mod tests {
-    use t3bot_core::roster::{Profile, Roster};
+    use guccibot_core::roster::{Profile, Roster};
 
     use super::*;
 

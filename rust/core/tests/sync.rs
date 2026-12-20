@@ -4,15 +4,15 @@ mod support;
 
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
-use support::TestServer;
-use t3bot_core::{
+use guccibot_core::{
     orders::ThreadRef,
     roster::{Appearance, Profile, Roster},
     rules::{self, Author, Change},
     speed::Speed,
     sync::{Conversation, Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
+use serde_json::{Value, json};
+use support::TestServer;
 
 /// One of the user's computers, with what the app would do there.
 struct Computer {
@@ -22,7 +22,7 @@ struct Computer {
     pictures: HashMap<String, u64>,
     /// The time here, in milliseconds.
     now: i64,
-    /// It runs T3Bot 0.4.0, from before bots had a home: every computer talks to every bot itself.
+    /// It runs GucciBot 0.4.0, from before bots had a home: every computer talks to every bot itself.
     is_old: bool,
     /// What the others' T3 Code calls this computer.
     t3_code: String,
@@ -41,7 +41,7 @@ impl Computer {
         computer
     }
 
-    /// A computer that started syncing with T3Bot 0.4.0, which stamped every first bot at 0, untouched or not,
+    /// A computer that started syncing with GucciBot 0.4.0, which stamped every first bot at 0, untouched or not,
     /// and kept nothing of homes. Its first bot has had a thread for a while.
     fn old(machine: &str, first: &str, thread: &str) -> Self {
         let mut computer = Self::new(machine, first);
@@ -59,7 +59,7 @@ impl Computer {
         computer
     }
 
-    /// Now with this T3Bot, which claims the first bot's home with the age of the thread it has for it, if any.
+    /// Now with this GucciBot, which claims the first bot's home with the age of the thread it has for it, if any.
     fn upgrade(&mut self, thread_started: &str) {
         self.is_old = false;
         self.save();
@@ -296,7 +296,7 @@ fn rules_go_everywhere_and_the_newer_change_wins() {
     let newer = [("Be brief".into(), false), ("Be kind".into(), true)];
     assert_eq!([rules_of(&mac, &amy), rules_of(&pc, &amy)], [newer.clone(), newer.clone()]);
 
-    // A T3Bot from before there were rules leaves them out of its page.
+    // A GucciBot from before there were rules leaves them out of its page.
     let mut page = serde_json::to_value(mac.page()).unwrap();
     for card in page["cards"].as_array_mut().unwrap() {
         card.as_object_mut().unwrap().remove("rules");
@@ -363,7 +363,7 @@ fn a_team_that_empties_while_hearing_from_another_computer_waits_for_the_rest() 
 #[test]
 fn a_computer_that_knows_no_groups_undoes_none_and_gets_them_once_it_does() {
     let (mut mac, mut pc, [amy, ..]) = grouped();
-    // The page and the ledger of a T3Bot from before groups.
+    // The page and the ledger of a GucciBot from before groups.
     let forget = |mut saved: Value| {
         saved.as_object_mut().unwrap().remove("groups");
         for card in saved["cards"].as_array_mut().unwrap() {
@@ -456,7 +456,7 @@ fn a_bot_lives_on_the_computer_that_made_it_and_the_others_talk_to_it_there() {
     assert_eq!(pc.ledger.homes["mac"].get(&amy), Some(&expected));
 }
 
-/// The Mac's T3Bot has an id that sorts after the PC's, and before.
+/// The Mac's GucciBot has an id that sorts after the PC's, and before.
 const PCS: [&str; 2] = ["1a2b3c4d", "a7f57312"];
 const MAC: &str = "3f5ddf16";
 const LONG_AGO: &str = "2025-03-01T09:00:00.000Z";
@@ -470,7 +470,7 @@ fn overlord() -> (Option<String>, Option<String>) {
 fn the_first_bot_lives_where_its_thread_is_oldest_whichever_upgrades_first() {
     for pc_id in PCS {
         // The Mac upgrades first. The PC, fresh on 0.4.0, stamped its untouched first bot at 0 like a real one.
-        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "T3Bot", "pc-first"));
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "GucciBot", "pc-first"));
         meet(&mut mac, &mut pc);
         mac.upgrade(LONG_AGO);
         meet(&mut mac, &mut pc);
@@ -483,7 +483,7 @@ fn the_first_bot_lives_where_its_thread_is_oldest_whichever_upgrades_first() {
         assert_eq!(pc.page().since, None, "it gave up its claim");
 
         // The PC upgrades first. Until the Mac claims, it keeps talking in its own thread.
-        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "T3Bot", "pc-first"));
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "GucciBot", "pc-first"));
         meet(&mut mac, &mut pc);
         pc.upgrade(TODAY);
         meet(&mut mac, &mut pc);
@@ -499,7 +499,7 @@ fn the_first_bot_lives_where_its_thread_is_oldest_whichever_upgrades_first() {
 #[test]
 fn a_first_bot_with_a_thread_here_stays_until_this_computers_claim_is_known() {
     for pc_id in PCS {
-        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "T3Bot", "pc-first"));
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(pc_id, "GucciBot", "pc-first"));
         meet(&mut mac, &mut pc);
         pc.upgrade(TODAY);
         meet(&mut mac, &mut pc);
@@ -514,7 +514,7 @@ fn a_first_bot_with_a_thread_here_stays_until_this_computers_claim_is_known() {
         assert_eq!((talks_in(&mac, "first"), talks_in(&pc, "first")), ((Some("overlord".into()), None), overlord()));
     }
     // Once it's known and newer, it moves.
-    let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "T3Bot", "pc-first"));
+    let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "GucciBot", "pc-first"));
     pc.upgrade(LONG_AGO);
     mac.upgrade(TODAY);
     meet(&mut mac, &mut pc);
@@ -522,12 +522,12 @@ fn a_first_bot_with_a_thread_here_stays_until_this_computers_claim_is_known() {
     assert!(!mac.ledger.may_claim(mac.roster.get("first")), "it gave up");
 }
 
-/// The Mac's T3Bot was set up again: it signs with a new name, from the same T3 Code.
+/// The Mac's GucciBot was set up again: it signs with a new name, from the same T3 Code.
 #[test]
 fn a_computer_set_up_again_counts_only_under_its_new_name() {
     let again = "4e5f6a7b";
     let both = || {
-        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "T3Bot", "pc-first"));
+        let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "GucciBot", "pc-first"));
         mac.upgrade(LONG_AGO);
         pc.upgrade(TODAY);
         meet(&mut mac, &mut pc);
@@ -544,11 +544,11 @@ fn a_computer_set_up_again_counts_only_under_its_new_name() {
     assert!(!pc.ledger.claims.contains_key(MAC) && !pc.ledger.homes.contains_key(MAC) && !pc.ledger.machines.contains_key(MAC));
     // Its first bot is untouched, so nobody claims it, and each computer keeps its own again.
     let (mac, mut pc) = both();
-    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "T3Bot") };
+    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "GucciBot") };
     assert_eq!(pc.hear(&mac_again), [Step::Return("first".into())]);
     // While its old page is still there too, which one is newer isn't known, so nothing is forgotten.
     let (mac, mut pc) = both();
-    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "T3Bot") };
+    let mac_again = Computer { t3_code: mac.t3_code.clone(), ..Computer::new(again, "GucciBot") };
     let (old, new) = (mac.page(), mac_again.page());
     pc.ledger.forget_replaced([&old, &new]);
     assert!(pc.ledger.claims.contains_key(MAC) && pc.ledger.homes.contains_key(MAC));
@@ -558,7 +558,7 @@ fn a_computer_set_up_again_counts_only_under_its_new_name() {
 fn an_untouched_first_bot_or_one_without_a_thread_makes_no_claim() {
     for pc_id in PCS {
         // Installed after 0.4.0, so its untouched first bot was stamped -1, and the user then talked to it.
-        let mut pc = Computer::new(pc_id, "T3Bot");
+        let mut pc = Computer::new(pc_id, "GucciBot");
         pc.edit("first", |bot| bot.thread = Some("pc-first".into()));
         assert!(!pc.ledger.claim(LONG_AGO));
         let mut mac = Computer::old(MAC, "Overlord", "overlord");
@@ -566,13 +566,13 @@ fn an_untouched_first_bot_or_one_without_a_thread_makes_no_claim() {
         meet(&mut mac, &mut pc);
         assert_eq!((mac.ledger.home("first"), pc.ledger.home("first")), (None, Some(MAC)), "{pc_id}");
         // A Mac without a thread for it claims nothing either, so each keeps its own.
-        let (mut mac, mut pc) = (Computer::new(MAC, "Overlord"), Computer::new(pc_id, "T3Bot"));
+        let (mut mac, mut pc) = (Computer::new(MAC, "Overlord"), Computer::new(pc_id, "GucciBot"));
         mac.upgrade(LONG_AGO);
         meet(&mut mac, &mut pc);
         assert_eq!((mac.ledger.home("first"), pc.ledger.home("first")), (None, None));
     }
     // The same claim twice: the computer's name decides, the same way on both.
-    let (mut one, mut two) = (Computer::old("one", "T3Bot", "a"), Computer::old("two", "T3Bot", "b"));
+    let (mut one, mut two) = (Computer::old("one", "GucciBot", "a"), Computer::old("two", "GucciBot", "b"));
     one.upgrade(TODAY);
     two.upgrade(TODAY);
     meet(&mut one, &mut two);
@@ -581,7 +581,7 @@ fn an_untouched_first_bot_or_one_without_a_thread_makes_no_claim() {
 
 #[test]
 fn a_new_conversation_at_home_keeps_the_claim() {
-    let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "T3Bot", "pc-first"));
+    let (mut mac, mut pc) = (Computer::old(MAC, "Overlord", "overlord"), Computer::old(PCS[0], "GucciBot", "pc-first"));
     mac.upgrade(LONG_AGO);
     pc.upgrade(TODAY);
     meet(&mut mac, &mut pc);
@@ -591,14 +591,14 @@ fn a_new_conversation_at_home_keeps_the_claim() {
     assert_eq!(talks_in(&pc, "first"), on(&format!("{MAC} in T3 Code"), "overlord-again"));
 }
 
-/// The user's PC was set up again, so its T3Bot has a new name, and the old one has no page any more.
+/// The user's PC was set up again, so its GucciBot has a new name, and the old one has no page any more.
 #[test]
 fn a_bot_whose_home_is_gone_keeps_talking_here() {
     let mut old_pc = Computer::new("ebeadd55", "Overlord");
     let bugsy = old_pc.make("Bugsy", "Tracks bugs");
     let mut mac = Computer::new(MAC, "Overlord");
     meet(&mut mac, &mut old_pc);
-    let mut pc = Computer::new(PCS[1], "T3Bot");
+    let mut pc = Computer::new(PCS[1], "GucciBot");
     meet(&mut mac, &mut pc);
     // The PC's T3 Code may still have the old one's page, from 0.4.0.
     old_pc.is_old = true;
@@ -677,7 +677,7 @@ fn a_deleted_bot_goes_everywhere_and_stays_gone() {
 
 #[test]
 fn bots_from_before_syncing_lose_to_any_change() {
-    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "GucciBot"));
     assert_eq!(mac.ledger.cards[0].name.stamp.at, 0);
     pc.edit("first", |bot| bot.job = "Helps".into());
     meet(&mut mac, &mut pc);
@@ -690,7 +690,7 @@ fn bots_from_before_syncing_lose_to_any_change() {
 fn a_new_computers_untouched_first_bot_never_replaces_the_first_bot_of_another() {
     for mac_hears_first in [true, false] {
         // "pc" sorts after "mac", so a tie between the two would go the PC's way.
-        let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+        let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "GucciBot"));
         mac.edit("first", |bot| bot.voice = "Zoey".into());
         mac.ledger.cards[0].voice.stamp.at = 0;
         if mac_hears_first {
@@ -700,11 +700,11 @@ fn a_new_computers_untouched_first_bot_never_replaces_the_first_bot_of_another()
         assert_eq!(pc.bots(), [("Overlord".into(), String::new(), "Zoey".into())]);
     }
     // Two new computers: the same first bot, either way.
-    let (mut one, mut two) = (Computer::new("one", "T3Bot"), Computer::new("two", "T3Bot"));
+    let (mut one, mut two) = (Computer::new("one", "GucciBot"), Computer::new("two", "GucciBot"));
     meet(&mut one, &mut two);
-    assert_eq!(one.names(), ["T3Bot"]);
+    assert_eq!(one.names(), ["GucciBot"]);
     // Once named on the new computer, it's a change like any other, and wins.
-    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "T3Bot"));
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "GucciBot"));
     pc.edit("first", |bot| bot.name = "Robin".into());
     meet(&mut mac, &mut pc);
     assert_eq!(mac.names(), ["Robin"]);
@@ -754,7 +754,7 @@ fn nothing_changes_while_nothing_does() {
     assert!(!mac.save() && !pc.save());
     assert!(!mac.ledger.merge(&pc.ledger.page()) && !pc.ledger.merge(&mac.ledger.page()));
     assert_eq!(before.0.cards, mac.ledger.cards);
-    // A page from a newer T3Bot is left for that one.
+    // A page from a newer GucciBot is left for that one.
     let mut newer = Page { version: 99, ..pc.ledger.page() };
     newer.cards[0].id = "from the future".into();
     assert!(!mac.ledger.merge(&newer));

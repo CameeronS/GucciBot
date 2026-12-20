@@ -1,6 +1,6 @@
 //! A bot's rules, changed in its window or by the user's yes to what the bot proposed.
 
-use t3bot_core::rules::{Author, Kind, Rule};
+use guccibot_core::rules::{Author, Kind, Rule};
 
 use super::*;
 
@@ -32,7 +32,7 @@ async fn only_the_users_yes_adds_what_the_bot_proposed() {
     let view = world.say("Yes").await;
     assert_eq!(texts(&view)[view.lines.len() - 2..], ["Yes", "Okay, adding that rule."]);
     let rule = &rules_of(&view, "first")[0];
-    assert_eq!((rule.text.as_str(), &rule.added_by, rule.is_on), ("Never push to main", &Author::Bot("T3Bot".into()), true));
+    assert_eq!((rule.text.as_str(), &rule.added_by, rule.is_on), ("Never push to main", &Author::Bot("GucciBot".into()), true));
     assert_eq!((view.proposed, world.sent_to("main").len()), (None, before), "the app decides on the yes, not the bot");
     assert!(world.read("support/settings.json").contains("Never push to main"));
     // The very next message carries it.
@@ -78,7 +78,7 @@ async fn the_window_approves_or_declines_it() {
     world.say("From now on, never push to main").await;
     world.act(Act::AnswerProposal { yes: true });
     let view = world.wait("the rule", |view| !rules_of(view, "first").is_empty()).await;
-    assert_eq!(rules_of(&view, "first")[0].added_by, Author::Bot("T3Bot".into()));
+    assert_eq!(rules_of(&view, "first")[0].added_by, Author::Bot("GucciBot".into()));
     // Nothing is waiting for an answer, so another click does nothing.
     world.act(Act::AnswerProposal { yes: true });
     assert_eq!(rules_of(&world.say("Hello").await, "first").len(), 1);
@@ -178,7 +178,7 @@ async fn a_teammates_yes_does_not_count() {
     assert!(!world.sent_to("main").iter().any(|it| it.starts_with("[Answer from another bot]")));
     world.submit("Yes");
     let view = world.wait("the rule", |view| !rules_of(view, "first").is_empty()).await;
-    assert_eq!(rules_of(&view, "first")[0].added_by, Author::Bot("T3Bot".into()));
+    assert_eq!(rules_of(&view, "first")[0].added_by, Author::Bot("GucciBot".into()));
 }
 
 #[tokio::test]

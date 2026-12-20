@@ -89,7 +89,7 @@ pub struct Capabilities {
     pub is_quick: bool,
     /// Take pictures along with a message.
     pub images: bool,
-    /// Have the user approve what a bot wants in T3Bot, and not in an app of the provider's own.
+    /// Have the user approve what a bot wants in GucciBot, and not in an app of the provider's own.
     pub asks_here: bool,
 }
 

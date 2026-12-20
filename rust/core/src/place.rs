@@ -14,18 +14,18 @@ pub fn t3_home() -> PathBuf {
     std::env::var_os("T3CODE_HOME").map_or_else(|| home().join(".t3"), PathBuf::from)
 }
 
-/// Where T3Bot keeps its bots and its sign-in. On a Mac it's the Swift app's folder, so this app takes over from it.
+/// Where GucciBot keeps its bots and its sign-in. On a Mac it's the Swift app's folder, so this app takes over from it.
 pub fn support() -> PathBuf {
     if cfg!(target_os = "macos") {
-        return home().join("Library/Application Support/T3Bot");
+        return home().join("Library/Application Support/GucciBot");
     }
     let base = std::env::var_os("APPDATA").map_or_else(|| home().join("AppData").join("Roaming"), PathBuf::from);
-    base.join("T3Bot")
+    base.join("GucciBot")
 }
 
-/// Whether a project's folder is one of the bots' own, on any machine that runs T3Bot.
+/// Whether a project's folder is one of the bots' own, on any machine that runs GucciBot.
 pub fn is_own(workspace_root: &str) -> bool {
-    workspace_root.contains("/Application Support/T3Bot/") || workspace_root.contains("\\AppData\\Roaming\\T3Bot\\")
+    workspace_root.contains("/Application Support/GucciBot/") || workspace_root.contains("\\AppData\\Roaming\\GucciBot\\")
 }
 
 /// Times the way Swift saves them: seconds since the start of 2001. The files the Swift app saved stay readable.
