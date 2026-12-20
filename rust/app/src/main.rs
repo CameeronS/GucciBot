@@ -320,6 +320,7 @@ fn main() {
             vault::answer_secret,
             usage::usage,
             update::update_state,
+            update::check_update,
             update::install_update
         ])
         .on_menu_event(|app, event| menus::choose(app, &event.id().0))
