@@ -47,6 +47,7 @@ const VOICE_HEADING: &str = "Your voice";
 const OTHERS_HEADING: &str = "Other bots";
 const TEAM_HEADING: &str = "Your team";
 const TAGS_HEADING: &str = "Tagged bots";
+const SKILL_HEADING: &str = "Skill";
 const WAITING_HEADING: &str = "Waiting for the user";
 const CUT_IN_HEADING: &str = "Cut in";
 const RULES_HEADING: &str = "Your rules";
@@ -212,6 +213,7 @@ pub struct Steer {
     pub text: String,
     pub input: Input,
     pub contact: Option<Contact>,
+    pub skill: Option<String>,
 }
 
 impl Input {
@@ -255,6 +257,8 @@ pub struct Context<'a> {
     pub voice: Option<&'a str>,
     pub others: &'a [&'a Profile],
     pub team: Option<&'a Team>,
+    /// The instructions of the skill the user ran with a command, such as "/free-disk-space".
+    pub skill: Option<&'a str>,
     pub undelivered: &'a [String],
     /// A line for each other bot with something the user hasn't seen yet.
     pub waiting: &'a [String],
@@ -889,7 +893,8 @@ impl Brain {
     }
 
     fn message(text: &str, input: &Input, context: &Context<'_>, is_answering: bool, told_overview: Option<&String>) -> String {
-        let mut message = text.to_string();
+        // With a space first, as Claude Code would take a name it has itself, such as /context, for its own command.
+        let mut message = if context.skill.is_some() { format!(" {text}") } else { text.to_string() };
         if let Input::Typed(images) = input {
             if text.is_empty() {
                 message = NO_CAPTION.into();
@@ -902,6 +907,9 @@ impl Brain {
             }
         }
         let mut add = |heading: &str, block: &str| message += &format!("\n\n[{heading}]\n{block}");
+        if let Some(skill) = context.skill {
+            add(SKILL_HEADING, &format!("The user ran this skill with the command above. Follow it now.{skill}"));
+        }
         if let Some(overview) = context.overview {
             let is_old = told_overview == Some(&overview.key);
             add(OVERVIEW_HEADING, if is_old { "Nothing changed since the last block." } else { &overview.text });
@@ -1193,8 +1201,8 @@ impl Brain {
                 self.state().is_answering = false;
                 return Ok(outcome);
             }
-            if let Some(Steer { id, text, input, contact }) = steer {
-                let context = Context { talking_to: contact.as_ref(), ..Context::default() };
+            if let Some(Steer { id, text, input, contact, skill }) = steer {
+                let context = Context { talking_to: contact.as_ref(), skill: skill.as_deref(), ..Context::default() };
                 let news = self.rules_news();
                 let mut message =
                     Self::message(&text, &input, &context, true, None) + news.as_ref().map_or("", |news| &news.block);
@@ -1559,7 +1567,7 @@ pub(crate) fn user_words(message: &str) -> Option<&str> {
         return None;
     }
     if let Some(at) = find_last(message, TYPED_MARKER) {
-        return Some(&message[..at]);
+        return Some(message[..at].trim_start_matches(' '));
     }
     if message.starts_with(NO_CAPTION) {
         return Some("");
@@ -1682,7 +1690,7 @@ pub fn lines(messages: &[Message], mut images: impl FnMut(&str) -> Vec<ChatImage
             // A typed caption can itself contain text such as "[Your name]" or a bot note.
             let typed = find_last(body, TYPED_MARKER);
             if typed.is_some() || (count > 0 && after(body, NO_CAPTION).is_some()) {
-                let text = body[..typed.unwrap_or(0)].into();
+                let text = body[..typed.unwrap_or(0)].trim_start_matches(' ').into();
                 lines.push(Line { created_at, kind: Kind::User, text, input: Input::Typed(attachments), image_count: count });
                 continue;
             }

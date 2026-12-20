@@ -93,6 +93,7 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
 pub enum Change {
+    Notion(crate::notion::Proposal),
     /// What the screens should show from now on.
     View(Box<View>),
     /// How loud the microphone is, from 0 to 1, about ten times a second while it's open. None once it's closed.
@@ -160,7 +161,7 @@ struct Setup {
     /// How often to look at the other computers while nothing changes here.
     sync_every: Duration,
     /// Where the secrets for bots are kept.
-    vault: crate::vault::Vault,
+    vault: crate::vault::BotVault,
 }
 
 /// Has the system tell the app about these keys from now on and no others, and returns whether it will.
@@ -216,7 +217,7 @@ impl Bot {
             hotkey,
             second: Duration::from_secs(1),
             sync_every: sync::EVERY,
-            vault: crate::vault::Vault::system(),
+            vault: crate::vault::BotVault::system(),
         };
         #[cfg(target_os = "macos")]
         Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
@@ -1218,6 +1219,7 @@ impl Bots {
             Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
             Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
             Act::SetRuleKind { id, rule, kind } => self.change_rules(&id, &RuleChange::Kind { rule, kind }, Author::User),
+            Act::CopyRules { id, rules, to } => self.copy_rules(&id, &rules, &to),
             Act::AnswerProposal { yes } => self.answer_proposal(yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
             Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),

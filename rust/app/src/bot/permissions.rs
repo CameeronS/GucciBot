@@ -175,7 +175,7 @@ mod tests {
     use super::*;
     use crate::{
         bot::secrets::{Lender, TEAM},
-        vault::Vault,
+        vault::BotVault,
     };
 
     #[test]
@@ -184,7 +184,7 @@ mod tests {
         let mut policy = Policy::default();
         policy.folders.insert(folder.clone(), "max".into());
         policy.bots.insert("max".into(), Known { is_on_team: true, ..Known::default() });
-        let vault = Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple()));
+        let vault = BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple()));
         let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
         let token = [SecretName::parse("TOKEN").unwrap()];
         assert_eq!(lender.names(&folder), Err(TEAM.into()));

@@ -276,7 +276,7 @@ struct World {
     second: Duration,
     sync_every: Duration,
     /// A Vault of the test's own in the system's store, emptied at the end.
-    vault: crate::vault::Vault,
+    vault: crate::vault::BotVault,
 }
 
 impl Drop for World {
@@ -349,7 +349,7 @@ impl World {
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
-            vault: crate::vault::Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())),
+            vault: crate::vault::BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
         write(file("t3"), T3);
@@ -1275,4 +1275,34 @@ fn the_bots_live_where_the_swift_app_kept_them() {
     let support = t3bot_core::place::support();
     assert!(!cfg!(target_os = "macos") || support.ends_with(Path::new("Library/Application Support/T3Bot")));
     assert!(t3bot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
+}
+
+#[tokio::test]
+async fn only_a_direct_notion_request_can_offer_an_action() {
+    let mut world = World::new(|_, _| done(r#"{"tool":"notion-search","args":{"query":"Notes"}}"#)).await;
+    let id = t3bot_core::roster::Profile::new("One", "").id;
+    let file = world.folder.path().join("support/settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    settings["bots"]["bots"][0]["id"] = json!(id);
+    settings["bots"]["currentId"] = json!(id);
+    write(file.clone(), settings.to_string());
+    let token = uuid::Uuid::new_v4().to_string();
+    crate::notion::connect_fixture(&id, token.clone());
+    world.open();
+    world.say("Check this reply").await;
+    let offered = || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Notion(_)));
+    assert!(!offered());
+    world.act(Act::TalkTo { thread: Some(ThreadRef { id: "dash".into(), environment: None }) });
+    world.wait("thread contact", |v| v.contact.is_some()).await;
+    world.submit("/notion find Notes");
+    world.wait("refused in a thread", |v| v.problem.as_deref().is_some_and(|p| p.contains("outside a thread"))).await;
+    assert!(!offered());
+    world.act(Act::TalkTo { thread: None });
+    world.wait("direct chat", |v| v.contact.is_none()).await;
+    world.say("/notion find Notes").await;
+    crate::notion::forget(&id).await.unwrap();
+    world.until("Notion approval", offered).await;
+    assert!(world.last_sent().contains("notion-search"));
+    assert!(!world.last_sent().contains(&token));
+    assert!(!fs::read_to_string(file).unwrap().contains(&token));
 }

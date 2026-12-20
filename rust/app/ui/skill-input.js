@@ -1,5 +1,6 @@
-import { html, useLayoutEffect, useRef, useState } from "./preact.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { roundSkills } from "./app.js";
+import { useRoom } from "./tags.js";
 
 function commandAt({ value, selectionStart, selectionEnd }) {
   const found = /^\s*\/[\w-]*(?=\s|$)/.exec(value);
@@ -20,17 +21,20 @@ function matches(skills, query) {
   return [...start, ...inside, ...about];
 }
 
-export function SkillInput({ value, onChange, runner }) {
-  const field = useRef(), menu = useRef();
+/** The menu of skills that opens while the user types a "/" at the start of `field`, unless there's no `runner`. It
+ * works like `useTags`, and also needs a `close` when the app changes the text. */
+export function useSkills({ field, runner }) {
+  const menu = useRef();
   const [command, setCommand] = useState(null), [at, choose] = useState(0);
   const [list, setList] = useState({ skills: [] });
   const open = !!runner && !!command;
   const rows = open ? matches(list.skills, command.query) : [];
   const close = () => setCommand(null);
   const read = () => {
-    setCommand(commandAt(field.current));
+    setCommand(runner ? commandAt(field.current) : null);
     choose(0);
   };
+  useEffect(() => void (!runner && close()), [runner]);
   useLayoutEffect(() => {
     if (!open) return;
     let active = true;
@@ -42,6 +46,7 @@ export function SkillInput({ value, onChange, runner }) {
     );
     return () => { active = false; };
   }, [open, runner]);
+  useRoom(menu);
   useLayoutEffect(() => {
     if (rows.length) menu.current.children[at].scrollIntoView({ block: "nearest" });
   }, [at, rows.length]);
@@ -55,35 +60,46 @@ export function SkillInput({ value, onChange, runner }) {
     document.execCommand("insertText", false, `/${name}${next && next !== " " ? "" : " "}`);
     close();
   };
-  const press = (event) => {
+  const onKeyDown = (event) => {
     const { key, shiftKey, metaKey, ctrlKey, altKey } = event;
-    if (!open || shiftKey || metaKey || ctrlKey || altKey || event.isComposing || event.keyCode === 229) return;
+    if (!open || shiftKey || metaKey || ctrlKey || altKey || event.isComposing || event.keyCode === 229) return false;
     const step = { ArrowDown: 1, ArrowUp: -1 }[key];
     if (key === "Escape") close();
     else if (rows.length && step) choose((at + step + rows.length) % rows.length);
     else if (rows.length && key === "Enter") insert(rows[at]);
-    else return;
+    else return false;
     event.preventDefault();
     event.stopPropagation();
+    return true;
   };
   const move = ({ key }) => {
     if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key)
         || (!rows.length && (key === "ArrowUp" || key === "ArrowDown"))) read();
   };
-  return html`<div class="skill-input">
-    <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
-      placeholder="Type / for skills or describe a task…" aria-autocomplete="list"
-      aria-controls=${open ? "round-skills" : null} aria-activedescendant=${rows.length ? `skill-${at}` : null}
-      onInput=${(event) => { onChange(event.target.value); read(); }}
-      onKeyDown=${press} onKeyUp=${move} onClick=${read} onBlur=${close}
-      onSelect=${({ target }) => target.selectionStart !== target.selectionEnd && close()} />
-    ${open && html`<div class="skill-menu" ref=${menu} id="round-skills" role="listbox" aria-label="Skills"
+  return {
+    onInput: read, onKeyDown, close,
+    field: {
+      "aria-autocomplete": "list", "aria-controls": open ? "skills" : null, "aria-activedescendant": rows.length ? `skill-${at}` : null,
+      onKeyUp: move, onClick: read, onBlur: close,
+      onSelect: ({ target }) => target.selectionStart !== target.selectionEnd && close(),
+    },
+    menu: open && html`<div class="skill-menu" ref=${menu} id="skills" role="listbox" aria-label="Skills"
         onMouseDown=${(event) => event.preventDefault()}>
       ${rows.length ? rows.map((skill, i) => html`<button key=${skill.name} title=${skill.description} type="button" role="option" tabindex="-1"
           id=${`skill-${i}`} aria-selected=${i === at} onClick=${() => insert(skill)}
           onPointerMove=${(event) => (event.movementX || event.movementY) && choose(i)}>
         <strong>/${skill.name}</strong><span>${skill.description}</span>
       </button>`) : html`<div class="skill-empty" role="status">${list.message ?? "No matching skills."}</div>`}
-    </div>`}
+    </div>`,
+  };
+}
+
+export function SkillInput({ value, onChange, runner }) {
+  const field = useRef(), skills = useSkills({ field, runner });
+  return html`<div class="skill-input">
+    <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
+      placeholder="Type / for skills or describe a task…"
+      onInput=${(event) => { onChange(event.target.value); skills.onInput(); }} onKeyDown=${skills.onKeyDown} ...${skills.field} />
+    ${skills.menu}
   </div>`;
 }

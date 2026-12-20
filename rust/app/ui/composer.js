@@ -3,7 +3,8 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, onDropping, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, useEscape } from "./parts.js";
+import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, taskRunners, useEscape } from "./parts.js";
+import { useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
@@ -28,13 +29,19 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
 
   const tags = useTags({ field, bots: view.bots.filter((it) => it.id !== bot.id), isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
+  const skills = useSkills({ field, runner: contact || draft.isSending || isDictating ? null : taskRunners[view.agents?.runner] });
+  const menus = { ...skills.field, ...(!skills.menu && tags.field), onBlur: () => { tags.field.onBlur(); skills.close(); } };
+
   // The user's own typing is in the field already, so only what the app changed goes in.
   const taken = useRef({ revision: draft.revision, wasDictating: isDictating });
   useLayoutEffect(() => {
     const { revision, wasDictating } = taken.current, input = field.current;
     taken.current = { revision: draft.revision, wasDictating: isDictating };
     const isNew = revision !== draft.revision;
-    if (isNew) setText(draft.text);
+    if (isNew) {
+      setText(draft.text);
+      skills.close();
+    }
     if (!wasDictating || isDictating) return;
     input.focus();
     if (document.activeElement !== input || !isNew || !draft.text.startsWith(text)) return;
@@ -65,10 +72,11 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const type = (event) => {
     setText(event.target.value);
     tags.onInput(event);
+    skills.onInput();
     act("type", { bot: bot.id, text: event.target.value });
   };
   const press = (event) => {
-    if (tags.onKeyDown(event)) return;
+    if (tags.onKeyDown(event) || skills.onKeyDown(event)) return;
     // In WebKit the Enter that ends a composition comes after it, and only has this old code to tell.
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -108,11 +116,11 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onSettings}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
-      ${tags.menu}
+      ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
         <${Mirror} field=${field} text=${shown} bots=${view.bots} />
-        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${tags.field} />
+        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       <div class="controls">

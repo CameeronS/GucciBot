@@ -11,6 +11,7 @@ import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
 import { Rounds } from "./rounds.js";
 import { Settings } from "./settings.js";
+import { Notion } from "./notion.js";
 import { Tagged } from "./tags.js";
 import { SecretCard } from "./vault.js";
 
@@ -35,7 +36,7 @@ function Main({ view: now, open }) {
   const [appearance, setAppearance] = useState(() => open === "newBot" ? nextAppearance(view.bots) : null);
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
-  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
+  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
   const [settings, setSettings] = useState(["settings", "profile", "vault"].includes(open));
   // Profile actions always address the bot on the call, even when browsing another chat.
   const shown = settings ? now : view;
@@ -58,6 +59,11 @@ function Main({ view: now, open }) {
   const cancel = () => {
     if (settings) closePanel();
     setAppearance(null);
+  };
+  // Picking a bot shows its chat, whatever was open over the last one.
+  const showChat = () => {
+    cancel();
+    setPanel(null);
   };
   const update = useUpdate();
   const showsSidebar = !compact && sidebar;
@@ -125,9 +131,10 @@ function Main({ view: now, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      <${Notion} bot=${bot} />
+      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
-          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)}>
+          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
@@ -153,7 +160,7 @@ function Main({ view: now, open }) {
         </div>
         <div hidden=${settings}>
           ${isMaking ? html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`
-            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`
+            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} open=${open} suspended=${settings} onClose=${closePanel} />`
             : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
                 suspended=${settings} onSettings=${showSettings} onClose=${closePanel} />`}
         </div>
@@ -165,7 +172,7 @@ function Main({ view: now, open }) {
 
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onDelete, onSidebar, panel, onPanel, children }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, panel, onPanel, children }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
@@ -205,7 +212,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
         <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
-      ${menu && html`<${BotMenu} by=${menu} onSwitch=${onCancel} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
+      ${menu && html`<${BotMenu} by=${menu} onSwitch=${onSwitch} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
     </header>`;
 }
 

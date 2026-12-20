@@ -34,6 +34,7 @@ const shapes = {
   check: { line: 1.65, paths: html`<path d="M6.4 12.5L10.45 17.35L17.5 6.6" />` },
   rounds: { line: 1.6, paths: html`<circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3.5 2" />` },
   rules: { line: 1.4, paths: html`<path d="M9.6 7.2H18.6M9.6 12H18.6M9.6 16.8H15.6" /><g class="fill"><circle cx="5.9" cy="7.2" r="1.05" /><circle cx="5.9" cy="12" r="1.05" /><circle cx="5.9" cy="16.8" r="1.05" /></g>` },
+  copy: { line: 1.4, paths: html`<rect x="9.2" y="9.2" width="9.9" height="9.9" rx="2.2" /><path d="M14.8 6.6A2 2 0 0 0 12.9 4.9H7.1A2.2 2.2 0 0 0 4.9 7.1V12.9A2 2 0 0 0 6.6 14.8" />` },
   plus: { line: 1.3, paths: html`<path d="M6.6 12H17.4M12 6.6V17.4" />` },
   newGroup: { line: 1.2, paths: html`<path d="M11 18H6.9A2.6 2.6 0 0 1 4.3 15.4V8.4A2.4 2.4 0 0 1 6.7 6H9.3L11.3 8.2H17.1A2.6 2.6 0 0 1 19.7 10.8V11.6M16.8 14.2V20.2M13.8 17.2H19.8" />` },
   team: { line: 1.5, paths: html`<circle cx="9.3" cy="8.7" r="2.9" /><path d="M3.9 18.2C3.9 15.1 6.1 13.7 9.3 13.7S14.7 15.1 14.7 18.2M15.2 6A2.9 2.9 0 0 1 15.2 11.4M17.2 14.3C19.1 14.9 20.2 16.1 20.2 18.2" />` },

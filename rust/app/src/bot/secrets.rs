@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
 use super::{Answer, Bots};
-use crate::{vault::Vault, view::SecretAsked};
+use crate::{vault::BotVault, view::SecretAsked};
 
 pub const TEAM: &str = "Bots on a team can't use the Vault.";
 
@@ -78,7 +78,7 @@ impl Bots {
 #[cfg(feature = "direct")]
 pub struct Lender {
     pub policy: Arc<Mutex<Policy>>,
-    pub vault: Vault,
+    pub vault: BotVault,
 }
 
 #[cfg(feature = "direct")]

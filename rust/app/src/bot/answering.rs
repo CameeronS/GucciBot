@@ -29,11 +29,13 @@ pub struct Message {
     /// The bot whose draft it was.
     drafted_for: String,
     contact: Option<Contact>,
+    /// The instructions of the skill it runs, if it starts with the command of one.
+    skill: Option<String>,
 }
 
 impl Message {
     pub fn spoken(text: String) -> Self {
-        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new(), contact: None }
+        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new(), contact: None, skill: None }
     }
 
     fn is_spoken(&self) -> bool {
@@ -156,6 +158,11 @@ impl Bots {
             pictures: pictures.to_vec(),
             drafted_for: bot.id.clone(),
             contact: contact.clone(),
+            skill: if contact.is_none() && !text.trim().starts_with("/notion ") {
+                self.typed_skill(state, text.trim())
+            } else {
+                None
+            },
         })
     }
 
@@ -167,12 +174,16 @@ impl Bots {
         }
         let Some(sender) = state.turn.as_ref().and_then(|turn| turn.steer.as_ref()) else { return };
         let Some(item) = view.draft.queued.iter().find(|item| item.id == id) else { return };
+        if item.text.trim().starts_with("/notion ") {
+            state.view.problem = Some("Send Notion requests as separate messages.".into());
+            return;
+        }
         match self.typed(state, &item.text, &item.images, &item.contact) {
-            Ok(Message { text, input, contact, .. }) => {
+            Ok(Message { text, input, contact, skill, .. }) => {
                 #[cfg(feature = "direct")]
                 let heard = text.clone();
                 if state.brain.as_ref().is_some_and(|brain| brain.can_steer(&input))
-                    && sender.send(Steer { id: id.into(), text, input, contact }).is_ok()
+                    && sender.send(Steer { id: id.into(), text, input, contact, skill }).is_ok()
                 {
                     state.view.draft.steering = Some(Steering::Requested(id.into()));
                     #[cfg(feature = "direct")]
@@ -378,7 +389,16 @@ impl Bots {
         self.now().policy.lock().unwrap().heard(&speaker.id, message.text.clone());
         let message = &*message;
         let aloud = self.now().view.is_hands_free;
-        let Message { text, input, .. } = message;
+        let Message { text, input, skill, .. } = message;
+        let notion = if !message.is_spoken() && text.starts_with("/notion ") {
+            if message.drafted_for != speaker.id || contact.is_some() || speaker.home.is_some() {
+                return Err(Error::new("Ask a local bot directly for Notion access, outside a thread."));
+            }
+            Some(crate::notion::Turn::start(&speaker.id).await.map_err(Error::new)?)
+        } else {
+            None
+        };
+        let instructions = notion.as_ref().map(crate::notion::Turn::instructions);
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
                 Some(overview) => overview.report(PATIENCE).await,
@@ -392,6 +412,7 @@ impl Bots {
                 voice: Some(&voice),
                 others: &others,
                 team: team.as_ref(),
+                skill: instructions.as_deref().or(skill.as_deref()),
                 undelivered: &undelivered,
                 waiting: &waiting,
                 interruption,
@@ -416,6 +437,17 @@ impl Bots {
             }
         };
         let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
+        if let Some(turn) = notion {
+            if self.now().current() == speaker.id && outcome.ending == Ending::Finished && outcome.orders.is_empty() {
+                match turn.propose(&outcome.text) {
+                    Ok(proposal) => (self.tell)(Change::Notion(proposal)),
+                    Err(reason) => self.change().view.problem = Some(reason),
+                }
+            } else {
+                self.change().view.problem = Some("Notion request cancelled. Ask for one action at a time.".into());
+            }
+            return Ok(());
+        }
         // Bots rarely say (back), so one that answers for itself has the user back. They may have picked another
         // thread while it was thinking.
         if outcome.is_for_bot() {

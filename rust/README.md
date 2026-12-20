@@ -29,6 +29,7 @@ cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ea
 cargo build --release -p t3bot                         # a small program, without the demos
 ./app/bundle.sh /tmp                                   # T3Bot.app, which can use the microphone (Mac)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
+node --test app/look/switch.test.mjs                   # the pages in Chrome or Edge: switching bots shows their chat
 ```
 
 The demos are in `app/src/demo.rs`. `--demo settings` opens Settings in the main window and `--demo call` opens the call bar.
@@ -115,6 +116,9 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
   that passes calls on.
+- Type `/` at the start of a chat message to pick an installed skill, as in [Rounds](#tasks-and-skills). T3Bot sends
+  the skill's `SKILL.md` along with the message, and the chat shows only what the user typed. A message to a thread, or
+  one that starts with a path or a name no skill has, goes as it is. With T3 Code as the runner there's no menu.
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
   takes about 215 MB, and a Codex under 100.
@@ -182,6 +186,7 @@ it up aren't counted, nor is what the user types in T3 Code itself. `core/src/re
 Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
 shows how many are on and opens the list, where the user adds, edits, removes and switches them on and off. Each one
 says who wrote it down and when. Rules count when the bot is about to do something, not with every message.
+The user can copy rules to other bots. Each copy is a rule of its own there, and one the bot has already is left as it is.
 
 Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a menu on each to move it:
 

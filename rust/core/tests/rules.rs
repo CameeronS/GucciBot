@@ -213,6 +213,50 @@ fn the_user_can_change_a_rules_kind_and_it_keeps_it_through_an_edit() {
 }
 
 #[test]
+fn a_copy_is_a_rule_of_its_own_that_works_the_same() {
+    let mut rules = some();
+    rules[0].kind = Some(Kind::AskFirst);
+    rules[1].is_on = false;
+    rules[2].added_by = Author::Bot("Max".into());
+    let git = permissions::allowance_for("Bash", &serde_json::json!({"command": "git status"}));
+    assert!(rules::always_allow(&mut rules, git.clone(), 2));
+    let mut others = vec![];
+    assert!(rules::copy(&mut others, &rules, 9));
+    let shown = |rules: &[Rule]| -> Vec<_> {
+        rules.iter().map(|rule| (rule.text.clone(), rule.is_on, rule.kind(), rule.allows.clone())).collect()
+    };
+    assert_eq!(shown(&others), shown(&rules));
+    assert_eq!((others[0].kind(), others[1].is_on, &others[3].allows), (Kind::AskFirst, false, &Some(git)));
+    assert!(others.iter().all(|rule| rule.added_by == Author::User && rule.added_at == 9));
+    assert!(others.iter().all(|copy| rules.iter().all(|rule| rule.id != copy.id)));
+}
+
+#[test]
+fn a_rule_that_is_there_already_is_not_copied() {
+    let mut rules = some();
+    let mut others = vec![];
+    add(&mut others, "Never push to main");
+    others[0].is_on = false;
+    rules[0].text = " Never push to main\n".into();
+    let known = others.clone();
+    assert!(!rules::copy(&mut others, &rules[..1], 9));
+    assert_eq!(others, known, "also when it's off there");
+
+    // The same words as another kind are another rule, and so is an Always allow that reads the same.
+    rules[0].kind = Some(Kind::AskFirst);
+    rules[1].text = "Run the tests without asking".into();
+    let allows = Some(permissions::allowance_for("Bash", &serde_json::json!({"command": "cargo test"})));
+    rules[2] = Rule { id: "allowed".into(), allows, ..rules[1].clone() };
+    // Two of the copied ones can be the same too.
+    rules.push(Rule { id: "twice".into(), ..rules[1].clone() });
+    assert!(rules::copy(&mut others, &rules, 9));
+    assert_eq!(others.len(), 4);
+    assert_eq!(others[1].kind(), Kind::AskFirst);
+    assert_eq!((others[2].is_allowance(), others[3].is_allowance()), (false, true));
+    assert!(!rules::copy(&mut others, &rules, 10), "they're all there now");
+}
+
+#[test]
 fn the_question_quotes_the_rule_and_comes_last() {
     let mut rules = some();
     rules[0].id = "1".into();

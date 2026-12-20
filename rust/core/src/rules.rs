@@ -198,6 +198,20 @@ pub fn always_allow(rules: &mut Vec<Rule>, allowance: Allowance, now: i64) -> bo
     true
 }
 
+/// Adds copies of another bot's rules, which are rules of their own from then on. One that's there already, on or off,
+/// stays as it is. Returns whether anything changed.
+pub fn copy(rules: &mut Vec<Rule>, copied: &[Rule], now: i64) -> bool {
+    let before = rules.len();
+    for rule in copied {
+        let is_same = |it: &Rule| it.text.trim() == rule.text.trim() && it.kind() == rule.kind() && it.allows == rule.allows;
+        if !rules.iter().any(is_same) {
+            let id = Uuid::new_v4().to_string();
+            rules.push(Rule { id, added_by: Author::User, added_at: now, ..rule.clone() });
+        }
+    }
+    rules.len() > before
+}
+
 /// What the bot is told of its rules: each with its number, by kind, the ones that are off apart. None when there
 /// are no rules at all.
 pub fn block(rules: &[Rule]) -> Option<String> {

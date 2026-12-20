@@ -21,21 +21,48 @@ pub struct Item {
     target: String,
 }
 
-impl Item {
-    /// Where the ElevenLabs key has always been, so nobody has to enter it again.
-    pub fn elevenlabs() -> Self {
-        let service = "dev.t3bot.app.elevenlabs";
-        Self { service: service.into(), account: "api-key".into(), target: service.into() }
+/// One item of the app's own, such as the ElevenLabs key or a bot's Notion connection.
+pub trait Vault: Send + Sync {
+    /// Empty when there's nothing.
+    fn read(&self) -> Result<Vec<u8>, &'static str>;
+    fn write(&self, key: &[u8]) -> Result<(), &'static str>;
+    fn delete(&self) -> Result<(), &'static str>;
+}
+
+/// An item in the system's store, by service and account on a Mac, and by service alone on Windows.
+pub struct System {
+    pub service: String,
+    pub account: &'static str,
+    pub problem: &'static str,
+}
+
+impl System {
+    fn item(&self) -> Item {
+        Item { service: self.service.clone(), account: self.account.into(), target: self.service.clone() }
+    }
+}
+
+impl Vault for System {
+    fn read(&self) -> Result<Vec<u8>, &'static str> {
+        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|_| self.problem)
+    }
+
+    fn write(&self, key: &[u8]) -> Result<(), &'static str> {
+        store::write(&self.item(), key).map_err(|_| self.problem)
+    }
+
+    fn delete(&self) -> Result<(), &'static str> {
+        store::delete(&self.item()).map_err(|_| self.problem)
     }
 }
 
 /// The Vault: secrets for bots, each an item of its own under one service. Nothing else lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Vault {
+pub struct BotVault {
     service: String,
 }
 
-impl Vault {
+impl BotVault {
     pub fn system() -> Self {
         Self::named("dev.t3bot.app.vault")
     }
@@ -87,14 +114,12 @@ impl Vault {
     }
 }
 
-pub use store::{delete, read, write};
-
 /// The Vault for Settings, which demos don't have.
-fn settings_vault(window: &WebviewWindow) -> Result<Vault, String> {
+fn settings_vault(window: &WebviewWindow) -> Result<BotVault, String> {
     if window.label() != "main" {
         return Err("Open Settings to change the Vault.".into());
     }
-    window.try_state::<Vault>().map(|vault| vault.inner().clone()).ok_or_else(|| "There's no Vault in demos.".into())
+    window.try_state::<BotVault>().map(|vault| vault.inner().clone()).ok_or_else(|| "There's no Vault in demos.".into())
 }
 
 /// Away from the window, as the system may ask the user something first.
@@ -267,7 +292,7 @@ mod tests {
     use super::*;
 
     /// The real store on this computer, under a service of the test's own that's gone afterwards.
-    struct Scratch(Vault);
+    struct Scratch(BotVault);
 
     impl Drop for Scratch {
         fn drop(&mut self) {
@@ -279,7 +304,7 @@ mod tests {
 
     #[test]
     fn a_secret_goes_in_and_out_of_the_systems_store_by_name() {
-        let vault = Scratch(Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())));
+        let vault = Scratch(BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())));
         let (vault, name) = (&vault.0, SecretName::parse("T3BOT_TEST_TOKEN").unwrap());
         let names = std::slice::from_ref(&name);
         assert_eq!(vault.names().unwrap(), []);

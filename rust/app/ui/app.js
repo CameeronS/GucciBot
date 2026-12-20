@@ -91,6 +91,19 @@ export const saveSecret = (name, value) => tauri ? tauri.core.invoke("save_secre
 export const forgetSecret = (name) => tauri ? tauri.core.invoke("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
 /** Save securely with the value, or Cancel with null, on a bot's card. */
 export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
+const pendingNotionChanges = new Map();
+export async function notionStatus(bot) {
+  if (!tauri) return "off";
+  await pendingNotionChanges.get(bot)?.catch(() => {});
+  return ask("notion_status", { bot });
+}
+export function notionConnect(bot, mode, token) {
+  if (!tauri) return Promise.reject("Open the desktop app to connect Notion.");
+  if (pendingNotionChanges.has(bot)) return Promise.reject("A Notion connection change is already in progress.");
+  const change = ask("notion_connect", { bot, mode, token }).finally(() => pendingNotionChanges.delete(bot));
+  pendingNotionChanges.set(bot, change);
+  return change;
+}
 
 /** The downloaded update waiting to be put in place, as `{ version, isInstalling }`, or null. */
 export function useUpdate() {
@@ -129,3 +142,6 @@ export async function start(Page) {
   const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
   render(html`<${Root} first=${first} />`, document.body);
 }
+
+export const onNotion = (show) => tauri?.event.listen("notion-request", ({ payload }) => show(payload));
+export const decideNotion = (id, approve) => ask("notion_decide", { id, approve });

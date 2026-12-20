@@ -322,6 +322,7 @@ async fn everything_that_goes_along_with_the_users_words() {
         voice: Some("Zoey"),
         others: &[&max, &zed],
         team: None,
+        skill: None,
         undelivered: &["(tell gone): no such thread.".into(), "(send Bob): no such bot.".into()],
         waiting: &[],
         interruption: Some(Interruption::TalkedOver { heard: "I'll start".into() }),
@@ -1361,6 +1362,7 @@ fn steer() -> brain::Steer {
         text: "Use blue".into(),
         input: Input::Typed(vec![]),
         contact: Some(Contact { thread: thread("dash"), name: "Dashboard".into(), machine: "here".into() }),
+        skill: None,
     }
 }
 

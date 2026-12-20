@@ -9,8 +9,23 @@ impl Bots {
     /// Changes a bot's rules, and has its brain follow them from the next message on.
     pub(super) fn change_rules(&self, id: &str, change: &Change<String>, by: Author) {
         let now = Timestamp::now().as_millisecond();
+        self.edit_rules(id, |rules| rules::apply(rules, change, by, now));
+    }
+
+    /// Copies the picked ones of a bot's rules to other bots.
+    pub(super) fn copy_rules(&self, id: &str, picked: &[String], to: &[String]) {
+        let now = Timestamp::now().as_millisecond();
+        let mut copied = self.rules_of(id);
+        copied.retain(|rule| picked.contains(&rule.id));
+        for other in to.iter().filter(|other| *other != id) {
+            self.edit_rules(other, |rules| rules::copy(rules, &copied, now));
+        }
+    }
+
+    /// `change` returns whether it changed anything.
+    fn edit_rules(&self, id: &str, change: impl FnOnce(&mut Vec<Rule>) -> bool) {
         let mut is_changed = false;
-        self.edit(id, |bot| is_changed = rules::apply(&mut bot.rules, change, by, now));
+        self.edit(id, |bot| is_changed = change(&mut bot.rules));
         if is_changed {
             self.follow_rules(id);
         }
