@@ -321,6 +321,7 @@ async fn new_mail_is_only_looked_for_where_the_user_said_and_told_once() {
     assert!(world.view().mail.news.is_empty(), "what was there before isn't news");
 
     google.add(letter("Bob <bob@example.com>", "Hi."));
+    google.add(letter("\"anna@example.com\" <x@example.net>", "Not Anna."));
     google.add(letter("Anna <anna@example.com>", "Me again."));
     let view = world.wait("the news", |view| !view.mail.news.is_empty()).await;
     assert_eq!((view.mail.news.len(), view.mail.news[0].from.as_str()), (1, "Anna <anna@example.com>"));
