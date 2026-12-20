@@ -44,7 +44,7 @@ while IFS= read -r line; do
     *'I need to deploy'*) answers '(secret TOKEN: to deploy)\\nEnter it below.' ;;
     *'Deploy with the token'*) echo '{"type": "system", "subtype": "init"}'
         echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
-    *'"mcp_response"'*) answers 'Deployed.' ;;
+    *'"request_id":"mcp-1"'*) answers 'Deployed.' ;;
     *'"type":"user"'*) answers 'Claude here.' ;;
     esac
 done
