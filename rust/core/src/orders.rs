@@ -78,10 +78,10 @@ pub struct Reply {
 static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
-        r"|tag(?<tag>(?: [^()\n]*)?)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
+        r"|tag(?<tag>(?: [^()\n]*)?)",
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
         r"|save skill (?<skill>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
