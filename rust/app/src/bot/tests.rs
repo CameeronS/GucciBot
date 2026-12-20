@@ -646,6 +646,22 @@ async fn a_yes_to_another_bot_does_not_count() {
 
 // MARK: Chatting
 
+#[tokio::test]
+async fn typing_starts_before_a_sentence_and_ends_with_the_reply() {
+    let world = World::start(|_, _| done("Earlier.")).await;
+    world.say("First").await;
+    world.answer(|_, message| if message.starts_with("Second") { running("") } else { done("Earlier.") });
+    world.submit("Second");
+    let view = world.wait("accepted", |view| last(view) == "Second").await;
+    assert_eq!(json!(view)["bots"][0]["activity"], "working");
+    world.answer(|_, _| running("Part"));
+    let view = world.wait("typing", |view| json!(view)["bots"][0]["activity"] == "typing").await;
+    assert_eq!(texts(&view), ["First", "Earlier.", "Second"]);
+    world.answer(|_, _| done("Part two."));
+    let view = world.wait("complete", |view| view.can_submit() && last(view) == "Part two.").await;
+    assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_typed_question_streams_in_and_the_draft_empties_once_it_was_sent() {
     let world = World::start(|_, _| running("One moment. I'm still")).await;
@@ -675,6 +691,7 @@ async fn a_failed_send_keeps_the_draft() {
     world.submit("Are you there?");
     let view = world.wait("the problem", |view| view.problem.is_some()).await;
     assert_eq!(view.problem.as_deref(), Some("T3 Code answered with error 503."));
+    assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
     assert_eq!((view.draft.text.as_str(), view.draft.is_sending, view.draft.revision), ("Are you there?", false, 0));
     assert!(view.can_submit() && view.lines.is_empty());
 
@@ -699,6 +716,7 @@ async fn a_stopped_reply_stays_and_the_bot_hears_how_much_was_heard() {
     world.act(Act::Stop);
     let view = world.wait("quiet", View::can_submit).await;
     assert_eq!(texts(&view), ["Count to ten", "One. Two."]);
+    assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
     let view = world.say("Never mind").await;
     assert_eq!(last(&view), "Sure.");
     let sends = world.server.sends();
@@ -733,6 +751,7 @@ async fn switching_mid_reply_keeps_name_lines_and_draft_together() {
     world.act(Act::Type { bot: "first".into(), text: "More for GucciBot".into() });
     world.act(switch("z"));
     let view = world.wait("Zebra again", |view| name(view) == "Zebra" && view.can_submit()).await;
+    assert!(json!(view)["bots"].as_array().unwrap().iter().all(|bot| bot["activity"].is_null()));
     assert_eq!((texts(&view), view.draft.text.as_str()), (vec!["Hi Zebra", "Zebra here."], "One more for Zebra"));
     world.answer(|thread, _| done(if thread == "main" { "I am GucciBot. And that's all." } else { "Zebra here." }));
     world.act(switch("first"));

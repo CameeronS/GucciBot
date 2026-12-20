@@ -79,6 +79,17 @@ pub enum Attention {
     Question,
 }
 
+/// What a bot is doing now, in increasing order of priority when several things overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Activity {
+    Working,
+    Round,
+    Typing,
+    Speaking,
+    Waiting,
+}
+
 /// How bots let the user know they have something for them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -402,6 +413,8 @@ pub struct View {
     pub mail: Mail,
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
+    /// Live work and requests that aren't part of the chat phase.
+    pub activity: BTreeMap<String, Activity>,
     pub alerts: Alerts,
     /// How many replies each bot wrote, by bot.
     pub replies: BTreeMap<String, Replies>,
@@ -483,6 +496,7 @@ impl View {
             #[cfg(feature = "direct")]
             mail: Mail::default(),
             attention: BTreeMap::new(),
+            activity: BTreeMap::new(),
             alerts: Alerts::default(),
             replies: BTreeMap::new(),
             proposed: None,
@@ -495,6 +509,26 @@ impl View {
     pub fn shown(&self) -> &Profile {
         let glanced = self.glance.as_ref().and_then(|glance| self.roster.get(&glance.bot));
         glanced.unwrap_or(self.roster.current())
+    }
+
+    fn activity_of(&self, bot: &Profile) -> Option<Activity> {
+        let mut activity = self.activity.get(&bot.id).copied();
+        if self.secret.as_ref().is_some_and(|request| request.bot == bot.id)
+            || self.proposed.as_ref().is_some_and(|proposal| proposal.bot == bot.id)
+        {
+            return Some(Activity::Waiting);
+        }
+        if bot.id == self.roster.current().id {
+            activity = activity.max(match self.phase {
+                Phase::Thinking => Some(Activity::Working),
+                Phase::Speaking => Some(Activity::Speaking),
+                _ => None,
+            });
+        }
+        if bot.rounds.iter().any(|round| self.running_rounds.contains(&round.id)) {
+            activity = activity.max(Some(Activity::Round));
+        }
+        activity
     }
 
     /// Puts a bot's conversation in the window, unless the user has moved on to another one.
@@ -671,6 +705,7 @@ struct Bot<'a> {
     appearance: Appearance,
     icon: Option<u64>,
     attention: Option<Attention>,
+    activity: Option<Activity>,
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
     rounds: &'a [guccibot_core::rounds::Round],
@@ -714,6 +749,7 @@ impl Serialize for View {
                 appearance: it.appearance(),
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
+                activity: self.activity_of(it),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 rounds: &it.rounds,
@@ -1230,6 +1266,37 @@ mod tests {
     /// What the page shows for each bot, in order.
     fn marks(view: &View) -> Vec<Value> {
         json!(view)["bots"].as_array().unwrap().iter().map(|bot| bot["attention"].clone()).collect()
+    }
+
+    #[test]
+    fn activity_follows_the_bot_even_while_another_chat_is_open() {
+        use guccibot_core::rounds::{Round, Source};
+
+        let (max, chef, coach, mut view) = three();
+        let activity = |view: &View| {
+            let shown = json!(view);
+            [0, 1, 2].map(|i| shown["bots"][i].get("activity").unwrap().clone())
+        };
+        view.phase = Phase::Thinking;
+        view.glance = Some(Glance { bot: chef.clone(), lines: None });
+        view.notice(&coach, Attention::Question);
+        let round = Round::new("Watch", Source::Watched, 15, 0).unwrap();
+        view.running_rounds.insert(round.id.clone());
+        view.roster.get_mut(&chef).unwrap().rounds.push(round);
+        assert_eq!(activity(&view), [json!("working"), json!("round"), Value::Null]);
+
+        view.activity.insert(max, Activity::Typing);
+        assert_eq!(activity(&view)[0], "typing");
+        view.phase = Phase::Speaking;
+        view.proposed = Some(Proposed { skill: None, bot: chef, question: "Add the rule?".into() });
+        assert_eq!(activity(&view), [json!("speaking"), json!("waiting"), Value::Null]);
+
+        view.phase = Phase::Listening;
+        view.activity.clear();
+        view.proposed = None;
+        view.running_rounds.clear();
+        assert_eq!(activity(&view), [Value::Null, Value::Null, Value::Null]);
+        assert_eq!(marks(&view)[2], "question");
     }
 
     #[test]

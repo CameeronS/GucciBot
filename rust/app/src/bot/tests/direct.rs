@@ -155,6 +155,7 @@ async fn only_the_users_click_lets_a_bot_do_something() {
     for (allows, behavior, answer) in [(false, "deny", "The command was refused"), (true, "allow", "I ran")] {
         world.submit("Please touch a file");
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty()).await;
+        assert_eq!(json!(view)["bots"][0]["activity"], "waiting");
         let asked = view.agents.approvals[0].clone();
         assert_eq!((asked.tool.as_str(), view.agents.approvals.len()), ("Bash", 1));
         assert!(asked.input.contains("command: touch allowed.txt"), "{}", asked.input);
@@ -167,6 +168,7 @@ async fn only_the_users_click_lets_a_bot_do_something() {
         });
         let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with(answer)).await;
         assert!(view.agents.approvals.is_empty());
+        assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
         assert!(world.read("claude.said").contains(&format!(r#""behavior":"{behavior}""#)));
     }
 }
@@ -1120,11 +1122,13 @@ async fn an_interrupted_round_is_already_paused_on_disk_and_cannot_overlap() {
         world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
     }
     world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
+    world.wait("the bot's round", |view| json!(view)["bots"][0]["activity"] == "round").await;
     let claim = &saved(&world)["bots"]["bots"][0]["rounds"][0];
     assert_eq!(claim["paused"], true);
     assert!(claim["result"].as_str().unwrap().contains("Interrupted"));
     world.act(Act::AddRule { id: "first".into(), text: "Stop doing that".into() });
-    world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("rules changed")).await;
+    let view = world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("rules changed")).await;
+    assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
     assert_eq!(world.read("claude.said").matches("Please dawdle").count(), 1);
 }
 

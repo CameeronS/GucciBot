@@ -352,7 +352,7 @@ function Profile({ view, bot, speech }) {
         <section>
           <${Heading} icon="robot" />
           <div class="row profile">
-            <${Portrait} bot=${bot} mood=${view.mood} size=${88} live />
+            <${Portrait} bot=${bot} size=${88} still lit />
             ${bot.icon == null ? html`
               <${Appearance} bot=${bot} onChange=${(appearance) => act("chooseAppearance", { id: bot.id, appearance })} />`
               : html`<button class="push" onClick=${() => act("useOriginalIcon")}>Use a built-in icon</button>`}

@@ -92,6 +92,7 @@ fn front(window: &WebviewWindow) {
     _ = window.unminimize();
     _ = window.show();
     _ = window.set_focus();
+    _ = window.emit_to(window.label(), "window-hidden", false);
 }
 
 const LOWEST: f64 = 472.;
@@ -196,11 +197,15 @@ pub fn flash(app: &AppHandle) {
     }
 }
 
-/// Whether the user can see the window: shown, not minimized, and the one they're using.
+fn is_hidden(window: &Window) -> bool {
+    !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true)
+}
+
 fn is_looking(window: &Window) -> bool {
-    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
-        return false;
-    }
+    !is_hidden(window) && is_focused(window)
+}
+
+fn is_focused(window: &Window) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -219,7 +224,10 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
     // Worked out afresh rather than taken from the event: on Windows the page inside has the focus, so the window
     // hears it lost it while it's still in front, and minimizing may say nothing at all.
     if window.label() == "main" && matches!(event, WindowEvent::Focused(_) | WindowEvent::Resized(_)) {
-        app.state::<Bot>().act(Act::Look { on: is_looking(window) });
+        // WebView2 can still report document.visibilityState as visible while minimized.
+        let hidden = is_hidden(window);
+        _ = app.emit_to("main", "window-hidden", hidden);
+        app.state::<Bot>().act(Act::Look { on: !hidden && is_focused(window) });
     }
     match (window.label(), event) {
         ("main", WindowEvent::CloseRequested { api, .. }) => {
@@ -232,6 +240,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 // The user can close the bar too, and without the tray icon only the taskbar would be left.
                 let needs_taskbar = cfg!(windows) && view.is_hands_free && !view.shows_in_tray;
                 _ = if needs_taskbar { window.minimize() } else { window.hide() };
+                _ = app.emit_to("main", "window-hidden", true);
             }
             if view.phase == Phase::Dictating {
                 bot.act(Act::FinishDictation);
@@ -327,6 +336,7 @@ fn when_minimized(app: &AppHandle) {
     use objc2_foundation::NSNotificationCenter;
     let app = app.clone();
     let show = block2::RcBlock::new(move |_| {
+        _ = app.emit_to("main", "window-hidden", true);
         follow_front(&app, is_in_front(&app));
         if !IS_CLOSED.load(Relaxed) {
             show_bar(&app);

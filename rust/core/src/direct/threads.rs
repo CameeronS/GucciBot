@@ -590,6 +590,18 @@ impl Direct {
         self.lock().threads.values_mut().any(|t| !t.is_quiet() || !t.queue.is_empty() || t.awaits_leftover)
     }
 
+    /// Bot conversations still doing work, including ones the user has left. Rounds have their own status.
+    pub fn working_folders(&self) -> HashSet<PathBuf> {
+        self.lock()
+            .threads
+            .values_mut()
+            .filter_map(|thread| {
+                let working = thread.task.is_none() && !thread.saved.archived && !thread.is_stopping && !thread.is_quiet();
+                working.then(|| thread.saved.folder.clone())
+            })
+            .collect()
+    }
+
     /// The bot in this folder also has a conversation with T3 Code.
     pub fn keep(&self, folder: &Path, kept: Arc<Kept>) {
         self.lock().kept.insert(folder.into(), kept);
@@ -1308,6 +1320,7 @@ impl Direct {
             }
             _ = commands.send(Command::Interrupt);
             thread.is_stopping = true;
+            state.is_changed = true;
             return true;
         }
         thread.outbox.clear();

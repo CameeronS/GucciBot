@@ -502,8 +502,19 @@ impl Bots {
                     }
                 };
                 let Some(event) = event else { break };
-                if !matches!(event, Event::CanSteer(_)) {
+                if !matches!(event, Event::CanSteer(_) | Event::Typing) {
                     is_waiting = false;
+                }
+                if let Some(turn) = &mut self.state.borrow_mut().turn {
+                    let was_typing = turn.is_typing;
+                    match event {
+                        Event::Typing | Event::Sentence(_) => turn.is_typing = true,
+                        Event::Steered(..) | Event::PassingOn | Event::Asking => turn.is_typing = false,
+                        _ => {}
+                    }
+                    if turn.is_typing != was_typing {
+                        self.changed.notify_one();
+                    }
                 }
                 match event {
                     Event::CanSteer(can) => self.change().view.can_steer = can,
@@ -568,7 +579,7 @@ impl Bots {
                             self.say_aloud(&sentence);
                         }
                     }
-                    Event::PassingOn => {}
+                    Event::PassingOn | Event::Typing => {}
                     Event::Asking => {
                         let request = "I need your OK in GucciBot's window before I can carry on.";
                         if aloud {
@@ -583,6 +594,9 @@ impl Bots {
             (answer, shown, delivered)
         };
         let (outcome, (answer, shown, delivered)) = tokio::join!(ask(feed), show);
+        if let Some(turn) = &mut self.change().turn {
+            turn.is_typing = false;
+        }
         if message.is_some() {
             let view = &mut self.change().view;
             view.can_steer = false;

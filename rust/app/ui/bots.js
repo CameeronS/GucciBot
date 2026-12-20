@@ -18,6 +18,14 @@ export const othersAlert = (view) => pressing(view.bots.filter((bot) => bot.id !
 
 const titled = (bot, text) => bot.attention ? `${text} · ${alerts[bot.attention]}` : text;
 
+const activities = {
+  working: ["Working", html`<circle cx="7" cy="7" r="5" opacity=".22" /><path d="M7 2a5 5 0 0 1 4.7 6.7" />`],
+  typing: ["Typing", html`<g stroke="none" fill="currentColor"><circle cx="2" cy="7" r="1.7" /><circle cx="7" cy="7" r="1.7" /><circle cx="12" cy="7" r="1.7" /></g>`],
+  round: ["Running Round", html`<path d="M2 6a5.1 5.1 0 0 1 9.5-1.6M12 1.8v3H9M12 8a5.1 5.1 0 0 1-9.5 1.6M2 12.2v-3h3" />`],
+  waiting: ["Needs you", html`<path d="M4 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3.5A1.5 1.5 0 0 1 3 2h8a1.5 1.5 0 0 1 1.5 1.5V9a1.5 1.5 0 0 1-1.5 1.5H7l-3 2zM7 4.5V6M7 8v.1" />`],
+  speaking: ["Speaking", html`<path d="M1 6v2" /><path d="M5 2v10" /><path d="M9 4v6" /><path d="M13 6v2" />`],
+};
+
 /** A dot for what a bot has for the user. `hidden` when the button's own label already says so. */
 export const Alert = ({ kind, hidden }) => kind ? html`<span class="unread" data-kind=${kind}
   role=${hidden ? null : "img"} aria-label=${hidden ? null : alerts[kind]} aria-hidden=${hidden ? "true" : null} />` : null;
@@ -110,14 +118,24 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
 
   const row = (bot) => {
     const isChosen = chosen.includes(bot.id), isArmed = drop?.kind === "team" && drop.with === bot.id;
+    const [activity, glyph] = activities[bot.activity] ?? [];
+    const asking = bot.activity === "waiting" && bot.attention === "question";
     const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
       drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];
-    return html`<button key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id}
+    return html`<button key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id} data-activity=${bot.activity}
         aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
-        title=${titled(bot, bot.name)} onPointerDown=${(event) => pick(event, moving(bot.id))}
+        title=${titled(bot, activity && !asking ? `${bot.name} · ${activity}` : bot.name)} onPointerDown=${(event) => pick(event, moving(bot.id))}
         onClick=${(event) => click(event, bot)} onContextMenu=${groups.menu({ bot })}>
-      <${Face} bot=${bot} size=${30} still />${isChosen && html`<span class="tick" role="img" aria-label="selected"><${Icon} name="check" size=${10} line=${2.4} /></span>`}
-      <span>${bot.name}</span>${isArmed && html`<${Icon} name="team" size=${14} />`}<${Alert} kind=${bot.attention} />
+      <${Face} bot=${bot} mood=${bot.activity === "speaking" ? "speaking" : "awake"} size=${30} still lit=${!!activity} />
+      ${isChosen && html`<span class="tick" role="img" aria-label="selected"><${Icon} name="check" size=${10} line=${2.4} /></span>`}
+      <span class="identity">
+        <span class="name">${bot.name}</span>
+        ${activity && html`<small class="bot-activity" aria-hidden=${asking ? "true" : null}>
+          <svg viewBox="0 0 14 14" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>
+          <span>${bot.activity === "round" ? html`<span>Running </span>Round` : activity}</span>
+        </small>`}
+      </span>
+      ${isArmed && html`<${Icon} name="team" size=${14} />`}<${Alert} kind=${bot.attention} />
     </button>`;
   };
 
@@ -325,7 +343,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
 
   return html`<div class=${details ? "creator expanded" : "creator"}>
     <form class="setup" aria-label="New Bot" onSubmit=${make} onKeyDown=${press}>
-      <${Portrait} bot=${appearance} size="var(--preview, 88px)" />
+      <${Portrait} bot=${appearance} size="var(--preview, 88px)" still lit />
       <${Appearance} bot=${appearance} onChange=${onChange} />
       <label class="entry">Name
         <input ref=${nameField} value=${name} placeholder="Give your bot a name" autocomplete="off"
