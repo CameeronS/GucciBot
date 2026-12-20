@@ -199,6 +199,20 @@ impl Bots {
                         }
                         this.ask_for_secret(&speaker, name, why);
                     }
+                    Order::Ask(question) => {
+                        let open = this.now().view.question.as_ref().map(|asking| asking.bot.clone());
+                        if open.is_some_and(|bot| bot != speaker) {
+                            let why =
+                                format!("(ask {}) wasn't carried out. The user answers one question at a time.", question.text);
+                            tell_bot(format!("{why} Ask again once they've answered."), false);
+                            continue;
+                        }
+                        let spoken = question.spoken();
+                        this.ask_question(&speaker, question);
+                        if is_still_here() && !is_user_talking() {
+                            confirm(&spoken);
+                        }
+                    }
                     Order::Job(_) => {
                         this.change().view.problem = Some(JOB_UNCHANGED.into());
                         if is_still_here() && !is_user_talking() {
@@ -528,6 +542,7 @@ impl Bots {
                     }
                     Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
+                    Order::Ask(_) => wanted.push("to ask the user a question".into()),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }

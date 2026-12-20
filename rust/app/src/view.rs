@@ -12,6 +12,7 @@ use guccibot_core::permissions::Computer;
 use guccibot_core::{
     orders::ThreadRef,
     overview::Contact,
+    question::Question,
     replies::{Replies, Written},
     roster::{Appearance, Profile, Roster},
     rules::{Kind as RuleKind, Rule},
@@ -193,6 +194,14 @@ pub struct SecretAsked {
     pub bot: String,
     pub name: SecretName,
     pub why: String,
+}
+
+/// The question a bot asked, while its card waits for the user's answer. It's kept over a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asking {
+    pub bot: String,
+    #[serde(flatten)]
+    pub question: Question,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -420,6 +429,7 @@ pub struct View {
     pub replies: BTreeMap<String, Replies>,
     pub proposed: Option<Proposed>,
     pub secret: Option<SecretAsked>,
+    pub question: Option<Asking>,
     /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
     pub is_looking: bool,
 }
@@ -501,6 +511,7 @@ impl View {
             replies: BTreeMap::new(),
             proposed: None,
             secret: None,
+            question: None,
             is_looking: false,
         }
     }
@@ -514,6 +525,7 @@ impl View {
     fn activity_of(&self, bot: &Profile) -> Option<Activity> {
         let mut activity = self.activity.get(&bot.id).copied();
         if self.secret.as_ref().is_some_and(|request| request.bot == bot.id)
+            || self.question.as_ref().is_some_and(|asking| asking.bot == bot.id)
             || self.proposed.as_ref().is_some_and(|proposal| proposal.bot == bot.id)
         {
             return Some(Activity::Waiting);
@@ -757,7 +769,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 45 } else { 43 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 46 } else { 44 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -805,6 +817,7 @@ impl Serialize for View {
         view.serialize_field("alerts", &self.alerts)?;
         view.serialize_field("proposed", &self.proposed)?;
         view.serialize_field("secret", &self.secret)?;
+        view.serialize_field("question", &self.question)?;
         view.end()
     }
 }

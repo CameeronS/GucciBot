@@ -217,8 +217,10 @@ impl Bots {
                     return;
                 }
             };
+            // An answer to the bot's question needn't wait for it to finish talking.
+            let answers = state.is_asking() && message.pictures.is_empty();
             let view = &mut state.view;
-            if view.can_queue() || steer {
+            if (view.can_queue() || steer) && !answers {
                 let id = uuid::Uuid::new_v4().to_string();
                 // It goes before the ones that were stopped, as it does once the chat is there.
                 let resumes = view.phase == Phase::Opening && mem::take(&mut view.draft.is_paused);
@@ -265,7 +267,8 @@ impl Bots {
             let state = &mut *self.change();
             let draft = &state.view.draft;
             let Some(next) = draft.queued.first() else { return };
-            if draft.is_paused || state.brain.is_none() {
+            // What waited from before the question would count as the answer.
+            if draft.is_paused || state.brain.is_none() || state.is_asking() {
                 return;
             }
             let message = match self.typed(state, &next.text, &next.images, &next.contact) {
@@ -287,7 +290,7 @@ impl Bots {
         if message.is_spoken() {
             message.text = self.tag(&message.text);
         }
-        if self.answer(&message) {
+        if self.answer_question_in_words(&message) || self.answer(&message) {
             return;
         }
         let declined = matches!(self.now().asked, Some(Asked::Round(_) | Asked::Skill(_)))
@@ -876,6 +879,32 @@ impl Bots {
             this.settle();
             Ok(())
         });
+        true
+    }
+
+    /// Takes the user's words as their answer when the bot they talk to has a question open. Returns whether they did.
+    fn answer_question_in_words(self: &Rc<Self>, message: &Message) -> bool {
+        let asking = {
+            let state = self.now();
+            state.view.question.clone().filter(|_| state.is_asking() && message.pictures.is_empty())
+        };
+        let Some(asking) = asking else { return false };
+        {
+            let state = &mut *self.change();
+            let line = state.add_line(Kind::User, &message.text, vec![]);
+            if message.is_spoken() {
+                state.spoken = Some(line);
+            } else {
+                state.view.draft.clear();
+            }
+        }
+        self.close_question(&asking, Some(&asking.question.understand(&message.text)));
+        // They're done talking. Typed words may come while the bot still talks.
+        if message.is_spoken() {
+            self.settle()
+        } else {
+            self.speak_up_when_quiet()
+        }
         true
     }
 

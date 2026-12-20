@@ -214,7 +214,7 @@ impl Bots {
                 let text = match answer.heard {
                     Heard::Answer => format!("{} answered: “{}”", answer.from, answer.text),
                     Heard::Conversation => format!("{}’s conversation: “{}”", answer.from, answer.text),
-                    Heard::Vault => answer.text.clone(),
+                    Heard::Vault | Heard::Question => answer.text.clone(),
                 };
                 lines.push(Line {
                     id: state.last_line,
@@ -363,6 +363,7 @@ impl Bots {
                 state.view.roster.drop_empty_team(bot.group.as_deref());
             }
             state.view.glance.take_if(|glance| glance.bot == id);
+            state.view.question.take_if(|asking| asking.bot == id);
             state.view.replies.remove(id);
             state.skills.forget(id);
             state.view.read(id);
