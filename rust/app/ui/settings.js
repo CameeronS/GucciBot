@@ -268,6 +268,7 @@ const notionModes = { selected: "Selected pages", whole: "Whole Notion" };
 function Notion({ bot }) {
   const [status, setStatus] = useState(null), [mode, setMode] = useState("selected");
   const [busy, setBusy] = useState(true), [error, setError] = useState("");
+  const [forgetting, setForgetting] = useState(false);
   const token = useRef();
   const update = async (next) => {
     setBusy(true);
@@ -315,7 +316,18 @@ function Notion({ bot }) {
             <p>Sign in with Notion via OAuth. This bot can request anything you can access in the workspace, including Notion Calendar where available.</p>`}
           <div><button class="primary" disabled=${busy}>${busy ? "Connecting…" : mode === "selected" ? "Connect" : "Sign in with Notion"}</button></div>
         </form>`}
-      ${error && html`<p class="provider-error" role="alert">${error}</p>`}
+      ${error && html`<div class="provider-error" role="alert">
+        <span>${error}</span>
+        ${!status && !busy && html`<button class="link danger" onClick=${() => setForgetting(true)}>Forget connection…</button>`}
+      </div>`}
+      ${forgetting && html`<${Dialog} label="Forget Notion connection?" role="alertdialog" onClose=${() => setForgetting(false)}>
+        <div class="alert">
+          <h4>Forget Notion connection?</h4>
+          <p>This removes ${bot.name}’s saved connection on this computer. You’ll need to reconnect. Check Notion for any unconfirmed changes before retrying.</p>
+          <button class="push large danger" onClick=${() => { setForgetting(false); update("off"); }}>Forget</button>
+          <button class="push large" autofocus onClick=${() => setForgetting(false)}>Cancel</button>
+        </div>
+      </${Dialog}>`}
     </section>`;
 }
 

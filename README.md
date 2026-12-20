@@ -314,7 +314,9 @@ T3 Code. Choose a Codex, Gemini (Antigravity), or Claude Code model and sign in 
 Codex and Gemini receive the request in a separate session. GucciBot formats the Notion reply locally.
 Claude Code uses a separate reader with tools disabled to summarize the reply. Keep secrets out of requests.
 
-**Disconnect** removes the local credential from Keychain or Windows Credential Manager. Revoke access
+If macOS asks for Keychain access after an update, allow it and choose **Retry**. If the connection
+remains unreadable, **Forget connection** lets you remove it and sign in again. Check Notion for
+unconfirmed writes first. **Disconnect** also removes the local credential. Revoke access
 in Notion too if needed. These controls cover GucciBot's connection only. Commands, other bots, shared history,
 T3 threads and external agents can independently access or relay data. They are not sandboxed.
 

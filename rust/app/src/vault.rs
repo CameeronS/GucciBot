@@ -294,8 +294,12 @@ pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName,
 
 #[cfg(target_os = "macos")]
 mod store {
+    use core_foundation::{
+        array::{CFArray, CFArrayRef},
+        base::TCFType,
+    };
     use security_framework::{
-        item::{ItemClass, ItemSearchOptions, Limit},
+        item::{ItemClass, ItemSearchOptions, Limit, Reference, SearchResult},
         os::macos::keychain::SecKeychain,
     };
 
@@ -314,29 +318,46 @@ mod store {
         }
     }
 
-    fn keychain() -> Result<SecKeychain, &'static str> {
-        SecKeychain::default().map_err(|error| failure("open", error.code()))
-    }
-
     fn search(service: &str) -> Result<ItemSearchOptions, &'static str> {
+        unsafe extern "C" {
+            fn SecKeychainCopySearchList(list: *mut CFArrayRef) -> i32;
+        }
+        let mut list = std::ptr::null();
+        // SAFETY: Security returns a retained array of SecKeychain references on success.
+        let status = unsafe { SecKeychainCopySearchList(&mut list) };
+        if status != 0 || list.is_null() {
+            return Err(failure("open", status));
+        }
+        let list = unsafe { CFArray::<SecKeychain>::wrap_under_create_rule(list) };
+        let keychains: Vec<_> = list.iter().map(|keychain| (*keychain).clone()).collect();
+        if keychains.is_empty() {
+            return Err(FAILED);
+        }
         let mut query = ItemSearchOptions::new();
-        query.keychains(&[keychain()?]).class(ItemClass::generic_password()).service(service);
+        query.keychains(&keychains).class(ItemClass::generic_password()).service(service);
         Ok(query)
     }
 
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
-        match keychain()?.find_generic_password(&item.service, &item.account) {
-            Ok((value, _)) => Ok(Some(value.to_vec())),
+        match search(&item.service)?.account(&item.account).load_data(true).search() {
+            Ok(mut items) => match items.pop() {
+                Some(SearchResult::Data(value)) => Ok(Some(value)),
+                _ => Err(FAILED),
+            },
             Err(error) if error.code() == NOT_FOUND => Ok(None),
             Err(error) => Err(failure("read", error.code())),
         }
     }
 
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
-        let keychain = keychain()?;
-        match keychain.find_generic_password(&item.service, &item.account) {
-            Ok((_, mut existing)) => existing.set_password(value),
-            Err(error) if error.code() == NOT_FOUND => keychain.add_generic_password(&item.service, &item.account, value),
+        match search(&item.service)?.account(&item.account).load_refs(true).search() {
+            Ok(mut items) => match items.pop() {
+                Some(SearchResult::Ref(Reference::KeychainItem(mut existing))) => existing.set_password(value),
+                _ => return Err(FAILED),
+            },
+            Err(error) if error.code() == NOT_FOUND => {
+                SecKeychain::default().and_then(|keychain| keychain.add_generic_password(&item.service, &item.account, value))
+            }
             Err(error) => Err(error),
         }
         .map_err(|error| failure("write", error.code()))
