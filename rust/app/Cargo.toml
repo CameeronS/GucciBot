@@ -40,6 +40,7 @@ tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt", "net", "io-util", "macros", "time", "sync"] }
 unicode-properties = "0.1.5"
 unicode-segmentation = "1.14.0"
@@ -54,6 +55,7 @@ tokio = { version = "1.54.2", features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
+core-foundation = "0.10"
 block2 = "0.6"
 libc = "0.2.191"
 objc2 = "0.6"
@@ -83,5 +85,4 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
-tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }

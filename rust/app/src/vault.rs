@@ -42,6 +42,10 @@ pub struct System {
 }
 
 impl System {
+    fn problem(&self, reason: &'static str) -> &'static str {
+        if reason == FAILED { self.problem } else { reason }
+    }
+
     fn item(&self) -> Item {
         Item { service: self.service.clone(), account: self.account.into(), target: self.service.clone() }
     }
@@ -49,15 +53,15 @@ impl System {
 
 impl Vault for System {
     fn read(&self) -> Result<Vec<u8>, &'static str> {
-        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|_| self.problem)
+        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|reason| self.problem(reason))
     }
 
     fn write(&self, key: &[u8]) -> Result<(), &'static str> {
-        store::write(&self.item(), key).map_err(|_| self.problem)
+        store::write(&self.item(), key).map_err(|reason| self.problem(reason))
     }
 
     fn delete(&self) -> Result<(), &'static str> {
-        store::delete(&self.item()).map_err(|_| self.problem)
+        store::delete(&self.item()).map_err(|reason| self.problem(reason))
     }
 }
 
@@ -290,9 +294,13 @@ pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName,
 
 #[cfg(target_os = "macos")]
 mod store {
+    use core_foundation::{
+        array::{CFArray, CFArrayRef},
+        base::TCFType,
+    };
     use security_framework::{
-        item::{ItemClass, ItemSearchOptions, Limit},
-        passwords,
+        item::{ItemClass, ItemSearchOptions, Limit, Reference, SearchResult},
+        os::macos::keychain::SecKeychain,
     };
 
     use super::{FAILED, Item};
@@ -300,34 +308,75 @@ mod store {
     /// errSecItemNotFound
     const NOT_FOUND: i32 = -25300;
 
-    /// Without kSecAttrSynchronizable, an item never goes to iCloud.
+    fn failure(operation: &str, code: i32) -> &'static str {
+        log::warn!("Keychain {operation} failed with OSStatus {code}");
+        match code {
+            -128 | -25293 => "Keychain access wasn't granted. Try again and allow access when macOS asks.",
+            -25308 => "Keychain needs permission. Unlock your login keychain and try again.",
+            -25291 => "Keychain is unavailable. Check your login keychain and try again.",
+            _ => FAILED,
+        }
+    }
+
+    fn search(service: &str) -> Result<ItemSearchOptions, &'static str> {
+        unsafe extern "C" {
+            fn SecKeychainCopySearchList(list: *mut CFArrayRef) -> i32;
+        }
+        let mut list = std::ptr::null();
+        // SAFETY: Security returns a retained array of SecKeychain references on success.
+        let status = unsafe { SecKeychainCopySearchList(&mut list) };
+        if status != 0 || list.is_null() {
+            return Err(failure("open", status));
+        }
+        let list = unsafe { CFArray::<SecKeychain>::wrap_under_create_rule(list) };
+        let keychains: Vec<_> = list.iter().map(|keychain| (*keychain).clone()).collect();
+        if keychains.is_empty() {
+            return Err(FAILED);
+        }
+        let mut query = ItemSearchOptions::new();
+        query.keychains(&keychains).class(ItemClass::generic_password()).service(service);
+        Ok(query)
+    }
+
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
-        match passwords::get_generic_password(&item.service, &item.account) {
-            Ok(value) => Ok(Some(value)),
+        match search(&item.service)?.account(&item.account).load_data(true).search() {
+            Ok(mut items) => match items.pop() {
+                Some(SearchResult::Data(value)) => Ok(Some(value)),
+                _ => Err(FAILED),
+            },
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(_) => Err(FAILED),
+            Err(error) => Err(failure("read", error.code())),
         }
     }
 
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
-        passwords::set_generic_password(&item.service, &item.account, value).map_err(|_| FAILED)
+        match search(&item.service)?.account(&item.account).load_refs(true).search() {
+            Ok(mut items) => match items.pop() {
+                Some(SearchResult::Ref(Reference::KeychainItem(mut existing))) => existing.set_password(value),
+                _ => return Err(FAILED),
+            },
+            Err(error) if error.code() == NOT_FOUND => {
+                SecKeychain::default().and_then(|keychain| keychain.add_generic_password(&item.service, &item.account, value))
+            }
+            Err(error) => Err(error),
+        }
+        .map_err(|error| failure("write", error.code()))
     }
 
     pub fn delete(item: &Item) -> Result<(), &'static str> {
-        match passwords::delete_generic_password(&item.service, &item.account) {
-            Err(error) if error.code() != NOT_FOUND => Err(FAILED),
+        match search(&item.service)?.account(&item.account).delete() {
+            Err(error) if error.code() != NOT_FOUND => Err(failure("delete", error.code())),
             _ => Ok(()),
         }
     }
 
-    /// The accounts under a service, from their attributes alone.
     pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
-        let mut search = ItemSearchOptions::new();
-        search.class(ItemClass::generic_password()).service(service).load_attributes(true).limit(Limit::All);
+        let mut search = search(service)?;
+        search.load_attributes(true).limit(Limit::All);
         match search.search() {
             Ok(found) => Ok(found.iter().filter_map(|item| item.simplify_dict()?.remove("acct")).collect()),
             Err(error) if error.code() == NOT_FOUND => Ok(vec![]),
-            Err(_) => Err(FAILED),
+            Err(error) => Err(failure("list", error.code())),
         }
     }
 }
@@ -446,6 +495,24 @@ mod tests {
         assert_eq!(vault.names().unwrap(), []);
         vault.forget(&name).unwrap();
         assert!(vault.save(&name, &Secret::new(String::new())).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn credentials_from_previous_builds_stay_in_the_same_keychain() {
+        use security_framework::passwords;
+        let service = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
+        let scratch = Scratch(BotVault::named(&service));
+        let item = System { service: service.clone(), account: "TOKEN", problem: FAILED };
+        passwords::set_generic_password(&service, "TOKEN", b"fake-old").unwrap();
+        passwords::set_generic_password(&service, "OTHER", b"fake-other").unwrap();
+        assert_eq!(scratch.0.names().unwrap().len(), 2);
+        assert_eq!(item.read().unwrap(), b"fake-old");
+        item.write(b"fake-new").unwrap();
+        assert_eq!(passwords::get_generic_password(&service, "TOKEN").unwrap(), b"fake-new");
+        item.delete().unwrap();
+        assert_eq!(passwords::get_generic_password(&service, "TOKEN").unwrap_err().code(), -25300);
+        assert_eq!(passwords::get_generic_password(&service, "OTHER").unwrap(), b"fake-other");
     }
 
     #[test]

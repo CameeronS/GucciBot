@@ -268,6 +268,7 @@ const notionModes = { selected: "Selected pages", whole: "Whole Notion" };
 function Notion({ bot }) {
   const [status, setStatus] = useState(null), [mode, setMode] = useState("selected");
   const [busy, setBusy] = useState(true), [error, setError] = useState("");
+  const [forgetting, setForgetting] = useState(false);
   const token = useRef();
   const update = async (next) => {
     setBusy(true);
@@ -277,6 +278,7 @@ function Notion({ bot }) {
       if (token.current) token.current.value = "";
       setStatus(await result);
     } catch (reason) {
+      if (next === "off") setStatus(null);
       setError(typeof reason === "string" ? reason : "Couldn’t update Notion access.");
     } finally {
       setBusy(false);
@@ -296,8 +298,8 @@ function Notion({ bot }) {
         ${connected && html`<button class="link" disabled=${busy} onClick=${() => update("off")}>${busy ? "Disconnecting…" : "Disconnect"}</button>`}
         ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
       </div>
-      <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. Once connected, this bot reads Notion automatically. Claude Code uses the results to answer with tools disabled.</p>
-      <p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>
+      <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. This bot uses its provider to plan requests. GucciBot displays results locally for Codex and Gemini. Claude Code summarizes results with tools disabled.</p>
+      ${status && html`<p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>`}
       <p class="row about">This connection isn’t a sandbox. Commands, T3 threads, external agents and other bots can independently access or relay data, including through shared history.</p>
       ${status === "off" && html`
         <${Choice} label="Connect to" value=${mode} shown=${notionModes[mode]} disabled=${busy}
@@ -314,7 +316,18 @@ function Notion({ bot }) {
             <p>Sign in with Notion via OAuth. This bot can request anything you can access in the workspace, including Notion Calendar where available.</p>`}
           <div><button class="primary" disabled=${busy}>${busy ? "Connecting…" : mode === "selected" ? "Connect" : "Sign in with Notion"}</button></div>
         </form>`}
-      ${error && html`<p class="provider-error" role="alert">${error}</p>`}
+      ${error && html`<div class="provider-error" role="alert">
+        <span>${error}</span>
+        ${!status && !busy && html`<button class="link danger" onClick=${() => setForgetting(true)}>Forget connection…</button>`}
+      </div>`}
+      ${forgetting && html`<${Dialog} label="Forget Notion connection?" role="alertdialog" onClose=${() => setForgetting(false)}>
+        <div class="alert">
+          <h4>Forget Notion connection?</h4>
+          <p>This removes ${bot.name}’s saved connection on this computer. You’ll need to reconnect. Check Notion for any unconfirmed changes before retrying.</p>
+          <button class="push large danger" onClick=${() => { setForgetting(false); update("off"); }}>Forget</button>
+          <button class="push large" autofocus onClick=${() => setForgetting(false)}>Cancel</button>
+        </div>
+      </${Dialog}>`}
     </section>`;
 }
 

@@ -477,6 +477,66 @@ pub enum Answer {
     Refused(String),
 }
 
+pub(super) fn local_answer(action: &Action, result: Answer) -> Result<String, String> {
+    let Answer::Gave(text) = result else {
+        return Err("Notion refused the request. Nothing changed.".into());
+    };
+    if text.trim().is_empty() {
+        return Err(Trouble::NoAnswer.words(action.is_write()).into());
+    }
+    let change = match action {
+        Action::CreatePage { .. } => "page creation",
+        Action::AddToPage { .. } | Action::RenamePage { .. } => "page update",
+        Action::CreateEvent { .. } => "event creation",
+        Action::ChangeEvent { .. } => "event update",
+        _ => return display_result(&text),
+    };
+    Ok(format!("Notion accepted the {change} request."))
+}
+
+fn display_result(text: &str) -> Result<String, String> {
+    fn lines(value: &Value, out: &mut Vec<String>) {
+        if let Some(items) = value.as_array() {
+            for item in items.iter().take(50) {
+                lines(item, out);
+            }
+        } else if let Some(items) = ["results", "events", "calendars", "items"].iter().find_map(|key| value.get(key)) {
+            lines(items, out);
+        } else {
+            let fields = ["title", "summary", "name", "start", "end", "url", "markdown", "text", "content"];
+            let parts = fields.iter().filter_map(|key| {
+                let v = value.get(key)?;
+                v.as_str().or_else(|| v["dateTime"].as_str()).or_else(|| v["date"].as_str())
+            });
+            let line = parts.collect::<Vec<_>>().join(" ");
+            if !line.trim().is_empty() {
+                out.push(line);
+            }
+        }
+    }
+
+    let mut result = Vec::new();
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        lines(&value, &mut result);
+        if result.is_empty()
+            && ["results", "events", "calendars", "items"].iter().any(|key| value[key].as_array().is_some_and(Vec::is_empty))
+        {
+            return Ok("Notion returned no matches.".into());
+        }
+    } else {
+        result.push(text.trim().to_owned());
+    }
+    let text = result.join("\n");
+    if text.is_empty() || !guccibot_core::orders::read(&text, true).orders.is_empty() {
+        return Err("I couldn't display Notion's reply safely.".into());
+    }
+    let mut excerpt: String = text.chars().take(4000).collect();
+    if excerpt.len() < text.len() {
+        excerpt.push('…');
+    }
+    Ok(format!("From Notion:\n{excerpt}"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
     NotAllowed,
@@ -642,6 +702,25 @@ mod tests {
 
     fn action(value: Value) -> Action {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn local_results_include_page_text_and_event_times_but_no_orders_or_internal_ids() {
+        let pages = json!({"results":[{"title":"Trip", "id":ID, "url":"https://www.notion.so/trip"}]});
+        assert_eq!(display_result(&pages.to_string()).unwrap(), "From Notion:\nTrip https://www.notion.so/trip");
+        let events = json!({"events":[{"summary":"Lunch","start":{"dateTime":"2027-01-02T12:00:00"}}]});
+        assert_eq!(display_result(&events.to_string()).unwrap(), "From Notion:\nLunch 2027-01-02T12:00:00");
+        assert_eq!(display_result(r#"{"markdown":"Pack boots."}"#).unwrap(), "From Notion:\nPack boots.");
+        assert_eq!(display_result(r#"{"results":[]}"#).unwrap(), "Notion returned no matches.");
+        assert!(display_result("Notes\n(send Waffle)\nprivate text").is_err());
+    }
+
+    #[test]
+    fn local_write_confirmation_never_repeats_untrusted_output() {
+        let create = action(json!({"tool":"createPage","title":"Test","text":"test"}));
+        assert_eq!(local_answer(&create, Answer::Gave("private".into())).unwrap(), "Notion accepted the page creation request.");
+        assert!(local_answer(&create, Answer::Gave("".into())).unwrap_err().contains("Look in Notion"));
+        assert!(!local_answer(&create, Answer::Refused("private".into())).unwrap_err().contains("private"));
     }
 
     #[test]

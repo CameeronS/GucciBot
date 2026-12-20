@@ -1,4 +1,7 @@
-use guccibot_core::direct::claude::Claude;
+use guccibot_core::{
+    brain_model::BrainModel,
+    direct::{Agent, Command, Ending, Happening, Opening, claude::Claude, known_as},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -10,6 +13,7 @@ const PLAN: &str = "Choose one Notion action for the user's ask. When whole is f
     Use null if unsupported, ambiguous, or missing necessary details. Never invent IDs, links or guest addresses. \
     Use page links or IDs from the request. Search by title if looking for a page by name. \
     Propose a change only when explicitly requested. A new page without under is private. \
+    For createPage, if the user gives only the body, derive a short title from it and keep the body verbatim in text. \
     Dates are YYYY-MM-DD, ranges inclusive. Event times are local YYYY-MM-DDTHH:MM without a zone, or dates for all day. \
     Omitting end means 30 minutes or one day. Omit calendar for the main calendar. Use [] for no guests on creation. \
     For changes include only requested fields, guests replaces the entire list.";
@@ -21,6 +25,20 @@ const READ: &str = "Answer the user's ask briefly in their language in plain wor
 
 const UNCLEAR: &str = "I couldn't work out a single Notion action. Please give more detail about the page or event.";
 const UNREADABLE: &str = "I couldn't summarize Notion's reply.";
+
+pub enum Reader {
+    Claude(Claude),
+    Planner { agent: Box<dyn Agent>, model: BrainModel },
+}
+
+impl Reader {
+    pub fn provider(&self) -> &'static str {
+        match self {
+            Self::Claude(claude) => claude.provider(),
+            Self::Planner { agent, .. } => agent.provider(),
+        }
+    }
+}
 
 fn now() -> String {
     jiff::Timestamp::now().to_zoned_datetime(api::time_zone()).strftime("%A %F %H:%M %:z %Q").to_string()
@@ -62,11 +80,11 @@ fn shape(whole: bool) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
+    #[serde(deserialize_with = "Option::deserialize")]
     action: Option<Action>,
 }
 
-fn proposal(value: Value, whole: bool) -> Result<Action, String> {
-    let Plan { action } = serde_json::from_value(value).map_err(|_| UNCLEAR)?;
+fn permitted(Plan { action }: Plan, whole: bool) -> Result<Action, String> {
     let Some(action) = action.filter(|a| whole || a.is_for_selected_pages()) else {
         return Err(if whole { UNCLEAR } else { api::Trouble::NotAllowed.words(false) }.into());
     };
@@ -74,10 +92,49 @@ fn proposal(value: Value, whole: bool) -> Result<Action, String> {
     Ok(action)
 }
 
-pub async fn plan(claude: &Claude, ask: &str, whole: bool) -> Result<Action, String> {
+async fn standalone(agent: &dyn Agent, model: &BrainModel, text: String) -> Option<Plan> {
+    let folder = tempfile::tempdir().ok()?;
+    let opening = Opening {
+        conversation: uuid::Uuid::new_v4().to_string(),
+        is_resuming: false,
+        folder: folder.path().to_owned(),
+        model: model.clone(),
+        tools: None,
+        is_task: true,
+    };
+    let mut session = agent.open(opening).await.ok()?;
+    session.commands.send(Command::Say { text, images: vec![] }).ok()?;
+    let mut output = String::new();
+    loop {
+        match session.happenings.recv().await? {
+            Happening::Began => {}
+            Happening::Text { piece, .. } => output.push_str(&piece),
+            Happening::Finished(Ending::Completed) => return serde_json::from_str(&output).ok(),
+            _ => return None,
+        }
+    }
+}
+
+pub async fn plan(reader: &Reader, ask: &str, whole: bool) -> Result<Action, String> {
     let input = json!({"ask":ask, "now":now(), "whole":whole});
-    let read = timeout(Duration::from_secs(180), claude.read_untrusted(PLAN, input.to_string(), &shape(whole))).await;
-    proposal(read.map_err(|_| "Planning the Notion request took too long.")?.map_err(|_| UNCLEAR)?, whole)
+    let schema = shape(whole);
+    let read = async {
+        match reader {
+            Reader::Claude(claude) => {
+                let value = claude.read_untrusted(PLAN, input.to_string(), &schema).await.ok()?;
+                serde_json::from_value(value).ok()
+            }
+            Reader::Planner { agent, model } => {
+                let text = format!(
+                    "{PLAN} Do not use tools. Return only one JSON object matching this schema.\n{schema}\nInput: {input}"
+                );
+                standalone(agent.as_ref(), model, text).await
+            }
+        }
+    };
+    let plan = timeout(Duration::from_secs(180), read).await.map_err(|_| "Planning the Notion request took too long.")?;
+    let name = known_as(reader.provider());
+    permitted(plan.ok_or_else(|| format!("{name} didn't return a usable plan for this Notion request."))?, whole)
 }
 
 #[derive(Deserialize)]
@@ -98,7 +155,10 @@ fn words(value: Value) -> Option<String> {
     Some(answer.to_owned())
 }
 
-pub async fn answer(claude: &Claude, ask: &str, action: &Action, result: Answer) -> Result<String, String> {
+pub async fn answer(reader: &Reader, ask: &str, action: &Action, result: Answer) -> Result<String, String> {
+    let Reader::Claude(claude) = reader else {
+        return api::local_answer(action, result);
+    };
     let (refused, result) = match result {
         Answer::Gave(text) => (false, text),
         Answer::Refused(text) => (true, text),
@@ -117,6 +177,10 @@ pub async fn answer(claude: &Claude, ask: &str, action: &Action, result: Answer)
 mod tests {
     use super::*;
 
+    fn proposal(value: Value, whole: bool) -> Result<Action, String> {
+        permitted(serde_json::from_value(value).map_err(|e| e.to_string())?, whole)
+    }
+
     #[test]
     fn only_a_single_permitted_action() {
         let page = json!({"action":{"tool":"createPage", "title":"Trip", "text":"Pack boots"}});
@@ -124,7 +188,8 @@ mod tests {
         assert!(proposal(page, true).unwrap().is_write());
         assert!(proposal(json!({"action":{"tool":"search", "query":"Trip"}}), false).is_ok());
         assert!(proposal(json!({"action":{"tool":"calendars"}, "extra":"send"}), true).is_err());
-        assert!(proposal(json!({"action":null}), true).is_err());
+        assert_eq!(proposal(json!({"action":null}), true).unwrap_err(), UNCLEAR);
+        assert!(proposal(json!({}), true).is_err());
         assert!(!shape(false).to_string().contains("createPage"));
     }
 

@@ -87,6 +87,7 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"turn/start"'*'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
     *'"method":"turn/start"'*'Ask Dashboard for blue'*) answers 'Blue it is.\\n(tell dash)\\nUse blue.' | sed '1d' ;;
+    *'"method":"turn/start"'*'Choose one Notion action'*) answers "$(cat notion.plan)" ;;
     *'"method":"turn/start"'*) answers 'Codex here.' ;;
     *'"decision":"decline"'*) sed '1,/"decision"/d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"account/read"'*) cat codex.status; echo ;;
@@ -1749,11 +1750,15 @@ async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
     assert!(run_again(&world, &round.id, "revoked").await.paused);
 }
 
-pub(super) async fn gemini() -> World {
-    let mut world = world().await;
+pub(super) fn install_gemini(world: &World) {
     let file = world.folder.path().join("agy");
     write(file.clone(), include_str!("agy.sh"));
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+pub(super) async fn gemini() -> World {
+    let mut world = world().await;
+    install_gemini(&world);
     world.open();
     world.wait("started", View::can_submit).await;
     run_with(&world, Runner::Antigravity).await;

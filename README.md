@@ -305,11 +305,18 @@ Open **Settings → Bot Profile → Notion** for a local bot. Access starts **Of
   GucciBot supports search, reads, creating and renaming pages, listing calendars and events, and creating or
   editing one event at a time. Event changes may send invitations. Delete, move and cancellation are disabled.
 
-Type `/notion find project notes` directly to the bot. Review the exact request and choose **Approve once**
-or **Cancel**. Results open as untrusted text outside chat. To read a search result, type `/notion read`
-followed by its page ID. The model sees your request and its proposal, so keep secrets out of both.
+Ask your bot directly by voice or type `/notion find project notes`. Reads run automatically.
+For a write, review the exact change and choose **Approve once** or **Cancel**. If the result is uncertain,
+check Notion before asking again.
 
-**Disconnect** removes the local credential from Keychain or Windows Credential Manager. Revoke access
+GucciBot uses the selected provider's local CLI to plan requests, including when you run your bot through
+T3 Code. Choose a Codex, Gemini (Antigravity), or Claude Code model and sign in to that CLI.
+Codex and Gemini receive the request in a separate session. GucciBot formats the Notion reply locally.
+Claude Code uses a separate reader with tools disabled to summarize the reply. Keep secrets out of requests.
+
+If macOS asks for Keychain access after an update, allow it and choose **Retry**. If the connection
+remains unreadable, **Forget connection** lets you remove it and sign in again. Check Notion for
+unconfirmed writes first. **Disconnect** also removes the local credential. Revoke access
 in Notion too if needed. These controls cover GucciBot's connection only. Commands, other bots, shared history,
 T3 threads and external agents can independently access or relay data. They are not sandboxed.
 
