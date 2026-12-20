@@ -1036,7 +1036,7 @@ pub enum Act {
     },
     #[cfg(feature = "direct")]
     DismissNewMail,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[serde(skip)]
     NewConversation,
     DismissProblem,

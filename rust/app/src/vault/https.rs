@@ -50,7 +50,7 @@ fn destination(text: &str) -> Result<Url, String> {
 
 pub(crate) async fn get(grant: &Grant, secret: Secret) -> Result<String, String> {
     let url = destination(&grant.url)?;
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     let url = if url.as_str() == "https://news.example.test/feed" {
         let addr = TEST_ORIGIN.lock().unwrap().ok_or(FAILED)?;
         Url::parse(&format!("http://{addr}/feed")).unwrap()
@@ -106,11 +106,11 @@ async fn request(url: Url, grant: &Grant, secret: Secret) -> Result<String, Stri
     Ok(text)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_ORIGIN: std::sync::Mutex<Option<std::net::SocketAddr>> = std::sync::Mutex::new(None);
 
 /// The bot integration test crosses runtimes. Only its exact example address uses this server.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn test_origin(addr: std::net::SocketAddr) -> impl Drop {
     struct Origin;
     impl Drop for Origin {

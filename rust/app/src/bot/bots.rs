@@ -439,7 +439,7 @@ impl Bots {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn new_conversation(self: &Rc<Self>) {
         // They'd lose the one they're talking in while they look at another.
         let Some(brain) = self.now().brain.clone().filter(|_| self.now().view.glance.is_none()) else { return };

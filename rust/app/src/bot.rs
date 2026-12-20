@@ -1351,7 +1351,7 @@ impl Bots {
             Act::DismissMail { id } => self.dismiss_mail(&id),
             #[cfg(feature = "direct")]
             Act::DismissNewMail => self.change().view.mail.news.clear(),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
