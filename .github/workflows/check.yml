@@ -64,6 +64,16 @@ jobs:
       - run: cargo fmt --check
         working-directory: rust
 
+  pages:
+    name: Pages
+    needs: changes
+    if: needs.changes.outputs.rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --test rust/app/look/switch.test.mjs
+
   rust:
     name: ${{ matrix.name }}
     needs: changes
@@ -127,7 +137,7 @@ jobs:
   passed:
     name: Checks passed
     if: always()
-    needs: [changes, format, rust]
+    needs: [changes, format, pages, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
