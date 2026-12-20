@@ -1,5 +1,5 @@
 {
   "identifier": "settings",
-  "windows": ["settings"],
+  "windows": ["main"],
   "permissions": ["core:app:allow-version"]
 }

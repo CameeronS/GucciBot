@@ -1,9 +1,8 @@
-// The settings window: how the app listens and connects, and the current bot's profile.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, start, useElevenLabs, useVersion } from "./app.js";
+import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, WindowButtons } from "./parts.js";
+import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice } from "./parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short pause", normal: "Normal pause", long: "Long pause" };
@@ -27,17 +26,21 @@ const speechModels = {
 };
 const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
-function Settings({ view, open }) {
-  const version = useVersion(), speech = useElevenLabs();
+export function Settings({ view, open, speech, onClose }) {
+  const version = useVersion(), heading = useRef();
+  useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
   const [page, setPage] = useState(open === "profile" ? "bot" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
   return html`
     <div class="settings form">
-      <header data-tauri-drag-region>Settings<${WindowButtons} canResize=${false} /></header>
-      <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
+      <div class="settings-head">
+        <h2 tabindex="-1" ref=${heading}>Settings</h2>
+        <div class="tabs" role="radiogroup" aria-label="Settings">${tab("general", "General")}${tab("bot", "Bot Profile")}</div>
+        <button class="tool" aria-label="Close Settings" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
+      </div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll" key=${page}>${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div>
+      <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }
 
@@ -245,7 +248,7 @@ function Profile({ view, bot, speech }) {
     <h5>Profile</h5>
     <section>
       <${Field} label="Name" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${onEnter(rename)} />
-      <${Field} label="What it does" value=${job} onInput=${setJob} lines=${4} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
+      <${Field} label="What it does" value=${job} onInput=${setJob} lines=${10} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
     </section>
     <h5>Brain and voice</h5>
     <section>
@@ -325,5 +328,3 @@ function shortcut(event) {
   if (!event.code || event.repeat || /^(Control|Alt|Shift|Meta|CapsLock|Fn)/.test(event.code)) return null;
   return isFunction || held.some((it) => it !== "Shift") ? [...held, event.code].join("+") : null;
 }
-
-start(Settings);

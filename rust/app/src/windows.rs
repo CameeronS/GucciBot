@@ -1,4 +1,4 @@
-//! The chat, the settings, and the call bar, which floats over every app during a call and while the chat is away,
+//! The chat and the call bar, which floats over every app during a call and while the chat is away,
 //! unless the user closes it.
 //! All of this runs on the main thread.
 
@@ -71,16 +71,14 @@ fn chosen(theme: view::Theme) -> Option<Theme> {
     }
 }
 
-/// Only the chat and Settings, as the bar has to hear when the system changes to redraw the tray icon.
+/// Only the main window, as the bar has to hear when the system changes to redraw the tray icon.
 pub fn follow_theme(app: &AppHandle, theme: view::Theme) {
     static APPLIED: Mutex<Option<view::Theme>> = Mutex::new(None);
     if APPLIED.lock().unwrap().replace(theme) == Some(theme) {
         return;
     }
-    for name in ["main", "settings"] {
-        if let Some(window) = app.get_webview_window(name) {
-            _ = window.set_theme(chosen(theme));
-        }
+    if let Some(window) = app.get_webview_window("main") {
+        _ = window.set_theme(chosen(theme));
     }
 }
 
@@ -104,10 +102,15 @@ pub fn show_sidebar(window: &WebviewWindow, is_shown: bool) {
     _ = window.set_min_size(Some(tauri::LogicalSize::new(least, LOWEST)));
 }
 
-pub fn open_chat(app: &AppHandle) -> tauri::Result<()> {
+pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
     let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
     let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
+    // A cold open precedes the page's menu listener.
+    let window = match panel {
+        Some(name) => window.initialization_script(format!("window.initialPanel = {}", json!(name))),
+        None => window,
+    };
     let _chat = open(app, window)?;
     // A new window starts with the app's own icon.
     #[cfg(windows)]
@@ -168,12 +171,20 @@ pub fn show_icon(app: &AppHandle, view: &View) {
     }
 }
 
-/// Brings the chat to the front.
-pub fn chat(app: &AppHandle) {
+/// Brings the main window forward. Without a menu action, keep the current screen.
+pub fn show_main(app: &AppHandle, panel: Option<&'static str>) {
     chat_is_back(app);
-    match app.get_webview_window("main") {
-        Some(chat) => front(&chat),
-        None => later(app, open_chat),
+    if let Some(chat) = app.get_webview_window("main") {
+        if let Some(name) = panel {
+            _ = app.emit_to("main", "menu", name);
+        }
+        front(&chat);
+    } else if cfg!(windows) {
+        // Windows can't make a window while it's telling the app about a click.
+        let app = app.clone();
+        thread::spawn(move || open_main(&app, panel));
+    } else {
+        _ = open_main(app, panel);
     }
 }
 
@@ -197,26 +208,6 @@ fn is_looking(window: &Window) -> bool {
     }
     #[cfg(not(windows))]
     window.is_focused().unwrap_or(false)
-}
-
-pub fn settings(app: &AppHandle) {
-    match app.get_webview_window("settings") {
-        Some(settings) => front(&settings),
-        None => later(app, |app| {
-            let window = page(app, "settings").title("Settings").inner_size(470., 512.);
-            open(app, window.resizable(false).minimizable(false).maximizable(false)).map(|_| ())
-        }),
-    }
-}
-
-/// Windows can't make a window while it's telling the app about a click.
-fn later(app: &AppHandle, open: fn(&AppHandle) -> tauri::Result<()>) {
-    if cfg!(windows) {
-        let app = app.clone();
-        thread::spawn(move || open(&app));
-    } else {
-        _ = open(app);
-    }
 }
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
@@ -345,7 +336,7 @@ fn when_minimized(app: &AppHandle) {
 }
 
 /// Tells which window comes to the front. Asking for it is too early when Windows or Tauri says something changed: it
-/// may still be the last one, and Settings is in front before it's visible.
+/// may still be the last one.
 #[cfg(windows)]
 fn when_front_changes(app: &AppHandle) {
     use std::sync::{
@@ -379,7 +370,7 @@ fn when_front_changes(app: &AppHandle) {
                 };
                 // A click on the bar puts it in front for a moment.
                 if !is("bar") {
-                    follow_front(&to, is("main") || is("settings"));
+                    follow_front(&to, is("main"));
                 }
             });
         }
@@ -388,13 +379,12 @@ fn when_front_changes(app: &AppHandle) {
 
 /// Whether the user closed the bar. That lasts until they next leave T3Bot.
 static IS_CLOSED: AtomicBool = AtomicBool::new(false);
-/// Whether the chat or Settings is the window in use.
+
 static IS_IN_FRONT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
 fn is_in_front(app: &AppHandle) -> bool {
-    let is_used = |name| app.get_webview_window(name).is_some_and(|it| is_looking(&it.as_ref().window()));
-    ["main", "settings"].into_iter().any(is_used)
+    app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()))
 }
 
 /// Brings back a bar the user closed, once they leave T3Bot for another app.

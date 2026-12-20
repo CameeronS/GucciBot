@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use serde_json::json;
 use t3bot_core::{orders::ThreadRef, roster::Profile};
 use tauri::{
-    AppHandle, Emitter, Manager, Wry,
+    AppHandle, Manager, Wry,
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, SubmenuBuilder},
     tray::{TrayIcon, TrayIconBuilder},
@@ -146,7 +146,7 @@ fn make_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let tray = tray.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-            windows::chat(tray.app_handle());
+            windows::show_main(tray.app_handle(), Some("chat"));
         }
     });
     tray.build(app)
@@ -178,8 +178,8 @@ pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
 pub fn choose(app: &AppHandle, id: &str) {
     let bot = app.state::<Bot>();
     match id {
-        "open" => windows::chat(app),
-        "settings" => windows::settings(app),
+        "open" => windows::show_main(app, Some("chat")),
+        "settings" => windows::show_main(app, Some("settings")),
         "quit" => {
             journal::closing("the user chose Quit T3Bot");
             #[cfg(feature = "direct")]
@@ -188,12 +188,7 @@ pub fn choose(app: &AppHandle, id: &str) {
             app.exit(0)
         }
         "microphone" => crate::open_microphone_settings(),
-        "newBot" => {
-            windows::chat(app);
-            if bot.view().is_usable() {
-                _ = app.emit_to("main", "menu", "newBot");
-            }
-        }
+        "newBot" => windows::show_main(app, bot.view().is_usable().then_some("newBot")),
         "newConversation" if bot.view().is_usable() => bot.act(Act::NewConversation),
         "startCall" => {
             bot.act(Act::StartCall);

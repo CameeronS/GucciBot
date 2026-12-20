@@ -193,9 +193,9 @@ function SizeButtons() {
 }
 
 /** The window's own buttons, where the system doesn't draw them. */
-export const WindowButtons = ({ canResize = true }) => isMac ? null : html`
+export const WindowButtons = () => isMac ? null : html`
   <div class="window-buttons">
-    ${canResize && html`<${SizeButtons} />`}
+    <${SizeButtons} />
     <button class="close" aria-label="Close" onClick=${() => thisWindow?.close()}><${Icon} name="close" size=${15} /></button>
   </div>`;
 

@@ -232,7 +232,7 @@ pub fn elevenlabs_settings(app: AppHandle) -> Status {
 async fn change(
     window: WebviewWindow, update: impl FnOnce(&ElevenLabs) -> Result<Status, &'static str> + Send + 'static,
 ) -> Result<Status, String> {
-    if window.label() != "settings" {
+    if window.label() != "main" {
         return Err("Open Settings to change ElevenLabs.".into());
     }
     let service = window.try_state::<Arc<ElevenLabs>>().ok_or("ElevenLabs is unavailable in demos.")?.inner().clone();
