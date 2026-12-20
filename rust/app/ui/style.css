@@ -262,6 +262,7 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .tag { color: light-dark(color-mix(in oklab, var(--tag) 45%, currentColor), color-mix(in oklab, var(--tag) 60%, currentColor)); }
 .line.note { min-height: 0; margin-bottom: -0.5px; font-size: 13px; line-height: 19px; color: var(--quiet); }
 .line.note > .icon { margin: -4.4px 5.1px 0; }
+.line.note .message > time { display: inline-block; margin-left: 8px; font-size: 11px; }
 .line.note .message { border-left: 2px solid var(--card-edge); padding: 7px 12px; background: var(--side); border-radius: 0 8px 8px 0; }
 .moved { display: flex; align-items: center; gap: 12px; font-size: 12px; line-height: 17px; color: var(--quiet); }
 .moved::before, .moved::after { content: ""; flex: 1; height: 1px; background: var(--card-edge); }
@@ -618,6 +619,12 @@ p.round-error { margin-top: 10px; }
 .round-warning { padding: 12px; display: flex; align-items: flex-start; gap: 9px; border-radius: 10px; font-size: 12px; line-height: 17px; background: light-dark(#fff6e6, #332c23); color: light-dark(#744510, #e0c7a6); }
 .round-warning .icon { color: light-dark(#a65d00, var(--question)); }
 .round-warning strong { display: block; margin-bottom: 4px; font-size: 13px; color: light-dark(#643803, #ffdbab); }
+.round-vault { display: grid; min-width: 0; gap: 10px; }
+.round-vault .round-field { padding: 12px; background: var(--hover); border-radius: 10px; }
+.round-vault .link { justify-self: start; }
+.round-vault small { font-weight: 400; margin: 0; }
+.round-editor .round-consent { overflow-wrap: anywhere; min-width: 0; }
+.round-editor small.round-error { color: var(--danger); }
 .round-consent { display: flex; gap: 8px; align-items: center; }
 .round-consent input { width: 15px; height: 15px; flex: none; }
 .round-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; border-top: 1px solid var(--rule); padding-top: 16px; }
@@ -782,18 +789,28 @@ main:has(> .settings) { max-width: none; }
   .preferences-page:has(.vault) { display: grid; grid-template-columns: minmax(0, 2fr) 1fr; gap: 30px; align-items: start; }
   .settings .vault-info { margin: 4px 0; }
 }
-.vault-head { display: flex; align-items: center; padding-block: 16px; }
+.vault-head { display: flex; align-items: center; padding-block: 16px; gap: 10px; flex-wrap: wrap; }
 .vault h3 { padding: 0; }
 .vault h3 span { background: var(--panel); color: var(--quiet); padding: 0 7px; border-radius: 8px; font-size: 12px; }
 .vault-head .primary { margin-left: auto; }
+.vault .entry select { padding: 7px; background: var(--box); color: var(--text); border: 1px solid var(--card-edge); border-radius: 9px; font-size: 13px; font-weight: 400; }
+.vault .entry { min-width: 0; }
 .vault .primary { font-size: 12px; min-height: 32px; padding-inline: 10px; }
 .vault .row, .vault .credentials { border-top: 1px solid var(--rule); }
 .vault .row { min-height: 59px; }
 .vault .row > .icon { color: var(--quiet); }
 .vault code { flex: 1; font-size: 13px; font-weight: 550; line-height: 19px; }
-.vault .link { min-height: 30px; }
+.vault .link { min-height: 30px; flex: none; }
 .vault .link.danger { margin: 0; }
 .vault .credentials { max-width: 600px; margin-inline: auto; }
+.destination { display: block; min-width: 0; font-size: 12px; line-height: 17px; font-weight: 400; overflow-wrap: anywhere; }
+.destination [dir] { display: block; margin-top: 2px; color: var(--quiet); font: 13px/18px system-ui; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.round-card .destination { margin-top: 12px; }
+.grant-review { width: min(390px, calc(100vw - 32px)); padding: 20px; display: grid; gap: 15px; }
+.grant-review h3 { padding: 0; }
+.grant-review .destination { background: var(--box); padding: 12px; border-radius: 8px; }
+.grant-review p { font-size: 13px; line-height: 19px; color: var(--text); }
+.grant-review div { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .vault-empty { text-align: center; padding: 14px 0 44px; }
 .vault-empty > .icon { margin-inline: auto; color: var(--accent); }
 .vault-empty h4 { font-size: 17px; font-weight: 600; margin-top: 16px; }

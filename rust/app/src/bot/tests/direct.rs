@@ -42,6 +42,9 @@ while IFS= read -r line; do
     *'the dashboard'*) answers '(tell dash)\\nMake it blue.' ;;
     *'[News from a thread]'*) answers 'Dashboard is done.' ;;
     *'I need to deploy'*) answers '(secret TOKEN: to deploy)\\nEnter it below.' ;;
+    *'Get the approved feed'*) echo '{"type":"system","subtype":"init"}'
+        printf '{"type":"control_request","request_id":"feed","request":{"subtype":"mcp_message","server_name":"guccibot","message":{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"run_with_secrets","arguments":%s}}}}\n' "$(cat feed.args)" ;;
+    *'"request_id":"feed"'*) answers 'Feed checked.' ;;
     *'Deploy with the token'*) echo '{"type": "system", "subtype": "init"}'
         echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "guccibot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
     *'"request_id":"mcp-1"'*) answers 'Deployed.' ;;
@@ -434,6 +437,31 @@ async fn a_direct_bot_works_with_the_threads_in_t3_code() {
     assert!(asked("tools/list") > 0, "the bot gets T3 Code's own tools");
     let saved: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
     assert_eq!(saved["direct"]["runner"], "claude");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_picks_up_the_vault_once_and_keeps_the_old_chat() {
+    let mut world = world().await;
+    run_with(&world, Runner::Codex).await;
+    let before = world.say("violet kite").await;
+    let thread = before.roster.current().thread.as_ref().unwrap();
+    world.bot = None;
+    let file = format!("support/direct/{thread}.json");
+    let old = world.read(&file).replace("approved destination ID", "legacy").replace("You are GucciBot", "You are T3Bot");
+    write(world.folder.path().join(&file), old);
+    write(world.folder.path().join("codex.said"), "");
+    world.open();
+    let reopened = world.wait("the old chat", View::can_submit).await;
+    assert_eq!(texts(&reopened), texts(&before));
+    let after = world.say("green boat").await;
+    assert_eq!(texts(&after), ["violet kite", "Codex here.", "green boat", "Codex here."]);
+    let sent = world.read("codex.said");
+    assert!(sent.lines().any(|line| line.contains("thread/start") && line.contains("run_with_secrets")));
+    assert!(sent.lines().any(|line| line.contains("green boat") && line.contains("violet kite")));
+    world.open();
+    let again = world.wait("reopened", View::can_submit).await;
+    assert_eq!(again.roster.current().thread, after.roster.current().thread);
+    assert_eq!(texts(&again), texts(&after));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -858,6 +886,7 @@ async fn conversations_no_bot_points_to_come_back() {
 
 pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds::Round {
     world.act(Act::SaveRound {
+        vault: None,
         id: "first".into(),
         round: None,
         name: "Janitor".into(),
@@ -1027,7 +1056,12 @@ async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
     let today = jiff::ZonedDateTime::now().date();
     assert_eq!(before.replies["first"].written(today).today.user, 1);
     assert_eq!(view.replies["first"].written(today).today.user, 2);
-    assert_eq!(before.lines, view.lines);
+    assert_eq!(before.lines, view.lines[..before.lines.len()]);
+    assert_eq!(view.lines.len(), before.lines.len() + 1);
+    let report = view.lines.last().unwrap();
+    assert_eq!(report.kind, Kind::News("Round · Janitor".into()));
+    assert_eq!(report.text, "Run the free disk space skill in dry-run mode\n\nClaude here.");
+    assert_eq!(report.created_at.as_ref().unwrap().parse::<jiff::Timestamp>().unwrap().as_millisecond(), completed.last.unwrap());
     assert_eq!(before.roster.current().thread, view.roster.current().thread);
     assert!(world.read("claude.said").lines().any(|line| {
         line.contains("Report fixture cache sizes.")
@@ -1037,7 +1071,11 @@ async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
     world.open();
     let after = world.wait("restored", View::can_submit).await;
     assert_eq!(after.roster.current().rounds[0], *completed);
-    assert_eq!(texts(&after), texts(&before));
+    assert_eq!(texts(&after), texts(&view));
+    let switched = run_with(&world, Runner::Codex).await;
+    assert_eq!(switched.lines.iter().filter(|line| line.text == report.text).count(), 1);
+    world.say("What about today?").await;
+    assert!(!world.read("codex.said").contains("dry-run mode"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1049,9 +1087,28 @@ async fn a_round_pauses_at_an_approval_and_never_approves_or_leaves_a_live_promp
     let view = world.wait("blocked", |v| v.roster.current().rounds[0].result.contains("needs approval")).await;
     let stopped = &view.roster.current().rounds[0];
     assert!(stopped.paused && stopped.result.contains("Bash"));
+    assert_eq!(view.lines.last().unwrap().kind, Kind::News("Round failed · Janitor".into()));
+    assert!(last(&view).contains(&stopped.result));
     assert!(view.agents.approvals.is_empty());
     assert!(!world.read("claude.said").contains(r#""behavior":"allow""#));
     assert_eq!(last(&world.say("Hello").await), "Claude here.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restarting_mid_task_reports_the_interruption_once_without_running_it_again() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "Please dawdle").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
+    for _ in 0..2 {
+        world.open();
+        let view = world.wait("restored", View::can_submit).await;
+        assert!(view.roster.current().rounds[0].paused);
+        assert_eq!(view.lines.iter().filter(|l| l.text.contains("Interrupted")).count(), 1);
+        assert!(last(&view).contains("Please dawdle"));
+    }
+    assert_eq!(world.read("claude.said").matches("Please dawdle").count(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1139,6 +1196,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     for consent in [None, Some("Codex".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
+            vault: None,
             id: "first".into(),
             round: None,
             name: "Unconfirmed".into(),
@@ -1239,6 +1297,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
     }
     judge(world, "allow", None, None);
     world.act(Act::SaveRound {
+        vault: None,
         id: "first".into(),
         round: None,
         name: "Go on".into(),
@@ -1310,4 +1369,132 @@ async fn a_round_without_confirmed_access_cannot_continue_a_thread() {
         assert!(world.sent_to("stopped").is_empty());
         assert!(!world.read("claude.said").contains("Continued"));
     }
+}
+
+async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
+    use guccibot_core::{
+        rounds::Source,
+        vault::{Auth, Secret, SecretName},
+    };
+    run_with(world, Runner::Claude).await;
+    let token = SecretName::parse("TOKEN").unwrap();
+    world.vault.save(&token, &Secret::new(FAKE.into())).unwrap();
+    let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
+    judge(world, "ask", None, None);
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Service status".into(),
+        source: Source::Task("Report the result of the approved feed.".into()),
+        threads: Threads::None,
+        consent: Some("Claude Code".into()),
+        minutes: 1,
+        vault: Some(grant),
+    });
+    world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await.roster.current().rounds[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduled_vault_round_and_chat_use_only_the_approved_feed() {
+    use axum::{Router, http::HeaderMap, routing::get};
+    capture_log();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let _origin = crate::vault::https::test_origin(listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let server = Router::new().route(
+        "/feed",
+        get(move |headers: HeaderMap| async move {
+            count.fetch_add(1, SeqCst);
+            if headers["authorization"] == format!("Bearer {FAKE}") { format!("online {FAKE}") } else { "wrong".into() }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+
+    let mut world = world().await;
+    world.act(Act::TeamUp { bots: vec!["w".into()], with: "first".into() });
+    world.wait("on team", |v| v.roster.team_of("first").is_some()).await;
+    let round = with_vault(&world).await;
+    let grant = round.vault.as_ref().unwrap();
+    let mut settings = saved(&world);
+    let next = jiff::Timestamp::now().as_millisecond() + 4500;
+    settings["bots"]["bots"][0]["rounds"][0]["next"] = next.into();
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    write(world.folder.path().join("claude.says"), "Service online.");
+    world.open();
+    let view = world.wait("scheduled report", |v| v.lines.iter().any(|line| line.text.contains("Service online."))).await;
+    assert!(view.agents.approvals.is_empty());
+    assert!(!view.roster.current().rounds[0].paused);
+    assert_eq!(requests.load(SeqCst), 1);
+    assert!(world.read("claude.said").contains("online [secret TOKEN]"));
+    assert!(!format!("{view:?}").contains(FAKE));
+
+    let fetch = |args: Value| write(world.folder.path().join("feed.args"), args.to_string());
+    fetch(json!({"destination":grant.id}));
+    world.say("Get the approved feed").await;
+    assert_eq!(requests.load(SeqCst), 2);
+    assert_eq!(world.read("claude.said").matches("online [secret TOKEN]").count(), 2);
+    for extra in [
+        json!({"command":"curl $TOKEN"}),
+        json!({"url":"https://other.example.test/"}),
+        json!({"folder":"/tmp"}),
+        json!({"env":{"HTTPS_PROXY":"elsewhere"}}),
+    ] {
+        let mut args = extra;
+        args["destination"] = json!(grant.id);
+        fetch(args);
+        world.say("Get the approved feed").await;
+    }
+    assert_eq!(requests.load(SeqCst), 2);
+    world.vault.revoke("first", &grant.id).unwrap();
+    fetch(json!({"destination":grant.id}));
+    world.say("Get the approved feed").await;
+    assert!(run_again(&world, &round.id, "revoked").await.paused);
+    assert_eq!(requests.load(SeqCst), 2);
+    assert!(!LOGGED.lock().unwrap().contains(FAKE));
+    for path in files(world.folder.path()) {
+        assert!(!fs::read(&path).unwrap().windows(FAKE.len()).any(|part| part == FAKE.as_bytes()), "{path:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vault_grant_cannot_move_or_change_and_never_allow_wins() {
+    let mut world = world().await;
+    let round = with_vault(&world).await;
+    let grant = round.vault.unwrap();
+    assert!(world.vault.grants("w").unwrap().is_empty());
+    assert!(world.vault.for_destination("w", &grant).is_err());
+    let mut changed = grant.clone();
+    changed.url.push_str("?extra=true");
+    assert!(world.vault.for_destination("first", &changed).is_err());
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before using a secret".into() });
+    judge(&world, "allow", Some(1), None);
+    assert!(run_again(&world, &round.id, "Ask before using a secret").await.paused);
+    judge(&world, "block", None, None);
+    assert!(run_again(&world, &round.id, "It only makes an empty file.").await.paused);
+    world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
+    assert!(run_again(&world, &round.id, "Settings → Computer").await.paused);
+    let mut settings = saved(&world);
+    settings["bots"]["bots"][0]["rounds"][0]["vault"] = json!(changed);
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    world.open();
+    world.wait("restart", View::can_submit).await;
+    assert!(run_again(&world, &round.id, "destination changed").await.paused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
+    let world = world().await;
+    let round = with_vault(&world).await;
+    let grant = round.vault.unwrap();
+    for forget in [false, true] {
+        let before = world.vault.grant("first", grant.name.clone(), grant.url.clone(), grant.auth).unwrap();
+        if forget {
+            world.vault.forget(&grant.name).unwrap();
+        }
+        world.vault.save(&grant.name, &guccibot_core::vault::Secret::new(FAKE.into())).unwrap();
+        assert!(world.vault.grants("first").unwrap().is_empty());
+        assert!(world.vault.for_destination("first", &before).is_err());
+    }
+    assert!(run_again(&world, &round.id, "revoked").await.paused);
 }

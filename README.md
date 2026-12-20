@@ -88,7 +88,10 @@ under **Settings → General → Run bots with**. Open **Rounds → Add Round �
 
 GucciBot must be running and the computer awake. A task skips missed runs and pauses if a command needs
 approval. Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
-usage ran out. If that's Claude's usage, run the bots with Codex. Open **Rounds** to see the last report.
+usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
+For an authenticated feed, open **Settings → Vault**, save the key and approve an exact HTTPS destination for
+this bot. Choose it in the Round. You can revoke it in the same place. Shell commands still ask every time.
+See [Skills and routines](rust/README.md#skills-and-routines) to give a team bot its own workflow or enable a private skill.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 
 ### Use an ElevenLabs voice
@@ -176,7 +179,7 @@ straight on the Claude Code or Codex on this computer instead.
   [Give a bot rules](#give-a-bot-rules).
 - Bots on Claude Code or Codex don't sync between your computers.
 - Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
-  what was said before that it doesn't know yet. **New Conversation** starts over everywhere.
+  what was said before that it doesn't know yet.
 
 ### Talk to your threads
 
@@ -230,7 +233,7 @@ If your bots had rules before this version:
   automatically, and anything else is Remember. The Rules panel shows where each one went, and you can change it.
 - Nothing is removed.
 - A Remember rule reaches the bot when it changes and at the start of each conversation. In a very long conversation an
-  agent that condenses its history could lose one. Starting a new conversation brings it back.
+  agent that condenses its history could lose one.
 - Starting threads in T3 Code isn't checked against your rules, and changes to Rounds still need your own yes.
 
 ### Have more than one

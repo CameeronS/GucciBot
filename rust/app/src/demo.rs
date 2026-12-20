@@ -28,8 +28,10 @@ pub struct Shot {
     open: Option<&'static str>,
     /// The last sounds from the microphone.
     levels: Vec<f32>,
-    /// The names in the Vault, which only Settings asks for.
+    /// The Vault names shown in Settings and Rounds.
     vault: [&'static str; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connections: Option<serde_json::Value>,
     pub view: View,
 }
 
@@ -251,7 +253,7 @@ pub fn shots() -> Vec<Shot> {
         let question = "Add the rule “Run the tests before every commit”?";
         let lines = vec![line(true, "From now on, always run the tests before you commit."), line(false, question)];
         let mut view = potato(rules(), lines);
-        view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: question.into() });
+        view.proposed = Some(Proposed { skill: None, bot: view.roster.current().id.clone(), question: question.into() });
         view
     };
 
@@ -261,7 +263,17 @@ pub fn shots() -> Vec<Shot> {
         let hears = matches!(view.phase, Phase::Listening | Phase::Dictating) && !view.is_muted;
         let levels = if hears { LEVELS.to_vec() } else { vec![0.; LEVELS.len()] };
         let vault = ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_TEST_KEY"];
-        shots.push(Shot { name, page, width, height, light, open, levels, vault, view });
+        let connections = (name == "skills").then(|| {
+            serde_json::json!({
+                "owned": [{"name": "morning-report", "description": "Review overnight test failures."}],
+                "private": [
+                    {"name": "daily-summary", "description": "Summarize today’s changes."},
+                    {"name": "review", "description": "Review open pull requests."}
+                ],
+                "enabled": ["review"]
+            })
+        });
+        shots.push(Shot { name, page, width, height, light, open, levels, vault, connections, view });
     };
     shot("standby", "bar", BAR, false, None, ready(vec![], &[]));
     shot("call", "bar", BAR, false, None, call(&[]));
@@ -320,6 +332,17 @@ pub fn shots() -> Vec<Shot> {
     shot("text-only", "main", SMALL, true, None, View { has_microphone: false, ..ready(vec![], &[]) });
     shot("settings", "main", USUAL, false, Some("settings"), call(&[]));
     shot("profile", "main", USUAL, true, Some("profile"), chat());
+    let mut skills = demo(Phase::Ready, vec![line(true, "Save this workflow as your skill.")], "Scout", &["Editor"]);
+    let owner = skills.roster.current().id.clone();
+    let teammate = skills.roster.others()[0].id.clone();
+    skills.roster.team_up(&teammate, &owner);
+    shot("skills", "main", (800, 700), true, Some("profile"), skills.clone());
+    skills.proposed = Some(Proposed {
+        bot: owner,
+        question: "Save /morning-report for this bot only?".into(),
+        skill: Some("Review overnight test failures.\nList each failed test and the most recent passing build.".into()),
+    });
+    shot("save-skill", "main", USUAL, false, None, skills);
     shot("connection", "main", USUAL, false, Some("settings"), unconnected());
     shot("bots", "main", USUAL, false, Some("bots"), chat());
     shot("new-bot", "main", USUAL, true, Some("newBot"), chat());
@@ -344,6 +367,21 @@ pub fn shots() -> Vec<Shot> {
     shot("rounds-empty", "main", USUAL, false, Some("rounds"), chat());
     shot("round-add", "main", USUAL, true, Some("roundAdd"), rounds());
     shot("round-edit", "main", USUAL, false, Some("roundEdit"), rounds());
+    let reports = vec![
+        line(true, "Which checks are still running?"),
+        line(false, "The dashboard tests are still running. The login tests passed."),
+        Line {
+            kind: Kind::News("Round · Morning sweep".into()),
+            created_at: Some("2026-01-01T10:30:00Z".into()),
+            ..line(false, "Watched threads\n\nDashboard: completed, Login screen: completed")
+        },
+        Line {
+            kind: Kind::News("Round failed · Release notes".into()),
+            created_at: Some("2026-01-01T10:45:00Z".into()),
+            ..line(false, "Update the release notes.\n\nStopped. Edit needs approval. Ask the bot in chat to continue.")
+        },
+    ];
+    shot("round-chat", "main", USUAL, false, None, potato(rules(), reports));
     shot("rules", "main", USUAL, false, Some("rules"), potato(rules(), talk()));
     shot("rules-light", "main", USUAL, true, Some("rules"), potato(rules(), talk()));
     shot("rules-small", "main", SMALL, true, Some("rules"), potato(rules(), talk()));
@@ -366,7 +404,8 @@ pub fn shots() -> Vec<Shot> {
     };
     shot("secret", "main", USUAL, true, None, secret());
     shot("secret-dark", "main", SMALL, false, None, secret());
-    shot("vault", "main", USUAL, false, Some("vault"), chat());
+    shot("vault-grant", "main", (820, 940), true, Some("vault"), chat());
+    shot("vault", "main", (820, 800), false, Some("vault"), chat());
     shot("vault-light", "main", USUAL, true, Some("vault"), chat());
     #[cfg(feature = "direct")]
     {
@@ -386,6 +425,28 @@ pub fn shots() -> Vec<Shot> {
             },
             ..view
         };
+        let vault_round = || {
+            use guccibot_core::{
+                rounds::{Round, Source},
+                vault::{Auth, Grant, SecretName},
+            };
+            let mut view = direct(rounds(), Some("Claude Code"), None, vec![]);
+            let time = 1_797_685_320_000;
+            let mut round = Round::new("Release notes", Source::Task("Report the latest release.".into()), 1440, time).unwrap();
+            round.runner = Some("Claude Code".into());
+            round.vault = Some(Grant {
+                id: "news".into(),
+                url: "https://api.github.com/repos/example/mobile/releases/latest".into(),
+                name: SecretName::parse("GITHUB_TOKEN").unwrap(),
+                auth: Auth::Bearer,
+            });
+            round.last = Some(time);
+            round.result = "Version 2.4 adds offline search.".into();
+            view.roster.current_mut().rounds.insert(0, round);
+            view
+        };
+        shot("round-vault", "main", (760, 960), true, Some("roundEdit"), vault_round());
+        shot("round-list", "main", (760, 720), false, Some("rounds"), vault_round());
         let ask = |at: usize, title: &str, tool: &str, input: &str, about: Option<&str>| Approval {
             thread: format!("thread {at}"),
             title: title.into(),

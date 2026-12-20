@@ -8,9 +8,9 @@ use std::{rc::Rc, time::Duration};
 use super::Bots;
 use crate::view::{Attention, Phase};
 use guccibot_core::{
-    brain::Kind,
     orders::ThreadRef,
     rounds::{Round, Source, Threads},
+    vault::Grant,
     watcher::Watch,
 };
 use jiff::Timestamp;
@@ -25,9 +25,9 @@ impl Bots {
         state.view.roster.get(id).is_some_and(|bot| bot.home.is_none()) && state.ledger.home(id).is_none()
     }
 
-    /// `consent` is what the user let a task have: the runner, and what it may do with threads.
     pub(super) fn save_round(
-        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, consent: Option<(&str, Threads)>,
+        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32,
+        consent: Option<(&str, Threads, Option<Grant>)>,
     ) {
         if !self.owns(id) {
             return;
@@ -37,12 +37,13 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some((runner, threads)) = consent.filter(|(runner, _)| self.task_runner() == Some(*runner)) else {
+            let Some((runner, threads, vault)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner)) else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;
             };
             new.runner = Some(runner.to_owned());
             new.threads = threads;
+            new.vault = vault;
         }
         self.edit(id, |bot| {
             if let Some(key) = key {
@@ -74,6 +75,7 @@ impl Bots {
     }
 
     pub(super) fn schedule_rounds(self: &Rc<Self>) {
+        self.report_interrupted_tasks();
         let this = self.clone();
         self.spawn(async move {
             let mut previous = now();
@@ -184,22 +186,21 @@ impl Bots {
             if !this.owns(&id) {
                 return;
             }
-            let mut notice = None;
+            let failed = report.is_err();
+            let mut completed = None;
             this.edit(&id, |bot| {
-                if let Some(r) = bot.rounds.iter_mut().find(|r| **r == round)
-                    && r.finish(now(), report)
-                {
-                    notice = Some(format!("{}: {}", r.name, r.result));
+                if let Some(r) = bot.rounds.iter_mut().find(|r| **r == round) {
+                    let announce = r.finish(now(), report);
+                    completed = Some((r.clone(), announce));
                 }
             });
-            if let Some(text) = notice {
+            let Some((round, announce)) = completed else { return };
+            this.record_round(&id, &round, failed);
+            if announce {
                 this.notice(&id, Attention::Finished);
                 let mut state = this.change();
-                if state.current() == id {
-                    state.add_line(Kind::News(round.name.clone()), &text, vec![]);
-                    if state.view.speaks_up && state.view.is_hands_free {
-                        state.round_speech.push((id, round.id, text));
-                    }
+                if state.current() == id && state.view.speaks_up && state.view.is_hands_free {
+                    state.round_speech.push((id, round.id, format!("{}: {}", round.name, round.result)));
                 }
             }
         });

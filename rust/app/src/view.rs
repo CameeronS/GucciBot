@@ -167,10 +167,12 @@ pub struct Draft {
     pub pending: Option<Queued>,
 }
 
-/// A change to a bot's rules that the bot proposed, while the app waits for the user's yes.
+/// A rule or skill waiting for the user’s approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Proposed {
     pub bot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     pub question: String,
 }
 
@@ -788,6 +790,8 @@ pub enum Act {
         source: guccibot_core::rounds::Source,
         #[serde(default)]
         threads: guccibot_core::rounds::Threads,
+        #[serde(default)]
+        vault: Option<guccibot_core::vault::Grant>,
         consent: Option<String>,
         minutes: u32,
     },
@@ -1032,6 +1036,8 @@ pub enum Act {
     },
     #[cfg(feature = "direct")]
     DismissNewMail,
+    #[cfg(all(test, unix))]
+    #[serde(skip)]
     NewConversation,
     DismissProblem,
     /// Starts over after the app couldn't start.
@@ -1043,6 +1049,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[test]
+    fn the_window_cannot_replace_the_bots_chat() {
+        assert!(serde_json::from_value::<Act>(json!({"do":"newConversation"})).is_err());
+    }
 
     #[test]
     fn faces_in_settings_actions_and_views() {
@@ -1111,7 +1122,7 @@ mod tests {
         };
         let asks = Rule { id: "r2".into(), text: "Ask before releasing".into(), is_on: true, ..rule.clone() };
         view.roster.current_mut().rules = vec![rule, asks];
-        view.proposed = Some(Proposed { bot: view.roster.current().id.clone(), question: "Should I?".into() });
+        view.proposed = Some(Proposed { skill: None, bot: view.roster.current().id.clone(), question: "Should I?".into() });
         let shown = json!(view);
         let expected = json!([{"id": "r1", "text": "Never push to main", "isOn": false,
             "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "remember"},

@@ -104,6 +104,8 @@ impl Bots {
         };
         #[cfg(feature = "direct")]
         let past = state.past(&bot.id, folder.clone(), self.setup.chat(&bot.id));
+        #[cfg(feature = "direct")]
+        let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_vault(id)));
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);
@@ -335,6 +337,11 @@ impl Bots {
         let Some(bot) = self.now().view.roster.get(id).filter(|bot| bot.id != self.now().current()).cloned() else { return };
         // A bot whose home is another computer is that one's to put away, apart from what it had here before.
         let is_home = self.away(id).is_none();
+        let vault = self.setup.vault.clone();
+        let deleted = bot.id.clone();
+        self.spawn(async move {
+            _ = tokio::task::spawn_blocking(move || vault.forget_bot(&deleted)).await;
+        });
         let leftovers = if is_home { (vec![], None) } else { self.leftovers(&bot) };
         // Without a thread there's nothing to put away.
         let known = self.now().brains.get(id).cloned().filter(|_| is_home);
@@ -344,6 +351,7 @@ impl Bots {
             state.brains.remove(id);
             state.pages.remove(id);
             self.setup.forget_page(id);
+            self.setup.forget_reports(id);
             state.put_through.take_if(|next| next == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
@@ -356,6 +364,7 @@ impl Bots {
             }
             state.view.glance.take_if(|glance| glance.bot == id);
             state.view.replies.remove(id);
+            state.skills.forget(id);
             state.view.read(id);
             state.view.icons.retain(|(bot, _)| bot != id);
             state.drafts.remove(id);
@@ -430,6 +439,7 @@ impl Bots {
         });
     }
 
+    #[cfg(all(test, unix))]
     pub(super) fn new_conversation(self: &Rc<Self>) {
         // They'd lose the one they're talking in while they look at another.
         let Some(brain) = self.now().brain.clone().filter(|_| self.now().view.glance.is_none()) else { return };

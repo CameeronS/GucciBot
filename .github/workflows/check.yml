@@ -112,7 +112,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: rust/target/swift
-          key: check-ears-${{ steps.xcode.outputs.version }}-${{ hashFiles('rust/app/mac/**') }}
+          # Swift's precompiled modules embed the absolute checkout path.
+          key: check-ears-${{ github.workspace }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('rust/app/mac/**') }}
       - if: runner.os == 'Windows'
         # These machines sometimes can't connect for a moment.
         run: |

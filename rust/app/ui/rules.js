@@ -25,9 +25,11 @@ export function Proposal({ proposed, bot }) {
     const wait = setTimeout(() => setReady(true), 600);
     return () => clearTimeout(wait);
   }, [proposed.question]);
-  return html`<section class="approval proposal" aria-label=${`${bot.name} wants to change its rules`}>
-    <div class="asking" role="alert"><span><strong>${bot.name}</strong> wants to change its rules</span></div>
+  const action = proposed.skill ? "wants to save a skill" : "wants to change its rules";
+  return html`<section class="approval proposal" aria-label=${`${bot.name} ${action}`}>
+    <div class="asking" role="alert"><span><strong>${bot.name}</strong> ${action}</span></div>
     <p class="selectable">${proposed.question}</p>
+    ${proposed.skill && html`<p class="input selectable">${proposed.skill}</p>`}
     <div class="answers">
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: false })}>Decline</button>
       <button type="button" class="push large default" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: true })}>Approve</button>
