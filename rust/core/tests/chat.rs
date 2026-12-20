@@ -80,6 +80,17 @@ fn thread(id: &str) -> ThreadRef {
 }
 
 #[tokio::test]
+async fn forwarding_a_video_to_t3_rejects_the_whole_message_before_upload() {
+    let server = TestServer::start().await;
+    let video = ChatImage::new(include_bytes!("fixtures/sample.mov"), "grokanimation.mov").unwrap();
+    let input = Input::Typed(vec![image("example.png"), video]);
+    let error = bot(&server).tell(&thread("other"), "Compare", &input).await.unwrap_err();
+    assert!(error.to_string().to_lowercase().contains("video"));
+    assert!(server.calls("t3_attachment_prepare_upload").is_empty());
+    assert!(server.sends().is_empty());
+}
+
+#[tokio::test]
 async fn typed_text_and_images_are_one_turn() {
     let server = TestServer::start().await;
     let (first, second) = (image("one.jpeg"), image("two"));

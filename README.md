@@ -71,9 +71,12 @@ reopen GucciBot when you want to use voice.
   the hotkey. Unsent drafts stay with their bot while you switch.
   With Claude Code or Codex, type `/` to pick a skill. The bot runs it in chat. To reuse a workflow,
   ask the bot to save it as a skill. Review the instructions and click **Approve** to save it for that bot only.
-- **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
-  screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
-  Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
+- **Click the paperclip** or press Command-O to attach up to eight images and videos in one message.
+  You can also paste a screenshot or drag files into the window. Click an image to preview it.
+  Click the × to remove an attachment.
+  - For MOV and MP4 videos up to 10 MB each, run your bot directly with **Antigravity** and choose Gemini.
+    Other providers and T3 Code threads can't receive video through GucciBot. Remove the video to send the rest.
+  - To send images through T3 Code, use a [direct connection](#make-it-fast) and a thread on this computer.
 - **Answer a bot's question** on the card above the message box when it asks you to choose. Click an option or press
   its number, write your own answer, or just type or say it. A bot asks one question at a time, and the card stays
   until you answer, even after a restart.
@@ -274,7 +277,7 @@ change it. Right-click it to turn a group into a team, or to ungroup the bots.
 
 Scroll to the top of a chat and choose **Load earlier**. The message you were reading stays in place.
 When you return to a bot, GucciBot shows the latest page saved on this computer while it checks for new replies.
-The saved page includes text and image counts. It leaves out image previews.
+The saved page includes text and attachment counts. It leaves out the files.
 
 - **T3 Code** can read back to the start of the thread when connected through **Settings**.
   The `t3` command alone can only return the latest messages.
@@ -320,9 +323,9 @@ T3 threads and external agents can independently access or relay data. They are 
 | Brain | A normal T3 Code thread, on any provider you've set up there | That provider |
 | Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) by default, or [ElevenLabs](#use-an-elevenlabs-voice) | Your computer, or ElevenLabs when enabled |
 
-Speech recognition runs on your computer. The text of what you say or type and images you send go to
-the provider you picked and count toward that plan's limits. Recent image previews are kept in
-memory. After you quit, the chat shows how many images were attached.
+Speech recognition runs on your computer. Your messages and attachments go to the provider you picked
+and count toward that plan's limits. GucciBot sends the whole video, including any audio.
+GucciBot keeps recent attachments in memory. After you quit, the chat shows the attachment count.
 
 ## Good to know
 

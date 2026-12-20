@@ -1,18 +1,18 @@
-// The pictures in a message.
 import { html, useState } from "./preact.js";
 import { imageAddress } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog } from "./parts.js";
 
-/** Pictures in a row that scrolls. With `onRemove` they're small and have a button for it. */
+/** With `onRemove` attachments are small and have a button for it. */
 export function Images({ images, onRemove, disabled }) {
   const [shown, setShown] = useState(null);
   const most = onRemove ? 64 : images.length === 1 ? 190 : 100;
   return html`<div class=${`images ${onRemove ? "small" : ""}`} style=${{ "--most": `${most}px` }}>
     ${images.map((image, i) => html`<span key=${`${image.id} ${i}`}>
-      <button class="plain" aria-label=${`Preview ${image.name}`} disabled=${disabled} onClick=${(event) => setShown({ image, by: event.currentTarget })}>
-        <${Thumbnail} image=${image} most=${most} />
-      </button>
+      ${image.isVideo ? html`<span class="video" title=${image.name}><${Icon} name="video" size=${22} /><span>${image.name}</span></span>`
+        : html`<button class="plain" aria-label=${`Preview ${image.name}`} disabled=${disabled} onClick=${(event) => setShown({ image, by: event.currentTarget })}>
+          <${Thumbnail} image=${image} most=${most} />
+        </button>`}
       ${onRemove && html`<button class="remove" aria-label=${`Remove ${image.name}`} disabled=${disabled} onClick=${() => onRemove(image.id)}><${Icon} name="dismiss" size=${18} /></button>`}
     </span>`)}
     ${shown && html`<${Dialog} by=${shown.by} label=${shown.image.name} onClose=${() => setShown(null)}><img class="preview" src=${imageAddress(shown.image)} alt=${shown.image.name} /></${Dialog}>`}

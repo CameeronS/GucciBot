@@ -14,11 +14,12 @@ while IFS= read -r line; do
     esac
     id=$(printf '%s' "$line" | sed -E 's/^.*"id":([0-9]+),.*$/\1/')
     case "$line" in
-        *'"initialize"'*) reply '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true},"mcpCapabilities":{"http":true}}}' ;;
+        *'"initialize"'*) reply '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"embeddedContext":true},"mcpCapabilities":{"http":true}}}' ;;
         *'"session/new"'*) reply '{"sessionId":"gem","models":{"availableModels":[{"modelId":"gemini-4-neon-medium","name":"Gemini Neon (Medium)"},{"modelId":"gemini-4-neon-low","name":"Gemini Neon (Low)"}]}}' ;;
         *'"session/load"'*'"sessionId":"gem"'*) if [ -f agy.missing ]; then echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Session not found"}}'; continue; fi; say "Old replay."; reply '{}'; resumed=yes ;;
         *'"session/set_model"'*'"gemini-4-neon-medium"'*) reply '{}' ;;
         *'"session/set_model"'*'"gemini-4-neon-low"'*) low=yes; reply '{}' ;;
+        *'"session/prompt"'*'Compare the clips'*) printf '%s\n' "$line" > agy.prompt; finish "Received." ;;
         *'"session/prompt"'*'Which model'*) finish "$low" ;;
         *'"session/prompt"'*'verify approval'*)
             echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"p","params":{"sessionId":"gem","toolCall":{"name":"run_command","title":"Run echo","rawInput":{"CommandLine":"echo approval"}},"options":[{"optionId":"forever","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}' ;;

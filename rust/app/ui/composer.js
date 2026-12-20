@@ -13,13 +13,14 @@ const most = 108;
 export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
+  const blockedVideo = draft.images.some((file) => file.isVideo) && (view.agents?.runner !== "antigravity" || contact);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
-  const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
+  const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !blockedVideo && !needsConnection && !isRemote;
   const steer = (id) => act("steer", { bot: bot.id, id });
   const canSteer = (images) => view.canSteer && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
@@ -113,6 +114,8 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
+      : blockedVideo ? html`<div class="tip"><span>${contact ? "Leave the thread to send video directly to Gemini." : "Choose Gemini (Antigravity) in Settings to send videos."}</span>
+          ${!contact && html`<button class="push" onClick=${onSettings}>Settings…</button>`}</div>`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onSettings}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
@@ -124,7 +127,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       <div class="controls">
-        ${draft.isImporting ? html`<${Spinner} size=${32} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
+        ${draft.isImporting ? html`<${Spinner} size=${32} label="Adding attachments" />` : html`<${Round} icon="clip" label="Attach Images and Videos" disabled=${!canAttach} onClick=${pickImages} />`}
         <i />
         ${view.isDictating ? html`<${DictationControls} view=${view} />`
           : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`

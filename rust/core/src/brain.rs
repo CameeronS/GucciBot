@@ -54,7 +54,9 @@ const RULES_HEADING: &str = "Your rules";
 const NO_RULES: &str = "The user took all your rules away, so there are none now.";
 const TYPED_MARKER: &str = "\n\n[Typed message]\nThe user typed this deliberately.";
 const NO_CAPTION: &str = "[Image message]\nThe user attached images without a caption.";
+const VIDEO_NO_CAPTION: &str = "[Video message]\nThe user attached video without a caption.";
 const IMAGE_MARKER: &str = "\n\n[Images attached]\n";
+const VIDEO_MARKER: &str = "\n\n[Attachments including video]\n";
 const STILL_TALKING: &str = "[Cut in]\nThe user was still talking. This replaces their last message.";
 const BOT_HEADING: &str = "Message from another bot";
 const ANSWER_HEADING: &str = "Answer from another bot";
@@ -225,6 +227,10 @@ pub struct Steer {
 }
 
 impl Input {
+    pub fn has_video(&self) -> bool {
+        self.images().iter().any(ChatImage::is_video)
+    }
+
     pub fn images(&self) -> &[ChatImage] {
         match self {
             Input::Spoken => &[],
@@ -600,7 +606,7 @@ impl Brain {
         let mut remaining = HashMap::new();
         for message in &messages {
             if message.role == "user"
-                && message.text.contains(IMAGE_MARKER)
+                && attachment_count(&message.text).is_some()
                 && let Some(run) = &message.run_id
             {
                 *remaining.entry(run.clone()).or_insert(0usize) += 1;
@@ -797,9 +803,7 @@ impl Brain {
         if let Some((_, history)) = &earlier {
             message += &format!("\n\n[{EARLIER_HEADING}]\n{history}");
         }
-        if !images.is_empty() {
-            message += &format!("{IMAGE_MARKER}{}", images.len());
-        }
+        mark_attachments(&mut message, images);
         let mode = if cutting_in { Mode::Restart } else { Mode::Queue };
         let sent = match self.client().send(thread, &message, mode, images).await {
             // There's nothing to stop yet, or no longer, so let it wait its turn. Without an answer the message
@@ -868,6 +872,9 @@ impl Brain {
     async fn ask_start(
         &self, text: &str, input: &Input, context: Context<'_>, on_event: &mut (impl FnMut(Event) + Send),
     ) -> Result<Started> {
+        if input.has_video() && (context.talking_to.is_some() || self.is_elsewhere()) {
+            return Err(Error::new(chat_image::VIDEO_NEEDS_GEMINI));
+        }
         match self.ask_once(text, input, &context, on_event).await {
             // Agents clear away conversations nobody used for weeks. The message never got there.
             Err(Error::MissingThread(_)) if self.can().asks_here => {
@@ -908,12 +915,14 @@ impl Brain {
         let mut message = if context.skill.is_some() { format!(" {text}") } else { text.to_string() };
         if let Input::Typed(images) = input {
             if text.is_empty() {
-                message = NO_CAPTION.into();
+                message = if input.has_video() { VIDEO_NO_CAPTION } else { NO_CAPTION }.into();
             } else {
                 message += TYPED_MARKER;
                 message += " Preserve their wording when passing it on.";
             }
-            if !images.is_empty() {
+            if input.has_video() {
+                message += " The video is for this chat only. The app cannot forward this message or its attachments.";
+            } else if !images.is_empty() {
                 message += " The app will include the images with any (tell) or (send) order for this turn.";
             }
         }
@@ -972,6 +981,9 @@ impl Brain {
 
     /// Passes the user's words on to one of their threads.
     pub async fn tell(&self, thread: &ThreadRef, message: &str, input: &Input) -> Result<()> {
+        if input.has_video() {
+            return Err(Error::new(chat_image::VIDEO_NEEDS_GEMINI));
+        }
         let text = match input {
             Input::Spoken => format!("{message}\n\n{VOICE_NOTE}"),
             Input::Typed(_) => message.into(),
@@ -1014,6 +1026,9 @@ impl Brain {
     pub async fn receive(
         &self, message: &str, sender: &str, name: &str, others: &[&Profile], team: Option<&Team>, images: &[ChatImage],
     ) -> Result<Outcome> {
+        if images.iter().any(ChatImage::is_video) {
+            return Err(Error::new(chat_image::VIDEO_NEEDS_GEMINI));
+        }
         let mut whole = format!("[{BOT_HEADING}]\n{sender}: {message}\n\n[{NAME_HEADING}]\n{name}");
         if !others.is_empty() {
             whole += &format!("\n\n[{OTHERS_HEADING}]\n{}", listed(others.iter().copied()));
@@ -1217,14 +1232,16 @@ impl Brain {
                 return Ok(outcome);
             }
             if let Some(Steer { id, text, input, contact, skill }) = steer {
+                if contact.is_some() && input.has_video() {
+                    on_event(Event::SteerFailed(id, chat_image::VIDEO_NEEDS_GEMINI.into()));
+                    continue;
+                }
                 let context = Context { talking_to: contact.as_ref(), skill: skill.as_deref(), ..Context::default() };
                 let news = self.rules_news();
                 let mut message =
                     Self::message(&text, &input, &context, true, None) + news.as_ref().map_or("", |news| &news.block);
                 let images = input.images();
-                if !images.is_empty() {
-                    message += &format!("{IMAGE_MARKER}{}", images.len());
-                }
+                mark_attachments(&mut message, images);
                 on_event(Event::Steering(id.clone()));
                 match client.send(&thread, &message, Mode::Auto, images).await {
                     Ok(sent) => {
@@ -1660,7 +1677,7 @@ pub(crate) fn user_words(message: &str) -> Option<&str> {
     if let Some(at) = find_last(message, TYPED_MARKER) {
         return Some(message[..at].trim_start_matches(' '));
     }
-    if message.starts_with(NO_CAPTION) {
+    if message.starts_with(NO_CAPTION) || message.starts_with(VIDEO_NO_CAPTION) {
         return Some("");
     }
     let text = said(message).split(STILL_TALKING).next()?.trim_end();
@@ -1730,7 +1747,7 @@ fn told(doing: &str, lines: &[Line]) -> String {
                 return format!("- It: Sent to {to}: “{}”", first(&line.text, 600).replace('\n', " "));
             }
         };
-        let pictures = if line.image_count > 0 { format!(" [{} images]", line.image_count) } else { String::new() };
+        let pictures = if line.image_count > 0 { format!(" [{} attachments]", line.image_count) } else { String::new() };
         format!("- {who}{}{pictures}", first(&line.text, 600).replace('\n', " "))
     });
     let recent = recent.collect::<Vec<_>>().join("\n");
@@ -1760,7 +1777,22 @@ fn asking(thread: &ThreadRef, questions: &[Question]) -> String {
     text.join("\n")
 }
 
-/// The conversation as the user sees it. `images` gives the pictures that went with a turn, if they're still here.
+fn mark_attachments(message: &mut String, images: &[ChatImage]) {
+    if !images.is_empty() {
+        let marker = if images.iter().any(ChatImage::is_video) { VIDEO_MARKER } else { IMAGE_MARKER };
+        message.push_str(&format!("{marker}{}", images.len()));
+    }
+}
+
+fn attachment_count(text: &str) -> Option<(&str, usize)> {
+    [IMAGE_MARKER, VIDEO_MARKER].into_iter().find_map(|marker| {
+        let start = find_last(text, marker)?;
+        let count = text[start + marker.len()..].parse().ok()?;
+        (1..=chat_image::MAX_COUNT).contains(&count).then_some((&text[..start], count))
+    })
+}
+
+/// The conversation as the user sees it. `images` gives the attachments that went with a turn, if they're still here.
 pub fn lines(messages: &[Message], mut images: impl FnMut(&str) -> Vec<ChatImage>) -> Vec<Line> {
     let mut lines: Vec<Line> = vec![];
     let mut news = None;
@@ -1772,17 +1804,12 @@ pub fn lines(messages: &[Message], mut images: impl FnMut(&str) -> Vec<ChatImage
         }
         if is_user {
             news = None;
-            let (mut body, mut count) = (message.text.as_str(), 0);
-            if let Some(marker) = find_last(body, IMAGE_MARKER)
-                && let Ok(number) = body[marker + IMAGE_MARKER.len()..].parse()
-                && (1..=chat_image::MAX_COUNT).contains(&number)
-            {
-                (body, count) = (&body[..marker], number);
-            }
+            let (body, count) = attachment_count(&message.text).unwrap_or((&message.text, 0));
             let attachments = message.run_id.as_deref().filter(|_| count > 0).map(&mut images).unwrap_or_default();
             // A typed caption can itself contain text such as "[Your name]" or a bot note.
             let typed = find_last(body, TYPED_MARKER);
-            if typed.is_some() || (count > 0 && after(body, NO_CAPTION).is_some()) {
+            let uncaptioned = count > 0 && [NO_CAPTION, VIDEO_NO_CAPTION].iter().any(|header| after(body, header).is_some());
+            if typed.is_some() || uncaptioned {
                 let text = body[..typed.unwrap_or(0)].trim_start_matches(' ').into();
                 lines.push(Line { created_at, kind: Kind::User, text, input: Input::Typed(attachments), image_count: count });
                 continue;

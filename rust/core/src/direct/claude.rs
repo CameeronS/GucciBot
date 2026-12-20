@@ -194,7 +194,7 @@ impl Agent for Claude {
             let (happened, happenings) = unbounded_channel();
             let (running, _) = Running::start(program, conversation.clone(), tools, happened).await?;
             tokio::spawn(running.run(orders));
-            Ok(Session { conversation, commands, happenings })
+            Ok(Session { conversation, supports_video: false, commands, happenings })
         }
         .boxed()
     }

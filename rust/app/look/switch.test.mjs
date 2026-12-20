@@ -44,6 +44,14 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.open === "video") {
+      const remove = await wait('[aria-label="Remove grokanimation.mov"]');
+      return {
+        file: remove.parentElement.innerText.trim(),
+        disabled: (await wait('[aria-label="Send Message"]')).disabled,
+        warning: document.querySelector(".tip")?.innerText,
+      };
+    }
     if (window.demo.name === "vault-grant") {
       return {
         review: document.querySelector(".grant-review h3")?.textContent,
@@ -87,6 +95,9 @@ before(async () => {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
       if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
+      if (open === "video") {
+        demo.view.draft = { ...view.draft, images: [{ id: "clip", name: "grokanimation.mov", isVideo: true }] };
+      }
       if (activity) {
         const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
         bots[1].tag = "Chief of staff";
@@ -191,6 +202,15 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Import SKILL\.md/);
   assert.match(panel, /save a workflow/);
   assert.match(panel, /Private skills/);
+});
+
+test("video stays visible when the selected provider cannot take it", { skip }, async () => {
+  const compose = (runner) => run({ open: "video", runner, steps: [], width: 400 });
+  const blocked = await compose("codex");
+  assert.equal(blocked.file, "grokanimation.mov");
+  assert.equal(blocked.disabled, true);
+  assert.match(blocked.warning, /Gemini.*Antigravity/);
+  assert.deepEqual(await compose("antigravity"), { file: "grokanimation.mov", disabled: false });
 });
 
 test("Gemini appears in Settings and asks for Antigravity consent on scheduled tasks", { skip }, async () => {

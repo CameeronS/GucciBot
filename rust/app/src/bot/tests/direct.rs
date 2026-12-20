@@ -1729,14 +1729,105 @@ async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
 }
 
 pub(super) async fn gemini() -> World {
+    gemini_with(include_str!("agy.sh")).await
+}
+
+async fn gemini_with(script: &str) -> World {
     let mut world = world().await;
     let file = world.folder.path().join("agy");
-    write(file.clone(), include_str!("agy.sh"));
+    write(file.clone(), script);
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
     world.open();
     world.wait("started", View::can_submit).await;
     run_with(&world, Runner::Antigravity).await;
     world
+}
+
+fn clip(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures").join(name)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_and_image_bytes_arrive_in_one_gemini_prompt() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let world = gemini().await;
+    let photo = support::image("example.png");
+    world.bot().attach(vec![
+        Attachment::File(clip("sample.mov")),
+        Attachment::Pasted { name: photo.name, data: photo.data.to_vec() },
+        Attachment::File(clip("sample.mp4")),
+    ]);
+    world.wait("all attachments", |v| v.draft.images.len() == 3 && !v.draft.is_importing).await;
+    let view = world.say("Compare the clips").await;
+    assert_eq!(last(&view), "Received.");
+    assert!(view.draft.images.is_empty());
+    assert_eq!(view.lines.iter().find(|line| line.text == "Compare the clips").unwrap().images.len(), 3);
+    let request: Value = serde_json::from_str(&world.read("agy.prompt")).unwrap();
+    let parts = request["params"]["prompt"].as_array().unwrap();
+    let videos: Vec<_> = parts.iter().filter(|part| part["type"] == "resource").collect();
+    assert_eq!(videos.len(), 2);
+    for (part, name, mime) in [(videos[0], "sample.mov", "video/quicktime"), (videos[1], "sample.mp4", "video/mp4")] {
+        assert_eq!(part["resource"]["mimeType"], mime);
+        assert_eq!(part["resource"]["blob"], STANDARD.encode(fs::read(clip(name)).unwrap()));
+    }
+    let image = parts.iter().find(|part| part["type"] == "image").unwrap();
+    assert_eq!(image["mimeType"], "image/png");
+    assert_eq!(image["data"], STANDARD.encode(photo.data));
+
+    world.bot().attach(vec![Attachment::File(clip("sample.mp4"))]);
+    world.wait("video only", |v| v.draft.images.len() == 1 && !v.draft.is_importing).await;
+    let view = world.say("").await;
+    let line = &view.lines[view.lines.len() - 2];
+    assert!(line.text.is_empty());
+    assert_eq!(line.images.len(), 1);
+    assert!(line.images[0].is_video);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn image_only_antigravity_refuses_video_without_losing_the_draft() {
+    let world = gemini_with(&include_str!("agy.sh").replace(r#","embeddedContext":true"#, "")).await;
+    world.bot().attach(vec![Attachment::File(clip("sample.mp4"))]);
+    let before = world.wait("video", |v| v.draft.images.len() == 1 && !v.draft.is_importing).await;
+    world.submit("Compare the clips");
+    let after = world.wait("update warning", |v| v.problem.as_ref().is_some_and(|p| p.contains("Update Antigravity"))).await;
+    assert_eq!(after.draft.images, before.draft.images);
+    assert_eq!(after.draft.text, "Compare the clips");
+    assert!(world.read("agy.prompt").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsupported_video_keeps_the_draft_and_sends_nothing() {
+    for runner in [Runner::T3Code, Runner::Codex, Runner::Claude] {
+        let world = world().await;
+        if runner != Runner::T3Code {
+            run_with(&world, runner).await;
+        }
+        world.bot().attach(vec![Attachment::File(clip("sample.mov"))]);
+        let before = world.wait("video", |v| v.draft.images.len() == 1 && !v.draft.is_importing).await;
+        world.submit("What happens?");
+        let after = world.wait("video warning", |v| v.problem.as_ref().is_some_and(|p| p.contains("video"))).await;
+        assert_eq!(after.draft.images, before.draft.images);
+        assert_eq!(after.draft.text, "What happens?");
+        assert_eq!(texts(&after), texts(&before));
+        assert!(world.server.calls("t3_attachment_prepare_upload").is_empty());
+        assert!(world.sent_to("main").is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses a signed-in Antigravity account and live Gemini turns"]
+async fn live_video_chat() {
+    let world = World::start(|_, _| done("T3 Code here.")).await;
+    world.act(Act::RunWith { runner: Runner::Antigravity });
+    eventually(&world, "connected", |v| v.agents.runner == Runner::Antigravity && v.can_submit()).await;
+    for (name, first, second) in [("sample.mov", "yellow", "purple"), ("sample.mp4", "red", "blue")] {
+        world.bot().attach(vec![Attachment::File(clip(name))]);
+        world.wait("video", |v| v.draft.images.len() == 1 && !v.draft.is_importing).await;
+        ask(&world, "Name the two colors in this clip in order. Only two words. No tools.").await;
+        let answer = last(&world.view()).to_lowercase();
+        assert!(answer.split_once(first).is_some_and(|(_, rest)| rest.contains(second)), "{name}: {answer}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

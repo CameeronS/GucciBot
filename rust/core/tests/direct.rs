@@ -111,7 +111,7 @@ impl Agent for Script {
             let (happenings_out, happenings) = mpsc::unbounded_channel();
             let conversation = if self.provider == "codex" { "its own".into() } else { opening.conversation.clone() };
             _ = self.opened.send(Program { opening, commands: commands_in, happenings: happenings_out });
-            Ok(Session { conversation, commands, happenings })
+            Ok(Session { conversation, commands, happenings, supports_video: false })
         }
         .boxed()
     }

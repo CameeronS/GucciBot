@@ -361,7 +361,7 @@ function Line({ line, previous, pause, bot, bots }) {
   const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
   const time = Date.parse(line.createdAt);
   const images = line.images.length ? html`<${Images} images=${line.images} />`
-    : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
+    : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="clip" size=${12} />${line.imageCount === 1 ? "1 attachment" : `${line.imageCount} attachments`}</div>`;
   const style = mine ? "mine" : note ? "note" : "theirs";
   return html`<div class=${"line " + style + (same ? " same" : "")} aria-label=${mine ? "You" : note ? "Note" : bot.name}>
     ${note ? html`<${Icon} name="note" size=${13} />` : !mine && !same && html`<${Face} bot=${bot} size=${29} still />`}

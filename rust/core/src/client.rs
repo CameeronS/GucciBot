@@ -145,6 +145,9 @@ impl T3Client {
         if let Some(connection) = &self.connection {
             return connection.send(&thread.id, message, thread.environment.as_deref(), mode, images).await;
         }
+        if images.iter().any(ChatImage::is_video) {
+            return Err(Error::new(crate::chat_image::VIDEO_NEEDS_GEMINI));
+        }
         if thread.environment.is_some() {
             return Err(far_away());
         }

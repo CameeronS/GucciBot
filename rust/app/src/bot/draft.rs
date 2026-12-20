@@ -84,7 +84,7 @@ impl Bots {
                 return;
             }
             if files.len() + draft.images.len() > MAX_COUNT {
-                draft.problem = Some(format!("Attach up to {MAX_COUNT} images per message."));
+                draft.problem = Some(format!("Attach up to {MAX_COUNT} images or videos per message."));
                 return;
             }
             (draft.is_importing, draft.problem) = (true, None);
@@ -112,11 +112,15 @@ fn read(file: Attachment) -> Result<ChatImage> {
     match file {
         Attachment::Pasted { name, data } => ChatImage::new(&data, &name),
         Attachment::File(file) => {
-            if !file.is_file() {
-                return Err(Error::new("Choose an image file."));
-            }
-            let data = fs::read(&file).map_err(|_| Error::new("I couldn’t read that image."))?;
-            ChatImage::new(&data, &file.file_name().unwrap_or_default().to_string_lossy())
+            let info = file
+                .metadata()
+                .ok()
+                .filter(|info| info.is_file())
+                .ok_or_else(|| Error::new("Choose an image, MOV or MP4 file."))?;
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            ChatImage::check_size(&name, info.len())?;
+            let data = fs::read(&file).map_err(|_| Error::new("I couldn’t read that file."))?;
+            ChatImage::new(&data, &name)
         }
     }
 }

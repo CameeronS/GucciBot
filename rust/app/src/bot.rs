@@ -1011,12 +1011,16 @@ impl Bots {
     /// The picture the page has of this image already.
     fn known(&self, image: &ChatImage) -> Option<Picture> {
         let images = self.shown.images.lock().unwrap();
-        images.iter().find(|(_, shown)| *shown == image).map(|(id, _)| Picture { id: id.clone(), name: image.name.clone() })
+        images.iter().find(|(_, shown)| *shown == image).map(|(id, _)| Picture {
+            id: id.clone(),
+            name: image.name.clone(),
+            is_video: image.is_video(),
+        })
     }
 
     /// Lets the page show this picture for as long as a message or draft has it.
     fn keep(&self, image: ChatImage) -> Picture {
-        let picture = Picture { id: Uuid::new_v4().to_string(), name: image.name.clone() };
+        let picture = Picture { id: Uuid::new_v4().to_string(), name: image.name.clone(), is_video: image.is_video() };
         self.shown.images.lock().unwrap().insert(picture.id.clone(), image);
         picture
     }

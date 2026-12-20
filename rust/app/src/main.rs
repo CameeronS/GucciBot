@@ -98,21 +98,21 @@ fn close_bar(app: AppHandle) {
     windows::close_bar(&app)
 }
 
-fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
-    let kinds = ["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"];
-    AsyncFileDialog::new().set_parent(window).add_filter("Images", &kinds)
-}
+const IMAGE_TYPES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"];
 
 #[tauri::command]
 async fn pick_images(window: WebviewWindow) {
-    if let Some(files) = pictures_dialog(&window).pick_files().await {
+    let kinds = [IMAGE_TYPES, &["mov", "mp4"]].concat();
+    let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("Images and videos", &kinds);
+    if let Some(files) = dialog.pick_files().await {
         window.state::<Bot>().attach(files.into_iter().map(|it| Attachment::File(it.into())).collect());
     }
 }
 
 #[tauri::command]
 async fn pick_icon(window: WebviewWindow, bot: String) {
-    if let Some(file) = pictures_dialog(&window).pick_file().await {
+    let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("Images", IMAGE_TYPES);
+    if let Some(file) = dialog.pick_file().await {
         window.state::<Bot>().choose_icon(bot, file.into());
     }
 }

@@ -145,6 +145,8 @@ pub struct Tool {
 pub struct Session {
     /// What to resume it by.
     pub conversation: String,
+    /// Negotiated for this session, including after a resume.
+    pub supports_video: bool,
     pub commands: UnboundedSender<Command>,
     /// Ends when the program has. The last one is always `Gone`.
     pub happenings: UnboundedReceiver<Happening>,
