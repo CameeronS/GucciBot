@@ -15,7 +15,7 @@ const threadAccess = {
     short: "Continues threads",
   },
 };
-const unavailableBuild = "Tasks require a version of GucciBot that supports local Claude Code or Codex.";
+const unavailableBuild = "Tasks require a version of GucciBot that supports local runners.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const units = { minute: 1, hour: 60, day: 1440 };
 const unitOf = (minutes) => minutes % 1440 === 0 ? "day" : minutes % 60 === 0 ? "hour" : "minute";
@@ -181,7 +181,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
           <label class="round-field">T3 Code<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
             ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
-          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex."}</small>`}` : html`
+          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex or Antigravity."}</small>`}` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
@@ -198,13 +198,13 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
         ${isTask && html`<div class="round-warning" id="task-warning">
           <${Icon} name="warning" size=${12} />
           <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. Saving grants no command permissions. If a command needs your OK, the round waits up to an hour. It always asks before publishing. Errors pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
+            Each run counts toward your usage. Saving grants no command permissions. If a command needs your OK, the round waits up to an hour. ${runner === "Antigravity" ? "Check Antigravity’s own permissions before scheduling." : "It always asks before publishing."} Errors pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"
           onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.${useVault && selected && ` Use ${selected.name} for the selected GET request on each run.`}</span></label>`
           : html`<p class="round-consent" role="status">
-            ${agents ? "Choose Claude Code or Codex under “Run bots with” to run tasks locally." : unavailableBuild}
+            ${agents ? "Choose Claude Code, Codex or Gemini (Antigravity) under “Run bots with” to run tasks locally." : unavailableBuild}
             ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}
           </p>`}`}`}
       ${busy && html`<small role="status">Wait for this run to finish.</small>`}

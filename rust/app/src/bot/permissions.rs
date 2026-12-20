@@ -1,4 +1,4 @@
-//! What a bot may do without asking, when Claude Code or Codex runs it. See `guccibot_core::permissions`.
+//! What a bot may do without asking, when a local agent runs it. See `guccibot_core::permissions`.
 //!
 //! The gate runs away from the app's own thread, so it works from a copy of what it needs, which `Bots::save` keeps
 //! up to date. What the user said to a bot and denied it since goes into the copy as it happens. A thread is a bot's
@@ -117,6 +117,13 @@ impl Gate for Screen {
                 }
             };
             let Facts { mut choices, ref rules, ref latest } = facts;
+            if request.tool == permissions::ANTIGRAVITY_TOOL {
+                return match choices.computer {
+                    Computer::NeverAllow => Screened::Deny(NEVER_ALLOWED.into()),
+                    _ if choices.denied => Screened::Deny(DENIED.into()),
+                    _ => Screened::Ask(None),
+                };
+            }
             if errand.is_some_and(|errand| errand.is_granted) {
                 if request.tool == RUN_WITH_SECRETS {
                     // The check normally asks about credentials. This exact destination already has the
@@ -210,6 +217,40 @@ mod tests {
         bot::secrets::{Lender, TEAM},
         vault::BotVault,
     };
+
+    #[tokio::test]
+    async fn antigravity_asks_once_even_with_always_allow_and_honors_denials() {
+        let folder = PathBuf::from("bots/max");
+        let mut policy = Policy { computer: Computer::AlwaysAllow, ..Policy::default() };
+        policy.folders.insert(folder.clone(), "max".into());
+        policy.bots.insert("max".into(), Known::default());
+        let gate = Screen(Arc::new(Mutex::new(policy)));
+        let waiting = Waiting {
+            thread: "thread".into(),
+            folder: folder.clone(),
+            title: "Test".into(),
+            request: Request {
+                id: "request".into(),
+                tool: permissions::ANTIGRAVITY_TOOL.into(),
+                input: serde_json::json!({"kind":"execute"}),
+                about: None,
+            },
+            note: None,
+            is_round: false,
+        };
+        assert!(!waiting.can_always_allow());
+        let unused =
+            guccibot_core::direct::antigravity::Antigravity::new(Some(std::env::current_exe().unwrap()), Default::default())
+                .unwrap();
+        let agent = Arc::new(unused);
+        let ask = || gate.screen(&folder, &waiting.request, agent.clone(), None);
+        assert_eq!(ask().await, Screened::Ask(None));
+        let denied = permissions::allowance_for(&waiting.request.tool, &waiting.request.input);
+        gate.0.lock().unwrap().known(&folder).unwrap().denied.push(denied);
+        assert_eq!(ask().await, Screened::Deny(DENIED.into()));
+        gate.0.lock().unwrap().computer = Computer::NeverAllow;
+        assert_eq!(ask().await, Screened::Deny(NEVER_ALLOWED.into()));
+    }
 
     #[test]
     fn the_vault_lends_nothing_to_a_bot_on_a_team_as_it_is_now() {

@@ -162,6 +162,8 @@ struct Setup {
     /// The same for `codex`.
     codex: Option<PathBuf>,
     #[cfg(feature = "direct")]
+    antigravity: Option<PathBuf>,
+    #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
     google: crate::gmail::Google,
@@ -227,6 +229,8 @@ impl Bot {
             claude: None,
             #[cfg(feature = "direct")]
             codex: None,
+            #[cfg(feature = "direct")]
+            antigravity: None,
             #[cfg(feature = "direct")]
             notion: crate::notion::Place::real(),
             #[cfg(feature = "direct")]

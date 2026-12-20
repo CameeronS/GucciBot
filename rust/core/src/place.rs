@@ -16,7 +16,7 @@ pub fn t3_home() -> PathBuf {
 
 const NAME: &str = "GucciBot";
 /// The app's name before it was GucciBot. A computer that ran it keeps its folder: a bot's folder in it is where the
-/// bot's T3 Code project and its Claude Code or Codex sessions are, and they know it only by its path.
+/// bot's T3 Code project and its direct sessions are, and they know it only by its path.
 const OLD_NAME: &str = "T3Bot";
 
 /// Where GucciBot keeps its bots and its sign-in. On a Mac it's the Swift app's folder, so this app takes over from it.

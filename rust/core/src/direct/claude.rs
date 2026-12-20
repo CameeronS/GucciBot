@@ -480,7 +480,12 @@ impl Running {
                 // On its own, since a tool may take long.
                 tokio::spawn(async move {
                     if let (Some(tools), Some(input)) = (tools, input) {
-                        _ = input.send(success(&id, json!({"mcp_response": serve(&*tools, message).await})));
+                        let response = if message["id"].is_null() {
+                            json!({"jsonrpc":"2.0","id":0,"result":{}})
+                        } else {
+                            super::serve(tools.as_ref(), message, described).await
+                        };
+                        _ = input.send(success(&id, json!({"mcp_response":response})));
                     }
                 });
             }
@@ -513,29 +518,6 @@ fn decision(input: Value, reply: Reply) -> Value {
         Reply::Allow => json!({"behavior": "allow", "updatedInput": input}),
         Reply::Deny(message) => json!({"behavior": "deny", "message": message}),
     }
-}
-
-/// Answers one message of MCP, which Claude Code speaks with tools.
-async fn serve(tools: &dyn Tools, message: Value) -> Value {
-    let (id, params) = (&message["id"], &message["params"]);
-    let result = match message["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
-            "protocolVersion": params["protocolVersion"],
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
-        }),
-        "tools/list" => json!({"tools": tools.list().into_iter().map(described).collect::<Vec<_>>()}),
-        "tools/call" => {
-            let called = tools.call(params["name"].as_str().unwrap_or_default(), params["arguments"].clone()).await;
-            let failed = |error: Error| json!({"content": [{"type": "text", "text": error.to_string()}], "isError": true});
-            called.unwrap_or_else(failed)
-        }
-        // A notification wants no answer, but the request it came in does.
-        _ if id.is_null() => return json!({"jsonrpc": "2.0", "id": 0, "result": {}}),
-        "ping" => json!({}),
-        _ => return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
-    };
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
 fn described(Tool { mut spec, is_usual }: Tool) -> Value {

@@ -7,7 +7,7 @@ publish = false
 [features]
 default = ["direct"]
 # Bots outside T3 Code. The app decides whether a release has it.
-direct = []
+direct = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 
 [[test]]
 name = "codex"
@@ -26,6 +26,9 @@ name = "providers"
 required-features = ["direct"]
 
 [dependencies]
+hyper = { version = "1.13.1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1.22", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1.5", optional = true }
 base64 = "0.23.1"
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }

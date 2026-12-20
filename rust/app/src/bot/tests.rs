@@ -435,6 +435,8 @@ impl World {
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
             #[cfg(feature = "direct")]
+            antigravity: Some(folder("agy")).filter(|p| p.exists()),
+            #[cfg(feature = "direct")]
             notion: self.notion.clone(),
             #[cfg(feature = "direct")]
             google: self.google.clone(),

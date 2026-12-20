@@ -20,6 +20,7 @@ use guccibot_core::{
     client::T3Client,
     direct::{
         Agent, RUN_WITH_SECRETS, Request,
+        antigravity::Antigravity,
         claude::Claude,
         codex::Codex,
         search_path,
@@ -50,6 +51,7 @@ pub struct Saved {
     #[serde(alias = "parked")]
     claude: Conversations,
     codex: Conversations,
+    antigravity: Conversations,
 }
 
 fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Runner, D::Error> {
@@ -129,8 +131,10 @@ impl Parked {
 
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
-        let Saved { runner, claude, codex } = saved;
-        self.parked = Parked { conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex)]) };
+        let Saved { runner, claude, codex, antigravity } = saved;
+        self.parked = Parked {
+            conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex), (Runner::Antigravity, antigravity)]),
+        };
         self.view.agents.runner = runner;
         if runner != Runner::T3Code {
             self.parked.exchange(Runner::T3Code, runner, &mut self.view.roster);
@@ -157,7 +161,7 @@ impl State {
             parked.exchange(runner, Runner::T3Code, &mut roster);
         }
         let mut of = |runner| parked.conversations.remove(&runner).unwrap_or_default();
-        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex) })
+        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex), antigravity: of(Runner::Antigravity) })
     }
 }
 
@@ -269,8 +273,10 @@ impl Bots {
         let look = async {
             let path = search_path().await;
             let agent: Arc<dyn Agent> = match runner {
+                Runner::Antigravity => Arc::new(Antigravity::new(self.setup.antigravity.clone(), path)?),
                 Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone(), path)?),
-                _ => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
+                Runner::Claude => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
+                Runner::T3Code => unreachable!("T3 Code connects separately"),
             };
             let found = agent.check().await?;
             Ok((agent, found))
@@ -394,10 +400,29 @@ mod tests {
         assert_eq!(go(&mut state, Runner::Claude, Runner::Codex), None);
         state.0.current_mut().thread = Some("codex max".into());
 
-        assert_eq!(go(&mut state, Runner::Codex, Runner::Claude).as_deref(), Some("claude max"));
+        assert_eq!(go(&mut state, Runner::Codex, Runner::Antigravity), None);
+        state.0.current_mut().thread = Some("gemini max".into());
+        assert_eq!(go(&mut state, Runner::Antigravity, Runner::Claude).as_deref(), Some("claude max"));
         assert_eq!(go(&mut state, Runner::Claude, Runner::T3Code).as_deref(), Some("t3 max"));
         assert_eq!(state.0.current(), &Profile { name: "Maxine".into(), ..max });
         assert_eq!(go(&mut state, Runner::T3Code, Runner::Codex).as_deref(), Some("codex max"));
+        assert_eq!(go(&mut state, Runner::Codex, Runner::Antigravity).as_deref(), Some("gemini max"));
+    }
+
+    #[test]
+    fn antigravity_settings_keep_t3_and_gemini_threads_separate() {
+        let mut max = Profile::new("Max", "Alfie");
+        max.thread = Some("t3".into());
+        let id = max.id.clone();
+        let mut state = State::new(crate::view::View::new(Roster::new(max)));
+        let settings = json!({"runner":"antigravity","antigravity":{"bots":{(id.clone()):{"thread":"gemini","model":"neon"}}}});
+        state.restore(serde_json::from_value(settings).unwrap());
+        assert_eq!(state.view.agents.runner.name(), "Antigravity");
+        assert_eq!(state.view.roster.current().thread.as_deref(), Some("gemini"));
+        let (roster, saved) = state.saved();
+        assert_eq!(roster.current().thread.as_deref(), Some("t3"));
+        assert_eq!(saved.antigravity.bots[&id].model.as_deref(), Some("neon"));
+        assert_eq!(json!(saved)["runner"], "antigravity");
     }
 
     #[test]
