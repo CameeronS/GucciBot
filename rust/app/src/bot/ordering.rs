@@ -200,8 +200,7 @@ impl Bots {
                         this.ask_for_secret(&speaker, name, why);
                     }
                     Order::Ask(question) => {
-                        let open = this.now().view.question.as_ref().map(|asking| asking.bot.clone());
-                        if open.is_some_and(|bot| bot != speaker) {
+                        if this.now().view.question.is_some() {
                             let why =
                                 format!("(ask {}) wasn't carried out. The user answers one question at a time.", question.text);
                             tell_bot(format!("{why} Ask again once they've answered."), false);

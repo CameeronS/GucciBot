@@ -12,7 +12,7 @@ use super::{Answer, Bots};
 use crate::view::Asking;
 
 impl Bots {
-    /// Shows the card. A newer question from the same bot takes the place of its last one.
+    /// Shows the card until the user answers or cancels.
     pub(super) fn ask_question(&self, bot: &str, question: Question) {
         log::info!("A bot asks the user a question");
         self.change().view.question = Some(Asking { bot: bot.into(), question });
@@ -21,9 +21,11 @@ impl Bots {
 
     /// Send, with what the user picked, or Cancel on the card.
     pub(super) fn answer_question(self: &Rc<Self>, bot: &str, picked: Option<Picked>) -> Result<(), String> {
-        let Some(asking) = self.now().view.question.clone().filter(|asking| asking.bot == bot) else {
+        let state = self.now();
+        let Some(asking) = state.view.question.clone().filter(|asking| asking.bot == bot && state.current() == bot) else {
             return Err("This question is no longer open.".into());
         };
+        drop(state);
         let picked = picked.map(|picked| asking.question.check(picked)).transpose()?;
         self.close_question(&asking, picked.as_ref());
         self.speak_up_when_quiet();
