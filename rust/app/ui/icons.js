@@ -7,6 +7,7 @@ const gap = html`<mask id="gap"><rect width="24" height="24" fill="#fff" stroke=
 
 // On a square of 24, for text of 15. `fill` is for the solid parts, `line` for the width of the lines.
 const shapes = {
+  cube: { line: 1.7, paths: html`<path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/>` },
   sliders: { line: 1.8, paths: html`<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>` },
   robot: { line: 1.7, paths: html`<rect x="4" y="6.5" width="16" height="13" rx="4"/><path d="M12 3v3.5M9 12v2m6-2v2M2 12v2m20-2v2"/>` },
   lock: { line: 1.8, paths: html`<rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/>` },
