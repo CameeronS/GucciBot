@@ -1,6 +1,6 @@
 {
   "productName": "GucciBot",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "identifier": "dev.t3bot.app",
   "build": { "frontendDist": "ui" },
   "app": {
