@@ -114,6 +114,8 @@ export const revokeDestination = async (bot, id) => {
 };
 /** Save securely with the value, or Cancel with null, on a bot's card. */
 export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
+/** Send with what the user picked, `{ options, other }`, or Cancel with null, on a bot's question. */
+export const answerQuestion = (bot, picked) => tauri ? tauri.core.invoke("answer_question", { bot, picked }) : Promise.reject("Questions can’t be answered in demos.");
 const pendingNotionChanges = new Map();
 export async function notionStatus(bot) {
   if (!tauri) return "off";
