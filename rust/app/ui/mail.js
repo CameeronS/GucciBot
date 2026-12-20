@@ -122,7 +122,7 @@ function Draft({ id, note, isReady, onClose }) {
 const kinds = { important: "Important", primary: "Primary", updates: "Updates", promotions: "Promotions", social: "Social", forums: "Forums" };
 
 /** The account, and whose new mail the user wants to hear about, in Settings. */
-export function Gmail({ mail }) {
+export function Gmail({ mail, children }) {
   const { account, watches } = mail, [sender, setSender] = useState("");
   const isOn = account.is === "connected", isWaiting = account.is === "connecting";
   const senders = watches.filter((it) => it.from), other = Object.keys(kinds).filter((kind) => !watches.includes(kind));
@@ -135,8 +135,8 @@ export function Gmail({ mail }) {
   const watched = (what, name) => html`<div class="row" key=${name}><span class="selectable">${name}</span>
     <button class="tool" aria-label=${`Stop watching ${name}`} title="Remove" onClick=${() => act("unwatchMail", { what })}><${Icon} name="cross" size=${11} /></button></div>`;
   return html`
-    <h5>Gmail</h5>
     <section>
+      ${children}
       <div class="row account"><span>Account</span>
         ${isOn && html`<span class="connected selectable"><${Icon} name="done" size=${13} />${account.what}</span>`}
         ${isOn || account.is === "broken" ? html`<button class="push" onClick=${() => act("disconnectGmail")}>Disconnect</button>` : null}
