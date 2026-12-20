@@ -83,8 +83,9 @@ under **Settings → General → Run bots with**. Open **Rounds → Add Round �
 "Janitor, run the free-disk-space skill every hour" and confirm the readback.
 
 T3Bot must be running and the computer awake. A task skips missed runs and pauses if a command needs
-approval. Open **Rounds** to see the last report. See [Rounds](rust/README.md#rounds) for skill folders,
-permissions, and read-only checks.
+approval. Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
+usage ran out. If that's Claude's usage, run the bots with Codex. Open **Rounds** to see the last report.
+See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 
 ### Use an ElevenLabs voice
 

@@ -133,7 +133,7 @@ impl Agent for Codex {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, tools } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task } = opening;
             let (mut program, _) = self.greet(folder.clone()).await?;
             // The user's other tools are for their own work. Some could act without asking.
             let Configured { config } = ask(&mut program, "config/read", json!({"cwd": folder})).await?;
@@ -147,31 +147,29 @@ impl Agent for Codex {
                 "sandbox": "read-only",
                 "config": {"mcp_servers": servers, "web_search": "live"},
             });
-            let method = match (&tools, is_resuming) {
-                (None, _) => {
-                    thread["ephemeral"] = true.into();
-                    thread["config"]["web_search"] = "disabled".into();
-                    START
-                }
-                (Some(_), true) => {
-                    thread["threadId"] = conversation.into();
-                    thread["excludeTurns"] = true.into();
-                    RESUME
-                }
-                (Some(tools), false) => {
-                    let tools: Vec<_> = tools.list().into_iter().map(described).collect();
-                    // A conversation keeps the tools it began with.
-                    thread["dynamicTools"] = json!([{
-                        "type": "namespace",
-                        "name": GROUP,
-                        "description": "T3 Code, where the user's projects and threads are.",
-                        "tools": tools,
-                    }]);
-                    START
-                }
+            let method = if is_resuming {
+                thread["threadId"] = conversation.into();
+                thread["excludeTurns"] = true.into();
+                RESUME
+            } else {
+                START
             };
+            if is_task {
+                thread["ephemeral"] = true.into();
+                thread["config"]["web_search"] = "disabled".into();
+            }
+            // A conversation keeps the tools it began with.
+            if let (Some(tools), false) = (&tools, is_resuming) {
+                let tools: Vec<_> = tools.list().into_iter().map(described).collect();
+                thread["dynamicTools"] = json!([{
+                    "type": "namespace",
+                    "name": GROUP,
+                    "description": "T3 Code, where the user's projects and threads are.",
+                    "tools": tools,
+                }]);
+            }
             let opened: Opened = ask(&mut program, method, thread).await?;
-            if tools.is_none() && (!opened.thread.ephemeral || opened.sandbox["networkAccess"] != false) {
+            if is_task && (!opened.thread.ephemeral || opened.sandbox["networkAccess"] != false) {
                 return Err(Error::new("Codex couldn't start a temporary task with network access disabled."));
             }
             // Whoever manages this computer may have decided otherwise.

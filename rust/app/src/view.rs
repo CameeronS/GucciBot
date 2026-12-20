@@ -678,6 +678,8 @@ pub enum Act {
         round: Option<String>,
         name: String,
         source: t3bot_core::rounds::Source,
+        #[serde(default)]
+        threads: t3bot_core::rounds::Threads,
         consent: Option<String>,
         minutes: u32,
     },
