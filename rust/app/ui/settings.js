@@ -30,7 +30,7 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 export function Settings({ view, open, speech, onClose }) {
   const version = useVersion(), heading = useRef();
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
-  const [page, setPage] = useState(open === "profile" ? "bot" : "general");
+  const [page, setPage] = useState(open === "profile" ? "bot" : open === "vault" ? "vault" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name) => html`<label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span>${name}</span></label>`;
   return html`

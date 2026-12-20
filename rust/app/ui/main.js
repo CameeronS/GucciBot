@@ -36,7 +36,7 @@ function Main({ view: now, open }) {
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
-  const [settings, setSettings] = useState(open === "settings" || open === "profile");
+  const [settings, setSettings] = useState(["settings", "profile", "vault"].includes(open));
   // Profile actions always address the bot on the call, even when browsing another chat.
   const shown = settings ? now : view;
   const showSettings = () => setSettings(true);
