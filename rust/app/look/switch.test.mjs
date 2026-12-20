@@ -36,6 +36,22 @@ function drive(steps) {
       (await wait(selector)).click();
       await settle();
     }
+    const settings = document.querySelector(".settings");
+    if (settings) {
+      const tabs = [...settings.querySelectorAll('[aria-label="Settings"] label')];
+      const wrapped = tabs.filter((tab) => {
+        const range = document.createRange();
+        range.selectNodeContents(tab.querySelector("span").lastChild);
+        return range.getClientRects().length !== 1;
+      });
+      const pane = settings.querySelector(".scroll");
+      return {
+        selected: tabs.find((tab) => tab.querySelector(":checked")).textContent.trim(),
+        wrapped: wrapped.map((tab) => tab.textContent.trim()),
+        overflow: pane.scrollWidth > pane.clientWidth,
+        headings: [...pane.querySelectorAll("h3")].map((it) => it.textContent.trim()),
+      };
+    }
     const shown = ["section.rules", "section.rounds", ".settings", ".bot-menu"].filter((it) => document.querySelector(it));
     return { shown, chat: !document.querySelector(".conversation").inert };
   })().then((result) => result, (error) => ({ error: error.message }))
@@ -105,3 +121,17 @@ test("Rules and Rounds still open from their buttons", { skip }, async () => {
   assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rules"]'] }), { shown: ["section.rules"], chat: false });
   assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rounds"]'] }), { shown: ["section.rounds"], chat: false });
 });
+
+for (const width of [400, 640, 1180]) {
+  test(`Settings at ${width}px keeps tab names on one line and opens each page`, { skip }, async () => {
+    const steps = [];
+    for (const [index, name, heading] of [[2, "Bot Profile", "Identity"], [3, "Vault", "Secrets"], [1, "General", "Voice input"]]) {
+      steps.push(`.settings [aria-label="Settings"] label:nth-child(${index})`);
+      const result = await run({ open: "settings", steps, width });
+      assert.equal(result.selected, name);
+      assert.deepEqual(result.wrapped, []);
+      assert.equal(result.overflow, false);
+      assert.ok(result.headings.includes(heading));
+    }
+  });
+}
