@@ -11,6 +11,7 @@ use std::{
 use agents::*;
 use guccibot_core::{
     Error,
+    activity::{Status, Tool},
     brain_model::BrainModel,
     chat_image::ChatImage,
     direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude, search_path},
@@ -301,6 +302,10 @@ async fn it_is_not_taken_for_a_part_of_another_session() {
     assert!(variables.contains(&"CLAUDE_CONFIG_DIR".into()));
 }
 
+async fn command_started(session: &mut Session) {
+    assert!(matches!(next(session).await, Some(Happening::Activity { tool: Tool::Command, status: Status::Running, .. })));
+}
+
 // MARK: Asking
 
 #[tokio::test]
@@ -308,6 +313,7 @@ async fn a_declined_approval_is_not_carried_out() {
     let (fake, mut session) = Fake::bot(&["declined"]).await;
     say(&session, "Run touch declined.txt");
     assert_eq!(next(&mut session).await, Some(Happening::Began));
+    command_started(&mut session).await;
     assert_eq!(asks(next(&mut session).await), touch("request-4", "declined.txt"));
     reply(&session, "request-4", Reply::Deny(DECLINED.into()));
     let said = message("message-5", "The command was refused, so I didn't run `");
@@ -323,6 +329,7 @@ async fn an_allowed_approval_gets_its_input_back_unchanged() {
     let (fake, mut session) = Fake::bot(&["allowed"]).await;
     say(&session, "Run touch allowed.txt");
     next(&mut session).await;
+    command_started(&mut session).await;
     let request = asks(next(&mut session).await);
     reply(&session, "another", Reply::Allow);
     reply(&session, &request.id, Reply::Allow);
@@ -347,6 +354,7 @@ async fn what_cannot_be_read_is_never_allowed() {
     .await;
     say(&session, "Run touch allowed.txt");
     assert_eq!(next(&mut session).await, Some(Happening::Began), "none of them reach the user");
+    command_started(&mut session).await;
     let request = asks(next(&mut session).await).id;
     reply(&session, &request, Reply::Deny(DECLINED.into()));
     turn(&mut session).await;
@@ -364,6 +372,7 @@ async fn interrupting_withdraws_what_was_asked() {
     let (fake, mut session) = Fake::bot(&["withdrawn"]).await;
     say(&session, "Run touch x1.txt");
     next(&mut session).await;
+    command_started(&mut session).await;
     assert_eq!(asks(next(&mut session).await), touch("request-4", "x1.txt"));
     session.commands.send(Command::Interrupt).unwrap();
     let interrupted = Happening::Finished(Ending::Interrupted);
@@ -398,6 +407,7 @@ async fn words_during_a_turn_are_taken_up_in_it_or_right_after() {
 
     say(&session, "Make three files.");
     next(&mut session).await;
+    command_started(&mut session).await;
     let request = asks(next(&mut session).await).id;
     say(&session, "Just say kiwi.");
     reply(&session, &request, Reply::Allow);
@@ -437,8 +447,10 @@ async fn an_error_the_program_writes_itself_is_told_once() {
 async fn something_done_in_the_background_begins_a_turn() {
     let (_fake, mut session) = Fake::bot(&["background"]).await;
     say(&session, "Wait six seconds in the background.");
+    let mut events = turn(&mut session).await;
+    assert!(matches!(events.remove(1), Happening::Activity { tool: Tool::Command, status: Status::Running, .. }));
     let started = [Happening::Began, Happening::Background(1), message("message-5", "started"), DONE];
-    assert_eq!(turn(&mut session).await, started);
+    assert_eq!(events, started);
     let said = message("message-7", "The background command finished with exit code 0. It should have printed \"");
     assert_eq!(turn(&mut session).await, [Happening::Background(0), Happening::Began, said, DONE]);
 }
@@ -447,8 +459,10 @@ async fn something_done_in_the_background_begins_a_turn() {
 async fn an_agent_under_this_one_can_ask_but_is_not_heard() {
     let (_fake, mut session) = Fake::bot(&["under"]).await;
     say(&session, "Send an agent.");
+    let mut events = turn(&mut session).await;
+    assert!(matches!(events.remove(1), Happening::Activity { tool: Tool::Tool, status: Status::Running, .. }));
     let sent = [Happening::Began, Happening::Background(1), message("message-5", "sent"), DONE];
-    assert_eq!(turn(&mut session).await, sent);
+    assert_eq!(events, sent);
     // No turn is going on here.
     let request = asks(next(&mut session).await);
     reply(&session, &request.id, Reply::Allow);
@@ -477,7 +491,13 @@ async fn a_bot_calls_its_tools_without_asking() {
     let mut session = fake.open(toolbox.clone()).await;
     say(&session, "Call list_threads");
     let all = turn(&mut session).await;
-    assert!(matches!(&all[..], [Happening::Began, Happening::Text { .. }, DONE]), "{all:?}");
+    assert!(
+        matches!(
+            &all[..],
+            [Happening::Began, Happening::Activity { .. }, Happening::Activity { .. }, Happening::Text { .. }, DONE]
+        ),
+        "{all:?}"
+    );
     assert_eq!(*toolbox.called.lock().unwrap(), [("list_threads".into(), json!({}))]);
     rest(session).await;
     let results = results(&fake, 0);
@@ -536,6 +556,7 @@ async fn closing_declines_what_is_open() {
     let (fake, mut session) = Fake::bot(&["allowed"]).await;
     say(&session, "Run touch allowed.txt");
     next(&mut session).await;
+    command_started(&mut session).await;
     let request = asks(next(&mut session).await).id;
     assert_eq!(answer(&fake.heard(session).await, &request)["response"]["behavior"], "deny");
 }
@@ -756,4 +777,31 @@ async fn a_reader_that_has_tools_is_stopped_before_it_can_use_them() {
     }
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(folders.iter().all(|folder| !folder.path().join("worked").exists()));
+}
+
+#[tokio::test]
+async fn tool_results_match_parallel_calls_without_exposing_provider_data() {
+    let (_fake, mut session) = Fake::bot(&[
+        "> message",
+        r#"< {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"private"},{"type":"tool_use","id":"private-id","name":"Read","input":{"path":"private"}},{"type":"tool_use","id":"other","name":"private-tool"}]}}"#,
+        r#"< {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"other","is_error":true,"content":"private"},{"type":"tool_result","tool_use_id":"private-id","content":"private"}]}}"#,
+        r#"< {"type":"result","subtype":"success","is_error":false}"#,
+    ]).await;
+    say(&session, "Read");
+    let all = turn(&mut session).await;
+    assert!(!format!("{all:?}").contains("private"));
+    use Happening::Activity;
+    let [
+        Happening::Began,
+        Activity { id: a, tool: Tool::Read, status: Status::Running },
+        Activity { id: b, tool: Tool::Tool, status: Status::Running },
+        Activity { id: c, tool: Tool::Tool, status: Status::Failed },
+        Activity { id: d, tool: Tool::Read, status: Status::Succeeded },
+        DONE,
+    ] = &all[..]
+    else {
+        panic!("{all:?}")
+    };
+    assert_eq!((a, b), (d, c));
+    assert_ne!(a, b);
 }

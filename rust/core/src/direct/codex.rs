@@ -186,6 +186,7 @@ impl Agent for Codex {
                 conversation: conversation.clone(),
                 model,
                 tools,
+                calls: super::Calls::default(),
                 open: HashMap::new(),
                 changes: HashMap::new(),
                 turn: Turn::None,
@@ -306,6 +307,7 @@ impl From<Model> for BrainModel {
 }
 
 struct Running {
+    calls: super::Calls,
     program: Program,
     happenings: UnboundedSender<Happening>,
     conversation: String,
@@ -445,7 +447,41 @@ impl Running {
             "item/completed" if item["type"] == "agentMessage" && item["id"] != *self.streamed => {
                 self.say(&item["id"], &item["text"])
             }
+            "item/started" | "item/completed" => {
+                use crate::activity::{Status, Tool};
+                let Turn::Going(turn) = &self.turn else { return };
+                if params["turnId"].as_str().is_some_and(|id| id != turn) {
+                    return;
+                }
+                let tool = match item["type"].as_str() {
+                    Some("commandExecution") => Tool::Command,
+                    Some("fileChange") => Tool::Edit,
+                    Some("webSearch") => Tool::Web,
+                    Some("imageView") => Tool::Read,
+                    Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall" | "imageGeneration") => Tool::Tool,
+                    _ => return,
+                };
+                let status = match item["status"].as_str() {
+                    _ if method == "item/started" => Status::Running,
+                    Some("declined" | "cancelled" | "canceled" | "interrupted") => Status::Stopped,
+                    Some("failed") => Status::Failed,
+                    _ if item["success"] == false
+                        || item["exitCode"].as_i64().is_some_and(|code| code != 0)
+                        || !item["error"].is_null()
+                        || item["result"]["isError"] == true =>
+                    {
+                        Status::Failed
+                    }
+                    Some("completed") => Status::Succeeded,
+                    _ if item["success"] == true || item["exitCode"] == 0 => Status::Succeeded,
+                    _ => Status::Unknown,
+                };
+                if let Some(event) = self.calls.update(&item["id"], Some(tool), status) {
+                    self.tell(event);
+                }
+            }
             "turn/completed" => {
+                self.calls = super::Calls::default();
                 self.turn = Turn::None;
                 self.changes.clear();
                 self.tell(Happening::Finished(ending(&params["turn"])));

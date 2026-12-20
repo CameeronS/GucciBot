@@ -236,6 +236,28 @@ A bot on Claude Code or Codex may also have the user's **Always allow** entries 
 them under Allow automatically, to switch off or remove. They aren't sent to the bot, can't be edited or moved, and
 don't change the numbers of the other rules.
 
+## Live chat activity
+
+The chat shows partial assistant text after GucciBot separates out orders. Voice reads complete sentences.
+During a call it also announces the first active tool, the first failure, and requests for input.
+Open **Activity** to see a turn's tool calls and outcomes. **Unknown** means the provider gave no result.
+
+| Connection | Reply and activity events | Controls and requests |
+| --- | --- | --- |
+| T3 Code connection | `t3_thread_read` returns messages and activity items. GucciBot recognizes commands, file changes, file searches, web searches, dynamic tools, and subagents. | **Send now** accepts text. **Stop** targets the acknowledged run. One pending question with one answer can open a card. Multiple questions, multiple selections, and approvals stay in T3 Code. |
+| T3 command or older connection | Message snapshots. Older connections can fall back to the message view. | The command only supports local Stop and Queue. A remote run may continue. |
+| Direct Codex | Agent message deltas and completed messages. Item starts and completions report commands, file changes, web searches, image operations, and tool calls. | The direct session handles steering and interruption. GucciBot shows permission requests after the existing policy check. |
+| Direct Claude Code | Text deltas and assistant text blocks. Tool use blocks start steps. Matching tool results supply outcomes when available. | The direct session handles steering and interruption. GucciBot uses the same approval policy as before. |
+| Direct Gemini (Antigravity) | ACP message chunks and tool calls with status updates. | Stop cancels the prompt. Follow-ups use Queue. Permission requests keep their single-use decisions. |
+
+**Queue** keeps a message for the next turn. **Send now** appears only while the provider can accept that draft.
+**Stop** preserves the visible reply and pauses the queue. The chat animation runs only while the bot works.
+The sidebar shows the current step separately.
+
+The timeline stores run and step identifiers, a tool category, and a status. It excludes reasoning, tool names,
+arguments, output, and error details. An approval card still shows the action the user needs to review.
+History merges repeated steps by run and step identifier. Loading history never speaks a step or executes an action.
+
 ## Questions
 
 A bot that needs the user to choose writes `(ask QUESTION | OPTION | OPTION)`, or `(ask several: …)` when they may pick

@@ -305,7 +305,14 @@ async fn a_growing_reply_is_given_once() {
     let answer = bot(&server).ask("Fix it", &Input::Spoken, Context::default(), |event| events.push(event)).await.unwrap();
     assert_eq!(
         events,
-        [Event::Typing, Event::Sentence("On it.".into()), Event::PassingOn, Event::Sentence("Let me look.".into())]
+        [
+            Event::Preview("On".into()),
+            Event::Preview("On it. Let".into()),
+            Event::Sentence("On it.".into()),
+            Event::Preview("On it. Let me look.".into()),
+            Event::PassingOn,
+            Event::Sentence("Let me look.".into())
+        ]
     );
     assert_eq!(answer.orders, [Order::Tell(thread("t1"), "Fix it. Now.".into())]);
     assert_eq!(answer.speech(), "On it. Let me look.");
@@ -504,7 +511,7 @@ async fn talk_over(to_restart: fn() -> Answer) -> (TestServer, Result<brain::Out
     let mut heard = Some(heard);
     tokio::select! {
         _ = bot.ask("Count", &Input::Spoken, Context::default(), |event| _ = heard.take().map(|heard| heard.send(event))) => unreachable!(),
-        event = hears => assert_eq!(event, Ok(Event::Sentence("One.".into()))),
+        event = hears => assert_eq!(event, Ok(Event::Preview("One. Two".into()))),
     }
     let interruption = Some(Interruption::TalkedOver { heard: "".into() });
     let answer = bot.ask("Stop", &Input::Spoken, Context { interruption, ..Context::default() }, |_| ()).await;
@@ -1143,7 +1150,10 @@ async fn an_answer_carries_on_when_the_sign_in_runs_out() {
     let input = Input::Typed(vec![image("one")]);
     let answer = bot.ask("Look", &input, Context::default(), |event| events.push(event)).await.unwrap();
     let sentence = |text: &str| Event::Sentence(text.into());
-    assert_eq!(events, [Event::Submitted, sentence("One moment."), sentence("Here it is.")]);
+    assert_eq!(
+        events,
+        [Event::Submitted, Event::Preview("One moment. Here".into()), sentence("One moment."), sentence("Here it is.")]
+    );
     assert_eq!((answer.text.as_str(), answer.ending), ("One moment. Here it is.", Ending::Finished));
     assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
     // The app gives up the connection, and what comes next goes the slower way.
@@ -1463,8 +1473,9 @@ async fn a_steer_keeps_the_typed_message_and_contact_and_splits_the_reply() {
     assert_eq!(
         heard,
         [
+            Event::Following(thread("chat"), "turn".into()),
             Event::CanSteer(true),
-            Event::Typing,
+            Event::Preview("**First**".into()),
             Event::Steering("blue".into()),
             Event::Sentence("First".into()),
             Event::Steered("blue".into(), first, Input::Typed(vec![])),
@@ -1552,7 +1563,15 @@ async fn a_question_or_finished_reply_beats_a_steer_that_has_not_left() {
             })
             .await
             .unwrap();
-        assert_eq!(heard, [Event::CanSteer(true), Event::CanSteer(false), Event::SteerQueued("blue".into())]);
+        assert_eq!(
+            heard,
+            [
+                Event::Following(thread("chat"), "turn".into()),
+                Event::CanSteer(true),
+                Event::CanSteer(false),
+                Event::SteerQueued("blue".into())
+            ]
+        );
         assert_eq!(server.sends().len(), 1);
     }
 }
@@ -1579,7 +1598,7 @@ async fn a_steer_without_an_acknowledgement_is_never_retried() {
         .unwrap();
     assert_eq!(outcome.text, "Received.");
     assert!(
-        matches!(&heard[..], [Event::CanSteer(true), Event::Steering(id), Event::SteerFailed(failed, _),
+        matches!(&heard[..], [Event::Following(_, _), Event::CanSteer(true), Event::Steering(id), Event::SteerFailed(failed, _),
         Event::CanSteer(false), Event::Sentence(_)] if id == "blue" && failed == id),
         "{heard:?}"
     );
@@ -1602,4 +1621,25 @@ echo '{"thread":{"status":"completed"},"messages":[{"role":"user","text":"only"}
     let page = brain.history_page().await.unwrap();
     assert_eq!(texts(&page.lines), ["only"]);
     assert!(page.earlier.is_none());
+}
+
+#[tokio::test]
+async fn an_unacknowledged_run_cannot_offer_a_question_or_target_a_different_run() {
+    let server = TestServer::scripted(|request| match request.tool().as_str() {
+        "t3_thread_send" => result(json!({"threadId":"chat"})),
+        "t3_thread_read" if is_following(request) => result(json!({
+            "thread":{"status":"running","latestRunId":"other","pendingRequestCount":1},"items":[]
+        })),
+        _ => None,
+    })
+    .await;
+    let (_send, mut steers) = tokio::sync::mpsc::unbounded_channel();
+    let mut heard = vec![];
+    let outcome = bot(&server)
+        .ask_steerable("Hello", &Input::Spoken, Context::default(), &mut steers, |event| heard.push(event))
+        .await
+        .unwrap();
+    assert_eq!(outcome.ending, Ending::Asking);
+    assert!(heard.is_empty());
+    assert!(server.calls("t3_pending_request").is_empty());
 }

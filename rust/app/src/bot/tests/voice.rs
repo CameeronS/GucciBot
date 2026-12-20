@@ -1426,6 +1426,60 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
     assert!(!world.read("claude.said").contains("Different instruction"));
 }
 
+#[tokio::test]
+async fn activity_is_spoken_once_and_stop_keeps_the_unfinished_reply_private_orders_excluded() {
+    let world = World::start(|_, _| running("I found **three**\n(tell private)\nHIDDEN")).await;
+    world.call().await;
+    world.tell("Check my build.").await;
+    world.hears("Running a command.").await;
+    let live = world.see("partial reply", |view| last(view) == "I found **three**").await;
+    assert_eq!(json!(live)["currentStep"], "Running a command");
+    assert_eq!(json!(live)["lines"][1]["kind"]["name"].as_array().unwrap().len(), 1);
+    assert!(!json!(live).to_string().contains("HIDDEN"));
+    world.act(Act::Stop);
+    let stopped = world.see("stopped", is_listening).await;
+    assert_eq!(last(&stopped), "I found **three**");
+    assert_eq!(json!(stopped)["lines"][1]["kind"]["name"][0]["status"], "stopped");
+    assert_eq!(world.pretend.heard(), ["Running a command."]);
+    world.until("interrupt", || !world.server.calls("t3_thread_interrupt").is_empty()).await;
+    assert_eq!(world.server.calls("t3_thread_interrupt")[0].args(), json!({"threadId":"main","runId":"2"}));
+    let saved = world.read("support/pages/first.json");
+    assert!(saved.contains("I found **three**") && !saved.contains("HIDDEN"));
+}
+
+#[tokio::test]
+async fn a_provider_question_needs_the_current_card_and_speaks_only_the_prompt_for_input() {
+    let world = World::start(|_, _| running("")).await;
+    world.call().await;
+    world.threads.awaiting_choice.store(true, SeqCst);
+    world.tell("Pick a theme.").await;
+    world.hears("I need your answer in GucciBot.").await;
+    let live = world.see("card", |v| v.provider_question.is_some()).await;
+    assert!(!live.can_steer);
+    assert_eq!(json!(live)["providerQuestion"]["text"], "Which theme?");
+    assert_eq!(json!(live)["bots"][0]["activity"], "waiting");
+    let pick = |request: &str| Act::ReplyToProvider {
+        bot: "first".into(),
+        request: request.into(),
+        picked: Some(guccibot_core::question::Picked { options: vec![1], other: None }),
+    };
+    world.act(pick("stale"));
+    world.act(pick("request"));
+    world.act(pick("request"));
+    world.until("answer", || !world.threads.awaiting_choice.load(SeqCst)).await;
+    world.answer(|_, _| done("Done."));
+    world.see("card closed", |v| v.provider_question.is_none() && last(v) == "Done.").await;
+    let answers: Vec<_> = world
+        .server
+        .calls("t3_pending_request")
+        .into_iter()
+        .map(|call| call.args())
+        .filter(|args| args["action"] == "respond")
+        .collect();
+    assert_eq!(answers, [json!({"action":"respond","requestId":"request","threadId":"main","answers":{"theme":"Light"}})]);
+    assert_eq!(world.times_heard("I need your answer in GucciBot."), 1);
+}
+
 #[cfg(feature = "direct")]
 #[tokio::test(flavor = "multi_thread")]
 async fn antigravity_speaks_the_streamed_reply_in_a_call() {

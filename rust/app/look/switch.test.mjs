@@ -44,6 +44,21 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.name === "live") {
+      const row = document.querySelector(".working");
+      return {
+        label: row?.innerText.trim(),
+        sidebar: document.querySelector("nav .bot-activity")?.innerText.trim(),
+        moving: !!row?.querySelector(".face").getAnimations().length,
+        sweep: !!row?.lastElementChild.getAnimations().length,
+        icon: row?.querySelector("img")?.getAttribute("src"),
+        chatAnimationsOutsideRow: document.getAnimations().filter((animation) =>
+          animation.animationName?.startsWith("chat-") && !row?.contains(animation.effect.target)).length,
+        steps: [...document.querySelectorAll(".tool-activity li span")].map((step) => step.textContent),
+        controls: [...document.querySelectorAll(".controls button")].map((b) => b.textContent.trim() || b.ariaLabel)
+          .filter((name) => ["Queue", "Send now", "Stop"].includes(name)),
+      };
+    }
     if (window.demo.name === "vault-grant") {
       return {
         review: document.querySelector(".grant-review h3")?.textContent,
@@ -86,6 +101,24 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (open?.live) {
+        demo.name = "live";
+        demo.view = structuredClone(view);
+        const live = demo.view;
+        if (open.custom) {
+          live.current = live.bots[1].id;
+          live.bots.forEach((bot, index) => { bot.icon = index + 1; });
+        }
+        live.bots.find((bot) => bot.id === live.current).activity = open.live;
+        live.phase.is = "thinking";
+        live.currentStep = "Editing files";
+        live.canSteer = open.canSteer;
+        live.draft.text = "Check the tests";
+        live.lines.push({ id: 8, kind: { type: "activity", name: [
+          { run: "r", id: "1", tool: "command", status: "failed" },
+          { run: "r", id: "2", tool: "edit", status: "running" },
+        ] } });
+      }
       if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
       if (activity) {
         const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
@@ -94,7 +127,7 @@ before(async () => {
       }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify({ view, open, ...demo })}</script>
+        <script>window.demo = ${JSON.stringify({ view, open: open?.live ? null : open, ...demo })}</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -191,6 +224,30 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Import SKILL\.md/);
   assert.match(panel, /save a workflow/);
   assert.match(panel, /Private skills/);
+});
+
+test("chat shows real outcomes, respects reduced motion and only offers supported controls", { skip }, async () => {
+  for (const reduced of [false, true]) {
+    const open = { live: "working", canSteer: !reduced };
+    const seen = await run({ open, reduced, steps: [".tool-activity button"] });
+    assert.equal(seen.label, "Editing files");
+    assert.equal(seen.sidebar, "Editing files");
+    assert.equal(seen.moving, !reduced);
+    assert.equal(seen.sweep, !reduced);
+    assert.equal(seen.chatAnimationsOutsideRow, 0);
+    assert.deepEqual(seen.steps, ["Failed", "Running"]);
+    assert.deepEqual(seen.controls, open.canSteer ? ["Stop", "Send now", "Queue"] : ["Stop", "Queue"]);
+  }
+  const waiting = await run({ open: { live: "waiting" }, steps: [".tool-activity button"] });
+  assert.equal(waiting.label, undefined);
+  assert.equal(waiting.sidebar, "Needs you");
+});
+
+test("the chat animates the selected bot's custom icon and keeps the sidebar separate", { skip }, async () => {
+  const seen = await run({ open: { live: "working", custom: true }, steps: [".tool-activity button"] });
+  assert.equal(seen.icon, `guccibot://localhost/${encodeURIComponent("icon/" + view.bots[1].id)}?2`);
+  assert.equal(seen.moving, true);
+  assert.equal(seen.chatAnimationsOutsideRow, 0);
 });
 
 test("Gemini appears in Settings and asks for Antigravity consent on scheduled tasks", { skip }, async () => {

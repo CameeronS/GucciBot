@@ -1753,7 +1753,15 @@ async fn antigravity_chat_reloads_without_replay_and_stops() {
     assert_eq!(last(&world.say("Hello again").await), "Resumed.");
     assert!(!texts(&world.view()).iter().any(|s| s.contains("Old replay")));
     world.submit("Please wait indefinitely");
-    world.until("prompt reached ACP", || world.read("agy.wait").contains("started")).await;
+    let live = world.wait("ACP partial reply", |v| last(v) == "Waiting.").await;
+    assert!(!live.can_steer);
+    let view = json!(live);
+    assert!(!view.to_string().contains("HIDDEN"));
+    let steps = view["lines"].as_array().unwrap().iter().find(|line| line["kind"]["type"] == "activity").unwrap();
+    let steps = steps["kind"]["name"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["tool"], "command");
+    assert_eq!(steps[0]["status"], "failed");
     world.act(Act::Stop);
     world.wait("stopped", View::can_submit).await;
     assert_eq!(last(&world.say("Hello again").await), "Resumed.");

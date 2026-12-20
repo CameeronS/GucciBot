@@ -20,8 +20,10 @@ use uuid::Uuid;
 
 use crate::{
     Error, Result,
+    activity::{Status, Step, Tool},
     chat_image::{ChatImage, MAX_COUNT},
     client::{Asked, Message, Question, Run, Snapshot, Started, ThreadState},
+    orders::ThreadRef,
     place::COMPUTER,
     provider::{Before, MessagePage},
 };
@@ -333,8 +335,34 @@ struct Item {
     updated_at: Option<String>,
     position: Option<i64>,
     r#type: String,
+    item_id: Option<String>,
+    subagent_id: Option<String>,
+    status: Option<String>,
     run_id: Option<String>,
     text: Option<String>,
+}
+
+impl Item {
+    // Only the typed fields of a T3 activity item are safe to display. In particular
+    // a dynamic tool's title, text, command and output can all include private data.
+    fn step(self) -> Option<Step> {
+        let tool = match self.r#type.as_str() {
+            "command_execution" => Tool::Command,
+            "file_change" => Tool::Edit,
+            "file_search" => Tool::Search,
+            "web_search" => Tool::Web,
+            "dynamic_tool" | "subagent" => Tool::Tool,
+            _ => return None,
+        };
+        let status = match self.status.as_deref() {
+            Some("running" | "pending" | "waiting") => Status::Running,
+            Some("completed") => Status::Succeeded,
+            Some("failed") => Status::Failed,
+            Some("cancelled" | "interrupted") => Status::Stopped,
+            _ => Status::Unknown,
+        };
+        Some(Step { run: self.run_id.filter(|id| !id.is_empty())?, id: self.item_id.filter(|id| !id.is_empty())?, tool, status })
+    }
 }
 
 #[derive(Deserialize)]
@@ -424,17 +452,33 @@ impl T3Connection {
     }
 
     pub async fn show(&self, thread: &str, messages: usize, environment: Option<&str>) -> Result<Snapshot> {
-        Ok(self.read(thread, messages, environment, None).await?.snapshot)
+        Ok(self.read(thread, messages, environment, None, false).await?.snapshot)
     }
 
     pub(crate) async fn read(
-        &self, thread: &str, messages: usize, environment: Option<&str>, before: Option<i64>,
+        &self, thread: &str, messages: usize, environment: Option<&str>, before: Option<i64>, activity: bool,
     ) -> Result<MessagePage> {
         let mut arguments = json!({"threadId": thread, "limit": messages, "runLimit": 10, "maxCharsPerItem": 20_000});
         if let Some(position) = before {
             arguments["beforePosition"] = position.into();
         }
-        let read: ReadResult = self.call("t3_thread_read", place(environment, arguments)).await?;
+        let arguments = place(environment, arguments);
+        let mut read: ReadResult = if activity {
+            let mut all = arguments.clone();
+            all["view"] = "activity".into();
+            match self.call("t3_thread_read", all).await {
+                // Older peers may not support the activity view.
+                Err(Error::Other(message)) if message.contains("view") => self.call("t3_thread_read", arguments).await?,
+                result => result?,
+            }
+        } else {
+            self.call("t3_thread_read", arguments).await?
+        };
+        let ordered = activity && read.items.iter().all(|item| item.position.is_some());
+        if ordered {
+            read.items.sort_by_key(|item| item.position);
+        }
+        let mut steps = Vec::new();
         // hasMore points forward, even on a backward read. Only earlierPosition goes back.
         let earlier = read.earlier_position.filter(|&at| at > 0 && before.is_none_or(|end| at < end));
         let mut messages: Vec<_> = read
@@ -448,8 +492,13 @@ impl T3Connection {
                 }
                 let role = match item.r#type.as_str() {
                     "user_message" => "user",
-                    "assistant_message" => "assistant",
-                    _ => return None,
+                    "assistant_message" if item.subagent_id.is_none() => "assistant",
+                    _ => {
+                        if activity && let Some(step) = item.step() {
+                            steps.push(step);
+                        }
+                        return None;
+                    }
                 };
                 Some(Message {
                     // T3 Code only says when a message was last changed, which for one of the user's is when it was sent.
@@ -462,11 +511,41 @@ impl T3Connection {
             })
             .collect();
         if messages.iter().all(|message| message.position.is_some()) {
-            messages.sort_by_key(|message| message.position);
+            if !ordered {
+                messages.sort_by_key(|message| message.position);
+            }
             messages.dedup_by_key(|message| message.position);
         }
-        let snapshot = Snapshot { thread: read.thread, messages, runs: read.recent_runs };
+        for step in &mut steps {
+            if step.status != Status::Running {
+                continue;
+            }
+            let status = read
+                .recent_runs
+                .iter()
+                .find(|r| r.run_id == step.run)
+                .map(|r| r.status.as_str())
+                .or_else(|| (read.thread.latest_run_id.as_ref() == Some(&step.run)).then_some(read.thread.status.as_str()));
+            match status {
+                Some("completed" | "failed") => step.status = Status::Unknown,
+                Some("interrupted" | "cancelled") => step.status = Status::Stopped,
+                _ => {}
+            }
+        }
+        let snapshot = Snapshot { thread: read.thread, messages, runs: read.recent_runs, activity: steps };
         Ok(MessagePage { snapshot, earlier: earlier.map(Before::Position) })
+    }
+
+    pub async fn interrupt(&self, thread: &ThreadRef, run: &str) -> Result<()> {
+        let args = json!({"threadId": thread.id, "runId": run});
+        self.call::<Value>("t3_thread_interrupt", place(thread.environment.as_deref(), args)).await.map(drop)
+    }
+
+    pub async fn answer(&self, thread: &ThreadRef, request: &str, question: &str, answer: &str) -> Result<()> {
+        let args = json!({
+            "action": "respond", "threadId": thread.id, "requestId": request, "answers": {(question): answer},
+        });
+        self.call::<Value>("t3_pending_request", place(thread.environment.as_deref(), args)).await.map(drop)
     }
 
     pub async fn questions(&self, thread: &str, environment: Option<&str>) -> Result<Vec<Question>> {
