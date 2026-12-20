@@ -6,6 +6,7 @@ use guccibot_core::{
     Error, Result,
     brain::{self, Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome, Steer},
     deletion::{self, Deletion},
+    orders::Order,
     overview::Contact,
     place::COMPUTER,
     roster::Profile,
@@ -377,6 +378,7 @@ impl Bots {
             let interruption = state.interruption.take();
             if message.is_spoken() {
                 if interruption == Some(Interruption::StillTalking)
+                    && state.view.lines.last().is_some_and(|line| line.kind == Kind::User)
                     && let Some(before) = state.view.lines.pop()
                 {
                     message.text = format!("{} {}", before.text, message.text);
@@ -400,15 +402,22 @@ impl Bots {
         let message = &*message;
         let aloud = self.now().view.is_hands_free;
         let Message { text, input, skill, .. } = message;
-        let notion = if !message.is_spoken() && text.starts_with("/notion ") {
-            if message.drafted_for != speaker.id || contact.is_some() || speaker.home.is_some() {
+        let local = contact.is_none() && speaker.home.is_none() && (message.is_spoken() || message.drafted_for == speaker.id);
+        #[cfg(feature = "direct")]
+        if let Some(ask) = text.strip_prefix("/notion ") {
+            if !local {
                 return Err(Error::new("Ask a local bot directly for Notion access, outside a thread."));
             }
-            Some(crate::notion::Turn::start(&speaker.id).await.map_err(Error::new)?)
-        } else {
-            None
-        };
-        let instructions = notion.as_ref().map(crate::notion::Turn::instructions);
+            if !message.is_spoken() {
+                let state = &mut *self.change();
+                state.add_line(Kind::User, text, message.pictures.clone());
+                if state.view.draft.pending.take().is_none() {
+                    state.view.draft.clear();
+                }
+            }
+            self.ask_notion(&speaker.id, ask, aloud).await;
+            return Ok(());
+        }
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
                 Some(overview) => overview.report(PATIENCE).await,
@@ -422,7 +431,7 @@ impl Bots {
                 voice: Some(&voice),
                 others: &others,
                 team: team.as_ref(),
-                skill: instructions.as_deref().or(skill.as_deref()),
+                skill: skill.as_deref(),
                 undelivered: &undelivered,
                 waiting: &waiting,
                 interruption,
@@ -447,14 +456,24 @@ impl Bots {
             }
         };
         let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
-        if let Some(turn) = notion {
-            if self.now().current() == speaker.id && outcome.ending == Ending::Finished && outcome.orders.is_empty() {
-                match turn.propose(&outcome.text) {
-                    Ok(proposal) => (self.tell)(Change::Notion(proposal)),
-                    Err(reason) => self.change().view.problem = Some(reason),
+        if outcome.orders.iter().any(|order| matches!(order, Order::Notion(_))) {
+            if self.now().current() != speaker.id {
+                return Ok(());
+            }
+            if !local {
+                self.change().view.problem = Some("Ask a local bot directly for Notion access, outside a thread.".into());
+            } else if let [Order::Notion(ask)] = outcome.orders.as_slice()
+                && outcome.ending == Ending::Finished
+            {
+                #[cfg(feature = "direct")]
+                self.ask_notion(&speaker.id, ask, aloud).await;
+                #[cfg(not(feature = "direct"))]
+                {
+                    _ = ask;
+                    self.change().view.problem = Some("This build doesn't include the Notion reader.".into());
                 }
             } else {
-                self.change().view.problem = Some("Notion request cancelled. Ask for one action at a time.".into());
+                self.change().view.problem = Some("Ask for one Notion action at a time.".into());
             }
             return Ok(());
         }
@@ -783,13 +802,14 @@ impl Bots {
     }
 
     /// A yes long after the question is probably about something else.
-    fn wait_for_answer(self: &Rc<Self>) {
+    pub(super) fn wait_for_answer(self: &Rc<Self>) {
         if self.now().waiting_for_answer.is_some() {
             return;
         }
+        let seconds = if matches!(self.now().asked, Some(Asked::Skill(_))) { 600 } else { 30 };
         let this = self.clone();
         let waiting = self.spawn(async move {
-            sleep(this.setup.second * 30).await;
+            sleep(this.setup.second * seconds).await;
             // They may be answering right now.
             while !this.is_quiet() {
                 sleep(this.setup.second).await;
@@ -827,11 +847,7 @@ impl Bots {
                     self.report(asked, &why);
                     self.change().view.problem = Some(why);
                 } else {
-                    self.change().add_line(
-                        Kind::Reply,
-                        &format!("Saved /{}. Type / in chat or a Round to use it.", proposal.name),
-                        vec![],
-                    );
+                    self.change().add_line(Kind::Reply, &proposal.saved(), vec![]);
                 }
             }
             Asked::Round(p) => self.confirm_round(p),

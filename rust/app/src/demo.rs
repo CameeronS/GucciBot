@@ -334,13 +334,10 @@ pub fn shots() -> Vec<Shot> {
     shot("settings", "main", USUAL, false, Some("settings"), call(&[]));
     shot("profile", "main", USUAL, true, Some("profile"), chat());
     let mut skills = demo(Phase::Ready, vec![line(true, "Save this workflow as your skill.")], "Scout", &["Editor"]);
-    let owner = skills.roster.current().id.clone();
-    let teammate = skills.roster.others()[0].id.clone();
-    skills.roster.team_up(&teammate, &owner);
     shot("skills", "main", (800, 700), true, Some("profile"), skills.clone());
     skills.proposed = Some(Proposed {
-        bot: owner,
-        question: "Save /morning-report for this bot only?".into(),
+        bot: skills.roster.current().id.clone(),
+        question: "Save /morning-report for Scout only?".into(),
         skill: Some("Review overnight test failures.\nList each failed test and the most recent passing build.".into()),
     });
     shot("save-skill", "main", USUAL, false, None, skills);
@@ -379,7 +376,7 @@ pub fn shots() -> Vec<Shot> {
         Line {
             kind: Kind::News("Round failed · Release notes".into()),
             created_at: Some("2026-01-01T10:45:00Z".into()),
-            ..line(false, "Update the release notes.\n\nStopped. Edit needs approval. Ask the bot in chat to continue.")
+            ..line(false, "Update the release notes.\n\nStopped. Nobody answered the request to use Edit within the hour.")
         },
     ];
     shot("round-chat", "main", USUAL, false, None, potato(rules(), reports));
@@ -522,6 +519,13 @@ pub fn shots() -> Vec<Shot> {
         shot("direct-problem", "main", TALL, true, Some("settings"), direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));
+        let release = Approval {
+            note: Some(guccibot_core::permissions::PUBLISHES.into()),
+            always: None,
+            ..ask(1, "Shipper’s round “Release check”", "Bash", "gh release create v0.9.0", None)
+        };
+        let shipper = demo(Phase::Ready, vec![], "Shipper", &[]);
+        shot("round-asks", "main", USUAL, true, None, direct(shipper, Some("Claude Code 2.1.352"), None, vec![release]));
         // The check would have let it through, but the user's rule says to ask first.
         let ruled = Approval {
             note: Some("Your rule “Ask before deleting files.”".into()),

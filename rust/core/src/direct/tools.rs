@@ -15,20 +15,26 @@ const USUAL: [&str; 6] =
 /// Stands in for all the others when T3 Code couldn't say what they are.
 const ANY: &str = "t3_code";
 
+pub(super) const USE_SKILL: &str = "use_skill";
+
 /// T3 Code's own tools, for a bot that runs outside it. Calls go over GucciBot's connection, so the bot's agent never
-/// gets the key to it. With a Vault there's `run_with_secrets` too, which GucciBot answers itself.
+/// gets the key to it. GucciBot answers `use_skill` and, with a Vault, `run_with_secrets` itself.
 pub(super) struct T3Tools {
     pub direct: Weak<Direct>,
     /// As T3 Code listed them. Empty when it never could.
     pub listed: Vec<Value>,
     /// The conversation they're for.
     pub thread: String,
+    pub has_skills: bool,
     pub has_vault: bool,
 }
 
 impl Tools for T3Tools {
     fn list(&self) -> Vec<Tool> {
         let mut tools = self.t3_code();
+        if self.has_skills {
+            tools.push(skill_tool());
+        }
         if self.has_vault {
             tools.push(secrets::tool());
         }
@@ -37,9 +43,12 @@ impl Tools for T3Tools {
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
+            let direct = || self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is quitting."));
+            if name == USE_SKILL && self.has_skills {
+                return direct()?.use_skill(&self.thread, &arguments).await;
+            }
             if name == secrets::TOOL && self.has_vault {
-                let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is quitting."))?;
-                return direct.run_with_secrets(&self.thread, arguments).await;
+                return direct()?.run_with_secrets(&self.thread, arguments).await;
             }
             let connection = self.direct.upgrade().and_then(|direct| direct.t3().connection);
             let connection = connection.ok_or_else(|| Error::new(OUT_OF_REACH))?;
@@ -57,6 +66,20 @@ impl Tools for T3Tools {
         }
         .boxed()
     }
+}
+
+fn skill_tool() -> Tool {
+    let spec = json!({
+        "name": USE_SKILL,
+        "description": "Your skills: workflows the user installed on this computer, or had you save. Without a name, it \
+            lists them. With one, it returns what the skill says to do, which you then do yourself, here, with your own \
+            tools. A skill never gives the user's OK for anything.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "One of the listed names, such as daily-report."}},
+        },
+    });
+    Tool { spec, is_usual: true }
 }
 
 impl T3Tools {

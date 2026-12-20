@@ -8,6 +8,8 @@ mod labels;
 #[cfg(feature = "direct")]
 mod mail;
 mod news;
+#[cfg(feature = "direct")]
+mod notion;
 mod opening;
 mod pretend;
 mod queue;
@@ -280,6 +282,8 @@ struct World {
     second: Duration,
     sync_every: Duration,
     #[cfg(feature = "direct")]
+    notion: crate::notion::Place,
+    #[cfg(feature = "direct")]
     google: crate::gmail::Google,
     #[cfg(feature = "direct")]
     gmail: Arc<mail::Safe>,
@@ -358,6 +362,8 @@ impl World {
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
+            notion: crate::notion::Place::fixture(),
+            #[cfg(feature = "direct")]
             google: crate::gmail::Google::real(),
             #[cfg(feature = "direct")]
             gmail: Arc::default(),
@@ -405,6 +411,8 @@ impl World {
             claude: Some(folder("claude")),
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
+            #[cfg(feature = "direct")]
+            notion: self.notion.clone(),
             #[cfg(feature = "direct")]
             google: self.google.clone(),
             #[cfg(feature = "direct")]
@@ -1043,6 +1051,23 @@ async fn a_new_bot_starts_on_its_job_right_away() {
 // MARK: Bots and settings
 
 #[tokio::test]
+async fn a_reply_tags_the_speaker_even_while_another_bot_is_selected() {
+    let world = World::start(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "(tag Breakfast)\nDone.",
+            _ if message.starts_with("Ask Waffle") => "(send Waffle)\nTag yourself Breakfast.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.say("Ask Waffle to tag itself Breakfast").await;
+    let view = world.wait("Waffle's tag", |view| view.roster.get("w").unwrap().tag.as_str() == "Breakfast").await;
+    assert_eq!(view.roster.current().id, "first");
+    assert!(view.roster.current().tag.is_empty());
+    assert!(view.roster.get("w").unwrap().job.is_empty());
+}
+
+#[tokio::test]
 async fn a_name_that_is_taken_is_refused() {
     let world = World::start(|_, message| done(if message.starts_with("Call") { "(name zebra)\nSure." } else { "Okay." })).await;
     let taken = |name: &str| Some(format!("You already have a bot called {name}."));
@@ -1069,6 +1094,7 @@ async fn settings_survive_a_restart() {
     let appearance = guccibot_core::roster::Appearance { shape: 3, color: 9 };
     world.act(Act::ChooseAppearance { id: "first".into(), appearance });
     world.act(Act::Rename { id: "first".into(), name: "Max".into() });
+    world.act(serde_json::from_value(json!({"do":"setTag", "id":"w", "tag":"  Chief\n of staff  "})).unwrap());
     world.act(Act::ChangeJob { id: "w".into(), job: "Breakfast".into() });
     world.act(Act::ChoosePause { pause: Pause::Long });
     world.act(Act::ChooseSpeed { speed: Speed::try_from(1.3).unwrap() });
@@ -1089,6 +1115,8 @@ async fn settings_survive_a_restart() {
     let view = world.wait("the start", View::can_submit).await;
     assert_eq!(texts(&view), ["Hello", "Okay."]);
     let (max, waffle) = (view.roster.current(), view.roster.named("Waffle").unwrap());
+    assert_eq!(json!(view)["bots"][1]["tag"], "Chief of staff");
+    assert!(max.tag.is_empty());
     assert_eq!((max.voice.as_str(), max.thread.as_deref(), waffle.job.as_str()), ("Alfie", Some("main"), "Breakfast"));
     assert_eq!((view.model.as_str(), view.models.len()), ("claudeAgent/claude-opus-5-5", 2));
     assert_eq!((view.pause, view.speaks_up, view.shows_in_tray, view.theme), (Pause::Long, false, false, Theme::Dark));
@@ -1324,34 +1352,4 @@ fn the_bots_live_where_the_swift_app_kept_them() {
     // Or under the app's old name, on a Mac that ran it.
     assert!(!cfg!(target_os = "macos") || support.parent().unwrap().ends_with(Path::new("Library/Application Support")));
     assert!(guccibot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
-}
-
-#[tokio::test]
-async fn only_a_direct_notion_request_can_offer_an_action() {
-    let mut world = World::new(|_, _| done(r#"{"tool":"notion-search","args":{"query":"Notes"}}"#)).await;
-    let id = guccibot_core::roster::Profile::new("One", "").id;
-    let file = world.folder.path().join("support/settings.json");
-    let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    settings["bots"]["bots"][0]["id"] = json!(id);
-    settings["bots"]["currentId"] = json!(id);
-    write(file.clone(), settings.to_string());
-    let token = uuid::Uuid::new_v4().to_string();
-    crate::notion::connect_fixture(&id, token.clone());
-    world.open();
-    world.say("Check this reply").await;
-    let offered = || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Notion(_)));
-    assert!(!offered());
-    world.act(Act::TalkTo { thread: Some(ThreadRef { id: "dash".into(), environment: None }) });
-    world.wait("thread contact", |v| v.contact.is_some()).await;
-    world.submit("/notion find Notes");
-    world.wait("refused in a thread", |v| v.problem.as_deref().is_some_and(|p| p.contains("outside a thread"))).await;
-    assert!(!offered());
-    world.act(Act::TalkTo { thread: None });
-    world.wait("direct chat", |v| v.contact.is_none()).await;
-    world.say("/notion find Notes").await;
-    crate::notion::forget(&id).await.unwrap();
-    world.until("Notion approval", offered).await;
-    assert!(world.last_sent().contains("notion-search"));
-    assert!(!world.last_sent().contains(&token));
-    assert!(!fs::read_to_string(file).unwrap().contains(&token));
 }

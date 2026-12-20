@@ -69,7 +69,8 @@ reopen GucciBot when you want to use voice.
 - **Type a message** and press Return to send. Shift-Return adds a line. GucciBot reads replies and news
   aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
   the hotkey. Unsent drafts stay with their bot while you switch.
-  With bots on Claude Code or Codex, type `/` to pick one of your skills and run it.
+  With Claude Code or Codex, type `/` to pick a skill. The bot runs it in chat. To reuse a workflow,
+  ask the bot to save it as a skill. Review the instructions and click **Approve** to save it for that bot only.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
@@ -89,12 +90,13 @@ leaves GucciBot running.
 under **Settings → General → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
 "Janitor, run the free-disk-space skill every hour" and confirm the readback.
 
-GucciBot must be running and the computer awake. A task skips missed runs and pauses if a command needs
-approval. Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
+GucciBot must be running and the computer awake. Tasks skip missed runs. When a command needs
+approval, the Round waits up to an hour for your click. Publishing always needs your OK.
+Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
 For an authenticated feed, open **Settings → Vault**, save the key and approve an exact HTTPS destination for
 this bot. Choose it in the Round. You can revoke it in the same place. Shell commands still ask every time.
-See [Skills and routines](rust/README.md#skills-and-routines) to give a team bot its own workflow or enable a private skill.
+See [Skills and routines](rust/README.md#skills-and-routines) to schedule a bot's own skill or enable a private skill.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 
 ### Use an ElevenLabs voice
@@ -171,15 +173,15 @@ straight on the Claude Code or Codex on this computer instead.
 - Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
 - You still need T3 Code. Threads your bots start run there, and the bots need the
   [direct connection](#make-it-fast) to see and start them.
-- When a bot wants to do anything besides use T3 Code and the web, GucciBot shows you the exact request with **Deny**,
-  **Always allow** and **Allow once**. Deny keeps the bot from asking for the same until you write to it again. Always
-  allow saves a rule in the bot's **Rules**, where you can switch it off or remove it. With Codex, bots can't run commands
-  themselves.
+- When a command needs your OK, review the exact request and click **Deny** or **Allow once**.
+  In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
+  When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.
+  With Codex, bots can't run shell commands themselves.
 - **Settings → General → Computer** decides what bots may do on this computer: **Ask every time** (the default),
   **Always allow** or **Never allow**. With Always allow, a quick model check lets routine commands through and asks
   you about the rest. It's a judgment, not a guarantee. An Allow automatically rule lets what it covers through even
-  with Ask every time, and an Ask first rule like "Ask before deleting files" always makes the bot ask you first. See
-  [Give a bot rules](#give-a-bot-rules).
+  with Ask every time, and an Ask first rule like "Ask before deleting files" always makes the bot ask you first.
+  Publishing still requires **Allow once**. See [Give a bot rules](#give-a-bot-rules).
 - Bots on Claude Code or Codex don't sync between your computers.
 - Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet.
@@ -224,7 +226,7 @@ kinds:
 - **Ask first**, such as "Ask before releasing". When the bot runs on Claude Code or Codex, GucciBot asks you before an
   action that matches, even if something else would allow it.
 - **Allow automatically**, such as "Run the tests without asking". A matching action goes ahead without asking, unless
-  an Ask first rule matches. A quick model decides what matches, so it's a judgment, not a guarantee. What you chose
+  it publishes or an Ask first rule matches. A quick model decides what matches. What you chose
   **Always allow** for is here too.
 
 A new rule's kind comes from its words, and the menu under each rule changes it.
@@ -252,6 +254,10 @@ switch. Hover over a name to see the bot's job. Choose **New Bot** to add one, o
 right-click a bot to move or delete it. You can also say "delete Max and Chef". GucciBot asks whether you're sure and
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
+
+Right-click a bot in the sidebar and choose **Add tag** to put a short label like “Chief of staff”
+under its name. Choose **Edit tag** to change it. Press Enter to save, or clear the text and press
+Enter to remove it. A bot can set or clear its own tag. Only you can change its job.
 
 Bots also hand work to each other. Try "ask Max what I can make with eggs and rice". Max works it out
 in the background and the bot you asked tells you the answer. The incoming message appears as a note

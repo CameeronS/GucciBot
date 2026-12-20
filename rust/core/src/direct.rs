@@ -2,8 +2,8 @@
 //! T3 Code's. The `direct` feature has all of it, and is on unless a build leaves it out.
 //!
 //! An `Agent` knows one command-line tool and turns what it writes into `Happening`s. `threads::Direct` is the
-//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code,
-//! and `secrets` the Vault.
+//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code
+//! and its skills, and `secrets` the Vault.
 
 pub mod claude;
 pub mod codex;
@@ -83,6 +83,15 @@ pub trait Secrets: Send + Sync {
 
     /// The values for one run the user allowed, or why there are none.
     fn lend(&self, folder: &Path, names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String>;
+}
+
+/// The skills a bot may run: workflows the user installed on this computer, or had it save.
+pub trait Skills: Send + Sync {
+    /// The name and description of each one for the bot in this folder. It may read many files.
+    fn list(&self, folder: &Path) -> std::result::Result<Vec<(String, String)>, String>;
+
+    /// What this one says to do, or why the bot can't have it.
+    fn read(&self, folder: &Path, name: &str) -> std::result::Result<String, String>;
 }
 
 /// The unattended task a request comes from.

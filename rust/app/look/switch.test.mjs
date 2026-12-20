@@ -35,7 +35,8 @@ function drive(steps, activity) {
     if (activity) {
       await wait("nav .bot");
       return [...document.querySelectorAll("nav .bot")].map((row) => ({
-        label: row.querySelector("small")?.innerText ?? "",
+        label: row.querySelector(".bot-activity")?.innerText ?? "",
+        tag: row.querySelector(".bot-tag")?.innerText ?? "",
         moving: row.querySelector(".face").getAnimations({ subtree: true }).length > 0,
       }));
     }
@@ -48,6 +49,9 @@ function drive(steps, activity) {
         review: document.querySelector(".grant-review h3")?.textContent,
         approved: window.demo.grants.map(({ url }) => url),
       };
+    }
+    if (window.demo.open === "profile") {
+      return document.querySelector("#settings-apps").parentElement.innerText;
     }
     const settings = document.querySelector(".settings");
     if (settings) {
@@ -80,6 +84,7 @@ before(async () => {
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
       if (activity) {
         const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
+        bots[1].tag = "Chief of staff";
         demo.view = { ...view, bots, current: bots[0].id };
       }
       response.setHeader("content-type", "text/html");
@@ -124,6 +129,7 @@ test("idle bots stay still and reduced motion keeps every activity label", { ski
   const activity = [null, "working", "typing", "round", "waiting", "speaking"];
   for (const reduced of [false, true]) {
     const rows = await run({ activity, reduced });
+    assert.deepEqual(rows.map((row) => row.tag), ["", "Chief of staff", "", "", "", ""]);
     assert.deepEqual(rows.map((row) => row.label), ["", "Working", "Typing", "Running Round", "Needs you", "Speaking"]);
     assert.deepEqual(rows.map((row) => row.moving), activity.map((state) => !!state && !reduced));
   }
@@ -172,4 +178,12 @@ test("reviewing a Vault destination grants nothing until confirmed and the user 
   assert.deepEqual(await inspect(), { approved: ["https://api.github.com/repos/example/mobile/issues"] });
   steps.push(".vault .destination + button");
   assert.deepEqual(await inspect(), { approved: [] });
+});
+
+test("a bot outside a team shows how to save its first skill", { skip }, async () => {
+  const panel = await run({ open: "profile", steps: ["#settings-apps + .row button"] });
+  assert.match(panel, /Only Potato/);
+  assert.match(panel, /Import SKILL\.md/);
+  assert.match(panel, /save a workflow/);
+  assert.match(panel, /Private skills/);
 });

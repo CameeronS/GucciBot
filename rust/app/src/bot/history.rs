@@ -46,6 +46,7 @@ impl Setup {
     fn save_page(&self, bot: &str, thread: ThreadRef, lines: &[Line]) {
         let lines = lines
             .iter()
+            .filter(|line| line.kind != Kind::Found)
             .map(|line| SavedLine {
                 created_at: line.created_at.clone(),
                 kind: line.kind.clone(),

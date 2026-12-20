@@ -128,6 +128,21 @@ impl Bots {
             let (mut doomed, mut proposals) = (vec![], vec![]);
             for order in orders {
                 match order {
+                    Order::Usage => {
+                        if is_chatty("(usage)") {
+                            continue;
+                        }
+                        this.change().exchanges += 1;
+                        let report = crate::usage::snapshot(&this.setup.t3_home).await;
+                        if this.restarts_of(&speaker) == before {
+                            this.change().answers.add(Answer {
+                                to: speaker.clone(),
+                                from: "GucciBot".into(),
+                                text: report.text,
+                                heard: Heard::Usage,
+                            });
+                        }
+                    }
                     Order::Back => {
                         if is_still_here() {
                             this.change().view.contact = None;
@@ -159,6 +174,7 @@ impl Bots {
                         this.keep_an_eye_on(&speaker, thread);
                     }
                     Order::Name(new) => this.rename(&speaker, &new),
+                    Order::Tag(tag) => this.edit(&speaker, |bot| bot.tag = tag),
                     // All at once below, as one question.
                     Order::Delete(name) => doomed.push(name),
                     // Asked about below, after the rest.
@@ -317,6 +333,12 @@ impl Bots {
                         }
                         this.send(message, sender, to, input.clone());
                     }
+                    Order::Notion(_) => refuse(
+                        "(notion)",
+                        "Ask me directly about Notion.",
+                        "couldn’t use Notion",
+                        Some("Only on a direct request."),
+                    ),
                     Order::Mail { search, ask } => {
                         if let Err(reason) = this.look_in_mail(&speaker, search.clone(), ask) {
                             refuse(&format!("(mail {search})"), reason, "couldn't look in your mail", None);
@@ -491,7 +513,10 @@ impl Bots {
             _ = self.wake(&receiver.id, &other).await;
             // Anything else needs the user to be there.
             let is_allowed = |order: &&Order| {
-                matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_))
+                matches!(
+                    order,
+                    Order::Watch(_) | Order::Name(_) | Order::Tag(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_)
+                )
             };
             let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
             self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
@@ -522,12 +547,14 @@ impl Bots {
                     }
                     Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
                     Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
                     Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
                     // Only the user can start a change to a bot's rules.
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
                     Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
                     Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
                     // All these can do is show the user a card.
+                    Order::Notion(_) => held_back.push("Only the user can ask about Notion.".into()),
                     Order::Mail { search, ask } => held_back.push(match self.look_in_mail(&receiver.id, search, ask) {
                         Ok(()) => {
                             format!("It had the app look in Gmail. The answer is only for the user, in {}'s chat.", receiver.name)
@@ -546,7 +573,13 @@ impl Bots {
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
                     Order::Ask(_) => wanted.push("to ask the user a question".into()),
                     // Carried out above. The user isn't talking to a thread through this bot.
-                    Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
+                    Order::Watch(_)
+                    | Order::Name(_)
+                    | Order::Tag(_)
+                    | Order::Icon(_)
+                    | Order::Voice(_)
+                    | Order::Speed(_)
+                    | Order::Back => {}
                 }
             }
             if questions.is_empty() {

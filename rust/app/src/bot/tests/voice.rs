@@ -82,6 +82,47 @@ impl World {
 // MARK: Hold-to-talk
 
 #[tokio::test]
+async fn typed_and_spoken_usage_questions_get_fresh_private_reports_and_only_the_reply_is_heard() {
+    let world = World::start(|_, message| {
+        if !message.starts_with("[From Usage]") {
+            done("(usage)")
+        } else if message.contains("45% left") {
+            done("You have 45 percent left.")
+        } else {
+            done("You have 8 percent left.")
+        }
+    })
+    .await;
+    let save = |used| {
+        write(
+            world.folder.path().join("t3home/caches/codex.json"),
+            json!({
+                "enabled":true, "instanceId":"codex","displayName":"private",
+                "usageLimits":{"checkedAt":"2026-03-04T08:30:00Z","windows":[{"label":"Weekly","usedPercent":used}]}
+            })
+            .to_string(),
+        )
+    };
+    save(55);
+    world.submit("How much usage is left?");
+    let view = world.see("the written reply", |view| last(view) == "You have 45 percent left." && view.can_submit()).await;
+    assert_eq!(texts(&view), ["How much usage is left?", "You have 45 percent left."]);
+    assert!(!world.last_sent().contains("private"));
+    assert!(world.pretend.heard().is_empty());
+    save(92);
+    world.call().await;
+    world.tell("What about now?").await;
+    world.hears("You have 8 percent left.").await;
+    let view = world.see("the call resumes", is_listening).await;
+    assert!(world.last_sent().contains("8% left"));
+    assert_eq!(world.pretend.heard(), ["You have 8 percent left."]);
+    assert_eq!(
+        texts(&view),
+        ["How much usage is left?", "You have 45 percent left.", "What about now?", "You have 8 percent left."]
+    );
+}
+
+#[tokio::test]
 async fn holding_the_hotkey_gets_a_written_reply() {
     let world = World::start(|_, _| done("It's four. Time for tea.")).await;
     world.press().await;
@@ -1351,7 +1392,8 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
         "uses your plan",
         "change or delete files unattended",
         "approval",
-        "pauses",
+        "waits up to an hour",
+        "always asks before publishing",
     ] {
         assert!(question.contains(part), "{question}");
     }

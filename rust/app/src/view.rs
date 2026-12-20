@@ -14,7 +14,7 @@ use guccibot_core::{
     overview::Contact,
     question::Question,
     replies::{Replies, Written},
-    roster::{Appearance, Profile, Roster},
+    roster::{Appearance, Profile, Roster, Tag},
     rules::{Kind as RuleKind, Rule},
     speed::Speed,
     vault::SecretName,
@@ -419,6 +419,8 @@ pub struct View {
     #[cfg(feature = "direct")]
     pub agents: Agents,
     #[cfg(feature = "direct")]
+    pub notion: Option<crate::notion::Proposal>,
+    #[cfg(feature = "direct")]
     pub mail: Mail,
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
@@ -503,6 +505,8 @@ impl View {
             theme: Theme::default(),
             #[cfg(feature = "direct")]
             agents: Agents::default(),
+            #[cfg(feature = "direct")]
+            notion: None,
             #[cfg(feature = "direct")]
             mail: Mail::default(),
             attention: BTreeMap::new(),
@@ -709,6 +713,7 @@ impl Icon {
 struct Bot<'a> {
     id: &'a str,
     name: &'a str,
+    tag: &'a Tag,
     job: &'a str,
     voice: &'a str,
     /// None follows everyone's speed.
@@ -755,6 +760,7 @@ impl Serialize for View {
             .map(|it| Bot {
                 id: &it.id,
                 name: &it.name,
+                tag: &it.tag,
                 job: &it.job,
                 voice: &it.voice,
                 speed: it.speed,
@@ -769,7 +775,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 46 } else { 44 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 47 } else { 44 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -812,6 +818,8 @@ impl Serialize for View {
         view.serialize_field("theme", &self.theme)?;
         #[cfg(feature = "direct")]
         view.serialize_field("agents", &self.agents)?;
+        #[cfg(feature = "direct")]
+        view.serialize_field("notion", &self.notion)?;
         #[cfg(feature = "direct")]
         view.serialize_field("mail", &self.mail)?;
         view.serialize_field("alerts", &self.alerts)?;
@@ -924,6 +932,10 @@ pub enum Act {
     Rename {
         id: String,
         name: String,
+    },
+    SetTag {
+        id: String,
+        tag: Tag,
     },
     /// Puts bots on another one's team, or makes them a team with it.
     TeamUp {
@@ -1072,6 +1084,11 @@ pub enum Act {
     #[cfg(feature = "direct")]
     UnwatchMail {
         what: Watched,
+    },
+    #[cfg(feature = "direct")]
+    DecideNotion {
+        id: String,
+        approve: bool,
     },
     /// Sends the draft on this card, just as it is.
     #[cfg(feature = "direct")]

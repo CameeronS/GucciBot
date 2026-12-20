@@ -33,8 +33,12 @@ pub enum Order {
     Watch(ThreadRef),
     /// `(back)`: the user is done talking to a thread.
     Back,
+    /// `(usage)`: read the local plan limits saved by T3 Code.
+    Usage,
     /// `(name NEW NAME)`: what the bot is called from now on.
     Name(String),
+    /// `(tag TEXT)` sets the speaker's sidebar tag. `(tag)` clears it.
+    Tag(crate::roster::Tag),
     /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
     Icon(String),
     /// `(voice NAME)`: which of the voices in `voices` the bot speaks with from now on.
@@ -60,6 +64,9 @@ pub enum Order {
     /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
     /// click in the app sends it.
     Email { to: Vec<String>, subject: String, body: String },
+    /// `(notion)`: have the app read or change the user's Notion. What they want comes after the line like a send's message.
+    /// The bot never hears what was found, and the app asks the user before anything changes.
+    Notion(String),
     /// `(save skill NAME)`: the rest of the reply is a workflow the user can approve.
     SaveSkill { name: String, body: String },
     /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
@@ -79,11 +86,13 @@ pub struct Reply {
 
 static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
+        r"^\((?:back|(?<usage>usage)|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
+        r"|tag(?<tag>(?: [^()\n]*)?)",
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
+        r"|(?<notion>notion):?",
         r"|save skill (?<skill>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?|ask (?<ask>[^()\n]+)",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
@@ -123,12 +132,12 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                     }
                     break;
                 }
-                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. }) => {
+                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. } | Order::Notion(_)) => {
                     reply.is_passing_on = true;
                     let start = next;
                     // A line of a message can begin this way too: "(mail me if you can't come)".
                     let is_order = |line: &str| match self::order(line) {
-                        Some((Order::Rule(_), _)) => true,
+                        Some((Order::Rule(_) | Order::Notion(_), _)) => true,
                         Some((Order::Mail { search, .. }, _)) => search.contains(':'),
                         Some((Order::Email { to, .. }, _)) => to.iter().all(|to| to.contains('@')),
                         _ => false,
@@ -163,6 +172,7 @@ impl Order {
         match self {
             Self::Send { to, .. } => Self::Send { to, message: words },
             Self::Mail { search, .. } => Self::Mail { search, ask: words },
+            Self::Notion(_) => Self::Notion(words),
             Self::Email { to, .. } => {
                 let (first, rest) = words.split_once('\n').unwrap_or((&words, ""));
                 let (subject, body) = match first.split_once(':') {
@@ -206,6 +216,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Send { to, message: String::new() }
     } else if let Some(name) = part("name") {
         Order::Name(name.into())
+    } else if let Some(tag) = trimmed("tag") {
+        Order::Tag(tag.into())
     } else if let Some(icon) = part("icon") {
         Order::Icon(icon.into())
     } else if let Some(name) = trimmed("bot") {
@@ -227,6 +239,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
     } else if let Some(to) = trimmed("email") {
         let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
         Order::Email { to, subject: String::new(), body: String::new() }
+    } else if part("notion").is_some() {
+        Order::Notion(String::new())
     } else if let Some(name) = trimmed("skill") {
         Order::SaveSkill { name, body: String::new() }
     } else if let Some(name) = trimmed("secret") {
@@ -244,6 +258,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
             "off" => Change::Switch { rule, is_on: false },
             _ => Change::Remove { rule },
         })
+    } else if part("usage").is_some() {
+        Order::Usage
     } else {
         Order::Back
     };

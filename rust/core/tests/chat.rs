@@ -956,6 +956,27 @@ async fn the_users_answer_is_told_to_the_bot_and_shown_as_a_note() {
 }
 
 #[tokio::test]
+async fn usage_controls_are_hidden_from_speech_and_history() {
+    let order = orders::read("(usage)", true);
+    assert_eq!(order.orders, [Order::Usage]);
+    assert!(order.speech.is_empty());
+    assert!(brain::instructions("").contains("(usage)"));
+    let server = TestServer::start().await;
+    bot(&server).hear("Claude, 20% left.", "GucciBot", Heard::Usage, |_| ()).await.unwrap();
+    let told = messages(&server).pop().unwrap();
+    assert_eq!(told, "[From Usage]\nClaude, 20% left.");
+    let lines = brain::lines(
+        &[
+            message("assistant", "r", "(usage)"),
+            message("user", "s", &told),
+            message("assistant", "s", "You have 20 percent left."),
+        ],
+        |_| vec![],
+    );
+    assert_eq!(texts(&lines), ["You have 20 percent left."]);
+}
+
+#[tokio::test]
 async fn what_became_of_a_secret_is_told_to_the_bot_and_shown_as_a_note() {
     let server = TestServer::start().await;
     bot(&server).hear("Saved GITHUB_TOKEN securely.", "GucciBot", Heard::Vault, |_| ()).await.unwrap();

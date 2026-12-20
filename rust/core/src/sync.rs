@@ -5,7 +5,7 @@
 //! newest of each part, so a computer that was off catches up when it's back. A deleted bot stays written down
 //! as deleted, so it can't come back from a computer that missed it. Deleting wins over any change.
 //!
-//! What a bot is goes everywhere: its name, job, rules, voice, speed, shape, color, icon and group, and so do the groups and
+//! What a bot is goes everywhere: its name, tag, job, rules, voice, speed, shape, color, icon and group, and so do the groups and
 //! teams themselves. Its conversation is in one place: a thread on the computer that made it, its home. That one
 //! writes the thread on its page, and the others talk to the bot there, over the same links. Two conversations
 //! with one bot would each miss half of what was said.
@@ -27,7 +27,7 @@ use crate::{
     Result,
     connection::T3Connection,
     orders::ThreadRef,
-    roster::{FIRST_ID, Group, ORIGINAL_NAME, Profile, Roster, plain},
+    roster::{FIRST_ID, Group, ORIGINAL_NAME, Profile, Roster, Tag, plain},
     rules::Rule,
     speed::Speed,
 };
@@ -67,6 +67,8 @@ impl<T: Clone> Part<T> {
 pub struct Card {
     pub id: String,
     pub name: Part<String>,
+    #[serde(default)]
+    pub tag: Part<Tag>,
     pub job: Part<String>,
     pub voice: Part<String>,
     /// Missing from computers that had no speeds yet.
@@ -96,6 +98,7 @@ impl Card {
     /// Whether the roster has this bot as the card says, apart from its icon.
     fn fits(&self, bot: &Profile) -> bool {
         bot.name == self.name.value
+            && bot.tag == self.tag.value
             && bot.job == self.job.value
             && bot.voice == self.voice.value
             && bot.speed == self.speed.value
@@ -214,7 +217,7 @@ pub enum Step {
     Group(Vec<Group>),
     /// A bot that came from another computer, without a thread yet.
     Add(Profile),
-    /// New name, job, rules, voice, shape, color or group for one that's here already.
+    /// New name, tag, job, rules, voice, shape, color or group for one that's here already.
     Change(Profile),
     /// The picture with this name, or the bot's own face.
     Wear {
@@ -284,6 +287,7 @@ impl Ledger {
                 // syncing, which the user may have named and talked to for a long time.
                 let is_untouched = bot.id == FIRST_ID
                     && bot.name == ORIGINAL_NAME
+                    && bot.tag.is_empty()
                     && bot.job.is_empty()
                     && bot.rules.is_empty()
                     && bot.shape.is_none()
@@ -296,6 +300,7 @@ impl Ledger {
                 self.cards.push(Card {
                     id: bot.id.clone(),
                     name: Part::new(bot.name.clone(), &stamp),
+                    tag: Part::new(bot.tag.clone(), &stamp),
                     job: Part::new(bot.job.clone(), &stamp),
                     voice: Part::new(bot.voice.clone(), &stamp),
                     speed: Part::new(bot.speed, &stamp),
@@ -338,6 +343,9 @@ impl Ledger {
             change(&mut card.name, bot.name.clone());
             change(&mut card.job, bot.job.clone());
             change(&mut card.voice, bot.voice.clone());
+            if card.tag.value != bot.tag {
+                card.tag = Part::new(bot.tag.clone(), &stamp);
+            }
             if card.speed.value != bot.speed {
                 card.speed = Part::new(bot.speed, &stamp);
             }
@@ -423,6 +431,7 @@ impl Ledger {
                 continue;
             };
             is_changed |= ours.name.take_newer(&theirs.name);
+            is_changed |= ours.tag.take_newer(&theirs.tag);
             is_changed |= ours.job.take_newer(&theirs.job);
             is_changed |= ours.voice.take_newer(&theirs.voice);
             is_changed |= ours.speed.take_newer(&theirs.speed);
@@ -587,6 +596,7 @@ impl Ledger {
                 (None, false) => {}
                 (None, true) => {
                     let mut bot = Profile::new(&card.name.value, &card.voice.value);
+                    bot.tag = card.tag.value.clone();
                     (bot.id, bot.job, bot.color) = (card.id.clone(), card.job.value.clone(), card.color.value);
                     (bot.speed, bot.shape, bot.group) = (card.speed.value, card.shape.value, card.group.value.clone());
                     bot.rules = card.rules.value.clone();
@@ -594,6 +604,7 @@ impl Ledger {
                 }
                 (Some(bot), true) if !card.fits(bot) => {
                     let mut bot = bot.clone();
+                    bot.tag = card.tag.value.clone();
                     (bot.name, bot.job, bot.voice) = (card.name.value.clone(), card.job.value.clone(), card.voice.value.clone());
                     (bot.speed, bot.color, bot.shape) = (card.speed.value, card.color.value, card.shape.value);
                     (bot.group, bot.rules) = (card.group.value.clone(), card.rules.value.clone());
@@ -668,6 +679,7 @@ pub fn name_of(file: u64) -> String {
 fn latest(card: &Card) -> i64 {
     let parts = [
         &card.name.stamp,
+        &card.tag.stamp,
         &card.job.stamp,
         &card.voice.stamp,
         &card.speed.stamp,

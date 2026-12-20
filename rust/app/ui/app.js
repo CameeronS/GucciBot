@@ -19,6 +19,7 @@ export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const roundSkills = async () => tauri ? ask("round_skills") : window.demo?.skills ?? [];
 export const skillConnections = async (bot) => tauri ? ask("skill_connections", { bot })
   : window.demo?.connections ?? { private: [], owned: [], enabled: [] };
+export const importSkill = (bot) => ask("import_skill", { bot });
 export const setSkill = async (bot, name, on) => {
   if (tauri) return ask("set_skill", { bot, name, on });
   const list = window.demo.connections;
@@ -173,6 +174,3 @@ export async function start(Page) {
   const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
   render(html`<${Root} first=${first} />`, document.body);
 }
-
-export const onNotion = (show) => tauri?.event.listen("notion-request", ({ payload }) => show(payload));
-export const decideNotion = (id, approve) => ask("notion_decide", { id, approve });

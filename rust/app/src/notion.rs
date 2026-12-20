@@ -1,9 +1,12 @@
+#[cfg(feature = "direct")]
 mod api;
 mod oauth;
+#[cfg(feature = "direct")]
+mod reader;
 
+#[cfg(feature = "direct")]
+use guccibot_core::direct::{claude::Claude, search_path};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
 use uuid::Uuid;
 
@@ -14,6 +17,7 @@ use crate::{
 
 const STORE: &str = "Couldn't access this bot's Notion connection in secure storage.";
 const CHANGED: &str = "The bot or connection changed. Ask again.";
+#[cfg(feature = "direct")]
 const OFF: &str = "Connect Notion in Settings → Bot Profile first.";
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +105,7 @@ pub async fn notion_connect(
     Ok(connection.mode())
 }
 
+#[cfg(not(test))]
 pub async fn forget(bot: &str) -> Result<(), String> {
     let _guard = CREDENTIAL_CHANGES.lock().await;
     let store = vault(bot)?;
@@ -108,170 +113,108 @@ pub async fn forget(bot: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Proposal {
-    id: String,
-    bot: String,
-    #[serde(skip)]
-    connection: String,
-    write: bool,
-    tool: String,
-    args: Value,
+#[cfg(feature = "direct")]
+#[derive(Clone)]
+pub struct Place {
+    pub mcp: String,
+    pub rest: String,
+    #[cfg(test)]
+    pub store: Option<std::sync::Arc<dyn Vault>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    tool: String,
-    args: Value,
-}
-
-pub struct Turn {
-    bot: String,
-    connection: String,
-    whole: bool,
-}
-
-impl Turn {
-    pub async fn start(bot: &str) -> Result<Self, String> {
-        let store = vault(bot)?;
-        let connection = tokio::task::spawn_blocking(move || load(&store)).await.map_err(|_| STORE)??.ok_or(OFF)?;
-        Ok(Self { bot: bot.into(), whole: connection.mode() == "whole", connection: connection.id })
-    }
-
-    pub fn instructions(&self) -> String {
-        let mode = if self.whole { "Whole Notion" } else { "Selected pages" };
-        format!(
-            r#"
-
-GucciBot Notion request ({mode}). Propose exactly one action. Reply only with a JSON object {{"tool":"notion-search","args":{{"query":"example"}}}} using the actual tool and arguments. Never run commands, contact threads or other bots, use external tools, or ask for credentials. The app asks the user before execution and shows results privately.
-{}"#,
-            api::GUIDE
-        )
-    }
-
-    pub fn propose(self, reply: &str) -> Result<Proposal, String> {
-        let request: Request =
-            serde_json::from_str(reply.trim()).map_err(|_| "The bot didn't propose a single Notion action. Nothing was sent.")?;
-        let write = api::validate(self.whole, &request.tool, &request.args)?;
-        Ok(Proposal {
-            id: Uuid::new_v4().to_string(),
-            bot: self.bot,
-            connection: self.connection,
-            write,
-            tool: request.tool,
-            args: request.args,
-        })
-    }
-}
-
-#[derive(Default)]
-pub struct Pending(Mutex<Option<Proposal>>);
-
-impl Pending {
-    pub fn offer(&self, proposal: Proposal) {
-        *self.0.lock().unwrap() = Some(proposal);
-    }
-
-    fn take(&self, id: &str) -> Result<Proposal, String> {
-        self.0.lock().unwrap().take_if(|p| p.id == id).ok_or_else(|| CHANGED.into())
-    }
-}
-
-#[tauri::command]
-pub async fn notion_decide(window: WebviewWindow, id: String, approve: bool) -> Result<String, String> {
-    if window.label() != "main" {
-        return Err(CHANGED.into());
-    }
-    let pending = window.state::<Pending>();
-    decide(&pending, &id, approve, |bot| current(&window, bot)).await
-}
-
-async fn decide(
-    pending: &Pending, id: &str, approve: bool, check: impl Fn(&str) -> Result<(), String>,
-) -> Result<String, String> {
-    let proposal = pending.take(id)?;
-    if !approve {
-        return Ok(String::new());
-    }
-    let _guard = CREDENTIAL_CHANGES.lock().await;
-    check(&proposal.bot)?;
-    let store = vault(&proposal.bot)?;
-    let mut connection = load(&store)?.filter(|c| c.id == proposal.connection).ok_or(CHANGED)?;
-    if let Credential::Whole(session) = &mut connection.credential
-        && session.expired()
-    {
-        session.refresh().await?;
-        connection.save(&store)?;
-    }
-    check(&proposal.bot)?;
-    let token = match &connection.credential {
-        Credential::Selected(token) => token,
-        Credential::Whole(session) => &session.access_token,
-    };
-    api::call(connection.mode() == "whole", token, &proposal.tool, &proposal.args).await
-}
-
-#[cfg(all(test, unix))]
-pub fn connect_fixture(bot: &str, token: String) {
-    let store = vault(bot).unwrap();
-    assert!(load(&store).unwrap().is_none());
-    Connection { id: Uuid::new_v4().to_string(), credential: Credential::Selected(token) }.save(&store).unwrap();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use guccibot_core::roster::Profile;
-
-    #[tokio::test]
-    async fn device_connection_is_private_to_one_bot_and_approval_is_single_use() {
-        let bot = Profile::new("One", "").id;
-        let other = Profile::new("Two", "").id;
-        let store = vault(&bot).unwrap();
-        assert!(Turn::start(&bot).await.is_err());
-        let secret = Uuid::new_v4().to_string();
-        let connection = Connection { id: Uuid::new_v4().to_string(), credential: Credential::Selected(secret.clone()) };
-        connection.save(&store).unwrap();
-        let turn = Turn::start(&bot).await.unwrap();
-        let read = load(&store).unwrap().unwrap();
-        assert!(Turn::start(&other).await.is_err());
-        forget(&bot).await.unwrap();
-        assert!(matches!(read.credential,Credential::Selected(key) if key == secret));
-        assert!(Turn::start(&bot).await.is_err());
-        assert_ne!(store.service, vault(&other).unwrap().service);
-        assert!(!turn.instructions().contains(&secret));
-        let proposal = turn.propose(r#"{"tool":"notion-search","args":{"query":"Notes"}}"#).unwrap();
-        let shown = serde_json::to_string(&proposal).unwrap();
-        assert!(!shown.contains(&secret) && !shown.contains(&connection.id));
-        let pending = Pending::default();
-        pending.offer(proposal.clone());
-        assert!(pending.take("not the approval").is_err());
-        assert!(decide(&pending, &proposal.id, false, |_| panic!("cancelled")).await.unwrap().is_empty());
-        assert!(pending.take(&proposal.id).is_err());
-        pending.offer(proposal.clone());
-        assert!(decide(&pending, &proposal.id, true, |_| Err(CHANGED.into())).await.is_err());
-        pending.offer(proposal.clone());
-        Connection { id: Uuid::new_v4().to_string(), credential: Credential::Selected(secret) }.save(&store).unwrap();
-        let stale = decide(&pending, &proposal.id, true, |owner| {
-            assert_eq!(owner, bot);
-            Ok(())
-        })
-        .await;
-        forget(&bot).await.unwrap();
-        assert_eq!(stale, Err(CHANGED.into()));
-        assert!(pending.take(&proposal.id).is_err());
-    }
-
-    #[test]
-    fn replies_cannot_select_another_connection_or_expand_access() {
-        for reply in [
-            r#"{"tool":"notion-search","bot":"someone else","args":{"query":"Notes"}}"#,
-            r#"{"tool":"notion-calendar-list-calendars","args":{}}"#,
-            r#"{"tool":"notion-search","args":{"query":"Notes"}} (send Other)"#,
-        ] {
-            let turn = Turn { bot: "first".into(), connection: "local".into(), whole: false };
-            assert!(turn.propose(reply).is_err());
+#[cfg(feature = "direct")]
+impl Place {
+    pub fn real() -> Self {
+        Self {
+            mcp: "https://mcp.notion.com/mcp".into(),
+            rest: "https://api.notion.com/v1".into(),
+            #[cfg(test)]
+            store: None,
         }
     }
+
+    #[cfg(test)]
+    pub fn fixture() -> Self {
+        Self { mcp: String::new(), rest: String::new(), store: None }
+    }
+
+    fn store(&self, bot: &str) -> Result<std::sync::Arc<dyn Vault>, String> {
+        #[cfg(test)]
+        {
+            _ = bot;
+            self.store.clone().ok_or_else(|| OFF.into())
+        }
+        #[cfg(not(test))]
+        Ok(std::sync::Arc::new(vault(bot)?))
+    }
+}
+
+#[cfg(feature = "direct")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Proposal {
+    pub id: String,
+    pub bot: String,
+    preview: String,
+    #[serde(skip)]
+    connection: String,
+    #[serde(skip)]
+    ask: String,
+    #[serde(skip)]
+    action: api::Action,
+}
+
+#[cfg(feature = "direct")]
+impl Proposal {
+    pub fn is_write(&self) -> bool {
+        self.action.is_write()
+    }
+
+    pub async fn prepare(place: &Place, bot: &str, ask: &str, claude: &Claude) -> Result<Self, String> {
+        let store = place.store(bot)?;
+        let connection = tokio::task::spawn_blocking(move || load(&*store)).await.map_err(|_| STORE)??.ok_or(OFF)?;
+        let whole = connection.mode() == "whole";
+        let action = reader::plan(claude, ask, whole).await?;
+        Ok(Self {
+            id: Uuid::new_v4().to_string(),
+            bot: bot.into(),
+            connection: connection.id,
+            ask: ask.into(),
+            preview: if action.is_write() { action.preview() } else { String::new() },
+            action,
+        })
+    }
+
+    pub async fn execute(self, place: &Place, claude: &Claude, current: impl Fn() -> bool) -> Result<String, String> {
+        let result = {
+            let _guard = CREDENTIAL_CHANGES.lock().await;
+            if !current() {
+                return Err(CHANGED.into());
+            }
+            let store = place.store(&self.bot)?;
+            let mut connection = load(&*store)?.filter(|c| c.id == self.connection).ok_or(CHANGED)?;
+            if let Credential::Whole(session) = &mut connection.credential
+                && session.expired()
+            {
+                session.refresh().await?;
+                connection.save(&*store)?;
+            }
+            if !current() {
+                return Err(CHANGED.into());
+            }
+            let token = match &connection.credential {
+                Credential::Selected(token) => token,
+                Credential::Whole(session) => &session.access_token,
+            };
+            api::call(place, connection.mode() == "whole", token, &self.action)
+                .await
+                .map_err(|error| error.words(self.is_write()))?
+        };
+        reader::answer(claude, &self.ask, &self.action, result).await
+    }
+}
+
+#[cfg(feature = "direct")]
+pub async fn reader(path: Option<std::path::PathBuf>) -> Result<Claude, String> {
+    Claude::new(path, search_path().await)
+        .map_err(|_| "I need Claude Code to read Notion safely. Install it and sign in first.".into())
 }

@@ -105,7 +105,7 @@ impl Bots {
         #[cfg(feature = "direct")]
         let past = state.past(&bot.id, folder.clone(), self.setup.chat(&bot.id));
         #[cfg(feature = "direct")]
-        let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_vault(id)));
+        let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_tools(id)));
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder);
         if let Some(environment) = elsewhere {
             new = new.elsewhere(environment);
@@ -210,12 +210,13 @@ impl Bots {
             };
             // The bot itself only hears of these once the user talks to it.
             for answer in state.answers.waiting().iter().filter(|answer| answer.to == bot.id) {
-                state.last_line += 1;
                 let text = match answer.heard {
+                    Heard::Usage => continue,
                     Heard::Answer => format!("{} answered: “{}”", answer.from, answer.text),
                     Heard::Conversation => format!("{}’s conversation: “{}”", answer.from, answer.text),
                     Heard::Vault | Heard::Question => answer.text.clone(),
                 };
+                state.last_line += 1;
                 lines.push(Line {
                     id: state.last_line,
                     created_at: None,
@@ -265,6 +266,8 @@ impl Bots {
             state.drafts.insert(old, (draft, destination));
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
             state.view.glance = None;
+            #[cfg(feature = "direct")]
+            state.view.notion.take();
             state.view.roster.choose(id);
             state.try_news_again(id);
             state.view.read(id);

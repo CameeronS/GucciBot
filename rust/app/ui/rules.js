@@ -44,7 +44,7 @@ const kinds = [
   {
     kind: "allowAutomatically",
     title: "Allow automatically",
-    says: (name) => `${name} does matching actions without asking, unless an Ask first rule matches. A quick model decides what matches, so it’s a judgment, not a guarantee.`,
+    says: (name) => `${name} does matching actions without asking, unless an Ask first rule matches. Publishing always needs your OK. A quick model decides what matches, so it’s a judgment, not a guarantee.`,
   },
 ];
 

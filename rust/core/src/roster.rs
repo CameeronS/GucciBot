@@ -3,15 +3,41 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use crate::{rules::Rule, speed::Speed};
+
+/// A short label under a bot's name in the sidebar. Empty means no label.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String")]
+pub struct Tag(String);
+
+impl From<String> for Tag {
+    fn from(text: String) -> Self {
+        let words = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty());
+        let line = words.collect::<Vec<_>>().join(" ");
+        Self(line.graphemes(true).take(32).collect::<String>().trim_end().into())
+    }
+}
+
+impl Tag {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// One of the user's bots: who it is, and the T3 Code thread it thinks in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Tag::is_empty")]
+    pub tag: Tag,
     /// What it's for, in the user's words. Empty means anything.
     #[serde(default)]
     pub job: String,
@@ -57,6 +83,7 @@ impl Profile {
         Self {
             id: format!("{:X}", Uuid::new_v4().hyphenated()),
             name: name.into(),
+            tag: Tag::default(),
             job: String::new(),
             voice: voice.into(),
             speed: None,

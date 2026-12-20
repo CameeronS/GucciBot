@@ -75,7 +75,7 @@ export function Settings({ view, open, speech, onClose }) {
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
       <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
         : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
-        : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
+        : html`<${Profile} onClose=${onClose} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }
 
@@ -306,7 +306,8 @@ function Notion({ bot }) {
         ${connected && html`<button class="link" disabled=${busy} onClick=${() => update("off")}>${busy ? "Disconnecting…" : "Disconnect"}</button>`}
         ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
       </div>
-      ${connected && html`<p class="row about">Type “/notion find …” in chat. You approve each request. Results appear separately and aren’t sent back to the model.</p>`}
+      <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. Once connected, this bot reads Notion automatically. Claude Code uses the results to answer with tools disabled.</p>
+      <p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>
       <p class="row about">This connection isn’t a sandbox. Commands, T3 threads, external agents and other bots can independently access or relay data, including through shared history.</p>
       ${status === "off" && html`
         <${Choice} label="Connect to" value=${mode} shown=${notionModes[mode]} disabled=${busy}
@@ -321,7 +322,6 @@ function Notion({ bot }) {
                 placeholder="Paste your Notion token" />
             </label>` : html`
             <p>Sign in with Notion via OAuth. This bot can request anything you can access in the workspace, including Notion Calendar where available.</p>`}
-          <p>You approve each Notion request for this bot.</p>
           <div><button class="primary" disabled=${busy}>${busy ? "Connecting…" : mode === "selected" ? "Connect" : "Sign in with Notion"}</button></div>
         </form>`}
       ${error && html`<p class="provider-error" role="alert">${error}</p>`}
@@ -331,7 +331,7 @@ function Notion({ bot }) {
 /** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
 const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} to other bots`].filter(Boolean).join(", ") || "None";
 
-function Profile({ view, bot, speech }) {
+function Profile({ view, bot, speech, onClose }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
   useEffect(() => setName(bot.name), [bot.name]);
   useEffect(() => setJob(bot.job), [bot.job]);
@@ -385,7 +385,7 @@ function Profile({ view, bot, speech }) {
           ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
         </section>
         <${Replies} bot=${bot} />
-        <${SkillConnections} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
+        <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <${Notion} bot=${bot} />
       </div>
     </div>

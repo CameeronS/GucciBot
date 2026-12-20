@@ -59,6 +59,7 @@ impl Bots {
             Source::Activity => "Bot activity",
             Source::PullRequests => "Linked pull requests",
             Source::Watched => "Watched threads",
+            Source::Usage => "Plan usage",
             Source::Task(task) => task,
         };
         let status = if failed { "Round failed" } else { "Round" };

@@ -15,6 +15,8 @@ mod listening;
 mod mail;
 mod mouth;
 mod news;
+#[cfg(feature = "direct")]
+mod notion;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
@@ -100,7 +102,6 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
 pub enum Change {
-    Notion(crate::notion::Proposal),
     /// What the screens should show from now on.
     View(Box<View>),
     /// How loud the microphone is, from 0 to 1, about ten times a second while it's open. None once it's closed.
@@ -160,6 +161,8 @@ struct Setup {
     #[cfg(feature = "direct")]
     /// The same for `codex`.
     codex: Option<PathBuf>,
+    #[cfg(feature = "direct")]
+    notion: crate::notion::Place,
     #[cfg(feature = "direct")]
     google: crate::gmail::Google,
     /// Where the Gmail sign-in is kept.
@@ -224,6 +227,8 @@ impl Bot {
             claude: None,
             #[cfg(feature = "direct")]
             codex: None,
+            #[cfg(feature = "direct")]
+            notion: crate::notion::Place::real(),
             #[cfg(feature = "direct")]
             google: crate::gmail::Google::real(),
             #[cfg(feature = "direct")]
@@ -1252,6 +1257,7 @@ impl Bots {
             }
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
+            Act::SetTag { id, tag } => self.edit(&id, |bot| bot.tag = tag),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             // The user's own changes, so nobody has to say yes to them.
             Act::LaunchAtLogin { enabled } => {
@@ -1376,6 +1382,8 @@ impl Bots {
             Act::WatchMail { what } => self.watch_mail(what),
             #[cfg(feature = "direct")]
             Act::UnwatchMail { what } => self.unwatch_mail(&what),
+            #[cfg(feature = "direct")]
+            Act::DecideNotion { id, approve } => self.decide_notion(&id, approve),
             #[cfg(feature = "direct")]
             Act::SendMail { id } => self.send_mail(&id),
             #[cfg(feature = "direct")]

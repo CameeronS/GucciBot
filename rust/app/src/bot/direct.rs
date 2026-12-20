@@ -3,7 +3,14 @@
 //! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
 //! where they always were, so an older GucciBot finds them. The threads bots work with are the same ones.
 
-use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    mem,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 #[cfg(all(test, unix))]
 use guccibot_core::provider::Provider;
@@ -28,8 +35,8 @@ use serde_json::Value;
 
 use tokio::time::timeout;
 
-use super::{Bots, Change, State, permissions::Screen, secrets::Lender};
-use crate::view::{Activity, Approval, Phase, Runner};
+use super::{Bots, Change, State, permissions::Screen, secrets::Lender, skills::Reader};
+use crate::view::{Activity, Approval, Attention, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
 const CATCHING_UP: Duration = Duration::from_secs(3);
@@ -212,6 +219,7 @@ impl Bots {
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
         direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
         direct.use_secrets(Arc::new(Lender { policy: self.now().policy.clone(), vault: self.setup.vault.clone() }));
+        direct.use_skills(Arc::new(Reader { policy: self.now().policy.clone(), home: self.setup.home.clone() }));
         self.state.borrow_mut().direct = Some(direct.clone());
         self.refresh_policy();
         let this = self.clone();
@@ -280,8 +288,19 @@ impl Bots {
 
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
+        let mut known = HashSet::new();
         loop {
             let waiting = direct.waiting();
+            let rounds = waiting.iter().filter(|open| open.is_round);
+            let asked: HashSet<_> =
+                rounds.map(|open| (open.folder.clone(), open.thread.clone(), open.request.id.clone())).collect();
+            let bots = self.now().view.roster.bots().to_vec();
+            for (folder, ..) in asked.difference(&known) {
+                if let Some(bot) = bots.iter().find(|bot| self.setup.folder(&bot.id) == *folder) {
+                    self.notice(&bot.id, Attention::Question);
+                }
+            }
+            known = asked;
             let working = direct.working_folders();
             let activity = self
                 .now()
@@ -298,9 +317,10 @@ impl Bots {
                     }
                 })
                 .collect();
-            let approvals = waiting.into_iter().map(|Waiting { thread, title, request, note, .. }| {
-                // A run with secrets is allowed one at a time, every time.
-                let always = (request.tool != RUN_WITH_SECRETS).then(|| describe(&allowance_for(&request.tool, &request.input)));
+            let approvals = waiting.into_iter().map(|waiting| {
+                let can_always = waiting.can_always_allow();
+                let Waiting { thread, title, request, note, .. } = waiting;
+                let always = can_always.then(|| describe(&allowance_for(&request.tool, &request.input)));
                 let Request { id, tool, input, about } = request;
                 let tool = if tool == RUN_WITH_SECRETS { "secrets from the Vault".into() } else { tool };
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }

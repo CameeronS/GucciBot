@@ -74,6 +74,19 @@ fn orders_are_split_from_what_is_said() {
     assert_eq!(read("(not for me)", true), said("(not for me)", vec![]));
 }
 
+#[test]
+fn a_sidebar_tag_can_be_set_and_cleared_without_saying_the_order() {
+    let instructions = brain::instructions("");
+    assert!(instructions.contains("(tag TEXT)") && instructions.contains("(tag)"));
+    assert_eq!(read("(tag Chief of", false), Reply::default());
+    assert_eq!(
+        read("(tag  Chief  of staff )\nDone.", true),
+        said("Done.", vec![Order::Tag("Chief of staff".to_string().into())])
+    );
+    assert_eq!(read("(tag) Gone.", true), said("Gone.", vec![Order::Tag(Default::default())]));
+    assert_eq!(read("(tagged)", true), said("(tagged)", vec![]));
+}
+
 /// The bot used to answer that it can't change its voice.
 #[test]
 fn a_bot_knows_how_to_change_its_voice() {
@@ -157,6 +170,26 @@ fn bots_are_deleted_by_name() {
     assert!(read("(delete Ma", false).speech.is_empty());
     assert_eq!(read("(send Max)\nThanks.\n(delete Chef)", true).orders, [send("Max", "Thanks."), delete("Chef")]);
     assert!(brain::instructions("").contains("(delete NAME)"));
+}
+
+#[test]
+fn notion_is_asked_for_with_what_comes_after_the_line() {
+    let notion = |ask: &str| Order::Notion(ask.into());
+    assert_eq!(
+        read(
+            "Let me check.\n(notion)\nAdd a page called Trip (draft) that says:\n\nPack socks.\n(notion) What's on today?",
+            true
+        ),
+        Reply {
+            speech: "Let me check.".into(),
+            orders: vec![notion("Add a page called Trip (draft) that says:\n\nPack socks."), notion("What's on today?")],
+            is_passing_on: true,
+        }
+    );
+    assert_eq!(read("Let me check.\n(notion)\nSecret", false).speech, "Let me check.");
+    for words in ["(notion is where that is)", "It's in (notion)"] {
+        assert_eq!((read(words, true).speech.as_str(), read(words, true).orders.len()), (words, 0));
+    }
 }
 
 #[test]
