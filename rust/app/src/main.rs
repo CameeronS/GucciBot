@@ -15,6 +15,8 @@ mod journal;
 mod login;
 mod menus;
 mod notion;
+#[cfg(target_os = "macos")]
+mod old_name_mac;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
@@ -258,6 +260,13 @@ fn main() {
     let is_real = demo.is_none();
     #[cfg(not(debug_assertions))]
     let is_real = true;
+    #[cfg(target_os = "macos")]
+    if is_real {
+        if old_name_mac::rename() {
+            return;
+        }
+        old_name_mac::finish();
+    }
     if is_real {
         journal::start();
     }

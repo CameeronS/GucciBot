@@ -314,6 +314,7 @@ impl Bot {
                         sleep(FRAME).await;
                     }
                 });
+                bots.drop_old_name();
                 bots.load();
                 bots.schedule_rounds();
                 #[cfg(feature = "direct")]

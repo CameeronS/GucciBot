@@ -684,6 +684,8 @@ fn latest(card: &Card) -> i64 {
 // MARK: Through T3 Code
 
 const TITLE: &str = "GucciBot sync";
+/// The user's other computers find the page and its pictures by these, also those still on T3Bot, as the app was
+/// called before. So they keep that name.
 const PAGE: &str = "t3bot-sync";
 const PICTURE: &str = "t3bot-picture-";
 /// Saved scripts are the one thing a project keeps that another machine can read. Should anybody run one, it

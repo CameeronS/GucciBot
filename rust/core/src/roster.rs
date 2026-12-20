@@ -97,6 +97,8 @@ pub const SHAPES: usize = 8;
 pub const FIRST_ID: &str = "first";
 /// The first bot's name until the user names it.
 pub const ORIGINAL_NAME: &str = "GucciBot";
+/// What that was before the app was called GucciBot.
+pub const OLD_NAME: &str = "T3Bot";
 
 /// Bots the user put together in the sidebar. On a team they also know and message each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

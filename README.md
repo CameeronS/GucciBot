@@ -5,6 +5,8 @@ threads, checks on your agents and tells you what's going on.
 
 GucciBot is an independent project. It is not made or endorsed by the T3 Code team.
 
+GucciBot used to be called T3Bot. See [Updating from T3Bot](#updating-from-t3bot).
+
 ## Install it with your coding agent
 
 Paste this into Claude Code, T3 Code or another coding agent on the computer where you want GucciBot:
@@ -26,7 +28,7 @@ anything, and never click, type or approve anything in my place: tell me what to
      $a = (Invoke-RestMethod https://api.github.com/repos/CameeronS/t3bot/releases/latest).assets |
        Where-Object name -like '*-setup.exe'; Invoke-WebRequest $a.browser_download_url -OutFile $a.name
 5. Install it:
-   - Mac: unzip with `ditto -x -k GucciBot-mac.zip .`, move GucciBot.app to /Applications (replacing an older one),
+   - Mac: unzip with `ditto -x -k GucciBot-mac.zip .`, move GucciBot.app to /Applications (replacing an older one, and T3Bot.app if it's there),
      then `xattr -dr com.apple.quarantine /Applications/GucciBot.app`, because the app isn't notarized by Apple yet.
      Open it with `open /Applications/GucciBot.app`.
    - Windows: run the installer with `Start-Process -Wait` in PowerShell. It installs for this user only, without
@@ -334,6 +336,21 @@ memory. After you quit, the chat shows how many images were attached.
 - English only for now.
 - The brain list comes from files T3 Code keeps in `~/.t3/caches`. They aren't a public interface,
   so a T3 Code update could break the list.
+
+## Updating from T3Bot
+
+T3Bot updates itself to GucciBot, and installing GucciBot over T3Bot works too. You keep your bots, chats,
+settings, Vault secrets, sign-ins and syncing, and the app keeps updating itself.
+
+- Your bots stay in the folder they're in, `~/Library/Application Support/T3Bot` or `%APPDATA%\T3Bot`. Their
+  conversations in T3 Code, Claude Code and Codex know them by that path. A new computer uses a `GucciBot` folder.
+- A first bot still called T3Bot is now called GucciBot. Bots you named keep their names.
+- On a Mac the app renames itself from T3Bot.app to GucciBot.app the first time it opens, and stays a Login Item if
+  it was one. macOS keeps its microphone permission and Keychain items, as the app's identifier, `dev.t3bot.app`,
+  stays the same.
+- On Windows, installing GucciBot removes T3Bot from the Start menu, the desktop and the list of apps, and opens
+  GucciBot at login if T3Bot did.
+- Computers with T3Bot and computers with GucciBot sync with each other.
 
 ## Develop
 

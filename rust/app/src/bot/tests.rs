@@ -1098,6 +1098,19 @@ async fn broken_settings_are_kept_aside() {
 }
 
 #[tokio::test]
+async fn the_first_bot_still_named_t3bot_takes_the_apps_new_name() {
+    let mut world = World::new(|_, _| done("Okay.")).await;
+    let saved = world.read("support/settings.json").replace("\"GucciBot\"", "\"T3Bot\"");
+    write(world.folder.path().join("support/settings.json"), saved);
+    world.open();
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!(names(&view), ["GucciBot", "Waffle", "Zebra", "Pumpkin"]);
+    assert!(
+        world.read("support/settings.json").contains("\"GucciBot\"") && !world.read("support/settings.json").contains("T3Bot")
+    );
+}
+
+#[tokio::test]
 async fn a_new_conversation_puts_the_old_one_away() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.say("Hello").await;
@@ -1288,7 +1301,8 @@ fn keys_are_written_the_way_this_computer_does() {
 #[test]
 fn the_bots_live_where_the_swift_app_kept_them() {
     let support = guccibot_core::place::support();
-    assert!(!cfg!(target_os = "macos") || support.ends_with(Path::new("Library/Application Support/GucciBot")));
+    // Or under the app's old name, on a Mac that ran it.
+    assert!(!cfg!(target_os = "macos") || support.parent().unwrap().ends_with(Path::new("Library/Application Support")));
     assert!(guccibot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
 }
 

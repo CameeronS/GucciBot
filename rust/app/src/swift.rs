@@ -4,7 +4,8 @@
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, NSUserDefaults};
 
-/// The Swift app's identifier, which this app has too.
+/// The Swift app's identifier, which this app has too. It's from when the app was T3Bot and stays: macOS ties the
+/// microphone permission, the Keychain items and the login item to it.
 pub const DOMAIN: &str = "dev.t3bot.app";
 
 pub struct Saved(Retained<NSDictionary<NSString, AnyObject>>);

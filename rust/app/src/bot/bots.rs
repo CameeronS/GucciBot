@@ -11,7 +11,7 @@ use guccibot_core::{
     lean_workspace,
     orders::ThreadRef,
     replies::Reader,
-    roster::{Appearance, Profile, Roster},
+    roster::{Appearance, FIRST_ID, OLD_NAME, ORIGINAL_NAME, Profile, Roster},
     shelf::Shelf,
     watcher::Watcher,
 };
@@ -58,6 +58,17 @@ impl Bots {
             }
         }
         self.save();
+    }
+
+    /// The first bot had the app's name until the user named it. The app is called GucciBot now, and so is that bot.
+    pub(super) fn drop_old_name(&self) {
+        let is_old = {
+            let roster = &self.now().view.roster;
+            roster.get(FIRST_ID).is_some_and(|bot| bot.name == OLD_NAME) && roster.named(ORIGINAL_NAME).is_none()
+        };
+        if is_old {
+            self.edit(FIRST_ID, |bot| bot.name = ORIGINAL_NAME.into());
+        }
     }
 
     /// Changes who is with whom.

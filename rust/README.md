@@ -54,9 +54,10 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 ## Logs
 
-The app writes down what happens in `logs/guccibot.log` in its folder: `~/Library/Application Support/GucciBot` on a Mac and
-`%APPDATA%\GucciBot` on Windows. **Settings → App → Logs** opens it. A full file becomes `guccibot.1.log`, and at most five
-are kept, 10 MB in all. In them:
+The app writes down what happens in `logs/guccibot.log` in its folder: `~/Library/Application Support/GucciBot` on a Mac
+and `%APPDATA%\GucciBot` on Windows, or the `T3Bot` folder next to it on a computer that had the app under its old name.
+**Settings → App → Logs** opens it. A full file becomes `guccibot.1.log`, and at most five are kept, 10 MB in all. In
+them:
 
 - every start, with the version and system, and every close with its cause. On a Mac that names the program that asked,
   such as "asked to quit by osascript (1763), started by zsh (1760), started by codex (1201)".
@@ -436,8 +437,12 @@ run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64
 
 The installer needs no administrator. It puts the program in `%LOCALAPPDATA%\GucciBot`, adds it to the Start menu and to
 the apps Windows can uninstall, and installs WebView2 if the PC doesn't have it. The app keeps its bots, sign-in and
-speech models in `%APPDATA%\GucciBot`, its window places in `%APPDATA%\dev.t3bot.app` and the pages' data in
-`%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless "Delete the application data" is ticked.
+speech models in `%APPDATA%\GucciBot` (`%APPDATA%\T3Bot` on a PC that had T3Bot), its window places in
+`%APPDATA%\dev.t3bot.app` and the pages' data in `%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless
+"Delete the application data" is ticked.
+
+Installing GucciBot on a PC with T3Bot runs T3Bot's uninstaller first, silently and without its data, and keeps
+opening at login if T3Bot did. That's `app/windows/hooks.nsh`.
 
 It isn't signed, so SmartScreen says "Windows protected your PC" the first time; "More info" and then "Run anyway"
 runs it.
