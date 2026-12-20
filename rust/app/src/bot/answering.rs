@@ -853,9 +853,10 @@ impl Bots {
                 state.view.speaks_up && state.view.is_hands_free && state.mouth.is_ok()
             };
             let written = || this.state.borrow_mut().news.written(aloud, |news| *news == item);
-            let ask = async |events| this.deliver(&current, Ok(brain), item.clone(), Some(events)).await;
-            this.say(aloud, None, written, ask).await?;
+            let ask = async |events| this.deliver(&current, Ok(brain.clone()), item.clone(), Some(events)).await;
+            let (outcome, _) = this.say(aloud, None, written, ask).await?;
             this.save();
+            this.see_through(this.carry_out(outcome.orders, outcome.began, &current, &brain, Input::Spoken, aloud)).await;
             this.finish_talking().await;
             this.told_everything();
             this.settle();

@@ -259,3 +259,100 @@ async fn several_bots_hear_of_their_own_threads_at_once() {
     assert_eq!(last(&world.go_to("p").await), "The menu is fixed.");
     assert_eq!((world.news_for("w").len(), world.news_for("p").len(), world.news_for("z").len()), (1, 1, 0));
 }
+
+// MARK: Orders in the reply to news
+
+/// T3Bot asks Dashboard for something and answers its news with `news`.
+async fn t3bot_answers_news_with(news: &'static str) -> World {
+    let world = kitchen(&[], move |thread, message| {
+        done(match message {
+            _ if thread == "dash" => "The dark theme is in.",
+            _ if message.starts_with(NEWS) => news,
+            _ if message.starts_with("Ask Dashboard") => "(tell dash)\nAdd a dark theme.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.wait("the threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+    world.say("Ask Dashboard for a dark theme").await;
+    world
+}
+
+fn from(sender: &str, words: &str) -> impl Fn(&String) -> bool {
+    let start = format!("[Message from another bot]\n{sender}: {words}");
+    move |message| message.starts_with(&start)
+}
+
+/// It ran tools first, so its reply came in parts, and the order is in the last one.
+#[tokio::test]
+async fn the_bot_whose_chat_is_open_carries_out_what_it_orders_in_reply_to_news() {
+    let world = t3bot_answers_news_with("I merged it.\u{1e}(send Waffle)\nDashboard has its dark theme, so check it.").await;
+    let is_sent = from("T3Bot", "Dashboard has its dark theme, so check it.");
+    world.until("the message for Waffle", || world.sent_to("w").iter().any(&is_sent)).await;
+    let view = world.wait("the sent line", |view| view.lines.iter().any(|line| line.kind == Kind::Sent("Waffle".into()))).await;
+    assert_eq!(view.problem, None);
+}
+
+#[tokio::test]
+async fn a_bot_told_its_news_in_the_background_carries_out_what_it_orders_too() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.answer(|thread, message| match message {
+        _ if thread == "w" && message.starts_with(NEWS) => done("(send Pumpkin)\nThe login page is fixed."),
+        _ => script(thread, message),
+    });
+    world.login(json!({"status": "completed"}));
+    let is_sent = from("Waffle", "The login page is fixed.");
+    world.until("the message for Pumpkin", || world.sent_to("p").iter().any(&is_sent)).await;
+    assert_eq!(name(&world.view()), "Zebra");
+}
+
+/// It can't put the user through from a chat they aren't in, and there's no bot called Nobody. Both the user and the bot
+/// hear of it.
+#[tokio::test]
+async fn what_a_bot_orders_in_reply_to_news_and_cannot_be_done_is_reported() {
+    let world = World::waffle_works_while_they_talk_to_zebra().await;
+    world.answer(|thread, message| match message {
+        _ if thread == "w" && message.starts_with(NEWS) => done("(switch Pumpkin)\n(send Nobody)\nThe login page is fixed."),
+        _ => script(thread, message),
+    });
+    world.login(json!({"status": "completed"}));
+    let view = world.wait("the problem", |view| view.problem.is_some()).await;
+    assert_eq!((name(&view), view.problem.as_deref()), ("Zebra", Some("Waffle: There's no other bot called Nobody.")));
+    let view = world.go_to("w").await;
+    assert_eq!(name(&view), "Waffle");
+    let told = |message: &String| message.starts_with("[Order not carried out]\n(send Nobody) wasn't carried out.");
+    world.until("Waffle hears of it", || world.sent_to("w").iter().any(told)).await;
+    world.wait("the retry", View::can_submit).await;
+    world.say("Where were we?").await;
+    let said = world.sent_to("w").pop().unwrap_or_default();
+    assert!(said.starts_with("Where were we?") && said.contains("(switch Pumpkin) wasn't carried out."), "{said}");
+}
+
+/// The user moves on while the bot is still writing its reply to the news.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_bot_orders_in_reply_to_news_still_happens_when_the_user_moves_on_meanwhile() {
+    let world = kitchen(&[], |thread, message| {
+        done(match message {
+            _ if thread == "dash" => "The dark theme is in.",
+            _ if message.starts_with(NEWS) => {
+                "(send Waffle)
+Dashboard has its dark theme, so check it."
+            }
+            _ if message.starts_with("Ask Dashboard") => {
+                "(tell dash)
+Add a dark theme."
+            }
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.wait("the threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+    world.say("Ask Dashboard for a dark theme").await;
+    world.threads.held.lock().unwrap().push("main".into());
+    world.until("the news", || !world.news_for("main").is_empty()).await;
+    world.go_to("z").await;
+    world.threads.held.lock().unwrap().clear();
+    let is_sent = from("T3Bot", "Dashboard has its dark theme, so check it.");
+    world.until("the message for Waffle", || world.sent_to("w").iter().any(&is_sent)).await;
+    assert_eq!(name(&world.view()), "Zebra");
+}
