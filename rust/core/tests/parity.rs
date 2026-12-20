@@ -66,6 +66,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Speed(speed) => json!({"speed": speed}),
             Order::Create { name, job } => json!({"create": name, "job": job}),
             Order::Switch(name) => json!({"switch": name}),
+            Order::Usage => json!({"usage": true}),
             Order::Job(job) => json!({"job": job}),
             Order::Delete(name) => json!({"delete": name}),
             Order::Read(name) => json!({"read": name}),
@@ -74,7 +75,6 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Email { to, subject, body } => json!({"email": to, "subject": subject, "body": body}),
             Order::SaveSkill { name, body } => json!({"skill": name, "body": body}),
             Order::Secret { name, why } => json!({"secret": name, "why": why}),
-            Order::Usage => json!({"usage": true}),
         })
         .collect();
     json!({"speech": reply.speech, "orders": orders, "passingOn": reply.is_passing_on})

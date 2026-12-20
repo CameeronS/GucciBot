@@ -521,6 +521,7 @@ impl Bots {
                     }
                     Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
                     Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
                     Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
                     // Only the user can start a change to a bot's rules.
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
@@ -543,7 +544,6 @@ impl Bots {
                     }
                     Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
-                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }
