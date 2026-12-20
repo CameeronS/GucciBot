@@ -758,3 +758,8 @@ p.round-error { margin-top: 10px; }
   * { transition: none !important; }
   .spinner svg { animation-duration: 3s; }
 }
+
+.notion-review { width: min(460px, 85vw); padding: 18px; display: grid; gap: 12px; overflow-wrap: anywhere; }
+.notion-review p { margin: 0; }
+.notion-review pre { margin: 0; max-height: 48vh; overflow: auto; white-space: pre-wrap; user-select: text; font-size: 13px; }
+.notion-review > div { display: flex; justify-content: flex-end; gap: 8px; }

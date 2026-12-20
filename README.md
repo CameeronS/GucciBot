@@ -245,6 +245,26 @@ then talks to T3 Code directly instead of launching the `t3` command for every s
 linked machines while you're still talking. The approval lasts 30 days. You can remove it in T3 Code
 under Settings, Sharing & access. Local voice and text chat also work without it.
 
+### Connect a bot to Notion
+
+Open **Settings → Bot Profile → Notion** for a local bot. Access starts **Off** on each computer.
+
+- [**Selected pages**](rust/docs/notion/selected.png). Create a [read-only internal connection](https://developers.notion.com/guides/get-started/authorization)
+  for this bot. Share only the intended pages with it, including their subpages. Paste its token only in
+  the password field. The bot can search titles and read pages. It has no Calendar access.
+- [**Whole Notion**](rust/docs/notion/whole.png). Sign in through [Notion MCP](https://developers.notion.com/guides/mcp/build-mcp-client).
+  This grants your workspace access, including [connected calendars](https://developers.notion.com/guides/mcp/tools-calendars-reference).
+  T3Bot supports search, reads, creating and renaming pages, listing calendars and events, and creating or
+  editing one event at a time. Event changes may send invitations. Delete, move and cancellation are disabled.
+
+Type `/notion find project notes` directly to the bot. Review the exact request and choose **Approve once**
+or **Cancel**. Results open as untrusted text outside chat. To read a search result, type `/notion read`
+followed by its page ID. The model sees your request and its proposal, so keep secrets out of both.
+
+**Disconnect** removes the local credential from Keychain or Windows Credential Manager. Revoke access
+in Notion too if needed. These controls cover T3Bot's connection only. Commands, other bots, shared history,
+T3 threads and external agents can independently access or relay data. They are not sandboxed.
+
 ## How it works
 
 | Part | What does it | Where it runs |

@@ -1,6 +1,6 @@
 //! Device-local speech preferences. Only the system credential store gets the API key.
 
-mod vault;
+use crate::vault::{System, Vault};
 
 use std::{
     fs,
@@ -16,12 +16,6 @@ const STORE: &str = "Couldn't access the ElevenLabs key in secure storage. Check
 const SAVE: &str = "Couldn't save ElevenLabs settings on this computer.";
 const KEY: &str = "Enter a valid ElevenLabs API key.";
 const VOICE: &str = "Enter an ElevenLabs voice ID using letters, numbers, underscores or hyphens.";
-
-trait Vault: Send + Sync {
-    fn read(&self) -> Result<Vec<u8>, &'static str>;
-    fn write(&self, key: &[u8]) -> Result<(), &'static str>;
-    fn delete(&self) -> Result<(), &'static str>;
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Model {
@@ -90,7 +84,7 @@ pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
     let events = app.clone();
     let service = Arc::new(ElevenLabs {
         file: t3bot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(vault::System),
+        vault: Box::new(System { service: "dev.t3bot.app.elevenlabs".into(), account: "api-key", problem: STORE }),
         writes: Mutex::new(()),
         current: Mutex::default(),
         notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),
