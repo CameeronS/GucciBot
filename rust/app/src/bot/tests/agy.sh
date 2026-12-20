@@ -22,7 +22,11 @@ while IFS= read -r line; do
         *'"session/prompt"'*'Which model'*) finish "$low" ;;
         *'"session/prompt"'*'verify approval'*)
             echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"p","params":{"sessionId":"gem","toolCall":{"name":"run_command","title":"Run echo","rawInput":{"CommandLine":"echo approval"}},"options":[{"optionId":"forever","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}' ;;
-        *'"session/prompt"'*'wait indefinitely'*) say "Waiting."; echo started > agy.wait ;;
+        *'"session/prompt"'*'wait indefinitely'*)
+            echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gem","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"HIDDEN reasoning"}}}}'
+            echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gem","update":{"sessionUpdate":"tool_call","kind":"execute","toolCallId":"HIDDEN id","rawInput":"HIDDEN args"}}}'
+            echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gem","update":{"sessionUpdate":"tool_call_update","toolCallId":"HIDDEN id","status":"failed","rawOutput":"HIDDEN output"}}}'
+            say "Waiting."; echo started > agy.wait ;;
         *'"session/prompt"'*) if [ "$resumed" = yes ]; then finish "Resumed."; else say "Gemini "; finish "here."; fi ;;
         *) exit 1 ;;
     esac

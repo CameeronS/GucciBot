@@ -322,6 +322,7 @@ impl Running {
     async fn run(&mut self, mut rx: UnboundedReceiver<Command>) -> Result<()> {
         let mut queued = VecDeque::new();
         let mut turn = 3u64;
+        let mut calls = super::Calls::default();
         let mut active = false;
         let mut cancelling = None;
         let mut closing = false;
@@ -340,6 +341,7 @@ impl Running {
                             ),
                         );
                         turn += 1;
+                        calls.0.clear();
                         request(&self.program, turn, "session/prompt", json!({"sessionId":self.id,"prompt":prompt}));
                         active = true;
                         _ = self.tx.send(Happening::Began);
@@ -377,7 +379,28 @@ impl Running {
             match message["method"].as_str() {
                 Some("session/update") if current => {
                     let update = &params["update"];
-                    if update["sessionUpdate"] == "agent_message_chunk"
+                    if matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
+                        use crate::activity::{Status, Tool};
+                        let status = match update["status"].as_str() {
+                            Some("completed") => Status::Succeeded,
+                            Some("failed") => Status::Failed,
+                            Some("pending" | "in_progress") => Status::Running,
+                            None if update["sessionUpdate"] == "tool_call" => Status::Running,
+                            _ => continue,
+                        };
+                        let tool = match update["kind"].as_str() {
+                            Some("execute") => Tool::Command,
+                            Some("read") => Tool::Read,
+                            Some("edit" | "delete" | "move") => Tool::Edit,
+                            Some("search") => Tool::Search,
+                            Some("fetch") => Tool::Web,
+                            _ => Tool::Tool,
+                        };
+                        if let Some(event) = calls.update(&update["toolCallId"], Some(tool), status) {
+                            _ = self.tx.send(event);
+                        }
+                    } else if update["sessionUpdate"] == "agent_message_chunk"
+                        && update["content"]["type"] == "text"
                         && let Some(text) = update["content"]["text"].as_str()
                     {
                         _ = self.tx.send(Happening::Text { message: turn.to_string(), piece: text.into() });

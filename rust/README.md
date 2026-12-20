@@ -248,6 +248,7 @@ Open **Activity** to see a turn's tool calls and outcomes. **Unknown** means the
 | T3 command or older connection | Message snapshots. Older connections can fall back to the message view. | The command only supports local Stop and Queue. A remote run may continue. |
 | Direct Codex | Agent message deltas and completed messages. Item starts and completions report commands, file changes, web searches, image operations, and tool calls. | The direct session handles steering and interruption. GucciBot shows permission requests after the existing policy check. |
 | Direct Claude Code | Text deltas and assistant text blocks. Tool use blocks start steps. Matching tool results supply outcomes when available. | The direct session handles steering and interruption. GucciBot uses the same approval policy as before. |
+| Direct Gemini (Antigravity) | ACP message chunks and tool calls with status updates. | Stop cancels the prompt. Follow-ups use Queue. Permission requests keep their single-use decisions. |
 
 **Queue** keeps a message for the next turn. **Send now** appears only while the provider can accept that draft.
 **Stop** preserves the visible reply and pauses the queue. The chat animation runs only while the bot works.

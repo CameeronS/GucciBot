@@ -1553,7 +1553,12 @@ impl Provider for Direct {
     }
 
     fn can_steer(&self, thread: &ThreadRef, has_images: bool) -> bool {
-        self.is_own(thread) || self.t3().can_steer(thread, has_images)
+        if thread.environment.is_none()
+            && let Some(local) = self.state.lock().unwrap().threads.get(&thread.id)
+        {
+            return local.saved.model.provider != super::antigravity::PROVIDER;
+        }
+        self.t3().can_steer(thread, has_images)
     }
 
     fn continuation(&self, thread: &ThreadRef, run: &str) -> Option<Continuation> {
