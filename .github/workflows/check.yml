@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
+      verify: ${{ steps.changes.outputs.verify }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,6 +50,7 @@ jobs:
           this='^\.github/workflows/check\.yml$'
           # Anything that isn't known to be something else counts as Rust.
           if grep -qvE "$docs|$old" <<<"$files" || grep -qE "$this" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
+          if grep -qE '^rust/app/ui/|^\.agents/skills/verify-guccibot/|^\.github/workflows/check\.yml$' <<<"$files"; then echo verify=true; fi >> "$GITHUB_OUTPUT"
 
   format:
     name: Format
@@ -73,6 +75,38 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: node --test rust/app/look/switch.test.mjs
+
+  verify-skill:
+    name: Verify skill
+    needs: changes
+    if: needs.changes.outputs.verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          set -euo pipefail
+          H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"
+          RUN_ID="ci-${GITHUB_RUN_ID:-local}"
+          trap '"$H" cleanup --run-id "$RUN_ID" || true' EXIT
+          "$H" --help >/dev/null
+          "$H" scenarios >/dev/null
+          "$H" launch --run-id "$RUN_ID" --scenario approval
+          "$H" doctor --run-id "$RUN_ID"
+          "$H" wait --run-id "$RUN_ID" --ms 700
+          "$H" click --run-id "$RUN_ID" --role button --name "Always allow"
+          EVIDENCE="build/verify-guccibot/$RUN_ID/ci-smoke"
+          "$H" aria --run-id "$RUN_ID" --out "$EVIDENCE/after.aria.txt"
+          "$H" screenshot --run-id "$RUN_ID" --out "$EVIDENCE/after.png"
+          "$H" state --run-id "$RUN_ID" --out "$EVIDENCE/state.json"
+          "$H" trace --run-id "$RUN_ID" --out "$EVIDENCE/trace.json" --duration-ms 300
+          "$H" cleanup --run-id "$RUN_ID" --dry-run
+          trap - EXIT
+          "$H" cleanup --run-id "$RUN_ID"
+          test ! -d "/tmp/guccibot-verify-$RUN_ID"
+          test -s "$EVIDENCE/after.png"
+          test -s "$EVIDENCE/trace.json"
+          jq -e '.pendingApprovals == 0 and (.errors | length) == 0' "$EVIDENCE/state.json"
 
   rust:
     name: ${{ matrix.name }}
@@ -138,7 +172,7 @@ jobs:
   passed:
     name: Checks passed
     if: always()
-    needs: [changes, format, pages, rust]
+    needs: [changes, format, pages, verify-skill, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

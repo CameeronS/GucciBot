@@ -26,8 +26,11 @@ RUN_ID="verify-$(date +%s)"
 ```
 
 Optional launch flags:
+- `--native` — launch the real native Tauri desktop binary via `cargo run -p guccibot` with the debug-only loopback control bridge (`GUCCIBOT_VERIFY_FILE`, macOS/Windows only; never run while the user's own GucciBot is open). Pair with `--demo <name>` (e.g. `chat`, `settings`, `call`) to test without T3 Code.
+- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `notion`, `call-bar`, `skills`, `attachments`; run `control-guccibot.mjs scenarios` for descriptions).
+- `--page <main|bar>` — override HTML surface (`main` or `bar`).
 - `--seed <path>` — alternate `View` JSON seed (defaults to `rust/app/look/two-bots.json`).
-- `--width <px> --height <px>` — initial viewport size (defaults to `900` × `700`).
+- `--width <px> --height <px>` — initial viewport size (defaults to the scenario's width × height).
 - `--open <panel>` — initial panel (`settings`, `profile`, `vault`, `rules`, `rounds`, `roundAdd`, `newBot`).
 - `--runner <runner>` — initial runner (`t3Code`, `claude`, `codex`, `antigravity`).
 
@@ -83,6 +86,8 @@ EVIDENCE="build/verify-guccibot/$RUN_ID/chat-and-bots"
 "$H" aria       --run-id "$RUN_ID" --out "$EVIDENCE/after.aria.txt"
 "$H" screenshot --run-id "$RUN_ID" --out "$EVIDENCE/after.png"
 "$H" state      --run-id "$RUN_ID" --out "$EVIDENCE/state.json"
+"$H" trace      --run-id "$RUN_ID" --out "$EVIDENCE/trace.json"         # optional perf trace + CDP metrics
+"$H" frames     --run-id "$RUN_ID" --out-dir "$EVIDENCE/frames" --count 5 # optional animation frame sequence
 ```
 
 **Proof standards:**
@@ -104,7 +109,8 @@ Always run cleanup at the end of a run — including after failed attempts — s
 
 ## Helpers
 
-- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 22+ CLI (zero npm dependencies). Subcommands: `launch`, `doctor`, `click`, `fill`, `select`, `press`, `resize`, `aria`, `screenshot`, `state`, `cleanup`.
+- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 22+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `scenarios`, `cleanup` (supports `--dry-run`).
+- **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `GET /view`, `POST /act`, and `POST /quit`.
 - **Repo UI regression test suite (cross-platform):**
   ```sh
   CHROME=/usr/bin/chromium node --test rust/app/look/switch.test.mjs

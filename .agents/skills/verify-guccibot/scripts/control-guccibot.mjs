@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Verification harness for GucciBot's real Preact UI (rust/app/ui) in headless Chromium via CDP.
+// Agent-friendly verification CLI for GucciBot's real Preact UI (rust/app/ui) in headless Chromium via CDP.
 // Zero external npm dependencies (uses Node 22+ built-in WebSocket, fetch, http, child_process).
 
 import { execFileSync, spawn } from "node:child_process";
@@ -19,6 +19,113 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+};
+
+const SCENARIOS = {
+  default: {
+    description: "Two bots (Potato with 3 seeded rules + 4 messages, Chef with 0 rules) on main.html.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  approval: {
+    description: "Claude Code runner with a pending Bash command approval card (Deny / Always allow / Allow once).",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  mail: {
+    description: "Gmail connected with an answer card and a ready-to-send email draft card.",
+    page: "main",
+    width: 900,
+    height: 760,
+  },
+  notion: {
+    description: "Pending Notion change approval card (Cancel / Approve once).",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  "call-bar": {
+    description: "Floating hands-free call bar (bar.html, rendered in a 420x180 viewport) in active listening state.",
+    page: "bar",
+    width: 420,
+    height: 180,
+  },
+  skills: {
+    description: "Claude Code runner with 1 owned skill (/release-check) and 1 shared private skill (/lint-fix).",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  attachments: {
+    description: "Chat composer with 1 attached draft image (Reference.png) ready for preview and removal.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+};
+
+const HELP = {
+  _root: `control-guccibot.mjs — Drive and verify GucciBot's real Preact UI via headless Chromium + CDP.
+
+Usage:
+  control-guccibot.mjs <subcommand> [options]
+
+Subcommands:
+  launch          Start an isolated UI server + Chromium instance and wait until ready
+  doctor          Read-only health check (PIDs, HTTP health, git SHA, CDP origin, UI errors)
+  click           Click a visible control by --role/--name or --selector
+  fill            Fill a textbox/input and dispatch real input + change events
+  select          Choose an option on a <select> by value or visible label
+  press           Send a keyboard event via CDP (Enter, Escape, Control+,, etc.)
+  resize          Persistently resize the Chromium window (--width, --height)
+  wait            Wait for a fixed duration (--ms) or until a selector is enabled (--selector)
+  aria            Dump the full CDP accessibility tree (--out optional)
+  screenshot      Capture a PNG screenshot via CDP (--out required)
+  frames          Capture a sequence of PNG frames for animation/transition proof
+  trace           Capture CDP Performance metrics and a Chrome DevTools trace JSON (--out required)
+  state           Print/save persisted backend state and recorded IPC actions (--out optional)
+  act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
+  scenarios       List built-in named verification scenarios in JSON
+  cleanup         Stop only this run's PIDs and remove its disposable /tmp dir (supports --dry-run)
+
+Run \`control-guccibot.mjs <subcommand> --help\` for detailed flags and examples.`,
+  launch: `Usage: control-guccibot.mjs launch --run-id <id> [options]
+
+Options:
+  --run-id <id>        Unique session identifier (default: auto-generated)
+  --native             Launch the real native Tauri binary via \`cargo run -p guccibot\` (macOS/Windows only)
+  --demo <name>        With --native, pass \`--demo <name>\` (e.g. chat, settings, call) to avoid T3 Code
+  --scenario <name>    Built-in seed scenario: ${Object.keys(SCENARIOS).join(", ")} (default: default)
+  --page <main|bar>    Override page to load (default: scenario's page)
+  --seed <path>        Custom View JSON file (default: rust/app/look/two-bots.json)
+  --width <px>         Initial window width (default: scenario width)
+  --height <px>        Initial window height (default: scenario height)
+  --open <panel>       Initial panel (settings, profile, vault, rules, rounds, roundAdd, newBot)
+  --runner <runner>    Override runner (t3Code, claude, codex, antigravity)`,
+  doctor: `Usage: control-guccibot.mjs doctor --run-id <id>
+Read-only check: verifies live PIDs, HTTP /health, git HEAD match, CDP origin, and zero UI errors.`,
+  click: `Usage: control-guccibot.mjs click --run-id <id> (--role <role> [--name <name>] | --selector <css>)
+Clicks a visible element. Errors with recovery hints if the element is missing or disabled.`,
+  fill: `Usage: control-guccibot.mjs fill --run-id <id> (--role <role> [--name <name>] | --selector <css>) --value <text>`,
+  select: `Usage: control-guccibot.mjs select --run-id <id> (--role <role> [--name <name>] | --selector <css>) --value <valOrLabel>`,
+  press: `Usage: control-guccibot.mjs press --run-id <id> --key <Key>   (e.g. Enter, Escape, Control+,)`,
+  resize: `Usage: control-guccibot.mjs resize --run-id <id> --width <px> --height <px>`,
+  wait: `Usage: control-guccibot.mjs wait --run-id <id> [--ms <700>] [--selector <css> --enabled]`,
+  aria: `Usage: control-guccibot.mjs aria --run-id <id> [--out <path>]`,
+  screenshot: `Usage: control-guccibot.mjs screenshot --run-id <id> --out <path>`,
+  frames: `Usage: control-guccibot.mjs frames --run-id <id> --out-dir <dir> [--count <5>] [--interval-ms <150>]`,
+  trace: `Usage: control-guccibot.mjs trace --run-id <id> --out <path> [--duration-ms <800>]
+Captures CDP Performance.getMetrics + Chrome trace events (loadable in chrome://tracing or Perfetto).`,
+  state: `Usage: control-guccibot.mjs state --run-id <id> [--out <path>]`,
+  act: `Usage: control-guccibot.mjs act --run-id <id> --json '{"do":"chooseTheme","theme":"light"}'
+Dispatches a real Act payload to either the Chromium IPC bridge or a --native debug desktop instance.`,
+  scenarios: `Usage: control-guccibot.mjs scenarios
+Prints available built-in --scenario names and descriptions as JSON.`,
+  cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
+Kills only the exact PIDs recorded in session.json and removes /tmp/guccibot-verify-<run-id>.
+Never removes evidence under build/verify-guccibot/<run-id>/. Use --dry-run to preview.`,
 };
 
 function findBrowser() {
@@ -55,7 +162,9 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith("--")) {
+    if (a === "-h" || a === "--help") {
+      flags.help = true;
+    } else if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
       if (!next || next.startsWith("--")) {
@@ -82,39 +191,145 @@ function pidAlive(pid) {
 }
 
 function loadSession(runId) {
+  if (!runId) {
+    throw new Error('Missing --run-id <id>. Pass the run ID printed by `launch`, e.g. `--run-id verify-1`.');
+  }
   const dir = runDirFor(runId);
   const path = join(dir, "session.json");
   if (!existsSync(path)) {
-    throw new Error(`No active session for run-id "${runId}" (${path} not found). Run launch first.`);
+    throw new Error(
+      `No active session for run-id "${runId}" (${path} not found). ` +
+      `Next step: start one with \`control-guccibot.mjs launch --run-id ${runId}\`.`
+    );
   }
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// ---------- Daemon mode: serves rust/app/ui + stateful Tauri IPC bridge + manages Chromium ----------
+// ---------- Scenario seeding & stateful Tauri IPC bridge ----------
 
-function createInitialState(seedPath, runnerOverride) {
+function applyScenario(view, scenario) {
+  const botId = view.current;
+  if (scenario === "approval") {
+    view.agents = {
+      runner: "claude",
+      switchBlocked: false,
+      found: "Claude Code 2.1.352",
+      problem: null,
+      computer: "askEveryTime",
+      approvals: [
+        {
+          thread: "t-1",
+          request: "req-1",
+          title: "Potato",
+          tool: "Bash",
+          input: "git status --short",
+          about: "Check working tree status before opening a PR.",
+          note: null,
+          always: "git status",
+        },
+      ],
+    };
+  } else if (scenario === "mail") {
+    view.agents = {
+      ...view.agents,
+      runner: "claude",
+      found: "Claude Code 2.1.352",
+    };
+    view.mail = {
+      account: { is: "connected", address: "you@example.com" },
+      watches: [{ is: "from", value: "anna@example.com" }, { is: "important" }],
+      news: [],
+      cards: [
+        {
+          id: "mail-1",
+          bot: botId,
+          note: {
+            is: "answer",
+            text: "Anna Berg asks whether you're free for lunch on Thursday at 12:30 by the canal.",
+            letters: [
+              {
+                id: "l-1",
+                from: "Anna Berg <anna@example.com>",
+                subject: "Lunch on Thursday?",
+                at: 1797685320000,
+              },
+            ],
+          },
+        },
+        {
+          id: "mail-2",
+          bot: botId,
+          note: {
+            is: "draft",
+            to: ["anna@example.com"],
+            subject: "Re: Lunch on Thursday?",
+            body: "Hi Anna,\n\nYes, Thursday at 12:30 works for me.\n\nSee you then!",
+            stage: { is: "ready" },
+          },
+        },
+      ],
+    };
+  } else if (scenario === "notion") {
+    view.notion = {
+      id: "notion-1",
+      bot: botId,
+      check_first: false,
+      preview: "Append to page 'Weekly Notes':\n- Shipped verify-guccibot skill",
+    };
+  } else if (scenario === "call-bar") {
+    view.isHandsFree = true;
+    view.phase = { is: "listening" };
+    view.mood = "listening";
+    view.status = "Listening";
+  } else if (scenario === "skills") {
+    view.agents = {
+      ...view.agents,
+      runner: "claude",
+      found: "Claude Code 2.1.352",
+    };
+  } else if (scenario === "attachments") {
+    view.draft.images = [{ id: "sample", name: "Reference.png" }];
+  }
+}
+
+function createInitialState(seedPath, scenario, runnerOverride) {
   const view = JSON.parse(readFileSync(seedPath, "utf8"));
+  if (scenario && scenario !== "default") {
+    applyScenario(view, scenario);
+  }
   if (runnerOverride && view.agents) {
     view.agents.runner = runnerOverride;
-    if (runnerOverride !== "t3Code") {
-      view.agents.found = runnerOverride === "claude" ? "Claude Code 2.1.352"
-        : runnerOverride === "codex" ? "Codex 0.179.0"
-        : "Antigravity ACP";
-    }
+    view.agents.found = runnerOverride === "t3Code" ? null
+      : runnerOverride === "claude" ? "Claude Code 2.1.352"
+      : runnerOverride === "codex" ? "Codex 0.179.0"
+      : "Antigravity ACP";
   }
+  const skillsByBot = Object.fromEntries(
+    view.bots.map((b) => [
+      b.id,
+      scenario === "skills" && b.id === view.current
+        ? {
+            owned: [{ name: "release-check", description: "Verify release checklist before tagging" }],
+            private: [{ name: "lint-fix", description: "Run formatter and lint checks" }],
+            enabled: [],
+          }
+        : { owned: [], private: [], enabled: [] },
+    ])
+  );
   return {
     view,
     nextLineId: (view.lines?.reduce((m, l) => Math.max(m, l.id || 0), 0) ?? 0) + 1,
     nextRuleId: 100,
     nextRoundId: 100,
     nextGrantId: 100,
-    // Per-bot transcripts so switching bots shows each bot's own chat.
+    nextBotId: 100,
     linesByBot: Object.fromEntries(
       view.bots.map((b) => [b.id, b.id === view.current ? [...(view.lines ?? [])] : []])
     ),
     draftsByBot: Object.fromEntries(view.bots.map((b) => [b.id, ""])),
-    secrets: {}, // name -> stored (never returned to UI, only names)
-    grantsByBot: {}, // botId -> [{ id, name, url, auth }]
+    skillsByBot,
+    secrets: {},
+    grantsByBot: {},
     elevenlabs: { enabled: false, hasKey: false, voiceId: "" },
     errors: [],
   };
@@ -171,6 +386,70 @@ function applyAct(state, act) {
         v.draft.text = "";
         v.draft.revision = (v.draft.revision ?? 0) + 1;
       }
+      break;
+    }
+    case "decide": {
+      if (v.agents?.approvals) {
+        v.agents.approvals = v.agents.approvals.filter(
+          (a) => !(a.thread === act.thread && a.request === act.request)
+        );
+      }
+      if (act.answer === "always") {
+        const b = bot(v.current);
+        if (b) {
+          b.rules.push({
+            id: String(state.nextRuleId++),
+            text: "git status",
+            isOn: true,
+            addedBy: { type: "user" },
+            addedAt: Date.now(),
+            kind: "allowAutomatically",
+            allows: { tool: "Bash", command: "git status" },
+          });
+        }
+      }
+      break;
+    }
+    case "sendMail": {
+      const card = v.mail?.cards?.find((c) => c.id === act.id);
+      if (card?.note?.is === "draft") {
+        card.note.stage = { is: "sent" };
+      }
+      break;
+    }
+    case "dismissMail": {
+      if (v.mail?.cards) v.mail.cards = v.mail.cards.filter((c) => c.id !== act.id);
+      break;
+    }
+    case "dismissNewMail": {
+      if (v.mail) v.mail.news = [];
+      break;
+    }
+    case "decideNotion": {
+      if (v.notion?.id === act.id) v.notion = null;
+      break;
+    }
+    case "startCall": {
+      v.isHandsFree = true;
+      v.isMuted = false;
+      v.phase = { is: "listening" };
+      v.mood = "listening";
+      v.status = "Listening";
+      break;
+    }
+    case "hangUp":
+    case "endCall": {
+      v.isHandsFree = false;
+      v.isMuted = false;
+      v.phase = { is: "ready" };
+      v.mood = "awake";
+      v.status = "Hold Ctrl+Alt+Space to talk";
+      break;
+    }
+    case "toggleMute":
+    case "mute": {
+      v.isMuted = !v.isMuted;
+      v.status = v.isMuted ? "Muted" : "Listening";
       break;
     }
     case "addRule": {
@@ -298,6 +577,38 @@ function applyAct(state, act) {
       if (b) b.tag = act.tag?.trim() || null;
       break;
     }
+    case "make": {
+      const id = `bot-${state.nextBotId++}`;
+      const newBot = {
+        id,
+        name: String(act.name || "").trim(),
+        job: String(act.job || "").trim(),
+        voice: act.voice || "Harper",
+        speed: null,
+        shape: act.appearance?.shape ?? 0,
+        color: act.appearance?.color ?? 0,
+        icon: null,
+        attention: null,
+        group: null,
+        rounds: [],
+        away: false,
+        rules: [],
+        replies: { today: { user: 0, bots: 0 }, month: { user: 0, bots: 0 } },
+      };
+      v.bots.push(newBot);
+      state.linesByBot[id] = [];
+      state.draftsByBot[id] = "";
+      state.skillsByBot[id] = { owned: [], private: [], enabled: [] };
+      v.current = id;
+      v.lines = [];
+      v.draft.text = "";
+      v.draft.revision = (v.draft.revision ?? 0) + 1;
+      break;
+    }
+    case "removeImage": {
+      v.draft.images = (v.draft.images ?? []).filter((img) => img.id !== act.id);
+      break;
+    }
     default:
       break;
   }
@@ -363,9 +674,16 @@ function buildBridgeScript(initialOpen) {
 
 async function runDaemon(flags) {
   const runId = flags["run-id"];
+  const scenario = flags.scenario || "default";
+  const sc = SCENARIOS[scenario];
+  if (!sc) {
+    console.error(`Unknown scenario "${scenario}". Run \`control-guccibot.mjs scenarios\` to list valid names.`);
+    process.exit(1);
+  }
+  const pageName = flags.page || sc.page;
   const seedPath = resolve(flags.seed || DEFAULT_SEED);
-  const width = Number(flags.width || 900);
-  const height = Number(flags.height || 700);
+  const width = Number(flags.width || sc.width);
+  const height = Number(flags.height || sc.height);
   const initialOpen = flags.open || null;
   const runnerOverride = flags.runner || null;
   const runDir = runDirFor(runId);
@@ -376,7 +694,7 @@ async function runDaemon(flags) {
   const gitSha = currentGitSha();
 
   mkdirSync(profileDir, { recursive: true });
-  const state = createInitialState(seedPath, runnerOverride);
+  const state = createInitialState(seedPath, scenario, runnerOverride);
   const persist = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
   const recordAction = (entry) => appendFileSync(actionsPath, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n");
   persist();
@@ -391,7 +709,7 @@ async function runDaemon(flags) {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/health") {
       res.setHeader("content-type", "application/json");
-      return res.end(JSON.stringify({ ok: true, runId, gitSha, runDir, errors: state.errors.length }));
+      return res.end(JSON.stringify({ ok: true, runId, gitSha, runDir, scenario, page: pageName, errors: state.errors.length }));
     }
     if (url.pathname === "/__events") {
       res.writeHead(200, {
@@ -437,7 +755,6 @@ async function runDaemon(flags) {
                 return res.end(JSON.stringify({ error: "Invalid secret name." }));
               }
               state.secrets[name] = { savedAt: new Date().toISOString() };
-              // Replacing a secret revokes its destinations.
               for (const id of Object.keys(state.grantsByBot)) {
                 state.grantsByBot[id] = state.grantsByBot[id].filter((g) => g.name !== name);
               }
@@ -476,12 +793,23 @@ async function runDaemon(flags) {
               result = list;
               break;
             }
-            case "round_skills":
-              result = [];
+            case "round_skills": {
+              const s = state.skillsByBot[state.view.current] ?? { owned: [], private: [], enabled: [] };
+              result = [...s.owned, ...s.private.filter((item) => s.enabled.includes(item.name))];
               break;
+            }
             case "skill_connections":
-              result = { private: [], owned: [], enabled: [] };
+              result = state.skillsByBot[args.bot] ?? { private: [], owned: [], enabled: [] };
               break;
+            case "set_skill": {
+              const s = (state.skillsByBot[args.bot] ??= { private: [], owned: [], enabled: [] });
+              s.enabled = args.on
+                ? [...new Set([...s.enabled, args.name])]
+                : s.enabled.filter((n) => n !== args.name);
+              persist();
+              result = null;
+              break;
+            }
             case "notion_status":
               result = "off";
               break;
@@ -504,7 +832,8 @@ async function runDaemon(flags) {
       });
       return;
     }
-    if (url.pathname === "/" || url.pathname === "/main.html") {
+    if (url.pathname === "/" || url.pathname === "/main.html" || url.pathname === "/bar.html") {
+      const targetScript = url.pathname === "/bar.html" ? "/bar.js" : "/main.js";
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       return res.end(`<!doctype html>
 <html lang="en">
@@ -512,9 +841,18 @@ async function runDaemon(flags) {
 <title>GucciBot</title>
 <link rel="stylesheet" href="/style.css">
 <script>${buildBridgeScript(initialOpen)}</script>
-<script type="module" src="/main.js"></script>
+<script type="module" src="${targetScript}"></script>
 <body></body>
 </html>`);
+    }
+    if (url.pathname.startsWith("/__asset/")) {
+      // Tiny valid 1x1 PNG so image attachment previews load cleanly in headless Chromium.
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64"
+      );
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(png);
     }
     const file = join(UI_DIR, url.pathname);
     if (!file.startsWith(UI_DIR) || !existsSync(file)) {
@@ -527,11 +865,11 @@ async function runDaemon(flags) {
 
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   const httpPort = server.address().port;
-  const appUrl = `http://127.0.0.1:${httpPort}/main.html`;
+  const appUrl = `http://127.0.0.1:${httpPort}/${pageName}.html`;
 
   const browser = findBrowser();
   if (!browser) {
-    console.error("No Chromium/Chrome/Edge binary found. Set CHROME=/path/to/browser.");
+    console.error("No Chromium/Chrome/Edge binary found. Next step: install Chromium or set CHROME=/path/to/browser.");
     process.exit(1);
   }
 
@@ -551,7 +889,6 @@ async function runDaemon(flags) {
     { stdio: ["ignore", "pipe", "pipe"] }
   );
 
-  // Discover the ephemeral DevTools port from DevToolsActivePort file or stderr.
   const portFile = join(profileDir, "DevToolsActivePort");
   let cdpPort = null;
   let stderrBuf = "";
@@ -577,6 +914,8 @@ async function runDaemon(flags) {
 
   const session = {
     runId,
+    scenario,
+    page: pageName,
     gitSha,
     httpPort,
     cdpPort,
@@ -613,7 +952,10 @@ async function withCdp(session, fn) {
   const page = targets.find((t) => t.type === "page" && t.url.startsWith(`http://127.0.0.1:${session.httpPort}`))
     ?? targets.find((t) => t.type === "page");
   if (!page?.webSocketDebuggerUrl) {
-    throw new Error(`No CDP page target found on port ${session.cdpPort}`);
+    throw new Error(
+      `No CDP page target found on port ${session.cdpPort}. ` +
+      `Next step: run \`control-guccibot.mjs doctor --run-id ${session.runId}\` or relaunch.`
+    );
   }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((ok, fail) => {
@@ -622,6 +964,7 @@ async function withCdp(session, fn) {
   });
   let seq = 1;
   const pending = new Map();
+  const eventHandlers = new Map();
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data);
     if (msg.id && pending.has(msg.id)) {
@@ -629,6 +972,8 @@ async function withCdp(session, fn) {
       pending.delete(msg.id);
       if (msg.error) fail(new Error(`CDP ${msg.error.message}`));
       else ok(msg.result);
+    } else if (msg.method && eventHandlers.has(msg.method)) {
+      for (const h of eventHandlers.get(msg.method)) h(msg.params);
     }
   });
   const send = (method, params = {}) =>
@@ -637,8 +982,12 @@ async function withCdp(session, fn) {
       pending.set(id, { ok, fail });
       ws.send(JSON.stringify({ id, method, params }));
     });
+  const on = (method, handler) => {
+    if (!eventHandlers.has(method)) eventHandlers.set(method, new Set());
+    eventHandlers.get(method).add(handler);
+  };
   try {
-    return await fn(send, page);
+    return await fn(send, page, on);
   } finally {
     ws.close();
   }
@@ -660,7 +1009,7 @@ function buildLocatorExpr(flags) {
   if (flags.selector) {
     return `(() => {
       const el = document.querySelector(${JSON.stringify(flags.selector)});
-      if (!el) throw new Error("No element matching selector: " + ${JSON.stringify(flags.selector)});
+      if (!el) throw new Error("No element matching selector: " + ${JSON.stringify(flags.selector)} + ". Run \`aria --run-id ...\` to inspect visible controls.");
       return el;
     })()`;
   }
@@ -713,31 +1062,134 @@ function buildLocatorExpr(flags) {
         : all.find((el) => accessibleName(el) === wantName) || all.find((el) => accessibleName(el).includes(wantName));
       if (!match) {
         const seen = all.slice(0, 15).map((el) => accessibleName(el));
-        throw new Error("No visible element with role=" + wantRole + " name=" + JSON.stringify(wantName) + ". Seen: " + JSON.stringify(seen));
+        throw new Error("No visible element with role=" + wantRole + " name=" + JSON.stringify(wantName) + ". Visible " + wantRole + "s: " + JSON.stringify(seen) + ". Next step: run \`aria\` to inspect the current UI.");
       }
       return match;
     })()`;
   }
-  throw new Error("Provide either --role <role> [--name <name>] or --selector <css>.");
+  throw new Error("Provide either --role <role> [--name <name>] or --selector <css>. Run with --help for examples.");
 }
 
 // ---------- CLI Commands ----------
 
-async function cmdLaunch(flags) {
-  const runId = flags["run-id"] || `r${Date.now().toString(36)}`;
+async function nativeFetch(session, path, options = {}) {
+  const res = await fetch(`http://127.0.0.1:${session.nativePort}${path}`, {
+    ...options,
+    headers: {
+      authorization: `Bearer ${session.nativeToken}`,
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  if (!res.ok) throw new Error(`Native bridge ${path} returned HTTP ${res.status}`);
+  return res.json();
+}
+
+async function cmdLaunchNative(runId, flags) {
+  if (process.platform === "linux") {
+    throw new Error(
+      "Native GucciBot (`--native`) targets macOS and Windows (`rfd` does not build on Linux). " +
+      "Next step: omit `--native` on Linux to use the headless Chromium UI harness."
+    );
+  }
   const runDir = runDirFor(runId);
   const sessionPath = join(runDir, "session.json");
+  const nativeFile = join(runDir, "native.json");
   if (existsSync(sessionPath)) {
     const existing = JSON.parse(readFileSync(sessionPath, "utf8"));
-    if (pidAlive(existing.serverPid)) {
-      throw new Error(`Session "${runId}" is already running (PID ${existing.serverPid}). Use another --run-id or run cleanup.`);
+    if (pidAlive(existing.nativePid || existing.serverPid)) {
+      throw new Error(`Session "${runId}" is already running. Use another --run-id or run cleanup.`);
     }
     rmSync(runDir, { recursive: true, force: true });
   }
   mkdirSync(runDir, { recursive: true });
 
-  const daemonArgs = [fileURLToPath(import.meta.url), "__daemon", "--run-id", runId];
-  for (const k of ["seed", "width", "height", "open", "runner"]) {
+  const cargoArgs = ["run", "-q", "-p", "guccibot"];
+  if (flags.demo) cargoArgs.push("--", "--demo", String(flags.demo));
+  const env = { ...process.env, GUCCIBOT_VERIFY_FILE: nativeFile };
+  if (process.platform === "win32") env.APPDATA = join(runDir, "appdata");
+
+  const child = spawn("cargo", cargoArgs, {
+    cwd: join(REPO_ROOT, "rust"),
+    env,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+
+  const deadline = Date.now() + 120000;
+  while (!existsSync(nativeFile) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!existsSync(nativeFile)) {
+    throw new Error(`Timed out waiting for native GucciBot to write ${nativeFile}.`);
+  }
+  const info = JSON.parse(readFileSync(nativeFile, "utf8"));
+  const session = {
+    mode: "native",
+    runId,
+    demo: flags.demo || null,
+    gitSha: currentGitSha(),
+    nativePid: info.pid,
+    nativePort: info.port,
+    nativeToken: info.token,
+    version: info.version,
+    runDir,
+    evidenceDir: evidenceDirFor(runId),
+    startedAt: new Date().toISOString(),
+  };
+  writeFileSync(sessionPath, JSON.stringify(session, null, 2));
+
+  let ready = false;
+  while (!ready && Date.now() < deadline) {
+    try {
+      const h = await nativeFetch(session, "/health");
+      ready = h.ok && (h.mainWindow || h.barWindow);
+    } catch {
+      ready = false;
+    }
+    if (!ready) await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!ready) {
+    throw new Error(`Native GucciBot did not open a window before timeout. Run \`cleanup --run-id ${runId}\`.`);
+  }
+  console.log(JSON.stringify({
+    status: "ready",
+    mode: "native",
+    runId: session.runId,
+    demo: session.demo,
+    nativePid: session.nativePid,
+    nativePort: session.nativePort,
+    version: session.version,
+    runDir: session.runDir,
+    evidenceDir: session.evidenceDir,
+    gitSha: session.gitSha,
+  }, null, 2));
+}
+
+async function cmdLaunch(flags) {
+  const runId = flags["run-id"] || `r${Date.now().toString(36)}`;
+  if (flags.native) return cmdLaunchNative(runId, flags);
+  const scenario = flags.scenario || "default";
+  if (!SCENARIOS[scenario]) {
+    throw new Error(`Unknown --scenario "${scenario}". Valid scenarios: ${Object.keys(SCENARIOS).join(", ")}.`);
+  }
+  const runDir = runDirFor(runId);
+  const sessionPath = join(runDir, "session.json");
+  if (existsSync(sessionPath)) {
+    const existing = JSON.parse(readFileSync(sessionPath, "utf8"));
+    if (pidAlive(existing.serverPid)) {
+      throw new Error(
+        `Session "${runId}" is already running (PID ${existing.serverPid}). ` +
+        `Next step: pick another --run-id or run \`control-guccibot.mjs cleanup --run-id ${runId}\`.`
+      );
+    }
+    rmSync(runDir, { recursive: true, force: true });
+  }
+  mkdirSync(runDir, { recursive: true });
+
+  const daemonArgs = [fileURLToPath(import.meta.url), "__daemon", "--run-id", runId, "--scenario", scenario];
+  for (const k of ["page", "seed", "width", "height", "open", "runner"]) {
     if (flags[k]) daemonArgs.push(`--${k}`, String(flags[k]));
   }
   const child = spawn(process.execPath, daemonArgs, {
@@ -751,29 +1203,37 @@ async function cmdLaunch(flags) {
     await new Promise((r) => setTimeout(r, 100));
   }
   if (!existsSync(sessionPath)) {
-    throw new Error(`Timed out waiting for GucciBot verification daemon to write ${sessionPath}`);
+    throw new Error(`Timed out waiting for daemon to write ${sessionPath}. Check that Chromium is installed or set CHROME.`);
   }
   const session = JSON.parse(readFileSync(sessionPath, "utf8"));
+  const readyCheck = session.page === "bar"
+    ? `!!document.querySelector(".bar")`
+    : `!!document.querySelector(".window") && !!document.querySelector("header")`;
 
-  // Wait until the real Preact app has fetched `view` and rendered `.window`.
   let ready = false;
   while (!ready && Date.now() < deadline) {
     try {
-      ready = await withCdp(session, (send) =>
-        evalJs(send, `!!document.querySelector(".window") && !!document.querySelector("header")`)
-      );
+      ready = await withCdp(session, (send) => evalJs(send, readyCheck));
     } catch {
       ready = false;
     }
     if (!ready) await new Promise((r) => setTimeout(r, 150));
   }
   if (!ready) {
-    throw new Error("GucciBot UI did not reach ready state (.window + header) before timeout.");
+    const statePath = join(runDir, "state.json");
+    const errors = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")).errors : [];
+    throw new Error(
+      `GucciBot UI (${session.page}) did not reach ready state before timeout. ` +
+      (errors.length ? `UI errors: ${JSON.stringify(errors)}. ` : "") +
+      `Next step: run \`control-guccibot.mjs cleanup --run-id ${runId}\`.`
+    );
   }
 
   console.log(JSON.stringify({
     status: "ready",
     runId: session.runId,
+    scenario: session.scenario,
+    page: session.page,
     url: session.url,
     cdpPort: session.cdpPort,
     serverPid: session.serverPid,
@@ -786,8 +1246,34 @@ async function cmdLaunch(flags) {
 
 async function cmdDoctor(flags) {
   const runId = flags["run-id"];
-  if (!runId) throw new Error("--run-id is required");
   const session = loadSession(runId);
+  if (session.mode === "native") {
+    const checks = {
+      nativeAlive: pidAlive(session.nativePid),
+      httpHealthy: false,
+      windowReady: false,
+      gitShaMatch: session.gitSha === currentGitSha(),
+    };
+    if (checks.nativeAlive) {
+      try {
+        const h = await nativeFetch(session, "/health");
+        checks.httpHealthy = h.ok === true && h.pid === session.nativePid;
+        checks.windowReady = !!(h.mainWindow || h.barWindow);
+      } catch {}
+    }
+    const ok = Object.values(checks).every(Boolean);
+    console.log(JSON.stringify({
+      ok,
+      mode: "native",
+      runId,
+      nativePid: session.nativePid,
+      nativePort: session.nativePort,
+      gitSha: session.gitSha,
+      checks,
+    }, null, 2));
+    if (!ok) process.exit(1);
+    return;
+  }
   const checks = {
     serverAlive: pidAlive(session.serverPid),
     chromeAlive: pidAlive(session.chromePid),
@@ -797,7 +1283,12 @@ async function cmdDoctor(flags) {
     noUiErrors: false,
   };
   if (!checks.serverAlive || !checks.chromeAlive) {
-    console.log(JSON.stringify({ ok: false, runId, checks }, null, 2));
+    console.log(JSON.stringify({
+      ok: false,
+      runId,
+      checks,
+      recovery: `Run \`control-guccibot.mjs cleanup --run-id ${runId}\` and relaunch.`,
+    }, null, 2));
     process.exit(1);
   }
   const health = await (await fetch(`http://127.0.0.1:${session.httpPort}/health`)).json();
@@ -815,11 +1306,14 @@ async function cmdDoctor(flags) {
   console.log(JSON.stringify({
     ok,
     runId,
+    scenario: session.scenario,
+    page: session.page,
     url: session.url,
     gitSha: health.gitSha,
     runDir: session.runDir,
     evidenceDir: session.evidenceDir,
     checks,
+    ...(ok ? {} : { recovery: `Inspect failed checks above; if gitShaMatch is false or UI errors occurred, run cleanup and relaunch.` }),
   }, null, 2));
   if (!ok) process.exit(1);
 }
@@ -828,14 +1322,16 @@ async function cmdClick(flags) {
   const session = loadSession(flags["run-id"]);
   const locator = buildLocatorExpr(flags);
   const info = await withCdp(session, async (send) => {
-    const out = await evalJs(send, `(async () => {
+    return evalJs(send, `(async () => {
       const el = ${locator};
+      if (el.disabled) {
+        throw new Error("Matched element is disabled (note: Approval and Mail cards have a 600ms settling guard). Next step: run \`wait --run-id ${session.runId} --ms 700\` and retry.");
+      }
       el.scrollIntoView({ block: "center" });
       el.click();
       await new Promise((r) => setTimeout(r, 150));
       return { tag: el.tagName.toLowerCase(), text: (el.innerText || el.getAttribute("aria-label") || "").trim().slice(0, 80) };
     })()`);
-    return out;
   });
   console.log(JSON.stringify({ ok: true, action: "click", ...info }));
 }
@@ -870,7 +1366,10 @@ async function cmdSelect(flags) {
     return evalJs(send, `(async () => {
       const el = ${locator};
       const opt = [...el.options].find((o) => o.value === ${JSON.stringify(value)} || o.textContent.trim() === ${JSON.stringify(value)});
-      if (!opt) throw new Error("Option not found: " + ${JSON.stringify(value)});
+      if (!opt) {
+        const avail = [...el.options].map((o) => o.value + " (" + o.textContent.trim() + ")");
+        throw new Error("Option not found: " + ${JSON.stringify(value)} + ". Available: " + JSON.stringify(avail));
+      }
       el.value = opt.value;
       el.dispatchEvent(new Event("change", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 150));
@@ -883,7 +1382,7 @@ async function cmdSelect(flags) {
 async function cmdPress(flags) {
   const session = loadSession(flags["run-id"]);
   const key = String(flags.key || "");
-  if (!key) throw new Error("--key is required (e.g. Enter, Escape, Control+,)");
+  if (!key) throw new Error("--key is required (e.g. Enter, Escape, Control+,).");
   const parts = key.split("+");
   const mainKey = parts.pop();
   let modifiers = 0;
@@ -912,13 +1411,39 @@ async function cmdResize(flags) {
   const session = loadSession(flags["run-id"]);
   const width = Number(flags.width);
   const height = Number(flags.height);
-  if (!width || !height) throw new Error("--width and --height are required");
+  if (!width || !height) throw new Error("--width and --height are required.");
   await withCdp(session, async (send, page) => {
     const { windowId } = await send("Browser.getWindowForTarget", { targetId: page.id });
     await send("Browser.setWindowBounds", { windowId, bounds: { width, height } });
     await new Promise((r) => setTimeout(r, 150));
   });
   console.log(JSON.stringify({ ok: true, action: "resize", width, height }));
+}
+
+async function cmdWait(flags) {
+  const session = loadSession(flags["run-id"]);
+  const ms = Number(flags.ms || 700);
+  if (flags.selector) {
+    const wantEnabled = !!flags.enabled;
+    const deadline = Date.now() + Math.max(ms, 2000);
+    let matched = false;
+    while (!matched && Date.now() < deadline) {
+      matched = await withCdp(session, (send) =>
+        evalJs(send, `(() => {
+          const el = document.querySelector(${JSON.stringify(flags.selector)});
+          return !!el && (${!wantEnabled} || !el.disabled);
+        })()`)
+      );
+      if (!matched) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!matched) {
+      throw new Error(`Timed out waiting for selector "${flags.selector}"${wantEnabled ? " to become enabled" : ""}.`);
+    }
+    console.log(JSON.stringify({ ok: true, action: "wait", selector: flags.selector, enabled: wantEnabled }));
+    return;
+  }
+  await new Promise((r) => setTimeout(r, ms));
+  console.log(JSON.stringify({ ok: true, action: "wait", ms }));
 }
 
 async function cmdAria(flags) {
@@ -959,7 +1484,7 @@ async function cmdAria(flags) {
 
 async function cmdScreenshot(flags) {
   const session = loadSession(flags["run-id"]);
-  if (!flags.out) throw new Error("--out <path> is required");
+  if (!flags.out) throw new Error("--out <path> is required (e.g. --out build/verify-guccibot/$RUN_ID/after.png).");
   const outPath = resolve(flags.out);
   const { data } = await withCdp(session, (send) => send("Page.captureScreenshot", { format: "png" }));
   mkdirSync(dirname(outPath), { recursive: true });
@@ -968,8 +1493,104 @@ async function cmdScreenshot(flags) {
   console.log(JSON.stringify({ ok: true, action: "screenshot", out: outPath, bytes: buf.length }));
 }
 
-function cmdState(flags) {
+async function cmdFrames(flags) {
   const session = loadSession(flags["run-id"]);
+  if (!flags["out-dir"]) throw new Error("--out-dir <dir> is required.");
+  const outDir = resolve(flags["out-dir"]);
+  const count = Math.min(30, Math.max(1, Number(flags.count || 5)));
+  const intervalMs = Math.max(50, Number(flags["interval-ms"] || 150));
+  mkdirSync(outDir, { recursive: true });
+  const files = [];
+  await withCdp(session, async (send) => {
+    for (let i = 1; i <= count; i++) {
+      const { data } = await send("Page.captureScreenshot", { format: "png" });
+      const file = join(outDir, `frame-${String(i).padStart(2, "0")}.png`);
+      writeFileSync(file, Buffer.from(data, "base64"));
+      files.push(file);
+      if (i < count) await new Promise((r) => setTimeout(r, intervalMs));
+    }
+  });
+  console.log(JSON.stringify({ ok: true, action: "frames", count: files.length, outDir, files }));
+}
+
+async function cmdTrace(flags) {
+  const session = loadSession(flags["run-id"]);
+  if (!flags.out) throw new Error("--out <path> is required (e.g. --out build/verify-guccibot/$RUN_ID/trace.json).");
+  const outPath = resolve(flags.out);
+  const durationMs = Math.max(200, Number(flags["duration-ms"] || 800));
+  const result = await withCdp(session, async (send, _page, on) => {
+    await send("Performance.enable");
+    const chunks = [];
+    let resolveComplete;
+    const done = new Promise((ok) => { resolveComplete = ok; });
+    on("Tracing.dataCollected", (params) => {
+      if (Array.isArray(params?.value)) chunks.push(...params.value);
+    });
+    on("Tracing.tracingComplete", () => resolveComplete());
+    await send("Tracing.start", {
+      categories: "devtools.timeline,disabled-by-default-devtools.timeline,v8.execute,blink.user_timing",
+      transferMode: "ReportEvents",
+    });
+    await new Promise((r) => setTimeout(r, durationMs));
+    await send("Tracing.end");
+    await Promise.race([done, new Promise((r) => setTimeout(r, 5000))]);
+    const { metrics } = await send("Performance.getMetrics");
+    const summary = Object.fromEntries(metrics.map((m) => [m.name, m.value]));
+    return {
+      runId: session.runId,
+      scenario: session.scenario,
+      gitSha: session.gitSha,
+      durationMs,
+      metrics: {
+        Nodes: summary.Nodes,
+        LayoutCount: summary.LayoutCount,
+        LayoutDuration: summary.LayoutDuration,
+        RecalcStyleCount: summary.RecalcStyleCount,
+        ScriptDuration: summary.ScriptDuration,
+        TaskDuration: summary.TaskDuration,
+        JSHeapUsedSize: summary.JSHeapUsedSize,
+      },
+      traceEventCount: chunks.length,
+      traceEvents: chunks,
+    };
+  });
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, JSON.stringify(result, null, 2));
+  console.log(JSON.stringify({
+    ok: true,
+    action: "trace",
+    out: outPath,
+    traceEventCount: result.traceEventCount,
+    metrics: result.metrics,
+  }, null, 2));
+}
+
+async function cmdState(flags) {
+  const session = loadSession(flags["run-id"]);
+  if (session.mode === "native") {
+    const view = await nativeFetch(session, "/view");
+    const summary = {
+      mode: "native",
+      runId: session.runId,
+      currentBot: view.bots?.find((b) => b.id === view.current)?.name,
+      runner: view.agents?.runner,
+      theme: view.theme,
+      phase: view.phase,
+      isHandsFree: view.isHandsFree,
+      isMuted: view.isMuted,
+      messageCount: view.lines?.length ?? 0,
+      botCount: view.bots?.length ?? 0,
+    };
+    if (flags.out) {
+      const outPath = resolve(flags.out);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, JSON.stringify({ summary, view }, null, 2) + "\n");
+      console.log(JSON.stringify({ ok: true, mode: "native", action: "state", out: outPath }));
+    } else {
+      console.log(JSON.stringify(summary, null, 2));
+    }
+    return;
+  }
   const statePath = join(session.runDir, "state.json");
   const actionsPath = join(session.runDir, "actions.ndjson");
   const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -978,8 +1599,15 @@ function cmdState(flags) {
     : [];
   const summary = {
     runId: session.runId,
+    scenario: session.scenario,
+    page: session.page,
     currentBot: state.view.bots.find((b) => b.id === state.view.current)?.name,
     runner: state.view.agents?.runner,
+    isHandsFree: state.view.isHandsFree,
+    isMuted: state.view.isMuted,
+    pendingApprovals: state.view.agents?.approvals?.length ?? 0,
+    pendingNotion: !!state.view.notion,
+    mailCards: (state.view.mail?.cards ?? []).map((c) => ({ id: c.id, is: c.note.is, stage: c.note.stage?.is ?? null })),
     messageCount: state.view.lines?.length ?? 0,
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
@@ -1000,29 +1628,85 @@ function cmdState(flags) {
   }
 }
 
-function cmdCleanup(flags) {
+async function cmdAct(flags) {
+  const session = loadSession(flags["run-id"]);
+  if (!flags.json) throw new Error('--json \'<Act JSON>\' is required, e.g. --json \'{"do":"chooseTheme","theme":"light"}\'.');
+  const payload = JSON.parse(flags.json);
+  if (session.mode === "native") {
+    await nativeFetch(session, "/act", { method: "POST", body: JSON.stringify(payload) });
+    console.log(JSON.stringify({ ok: true, mode: "native", action: "act", do: payload.do }));
+    return;
+  }
+  const res = await fetch(`http://127.0.0.1:${session.httpPort}/__invoke`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ command: "act", args: { act: payload } }),
+  });
+  if (!res.ok) throw new Error(`Bridge act failed: ${await res.text()}`);
+  console.log(JSON.stringify({ ok: true, mode: "chromium", action: "act", do: payload.do }));
+}
+
+async function cmdCleanup(flags) {
   const runId = flags["run-id"];
-  if (!runId) throw new Error("--run-id is required");
+  if (!runId) throw new Error("--run-id is required. Example: `control-guccibot.mjs cleanup --run-id verify-1`.");
+  const dryRun = !!flags["dry-run"];
   const runDir = runDirFor(runId);
   const sessionPath = join(runDir, "session.json");
-  const killed = [];
+  const targets = [];
+  let nativeSession = null;
   if (existsSync(sessionPath)) {
     const session = JSON.parse(readFileSync(sessionPath, "utf8"));
-    for (const [label, pid] of [["chrome", session.chromePid], ["server", session.serverPid]]) {
-      if (pidAlive(pid)) {
-        try {
-          process.kill(pid, "SIGTERM");
-          killed.push({ label, pid });
-        } catch {}
+    if (session.mode === "native") {
+      nativeSession = session;
+      if (pidAlive(session.nativePid)) targets.push({ label: "native", pid: session.nativePid });
+    } else {
+      for (const [label, pid] of [["chrome", session.chromePid], ["server", session.serverPid]]) {
+        if (pidAlive(pid)) targets.push({ label, pid });
       }
     }
   }
+  if (dryRun) {
+    console.log(JSON.stringify({
+      ok: true,
+      action: "cleanup",
+      dryRun: true,
+      runId,
+      wouldKill: targets,
+      wouldRemoveRunDir: existsSync(runDir) ? runDir : null,
+      preservedEvidenceDir: evidenceDirFor(runId),
+    }, null, 2));
+    return;
+  }
+  if (nativeSession && pidAlive(nativeSession.nativePid)) {
+    try { await nativeFetch(nativeSession, "/quit", { method: "POST" }); } catch {}
+  }
+  const killed = [];
+  for (const t of targets) {
+    if (!pidAlive(t.pid)) {
+      killed.push(t);
+      continue;
+    }
+    try {
+      process.kill(t.pid, "SIGTERM");
+      killed.push(t);
+    } catch {}
+  }
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && killed.some((t) => pidAlive(t.pid))) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  for (const t of killed) {
+    if (pidAlive(t.pid)) {
+      try { process.kill(t.pid, "SIGKILL"); } catch {}
+    }
+  }
   if (existsSync(runDir)) {
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5 });
   }
   console.log(JSON.stringify({
     ok: true,
     action: "cleanup",
+    dryRun: false,
     runId,
     killed,
     removedRunDir: runDir,
@@ -1033,6 +1717,15 @@ function cmdCleanup(flags) {
 // ---------- Dispatch ----------
 
 const { cmd, flags } = parseArgs(process.argv.slice(2));
+if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") {
+  console.log(HELP._root);
+  process.exit(0);
+}
+if (flags.help && HELP[cmd]) {
+  console.log(HELP[cmd]);
+  process.exit(0);
+}
+
 try {
   switch (cmd) {
     case "__daemon": await runDaemon(flags); break;
@@ -1043,12 +1736,17 @@ try {
     case "select": await cmdSelect(flags); break;
     case "press": await cmdPress(flags); break;
     case "resize": await cmdResize(flags); break;
+    case "wait": await cmdWait(flags); break;
     case "aria": await cmdAria(flags); break;
     case "screenshot": await cmdScreenshot(flags); break;
-    case "state": cmdState(flags); break;
-    case "cleanup": cmdCleanup(flags); break;
+    case "frames": await cmdFrames(flags); break;
+    case "trace": await cmdTrace(flags); break;
+    case "state": await cmdState(flags); break;
+    case "act": await cmdAct(flags); break;
+    case "scenarios": console.log(JSON.stringify(SCENARIOS, null, 2)); break;
+    case "cleanup": await cmdCleanup(flags); break;
     default:
-      console.error(`Usage: control-guccibot.mjs <launch|doctor|click|fill|select|press|resize|aria|screenshot|state|cleanup> [--run-id <id>] [options]`);
+      console.error(`Unknown subcommand "${cmd}". Run \`control-guccibot.mjs --help\` to see available subcommands.`);
       process.exit(2);
   }
 } catch (err) {
