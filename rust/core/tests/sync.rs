@@ -237,6 +237,44 @@ fn faces_sync_on_creation_and_change_even_with_older_cards() {
 }
 
 #[test]
+fn a_tag_syncs_apart_from_the_job_and_stays_cleared() {
+    let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
+    let amy = mac.make("Amy", "Review code");
+    mac.edit(&amy, |bot| bot.tag = "Rust".to_string().into());
+    meet(&mut mac, &mut pc);
+    assert_eq!(pc.roster.get(&amy).unwrap().tag.as_str(), "Rust");
+
+    let mut old = json!(pc.page());
+    for card in old["cards"].as_array_mut().unwrap() {
+        card.as_object_mut().unwrap().remove("tag");
+    }
+    let old: Page = serde_json::from_value(old).unwrap();
+    assert!(!mac.ledger.merge(&old), "older versions leave the tag alone");
+
+    mac.now = 10_000;
+    mac.edit(&amy, |bot| bot.tag = "UI".to_string().into());
+    pc.edit(&amy, |bot| bot.job = "Review design".into());
+    meet(&mut mac, &mut pc);
+    let bot = pc.roster.get(&amy).unwrap();
+    assert_eq!((bot.tag.as_str(), bot.job.as_str()), ("UI", "Review design"));
+    let stale = mac.page();
+    pc.edit(&amy, |bot| bot.tag = Default::default());
+    let clear: Page = serde_json::from_value(json!(pc.page())).unwrap();
+    mac.ledger.merge(&clear);
+    assert!(!mac.ledger.merge(&stale));
+    assert!(matches!(&mac.ledger.plan(&mac.roster)[..], [Step::Change(bot)] if bot.id == amy && bot.tag.is_empty()));
+}
+
+#[test]
+fn tags_from_another_computer_are_short_and_single_line() {
+    let mac = Computer::new("mac", "Overlord");
+    let mut page = json!(mac.page());
+    page["cards"][0]["tag"]["value"] = "  Review\n\t123456789012345678901234👩‍💻extra ".into();
+    let page: Page = serde_json::from_value(page).unwrap();
+    assert_eq!(page.cards[0].tag.value.as_str(), "Review 123456789012345678901234👩‍💻");
+}
+
+#[test]
 fn a_speed_goes_everywhere_and_cards_from_before_speeds_still_read() {
     let (mut mac, mut pc) = (Computer::new("mac", "Overlord"), Computer::new("pc", "Overlord"));
     let amy = mac.make("Amy", "");

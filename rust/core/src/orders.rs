@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::{
+    roster::Tag,
     rules::Change,
     speech_text::{is_newline, trim},
     vault::SecretName,
@@ -34,6 +35,8 @@ pub enum Order {
     Back,
     /// `(name NEW NAME)`: what the bot is called from now on.
     Name(String),
+    /// `(tag TEXT)` sets the speaker's sidebar tag. `(tag)` clears it.
+    Tag(Tag),
     /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
     Icon(String),
     /// `(voice NAME)`: which of the voices in `voices` the bot speaks with from now on.
@@ -76,6 +79,7 @@ pub struct Reply {
 static ORDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^\((?:back|(?<verb>tell|watch) (?<thread>\S+)(?: on (?<machine>\S+))?|name (?<name>[^()\n]+)",
+        r"|tag(?<tag>(?: [^()\n]*)?)",
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
@@ -202,6 +206,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Send { to, message: String::new() }
     } else if let Some(name) = part("name") {
         Order::Name(name.into())
+    } else if let Some(tag) = trimmed("tag") {
+        Order::Tag(tag.into())
     } else if let Some(icon) = part("icon") {
         Order::Icon(icon.into())
     } else if let Some(name) = trimmed("bot") {

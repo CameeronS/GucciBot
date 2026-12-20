@@ -1043,6 +1043,23 @@ async fn a_new_bot_starts_on_its_job_right_away() {
 // MARK: Bots and settings
 
 #[tokio::test]
+async fn a_reply_tags_the_speaker_even_while_another_bot_is_selected() {
+    let world = World::start(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "(tag Breakfast)\nDone.",
+            _ if message.starts_with("Ask Waffle") => "(send Waffle)\nTag yourself Breakfast.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.say("Ask Waffle to tag itself Breakfast").await;
+    let view = world.wait("Waffle's tag", |view| view.roster.get("w").unwrap().tag.as_str() == "Breakfast").await;
+    assert_eq!(view.roster.current().id, "first");
+    assert!(view.roster.current().tag.is_empty());
+    assert!(view.roster.get("w").unwrap().job.is_empty());
+}
+
+#[tokio::test]
 async fn a_name_that_is_taken_is_refused() {
     let world = World::start(|_, message| done(if message.starts_with("Call") { "(name zebra)\nSure." } else { "Okay." })).await;
     let taken = |name: &str| Some(format!("You already have a bot called {name}."));
@@ -1069,6 +1086,7 @@ async fn settings_survive_a_restart() {
     let appearance = guccibot_core::roster::Appearance { shape: 3, color: 9 };
     world.act(Act::ChooseAppearance { id: "first".into(), appearance });
     world.act(Act::Rename { id: "first".into(), name: "Max".into() });
+    world.act(serde_json::from_value(json!({"do":"setTag", "id":"w", "tag":"  Chief\n of staff  "})).unwrap());
     world.act(Act::ChangeJob { id: "w".into(), job: "Breakfast".into() });
     world.act(Act::ChoosePause { pause: Pause::Long });
     world.act(Act::ChooseSpeed { speed: Speed::try_from(1.3).unwrap() });
@@ -1089,6 +1107,8 @@ async fn settings_survive_a_restart() {
     let view = world.wait("the start", View::can_submit).await;
     assert_eq!(texts(&view), ["Hello", "Okay."]);
     let (max, waffle) = (view.roster.current(), view.roster.named("Waffle").unwrap());
+    assert_eq!(json!(view)["bots"][1]["tag"], "Chief of staff");
+    assert!(max.tag.is_empty());
     assert_eq!((max.voice.as_str(), max.thread.as_deref(), waffle.job.as_str()), ("Alfie", Some("main"), "Breakfast"));
     assert_eq!((view.model.as_str(), view.models.len()), ("claudeAgent/claude-opus-5-5", 2));
     assert_eq!((view.pause, view.speaks_up, view.shows_in_tray, view.theme), (Pause::Long, false, false, Theme::Dark));

@@ -1234,6 +1234,7 @@ impl Bots {
             }
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
+            Act::SetTag { id, tag } => self.edit(&id, |bot| bot.tag = tag),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             // The user's own changes, so nobody has to say yes to them.
             Act::LaunchAtLogin { enabled } => {

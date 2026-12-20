@@ -38,7 +38,7 @@ const arranged = ({ bots, groups }) => [
 
 /** What both lists do with groups. `make` makes one, whose name the user then gets to change, `menu` opens the menu of a
  * bot or a group, and `title` is a group's name. */
-function useGroups(view, onDelete) {
+function useGroups(view, onDelete, onTag) {
   const [menu, setMenu] = useState(null), [editing, setEditing] = useState(null), known = useRef(null);
   const expect = () => (known.current = view.groups.map((group) => group.id));
   useLayoutEffect(() => {
@@ -52,17 +52,18 @@ function useGroups(view, onDelete) {
   return {
     expect, make,
     menu: (what) => (event) => setMenu({ ...what, by: pointer(event) }),
-    title: (group) => editing === group.id ? html`<${GroupName} group=${group} onClose=${() => setEditing(null)} />`
+    title: (group) => editing === group.id ? html`<${InlineEdit} label="Group name" initial=${group.name}
+      onSave=${(name) => tidy(name) && act("renameGroup", { id: group.id, name })} onClose=${() => setEditing(null)} />`
       : html`<strong title=${group.name} onDblClick=${() => setEditing(group.id)}>${group.name}</strong>`,
     open: menu && (menu.group
       ? html`<${GroupMenu} ...${menu} view=${view} onRename=${setEditing} onClose=${close} />`
-      : html`<${RowMenu} ...${menu} view=${view} onMake=${make} onDelete=${onDelete} onClose=${close} />`),
+      : html`<${RowMenu} ...${menu} view=${view} onMake=${make} onTag=${onTag} onDelete=${onDelete} onClose=${close} />`),
   };
 }
 
-/** A group's name while the user changes it. Return or clicking away keeps it, and Escape leaves it as it was. */
-function GroupName({ group, onClose }) {
-  const field = useRef();
+/** Return or clicking away keeps the change, and Escape leaves it as it was. */
+function InlineEdit({ label, initial: value, onSave, onClose, ...more }) {
+  const field = useRef(), initial = useRef(value).current;
   useLayoutEffect(() => {
     field.current.focus();
     field.current.select();
@@ -71,8 +72,8 @@ function GroupName({ group, onClose }) {
     addEventListener("pointerdown", leave, true);
     return () => removeEventListener("pointerdown", leave, true);
   }, []);
-  const keep = ({ target: { value: name } }) => {
-    if (tidy(name) && name !== group.name) act("renameGroup", { id: group.id, name });
+  const keep = ({ target: { value } }) => {
+    if (value !== initial) onSave(value);
     onClose();
     document.querySelector("main textarea")?.focus({ preventScroll: true });
   };
@@ -83,15 +84,16 @@ function GroupName({ group, onClose }) {
     if (event.key !== "Enter" && event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Escape") field.current.value = group.name;
+    if (event.key === "Escape") field.current.value = initial;
     field.current.blur();
   };
-  return html`<input ref=${field} aria-label="Group name" defaultValue=${group.name} autocomplete="off" spellcheck="false"
+  return html`<input ref=${field} aria-label=${label} defaultValue=${initial} autocomplete="off" spellcheck="false" ...${more}
     onKeyDown=${press} onBlur=${keep} onContextMenu=${(event) => event.stopPropagation()} />`;
 }
 
 export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch, onDelete, children }) {
-  const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete);
+  const [tagging, setTagging] = useState(null);
+  const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete, setTagging);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
   const [usageOpen, setUsageOpen] = useState(false);
@@ -122,21 +124,29 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     const asking = bot.activity === "waiting" && bot.attention === "question";
     const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
       drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];
-    return html`<button key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id} data-activity=${bot.activity}
-        aria-current=${!creating && bot.id === view.current ? "true" : null} disabled=${!view.isUsable}
-        title=${titled(bot, activity && !asking ? `${bot.name} · ${activity}` : bot.name)} onPointerDown=${(event) => pick(event, moving(bot.id))}
-        onClick=${(event) => click(event, bot)} onContextMenu=${groups.menu({ bot })}>
+    const editing = tagging === bot.id;
+    const actions = editing ? {} : {
+      disabled: !view.isUsable, onPointerDown: (event) => pick(event, moving(bot.id)),
+      onClick: (event) => click(event, bot), onContextMenu: groups.menu({ bot }),
+    };
+    return html`<${editing ? "div" : "button"} key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id} data-activity=${bot.activity}
+        aria-current=${!creating && bot.id === view.current ? "true" : null} ...${actions}
+        title=${titled(bot, activity && !asking ? `${bot.name} · ${activity}` : bot.name)}>
       <${Face} bot=${bot} mood=${bot.activity === "speaking" ? "speaking" : "awake"} size=${30} still lit=${!!activity} />
       ${isChosen && html`<span class="tick" role="img" aria-label="selected"><${Icon} name="check" size=${10} line=${2.4} /></span>`}
       <span class="identity">
         <span class="name">${bot.name}</span>
+        ${editing ? html`<${InlineEdit} label="Bot tag" initial=${bot.tag ?? ""} placeholder="Tag"
+          title="Up to 32 characters. Leave blank to remove." onInput=${limitTag} onCompositionEnd=${limitTag}
+          onSave=${(tag) => act("setTag", { id: bot.id, tag })} onClose=${() => setTagging(null)} />`
+          : bot.tag && html`<small class="bot-tag" title=${bot.tag}>${bot.tag}</small>`}
         ${activity && html`<small class="bot-activity" aria-hidden=${asking ? "true" : null}>
           <svg viewBox="0 0 14 14" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>
           <span>${bot.activity === "round" ? html`<span>Running </span>Round` : activity}</span>
         </small>`}
       </span>
       ${isArmed && html`<${Icon} name="team" size=${14} />`}<${Alert} kind=${bot.attention} />
-    </button>`;
+    </>`;
   };
 
   const section = ({ group, bots }) => {
@@ -252,9 +262,10 @@ const Menu = ({ by, label, view, rows, onClose, children }) => html`<${Dialog} b
   </div>
 </${Dialog}>`;
 
-function RowMenu({ bot, by, view, onMake, onDelete, onClose }) {
+function RowMenu({ bot, by, view, onMake, onTag, onDelete, onClose }) {
   const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("place", { bots: [bot.id], group, before: null });
   const rows = [
+    onTag && [bot.tag ? "Edit tag" : "Add tag", () => onTag(bot.id)],
     ...view.groups.filter((group) => group !== home).map((group) => [`Move to ${group.name}`, () => move(group.id)]),
     [`New Group with ${bot.name}`, () => onMake(bot.id)],
     home && [`Take Out of ${home.name}`, () => move(null)],
@@ -280,16 +291,24 @@ export const DeleteBot = ({ bot, onClose }) => html`<${Dialog} label=${`Delete $
   </div>
 </${Dialog}>`;
 
-/** The same as in Rust: brackets would end an order early, and a very long name wouldn't fit anywhere. */
 const characters = new Intl.Segmenter();
-function tidy(name) {
-  const words = name.split(/[\s()[\]:"“”]+/).filter(Boolean).join(" ");
+function firstCharacters(text, limit) {
   let result = "", count = 0;
-  for (const { segment } of characters.segment(words)) {
-    if (++count > 30) break;
+  for (const { segment } of characters.segment(text)) {
+    if (++count > limit) break;
     result += segment;
   }
-  return result.trim();
+  return result;
+}
+
+function limitTag({ target, isComposing }) {
+  if (!isComposing && target.value.length > 32) target.value = firstCharacters(target.value, 32);
+}
+
+/** The same as in Rust: brackets would end an order early, and a very long name wouldn't fit anywhere. */
+function tidy(name) {
+  const words = name.split(/[\s()[\]:"“”]+/).filter(Boolean).join(" ");
+  return firstCharacters(words, 30).trim();
 }
 
 // Mirror roster::plain, including its treatment of accents and the dotless i.

@@ -38,7 +38,7 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 23;
+pub const INSTRUCTIONS_VERSION: u32 = 24;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
@@ -1457,6 +1457,9 @@ ready for them, never that it's sent.";
 pub fn oversight() -> String {
     format!(
         "
+- When the user asks, put (tag TEXT) on the first line to set your own sidebar tag, or (tag) to clear it. \
+Use up to 32 characters of plain text without parentheses. You can do this in a reply to another bot too. \
+The tag is a label only. It doesn't change your name or job.
 - You can change how fast you talk, from 0.7 (slowest) to 1.5 (fastest), where 1 is normal. The steps are 0.7, \
 0.85, 1, 1.15, 1.3 and 1.5. The \"{VOICE_HEADING}\" block says your speed when it isn't normal, so for \"a bit \
 faster\" or \"slower\" go one step on from there. Put (speed N) on the first line, then a few words such as \

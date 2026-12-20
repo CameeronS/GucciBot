@@ -61,6 +61,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Watch(thread) => json!({"watch": place(thread)}),
             Order::Back => json!({"back": true}),
             Order::Name(name) => json!({"name": name}),
+            Order::Tag(tag) => json!({"tag": tag}),
             Order::Icon(place) => json!({"icon": place}),
             Order::Voice(name) => json!({"voice": name}),
             Order::Speed(speed) => json!({"speed": speed}),
