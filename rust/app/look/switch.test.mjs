@@ -38,9 +38,59 @@ function drive(steps, activity) {
       const field = await wait('textarea[aria-label="Message"]');
       field.focus();
       const type = (text) => document.execCommand("insertText", false, text);
+      const press = (key) => !field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const selected = () => document.getElementById(field.getAttribute("aria-activedescendant"))?.querySelector("strong").textContent;
+      const options = () => [...document.querySelectorAll("#skills strong")].map((row) => row.textContent);
+      if (steps[0] === "rank") {
+        window.demo.skills = ["catz", "c-a-t", "ctat", "xycat", "a-cat", "caty", "cat"].map((name) => ({ name, description: "" }));
+        window.demo.skills.push({ name: "literal", description: "Cat" }, { name: "unrelated", description: "Check a task" });
+        type("/CAT");
+        await wait('#skills [aria-selected="true"]');
+        const ranked = options();
+        const dismissed = press("Escape");
+        await settle();
+        const closed = dismissed && !document.querySelector("#skills") && field.value === "/CAT";
+        field.click();
+        await wait('#skills [aria-selected="true"]');
+        press("ArrowUp");
+        await settle();
+        const last = selected();
+        press("ArrowDown");
+        await settle();
+        const first = selected();
+        press("ArrowDown");
+        await settle();
+        const accepted = press("Enter");
+        await settle();
+        const command = field.value;
+        document.execCommand("undo");
+        await settle();
+        return { ranked, last, first, accepted, command, restored: field.value, closed, sent: actions.includes("submit") };
+      }
       type("/pot");
-      await wait('[role="option"][aria-selected="true"]');
-      const accepted = !field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      await wait('#skills [aria-selected="true"]');
+      if (steps[0] === "refresh") {
+        const original = window.demo.skills[0];
+        const added = { name: "potion", description: "Mix ingredients" };
+        window.demo.skills = [original, added];
+        await wait('#skills [title="Mix ingredients"]');
+        const afterAdd = { rows: options(), selected: selected() };
+        window.demo.skills = [added];
+        await wait('#skills button:only-child[title="Mix ingredients"]');
+        const afterRemove = selected();
+        window.demo.skills = [];
+        await wait("#skills [role=status]");
+        window.demo.skills = [{ ...original, description: "New instructions" }];
+        await wait('#skills [title="New instructions"]');
+        press("Enter");
+        await settle();
+        type("check this");
+        await wait(".skill-chip");
+        window.demo.skills = [];
+        await wait(".mirror:not(:has(.skill-chip))");
+        return { afterAdd, afterRemove, command: field.value, sent: actions.includes("submit") };
+      }
+      const accepted = press("Tab");
       await settle();
       type("check this");
       await settle();
@@ -49,7 +99,9 @@ function drive(steps, activity) {
       field.select();
       type("/poteto-mode");
       await settle();
-      return { picked, typed: label() };
+      const typed = label();
+      press("Enter");
+      return { picked, typed, sent: actions.includes("submit") };
     }
     if (window.demo.name === "permissions") {
       const actions = [];
@@ -241,7 +293,21 @@ const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
 test("Tab completes a chat skill and typed commands show the same chip", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: [] }), {
     picked: { accepted: true, command: "/poteto-mode check this", chip: true, sent: false },
-    typed: true,
+    typed: true, sent: true,
+  });
+});
+
+test("slash search ranks matches, wraps, completes with Enter, and supports Undo and Escape", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["rank"] }), {
+    ranked: ["/cat", "/caty", "/catz", "/a-cat", "/xycat", "/literal", "/ctat", "/c-a-t"],
+    last: "/c-a-t", first: "/cat", accepted: true, command: "/caty ", restored: "/CAT", closed: true, sent: false,
+  });
+});
+
+test("an open slash menu follows skill changes and keeps the highlighted name until removed", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["refresh"] }), {
+    afterAdd: { rows: ["/potion", "/poteto-mode"], selected: "/poteto-mode" },
+    afterRemove: "/potion", command: "/poteto-mode check this", sent: false,
   });
 });
 

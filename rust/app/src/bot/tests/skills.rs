@@ -236,12 +236,85 @@ fn antigravity_sees_gemini_plugins_and_shared_skills_but_not_other_agents() {
     install(".agents", "my-report");
     install(".claude", "my-claude");
     install(".codex", "my-codex");
-    let shelf =
-        Shelf::new("first".into(), false, Some(crate::view::Runner::Antigravity.name()), Library::default(), home.path().into());
+    let shelf = Shelf::new(
+        "first".into(),
+        false,
+        Some(crate::view::Runner::Antigravity.name()),
+        Library::default(),
+        home.path().into(),
+        home.path().join("workspace"),
+    );
     for (name, root) in [("my-report", ".gemini"), ("my-audit", ".gemini/config/plugins/local"), ("my-shared", ".agents")] {
         assert!(shelf.find(name, false).unwrap().unwrap().text.ends_with(root));
     }
     for name in ["my-claude", "my-codex"] {
         assert!(shelf.find(name, false).unwrap().is_none());
     }
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nested_skill_appears_runs_and_disappears_without_restarting() {
+    let world = direct::world().await;
+    direct::run_with(&world, crate::view::Runner::Codex).await;
+    let bot = world.bot();
+    assert!(bot.round_skills().await.is_empty());
+
+    let root = world.folder.path().join("home/.codex/skills");
+    let file = root.join("pstack/skills/hello-world/SKILL.md");
+    write(file.clone(), "---\ndescription: Say hello.\n---\nReply with a friendly greeting.");
+    std::os::unix::fs::symlink(&root, root.join("pstack/skills/loop")).unwrap();
+    let outside = world.folder.path().join("unrelated");
+    write(outside.join("hidden/SKILL.md"), "Outside the skill tree.");
+    std::os::unix::fs::symlink(outside, root.join("elsewhere")).unwrap();
+    assert_eq!(json!(bot.round_skills().await), json!([{"name":"hello-world","description":"Say hello."}]));
+    world.say("/hello-world Alex").await;
+    let sent = world.read("codex.said");
+    assert!(
+        sent.lines().any(|line| line.contains("/hello-world Alex") && line.contains("Reply with a friendly greeting.")),
+        "{sent}"
+    );
+
+    bot.set_skill("first".into(), "hello-world".into(), false).await.unwrap();
+    assert!(bot.round_skills().await.is_empty());
+    bot.set_skill("first".into(), "hello-world".into(), true).await.unwrap();
+    fs::remove_file(file).unwrap();
+    assert!(bot.round_skills().await.is_empty());
+    assert!(bot.set_skill("first".into(), "hello-world".into(), true).await.is_err());
+    std::os::unix::fs::symlink(root.join("elsewhere/hidden"), root.join("linked")).unwrap();
+    assert_eq!(json!(bot.round_skills().await)[0]["name"], "linked");
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bots_workspace_wins_for_listing_chat_and_use_skill() {
+    let world = direct::world().await;
+    direct::run_with(&world, crate::view::Runner::Claude).await;
+    let base = world.folder.path();
+    write(base.join("home/.claude/skills/greet/SKILL.md"), "Home greeting.");
+    write(base.join("support/brain/.agents/skills/greet/SKILL.md"), "Shared greeting.");
+    write(base.join("support/brain/.codex/skills/other/SKILL.md"), "Codex only.");
+    let root = base.join("support/brain/.claude/skills");
+    write(root.join("z/skills/greet/SKILL.md"), "Second greeting.");
+    write(root.join("a/skills/greet/SKILL.md"), "First greeting.");
+    write(root.join("greet/SKILL.md"), "Local greeting.");
+    write(base.join("support/bots/w/.agents/skills/waffle/SKILL.md"), "Waffle only.");
+
+    let listed = |description: &str| json!([{"name":"greet","description":description}]);
+    assert_eq!(json!(world.bot().round_skills().await), listed("Local greeting."));
+    fs::remove_file(root.join("greet/SKILL.md")).unwrap();
+    assert_eq!(json!(world.bot().round_skills().await), listed("First greeting."));
+    world.say("/greet").await;
+    let said = world.read("claude.said");
+    assert!(said.contains("First greeting.") && !said.contains("Second greeting."), "{said}");
+    assert!(direct::looked_up(&world, json!({"name":"greet"})).await.contains("First greeting."));
+
+    choose(&world, "w").await;
+    assert_eq!(
+        json!(world.bot().round_skills().await),
+        json!([
+            {"name":"greet","description":"Home greeting."},
+            {"name":"waffle","description":"Waffle only."}
+        ])
+    );
 }

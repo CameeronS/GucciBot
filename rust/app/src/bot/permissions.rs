@@ -82,7 +82,7 @@ impl Policy {
 
     pub(super) fn shelf(&self, folder: &Path, home: &Path) -> Option<Shelf> {
         let on_team = self.is_on_team(folder)?;
-        Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into()))
+        Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into(), folder.into()))
     }
 
     fn mode_for(&self, bot: &Known, tool: &str, errand: Option<Errand<'_>>) -> Computer {
