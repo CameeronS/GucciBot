@@ -548,7 +548,9 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .writing textarea::selection { color: transparent; background: color-mix(in srgb, var(--primary) 30%, transparent); }
 .mirror { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
 .mirror b { font-weight: inherit; }
-.writing span { position: absolute; inset: 0; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.skill-chip { display: inline-flex; vertical-align: top; align-items: center; gap: 4px; padding: 0 6px; max-width: 80%; height: 19px; margin-bottom: -1px; border-radius: 6px; background: light-dark(#eceef1, #3c4049); font: 500 13px/18px system-ui; }
+.skill-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.writing > span { position: absolute; inset: 0; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .controls > i { flex: 1; margin-left: -6px; }
 .try { align-self: center; margin-bottom: 28px; }

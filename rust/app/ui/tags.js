@@ -1,6 +1,7 @@
 // Calling a bot by name with an @, such as "@Scout". core/src/tag.rs finds the same tags for the bots.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { Face, faceColor } from "./face.js";
+import { Icon } from "./icons.js";
 
 /** A name without case or accents. */
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -30,8 +31,23 @@ export function Tagged({ text, bots }) {
 }
 
 /** The text of `field` drawn again over it, where tags can have colors. The field's own text is see-through. */
-export function Mirror({ field, text, bots }) {
-  const place = useRef();
+export function Mirror({ field, text, bots, skill }) {
+  const place = useRef(), chip = useRef();
+  useLayoutEffect(() => {
+    if (!skill) return;
+    const input = field.current, label = chip.current;
+    const context = document.createElement("canvas").getContext("2d");
+    context.font = getComputedStyle(input).font;
+    const width = context.measureText(`/${skill.name}`).width;
+    const align = () => { input.style.textIndent = `${label.getBoundingClientRect().width - width}px`; };
+    align();
+    const sizes = new ResizeObserver(align);
+    sizes.observe(label);
+    return () => {
+      sizes.disconnect();
+      input.style.textIndent = "";
+    };
+  }, [skill?.name]);
   const follow = () => void (place.current.scrollTop = field.current.scrollTop);
   useLayoutEffect(follow);
   // It scrolls along with the field, and again when the field grows or shrinks, which can move its scroll.
@@ -45,7 +61,11 @@ export function Mirror({ field, text, bots }) {
     };
   }, []);
   // A last line break starts a line in the field, but not in a div with nothing after it.
-  return html`<div class="mirror" aria-hidden="true" ref=${place}><${Tagged} text=${text.endsWith("\n") ? `${text} ` : text} bots=${bots} /></div>`;
+  const after = text.slice(skill?.to);
+  const label = skill?.name.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return html`<div class="mirror" aria-hidden="true" ref=${place}>${skill && text.slice(0, skill.from)}${skill && html`<span class="skill-chip" ref=${chip}>
+    <${Icon} name="cube" size=${9} /><span>${label}</span>
+  </span>`}<${Tagged} text=${after.endsWith("\n") ? `${after} ` : after} bots=${bots} /></div>`;
 }
 
 /** The tag the caret is in, as where it starts and ends and what's typed of the name. */

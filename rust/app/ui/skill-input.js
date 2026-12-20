@@ -2,10 +2,17 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { roundSkills } from "./app.js";
 import { useRoom } from "./tags.js";
 
-function commandAt({ value, selectionStart, selectionEnd }) {
+function leadingCommand(value) {
   const found = /^\s*\/[\w-]*(?=\s|$)/.exec(value);
-  if (!found || selectionStart !== selectionEnd) return null;
+  if (!found) return null;
   const from = found[0].indexOf("/"), to = found[0].length;
+  return { from, to, name: value.slice(from + 1, to) };
+}
+
+function commandAt({ value, selectionStart, selectionEnd }) {
+  const command = leadingCommand(value);
+  if (!command || selectionStart !== selectionEnd) return null;
+  const { from, to } = command;
   if (selectionStart <= from || selectionStart > to) return null;
   return { from, to, query: value.slice(from + 1, selectionStart).toLowerCase() };
 }
@@ -23,12 +30,25 @@ function matches(skills, query) {
 
 /** The menu of skills that opens while the user types a "/" at the start of `field`, unless there's no `runner`. It
  * works like `useTags`, and also needs a `close` when the app changes the text. */
-export function useSkills({ field, runner }) {
+export function useSkills({ field, runner, chat }) {
   const menu = useRef();
   const [command, setCommand] = useState(null), [at, choose] = useState(0);
   const [list, setList] = useState({ skills: [] });
-  const open = !!runner && !!command;
-  const rows = open ? matches(list.skills, command.query) : [];
+  const draftCommand = runner && chat && leadingCommand(chat.text);
+  const lookup = !!runner && (!!command || !!draftCommand);
+  const name = draftCommand?.name.toLowerCase();
+  const recognized = draftCommand && ((chat.local && draftCommand.name === "notion") || list.skills.some((skill) => skill.name === name));
+  const [editing, setEditing] = useState(false);
+  useLayoutEffect(() => {
+    if (!recognized) return;
+    const input = field.current;
+    const move = () => setEditing(input.selectionStart < draftCommand.to && input.selectionEnd >= draftCommand.from);
+    move();
+    document.addEventListener("selectionchange", move);
+    return () => document.removeEventListener("selectionchange", move);
+  }, [recognized, draftCommand?.from, draftCommand?.to]);
+  const rows = runner && command ? matches(list.skills, command.query) : [];
+  const open = !!runner && !!command && !(recognized && command.query === name && rows.every((skill) => skill.name === name));
   const close = () => setCommand(null);
   const read = () => {
     setCommand(runner ? commandAt(field.current) : null);
@@ -36,7 +56,7 @@ export function useSkills({ field, runner }) {
   };
   useEffect(() => void (!runner && close()), [runner]);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!lookup) return;
     let active = true;
     choose(0);
     setList({ skills: [], message: "Loading skills…" });
@@ -45,11 +65,11 @@ export function useSkills({ field, runner }) {
       () => active && setList({ skills: [], message: `Couldn’t load skills for ${runner}.` }),
     );
     return () => { active = false; };
-  }, [open, runner]);
+  }, [lookup, runner]);
   useRoom(menu);
   useLayoutEffect(() => {
-    if (rows.length) menu.current.children[at].scrollIntoView({ block: "nearest" });
-  }, [at, rows.length]);
+    if (open && rows.length) menu.current.children[at].scrollIntoView({ block: "nearest" });
+  }, [open, at, rows.length]);
 
   const insert = ({ name }) => {
     const input = field.current, { from, to } = command;
@@ -66,7 +86,7 @@ export function useSkills({ field, runner }) {
     const step = { ArrowDown: 1, ArrowUp: -1 }[key];
     if (key === "Escape") close();
     else if (rows.length && step) choose((at + step + rows.length) % rows.length);
-    else if (rows.length && key === "Enter") insert(rows[at]);
+    else if (rows.length && (key === "Enter" || (key === "Tab" && chat))) insert(rows[at]);
     else return false;
     event.preventDefault();
     event.stopPropagation();
@@ -78,8 +98,9 @@ export function useSkills({ field, runner }) {
   };
   return {
     onInput: read, onKeyDown, close,
+    skill: recognized && !editing && !chat.text.slice(0, draftCommand.from).includes("\n") ? draftCommand : null,
     field: {
-      "aria-autocomplete": "list", "aria-controls": open ? "skills" : null, "aria-activedescendant": rows.length ? `skill-${at}` : null,
+      "aria-autocomplete": "list", "aria-controls": open ? "skills" : null, "aria-activedescendant": open && rows.length ? `skill-${at}` : null,
       onKeyUp: move, onClick: read, onBlur: close,
       onSelect: ({ target }) => target.selectionStart !== target.selectionEnd && close(),
     },

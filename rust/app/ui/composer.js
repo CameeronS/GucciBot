@@ -29,7 +29,8 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
 
   const tags = useTags({ field, bots: view.bots.filter((it) => it.id !== bot.id), isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
-  const skills = useSkills({ field, runner: contact || draft.isSending || isDictating ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
+  const skills = useSkills({ field, chat: { text: shown, local: !bot.away },
+    runner: contact || draft.isSending || isDictating || settings ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
   const menus = { ...skills.field, ...(!skills.menu && tags.field), onBlur: () => { tags.field.onBlur(); skills.close(); } };
 
   // The user's own typing is in the field already, so only what the app changed goes in.
@@ -54,7 +55,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   useLayoutEffect(() => {
     grow(field.current, most);
     if (isDictating) field.current.scrollTop = field.current.scrollHeight;
-  }, [shown]);
+  }, [shown, !!skills.skill]);
   // Before the box is drawn without its ring.
   useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
   useEffect(() => {
@@ -119,7 +120,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
-        <${Mirror} field=${field} text=${shown} bots=${view.bots} />
+        <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
