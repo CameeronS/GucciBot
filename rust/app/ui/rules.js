@@ -1,10 +1,11 @@
 // A bot's rules: the button in the chat's header, the panel it opens, and the card for a change the bot proposed.
 // Each rule is of a kind, which the app works out from its words until the user picks one. Some are what the user
 // chose Always allow for. The bot never reads those, and they can't be edited or moved.
-import { html, useLayoutEffect, useRef, useState } from "./preact.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
+import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Shown } from "./parts.js";
+import { Dialog, Shown } from "./parts.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
@@ -46,10 +47,18 @@ const kinds = [
 ];
 
 /** The rules of the bot whose chat the window shows, over the conversation. */
-export function Rules({ view, bot, onClose }) {
+export function Rules({ view, bot, open, onClose }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
   const field = useRef(), [text, setText] = useState("");
   useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
+  // The id of the rule whose copy button was clicked, and where the last copies went.
+  const [copying, setCopying] = useState(() => open === "ruleCopy" ? bot.rules[0].id : null), [copied, setCopied] = useState("");
+  useEffect(() => {
+    if (!copied) return;
+    const wait = setTimeout(() => setCopied(""), 6000);
+    return () => clearTimeout(wait);
+  }, [copied]);
+  const copy = view.bots.length > 1 && ((id) => (setCopied(""), setCopying(id)));
   const add = (event) => {
     event.preventDefault();
     if (!text.trim()) return;
@@ -59,7 +68,7 @@ export function Rules({ view, bot, onClose }) {
   const [remember, ...others] = kinds.map(({ kind, title, says }) => {
     const rules = bot.rules.filter((rule) => rule.kind === kind);
     const list = html`<ul aria-label=${title}>${rules.map((rule) => rule.allows
-      ? html`<${Allowed} key=${rule.id} rule=${rule} bot=${bot} />` : html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} />`)}</ul>`;
+      ? html`<${Allowed} key=${rule.id} rule=${rule} bot=${bot} onCopy=${copy} />` : html`<${Rule} key=${rule.id} rule=${rule} bot=${bot} onCopy=${copy} />`)}</ul>`;
     const empty = html`<p class="empty">Rules are things ${bot.name} should always or never do, whatever its job.</p>`;
     return (rules.length > 0 || kind === "remember") && html`
       <h3>${title}</h3>
@@ -78,11 +87,59 @@ export function Rules({ view, bot, onClose }) {
       <button class="push large default" disabled=${!text.trim()}>Add</button>
     </form>
     ${others}
+    <p class="copied" role="status">${copied}</p>
+    ${copying && html`<${CopyRules} view=${view} bot=${bot} first=${copying} onCopied=${setCopied} onClose=${() => setCopying(null)} />`}
   </section>`;
 }
 
+/** Whether the bot has this rule already. `rules::copy` goes by the same and leaves those out. */
+const has = (bot, rule) => bot.rules.some((it) => it.text.trim() === rule.text.trim() && it.kind === rule.kind
+  && JSON.stringify(it.allows) === JSON.stringify(rule.allows));
+
+/** Copies some of the bot's rules to other bots. `first` is the one to start with. */
+function CopyRules({ view, bot, first, onCopied, onClose }) {
+  const start = useRef(), [picked, setPicked] = useState([first]), [to, setTo] = useState([]);
+  useLayoutEffect(() => start.current?.focus(), []);
+  const rules = bot.rules.filter((rule) => picked.includes(rule.id));
+  const hasAll = (other) => rules.length > 0 && rules.every((rule) => has(other, rule));
+  const others = view.bots.filter((it) => it.id !== bot.id);
+  const chosen = others.filter((it) => to.includes(it.id) && !hasAll(it));
+  const toggle = (set, id) => set((ids) => ids.includes(id) ? ids.filter((it) => it !== id) : [...ids, id]);
+  const canCopy = rules.length > 0 && chosen.length > 0;
+  const copy = (event) => {
+    event.preventDefault();
+    if (!canCopy) return;
+    act("copyRules", { id: bot.id, rules: rules.map((rule) => rule.id), to: chosen.map((it) => it.id) });
+    onCopied(`Copied to ${chosen.length > 2 ? `${chosen.length} bots` : chosen.map((it) => it.name).join(" and ")}.`);
+    onClose();
+  };
+  return html`<${Dialog} label="Copy Rules" onClose=${onClose}>
+    <form class="copy-rules" onSubmit=${copy}>
+      <h3>Copy Rules</h3>
+      <ul aria-label="Rules">${kinds.flatMap(({ kind, title }) => bot.rules.filter((rule) => rule.kind === kind).map((rule) => html`<li key=${rule.id}><label>
+        <input ref=${rule.id === first ? start : null} type="checkbox" checked=${picked.includes(rule.id)} onChange=${() => toggle(setPicked, rule.id)} />
+        <span><span class="rule-text"><${Shown} text=${rule.text} /></span><small>${rule.allows ? "Always allow" : title}${!rule.isOn && " · off"}</small></span>
+      </label></li>`))}</ul>
+      <h4>To</h4>
+      <ul class="to" aria-label="To">${others.map((it) => html`<li key=${it.id}><label>
+        <input type="checkbox" checked=${chosen.includes(it)} disabled=${hasAll(it)} onChange=${() => toggle(setTo, it.id)} />
+        <${Face} bot=${it} size=${24} still /><span>${it.name}</span>
+        ${hasAll(it) && html`<small>${rules.length > 1 ? "Has them already" : "Has it already"}</small>`}
+      </label></li>`)}</ul>
+      <div class="round-actions">
+        <button type="button" class="push" onClick=${onClose}>Cancel</button>
+        <button class="push default" disabled=${!canCopy}>Copy</button>
+      </div>
+    </form>
+  </${Dialog}>`;
+}
+
+/** The button that copies a rule to other bots. `onCopy` is false when there's no other bot. */
+const CopyButton = ({ rule, onCopy }) => onCopy && html`
+  <button class="tool" aria-label=${`Copy to other bots: ${rule.text}`} title="Copy to other bots" onClick=${() => onCopy(rule.id)}><${Icon} name="copy" size=${11} /></button>`;
+
 /** What the user chose Always allow for. It can be switched off or removed, but not edited or moved. */
-function Allowed({ rule, bot }) {
+function Allowed({ rule, bot, onCopy }) {
   const { id, text, isOn } = rule;
   return html`<li class=${isOn ? "" : "off"}>
     <input type="checkbox" role="switch" checked=${isOn} aria-label=${`${isOn ? "Turn off" : "Turn on"}: ${text}`}
@@ -91,11 +148,12 @@ function Allowed({ rule, bot }) {
       <span class="rule-text fixed selectable"><${Shown} text=${text} /></span>
       <small>Always allow · ${byline(rule, bot)}</small>
     </div>
+    <${CopyButton} rule=${rule} onCopy=${onCopy} />
     <button class="tool" aria-label=${`Remove: ${text}`} title="Remove" onClick=${() => act("removeRule", { id: bot.id, rule: id })}><${Icon} name="cross" size=${11} /></button>
   </li>`;
 }
 
-function Rule({ rule, bot }) {
+function Rule({ rule, bot, onCopy }) {
   const [editing, setEditing] = useState(false);
   const { id, text, isOn } = rule;
   return html`<li class=${isOn ? "" : "off"}>
@@ -106,6 +164,7 @@ function Rule({ rule, bot }) {
         : html`<button class="rule-text" title="Edit" aria-label=${`Edit rule: ${text}`} onClick=${() => setEditing(true)}>${text}</button>`}
       <div class="rule-meta"><small>${byline(rule, bot)}</small><${KindChoice} rule=${rule} bot=${bot} /></div>
     </div>
+    <${CopyButton} rule=${rule} onCopy=${onCopy} />
     <button class="tool" aria-label=${`Remove rule: ${text}`} title="Remove" onClick=${() => act("removeRule", { id: bot.id, rule: id })}><${Icon} name="cross" size=${11} /></button>
   </li>`;
 }

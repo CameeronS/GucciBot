@@ -820,6 +820,12 @@ pub enum Act {
         rule: String,
         kind: RuleKind,
     },
+    /// Copies these of a bot's rules to the bots in `to`.
+    CopyRules {
+        id: String,
+        rules: Vec<String>,
+        to: Vec<String>,
+    },
     /// Approve or Decline for the change to its rules a bot proposed.
     AnswerProposal {
         yes: bool,
@@ -948,6 +954,10 @@ mod tests {
         assert_eq!(
             read(json!({"do":"setRuleKind", "id":"max", "rule":"r1", "kind":"askFirst"})),
             Act::SetRuleKind { id, rule, kind: RuleKind::AskFirst }
+        );
+        assert_eq!(
+            read(json!({"do":"copyRules", "id":"max", "rules":["r1", "r2"], "to":["w"]})),
+            Act::CopyRules { id: "max".into(), rules: vec!["r1".into(), "r2".into()], to: vec!["w".into()] }
         );
         assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
 

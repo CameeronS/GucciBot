@@ -182,6 +182,7 @@ it up aren't counted, nor is what the user types in T3 Code itself. `core/src/re
 Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
 shows how many are on and opens the list, where the user adds, edits, removes and switches them on and off. Each one
 says who wrote it down and when. Rules count when the bot is about to do something, not with every message.
+The user can copy rules to other bots. Each copy is a rule of its own there, and one the bot has already is left as it is.
 
 Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a menu on each to move it:
 

@@ -35,7 +35,7 @@ function Main({ view: now, open }) {
   const make = () => setAppearance((current) => current ?? nextAppearance(view.bots));
   const cancel = () => setAppearance(null);
   const [leaving, setLeaving] = useState(null);
-  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
+  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
   const active = isMaking ? null : panel;
   const closePanel = () => {
     document.querySelector(".rules-button.open")?.focus();
@@ -128,7 +128,7 @@ function Main({ view: now, open }) {
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
         </div>
         ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
-        ${active === "rules" && html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`}
+        ${active === "rules" && html`<${Rules} key=${bot.id} view=${view} bot=${bot} open=${open} onClose=${closePanel} />`}
         ${active === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
