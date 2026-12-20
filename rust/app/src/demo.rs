@@ -432,7 +432,7 @@ pub fn shots() -> Vec<Shot> {
         let input =
             "command: gh pr create --fill\nfolder: /Users/you/Code/app\nsecrets: [\"GITHUB_TOKEN\"]\ntimeout_seconds: 120";
         let about = "T3Bot runs this with these secrets from the Vault. The bot never sees their values.";
-        let secret = Approval { always: None, ..ask(1, "Potato", t3bot_core::direct::RUN_WITH_SECRETS, input, Some(about)) };
+        let secret = Approval { always: None, ..ask(1, "Potato", "secrets from the Vault", input, Some(about)) };
         shot(
             "approval-secrets",
             "main",

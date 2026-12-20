@@ -281,6 +281,7 @@ impl Bots {
                 // A run with secrets is allowed one at a time, every time.
                 let always = (request.tool != RUN_WITH_SECRETS).then(|| describe(&allowance_for(&request.tool, &request.input)));
                 let Request { id, tool, input, about } = request;
+                let tool = if tool == RUN_WITH_SECRETS { "secrets from the Vault".into() } else { tool };
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
             });
             let approvals = approvals.collect();

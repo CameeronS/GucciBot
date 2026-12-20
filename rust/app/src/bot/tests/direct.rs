@@ -1125,7 +1125,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
 
     world.submit("Deploy with the token");
     let asked = world.wait("the question", |view| !view.agents.approvals.is_empty()).await.agents.approvals[0].clone();
-    assert_eq!((asked.tool.as_str(), asked.always), ("RUN_WITH_SECRETS", None), "only Deny and Allow once");
+    assert_eq!((asked.tool.as_str(), asked.always), ("secrets from the Vault", None), "only Deny and Allow once");
     assert!(asked.input.contains(r#"secrets: ["TOKEN"]"#) && asked.input.contains("echo token $TOKEN"), "{}", asked.input);
     world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Once });
     world.wait("the run", |view| view.can_submit() && last(view) == "Deployed.").await;

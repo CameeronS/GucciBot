@@ -72,7 +72,6 @@ export function VaultSettings() {
   return html`
     <h5>Vault</h5>
     <section>
-      <div class="row about">Secrets such as API keys and passwords for your bots. They’re kept in ${store} on this ${isMac ? "Mac" : "computer"}, and can’t be shown again.</div>
       ${names?.map((name) => editing === name ? form(name) : html`<div class="row" key=${name}>
         <span class="selectable">${name}</span>
         <span class="pair">
@@ -83,7 +82,7 @@ export function VaultSettings() {
       ${editing === "" ? form(null) : html`<div class="row"><span>${names?.length === 0 ? "Nothing yet" : ""}</span>
         <button class="push" disabled=${busy || names === null || editing !== null} onClick=${() => setEditing("")}>Add…</button></div>`}
       ${error && html`<div class="provider-error" role="alert"><span>${error}</span></div>`}
-      <div class="row about">Every bot here that runs on Claude Code or Codex can use them, apart from bots on a team. Each use asks you first.</div>
+      <div class="row about">Secrets such as API keys and passwords for your bots, kept in ${store} on this ${isMac ? "Mac" : "computer"}. They can’t be shown again. Every bot here that runs on Claude Code or Codex can use them, apart from bots on a team. Each use asks you first.</div>
     </section>
     ${forgetting && html`<${Dialog} label=${`Forget ${forgetting}?`} role="alertdialog" onClose=${() => setForgetting(null)}>
       <div class="alert">
