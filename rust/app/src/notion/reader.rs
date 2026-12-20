@@ -10,6 +10,7 @@ const PLAN: &str = "Choose one Notion action for the user's ask. When whole is f
     Use null if unsupported, ambiguous, or missing necessary details. Never invent IDs, links or guest addresses. \
     Use page links or IDs from the request. Search by title if looking for a page by name. \
     Propose a change only when explicitly requested. A new page without under is private. \
+    For createPage, if the user gives only the body, derive a short title from it and keep the body verbatim in text. \
     Dates are YYYY-MM-DD, ranges inclusive. Event times are local YYYY-MM-DDTHH:MM without a zone, or dates for all day. \
     Omitting end means 30 minutes or one day. Omit calendar for the main calendar. Use [] for no guests on creation. \
     For changes include only requested fields, guests replaces the entire list.";
@@ -20,6 +21,7 @@ const READ: &str = "Answer the user's ask briefly in their language in plain wor
     nothing changed. Distinguish finding a page from reading it. Never propose actions.";
 
 const UNCLEAR: &str = "I couldn't work out a single Notion action. Please give more detail about the page or event.";
+const NO_PLAN: &str = "Claude Code didn't return a usable plan for this Notion request.";
 const UNREADABLE: &str = "I couldn't summarize Notion's reply.";
 
 fn now() -> String {
@@ -62,11 +64,12 @@ fn shape(whole: bool) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
+    #[serde(deserialize_with = "Option::deserialize")]
     action: Option<Action>,
 }
 
 fn proposal(value: Value, whole: bool) -> Result<Action, String> {
-    let Plan { action } = serde_json::from_value(value).map_err(|_| UNCLEAR)?;
+    let Plan { action } = serde_json::from_value(value).map_err(|_| NO_PLAN)?;
     let Some(action) = action.filter(|a| whole || a.is_for_selected_pages()) else {
         return Err(if whole { UNCLEAR } else { api::Trouble::NotAllowed.words(false) }.into());
     };
@@ -77,7 +80,7 @@ fn proposal(value: Value, whole: bool) -> Result<Action, String> {
 pub async fn plan(claude: &Claude, ask: &str, whole: bool) -> Result<Action, String> {
     let input = json!({"ask":ask, "now":now(), "whole":whole});
     let read = timeout(Duration::from_secs(180), claude.read_untrusted(PLAN, input.to_string(), &shape(whole))).await;
-    proposal(read.map_err(|_| "Planning the Notion request took too long.")?.map_err(|_| UNCLEAR)?, whole)
+    proposal(read.map_err(|_| "Planning the Notion request took too long.")?.map_err(|_| NO_PLAN)?, whole)
 }
 
 #[derive(Deserialize)]
@@ -124,7 +127,8 @@ mod tests {
         assert!(proposal(page, true).unwrap().is_write());
         assert!(proposal(json!({"action":{"tool":"search", "query":"Trip"}}), false).is_ok());
         assert!(proposal(json!({"action":{"tool":"calendars"}, "extra":"send"}), true).is_err());
-        assert!(proposal(json!({"action":null}), true).is_err());
+        assert_eq!(proposal(json!({"action":null}), true).unwrap_err(), UNCLEAR);
+        assert_eq!(proposal(json!({}), true).unwrap_err(), NO_PLAN);
         assert!(!shape(false).to_string().contains("createPage"));
     }
 

@@ -6,6 +6,8 @@ use crate::{
 use guccibot_core::brain::Kind;
 use std::rc::Rc;
 
+const RETRY: &str = "Say “retry Notion” or type /notion retry.";
+
 pub(super) enum Request {
     Pending(Retry),
     Dropped(Retry),
@@ -25,13 +27,17 @@ pub(super) fn wants_change(text: &str) -> bool {
 }
 
 impl Bots {
-    pub(super) fn dropped_notion(&self) {
+    fn keep_notion_for_retry(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        if let Some(Request::Pending(ask)) = &mut state.notion_request {
-            state.notion_request = Some(Request::Dropped(ask.clone()));
-            let notice = "Notion request stopped before it was sent. Say “retry Notion” or type /notion retry.";
-            state.add_line(Kind::Found, notice, vec![]);
-            self.changed.notify_one();
+        let Some(Request::Pending(ask)) = &state.notion_request else { return false };
+        state.notion_request = Some(Request::Dropped(ask.clone()));
+        true
+    }
+
+    pub(super) fn dropped_notion(&self) {
+        if self.keep_notion_for_retry() {
+            let notice = format!("Notion request stopped before it was sent. {RETRY}");
+            self.change().add_line(Kind::Found, &notice, vec![]);
         }
     }
 
@@ -57,8 +63,10 @@ impl Bots {
             }
             proposal.execute(&self.setup.notion, &reader, || self.now().current() == bot).await
         };
-        let answer = run.await.unwrap_or_else(|why| why);
-        self.dropped_notion();
+        let answer = match run.await {
+            Err(why) if self.keep_notion_for_retry() => format!("{why} {RETRY}"),
+            Ok(answer) | Err(answer) => answer,
+        };
         self.notion_answer(bot, &answer, aloud);
     }
 

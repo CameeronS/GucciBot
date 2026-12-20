@@ -90,6 +90,23 @@ async fn an_unclear_slash_request_gets_one_reply_and_can_be_retried() {
 }
 
 #[tokio::test]
+async fn a_failed_reader_does_not_blame_the_request_or_show_private_errors() {
+    let (world, server, _) = connected().await;
+    write(
+        world.folder.path().join("plan"),
+        json!({"type":"result","subtype":"error","is_error":true,"result":"private-error-123"}).to_string(),
+    );
+    let before = world.view().lines.len();
+    let view = world.say("/notion try create a page that says test").await;
+    assert_eq!(view.lines.len() - before, 2);
+    assert!(last(&view).contains("Claude Code"));
+    assert!(last(&view).contains("/notion retry"));
+    assert!(!last(&view).contains("private-error-123"));
+    assert!(view.notion.is_none());
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
 async fn retry_after_planning_fails_uses_the_complete_order_without_rerunning_the_brain() {
     let (world, server, _) = connected().await;
     world.answer(|_, _| done("I'll write it.\n(notion) Create Trip with Pack boots."));
@@ -125,7 +142,8 @@ async fn a_missing_order_can_be_retried_but_an_uncertain_write_requires_a_check_
     world.wait("call", |v| v.phase == Phase::Listening).await;
     world.pretend.say("Create a Notion page listing 30 thread names and poteto-mode skills.");
     world.pretend.quiet(5).await;
-    world.wait("missing order", |v| v.phase == Phase::Listening && last(v).contains("/notion")).await;
+    let stopped = world.wait("missing order", |v| v.phase == Phase::Listening && last(v).contains("/notion")).await;
+    assert!(last(&stopped).contains("stopped before it was sent"));
     let order = format!("Let me try again.\n(notion) Create a page called Threads with {names}");
     world.answer(move |_, _| done(&order));
     world.pretend.say("Retry Notion.");
