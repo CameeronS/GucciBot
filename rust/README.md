@@ -98,7 +98,7 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - GucciBot starts Antigravity with the terminal sandbox enabled and default customizations disabled via
   `--sandbox --include-default-customizations=false`. Antigravity controls which operations require a request.
   Review its permissions before scheduling tasks. GucciBot asks for each native request it receives unless
-  you denied it or chose **Never allow**. ACP has no separate tool-free permission check here, so checks that
+  you denied it or chose **Read-only**. ACP has no separate tool-free permission check here, so checks that
   need one fall back to a prompt. Antigravity can retain session history, including rounds.
 - GucciBot shares only the current conversation's tools through an authenticated loopback HTTP endpoint.
   The endpoint closes with the session. To check a live account with Gemini Neon Medium, run
@@ -112,24 +112,12 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   permissions.
 - A bot may use those tools and the web. When approval is required, the window shows the whole request with **Deny**,
   **Allow once** and, when available, **Always allow**. Answers are clicks only: a spoken yes couldn't say which command it's for.
-- A gate sees each request first (`core/src/permissions.rs`, `app/src/bot/permissions.rs`). It goes by **Settings →
-  General → Computer**: **Ask every time** (the default), **Always allow** or **Never allow**. A check asks the bot's own
-  agent, with no tools and nothing kept (Claude Code with haiku, Codex with low effort, about 3 and 5 seconds), when the
-  choice is Always allow, the request matches one the user always allows, or the bot has an Allow automatically rule.
-  It reads the bot's rules by kind, lets routine things through, asks about the rest, blocks what's clearly harmful or
-  what a rule forbids, and names the Ask first and Allow automatically rules that cover the request. It's a model's
-  judgment, not a guarantee, so a check that fails, takes over 20 seconds or names a rule that isn't there asks the
-  user. An Ask first rule always asks. Publishing requires **Allow once**, even with a saved permission or rule.
-  For other actions, a matching allowance applies unless the check blocks the action. In that case GucciBot asks.
-  Without a match, Ask every time asks and Always allow follows the check. `decide` has the
-  whole order. While the gate decides, the user sees nothing and the bot isn't said to wait for them.
+- GucciBot checks requests against [local permissions](#local-permissions) and the bot's rules.
 - In chat, **Deny** tells the agent not to try the same again, and the gate denies anything like it until the user writes to the
   bot again. **Always allow** saves the request's command by its program and subcommand, such as `git status`, or exactly
   as it is when it does more than one thing.
-- With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
-  can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
-  still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
-  that passes calls on.
+- GucciBot disables Codex's native shell. A bot can call `run_command` through GucciBot even when
+  T3 Code is offline. The command runs on your computer, outside the provider's sandbox.
 - Type `/` at the start of a chat message to pick a skill available to that bot. GucciBot sends the instructions
   with your message. The chat shows only what you typed. Messages to threads, paths, and unknown commands
   go through unchanged. See [Skills and routines](#skills-and-routines).
@@ -285,7 +273,7 @@ again: no command gives one back.
   Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
   chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
   with its exit code. It stops after 120 seconds, or up to 600 if the bot asks, and when the turn stops.
-- Shell commands always need **Allow once** in a private bot's chat. No saved rule can automate them.
+- Shell commands that use Vault secrets always need **Allow once** in a private bot's chat. No saved rule can automate them.
 - To automate a read, open the bot on its home computer and choose **Settings → Vault → Add destination**.
   Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
   any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
@@ -340,10 +328,35 @@ For an authenticated task, select an approved **Vault** destination in the Round
 before starting the task and passes the redacted response to the bot. A changed or revoked destination,
 a redirect or a request that needs further approval pauses the Round.
 
+### Local permissions
+
+**Full access** can run arbitrary code with your account's access to files and the network.
+Only use it with trusted skills and inputs. A starting folder sets the working directory for managed
+commands. It does not restrict which files they can access. Commands can specify another directory.
+
+Choose a default in **Settings → General → Commands and actions**. The bot's **Rules** panel can
+override that default. A task Round can override both, even if the inherited mode is **Read-only**.
+Existing settings retain their behavior. Ask every time is now Supervised, Always allow is Auto,
+and Never allow is Read-only.
+
+| Mode | How GucciBot handles requests |
+| --- | --- |
+| Supervised | Asks unless a saved permission or an automatic rule applies. This is the default. |
+| Auto | A model checks the request and can allow it, ask you, or block it. |
+| Auto-accept edits | Approves recognized file edit tools. Shell commands follow Supervised rules. |
+| Full access | Approves commands and edits without routine checks. |
+| Read-only | Denies commands and file changes sent to GucciBot for approval. |
+
+GucciBot asks before recognized publishing actions unless you opted in for that Round.
+It checks command text and can miss actions inside scripts. **Ask first** rules take precedence
+over automatic approval. A model interprets those rules. An inconclusive check requires approval.
+Vault grants, access to T3 Code threads, and Antigravity's native permissions remain separate.
+Open **Rules → Round history** to see recent reports for the bot. Older reports remain in chat.
+
 ### Skills and routines
 
 A bot runs installed and saved skills directly in chat or in a Round. It starts a T3 Code thread only if
-you ask it to. For skills that need shell commands, choose Claude Code or Gemini (Antigravity) under **Run bots with**.
+you ask it to. Local runners can call `run_command` to run a script.
 
 1. In the bot's chat, describe a workflow or point to a task it just finished. Say "Save this as your morning-report skill."
 2. Check the instructions for secrets. Click **Approve** to save the skill for this bot only. Team membership makes no difference.
@@ -370,7 +383,7 @@ You can add details after the command, as in `/free-disk-space report only`, or 
 `~/.claude/skills`, `~/.codex/skills`, or `~/.gemini/skills` for the chosen runner. Antigravity also checks
 installed plugins under `config/plugins` in the Gemini and T3 profile folders. All runners then try `~/.agents/skills`. The file
 must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
-separate session. Codex still has no shell. Changing runners requires reviewing and saving the task again
+separate session. Changing runners requires reviewing and saving the task again
 to use the new runner.
 
 Choose what a task can do in T3 Code under **T3 Code**. The round card shows your choice.
@@ -398,9 +411,11 @@ Saving the round allows it to continue threads without asking each time. The che
 one. The run stops and the round pauses if the task doesn't cover the thread or the model, or an Ask
 first rule matches.
 
-Scheduling grants no command permissions. The same computer setting, saved permissions, and Ask first
-rules apply. When a command needs approval, the Round waits up to an hour for you to click an answer.
-Publishing always requires **Allow once**. Neither a chat reply nor a skill can approve it.
+A task inherits its bot's [local permissions](#local-permissions) unless you select a different mode.
+When a command needs approval, the Round waits up to an hour for you to click an answer.
+Choose **Stop the run if approval is needed** to pause the Round immediately instead.
+To let this task publish, enable **Allow recognized publishing commands without approval**.
+A skill or chat reply cannot grant this permission.
 **Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
 ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.
 

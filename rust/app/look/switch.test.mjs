@@ -32,6 +32,47 @@ function drive(steps, activity) {
   });
   const settle = () => new Promise((done) => setTimeout(done, 100));
   (async () => {
+    if (window.demo.name === "permissions") {
+      const actions = [];
+      console.log = (name, data) => actions.push({ name, data });
+      const choose = async (control, value) => {
+        control.value = value;
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+        await settle();
+      };
+      if (window.demo.open === "settings") {
+        const select = await wait('select[aria-label="Commands and actions"]');
+        await choose(select, "fullAccess");
+        return { options: [...select.options].map((o) => o.textContent), action: actions.find((a) => a.name === "chooseComputer") };
+      }
+      if (window.demo.open === "rules") {
+        const select = await wait(".bot-access select");
+        await choose(select, "alwaysAllow");
+        await choose(select, "");
+        return { actions: actions.filter((a) => a.name === "chooseBotComputer"), history: document.querySelector('[aria-label="Round history"]').innerText };
+      }
+      const mode = await wait(".task-access select");
+      const initial = mode.value;
+      const consent = await wait(".round-consent input[required]");
+      consent.click();
+      await settle();
+      await choose(mode, "autoAcceptEdits");
+      const reset = !consent.checked;
+      const folder = document.querySelector(".task-access input");
+      folder.value = navigator.platform.startsWith("Win") ? "C:/work" : "/work";
+      folder.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      for (const box of document.querySelectorAll(".task-access input[type=checkbox]")) {
+        box.click();
+        await settle();
+      }
+      consent.click();
+      await settle();
+      const sheet = document.querySelector("dialog");
+      const overflow = sheet.scrollWidth > sheet.clientWidth;
+      document.querySelector(".round-actions .default").click();
+      return { initial, reset, overflow, access: actions.find((a) => a.name === "saveRound")?.data.access };
+    }
     if (activity) {
       await wait("nav .bot");
       return [...document.querySelectorAll("nav .bot")].map((row) => ({
@@ -101,6 +142,16 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (open?.permissions) {
+        demo.name = "permissions";
+        demo.open = open.permissions;
+        demo.view = structuredClone(view);
+        demo.view.agents.runner = "codex";
+        demo.view.roundHistory = [{ when: "2026-03-26T14:00:00Z", task: "Check disk", result: "Space available" }];
+        const bot = demo.view.bots.find((bot) => bot.id === view.current);
+        bot.rounds = [{ id: "sample", name: "Check disk", source: { task: "Check disk space" }, runner: "Codex",
+          next: 10000, minutes: 60, access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
+      }
       if (open?.live) {
         demo.name = "live";
         demo.view = structuredClone(view);
@@ -257,4 +308,24 @@ test("Gemini appears in Settings and asks for Antigravity consent on scheduled t
   assert.equal(settings.overflow, false);
   const consent = await run({ open: "roundAdd", runner, steps: ['.round-editor [aria-label="Round type"] label:last-child'] });
   assert.match(consent, /Allow unattended runs with local Antigravity/);
+});
+
+test("Rules shows Round reports and can set or clear a bot override", { skip }, async () => {
+  const { actions, history } = await run({ open: { permissions: "rules" }, width: 400 });
+  assert.match(history, /2026.*Check disk.*Space available/s);
+  assert.deepEqual(actions, ["alwaysAllow", null].map((computer) => ({ name: "chooseBotComputer", data: { id: view.current, computer } })));
+});
+
+test("editing Round permissions resets consent and saves task access", { skip }, async () => {
+  assert.deepEqual(await run({ open: { permissions: "roundEdit" }, width: 400 }), {
+    initial: "neverAllow", reset: true, overflow: false,
+    access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true },
+  });
+});
+
+test("Settings offers all command modes and sends the selected default", { skip }, async () => {
+  assert.deepEqual(await run({ open: { permissions: "settings" } }), {
+    options: ["Full access", "Auto", "Auto-accept edits", "Supervised", "Read-only"],
+    action: { name: "chooseComputer", data: { computer: "fullAccess" } },
+  });
 });
