@@ -939,6 +939,20 @@ Or tell me another."
     let wrong = orders::read("(ask Which database? | Postgres)", true);
     assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(ask Which database? | Postgres)"));
     assert!(orders::read("(ask Which database? | Postg", false).orders.is_empty());
+    let told = brain::instructions("");
+    assert!(told.contains("\n(ask QUESTION | OPTION | OPTION)\n") && told.contains("(ask several: QUESTION"));
+}
+
+#[tokio::test]
+async fn the_users_answer_is_told_to_the_bot_and_shown_as_a_note() {
+    let server = TestServer::start().await;
+    let answer = "The user answered your question “Which database?”: SQLite.";
+    bot(&server).hear(answer, "GucciBot", Heard::Question, |_| ()).await.unwrap();
+    let told = messages(&server).pop().unwrap();
+    assert_eq!(told, format!("[The user's answer]\n{answer}"));
+    let lines = brain::lines(&[message("user", "r", &told), message("assistant", "r", "Thanks.")], |_| vec![]);
+    assert_eq!(texts(&lines), [answer, "Thanks."]);
+    assert_eq!(lines[0].kind, Kind::Note);
 }
 
 #[tokio::test]
