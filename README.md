@@ -102,6 +102,36 @@ return to each bot's local voice. **Edit** lets you change the voice ID, replace
 **Forget key**. If streaming fails, T3Bot uses local speech and shows the problem in Settings.
 Choose **Retry** to re-enable streaming.
 
+### Use Gmail
+
+Your bots can look things up in your Gmail and write emails for you to send. Claude Code has to be installed and signed
+in, because it reads the mail. The mail it reads goes to Anthropic, under your Claude plan.
+
+**The sign-in hasn't been tried with a real Google account yet.** It's only been tested against a stand-in for Google.
+
+Make your own Google client first. You do this once:
+
+1. Create a project in the [Google Cloud console](https://console.cloud.google.com/projectcreate).
+2. Turn on the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) for that project.
+3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Enter a name and
+   your email address, and choose **External**.
+4. Under **Audience**, choose **Publish app**, so that it says **In production**. In **Testing**, Google ends the sign-in
+   after seven days.
+5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file. Keep that file to yourself,
+   and out of any repository.
+6. In T3Bot, open **Settings → General → Gmail**, choose **Connect…** and pick the file. Your browser opens.
+7. Google warns that it hasn't verified the app, because it's your own. Choose **Advanced**, go on to it, and allow both
+   reading and sending.
+
+T3Bot keeps the sign-in in macOS Keychain or Windows Credential Manager. It doesn't need the file again.
+
+Then ask a bot: "What did Anna write about Friday?" or "Tell Anna I'll be there at ten." The answer appears in the chat.
+An email appears there with its recipients, subject and message, and only goes out when you click **Send**. To change it, ask
+for another one. T3Bot can't archive, label or delete mail.
+
+To hear about new mail, add an address, a domain or a kind of mail under **Gmail** in Settings. T3Bot looks every four minutes
+while it runs, and only for what you added. Answers, unsent emails and new mail are gone when you quit T3Bot.
+
 ### Hands-free calls
 
 Click the **Hands-free** phone beside the bot’s name to start a call while keeping the chat open.
