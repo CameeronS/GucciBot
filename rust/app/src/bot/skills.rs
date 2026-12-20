@@ -1,7 +1,8 @@
 #[cfg(feature = "direct")]
 use std::sync::{Arc, Mutex};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
@@ -87,43 +88,78 @@ pub(super) struct Skill {
     pub text: String,
 }
 
+enum Source<'a> {
+    Saved(&'a Saved),
+    Installed(PathBuf),
+}
+
+impl Source<'_> {
+    fn owned(&self) -> bool {
+        matches!(self, Self::Saved(Saved { owner: Some(_), .. }))
+    }
+
+    fn body(&self, name: &str) -> Result<Cow<'_, str>, String> {
+        match self {
+            Self::Saved(skill) => Ok(Cow::Borrowed(&skill.body)),
+            Self::Installed(file) => {
+                read_body(file, name)?.map(Cow::Owned).ok_or_else(|| format!("Couldn’t find {name}/SKILL.md."))
+            }
+        }
+    }
+}
+
 pub(super) struct Shelf {
     bot: String,
     on_team: bool,
     runner: Option<&'static str>,
     library: Library,
     home: PathBuf,
+    folder: PathBuf,
 }
 
 impl Shelf {
-    pub fn new(bot: String, on_team: bool, runner: Option<&'static str>, library: Library, home: PathBuf) -> Self {
-        Self { bot, on_team, runner, library, home }
+    pub fn new(
+        bot: String, on_team: bool, runner: Option<&'static str>, library: Library, home: PathBuf, folder: PathBuf,
+    ) -> Self {
+        Self { bot, on_team, runner, library, home, folder }
+    }
+
+    fn inventory(&self) -> BTreeMap<String, Source<'_>> {
+        let roots = self.runner.into_iter().flat_map(|runner| skill_roots(&self.home, &self.folder, runner));
+        self.library.inventory(roots)
     }
 
     fn connections(&self) -> Connections {
         let mut list = Connections::default();
-        if let Some(runner) = self.runner {
-            list.private = installed_skills(&self.home, runner);
-            list.private.retain(|skill| !self.library.saved.contains_key(&skill.name));
+        for (name, source) in self.inventory() {
+            let enabled = self.library.enabled(&self.bot, &name, self.on_team);
+            if source.owned() && !enabled {
+                continue;
+            }
+            let Ok(body) = source.body(&name) else { continue };
+            let skill = RoundSkill { name, description: skill_description(&body) };
+            if source.owned() {
+                list.owned.push(skill);
+            } else {
+                if enabled {
+                    list.enabled.insert(skill.name.clone());
+                }
+                list.private.push(skill);
+            }
         }
-        for (name, skill) in &self.library.saved {
-            let target = match &skill.owner {
-                Some(owner) if *owner == self.bot => &mut list.owned,
-                Some(_) => continue,
-                None => &mut list.private,
-            };
-            target.push(RoundSkill { name: name.clone(), description: skill_description(&skill.body) });
-        }
-        list.private.sort_by(|a, b| a.name.cmp(&b.name));
-        let enabled = list.private.iter().filter(|skill| self.library.enabled(&self.bot, &skill.name, self.on_team));
-        list.enabled = enabled.map(|skill| skill.name.clone()).collect();
         list
     }
 
     pub fn find(&self, name: &str, loosely: bool) -> Result<Option<Skill>, String> {
-        let found = self.exactly(name)?;
-        if found.is_some() || !loosely {
-            return Ok(found);
+        if !valid(name) {
+            return Ok(None);
+        }
+        let inventory = self.inventory();
+        if let Some(source) = inventory.get(name) {
+            return self.resolve(name, source).map(Some);
+        }
+        if !loosely {
+            return Ok(None);
         }
         fn words(name: &str) -> BTreeSet<&str> {
             name.split(['-', '_']).filter(|word| !word.is_empty()).collect()
@@ -132,37 +168,31 @@ impl Shelf {
         if wanted.is_empty() {
             return Ok(None);
         }
-        let mut matches = self.connections().usable().into_iter().filter(|skill| wanted.is_subset(&words(&skill.name)));
-        match (matches.next(), matches.next()) {
-            (Some(only), None) => self.exactly(&only.name),
-            _ => Ok(None),
-        }
+        let mut matches = inventory
+            .iter()
+            .filter(|(name, _)| wanted.is_subset(&words(name)))
+            .filter_map(|(name, source)| self.resolve(name, source).ok());
+        Ok(match (matches.next(), matches.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        })
     }
 
-    fn exactly(&self, name: &str) -> Result<Option<Skill>, String> {
-        if !valid(name) {
-            return Ok(None);
+    fn resolve(&self, name: &str, source: &Source<'_>) -> Result<Skill, String> {
+        if !self.library.enabled(&self.bot, name, self.on_team) {
+            return Err(if source.owned() {
+                format!("The /{name} skill isn’t available to this bot.")
+            } else {
+                format!("Enable /{name} for this bot in Connect apps under Private skills.")
+            });
         }
-        let is_enabled = self.library.enabled(&self.bot, name, self.on_team);
-        let disabled = || format!("Enable /{name} for this bot in Connect apps under Private skills.");
-        let text = if let Some(skill) = self.library.saved.get(name) {
-            if !is_enabled {
-                return Err(match skill.owner {
-                    Some(_) => format!("The /{name} skill isn’t available to this bot."),
-                    None => disabled(),
-                });
-            }
-            format!("\n\nUse the /{name} skill:\n{}", skill.body)
-        } else {
-            let Some(runner) = self.runner else { return Ok(None) };
-            let Some((file, body)) = read_skill(&self.home, runner, name)? else { return Ok(None) };
-            if !is_enabled {
-                return Err(disabled());
-            }
-            format!("\n\nUse the skill in {}:\n{body}", file.display())
+        let body = source.body(name)?;
+        let text = match source {
+            Source::Saved(_) => format!("\n\nUse the /{name} skill:\n{body}"),
+            Source::Installed(file) => format!("\n\nUse the skill in {}:\n{body}", file.display()),
         };
         let note = if self.runner == Some("Codex") { MANAGED_SHELL } else { "" };
-        Ok(Some(Skill { name: name.into(), text: format!("{note}{text}") }))
+        Ok(Skill { name: name.into(), text: format!("{note}{text}") })
     }
 }
 
@@ -245,12 +275,11 @@ impl Bot {
             let available = {
                 let state = bots.now();
                 state.current() == bot
-                    && match state.skills.saved.get(&name) {
-                        Some(skill) => skill.owner.is_none(),
-                        None => state
-                            .task_runner()
-                            .is_some_and(|runner| matches!(read_skill(&bots.setup.home, runner, &name), Ok(Some(_)))),
-                    }
+                    && bots
+                        .shelf(&state, &bot)
+                        .inventory()
+                        .get(&name)
+                        .is_some_and(|source| !source.owned() && source.body(&name).is_ok())
             };
             _ = send.send(if available {
                 bots.change_skills(|skills| {
@@ -277,7 +306,14 @@ impl Bots {
     }
 
     pub(super) fn shelf(&self, state: &State, id: &str) -> Shelf {
-        Shelf::new(id.into(), state.on_team(id), state.task_runner(), state.skills.clone(), self.setup.home.clone())
+        Shelf::new(
+            id.into(),
+            state.on_team(id),
+            state.task_runner(),
+            state.skills.clone(),
+            self.setup.home.clone(),
+            self.setup.folder(id),
+        )
     }
 
     fn check_name(&self, speaker: &str, name: &str) -> Result<bool, String> {
@@ -288,11 +324,10 @@ impl Bots {
         if saved == Some(true) {
             return Ok(true);
         }
-        let installed = ["Claude Code", "Codex", "Antigravity"]
-            .into_iter()
-            .flat_map(|runner| skill_roots(&self.setup.home, runner))
-            .any(|root| root.join(name).exists());
-        if saved.is_some() || installed {
+        let folder = self.setup.folder(speaker);
+        let roots =
+            ["Claude Code", "Codex", "Antigravity"].into_iter().flat_map(|runner| skill_roots(&self.setup.home, &folder, runner));
+        if self.now().skills.inventory(roots).contains_key(name) {
             return Err(format!("A skill named /{name} already exists. Choose another name."));
         }
         Ok(false)
@@ -346,48 +381,67 @@ pub(super) fn command(task: &str) -> Option<(String, bool)> {
     Some((name.split_whitespace().collect::<Vec<_>>().join("-"), loosely))
 }
 
-fn skill_roots(home: &Path, runner: &str) -> Vec<PathBuf> {
+fn skill_roots(home: &Path, folder: &Path, runner: &str) -> Vec<PathBuf> {
     let mut roots = vec![];
-    match runner {
-        "Claude Code" => roots.push(home.join(".claude/skills")),
-        "Codex" => roots.push(home.join(".codex/skills")),
-        "Antigravity" => {
-            roots.push(home.join(".gemini/skills"));
-            let plugins = |path| {
-                let mut folders: Vec<_> =
-                    fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path().join("skills")).collect();
-                folders.sort();
-                folders
-            };
-            roots.extend(plugins(home.join(".gemini/config/plugins")));
-            #[cfg(feature = "direct")]
-            if std::env::var_os("GUCCIBOT_ANTIGRAVITY").is_none()
-                && home == guccibot_core::place::home()
-                && let Ok(Some(profile)) = guccibot_core::direct::antigravity::profile()
-            {
-                roots.extend(plugins(profile.join("config/plugins")));
+    for base in [folder, home] {
+        match runner {
+            "Claude Code" => roots.push(base.join(".claude/skills")),
+            "Codex" => roots.push(base.join(".codex/skills")),
+            "Antigravity" => {
+                roots.push(base.join(".gemini/skills"));
+                let plugins = |path| {
+                    let mut folders: Vec<_> =
+                        fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path().join("skills")).collect();
+                    folders.sort();
+                    folders
+                };
+                roots.extend(plugins(base.join(".gemini/config/plugins")));
+                #[cfg(feature = "direct")]
+                if std::env::var_os("GUCCIBOT_ANTIGRAVITY").is_none()
+                    && base == home
+                    && home == guccibot_core::place::home()
+                    && let Ok(Some(profile)) = guccibot_core::direct::antigravity::profile()
+                {
+                    roots.extend(plugins(profile.join("config/plugins")));
+                }
             }
+            _ => {}
         }
-        _ => {}
+        roots.push(base.join(".agents/skills"));
     }
-    roots.push(home.join(".agents/skills"));
     roots
 }
 
-fn read_skill(home: &Path, runner: &str, name: &str) -> Result<Option<(PathBuf, String)>, String> {
-    find_skill(&skill_roots(home, runner), name)
-}
-
-fn find_skill(roots: &[PathBuf], name: &str) -> Result<Option<(PathBuf, String)>, String> {
-    if !valid(name) {
-        return Err("Use a skill name like free-disk-space.".into());
+impl Library {
+    fn inventory(&self, roots: impl IntoIterator<Item = PathBuf>) -> BTreeMap<String, Source<'_>> {
+        let mut skills: BTreeMap<_, _> = self.saved.iter().map(|(name, skill)| (name.clone(), Source::Saved(skill))).collect();
+        let mut visited = BTreeSet::new();
+        for root in roots {
+            let Ok(canonical_root) = root.canonicalize() else { continue };
+            let mut queue = VecDeque::from([root]);
+            while let Some(folder) = queue.pop_front() {
+                let Ok(canonical_folder) = folder.canonicalize() else { continue };
+                if !canonical_folder.starts_with(&canonical_root) || !visited.insert(canonical_folder) {
+                    continue;
+                }
+                let Ok(entries) = fs::read_dir(folder) else { continue };
+                let mut dirs: Vec<_> =
+                    entries.flatten().map(|entry| entry.path()).filter(|path| !path.ends_with(".git") && path.is_dir()).collect();
+                dirs.sort();
+                for dir in dirs {
+                    let file = dir.join("SKILL.md");
+                    if !file.exists() {
+                        queue.push_back(dir);
+                        continue;
+                    }
+                    if let Some(name) = dir.file_name().and_then(|part| part.to_str()).filter(|name| valid(name)) {
+                        skills.entry(name.to_ascii_lowercase()).or_insert(Source::Installed(file));
+                    }
+                }
+            }
+        }
+        skills
     }
-    for root in roots {
-        let file = root.join(name).join("SKILL.md");
-        let Some(body) = read_body(&file, name)? else { continue };
-        return Ok(Some((file, body)));
-    }
-    Ok(None)
 }
 
 fn read_body(file: &Path, name: &str) -> Result<Option<String>, String> {
@@ -422,26 +476,6 @@ fn project_skill(file: &Path) -> Result<(String, String), String> {
         body.push_str(&format!("\n\nRun relative commands in {}.", root.display()));
     }
     Ok((name.into(), body))
-}
-
-fn installed_skills(home: &Path, runner: &str) -> Vec<RoundSkill> {
-    let mut names = BTreeSet::new();
-    let roots = skill_roots(home, runner);
-    for root in &roots {
-        let Ok(entries) = fs::read_dir(root) else { continue };
-        for entry in entries.flatten() {
-            if let Ok(name) = entry.file_name().into_string() {
-                names.insert(name.to_ascii_lowercase());
-            }
-        }
-    }
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let (_, body) = find_skill(&roots, &name).ok()??;
-            Some(RoundSkill { name, description: skill_description(&body) })
-        })
-        .collect()
 }
 
 fn skill_description(body: &str) -> String {
