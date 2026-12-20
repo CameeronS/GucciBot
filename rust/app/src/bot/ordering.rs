@@ -200,6 +200,9 @@ impl Bots {
                         this.ask_for_secret(&speaker, name, why);
                     }
                     Order::Ask(question) => {
+                        if this.restarts_of(&speaker) != before || this.now().view.roster.get(&speaker).is_none() {
+                            continue;
+                        }
                         if this.now().view.question.is_some() {
                             let why =
                                 format!("(ask {}) wasn't carried out. The user answers one question at a time.", question.text);
