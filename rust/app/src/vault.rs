@@ -42,6 +42,10 @@ pub struct System {
 }
 
 impl System {
+    fn problem(&self, reason: &'static str) -> &'static str {
+        if reason == FAILED { self.problem } else { reason }
+    }
+
     fn item(&self) -> Item {
         Item { service: self.service.clone(), account: self.account.into(), target: self.service.clone() }
     }
@@ -49,15 +53,15 @@ impl System {
 
 impl Vault for System {
     fn read(&self) -> Result<Vec<u8>, &'static str> {
-        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|_| self.problem)
+        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|reason| self.problem(reason))
     }
 
     fn write(&self, key: &[u8]) -> Result<(), &'static str> {
-        store::write(&self.item(), key).map_err(|_| self.problem)
+        store::write(&self.item(), key).map_err(|reason| self.problem(reason))
     }
 
     fn delete(&self) -> Result<(), &'static str> {
-        store::delete(&self.item()).map_err(|_| self.problem)
+        store::delete(&self.item()).map_err(|reason| self.problem(reason))
     }
 }
 
@@ -300,22 +304,32 @@ mod store {
     /// errSecItemNotFound
     const NOT_FOUND: i32 = -25300;
 
+    fn failure(operation: &str, code: i32) -> &'static str {
+        log::warn!("Keychain {operation} failed with OSStatus {code}");
+        match code {
+            -128 | -25293 => "Keychain access wasn't granted. Try again and allow access when macOS asks.",
+            -25308 => "Keychain needs permission. Unlock your login keychain and try again.",
+            -25291 => "Keychain is unavailable. Check your login keychain and try again.",
+            _ => FAILED,
+        }
+    }
+
     /// Without kSecAttrSynchronizable, an item never goes to iCloud.
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
         match passwords::get_generic_password(&item.service, &item.account) {
             Ok(value) => Ok(Some(value)),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(_) => Err(FAILED),
+            Err(error) => Err(failure("read", error.code())),
         }
     }
 
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
-        passwords::set_generic_password(&item.service, &item.account, value).map_err(|_| FAILED)
+        passwords::set_generic_password(&item.service, &item.account, value).map_err(|error| failure("write", error.code()))
     }
 
     pub fn delete(item: &Item) -> Result<(), &'static str> {
         match passwords::delete_generic_password(&item.service, &item.account) {
-            Err(error) if error.code() != NOT_FOUND => Err(FAILED),
+            Err(error) if error.code() != NOT_FOUND => Err(failure("delete", error.code())),
             _ => Ok(()),
         }
     }
@@ -327,7 +341,7 @@ mod store {
         match search.search() {
             Ok(found) => Ok(found.iter().filter_map(|item| item.simplify_dict()?.remove("acct")).collect()),
             Err(error) if error.code() == NOT_FOUND => Ok(vec![]),
-            Err(_) => Err(FAILED),
+            Err(error) => Err(failure("list", error.code())),
         }
     }
 }

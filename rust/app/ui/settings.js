@@ -277,6 +277,7 @@ function Notion({ bot }) {
       if (token.current) token.current.value = "";
       setStatus(await result);
     } catch (reason) {
+      if (next === "off") setStatus(null);
       setError(typeof reason === "string" ? reason : "Couldn’t update Notion access.");
     } finally {
       setBusy(false);
@@ -297,7 +298,7 @@ function Notion({ bot }) {
         ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
       </div>
       <p class="row about">Try “Find the launch plan in Notion” in chat or by voice. Once connected, this bot reads Notion automatically. Claude Code uses the results to answer with tools disabled.</p>
-      <p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>
+      ${status && html`<p class="row about">${(connected ? status : mode) === "selected" ? "Selected pages and their subpages are read-only." : "You approve each change in chat before this bot writes to Notion."}</p>`}
       <p class="row about">This connection isn’t a sandbox. Commands, T3 threads, external agents and other bots can independently access or relay data, including through shared history.</p>
       ${status === "off" && html`
         <${Choice} label="Connect to" value=${mode} shown=${notionModes[mode]} disabled=${busy}
