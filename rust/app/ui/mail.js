@@ -90,6 +90,8 @@ function Draft({ id, note, isReady, onClose }) {
     watcher.observe(written.current);
     return () => watcher.disconnect();
   }, []);
+  // The second click of a double-click was meant for what was here before, such as a dialog that closed.
+  const send = (event) => event.detail < 2 && act("sendMail", { id });
   return html`<section class="approval" aria-label=${titles[stage.is]}>
     <${Head} title=${titles[stage.is]} onClose=${!canSend && stage.is !== "sending" && onClose} />
     ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
@@ -102,7 +104,7 @@ function Draft({ id, note, isReady, onClose }) {
     ${canSend && html`<div class="answers">
       ${isLong && !isRead && html`<small>Read to the end to send it</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${onClose}>Discard</button>
-      <button type="button" class="push large default" disabled=${!isReady || !isRead} onClick=${() => act("sendMail", { id })}>${stage.is === "failed" ? "Try again" : "Send"}</button>
+      <button type="button" class="push large default" disabled=${!isReady || !isRead} onClick=${send}>${stage.is === "failed" ? "Try again" : "Send"}</button>
     </div>`}
   </section>`;
 }
