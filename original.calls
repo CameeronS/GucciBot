@@ -1,0 +1,1 @@
+{"name": "t3_thread_launch", "arguments": {"projectId": "demo", "title": "[Potato] Fix slash menu keyboard navigation", "message": "Fix slash menu keyboard navigation in Demo. Identify the issue, implement the fix, and run relevant regression tests. Report when the work is ready for push approval. Do not push.", "model": "claude-opus-5-5", "effort": "high", "speed": "standard"}}
