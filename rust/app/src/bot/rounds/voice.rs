@@ -5,7 +5,7 @@ use crate::view::Phase;
 use guccibot_core::{
     brain::Kind,
     roster::Profile,
-    rounds::{Round, Source, Threads},
+    rounds::{Round, Source, Threads, Weekday},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,23 +20,70 @@ pub(in crate::bot) struct Proposal {
 #[derive(Clone, Debug, PartialEq)]
 enum Command {
     Save(Option<Box<Round>>, String, Source, Threads, u32),
+    Weekly { round: Box<Round>, runner: String },
     Switch(Box<Round>, bool),
     Remove(Box<Round>),
     Run(Box<Round>),
 }
 
+struct WeeklySkill {
+    day: Weekday,
+    task: String,
+}
+
+impl WeeklySkill {
+    fn parse(words: &str) -> Option<Self> {
+        let (every, rest) = words.trim().split_once(char::is_whitespace)?;
+        if !every.eq_ignore_ascii_case("every") {
+            return None;
+        }
+        let (day, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+        let day = Weekday::parse(day.trim_end_matches(','))?;
+        let (run, task) = rest.trim_start().split_once(char::is_whitespace)?;
+        let task = task.trim().trim_end_matches(['.', '!', '?']);
+        (run.eq_ignore_ascii_case("run") && task.starts_with('/')).then(|| Self { day, task: task.into() })
+    }
+
+    fn project(&self) -> Result<Option<&str>, String> {
+        let Some((before, after)) = self.task.split_once('@') else { return Ok(None) };
+        let mut words = before.split_whitespace().skip(1);
+        if !words.next().is_some_and(|word| word.eq_ignore_ascii_case("on")) || words.next().is_some() || after.contains('@') {
+            return Err("Use one project after the skill, like “Every Sunday, run /audit on @GucciBot”.".into());
+        }
+        let name = match after.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').map(|(name, _)| name),
+            None => after.split_whitespace().next().map(|name| name.trim_end_matches(',')),
+        };
+        name.filter(|name| !name.is_empty()).map(Some).ok_or_else(|| "Choose a project after @.".into())
+    }
+}
+
 impl Bots {
     pub(in crate::bot) fn confirm_round(self: &Rc<Self>, proposal: &Proposal) {
-        if self.propose_round(&proposal.words).and_then(|(_, p)| p).as_ref() != Some(proposal) {
+        let id = &proposal.target;
+        let current = match &proposal.command {
+            Command::Weekly { round, runner } => {
+                self.now().current() == id
+                    && self.owns(id)
+                    && self.task_runner() == Some(runner.as_str())
+                    && !self.now().view.roster.current().rounds.iter().any(|r| r.name.eq_ignore_ascii_case(&round.name))
+            }
+            _ => self.propose_round(&proposal.words).and_then(|(_, p)| p).as_ref() == Some(proposal),
+        };
+        if !current {
             self.change().add_line(Kind::Reply, "The bot or round changed. I made no changes. Please ask again.", vec![]);
             return;
         }
-        let id = &proposal.target;
         match &proposal.command {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
                 let consent = self.task_runner().map(|runner| (runner, *threads, None, Default::default()));
                 self.save_round(id, key, name, source.clone(), *minutes, consent)
+            }
+            Command::Weekly { round, runner } => {
+                let mut new = round.as_ref().clone();
+                new.advance(super::now());
+                self.store_round(id, None, new, Some((runner, Threads::None, None, round.access.clone())));
             }
             Command::Switch(r, paused) => self.switch_round(id, &r.id, *paused),
             Command::Remove(r) => self.remove_round(id, &r.id),
@@ -102,11 +149,85 @@ impl Bots {
         Some((text, proposal))
     }
 
-    pub(in crate::bot) fn spoken_round(self: &Rc<Self>, words: &str) -> bool {
-        let Some((text, proposal)) = self.propose_round(words) else { return false };
-        self.change().add_line(Kind::User, words, vec![]);
-        self.change().view.phase = Phase::Thinking;
+    async fn weekly_proposal(&self, words: &str, request: WeeklySkill) -> Result<Proposal, String> {
+        let project = request.project()?;
+        let day = request.day;
+        let task = &request.task;
+        let id = self.now().current().to_owned();
+        if !self.owns(&id) {
+            return Err("Schedule this round on the bot’s home computer.".into());
+        }
+        let runner = self.task_runner().ok_or(super::task::CHOOSE_RUNNER)?;
+        let Some((skill, false)) = crate::bot::skills::command(task) else {
+            return Err("Choose a slash skill to schedule.".into());
+        };
+        if self.shelf(&self.now(), &id).find(&skill, false)?.is_none() {
+            return Err(format!("I couldn’t find /{skill}. Install or import the skill for this bot first."));
+        }
+        let (name, folder) = if let Some(project) = project {
+            let connection = self.now().connection().ok_or("Connect to T3 Code to look up that project.")?;
+            let path = guccibot_core::shelf::project_folder(&connection, project).await.map_err(|e| e.to_string())?;
+            let root = std::path::Path::new(&path);
+            if !root.is_absolute() || path.contains(char::is_control) || !root.is_dir() {
+                return Err(format!("I can’t open the local folder for @{project}. Check its path in T3 Code."));
+            }
+            (format!("{skill} · @{project} · {day:?}"), Some(path))
+        } else {
+            (format!("{skill} · {day:?}"), None)
+        };
+        let state = self.now();
+        let bot = state.view.roster.current();
+        if bot.id != id || self.task_runner() != Some(runner) {
+            return Err("The selected bot or runner changed. Please ask again.".into());
+        }
+        if bot.rounds.iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!("You already have “{name}”. Edit it in Rounds."));
+        }
+        let now = super::now();
+        let mut round = Round::new(&name, Source::Task(task.clone()), 10080, now)
+            .ok_or("Use a shorter skill name, project name or instruction.")?;
+        round.schedule_weekly(day, now);
+        round.access.folder = folder;
+        let location = round.access.folder.as_ref().map_or_else(String::new, |path| format!(" in {path}"));
+        let question = format!(
+            "Every {day:?} at 9:00 AM local time, {} will run “{task}”{location} with {runner} while GucciBot is open. \
+             This uses your plan and can change files under the bot’s permissions. Schedule this round? Reply yes or no.",
+            bot.name
+        );
+        let command = Command::Weekly { round: Box::new(round), runner: runner.into() };
+        Ok(Proposal { speaker: id.clone(), target: id, words: words.into(), question, command })
+    }
+
+    pub(in crate::bot) fn round_request(self: &Rc<Self>, words: &str, spoken: bool) -> bool {
+        enum Request {
+            Weekly(WeeklySkill),
+            Spoken(String, Option<Proposal>),
+        }
+        let request = match WeeklySkill::parse(words) {
+            Some(skill) => Request::Weekly(skill),
+            None if spoken => {
+                let Some((text, proposal)) = self.propose_round(words) else { return false };
+                Request::Spoken(text, proposal)
+            }
+            None => return false,
+        };
+        let words = words.to_owned();
+        {
+            let mut state = self.change();
+            state.add_line(Kind::User, &words, vec![]);
+            state.view.phase = Phase::Thinking;
+            if !spoken && state.view.draft.pending.take().is_none() {
+                state.view.draft.clear();
+            }
+        }
         self.start_turn(async move |this| {
+            let (text, proposal) = match request {
+                Request::Spoken(text, proposal) => (text, proposal),
+                Request::Weekly(skill) => match this.weekly_proposal(&words, skill).await {
+                    Ok(p) => (p.question.clone(), Some(p)),
+                    Err(why) => (why, None),
+                },
+            };
             let aloud = this.now().view.is_hands_free;
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();
@@ -132,6 +253,7 @@ impl Command {
     fn previous(&self) -> Option<&Round> {
         match self {
             Self::Save(old, ..) => old.as_deref(),
+            Self::Weekly { .. } => None,
             Self::Switch(r, _) | Self::Remove(r) | Self::Run(r) => Some(r),
         }
     }
@@ -221,7 +343,10 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
     if matches!(lower.as_str(), "what rounds are running" | "list rounds" | "list my rounds" | "show rounds") {
         let list = rounds
             .iter()
-            .map(|r| format!("{}, every {} minutes{}", r.name, r.minutes, if r.paused { ", paused" } else { "" }))
+            .map(|r| {
+                let when = r.weekday.map_or_else(|| format!("{} minutes", r.minutes), |day| format!("{day:?} at 9 AM"));
+                format!("{}, every {when}{}", r.name, if r.paused { ", paused" } else { "" })
+            })
             .collect::<Vec<_>>()
             .join(". ");
         return Some((
@@ -327,6 +452,16 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekly_skill_preserves_the_request_and_recognizes_quoted_projects() {
+        let request = WeeklySkill::parse("every Friday, run /review on @\"My Project\" and report.").unwrap();
+        assert_eq!(request.day, Weekday::Friday);
+        assert_eq!(request.project().unwrap(), Some("My Project"));
+        assert_eq!(request.task, "/review on @\"My Project\" and report");
+        assert!(WeeklySkill::parse("Every Friday, run /review on @one and @two").unwrap().project().is_err());
+        assert!(WeeklySkill::parse("Every Friday, run the tests").is_none());
+    }
 
     #[test]
     fn plan_usage_needs_no_task_runner() {

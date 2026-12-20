@@ -1062,6 +1062,70 @@ async fn other_text_with_a_slash_goes_as_typed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn weekly_skill_uses_the_confirmed_local_project_without_starting_a_t3_thread() {
+    use guccibot_core::rounds::{Source, Weekday};
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    let folder = world.folder.path().join("repo");
+    fs::create_dir(&folder).unwrap();
+    *world.threads.projects.lock().unwrap() = vec![json!({"id":"code","title":"GucciBot","workspaceRoot":folder})];
+    write(world.folder.path().join("home/.agents/skills/maintain-verification-skill/SKILL.md"), "Check the command folder");
+    world.act(Act::ChooseBotComputer { id: "first".into(), computer: Some(Computer::FullAccess) });
+    let words = "Every Sunday, run /maintain-verification-skill on @GucciBot and open a PR if anything needs updating.";
+    let asked = world.say(words).await;
+    let question = last(&asked);
+    assert!(question.contains("Sunday at 9:00 AM") && question.contains("open a PR if anything needs updating"), "{question}");
+    assert!(question.contains(folder.to_str().unwrap()));
+    assert!(asked.roster.current().rounds.is_empty());
+    assert!(!world.read("codex.said").contains("maintain-verification-skill"));
+    let saved = world.say("yes").await;
+    let round = &saved.roster.current().rounds[0];
+    assert_eq!(round.weekday, Some(Weekday::Sunday));
+    assert_eq!(round.access.folder.as_deref(), folder.to_str());
+    assert!(!round.access.publish);
+    assert_eq!(round.threads, Threads::None);
+    assert_eq!(
+        round.source,
+        Source::Task("/maintain-verification-skill on @GucciBot and open a PR if anything needs updating".into())
+    );
+    world.act(Act::RunRound { id: "first".into(), round: round.id.clone() });
+    let view = world.wait("report", |v| !v.round_history.is_empty()).await;
+    assert_eq!(view.roster.current().rounds[0].next, round.next);
+    assert!(view.round_history[0].result.contains("Command succeeded."), "{:?}", view.round_history);
+    let said = world.read("codex.said");
+    assert!(
+        said.lines().any(|line| line.contains("Exit code 0.") && line.contains(folder.canonicalize().unwrap().to_str().unwrap())),
+        "{said}"
+    );
+    assert!(said.contains("open a PR if anything needs updating"));
+    assert!(world.server.calls("t3_thread_launch").is_empty());
+    assert!(last(&world.say(words).await).contains("already have"));
+    assert_eq!(world.view().roster.current().rounds.len(), 1);
+    fs::remove_dir(&folder).unwrap();
+    world.act(Act::RunRound { id: "first".into(), round: round.id.clone() });
+    let stopped = world.wait("missing project", |v| v.roster.current().rounds[0].paused && v.running_rounds.is_empty()).await;
+    assert!(stopped.roster.current().rounds[0].result.contains("folder is unavailable"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn weekly_skill_never_guesses_or_runs_before_confirmation() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let words = "Every Friday, run /audit on @MyApp";
+    write(world.folder.path().join("home/.agents/skills/audit/SKILL.md"), "Audit");
+    assert!(last(&world.say(words).await).contains("couldn’t find @MyApp"));
+    *world.threads.projects.lock().unwrap() = vec![
+        json!({"id":"a","title":"MyApp","workspaceRoot":world.folder.path()}),
+        json!({"id":"b","title":"myapp","workspaceRoot":world.folder.path().join("other")}),
+    ];
+    assert!(last(&world.say(words).await).contains("More than one"));
+    assert!(last(&world.say("Every Tuesday, run /missing").await).contains("couldn’t find /missing"));
+    assert!(last(&world.say("Every Monday run /audit").await).contains("Monday at 9:00 AM"));
+    assert!(world.say("no").await.roster.current().rounds.is_empty());
+    assert!(!world.read("claude.said").contains("/audit"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
     let mut world = world().await;
     run_with(&world, Runner::Claude).await;

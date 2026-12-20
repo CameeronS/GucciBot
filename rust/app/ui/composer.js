@@ -4,7 +4,7 @@ import { act, onDropping, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, taskRunners, useEscape } from "./parts.js";
-import { useSkills } from "./skill-input.js";
+import { projectMention, useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
 /** Six lines, as many as fit in 112. */
@@ -27,7 +27,10 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
 
-  const tags = useTags({ field, bots: view.bots.filter((it) => it.id !== bot.id), isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
+  const projects = !contact && projectMention(text);
+  const choices = projects ? (view.localProjects ?? []).map((name, i) => ({ id: i, name, project: true }))
+    : view.bots.filter((it) => it.id !== bot.id);
+  const tags = useTags({ field, bots: choices, isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
   const skills = useSkills({ field, chat: { text: shown, local: !bot.away },
     runner: contact || draft.isSending || isDictating || settings ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
@@ -120,7 +123,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
-        <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} />
+        <${Mirror} field=${field} text=${shown} bots=${projects ? [] : view.bots} skill=${skills.skill} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>

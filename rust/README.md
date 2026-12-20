@@ -320,11 +320,27 @@ provider's usage limits. Bot Profile counts one reply to you when the runner tak
 Select Claude Code, Codex, or Gemini (Antigravity) under **Run bots with**. T3 Code handles its own
 approvals, so GucciBot can't run unattended tasks through it.
 
-Select **Add Round → Task or skill**, enter the instructions, and review the warning. For voice setup,
+Select **Add Round → Task or skill**, enter a name and instructions, then set the interval.
+Review the runner and permissions, then select **Schedule Round** to allow automatic runs. For voice setup,
 say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
 the build log every two hours". Listen to the readback and say "yes" to confirm.
 
-For an authenticated task, select an approved **Vault** destination in the Round. GucciBot fetches it
+To schedule a skill in chat, type a request like this one.
+
+> Every Sunday, run /maintain-verification-skill on @GucciBot and open a PR if anything needs updating.
+
+Type `/` after “run” to pick an enabled skill. After “on”, type `@` to choose a local T3 Code project.
+Use quotes for spaces, as in `@"My Project"`. You can omit the project for tasks like a news digest.
+Check the folder and runner in the reply and answer **yes** to schedule it. The first run is the next
+occurrence of that weekday at 9 AM on the bot’s computer. Missed runs are skipped.
+
+GucciBot uses T3 Code to look up the folder once. Managed commands start there without opening a T3 Code
+thread. If the folder moves, update **Advanced settings → Starting folder**. The bot needs access to the
+skill, Git and any tools the task requires. Opening a PR uses the runner’s existing credentials and command
+permissions. A Round works directly and cannot delegate to parallel reviewers. Check its report for any
+steps it couldn’t complete.
+
+For an authenticated task, open **Advanced settings → Fetch data from Vault** and select an approved destination. GucciBot fetches it
 before starting the task and passes the redacted response to the bot. A changed or revoked destination,
 a redirect or a request that needs further approval pauses the Round.
 
@@ -386,7 +402,7 @@ must contain at most 64 KiB of text. The bot gets the instructions, its job, and
 separate session. Changing runners requires reviewing and saving the task again
 to use the new runner.
 
-Choose what a task can do in T3 Code under **T3 Code**. The round card shows your choice.
+Choose what a task can do in T3 Code under **Advanced settings → T3 Code threads**. The round card shows your choice.
 
 | Choice | What the round can do |
 | --- | --- |
@@ -413,8 +429,8 @@ first rule matches.
 
 A task inherits its bot's [local permissions](#local-permissions) unless you select a different mode.
 When a command needs approval, the Round waits up to an hour for you to click an answer.
-Choose **Stop the run if approval is needed** to pause the Round immediately instead.
-To let this task publish, enable **Allow recognized publishing commands without approval**.
+Under **Advanced settings**, choose **Stop if approval is needed** to pause the Round immediately instead.
+To skip approval for recognized publishing commands, enable **Allow publishing without approval**.
 A skill or chat reply cannot grant this permission.
 **Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
 ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.

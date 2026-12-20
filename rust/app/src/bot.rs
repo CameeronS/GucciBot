@@ -1126,6 +1126,7 @@ impl Bots {
         {
             let state = &mut *self.change();
             (state.overview, state.view.is_connected) = (None, false);
+            state.view.local_projects.clear();
         }
         self.use_connection(None);
     }
@@ -1156,6 +1157,7 @@ impl Bots {
                 {
                     let view = &mut this.change().view;
                     view.contacts = contacts;
+                    view.local_projects = overview.local_project_names();
                     // Pick up a new nickname.
                     let thread = view.contact.as_ref().map(|contact| &contact.thread);
                     if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {

@@ -29,10 +29,16 @@ impl Bots {
         &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32,
         consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
+        let Some(new) = Round::new(name, source, minutes, now()) else { return };
+        self.store_round(id, key, new, consent);
+    }
+
+    fn store_round(
+        &self, id: &str, key: Option<String>, mut new: Round, consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
+    ) {
         if !self.owns(id) {
             return;
         }
-        let Some(mut new) = Round::new(name, source, minutes, now()) else { return };
         if key.as_ref().is_some_and(|key| self.now().view.running_rounds.contains(key)) {
             return;
         }
@@ -58,6 +64,12 @@ impl Bots {
         self.edit(id, |bot| {
             if let Some(key) = key {
                 if let Some(old) = bot.rounds.iter_mut().find(|r| r.id == key) {
+                    if let Some(day) = old.weekday
+                        && new.minutes == old.minutes
+                        && matches!(new.source, Source::Task(_))
+                    {
+                        new.schedule_weekly(day, now());
+                    }
                     new.id = key;
                     new.paused = old.paused;
                     *old = new;

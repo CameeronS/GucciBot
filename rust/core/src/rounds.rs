@@ -1,5 +1,36 @@
+use jiff::{Span, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Weekday {
+    Sunday,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+}
+
+impl Weekday {
+    pub fn parse(name: &str) -> Option<Self> {
+        use Weekday::*;
+        [Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday]
+            .into_iter()
+            .find(|day| name.eq_ignore_ascii_case(&format!("{day:?}")))
+    }
+
+    fn next(self, now: i64, zone: TimeZone) -> Result<i64, jiff::Error> {
+        let local = Timestamp::from_millisecond(now)?.to_zoned_datetime(zone.clone());
+        let mut days = (self as i8 - local.weekday().to_sunday_zero_offset()).rem_euclid(7);
+        if days == 0 && local.hour() >= 9 {
+            days = 7;
+        }
+        let date = local.date().checked_add(Span::new().days(days))?;
+        Ok(date.at(9, 0, 0, 0).to_zoned_datetime(zone)?.timestamp().as_millisecond())
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +82,8 @@ pub struct Round {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault: Option<crate::vault::Grant>,
     pub minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekday: Option<Weekday>,
     pub next: i64,
     pub paused: bool,
     pub last: Option<i64>,
@@ -85,6 +118,7 @@ impl Round {
             threads: Threads::None,
             vault: None,
             minutes,
+            weekday: None,
             next: now + i64::from(minutes) * 60000,
             paused: false,
             last: None,
@@ -94,13 +128,26 @@ impl Round {
         })
     }
 
+    pub fn schedule_weekly(&mut self, day: Weekday, now: i64) {
+        self.minutes = 7 * 1440;
+        self.weekday = Some(day);
+        self.next = self.next_after(now);
+    }
+
+    fn next_after(&self, now: i64) -> i64 {
+        match self.weekday {
+            Some(day) => day.next(now, TimeZone::system()).unwrap_or(i64::MAX),
+            None => now + i64::from(self.minutes) * 60000,
+        }
+    }
+
     pub fn due(&self, now: i64) -> bool {
         !self.paused && now >= self.next
     }
 
     pub fn pause(&mut self, paused: bool, now: i64) {
         if self.paused && !paused {
-            self.next = now + i64::from(self.minutes) * 60000;
+            self.next = self.next_after(now);
             self.failures = 0;
         }
         self.paused = paused;
@@ -108,6 +155,10 @@ impl Round {
 
     pub fn advance(&mut self, now: i64) {
         if self.next <= now {
+            if self.weekday.is_some() {
+                self.next = self.next_after(now);
+                return;
+            }
             let period = i64::from(self.minutes.max(1)) * 60000;
             self.next = now + period - (now.saturating_sub(self.next) % period);
         }
@@ -147,6 +198,31 @@ impl Round {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sundays_keep_local_time_across_daylight_saving_and_skip_missed_slots() {
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let ms = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
+        let next = |s| Weekday::Sunday.next(ms(s), zone.clone()).unwrap();
+        assert_eq!(next("2026-03-01T13:59:59Z"), ms("2026-03-01T14:00:00Z"));
+        assert_eq!(next("2026-03-01T14:00:00Z"), ms("2026-03-08T13:00:00Z"));
+        assert_eq!(next("2026-10-28T15:00:00Z"), ms("2026-11-01T14:00:00Z"));
+    }
+
+    #[test]
+    fn weekly_round_survives_restart_manual_runs_and_pause() {
+        let mut round = Round::new("Audit", Source::Task("/audit".into()), 10080, 0).unwrap();
+        round.schedule_weekly(Weekday::Sunday, 0);
+        let mut round: Round = serde_json::from_str(&serde_json::to_string(&round).unwrap()).unwrap();
+        let first = round.next;
+        round.advance(first - 1);
+        assert_eq!(round.next, first);
+        round.advance(first + 20 * 86400000);
+        assert!(round.next > first + 20 * 86400000);
+        round.pause(true, first);
+        round.pause(false, first + 60000);
+        assert_eq!(round.next, Weekday::Sunday.next(first, TimeZone::system()).unwrap());
+    }
+
     #[test]
     fn usage_alerts_only_when_a_limit_becomes_low() {
         let mut r = Round::new("Limits", Source::Usage, 10, 0).unwrap();

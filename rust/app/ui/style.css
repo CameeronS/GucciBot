@@ -821,16 +821,26 @@ p.round-error { margin-top: 10px; }
 .round-editor :is(input:not([type=checkbox],[type=radio]), textarea) { cursor: text; -webkit-user-select: text; user-select: text; }
 .round-editor :is(input:not([type=checkbox],[type=radio]), select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 .round-editor ::placeholder { color: var(--quiet); opacity: 1; }
-.round-interval { display: flex; align-items: center; gap: 8px; }
-.round-editor .round-interval input { width: 79px; }
+.round-interval { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.round-editor .round-interval input { width: 70px; }
 .round-choice { position: relative; }
 .round-editor .round-choice select { appearance: none; padding-right: 28px; }
 .round-choice .icon { position: absolute; right: 9px; top: calc(50% - 8px); pointer-events: none; color: var(--tool); }
 .round-interval .round-choice { width: 99px; flex: none; }
 .round-editor small { font-size: 12px; line-height: 16px; color: var(--quiet); margin-left: auto; }
-.round-warning { padding: 12px; display: flex; align-items: flex-start; gap: 9px; border-radius: 10px; font-size: 12px; line-height: 17px; background: light-dark(#fff6e6, #332c23); color: light-dark(#744510, #e0c7a6); }
-.round-warning .icon { color: light-dark(#a65d00, var(--question)); }
-.round-warning strong { display: block; margin-bottom: 4px; font-size: 13px; color: light-dark(#643803, #ffdbab); }
+.round-advanced { min-width: 0; border-block: 1px solid var(--rule); }
+.round-advanced summary { display: flex; align-items: center; gap: 8px; padding: 13px 0; font-weight: 550; cursor: pointer; }
+.round-advanced summary::-webkit-details-marker { display: none; }
+.round-advanced summary .icon { color: var(--tool); }
+.round-advanced summary .icon:last-child { margin-left: auto; }
+.round-advanced[open] summary .icon:last-child { transform: rotate(180deg); }
+.round-advanced summary:hover, .round-advanced summary:hover .icon { color: var(--accent); }
+.round-advanced[open] ~ .advanced-error { display: none; }
+.round-options { display: grid; gap: 14px; padding-bottom: 16px; }
+.round-summary { font-size: 12px; line-height: 18px; color: var(--quiet); overflow-wrap: anywhere; }
+.round-summary strong { color: var(--text); font-weight: 600; }
+.round-summary .round-risk { display: block; color: light-dark(#965400, var(--question)); }
+.round-summary + .round-actions { padding-top: 0; border: 0; }
 .round-vault { display: grid; min-width: 0; gap: 10px; }
 .round-vault .round-field { padding: 12px; background: var(--hover); border-radius: 10px; }
 .round-vault .link { justify-self: start; }

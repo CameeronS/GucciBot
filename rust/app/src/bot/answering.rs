@@ -311,7 +311,10 @@ impl Bots {
             self.settle();
             return;
         }
-        if message.is_spoken() && self.spoken_round(&message.text) {
+        if (message.is_spoken()
+            || (message.pictures.is_empty() && message.contact.is_none() && message.drafted_for == self.now().current()))
+            && self.round_request(&message.text, message.is_spoken())
+        {
             return;
         }
         {
