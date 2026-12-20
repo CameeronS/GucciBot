@@ -9,10 +9,8 @@ const problem = (reason) => (typeof reason === "string" ? reason : "Couldn’t s
 function isFree(event) {
   const { target } = event;
   if (!(target instanceof HTMLElement)) return true;
-  if (target.classList.contains("other")) return false;
-  if (target.isContentEditable) return !target.textContent;
-  if (target.matches("textarea, input:not([type=radio], [type=checkbox], [type=button], [type=submit])")) return !target.value;
-  return true;
+  if (target.matches(".writing textarea")) return !target.value && !target.readOnly;
+  return !target.isContentEditable && !target.matches("textarea, select, input:not([type=radio], [type=checkbox])");
 }
 
 /** `question` is `{ text, options, several }`. `onAnswer` gets `{ options, other }` and `onCancel` nothing, and both
@@ -56,7 +54,7 @@ export function QuestionCard({ heading, question, onAnswer, onCancel }) {
 
   const keys = useRef();
   keys.current = (event) => {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const at = "123456789".indexOf(event.key);
     if (at < 0 || at >= options.length || !isFree(event)) return;
     if (document.querySelector("dialog") || form.current?.closest("[inert]")) return;

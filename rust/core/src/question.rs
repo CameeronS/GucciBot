@@ -70,8 +70,8 @@ impl Question {
             return own();
         }
         let lower = words.to_lowercase();
-        let parts: Vec<_> = lower.split([',', '&']).flat_map(|part| part.split(" and ")).map(plain).collect();
-        let parts: Vec<_> = parts.iter().filter(|part| !part.is_empty() && *part != "and").collect();
+        let parts: Vec<_> = lower.split([',', '&']).flat_map(|part| part.split(" and ")).map(str::trim).collect();
+        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty() && *part != "and").collect();
         match parts.iter().map(|part| self.option(part)).collect::<Option<Vec<_>>>() {
             Some(options) if !options.is_empty() => Picked::new(options, None),
             _ => own(),
@@ -104,12 +104,17 @@ impl Question {
 
     /// The option these words name, if they name one and only one.
     fn option(&self, words: &str) -> Option<usize> {
+        let label = words.trim().to_lowercase();
+        if let Some(at) = self.options.iter().position(|option| option.to_lowercase() == label) {
+            return Some(at);
+        }
         let words = plain(words);
         if words.is_empty() {
             return None;
         }
-        if let Some(at) = self.options.iter().position(|option| plain(option) == words) {
-            return Some(at);
+        let mut matches = self.options.iter().enumerate().filter(|(_, option)| plain(option) == words);
+        if let Some((at, _)) = matches.next() {
+            return matches.next().is_none().then_some(at);
         }
         let number = match words.parse::<usize>() {
             Ok(number) => number.checked_sub(1)?,
@@ -130,7 +135,7 @@ impl Picked {
 
 /// Lowercase, without the punctuation around it or words such as "option" in front.
 fn plain(words: &str) -> String {
-    let mut text = words.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut text = words.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
     while let Some(rest) = ["the ", "option ", "number "].iter().find_map(|word| text.strip_prefix(word)) {
         text = rest.trim_start().to_string();
     }
@@ -202,6 +207,12 @@ mod tests {
             assert_eq!(asked.understand(words), picked(&[1], None), "{words}");
         }
         assert_eq!(asked.understand("keep json files"), picked(&[2], None));
+    }
+
+    #[test]
+    fn punctuation_can_distinguish_options() {
+        let asked = Question::parse("several: Languages? | C++ | C# | C").unwrap();
+        assert_eq!(asked.understand("C# and C."), picked(&[1, 2], None));
     }
 
     #[test]
