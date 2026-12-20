@@ -23,6 +23,8 @@ mod swift;
 mod update;
 mod usage;
 mod vault;
+#[cfg(debug_assertions)]
+mod verify;
 mod view;
 mod voice;
 mod windows;
@@ -381,6 +383,8 @@ fn main() {
                 Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs, notice);
             let view = bot.view();
             app.manage(bot);
+            #[cfg(debug_assertions)]
+            verify::start(app);
             update::start(app);
             menus::show(app, &view, false)?;
             windows::make_bar(app)?;
@@ -402,6 +406,7 @@ fn main() {
 fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error::Error>> {
     let page = serde_json::to_value(&shot)?;
     app.manage(Bot::showing(shot.view.clone()));
+    verify::start(app);
     app.manage(windows::Demo(page.clone()));
     menus::show(app, &shot.view, false)?;
     windows::make_bar(app)?;

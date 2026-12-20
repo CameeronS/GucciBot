@@ -52,6 +52,18 @@ const SCENARIOS = {
     width: 420,
     height: 180,
   },
+  skills: {
+    description: "Claude Code runner with 1 owned skill (/release-check) and 1 shared private skill (/lint-fix).",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  attachments: {
+    description: "Chat composer with 1 attached draft image (Reference.png) ready for preview and removal.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
 };
 
 const HELP = {
@@ -74,6 +86,7 @@ Subcommands:
   frames          Capture a sequence of PNG frames for animation/transition proof
   trace           Capture CDP Performance metrics and a Chrome DevTools trace JSON (--out required)
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
+  act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
   scenarios       List built-in named verification scenarios in JSON
   cleanup         Stop only this run's PIDs and remove its disposable /tmp dir (supports --dry-run)
 
@@ -82,6 +95,8 @@ Run \`control-guccibot.mjs <subcommand> --help\` for detailed flags and examples
 
 Options:
   --run-id <id>        Unique session identifier (default: auto-generated)
+  --native             Launch the real native Tauri binary via \`cargo run -p guccibot\` (macOS/Windows only)
+  --demo <name>        With --native, pass \`--demo <name>\` (e.g. chat, settings, call) to avoid T3 Code
   --scenario <name>    Built-in seed scenario: ${Object.keys(SCENARIOS).join(", ")} (default: default)
   --page <main|bar>    Override page to load (default: scenario's page)
   --seed <path>        Custom View JSON file (default: rust/app/look/two-bots.json)
@@ -104,6 +119,8 @@ Clicks a visible element. Errors with recovery hints if the element is missing o
   trace: `Usage: control-guccibot.mjs trace --run-id <id> --out <path> [--duration-ms <800>]
 Captures CDP Performance.getMetrics + Chrome trace events (loadable in chrome://tracing or Perfetto).`,
   state: `Usage: control-guccibot.mjs state --run-id <id> [--out <path>]`,
+  act: `Usage: control-guccibot.mjs act --run-id <id> --json '{"do":"chooseTheme","theme":"light"}'
+Dispatches a real Act payload to either the Chromium IPC bridge or a --native debug desktop instance.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -264,6 +281,14 @@ function applyScenario(view, scenario) {
     view.phase = { is: "listening" };
     view.mood = "listening";
     view.status = "Listening";
+  } else if (scenario === "skills") {
+    view.agents = {
+      ...view.agents,
+      runner: "claude",
+      found: "Claude Code 2.1.352",
+    };
+  } else if (scenario === "attachments") {
+    view.draft.images = [{ id: "sample", name: "Reference.png" }];
   }
 }
 
@@ -279,16 +304,30 @@ function createInitialState(seedPath, scenario, runnerOverride) {
       : runnerOverride === "codex" ? "Codex 0.179.0"
       : "Antigravity ACP";
   }
+  const skillsByBot = Object.fromEntries(
+    view.bots.map((b) => [
+      b.id,
+      scenario === "skills" && b.id === view.current
+        ? {
+            owned: [{ name: "release-check", description: "Verify release checklist before tagging" }],
+            private: [{ name: "lint-fix", description: "Run formatter and lint checks" }],
+            enabled: [],
+          }
+        : { owned: [], private: [], enabled: [] },
+    ])
+  );
   return {
     view,
     nextLineId: (view.lines?.reduce((m, l) => Math.max(m, l.id || 0), 0) ?? 0) + 1,
     nextRuleId: 100,
     nextRoundId: 100,
     nextGrantId: 100,
+    nextBotId: 100,
     linesByBot: Object.fromEntries(
       view.bots.map((b) => [b.id, b.id === view.current ? [...(view.lines ?? [])] : []])
     ),
     draftsByBot: Object.fromEntries(view.bots.map((b) => [b.id, ""])),
+    skillsByBot,
     secrets: {},
     grantsByBot: {},
     elevenlabs: { enabled: false, hasKey: false, voiceId: "" },
@@ -538,6 +577,38 @@ function applyAct(state, act) {
       if (b) b.tag = act.tag?.trim() || null;
       break;
     }
+    case "make": {
+      const id = `bot-${state.nextBotId++}`;
+      const newBot = {
+        id,
+        name: String(act.name || "").trim(),
+        job: String(act.job || "").trim(),
+        voice: act.voice || "Harper",
+        speed: null,
+        shape: act.appearance?.shape ?? 0,
+        color: act.appearance?.color ?? 0,
+        icon: null,
+        attention: null,
+        group: null,
+        rounds: [],
+        away: false,
+        rules: [],
+        replies: { today: { user: 0, bots: 0 }, month: { user: 0, bots: 0 } },
+      };
+      v.bots.push(newBot);
+      state.linesByBot[id] = [];
+      state.draftsByBot[id] = "";
+      state.skillsByBot[id] = { owned: [], private: [], enabled: [] };
+      v.current = id;
+      v.lines = [];
+      v.draft.text = "";
+      v.draft.revision = (v.draft.revision ?? 0) + 1;
+      break;
+    }
+    case "removeImage": {
+      v.draft.images = (v.draft.images ?? []).filter((img) => img.id !== act.id);
+      break;
+    }
     default:
       break;
   }
@@ -722,12 +793,23 @@ async function runDaemon(flags) {
               result = list;
               break;
             }
-            case "round_skills":
-              result = [];
+            case "round_skills": {
+              const s = state.skillsByBot[state.view.current] ?? { owned: [], private: [], enabled: [] };
+              result = [...s.owned, ...s.private.filter((item) => s.enabled.includes(item.name))];
               break;
+            }
             case "skill_connections":
-              result = { private: [], owned: [], enabled: [] };
+              result = state.skillsByBot[args.bot] ?? { private: [], owned: [], enabled: [] };
               break;
+            case "set_skill": {
+              const s = (state.skillsByBot[args.bot] ??= { private: [], owned: [], enabled: [] });
+              s.enabled = args.on
+                ? [...new Set([...s.enabled, args.name])]
+                : s.enabled.filter((n) => n !== args.name);
+              persist();
+              result = null;
+              break;
+            }
             case "notion_status":
               result = "off";
               break;
@@ -762,6 +844,15 @@ async function runDaemon(flags) {
 <script type="module" src="${targetScript}"></script>
 <body></body>
 </html>`);
+    }
+    if (url.pathname.startsWith("/__asset/")) {
+      // Tiny valid 1x1 PNG so image attachment previews load cleanly in headless Chromium.
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64"
+      );
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(png);
     }
     const file = join(UI_DIR, url.pathname);
     if (!file.startsWith(UI_DIR) || !existsSync(file)) {
@@ -981,8 +1072,104 @@ function buildLocatorExpr(flags) {
 
 // ---------- CLI Commands ----------
 
+async function nativeFetch(session, path, options = {}) {
+  const res = await fetch(`http://127.0.0.1:${session.nativePort}${path}`, {
+    ...options,
+    headers: {
+      authorization: `Bearer ${session.nativeToken}`,
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  if (!res.ok) throw new Error(`Native bridge ${path} returned HTTP ${res.status}`);
+  return res.json();
+}
+
+async function cmdLaunchNative(runId, flags) {
+  if (process.platform === "linux") {
+    throw new Error(
+      "Native GucciBot (`--native`) targets macOS and Windows (`rfd` does not build on Linux). " +
+      "Next step: omit `--native` on Linux to use the headless Chromium UI harness."
+    );
+  }
+  const runDir = runDirFor(runId);
+  const sessionPath = join(runDir, "session.json");
+  const nativeFile = join(runDir, "native.json");
+  if (existsSync(sessionPath)) {
+    const existing = JSON.parse(readFileSync(sessionPath, "utf8"));
+    if (pidAlive(existing.nativePid || existing.serverPid)) {
+      throw new Error(`Session "${runId}" is already running. Use another --run-id or run cleanup.`);
+    }
+    rmSync(runDir, { recursive: true, force: true });
+  }
+  mkdirSync(runDir, { recursive: true });
+
+  const cargoArgs = ["run", "-q", "-p", "guccibot"];
+  if (flags.demo) cargoArgs.push("--", "--demo", String(flags.demo));
+  const env = { ...process.env, GUCCIBOT_VERIFY_FILE: nativeFile };
+  if (process.platform === "win32") env.APPDATA = join(runDir, "appdata");
+
+  const child = spawn("cargo", cargoArgs, {
+    cwd: join(REPO_ROOT, "rust"),
+    env,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+
+  const deadline = Date.now() + 120000;
+  while (!existsSync(nativeFile) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!existsSync(nativeFile)) {
+    throw new Error(`Timed out waiting for native GucciBot to write ${nativeFile}.`);
+  }
+  const info = JSON.parse(readFileSync(nativeFile, "utf8"));
+  const session = {
+    mode: "native",
+    runId,
+    demo: flags.demo || null,
+    gitSha: currentGitSha(),
+    nativePid: info.pid,
+    nativePort: info.port,
+    nativeToken: info.token,
+    version: info.version,
+    runDir,
+    evidenceDir: evidenceDirFor(runId),
+    startedAt: new Date().toISOString(),
+  };
+  writeFileSync(sessionPath, JSON.stringify(session, null, 2));
+
+  let ready = false;
+  while (!ready && Date.now() < deadline) {
+    try {
+      const h = await nativeFetch(session, "/health");
+      ready = h.ok && (h.mainWindow || h.barWindow);
+    } catch {
+      ready = false;
+    }
+    if (!ready) await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!ready) {
+    throw new Error(`Native GucciBot did not open a window before timeout. Run \`cleanup --run-id ${runId}\`.`);
+  }
+  console.log(JSON.stringify({
+    status: "ready",
+    mode: "native",
+    runId: session.runId,
+    demo: session.demo,
+    nativePid: session.nativePid,
+    nativePort: session.nativePort,
+    version: session.version,
+    runDir: session.runDir,
+    evidenceDir: session.evidenceDir,
+    gitSha: session.gitSha,
+  }, null, 2));
+}
+
 async function cmdLaunch(flags) {
   const runId = flags["run-id"] || `r${Date.now().toString(36)}`;
+  if (flags.native) return cmdLaunchNative(runId, flags);
   const scenario = flags.scenario || "default";
   if (!SCENARIOS[scenario]) {
     throw new Error(`Unknown --scenario "${scenario}". Valid scenarios: ${Object.keys(SCENARIOS).join(", ")}.`);
@@ -1060,6 +1247,33 @@ async function cmdLaunch(flags) {
 async function cmdDoctor(flags) {
   const runId = flags["run-id"];
   const session = loadSession(runId);
+  if (session.mode === "native") {
+    const checks = {
+      nativeAlive: pidAlive(session.nativePid),
+      httpHealthy: false,
+      windowReady: false,
+      gitShaMatch: session.gitSha === currentGitSha(),
+    };
+    if (checks.nativeAlive) {
+      try {
+        const h = await nativeFetch(session, "/health");
+        checks.httpHealthy = h.ok === true && h.pid === session.nativePid;
+        checks.windowReady = !!(h.mainWindow || h.barWindow);
+      } catch {}
+    }
+    const ok = Object.values(checks).every(Boolean);
+    console.log(JSON.stringify({
+      ok,
+      mode: "native",
+      runId,
+      nativePid: session.nativePid,
+      nativePort: session.nativePort,
+      gitSha: session.gitSha,
+      checks,
+    }, null, 2));
+    if (!ok) process.exit(1);
+    return;
+  }
   const checks = {
     serverAlive: pidAlive(session.serverPid),
     chromeAlive: pidAlive(session.chromePid),
@@ -1351,8 +1565,32 @@ async function cmdTrace(flags) {
   }, null, 2));
 }
 
-function cmdState(flags) {
+async function cmdState(flags) {
   const session = loadSession(flags["run-id"]);
+  if (session.mode === "native") {
+    const view = await nativeFetch(session, "/view");
+    const summary = {
+      mode: "native",
+      runId: session.runId,
+      currentBot: view.bots?.find((b) => b.id === view.current)?.name,
+      runner: view.agents?.runner,
+      theme: view.theme,
+      phase: view.phase,
+      isHandsFree: view.isHandsFree,
+      isMuted: view.isMuted,
+      messageCount: view.lines?.length ?? 0,
+      botCount: view.bots?.length ?? 0,
+    };
+    if (flags.out) {
+      const outPath = resolve(flags.out);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, JSON.stringify({ summary, view }, null, 2) + "\n");
+      console.log(JSON.stringify({ ok: true, mode: "native", action: "state", out: outPath }));
+    } else {
+      console.log(JSON.stringify(summary, null, 2));
+    }
+    return;
+  }
   const statePath = join(session.runDir, "state.json");
   const actionsPath = join(session.runDir, "actions.ndjson");
   const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -1390,6 +1628,24 @@ function cmdState(flags) {
   }
 }
 
+async function cmdAct(flags) {
+  const session = loadSession(flags["run-id"]);
+  if (!flags.json) throw new Error('--json \'<Act JSON>\' is required, e.g. --json \'{"do":"chooseTheme","theme":"light"}\'.');
+  const payload = JSON.parse(flags.json);
+  if (session.mode === "native") {
+    await nativeFetch(session, "/act", { method: "POST", body: JSON.stringify(payload) });
+    console.log(JSON.stringify({ ok: true, mode: "native", action: "act", do: payload.do }));
+    return;
+  }
+  const res = await fetch(`http://127.0.0.1:${session.httpPort}/__invoke`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ command: "act", args: { act: payload } }),
+  });
+  if (!res.ok) throw new Error(`Bridge act failed: ${await res.text()}`);
+  console.log(JSON.stringify({ ok: true, mode: "chromium", action: "act", do: payload.do }));
+}
+
 async function cmdCleanup(flags) {
   const runId = flags["run-id"];
   if (!runId) throw new Error("--run-id is required. Example: `control-guccibot.mjs cleanup --run-id verify-1`.");
@@ -1397,10 +1653,16 @@ async function cmdCleanup(flags) {
   const runDir = runDirFor(runId);
   const sessionPath = join(runDir, "session.json");
   const targets = [];
+  let nativeSession = null;
   if (existsSync(sessionPath)) {
     const session = JSON.parse(readFileSync(sessionPath, "utf8"));
-    for (const [label, pid] of [["chrome", session.chromePid], ["server", session.serverPid]]) {
-      if (pidAlive(pid)) targets.push({ label, pid });
+    if (session.mode === "native") {
+      nativeSession = session;
+      if (pidAlive(session.nativePid)) targets.push({ label: "native", pid: session.nativePid });
+    } else {
+      for (const [label, pid] of [["chrome", session.chromePid], ["server", session.serverPid]]) {
+        if (pidAlive(pid)) targets.push({ label, pid });
+      }
     }
   }
   if (dryRun) {
@@ -1415,8 +1677,15 @@ async function cmdCleanup(flags) {
     }, null, 2));
     return;
   }
+  if (nativeSession && pidAlive(nativeSession.nativePid)) {
+    try { await nativeFetch(nativeSession, "/quit", { method: "POST" }); } catch {}
+  }
   const killed = [];
   for (const t of targets) {
+    if (!pidAlive(t.pid)) {
+      killed.push(t);
+      continue;
+    }
     try {
       process.kill(t.pid, "SIGTERM");
       killed.push(t);
@@ -1473,6 +1742,7 @@ try {
     case "frames": await cmdFrames(flags); break;
     case "trace": await cmdTrace(flags); break;
     case "state": await cmdState(flags); break;
+    case "act": await cmdAct(flags); break;
     case "scenarios": console.log(JSON.stringify(SCENARIOS, null, 2)); break;
     case "cleanup": await cmdCleanup(flags); break;
     default:
