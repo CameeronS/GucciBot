@@ -73,7 +73,9 @@ reopen T3Bot when you want to use voice.
 
 Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. **General** has the
 voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the
-current bot's name, job, icon, brain and local voice. Closing the window leaves T3Bot running.
+current bot's name, job, icon, brain and local voice. **Vault** lists the secrets your bots can use without seeing
+them, such as API keys, and replaces or forgets them. See [the Vault](rust/README.md#the-vault). Closing the window
+leaves T3Bot running.
 
 ### Schedule a bot task
 
