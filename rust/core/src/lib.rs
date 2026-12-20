@@ -33,6 +33,7 @@ pub mod speech_text;
 pub mod speed;
 pub mod sync;
 pub mod tag;
+pub mod vault;
 pub mod voices;
 pub mod watcher;
 
