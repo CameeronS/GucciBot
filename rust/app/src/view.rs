@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, mem};
 #[cfg(feature = "direct")]
 use crate::gmail::Heading;
 #[cfg(feature = "direct")]
-use guccibot_core::direct::{claude, codex, known_as};
+use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
@@ -220,6 +220,7 @@ pub enum Runner {
     T3Code,
     Claude,
     Codex,
+    Antigravity,
 }
 
 #[cfg(feature = "direct")]
@@ -230,6 +231,7 @@ impl Runner {
             Self::T3Code => guccibot_core::handoff::T3_CODE,
             Self::Claude => known_as(claude::PROVIDER),
             Self::Codex => known_as(codex::PROVIDER),
+            Self::Antigravity => known_as(antigravity::PROVIDER),
         }
     }
 }

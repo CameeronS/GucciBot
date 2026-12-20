@@ -154,11 +154,20 @@ fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interva
             "It can read your T3 Code threads and continue ones that stopped with an error, also on another model. "
         }
     };
-    let limit = if runner == "Codex" { "Codex can’t run shell commands in GucciBot. " } else { "" };
+    let publishing = if runner == "Antigravity" {
+        "Check Antigravity’s own permissions before scheduling."
+    } else {
+        "It always asks before publishing."
+    };
+    let limit = match runner {
+        "Codex" => "Codex can’t run shell commands in GucciBot. ",
+        "Antigravity" => "Antigravity permission requests need your approval each time. ",
+        _ => "",
+    };
     format!(
         "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while GucciBot is open. \
          Each run uses your plan and may change or delete files unattended. \
-         If a command needs approval, the round waits up to an hour. It always asks before publishing. \
+         If a command needs approval, the round waits up to an hour. {publishing} \
          {access}{limit}{action}?"
     )
 }
@@ -350,6 +359,14 @@ mod tests {
             assert!(question.contains(task) && question.contains("every hour"), "{question}");
             assert!(matches!(proposal, Some(Command::Save(None, _, Source::Task(t), Threads::None, 60)) if t == task));
         }
+    }
+
+    #[test]
+    fn antigravity_task_readback_explains_one_time_approvals() {
+        let bot = Profile::new("Janitor", "Harper");
+        let (question, proposal) = interpret(&bot, "Schedule task Rebuild ProjectX every hour", Some("Antigravity")).unwrap();
+        assert!(proposal.is_some());
+        assert!(question.contains("Antigravity permission requests need your approval each time."), "{question}");
     }
 
     #[test]

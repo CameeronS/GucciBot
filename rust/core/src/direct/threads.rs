@@ -37,7 +37,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
-    permissions::{PUBLISHES, Screened},
+    permissions::{ANTIGRAVITY_TOOL, PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
     rounds::{Round, Source, Threads},
@@ -106,9 +106,9 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// Whether the user may allow this from now on. A run with secrets and publishing are allowed one at a time.
+    /// Whether the user may allow this from now on. Secrets, publishing and raw ACP calls need individual approval.
     pub fn can_always_allow(&self) -> bool {
-        self.request.tool != RUN_WITH_SECRETS && self.note.as_deref() != Some(PUBLISHES)
+        !matches!(self.request.tool.as_str(), RUN_WITH_SECRETS | ANTIGRAVITY_TOOL) && self.note.as_deref() != Some(PUBLISHES)
     }
 }
 
@@ -1378,8 +1378,7 @@ impl Direct {
         false
     }
 
-    /// Whether the task may go on with something GucciBot does for it, which the user let it do in general. One that may not
-    /// ends here, as nothing could answer for it later. `what` is how the user knows it.
+    /// Checks the particular action against the general access granted to the round.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
         let (folder, provider, instruction) = {
@@ -1396,6 +1395,29 @@ impl Direct {
                 gate.screen(&folder, &request, agent, Some(errand)).await
             }
             None => Screened::Ask(None),
+        };
+        let screened = match screened {
+            Screened::Ask(_) if provider == super::antigravity::PROVIDER => {
+                let key = Uuid::new_v4().to_string();
+                let _pending = Lending { direct: self, thread: id.into(), request: key.clone() };
+                let (answer, answered) = oneshot::channel();
+                {
+                    let mut state = self.lock();
+                    let asked = state.next();
+                    let thread = state.threads.get_mut(id).ok_or_else(stopped)?;
+                    thread.answers.insert(key.clone(), answer);
+                    let request =
+                        Request { id: key, tool: ANTIGRAVITY_TOOL.into(), about: Some(what.into()), input: request.input };
+                    let note = Some("Antigravity needs your approval for this round action.".into());
+                    self.leave_to_user(thread, Open { asked, request, note });
+                    state.changed(id);
+                }
+                match answered.await.map_err(|_| stopped())? {
+                    Reply::Allow => Screened::Allow,
+                    Reply::Deny(reason) => Screened::Deny(reason),
+                }
+            }
+            other => other,
         };
         let mut state = self.lock();
         if !state.threads.contains_key(id) {

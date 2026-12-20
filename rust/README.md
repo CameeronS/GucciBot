@@ -63,7 +63,7 @@ them:
   such as "asked to quit by osascript (1763), started by zsh (1760), started by codex (1201)".
 - every panic with its place and backtrace, also one the app recovers from, and errors in the pages.
 - what the bots are doing, such as "Thinking", what the user clicked, every problem the user was shown, updates, and the
-  `claude` and `codex` programs as they start and end.
+  `claude`, `codex`, and Antigravity programs as they start and end.
 
 It leaves out messages, drafts, rules, jobs and keys. A problem the user was shown is there word for word, so it can name a
 bot or a thread. Write to it with `log::info!`, `log::warn!` and `log::error!`, also from `core`, and keep to that.
@@ -75,9 +75,9 @@ gets a notice. It doesn't count when the whole computer stopped. `app/src/journa
 
 ## Bots outside T3 Code
 
-The app can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
+The app can also run the bots themselves without T3 Code. Each bot then has a Claude Code, Codex, or Antigravity
 conversation that GucciBot runs, and the threads it starts are still ordinary T3 Code threads. `cargo test` tries it with a
-made-up `claude` and `codex`. To try it with the real ones:
+made-up `claude`, `codex`, and `agy`. To try it with the real ones:
 
 ```sh
 cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
@@ -86,11 +86,23 @@ cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
 It's the `direct` feature, which is on by default, also in the releases. To release without it, take it out of `default`
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
-**Settings → General → Run bots with** chooses T3 Code, Claude Code or Codex. T3 Code stays the default, and no
-`claude` or `codex` starts until the user picks it. Each bot has a conversation with each of them, and the user sees
+**Settings → General → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
+T3 Code stays the default. GucciBot starts a local agent only after you select it. Each bot has a conversation with each of them, and the user sees
 them as one. If the one chosen is missing, signed out or too different, the app says so and offers
 **Use T3 Code**.
 
+- For Gemini, sign in to Antigravity in T3 Code. GucciBot uses the single Antigravity ACP profile in
+  `$T3CODE_HOME/userdata/providers/antigravity`. The default T3 Code folder is `~/.t3`. If there is no
+  profile, GucciBot uses the standalone CLI sign-in. Run `agy acp --login` to set that up.
+  Set `GUCCIBOT_ANTIGRAVITY` to use a standalone executable and its own profile, including when T3 Code has multiple accounts. Select a Gemini model and thinking level in Bot Profile.
+- GucciBot starts Antigravity with the terminal sandbox enabled and default customizations disabled via
+  `--sandbox --include-default-customizations=false`. Antigravity controls which operations require a request.
+  Review its permissions before scheduling tasks. GucciBot asks for each native request it receives unless
+  you denied it or chose **Never allow**. ACP has no separate tool-free permission check here, so checks that
+  need one fall back to a prompt. Antigravity can retain session history, including rounds.
+- GucciBot shares only the current conversation's tools through an authenticated loopback HTTP endpoint.
+  The endpoint closes with the session. To check a live account with Gemini Neon Medium, run
+  `cargo test -p guccibot-core --test antigravity -- --ignored`. This uses your plan.
 - It starts the `claude` or `codex` the user installed, with the login that already has. GucciBot never signs in, and never
   reads or keeps a login. `GUCCIBOT_CLAUDE` and `GUCCIBOT_CODEX` name other programs to use.
 - It looks in the folders where they install themselves and on the PATH. An app opened from the Finder only gets macOS's own
@@ -130,7 +142,8 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - Each bot has one chat. Changing runners keeps what you said before. For a separate chat, make another bot.
 - The same bots on every computer needs T3 Code's route.
 
-`core/src/direct.rs` says what an agent is. `direct/claude.rs` and `direct/codex.rs` run the two there are, `direct/threads.rs`
+`core/src/direct.rs` says what an agent is. `direct/claude.rs`, `direct/codex.rs`, and `direct/antigravity.rs` run the agents.
+`direct/threads.rs`
 keeps the conversations for any agent, and `direct/tools.rs` passes on T3 Code's tools. `core/src/provider.rs` is what both routes
 are to the bots, `core/src/handoff.rs` makes one chat of a bot's conversations, and `core/tests/providers.rs` holds both to the same rules.
 
@@ -245,7 +258,7 @@ The chat keeps only "Saved GITHUB_TOKEN securely." or that the user cancelled, a
 **Settings → Vault** lists the names, with **Replace** and **Forget** on each, and **Add**. A value is never shown
 again: no command gives one back.
 
-- A bot on Claude Code or Codex uses them with `run_with_secrets`, a tool GucciBot answers itself. The bot names the
+- A bot on Claude Code, Codex, or Antigravity uses them with `run_with_secrets`, a tool GucciBot answers itself. The bot names the
   secrets and writes `$NAME` in the command, or `$env:NAME` on Windows. GucciBot runs it with `/bin/sh` on a Mac and
   Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
   chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
@@ -294,7 +307,7 @@ paused and keeps the schedule. **Settings → General → App** offers launch at
 
 **An unattended task can change or delete files.** Each run and its permission checks count toward your
 provider's usage limits. Bot Profile counts one reply to you when the runner takes the task.
-Select Claude Code or Codex under **Run bots with**. T3 Code handles its own
+Select Claude Code, Codex, or Gemini (Antigravity) under **Run bots with**. T3 Code handles its own
 approvals, so GucciBot can't run unattended tasks through it.
 
 Select **Add Round → Task or skill**, enter the instructions, and review the warning. For voice setup,
@@ -308,7 +321,7 @@ a redirect or a request that needs further approval pauses the Round.
 ### Skills and routines
 
 A bot runs installed and saved skills directly in chat or in a Round. It starts a T3 Code thread only if
-you ask it to. For skills that need shell commands, choose Claude Code under **Run bots with**.
+you ask it to. For skills that need shell commands, choose Claude Code or Gemini (Antigravity) under **Run bots with**.
 
 1. In the bot's chat, describe a workflow or point to a task it just finished. Say "Save this as your morning-report skill."
 2. Check the instructions for secrets. Click **Approve** to save the skill for this bot only. Team membership makes no difference.
@@ -332,7 +345,8 @@ Type `/` at the start of **Instructions** to browse the bot’s skills. Type to 
 description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
 You can add details after the command, as in `/free-disk-space report only`, or start with
 `Run the free-disk-space skill`. For an installed skill, GucciBot reads `SKILL.md` at each run under
-`~/.claude/skills` or `~/.codex/skills` for the chosen runner, then tries `~/.agents/skills`. The file
+`~/.claude/skills`, `~/.codex/skills`, or `~/.gemini/skills` for the chosen runner. Antigravity also checks
+installed plugins under `config/plugins` in the Gemini and T3 profile folders. All runners then try `~/.agents/skills`. The file
 must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
 separate session. Codex still has no shell. Changing runners requires reviewing and saving the task again
 to use the new runner.

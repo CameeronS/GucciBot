@@ -51,7 +51,7 @@ export function SkillConnections({ bot, runner, team, onClose }) {
         <div class="row"><strong>Private skills</strong></div>
         <p class="row about">All your bots share this library. These switches apply only to ${bot.name}.</p>
         ${list.private.length ? list.private.map((item) => skill(item, false)) : html`
-          <p class="row about">Install a skill for Claude Code or Codex and choose that runner.</p>`}
+          <p class="row about">Install a skill for your local runner and select it under “Run bots with”.</p>`}
       `}
     </section>`;
 }
