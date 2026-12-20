@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
+base64 = "0.23.1"
 cpal = "0.18.2"
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico"] }
@@ -37,8 +38,10 @@ tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
-tokio = { version = "1.54.2", features = ["rt", "macros", "time", "sync"] }
+tokio = { version = "1.54.2", features = ["rt", "macros", "time", "sync", "io-util", "net"] }
+unicode-properties = "0.1.5"
 unicode-segmentation = "1.14.0"
+url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [target.'cfg(not(windows))'.dependencies]
@@ -77,9 +80,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 axum = "0.8.9"
-base64 = "0.23.1"
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
-url = "2.5.9"

@@ -6,6 +6,8 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
+#[cfg(feature = "direct")]
+mod gmail;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
