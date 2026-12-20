@@ -4,7 +4,7 @@ use super::{Bots, Round, now};
 use crate::bot::State;
 use crate::view::Attention;
 
-pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code or Codex in Settings to run tasks.";
+pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code, Codex or Gemini (Antigravity) in Settings to run tasks.";
 const INTERRUPTED: &str = "Interrupted. Check what changed before resuming.";
 
 impl State {

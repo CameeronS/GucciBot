@@ -4,6 +4,7 @@ use std::{mem, pin::pin, rc::Rc, time::Duration};
 
 use guccibot_core::{
     Error, Result,
+    activity::Status,
     brain::{self, Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome, Steer},
     deletion::{self, Deletion},
     orders::Order,
@@ -554,6 +555,8 @@ impl Bots {
         }
         let show = async {
             let mut answer = None;
+            let mut announced = false;
+            let mut warned = false;
             let mut shown = vec![];
             let mut delivered = message.map(|message| message.input.clone()).unwrap_or_default();
             // They already know they were heard, so only speak up about a wait that's truly long.
@@ -570,14 +573,14 @@ impl Bots {
                     }
                 };
                 let Some(event) = event else { break };
-                if !matches!(event, Event::CanSteer(_) | Event::Typing) {
+                if !matches!(event, Event::Following(..) | Event::CanSteer(_) | Event::Preview(_)) {
                     is_waiting = false;
                 }
                 if let Some(turn) = &mut self.state.borrow_mut().turn {
                     let was_typing = turn.is_typing;
                     match event {
-                        Event::Typing | Event::Sentence(_) => turn.is_typing = true,
-                        Event::Steered(..) | Event::PassingOn | Event::Asking => turn.is_typing = false,
+                        Event::Preview(_) | Event::Sentence(_) => turn.is_typing = true,
+                        Event::Steered(..) | Event::PassingOn | Event::Asking | Event::Activity(_) => turn.is_typing = false,
                         _ => {}
                     }
                     if turn.is_typing != was_typing {
@@ -585,6 +588,33 @@ impl Bots {
                     }
                 }
                 match event {
+                    Event::Question(question) => {
+                        let card = question.and_then(|mut request| {
+                            let asked = request.asked.pop()?;
+                            Some(crate::view::ProviderQuestion {
+                                bot: speaker.clone(),
+                                request: request.request,
+                                id: asked.id,
+                                question: guccibot_core::question::Question {
+                                    text: asked.question,
+                                    options: asked.options.into_iter().map(|o| o.label).collect(),
+                                    several: false,
+                                },
+                            })
+                        });
+                        if card.is_some() {
+                            if aloud {
+                                self.say_aloud("I need your answer in GucciBot.");
+                            }
+                            self.notice(&speaker, Attention::Question);
+                        }
+                        self.change().view.provider_question = card;
+                    }
+                    Event::Following(thread, run) => {
+                        if let Some(turn) = &mut self.change().turn {
+                            turn.following = Some((thread, run));
+                        }
+                    }
                     Event::CanSteer(can) => self.change().view.can_steer = can,
                     Event::SteerQueued(id) => {
                         let draft = &mut self.change().view.draft;
@@ -630,24 +660,50 @@ impl Bots {
                         }
                         break;
                     }
-                    Event::Sentence(sentence) => {
-                        {
-                            let state = &mut *self.change();
-                            if aloud {
-                                state.view.phase = Phase::Speaking;
-                            }
-                            match state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
-                                Some(line) => line.text += &format!(" {sentence}"),
-                                None => answer = Some(state.add_line(Kind::Reply, &sentence, vec![])),
-                            }
+                    Event::Preview(text) => {
+                        let state = &mut *self.change();
+                        if text.is_empty() {
+                            state.view.lines.retain(|line| Some(line.id) != answer);
+                            answer = None;
+                        } else if let Some(line) = state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
+                            line.text = text;
+                        } else {
+                            answer = Some(state.add_line(Kind::Reply, &text, vec![]));
                         }
-                        // It's out now, so being interrupted doesn't bring it up again.
+                    }
+                    Event::Sentence(sentence) => {
                         tell();
                         if aloud {
+                            self.change().view.phase = Phase::Speaking;
                             self.say_aloud(&sentence);
                         }
                     }
-                    Event::PassingOn | Event::Typing => {}
+                    Event::Activity(steps) => {
+                        let Some(first) = steps.first() else { continue };
+                        let current = steps.iter().rev().find(|step| step.status == Status::Running).map(|s| s.tool.label());
+                        let announce = aloud && self.now().view.provider_question.is_none();
+                        if announce && !warned && steps.iter().any(|step| step.status == Status::Failed) {
+                            self.say_aloud("A tool failed. You can check the activity in chat.");
+                            warned = true;
+                        } else if announce
+                            && !announced
+                            && let Some(label) = current
+                        {
+                            self.say_aloud(&format!("{label}."));
+                            announced = true;
+                        }
+                        let state = &mut *self.change();
+                        state.view.current_step = current;
+                        let existing = state.view.lines.iter_mut().rev().find(
+                            |line| matches!(&line.kind, Kind::Activity(old) if old.first().is_some_and(|s| s.run == first.run)),
+                        );
+                        if let Some(line) = existing {
+                            line.kind = Kind::Activity(steps);
+                        } else {
+                            state.add_line(Kind::Activity(steps), "", vec![]);
+                        }
+                    }
+                    Event::PassingOn => {}
                     Event::Asking => {
                         let request = "I need your OK in GucciBot's window before I can carry on.";
                         if aloud {
@@ -662,7 +718,13 @@ impl Bots {
             (answer, shown, delivered)
         };
         let (outcome, (answer, shown, delivered)) = tokio::join!(ask(feed), show);
+        {
+            let view = &mut self.change().view;
+            view.current_step = None;
+            view.provider_question = None;
+        }
         if let Some(turn) = &mut self.change().turn {
+            turn.following = None;
             turn.is_typing = false;
         }
         if message.is_some() {
@@ -713,9 +775,26 @@ impl Bots {
                 direct.interrupt(&thread.id);
             }
         }
+        let following = self.change().turn.as_mut().and_then(|turn| turn.following.take());
+        if let Some((thread, run)) = following {
+            let state = self.now();
+            if !state.is_direct()
+                && let Some(connection) = state.connection()
+            {
+                let this = self.clone();
+                let bot = state.current().to_string();
+                self.spawn(async move {
+                    if connection.interrupt(&thread, &run).await.is_err() && this.now().current() == bot {
+                        this.change().view.problem =
+                            Some("Stopped here. Check T3 Code to see if the run is still active.".into());
+                    }
+                });
+            }
+        }
         // They asked for quiet and can read it, so don't start over.
         self.told_everything();
-        self.cut_in();
+        self.cut_in(false);
+        self.save_reply(self.now().current());
         {
             // Whatever comes next is a new thought.
             let state = &mut *self.state.borrow_mut();
@@ -731,6 +810,20 @@ impl Bots {
             self.discard_dictation();
         }
         self.stop_turn();
+        {
+            let state = &mut *self.change();
+            state.view.provider_question = None;
+            if state.view.current_step.take().is_some()
+                && let Some(steps) = state.view.lines.iter_mut().rev().find_map(|line| match &mut line.kind {
+                    Kind::Activity(steps) => Some(steps),
+                    _ => None,
+                })
+            {
+                for step in steps.iter_mut().filter(|s| s.status == Status::Running) {
+                    step.status = Status::Stopped;
+                }
+            }
+        }
         let mouth = self.now().mouth.clone().ok();
         // Until the bot is done talking, they may not know what they'd be saying yes to.
         let is_busy = matches!(self.now().view.phase, Phase::Thinking | Phase::Speaking);

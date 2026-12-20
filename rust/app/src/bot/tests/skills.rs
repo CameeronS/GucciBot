@@ -222,3 +222,25 @@ async fn importing_a_project_skill_runs_only_the_copy_the_user_reviewed() {
     choose(&world, "w").await;
     assert!(world.bot().round_skills().await.is_empty());
 }
+
+#[cfg(feature = "direct")]
+#[test]
+fn antigravity_sees_gemini_plugins_and_shared_skills_but_not_other_agents() {
+    use crate::bot::skills::{Library, Shelf};
+    let home = tempfile::tempdir().unwrap();
+    let install = |root: &str, name: &str| write(home.path().join(root).join("skills").join(name).join("SKILL.md"), root);
+    install(".gemini", "my-report");
+    install(".gemini/config/plugins/local", "my-audit");
+    install(".agents", "my-shared");
+    install(".agents", "my-report");
+    install(".claude", "my-claude");
+    install(".codex", "my-codex");
+    let shelf =
+        Shelf::new("first".into(), false, Some(crate::view::Runner::Antigravity.name()), Library::default(), home.path().into());
+    for (name, root) in [("my-report", ".gemini"), ("my-audit", ".gemini/config/plugins/local"), ("my-shared", ".agents")] {
+        assert!(shelf.find(name, false).unwrap().unwrap().text.ends_with(root));
+    }
+    for name in ["my-claude", "my-codex"] {
+        assert!(shelf.find(name, false).unwrap().is_none());
+    }
+}

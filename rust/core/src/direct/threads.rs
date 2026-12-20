@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    activity::Step,
     brain::{Counter, lesson_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
@@ -37,7 +38,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
-    permissions::{PUBLISHES, Screened},
+    permissions::{ANTIGRAVITY_TOOL, PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
     rounds::{Round, Source, Threads},
@@ -106,9 +107,9 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// Whether the user may allow this from now on. A run with secrets and publishing are allowed one at a time.
+    /// Whether the user may allow this from now on. Secrets, publishing and raw ACP calls need individual approval.
     pub fn can_always_allow(&self) -> bool {
-        self.request.tool != RUN_WITH_SECRETS && self.note.as_deref() != Some(PUBLISHES)
+        !matches!(self.request.tool.as_str(), RUN_WITH_SECRETS | ANTIGRAVITY_TOOL) && self.note.as_deref() != Some(PUBLISHES)
     }
 }
 
@@ -267,6 +268,8 @@ struct Delivered {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<Step>,
     #[serde(skip)]
     is_leftover: bool,
     id: String,
@@ -434,8 +437,15 @@ impl Thread {
                 position: None,
             })
             .collect();
+        let mut visible: HashSet<_> = all[start..end].iter().map(|message| &message.run).collect();
+        if before.is_none()
+            && let Some(run) = runs.last()
+        {
+            visible.insert(&run.id);
+        }
+        let activity = runs.iter().filter(|run| visible.contains(&run.id)).flat_map(|run| run.activity.iter().cloned()).collect();
         let runs = runs.iter().rev().take(10).map(|run| client::Run { run_id: run.id.clone(), status: run.status.clone() });
-        let snapshot = Snapshot { thread, messages, runs: runs.collect() };
+        let snapshot = Snapshot { thread, messages, activity, runs: runs.collect() };
         MessagePage { snapshot, earlier: (start > 0).then_some(Before::Saved(start)) }
     }
 }
@@ -817,7 +827,7 @@ impl Direct {
         let earlier = user_words(&text).and_then(|_| Self::earlier(state, id));
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
-        thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into(), is_leftover: false });
+        thread.saved.runs.push(Run { activity: vec![], id: run.clone(), status: QUEUED.into(), is_leftover: false });
         let mut prompt = String::new();
         if thread.saved.pending.is_some() {
             thread.program = Program::Closed;
@@ -1045,6 +1055,13 @@ impl Direct {
                     None => self.began_by_itself(&mut state, id),
                 }
                 state.changed(id);
+            }
+            Happening::Activity { id: call, tool, status } => {
+                let Some(run) = thread.active() else { return };
+                let step = Step { run: run.id.clone(), id: call.to_string(), tool, status };
+                if crate::activity::merge(&mut run.activity, [step]) {
+                    state.changed(id);
+                }
             }
             Happening::Text { message, piece } => {
                 if thread.active().is_none() {
@@ -1322,7 +1339,7 @@ impl Direct {
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
         let is_leftover = std::mem::take(&mut thread.awaits_leftover);
-        thread.saved.runs.push(Run { id: Uuid::new_v4().to_string(), status: RUNNING.into(), is_leftover });
+        thread.saved.runs.push(Run { activity: vec![], id: Uuid::new_v4().to_string(), status: RUNNING.into(), is_leftover });
         thread.since = since;
         thread.touch();
         state.changed(id);
@@ -1378,8 +1395,7 @@ impl Direct {
         false
     }
 
-    /// Whether the task may go on with something GucciBot does for it, which the user let it do in general. One that may not
-    /// ends here, as nothing could answer for it later. `what` is how the user knows it.
+    /// Checks the particular action against the general access granted to the round.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
         let (folder, provider, instruction) = {
@@ -1396,6 +1412,29 @@ impl Direct {
                 gate.screen(&folder, &request, agent, Some(errand)).await
             }
             None => Screened::Ask(None),
+        };
+        let screened = match screened {
+            Screened::Ask(_) if provider == super::antigravity::PROVIDER => {
+                let key = Uuid::new_v4().to_string();
+                let _pending = Lending { direct: self, thread: id.into(), request: key.clone() };
+                let (answer, answered) = oneshot::channel();
+                {
+                    let mut state = self.lock();
+                    let asked = state.next();
+                    let thread = state.threads.get_mut(id).ok_or_else(stopped)?;
+                    thread.answers.insert(key.clone(), answer);
+                    let request =
+                        Request { id: key, tool: ANTIGRAVITY_TOOL.into(), about: Some(what.into()), input: request.input };
+                    let note = Some("Antigravity needs your approval for this round action.".into());
+                    self.leave_to_user(thread, Open { asked, request, note });
+                    state.changed(id);
+                }
+                match answered.await.map_err(|_| stopped())? {
+                    Reply::Allow => Screened::Allow,
+                    Reply::Deny(reason) => Screened::Deny(reason),
+                }
+            }
+            other => other,
         };
         let mut state = self.lock();
         if !state.threads.contains_key(id) {
@@ -1514,7 +1553,12 @@ impl Provider for Direct {
     }
 
     fn can_steer(&self, thread: &ThreadRef, has_images: bool) -> bool {
-        self.is_own(thread) || self.t3().can_steer(thread, has_images)
+        if thread.environment.is_none()
+            && let Some(local) = self.state.lock().unwrap().threads.get(&thread.id)
+        {
+            return local.saved.model.provider != super::antigravity::PROVIDER;
+        }
+        self.t3().can_steer(thread, has_images)
     }
 
     fn continuation(&self, thread: &ThreadRef, run: &str) -> Option<Continuation> {
@@ -1634,6 +1678,7 @@ fn stop_runs(thread: &mut Thread) {
 fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     let Some(run) = thread.active() else { return };
     run.status = status.into();
+    crate::activity::finish(&mut run.activity, status == INTERRUPTED);
     let run = run.id.clone();
     if let Some(problem) = problem.filter(|problem| !problem.trim().is_empty()) {
         let messages = &mut thread.saved.messages;

@@ -162,6 +162,8 @@ struct Setup {
     /// The same for `codex`.
     codex: Option<PathBuf>,
     #[cfg(feature = "direct")]
+    antigravity: Option<PathBuf>,
+    #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
     google: crate::gmail::Google,
@@ -227,6 +229,8 @@ impl Bot {
             claude: None,
             #[cfg(feature = "direct")]
             codex: None,
+            #[cfg(feature = "direct")]
+            antigravity: None,
             #[cfg(feature = "direct")]
             notion: crate::notion::Place::real(),
             #[cfg(feature = "direct")]
@@ -431,6 +435,7 @@ struct Answer {
 /// What the bot is doing for the user right now.
 #[derive(Clone)]
 struct Turn {
+    following: Option<(guccibot_core::orders::ThreadRef, String)>,
     steer: Option<mpsc::UnboundedSender<brain::Steer>>,
     is_typing: bool,
     task: AbortHandle,
@@ -811,7 +816,7 @@ impl Bots {
                 this.fail(error);
             }
         });
-        self.change().turn = Some(Turn { steer: None, is_typing: false, task, is_stopped: Rc::default() });
+        self.change().turn = Some(Turn { following: None, steer: None, is_typing: false, task, is_stopped: Rc::default() });
     }
 
     fn stop_turn(&self) {
@@ -1218,6 +1223,11 @@ impl Bots {
                 }
                 if let Some(draft) = self.state.borrow_mut().draft_of(&bot) {
                     draft.text = text;
+                }
+            }
+            Act::ReplyToProvider { bot, request, picked } => {
+                if bot == current {
+                    self.reply_to_provider(&request, picked);
                 }
             }
             Act::Submit { bot } => {

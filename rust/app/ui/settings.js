@@ -3,14 +3,14 @@ import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickIco
 import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
-import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice } from "./parts.js";
+import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
 import { SkillConnections } from "./skill-connections.js";
 import { VaultSettings } from "./vault.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short", normal: "Normal", long: "Long" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
-const runners = { t3Code: "T3 Code", claude: "Claude Code", codex: "Codex" };
+const runners = { t3Code: "T3 Code", ...taskRunners, antigravity: "Gemini (Antigravity)" };
 /** What bots may do on this computer without asking, and what that means. The check is a model's, so never a promise. */
 const computers = {
   askEveryTime: ["Ask every time", "Bots show you the exact command and ask first unless an Always allow or Allow automatically rule applies."],
@@ -139,8 +139,10 @@ const General = ({ view, version, speech }) => html`
             onChange=${(computer) => act("chooseComputer", { computer })}>
             ${Object.entries(computers).map(([id, [name]]) => html`<option value=${id}>${name}</option>`)}
           </${Choice}>
-          <div class="row about">${computers[view.agents.computer][1]}</div>
-          ${!isDirect(view) && html`<div class="row about">This applies to Claude Code and Codex. T3 Code handles its own permissions.</div>`}
+          <div class="row about">${view.agents.runner === "antigravity"
+            ? "Antigravity uses its own permissions. GucciBot asks once per request it receives, or denies it if you choose Never allow."
+            : computers[view.agents.computer][1]}</div>
+          ${!isDirect(view) && html`<div class="row about">This applies to local runners. T3 Code handles its own permissions.</div>`}
         </section>`}
       <section>
         <${Heading} icon="plug" />
@@ -179,7 +181,7 @@ const Direct = ({ agents }) => html`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
       : html`<span class="looking" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
-  <div class="row about">Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " With Codex, bots can’t run commands\u00a0themselves."}</div>`;
+  <div class="row about">${agents.runner === "antigravity" && "Gemini runs through Antigravity ACP. "}Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " With Codex, bots can’t run commands\u00a0themselves."}</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {

@@ -42,6 +42,8 @@ pub struct Snapshot {
     /// Its latest turns, or none when only `thread` says how it's going.
     #[serde(default)]
     pub runs: Vec<Run>,
+    #[serde(default, skip_deserializing)]
+    pub activity: Vec<crate::activity::Step>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -159,6 +161,27 @@ impl T3Client {
         self.send_to(thread, message, Mode::Auto, images).await.map(drop)
     }
 
+    fn page<'a>(
+        &'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>, activity: bool,
+    ) -> BoxFuture<'a, Result<MessagePage>> {
+        async move {
+            let position = match before {
+                Some(Before::Position(at)) => Some(at),
+                None => None,
+                #[cfg(feature = "direct")]
+                _ => return Err(Error::new("This conversation has changed.")),
+            };
+            if let Some(connection) = &self.connection {
+                return connection.read(&thread.id, limit, thread.environment.as_deref(), position, activity).await;
+            }
+            if position.is_some() {
+                return Err(Error::new("Connect to T3 Code in Settings to load older messages."));
+            }
+            Ok(MessagePage { snapshot: self.show(thread, limit).await?, earlier: None })
+        }
+        .boxed()
+    }
+
     pub async fn show(&self, thread: &ThreadRef, messages: usize) -> Result<Snapshot> {
         if let Some(connection) = &self.connection {
             return connection.show(&thread.id, messages, thread.environment.as_deref()).await;
@@ -266,20 +289,29 @@ impl Provider for T3Client {
     }
 
     fn read<'a>(&'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>) -> BoxFuture<'a, Result<MessagePage>> {
+        self.page(thread, limit, before, false)
+    }
+
+    fn read_with_activity<'a>(
+        &'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>,
+    ) -> BoxFuture<'a, Result<MessagePage>> {
+        self.page(thread, limit, before, true)
+    }
+
+    fn show_with_activity<'a>(&'a self, thread: &'a ThreadRef, limit: usize) -> BoxFuture<'a, Result<Snapshot>> {
         async move {
-            let position = match before {
-                Some(Before::Position(at)) => Some(at),
-                None => None,
-                #[cfg(feature = "direct")]
-                _ => return Err(Error::new("This conversation has changed.")),
-            };
-            if let Some(connection) = &self.connection {
-                return connection.read(&thread.id, limit, thread.environment.as_deref(), position).await;
+            let page = self.read_with_activity(thread, limit, None).await?;
+            let snapshot = page.snapshot;
+            // A long stretch of tools can push part of the assistant's reply off the page.
+            let start_visible = snapshot.messages.iter().any(|message| {
+                message.role == "user" && message.run_id.is_some() && message.run_id == snapshot.thread.latest_run_id
+            });
+            if page.earlier.is_some() && snapshot.messages.len() < limit && !start_visible {
+                let mut full = self.show(thread, limit).await?;
+                full.activity = snapshot.activity;
+                return Ok(full);
             }
-            if position.is_some() {
-                return Err(Error::new("Connect to T3 Code in Settings to load older messages."));
-            }
-            Ok(MessagePage { snapshot: self.show(thread, limit).await?, earlier: None })
+            Ok(snapshot)
         }
         .boxed()
     }
@@ -330,12 +362,12 @@ pub(crate) fn find_program(
 }
 
 #[cfg(unix)]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     file.metadata().is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     file.is_file()
 }

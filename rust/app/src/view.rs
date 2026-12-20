@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, mem};
 #[cfg(feature = "direct")]
 use crate::gmail::Heading;
 #[cfg(feature = "direct")]
-use guccibot_core::direct::{claude, codex, known_as};
+use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
@@ -196,6 +196,16 @@ pub struct SecretAsked {
     pub why: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderQuestion {
+    pub bot: String,
+    pub request: String,
+    #[serde(skip)]
+    pub id: String,
+    #[serde(flatten)]
+    pub question: Question,
+}
+
 /// The question a bot asked, while its card waits for the user's answer. It's kept over a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asking {
@@ -220,6 +230,7 @@ pub enum Runner {
     T3Code,
     Claude,
     Codex,
+    Antigravity,
 }
 
 #[cfg(feature = "direct")]
@@ -230,6 +241,7 @@ impl Runner {
             Self::T3Code => guccibot_core::handoff::T3_CODE,
             Self::Claude => known_as(claude::PROVIDER),
             Self::Codex => known_as(codex::PROVIDER),
+            Self::Antigravity => known_as(antigravity::PROVIDER),
         }
     }
 }
@@ -404,6 +416,7 @@ pub struct View {
     /// Whether the microphone stays open between recordings, so they start at once.
     pub keeps_ready: bool,
     pub can_steer: bool,
+    pub current_step: Option<&'static str>,
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
@@ -432,6 +445,7 @@ pub struct View {
     pub proposed: Option<Proposed>,
     pub secret: Option<SecretAsked>,
     pub question: Option<Asking>,
+    pub provider_question: Option<ProviderQuestion>,
     /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
     pub is_looking: bool,
 }
@@ -493,6 +507,7 @@ impl View {
             is_locked: false,
             keeps_ready: true,
             can_steer: false,
+            current_step: None,
             is_connected: false,
             is_connecting: false,
             pause: Pause::default(),
@@ -516,6 +531,7 @@ impl View {
             proposed: None,
             secret: None,
             question: None,
+            provider_question: None,
             is_looking: false,
         }
     }
@@ -529,6 +545,7 @@ impl View {
     fn activity_of(&self, bot: &Profile) -> Option<Activity> {
         let mut activity = self.activity.get(&bot.id).copied();
         if self.secret.as_ref().is_some_and(|request| request.bot == bot.id)
+            || self.provider_question.as_ref().is_some_and(|asking| asking.bot == bot.id)
             || self.question.as_ref().is_some_and(|asking| asking.bot == bot.id)
             || self.proposed.as_ref().is_some_and(|proposal| proposal.bot == bot.id)
         {
@@ -677,7 +694,8 @@ impl View {
             Phase::Listening if self.is_locked => "Recording…",
             Phase::Listening => "Listening…",
             Phase::Thinking if self.draft.is_sending => "Sending…",
-            Phase::Thinking => "Thinking…",
+            Phase::Thinking if self.activity_of(self.roster.current()) == Some(Activity::Waiting) => "Needs you",
+            Phase::Thinking => self.current_step.unwrap_or("Working…"),
             Phase::Speaking => "Speaking…",
         }
         .into()
@@ -775,7 +793,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 47 } else { 44 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 49 } else { 46 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -783,6 +801,7 @@ impl Serialize for View {
         view.serialize_field("isDictating", &self.is_dictating())?;
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
+        view.serialize_field("currentStep", &self.current_step)?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("earlier", &self.earlier)?;
@@ -825,6 +844,7 @@ impl Serialize for View {
         view.serialize_field("alerts", &self.alerts)?;
         view.serialize_field("proposed", &self.proposed)?;
         view.serialize_field("secret", &self.secret)?;
+        view.serialize_field("providerQuestion", &self.provider_question)?;
         view.serialize_field("question", &self.question)?;
         view.end()
     }
@@ -870,6 +890,11 @@ pub enum Act {
         /// The bot they were writing to, which may no longer be the current one.
         bot: String,
         text: String,
+    },
+    ReplyToProvider {
+        bot: String,
+        request: String,
+        picked: Option<guccibot_core::question::Picked>,
     },
     Submit {
         bot: String,

@@ -1576,3 +1576,32 @@ async fn a_round_that_needs_t3_code_does_not_run_without_it() {
     assert!(matches!(result, Err(TaskError::Failed(why)) if why.contains("can't reach T3 Code")));
     assert!(setup.programs.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn activity_survives_reload_and_only_unfinished_calls_stop() {
+    use guccibot_core::activity::{Status, Tool};
+    let mut setup = Setup::usual();
+    let (started, mut program) = setup.busy().await;
+    let thread = &started.thread_id;
+    program.text("partial", "Still checking.");
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
+    for (id, status) in [(first, Status::Running), (second, Status::Running), (first, Status::Failed)] {
+        program.says(Happening::Activity { id, tool: Tool::Command, status });
+    }
+    let live = until(&setup.direct, thread, |s| s.activity.len() == 2 && s.activity[0].status == Status::Failed).await;
+    assert_eq!(live.activity[1].status, Status::Running);
+    assert_eq!(live.activity[1].run, started.run_id.unwrap());
+    let recovered = setup.restarted().show(&chat(thread), 50).await.unwrap();
+    assert_eq!(recovered.activity[0], live.activity[0]);
+    assert_eq!(recovered.activity[1].status, Status::Stopped);
+    setup.direct.interrupt(thread);
+    assert_eq!(program.next().await, Command::Interrupt);
+    program.says(Happening::Finished(Ending::Interrupted));
+    let stopped = until(&setup.direct, thread, |s| s.thread.status == "interrupted").await;
+    assert_eq!(stopped.activity, recovered.activity);
+    let saved = setup.restarted().show(&chat(thread), 50).await.unwrap();
+    assert_eq!(saved.activity, stopped.activity);
+    assert_eq!(saved.messages.last().unwrap().text, "Still checking.");
+    assert_eq!(saved.messages, stopped.messages);
+}

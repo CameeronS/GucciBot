@@ -275,10 +275,10 @@ impl Bots {
         };
         if is_call {
             self.told_everything();
-            self.cut_in();
+            self.cut_in(true);
             return self.settle();
         }
-        self.cut_in();
+        self.cut_in(true);
         {
             let view = &mut self.change().view;
             (view.phase, view.problem) = (Phase::Listening, None);
@@ -328,7 +328,7 @@ impl Bots {
     }
 
     /// Stops a reply part way, and remembers how far it got so the brain knows too.
-    pub(super) fn cut_in(&self) {
+    pub(super) fn cut_in(&self, trim_to_heard: bool) {
         let heard = self.heard_of_reply();
         {
             let state = &mut *self.change();
@@ -342,7 +342,8 @@ impl Bots {
                     state.interruption = Some(Interruption::StillTalking);
                 }
                 Phase::Thinking | Phase::Speaking => {
-                    if let Some(line) = last.filter(|line| line.kind != guccibot_core::brain::Kind::User && !heard.is_empty())
+                    if trim_to_heard
+                        && let Some(line) = last.filter(|line| line.kind != guccibot_core::brain::Kind::User && !heard.is_empty())
                         && line.text.len() > heard.len()
                         && line.text.starts_with(&heard)
                     {
@@ -664,7 +665,7 @@ impl Bots {
                         self.forget(&mut turns, &mut words);
                         continue;
                     }
-                    self.cut_in();
+                    self.cut_in(true);
                     {
                         let view = &mut self.change().view;
                         (view.phase, view.problem, view.is_hearing_speech) = (Phase::Listening, None, true);

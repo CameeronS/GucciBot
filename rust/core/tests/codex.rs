@@ -9,6 +9,7 @@ use std::{env, fs, mem, os::unix::fs::PermissionsExt, path::Path, sync::Arc, tim
 use agents::*;
 use guccibot_core::{
     Error,
+    activity::{Status, Tool},
     brain_model::BrainModel,
     chat_image::ChatImage,
     direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, codex::Codex, search_path},
@@ -283,7 +284,10 @@ async fn it_uses_guccibots_tools() {
     let mut session = fake.codex.open(fake.opening(tools.clone())).await.unwrap();
     say(&session, "Which threads are there?");
     let all = turn(&mut session).await;
-    assert!(matches!(&all[..], [Happening::Began, Happening::Text { .. }, Happening::Text { .. }, DONE]), "{all:?}");
+    assert!(
+        matches!(&all[..], [Happening::Began, Happening::Text { .. }, Happening::Activity {id:a, tool:Tool::Tool, status:Status::Running}, Happening::Activity {id:b,tool:Tool::Tool,status:Status::Succeeded}, Happening::Text { .. }, DONE] if a == b),
+        "{all:?}"
+    );
     assert_eq!(*tools.called.lock().unwrap(), [("list_threads".into(), json!({}))]);
     let text = json!([{"type": "inputText", "text": "One thread: Purple Giraffe, idle."}]);
     assert_eq!(fake.got(0), [json!({"success": true, "contentItems": text})]);
@@ -317,8 +321,10 @@ async fn an_edit_shows_what_it_changes_and_waits_for_the_user() {
     {
         let (fake, mut session) = Fake::bot(&[recording]).await;
         say(&session, "Create the file");
+        let mut edit = None;
         let request = loop {
             match next(&mut session).await {
+                Some(Happening::Activity { id, tool: Tool::Edit, status: Status::Running }) => edit = Some(id),
                 asked @ Some(Happening::Asks(_)) => break asks(asked),
                 other => assert!(matches!(other, Some(Happening::Began | Happening::Text { .. })), "{other:?}"),
             }
@@ -329,7 +335,9 @@ async fn an_edit_shows_what_it_changes_and_waits_for_the_user() {
         assert!(fake.got(id).is_empty(), "nothing is decided yet");
         reply(&session, &request.id, reply_with);
         let all = turn(&mut session).await;
-        assert!(matches!(&all[..], [Happening::Text { .. }, DONE]), "it isn't also withdrawn: {all:?}");
+        let outcome = if decision == "accept" { Status::Succeeded } else { Status::Stopped };
+        assert_eq!(all[0], Happening::Activity { id: edit.unwrap(), tool: Tool::Edit, status: outcome });
+        assert!(matches!(&all[1..], [Happening::Text { .. }, DONE]), "it isn't also withdrawn: {all:?}");
         assert_eq!(fake.got(id), [json!({"decision": decision})]);
     }
 }
@@ -349,6 +357,7 @@ async fn an_edit_that_grew_is_shown_as_it_is_now() {
     let (_fake, mut session) = Fake::bot(&parts.map(String::as_str)).await;
     say(&session, "Create the file");
     assert_eq!(next(&mut session).await, Some(Happening::Began));
+    assert!(matches!(next(&mut session).await, Some(Happening::Activity { tool: Tool::Edit, status: Status::Running, .. })));
     assert_eq!(asks(next(&mut session).await).input["changes"], change("hi\n"));
 }
 
@@ -575,6 +584,7 @@ async fn live() {
                     reply(session, &request.id, with.clone().expect("no request"));
                 }
                 Happening::Finished(ending) => break ending,
+                Happening::Activity { .. } => {}
                 other => assert_eq!(other, Happening::Began),
             }
         };
@@ -613,4 +623,29 @@ async fn a_task_the_user_gave_tools_has_those_and_is_still_kept_nowhere() {
     let asked = fake.got("thread/start").remove(0);
     assert_eq!((&asked["ephemeral"], &asked["config"]["web_search"]), (&json!(true), &json!("disabled")));
     assert_eq!(asked["dynamicTools"][0]["tools"][0]["name"], "list_threads");
+}
+
+#[tokio::test]
+async fn command_activity_only_follows_the_current_turn_and_omits_private_data() {
+    let item = |turn, kind, event| {
+        let item = json!({"type":kind, "id":"private-id", "command":"private", "aggregatedOutput":"private", "status":"completed", "exitCode":1});
+        codex_says(event, json!({"threadId":CONVERSATION,"turnId":turn,"item":item}))
+    };
+    let (_fake, mut session) = Fake::bot(&[
+        &begins("turn"),
+        &item("turn", "reasoning", "item/started"),
+        &item("turn", "commandExecution", "item/started"),
+        &item("previous", "commandExecution", "item/completed"),
+        &item("turn", "commandExecution", "item/completed"),
+        &ends("completed", Value::Null),
+    ])
+    .await;
+    say(&session, "Do it");
+    let all = turn(&mut session).await;
+    assert!(!format!("{all:?}").contains("private"));
+    use Happening::Activity;
+    assert!(
+        matches!(&all[..], [Happening::Began, Activity {id:a, tool:Tool::Command, status:Status::Running}, Activity {id:b,tool:Tool::Command,status:Status::Failed}, DONE] if a == b),
+        "{all:?}"
+    );
 }

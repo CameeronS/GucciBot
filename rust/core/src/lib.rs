@@ -2,6 +2,7 @@
 //!
 //! It answers exactly as the Swift code in `Sources/GucciBotCore` does. `rust/parity` holds it to that.
 
+pub mod activity;
 mod agreement;
 pub mod brain;
 pub mod brain_model;

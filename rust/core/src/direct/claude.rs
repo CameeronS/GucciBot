@@ -258,6 +258,7 @@ fn effort(model: &BrainModel) -> Option<&str> {
 }
 
 struct Running {
+    calls: super::Calls,
     program: Program,
     happenings: UnboundedSender<Happening>,
     conversation: String,
@@ -279,6 +280,7 @@ impl Running {
             happenings,
             conversation,
             tools,
+            calls: super::Calls::default(),
             open: HashMap::new(),
             is_in_turn: false,
             message: String::new(),
@@ -372,8 +374,22 @@ impl Running {
                 }
             }
             "stream_event" => self.stream(&said["event"]),
+            "user" => {
+                for block in said["message"]["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "tool_result" {
+                        use crate::activity::Status;
+                        let status = if block["is_error"] == true { Status::Failed } else { Status::Succeeded };
+                        if let Some(event) = self.calls.update(&block["tool_use_id"], None, status) {
+                            self.tell(event);
+                        }
+                    }
+                }
+            }
             // The whole message, for what wasn't streamed, such as an error the program writes itself.
             "assistant" => {
+                for block in said["message"]["content"].as_array().into_iter().flatten() {
+                    self.tool_use(block);
+                }
                 let id = text(&said["message"]["id"]);
                 let blocks = said["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text");
                 if id == self.message && !self.streamed.is_empty() {
@@ -393,6 +409,7 @@ impl Running {
                 if matches!(outcome, Ending::Completed) {
                     self.begin();
                 }
+                self.calls = super::Calls::default();
                 self.is_in_turn = false;
                 self.tell(Happening::Finished(outcome));
             }
@@ -411,10 +428,32 @@ impl Running {
         if event["type"] == "message_start" {
             self.message = text(&event["message"]["id"]);
             self.streamed.clear();
+        } else if event["type"] == "content_block_start" {
+            self.tool_use(&event["content_block"]);
         } else if event["delta"]["type"] == "text_delta" {
             let piece = text(&event["delta"]["text"]);
             self.streamed.push_str(&piece);
             self.say(&self.message.clone(), piece);
+        }
+    }
+
+    fn tool_use(&mut self, block: &Value) {
+        use crate::activity::{Status, Tool};
+        if block["type"] != "tool_use" {
+            return;
+        }
+        let tool = match block["name"].as_str() {
+            Some("Bash" | "PowerShell") => Tool::Command,
+            Some("Read") => Tool::Read,
+            Some("Glob" | "Grep") => Tool::Search,
+            Some("Write" | "Edit" | "MultiEdit" | "NotebookEdit") => Tool::Edit,
+            Some("WebFetch" | "WebSearch") => Tool::Web,
+            Some(name) if !name.is_empty() => Tool::Tool,
+            _ => return,
+        };
+        if let Some(event) = self.calls.update(&block["id"], Some(tool), Status::Running) {
+            self.begin();
+            self.tell(event);
         }
     }
 
@@ -448,7 +487,12 @@ impl Running {
                 // On its own, since a tool may take long.
                 tokio::spawn(async move {
                     if let (Some(tools), Some(input)) = (tools, input) {
-                        _ = input.send(success(&id, json!({"mcp_response": serve(&*tools, message).await})));
+                        let response = if message["id"].is_null() {
+                            json!({"jsonrpc":"2.0","id":0,"result":{}})
+                        } else {
+                            super::serve(tools.as_ref(), message, described).await
+                        };
+                        _ = input.send(success(&id, json!({"mcp_response":response})));
                     }
                 });
             }
@@ -481,29 +525,6 @@ fn decision(input: Value, reply: Reply) -> Value {
         Reply::Allow => json!({"behavior": "allow", "updatedInput": input}),
         Reply::Deny(message) => json!({"behavior": "deny", "message": message}),
     }
-}
-
-/// Answers one message of MCP, which Claude Code speaks with tools.
-async fn serve(tools: &dyn Tools, message: Value) -> Value {
-    let (id, params) = (&message["id"], &message["params"]);
-    let result = match message["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
-            "protocolVersion": params["protocolVersion"],
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
-        }),
-        "tools/list" => json!({"tools": tools.list().into_iter().map(described).collect::<Vec<_>>()}),
-        "tools/call" => {
-            let called = tools.call(params["name"].as_str().unwrap_or_default(), params["arguments"].clone()).await;
-            let failed = |error: Error| json!({"content": [{"type": "text", "text": error.to_string()}], "isError": true});
-            called.unwrap_or_else(failed)
-        }
-        // A notification wants no answer, but the request it came in does.
-        _ if id.is_null() => return json!({"jsonrpc": "2.0", "id": 0, "result": {}}),
-        "ping" => json!({}),
-        _ => return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
-    };
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
 fn described(Tool { mut spec, is_usual }: Tool) -> Value {

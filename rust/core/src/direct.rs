@@ -5,6 +5,7 @@
 //! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code
 //! and its skills, and `secrets` the Vault.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod program;
@@ -19,7 +20,7 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use program::search_path;
@@ -36,6 +37,7 @@ use crate::{
 /// What the user knows the agent of this provider by.
 pub fn known_as(provider: &str) -> &str {
     match provider {
+        antigravity::PROVIDER => "Antigravity",
         claude::PROVIDER => "Claude Code",
         codex::PROVIDER => "Codex",
         other => other,
@@ -170,6 +172,12 @@ pub enum Happening {
         message: String,
         piece: String,
     },
+    /// A local identifier, fixed tool category and status for the chat timeline.
+    Activity {
+        id: uuid::Uuid,
+        tool: crate::activity::Tool,
+        status: crate::activity::Status,
+    },
     /// It waits for the user, or the gate. Nothing it asks is ever allowed by itself.
     Asks(Request),
     /// The agent no longer waits for the request with this id.
@@ -209,3 +217,42 @@ pub enum Reply {
 
 /// What the agent hears when nobody is left to answer it.
 pub const DECLINED: &str = "The user declined this.";
+
+/// Provider call IDs stay here for the turn. Some tools arrive twice (streamed and whole),
+/// or only on completion. Claude results carry only the ID.
+#[derive(Default)]
+struct Calls(std::collections::HashMap<String, (uuid::Uuid, crate::activity::Tool, crate::activity::Status)>);
+
+impl Calls {
+    fn update(&mut self, key: &Value, tool: Option<crate::activity::Tool>, status: crate::activity::Status) -> Option<Happening> {
+        use crate::activity::Status;
+        let key = key.as_str().filter(|key| !key.is_empty())?;
+        let (id, tool) = match self.0.get(key) {
+            Some(&(id, tool, Status::Running)) if status != Status::Running => (id, tool),
+            Some(_) => return None,
+            None => (uuid::Uuid::new_v4(), tool?),
+        };
+        self.0.insert(key.into(), (id, tool, status));
+        Some(Happening::Activity { id, tool, status })
+    }
+}
+
+async fn serve(tools: &dyn Tools, message: Value, describe: fn(Tool) -> Value) -> Value {
+    let (id, params) = (&message["id"], &message["params"]);
+    let result = match message["method"].as_str().unwrap_or_default() {
+        "initialize" => json!({
+            "protocolVersion": params["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "guccibot", "version": env!("CARGO_PKG_VERSION")},
+        }),
+        "tools/list" => json!({"tools": tools.list().into_iter().map(describe).collect::<Vec<_>>()}),
+        "tools/call" => {
+            let called = tools.call(params["name"].as_str().unwrap_or_default(), params["arguments"].clone()).await;
+            let failed = |error: crate::Error| json!({"content": [{"type": "text", "text": error.to_string()}], "isError": true});
+            called.unwrap_or_else(failed)
+        }
+        "ping" => json!({}),
+        _ => return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}

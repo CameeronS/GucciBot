@@ -130,3 +130,21 @@ async fn loading_another_chat_during_a_call_leaves_the_callers_lines_alone() {
     let back = world.wait("back to the call", |view| view.glance.is_none()).await;
     assert_eq!(back.earlier, None);
 }
+
+#[tokio::test]
+async fn reconnect_replaces_the_cached_timeline_without_replaying_tools() {
+    let mut world = World::start(|_, _| done("Build complete.")).await;
+    let live = world.say("Check my build").await;
+    assert_eq!(texts(&live), ["Check my build", "", "Build complete."]);
+    let timeline = &json!(live)["lines"][1]["kind"];
+    assert_eq!(timeline["name"].as_array().unwrap().len(), 1);
+    assert_eq!(timeline["name"][0]["status"], "succeeded");
+    assert!(!world.read("support/pages/first.json").contains("HIDDEN"));
+    world.answer(|_, _| done("Refreshed."));
+    world.open();
+    let fresh = world.wait("new snapshot", |view| last(view) == "Refreshed.").await;
+    assert_eq!(texts(&fresh), ["Check my build", "", "Refreshed."]);
+    assert_eq!(&json!(fresh)["lines"][1]["kind"], timeline);
+    assert_eq!(world.sent_to("main").len(), 1);
+    assert!(world.pretend.heard().is_empty());
+}

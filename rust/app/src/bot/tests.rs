@@ -70,6 +70,7 @@ type Script = Box<dyn Fn(&str, &str) -> Reply + Send>;
 
 /// T3 Code, with a bot in each thread that says what the test wants it to.
 struct Threads {
+    awaiting_choice: AtomicBool,
     script: Mutex<Script>,
     sent: Mutex<Vec<(String, String)>>,
     /// Keeps whoever sends something waiting. Needs a runtime with more than one thread.
@@ -154,6 +155,18 @@ impl Threads {
                 }
                 json!({"threadId": thread, "runId": run.to_string()})
             }
+            "t3_pending_request" if self.awaiting_choice.load(SeqCst) => match args["action"].as_str() {
+                Some("list") => json!({"requestIds":["request"]}),
+                Some("read") => {
+                    json!({"questions":[{"id":"theme","question":"Which theme?","options":[{"label":"Dark"},{"label":"Light"}]}]})
+                }
+                Some("respond") => {
+                    self.awaiting_choice.store(false, SeqCst);
+                    json!({})
+                }
+                _ => return None,
+            },
+            "t3_thread_interrupt" => json!({"status":"interrupt_requested"}),
             "t3_thread_read" => {
                 let work = self.work(&args);
                 if work.is_none() && thread.starts_with("gone") {
@@ -169,6 +182,12 @@ impl Threads {
                     status = reply.1;
                     runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
+                    if args["view"] == "activity" && message.starts_with("Check my build") {
+                        items.push(json!({"type":"reasoning","text":"HIDDEN","runId":run.to_string()}));
+                        let step = json!({"type":"command_execution","runId":run.to_string(),"itemId":"command",
+                            "status":status,"commandInput":"HIDDEN","commandOutput":"HIDDEN"});
+                        items.extend([step.clone(), step]);
+                    }
                     // Tool calls split a reply into parts, each a message of its own.
                     for part in reply.0.split(PART) {
                         items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": part}));
@@ -177,6 +196,9 @@ impl Threads {
                 let is_closed = self.closed.lock().unwrap().contains(&thread);
                 let mut state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard",
                     "archived": is_closed});
+                if self.awaiting_choice.load(SeqCst) && thread == "main" && !messages.is_empty() {
+                    state["pendingRequestCount"] = 1.into();
+                }
                 if !self.undated.lock().unwrap().contains(&thread) {
                     state["createdAt"] = json!("2026-12-18T00:00:00.000Z");
                 }
@@ -329,6 +351,7 @@ impl World {
     /// Nothing has started yet. The user is with GucciBot and also has Waffle, Zebra and Pumpkin.
     async fn new(script: impl Fn(&str, &str) -> Reply + Send + 'static) -> Self {
         let threads = Arc::new(Threads {
+            awaiting_choice: false.into(),
             script: Mutex::new(Box::new(script)),
             sent: Mutex::default(),
             is_slow: false.into(),
@@ -411,6 +434,8 @@ impl World {
             claude: Some(folder("claude")),
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
+            #[cfg(feature = "direct")]
+            antigravity: Some(folder("agy")).filter(|p| p.exists()),
             #[cfg(feature = "direct")]
             notion: self.notion.clone(),
             #[cfg(feature = "direct")]
@@ -664,7 +689,7 @@ async fn typing_starts_before_a_sentence_and_ends_with_the_reply() {
     assert_eq!(json!(view)["bots"][0]["activity"], "working");
     world.answer(|_, _| running("Part"));
     let view = world.wait("typing", |view| json!(view)["bots"][0]["activity"] == "typing").await;
-    assert_eq!(texts(&view), ["First", "Earlier.", "Second"]);
+    assert_eq!(texts(&view), ["First", "Earlier.", "Second", "Part"]);
     world.answer(|_, _| done("Part two."));
     let view = world.wait("complete", |view| view.can_submit() && last(view) == "Part two.").await;
     assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
@@ -681,9 +706,9 @@ async fn a_typed_question_streams_in_and_the_draft_empties_once_it_was_sent() {
 
     world.threads.is_slow.store(false, SeqCst);
     let view = world.wait("the first sentence", |view| view.lines.len() == 2).await;
-    assert_eq!(texts(&view), ["What's up?", "One moment."]);
+    assert_eq!(texts(&view), ["What's up?", "One moment. I'm still"]);
     assert_eq!((view.draft.text.as_str(), view.draft.is_sending, view.draft.revision), ("", false, 1));
-    assert_eq!((&view.phase, view.status().as_str()), (&Phase::Thinking, "Thinking…"));
+    assert_eq!((&view.phase, view.status().as_str()), (&Phase::Thinking, "Working…"));
 
     world.answer(|_, _| done("One moment. I'm still here."));
     let after = world.wait("the rest", View::can_submit).await;

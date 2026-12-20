@@ -56,4 +56,29 @@ impl Bots {
         }
         self.save();
     }
+
+    pub(super) fn reply_to_provider(self: &Rc<Self>, request: &str, picked: Option<Picked>) {
+        let state = &mut *self.change();
+        let Some(card) =
+            state.view.provider_question.as_ref().filter(|card| card.request == request && card.bot == state.current())
+        else {
+            return;
+        };
+        let Some(picked) = picked else {
+            state.view.provider_question = None;
+            state.view.problem = Some("The question is still open in T3 Code.".into());
+            return;
+        };
+        let Ok(picked) = card.question.check(picked) else { return };
+        let answer = picked.other.unwrap_or_else(|| card.question.options[picked.options[0]].clone());
+        let Some((thread, _)) = state.turn.as_ref().and_then(|turn| turn.following.clone()) else { return };
+        let Some(connection) = state.connection() else { return };
+        let card = state.view.provider_question.take().unwrap();
+        let this = self.clone();
+        self.spawn(async move {
+            if connection.answer(&thread, &card.request, &card.id, &answer).await.is_err() && this.now().current() == card.bot {
+                this.change().view.problem = Some("Check T3 Code to see if your answer arrived.".into());
+            }
+        });
+    }
 }

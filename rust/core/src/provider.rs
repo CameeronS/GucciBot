@@ -37,6 +37,18 @@ pub trait Provider: Send + Sync {
     /// How the thread is doing, with its latest messages.
     fn show<'a>(&'a self, thread: &'a ThreadRef, messages: usize) -> BoxFuture<'a, Result<Snapshot>>;
 
+    /// Poll a reply with tool progress when available.
+    fn show_with_activity<'a>(&'a self, thread: &'a ThreadRef, limit: usize) -> BoxFuture<'a, Result<Snapshot>> {
+        self.show(thread, limit)
+    }
+
+    /// Page through history with tool progress when available.
+    fn read_with_activity<'a>(
+        &'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>,
+    ) -> BoxFuture<'a, Result<MessagePage>> {
+        self.read(thread, limit, before)
+    }
+
     /// Older messages for display. A provider with only a latest snapshot stops there.
     fn read<'a>(&'a self, thread: &'a ThreadRef, limit: usize, before: Option<Before>) -> BoxFuture<'a, Result<MessagePage>> {
         Box::pin(async move {

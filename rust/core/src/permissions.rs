@@ -1,4 +1,4 @@
-//! What a bot may do on this computer without asking, when it runs on the user's own Claude Code or Codex.
+//! What a bot may do on this computer without asking, when it runs on a local agent.
 //!
 //! The agent asks before it uses a tool. A quick model check may answer for the user, but it's a model's judgment
 //! and not a guarantee. It's asked only when something could let the request through: Always allow for this
@@ -17,6 +17,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::rules::{Kind, Rule, numbered, one_line};
+
+/// ACP requests carry a raw tool call and never qualify for blanket approval.
+pub const ANTIGRAVITY_TOOL: &str = "Antigravity";
 
 /// The tools that run a command: Claude Code's, and the one Codex asks with.
 const SHELLS: &[&str] = &["Bash", "PowerShell", "Command"];
@@ -90,6 +93,9 @@ pub enum Pattern {
 /// does more than one thing exactly as it is.
 pub fn allowance_for(tool: &str, input: &Value) -> Allowance {
     let command = command(tool, input).map(|command| {
+        if tool == ANTIGRAVITY_TOOL {
+            return Pattern::Is(command);
+        }
         let mut words = command.split_whitespace();
         let first = words.next().unwrap_or_default();
         if !is_simple(&command) || first.is_empty() || is_wrapper(first) {
@@ -130,6 +136,13 @@ pub fn describe(allowance: &Allowance) -> String {
 
 /// The command a shell tool would run, or none for another tool. Codex may give it as words.
 fn command(tool: &str, input: &Value) -> Option<String> {
+    if tool == ANTIGRAVITY_TOOL {
+        let mut args = input["rawInput"].clone();
+        if let Some(fields) = args.as_object_mut() {
+            fields.remove("toolSummary");
+        }
+        return Some(json!([input["name"], args]).to_string());
+    }
     if !SHELLS.contains(&tool) {
         return None;
     }
@@ -421,6 +434,16 @@ pub fn judgment(value: &Value, rules: &Rules) -> Result<Judgment, String> {
 mod tests {
     use super::*;
     use crate::rules::Author;
+
+    #[test]
+    fn antigravity_denials_follow_the_action_not_the_call_id() {
+        let call =
+            |id: &str, cmd: &str| json!({"toolCallId":id,"name":"run_command","rawInput":{"CommandLine":cmd,"toolSummary":id}});
+        let denied = allowance_for(ANTIGRAVITY_TOOL, &call("a", "echo first"));
+        assert!(matches(&denied, ANTIGRAVITY_TOOL, &call("b", "echo first")));
+        assert!(!matches(&denied, ANTIGRAVITY_TOOL, &call("c", "echo second")));
+        assert!(!matches(&denied, ANTIGRAVITY_TOOL, &json!({"name":"view_file","rawInput":{}})));
+    }
 
     fn bash(command: &str) -> Value {
         json!({"command": command, "description": "Does something"})
