@@ -1,6 +1,6 @@
 // The bots: in the sidebar, in the menu under the title, in groups and teams, making one and deleting one.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, openWindow } from "./app.js";
+import { act } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
@@ -82,7 +82,7 @@ function GroupName({ group, onClose }) {
     onKeyDown=${press} onBlur=${keep} onContextMenu=${(event) => event.stopPropagation()} />`;
 }
 
-export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }) {
+export function Sidebar({ view, creating, settings, onSettings, onMake, onCancel, onDelete, children }) {
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
@@ -104,7 +104,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
   const click = (event, bot) => {
     if (choose(event, bot.id)) return;
     clear();
-    if (creating) onCancel();
+    if (creating || settings) onCancel();
     act("switchTo", { id: bot.id });
   };
 
@@ -152,7 +152,7 @@ export function Sidebar({ view, creating, onMake, onCancel, onDelete, children }
     ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
     <div class="preferences">
-      <button class="tool" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${15} /></button>
+      <button class="tool" aria-label="Settings" title="Settings" aria-pressed=${settings} onClick=${onSettings}><${Icon} name="gear" size=${15} /></button>
       <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${15} /></button>
     </div>
     <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${resize} />

@@ -674,21 +674,35 @@ p.round-error { margin-top: 10px; }
   .section-heading { margin-bottom: 4px; }
 }
 
-.settings { height: 100%; display: flex; flex-direction: column; background: var(--panel); --mark: var(--quiet); }
-.settings header { justify-content: center; padding: 0; height: 38px; font-size: 14px; font-weight: 600; color: var(--title); }
-.settings .window-buttons { position: absolute; right: 0; }
-.settings .notice { margin: 12px 22px 0; --mark: var(--panel); }
-.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 18px 0 16px; }
-.settings section + h5 { margin-top: 16px; }
-.settings h5 { margin: 0 24px 7px; color: var(--side-text); font-size: 12px; }
+.preferences .tool[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
+.settings { position: absolute; inset: 0; display: flex; flex-direction: column; --mark: var(--quiet); }
+.settings-head, .preferences-page, .settings > .notice { width: min(100% - 40px, 560px); margin-inline: auto; }
+.settings-head { flex: none; display: flex; align-items: center; gap: 16px; padding: 18px 0 14px; }
+.settings-head h2 { outline: none; font: 600 18px/24px system-ui; }
+.settings-head .tabs { margin: 0; width: 202px; }
+.settings-head .tool { margin: 0 -6px 0 auto; }
+.settings > .notice { margin-bottom: 12px; --mark: var(--panel); }
+.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 7px 0 28px; }
+.settings section { margin: 0; }
+.settings section + h5 { margin-top: 24px; }
+.settings h5 { margin: 0 0 9px 2px; color: var(--side-text); font-size: 13px; }
+.settings .row { min-height: 45px; padding-block: 10px; }
+.settings .row.about { min-height: 0; border-top: 0; padding: 0 0 13px; margin-top: -3px; text-wrap: pretty; }
+.settings .row.tall { flex-direction: column; gap: 6px; padding-block: 14px; }
+.settings textarea { flex: none; width: 100%; min-height: 60px; line-height: 20px; text-align: left; scrollbar-width: thin; }
+.settings .row > span:first-child { flex-shrink: 1; }
+.settings .choice { max-width: 62%; }
+.settings .push { height: 24px; border-radius: 6px; }
+.settings .provider { gap: 10px; }
 .tabs { align-self: center; flex: none; width: 240px; padding: 3px; height: 32px; margin-top: 4px; display: flex; border-radius: 10px; background: light-dark(#e8ebf0, #121418); }
 .tabs label { flex: 1; display: grid; }
 .tabs input { position: absolute; opacity: 0; pointer-events: none; }
 .tabs span { display: grid; place-items: center; border-radius: 7px; font-weight: 500; color: var(--quiet); }
 .tabs :checked + span { background: var(--push); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px #101f3826; }
 .tabs :focus-visible + span { outline: 3px solid var(--ring); }
-.profile { justify-content: space-between; gap: 12px; padding: 14px 5px; }
-.profile .appearance { width: 300px; }
+.settings .profile { justify-content: center; gap: clamp(12px, 3vw, 28px); padding-block: 18px; }
+.profile .appearance { min-width: 0; max-width: 320px; gap: 10px; }
+.profile .shapes label > span { width: min(100%, 34px); height: 32px; }
 .profile .push { margin-right: auto; }
 .photo { color: var(--quiet); font-size: 12px; }
 .connected { display: flex; align-items: center; gap: 6px; color: var(--quiet); }

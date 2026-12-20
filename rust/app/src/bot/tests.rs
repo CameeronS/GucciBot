@@ -50,6 +50,9 @@ use crate::view::{Act, Pause, Phase, Theme, View};
 /// What a thread answers to a message, and whether that's all of it.
 type Reply = (String, &'static str);
 
+/// Between the parts of a reply that the thread wrote around its tool calls.
+const PART: char = '\u{1e}';
+
 fn done(text: &str) -> Reply {
     (text.into(), "completed")
 }
@@ -161,7 +164,10 @@ impl Threads {
                     status = reply.1;
                     runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
-                    items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
+                    // Tool calls split a reply into parts, each a message of its own.
+                    for part in reply.0.split(PART) {
+                        items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": part}));
+                    }
                 }
                 let is_closed = self.closed.lock().unwrap().contains(&thread);
                 let mut state = json!({"status": status, "latestRunId": messages.len().to_string(), "title": "Dashboard",
@@ -857,6 +863,41 @@ async fn bots_cannot_chat_forever() {
     let warning = "We've gone back and forth a lot, so I'll stop here unless you want more.";
     world.wait("the end", |view| view.can_submit() && view.problem.as_deref() == Some(warning)).await;
     assert_eq!(world.sent_to("new-1").len(), 6);
+    // The bot hears it too, the next time.
+    world.answer(|_, _| done("Okay."));
+    world.say("Fine").await;
+    assert!(
+        world.last_sent().contains(
+            "[Order not carried out]
+(send Waffle) wasn't carried out."
+        ),
+        "{}",
+        world.last_sent()
+    );
+}
+
+#[tokio::test]
+async fn a_bot_hears_when_it_could_not_make_a_bot_or_use_a_picture() {
+    let world = World::start(|_, message| {
+        done(match message {
+            _ if message.starts_with("Make") => {
+                "(new bot Waffle: Cook)
+(icon nowhere.svg)
+Done."
+            }
+            _ => "Okay.",
+        })
+    })
+    .await;
+    world.say("Make a cook").await;
+    let told = |part: &str| world.sent_to("main").iter().any(|message| message.contains(part));
+    world.until("the bot hears", || told("[Order not carried out]") && told("(icon nowhere.svg) wasn't carried out.")).await;
+    assert!(
+        told("(new bot Waffle: Cook) wasn't carried out. There's already a bot called Waffle."),
+        "{:?}",
+        world.sent_to("main")
+    );
+    assert_eq!(names(&world.view()), EVERYONE);
 }
 
 #[tokio::test]

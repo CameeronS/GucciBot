@@ -47,7 +47,7 @@ const kinds = [
 ];
 
 /** The rules of the bot whose chat the window shows, over the conversation. */
-export function Rules({ view, bot, open, onClose }) {
+export function Rules({ view, bot, open, suspended, onClose }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
   const field = useRef(), [text, setText] = useState("");
   useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
@@ -88,7 +88,7 @@ export function Rules({ view, bot, open, onClose }) {
     </form>
     ${others}
     <p class="copied" role="status">${copied}</p>
-    ${copying && html`<${CopyRules} view=${view} bot=${bot} first=${copying} onCopied=${setCopied} onClose=${() => setCopying(null)} />`}
+    ${copying && html`<${CopyRules} suspended=${suspended} view=${view} bot=${bot} first=${copying} onCopied=${setCopied} onClose=${() => setCopying(null)} />`}
   </section>`;
 }
 
@@ -97,9 +97,10 @@ const has = (bot, rule) => bot.rules.some((it) => it.text.trim() === rule.text.t
   && JSON.stringify(it.allows) === JSON.stringify(rule.allows));
 
 /** Copies some of the bot's rules to other bots. `first` is the one to start with. */
-function CopyRules({ view, bot, first, onCopied, onClose }) {
+function CopyRules({ view, bot, first, suspended, onCopied, onClose }) {
   const start = useRef(), [picked, setPicked] = useState([first]), [to, setTo] = useState([]);
   useLayoutEffect(() => start.current?.focus(), []);
+  if (suspended) return null;
   const rules = bot.rules.filter((rule) => picked.includes(rule.id));
   const hasAll = (other) => rules.length > 0 && rules.every((rule) => has(other, rule));
   const others = view.bots.filter((it) => it.id !== bot.id);

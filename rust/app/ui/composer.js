@@ -1,6 +1,6 @@
 // Where the user writes a message.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, onDropping, openWindow, pasteImage, pickImages } from "./app.js";
+import { act, onDropping, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, useEscape } from "./parts.js";
@@ -9,7 +9,7 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines, as many as fit in 112. */
 const most = 108;
 
-export function Composer({ view, bot, canAttach, open }) {
+export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
@@ -37,7 +37,7 @@ export function Composer({ view, bot, canAttach, open }) {
     if (isNew) setText(draft.text);
     if (!wasDictating || isDictating) return;
     input.focus();
-    if (!isNew || !draft.text.startsWith(text)) return;
+    if (document.activeElement !== input || !isNew || !draft.text.startsWith(text)) return;
     // Typed in at once, so Undo removes the dictation in one step.
     input.value = text;
     input.setSelectionRange(text.length, text.length);
@@ -59,8 +59,8 @@ export function Composer({ view, bot, canAttach, open }) {
       stop?.then((it) => it());
     };
   }, []);
-  useEscape(view.isDictating, () => act("cancelDictation"));
-  useEscape(view.isRecording, () => act("cancelRecording"));
+  useEscape(!settings && view.isDictating, () => act("cancelDictation"));
+  useEscape(!settings && view.isRecording, () => act("cancelRecording"));
 
   const type = (event) => {
     setText(event.target.value);
@@ -105,7 +105,7 @@ export function Composer({ view, bot, canAttach, open }) {
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
-      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${() => openWindow("settings")}>Settings…</button></div>`
+      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onSettings}>Settings…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}

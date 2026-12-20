@@ -17,12 +17,11 @@ use t3bot_core::brain::Kind;
 #[derive(Serialize)]
 pub struct Shot {
     pub name: &'static str,
-    /// Which page: `main`, `settings` or `bar`.
     page: &'static str,
     width: u32,
     height: u32,
     light: bool,
-    /// Something to open on the page first: `bots`, `newBot`, `profile`, `tag`, `rules` or `ruleCopy`.
+    /// What to open when the page loads.
     open: Option<&'static str>,
     /// The last sounds from the microphone.
     levels: Vec<f32>,
@@ -94,7 +93,6 @@ pub fn shots() -> Vec<Shot> {
     const USUAL: (u32, u32) = (640, 600);
     // With the 52 and the 28 points of their title bars, as the Swift windows come out.
     const SMALL: (u32, u32) = (400, 524);
-    const PANEL: (u32, u32) = (470, 512);
     const BAR: (u32, u32) = (376, 62);
     let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
     let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
@@ -314,9 +312,9 @@ pub fn shots() -> Vec<Shot> {
     shot("broken-small", "main", SMALL, true, None, broken());
     shot("loading-small", "main", SMALL, true, None, loading());
     shot("text-only", "main", SMALL, true, None, View { has_microphone: false, ..ready(vec![], &[]) });
-    shot("settings", "settings", PANEL, false, None, call(&[]));
-    shot("profile", "settings", PANEL, true, Some("profile"), chat());
-    shot("connection", "settings", PANEL, false, None, unconnected());
+    shot("settings", "main", USUAL, false, Some("settings"), call(&[]));
+    shot("profile", "main", USUAL, true, Some("profile"), chat());
+    shot("connection", "main", USUAL, false, Some("settings"), unconnected());
     shot("bots", "main", USUAL, false, Some("bots"), chat());
     shot("new-bot", "main", USUAL, true, Some("newBot"), chat());
     shot("tag", "main", USUAL, false, Some("tag"), tagging(talk(), "Could you ask @"));
@@ -354,7 +352,7 @@ pub fn shots() -> Vec<Shot> {
         use t3bot_core::permissions::{Computer, allowance_for, describe};
 
         // Tall enough for all of General.
-        const TALL: (u32, u32) = (470, 960);
+        const TALL: (u32, u32) = (640, 1400);
         let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
             agents: Agents {
@@ -398,14 +396,21 @@ pub fn shots() -> Vec<Shot> {
             ask(3, "T3Bot", "Write", "notes.txt", None),
         ];
         let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
-        shot("direct", "settings", TALL, false, None, direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]));
+        shot(
+            "direct",
+            "main",
+            TALL,
+            false,
+            Some("settings"),
+            direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, vec![]),
+        );
         let mut blocked = direct(ready(vec![], &[]), Some("Claude Code 2.1.352"), None, short.clone());
         blocked.agents.switch_blocked = true;
-        shot("direct-busy", "settings", TALL, false, None, blocked);
+        shot("direct-busy", "main", TALL, false, Some("settings"), blocked);
         let mut codex = direct(ready(vec![], &[]), Some("Codex 0.179.0"), None, vec![]);
         codex.agents.runner = Runner::Codex;
-        shot("direct-codex", "settings", TALL, false, None, codex);
-        shot("direct-problem", "settings", TALL, true, None, direct(ready(vec![], &[]), None, Some(problem), vec![]));
+        shot("direct-codex", "main", TALL, false, Some("settings"), codex);
+        shot("direct-problem", "main", TALL, true, Some("settings"), direct(ready(vec![], &[]), None, Some(problem), vec![]));
         shot("approval", "main", USUAL, true, None, direct(chat(), Some("Claude Code 2.1.352"), None, short));
         shot("approval-long", "main", SMALL, false, None, direct(chat(), Some("Claude Code 2.1.352"), None, long));
         // The check would have let it through, but the user's rule says to ask first.
