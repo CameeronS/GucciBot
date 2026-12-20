@@ -186,6 +186,11 @@ fn mail_is_asked_for_and_written_with_what_comes_after_the_line() {
         read("(email a@example.com)\nNo subject here: hi", true).orders,
         [email(&["a@example.com"], "", "No subject here: hi")]
     );
+    let words = "Come at one.\n(mail me if you can't)\n(email or call, as you like)";
+    assert_eq!(
+        read(&format!("(email a@example.com)\nSubject: Lunch\n{words}\n(mail from:a) Anything?"), true).orders,
+        [email(&["a@example.com"], "Lunch", words), mail("from:a", "Anything?")]
+    );
     // None of it is said while it arrives, or kept for the bot that a message before it was for.
     assert_eq!(read("On it.\n(email a@example.com)\nSubject: Hi\nSecret", false).speech, "On it.");
     assert_eq!(

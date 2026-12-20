@@ -318,13 +318,14 @@ fn a_draft_only_takes_what_the_user_can_see_and_mail_can_carry() {
         "a..n@example.com",
         "\"ann\"@example.com",
         "ann@[127.0.0.1]",
+        "=?utf-8?q?bob=40example.net=3E=2C=3C?=ann@example.com",
         &long,
     ] {
         assert!(draft(to, "Hi", "Hi").is_err(), "{to}");
     }
     let people = |count| (0..count).map(|it| format!("p{it}@example.com")).collect::<Vec<_>>();
-    assert!(Draft::new(&people(20), "", "Hi", None).is_ok());
-    assert!(Draft::new(&people(21), "", "Hi", None).is_err());
+    assert!(Draft::new(&people(10), "", "Hi", None).is_ok());
+    assert!(Draft::new(&people(11), "", "Hi", None).is_err());
     assert!(Draft::new(&[], "", "Hi", None).is_err());
 
     let to = "ann@example.com";

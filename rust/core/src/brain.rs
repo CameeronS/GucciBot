@@ -1422,7 +1422,7 @@ You can't read the user's mail yourself, but the app can look in their Gmail and
 summarize mail or write a reply to it. Say a few words such as \"Let me look.\", then put this line, with what the \
 user wants to know or have written after it. The app knows nothing of this conversation, so say it completely:
 (mail SEARCH)
-SEARCH is a Gmail search without brackets, such as from:anna@example.com newer_than:7d. The answer goes straight to the \
+SEARCH is a Gmail search with at least one operator and no brackets, such as from:anna@example.com newer_than:7d. The answer goes straight to the \
 user and never to you, so never guess or promise what's in it. Use the line again with the same search for a follow-up \
 question or to change a reply.
 - To write a new email, use this line, then the subject and the text:

@@ -38,8 +38,8 @@ impl Draft {
                 people.push(person.into());
             }
         }
-        if !(1..=20).contains(&people.len()) {
-            return Err("A mail needs 1 to 20 recipients.");
+        if !(1..=10).contains(&people.len()) {
+            return Err("A mail needs 1 to 10 recipients.");
         }
         let subject = subject.trim();
         if subject.chars().any(char::is_control) || subject.chars().count() > 250 {
@@ -120,7 +120,8 @@ pub(super) fn address(text: &str) -> Option<&str> {
     let is_word = |text: &str, others: &str| {
         !text.is_empty() && text.len() <= 64 && text.chars().all(|c| c.is_ascii_alphanumeric() || others.contains(c))
     };
-    let is_name = name.len() <= 64 && name.split('.').all(|it| is_word(it, "!#$%&'*+-/=?^_`{|}~"));
+    // With "=?" it could be code for another address to some mail servers.
+    let is_name = name.len() <= 64 && !name.contains("=?") && name.split('.').all(|it| is_word(it, "!#$%&'*+-/=?^_`{|}~"));
     let is_host = host.len() <= 253
         && host.contains('.')
         && host.split('.').all(|it| it.len() < 64 && is_word(it, "-") && !it.starts_with('-') && !it.ends_with('-'))

@@ -266,7 +266,10 @@ impl Bots {
         let this = self.clone();
         let keep = async move {
             let (vault, secret) = (this.setup.vault.clone(), account.saved());
-            elsewhere(move || vault.write(&secret)).await?;
+            if let Err(why) = elsewhere(move || vault.write(&secret)).await {
+                _ = account.revoke().await;
+                return Err(why.into());
+            }
             this.use_gmail(account);
             {
                 let mailbox = &mut this.change().mailbox;
@@ -546,7 +549,7 @@ impl Bots {
             let search = format!("in:inbox -from:me {} after:{}", search_for(what), from - OVERLAP);
             let found = account.headings(&search, MOST_NEW).await;
             match self.watch_for_sign_out(&account, found) {
-                Ok(found) => new.extend(found.into_iter().filter(|it| it.at >= *since)),
+                Ok(found) => new.extend(found.into_iter().filter(|it| it.at >= *since && is_about(what, it))),
                 // The next look goes back to where this one began.
                 Err(_) => return,
             }
@@ -555,7 +558,8 @@ impl Bots {
             let state = &mut *self.change();
             // They disconnected meanwhile, or chose something else, which the next look goes by.
             let is_same = state.mailbox.saved.watches.iter().map(|it| &it.what).eq(saved.watches.iter().map(|it| &it.what));
-            if state.mailbox.account.is_none() || !is_same {
+            let is_same_account = state.mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
+            if !is_same_account || !is_same {
                 return;
             }
             let Saved { checked, seen, .. } = &mut state.mailbox.saved;
@@ -634,6 +638,14 @@ fn sender_of(typed: &str) -> Option<String> {
     (is_one && is_domain && typed.chars().all(is_plain)).then_some(typed)
 }
 
+/// Gmail finds names too, and anyone can put another's address in theirs.
+fn is_about(what: &Watched, heading: &Heading) -> bool {
+    let Watched::From(sender) = what else { return true };
+    let address = address_in(&heading.from).to_lowercase();
+    let domain = address.rsplit_once('@').map_or("", |(_, domain)| domain);
+    address == *sender || domain == sender || domain.ends_with(&format!(".{sender}"))
+}
+
 fn search_for(what: &Watched) -> String {
     match what {
         Watched::From(sender) => format!("from:{sender}"),
@@ -665,6 +677,21 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(sender_of(typed).as_deref(), sender, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_watched_sender_is_the_address_and_not_the_name() {
+        for (from, sender, expected) in [
+            ("Anna <Anna@Example.com>", "anna@example.com", true),
+            ("anna@example.com", "anna@example.com", true),
+            ("anna@example.com <x@evil.net>", "anna@example.com", false),
+            ("News <news@mail.example.com>", "example.com", true),
+            ("News <news@badexample.com>", "example.com", false),
+            ("Anna <joanna@example.com>", "anna@example.com", false),
+        ] {
+            let heading = Heading { id: "1".into(), from: from.into(), subject: String::new(), at: 0 };
+            assert_eq!(is_about(&Watched::From(sender.into()), &heading), expected, "{from}");
         }
     }
 }

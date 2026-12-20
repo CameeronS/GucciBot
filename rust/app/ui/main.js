@@ -137,7 +137,7 @@ function Main({ view: now, open }) {
       </${Header}>
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
-          <${Messages} view=${view} />
+          <div class="chat"><${Messages} view=${view} /></div>
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>

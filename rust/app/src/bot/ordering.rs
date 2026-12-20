@@ -275,7 +275,6 @@ impl Bots {
                         }
                         this.send(message, sender, to, input.clone());
                     }
-                    // Another bot or a round may ask for these too. All they can do is show the user a card.
                     Order::Mail { search, ask } => {
                         if let Err(reason) = this.look_in_mail(&speaker, search.clone(), ask) {
                             refuse(&format!("(mail {search})"), reason, "couldn't look in your mail", None);
@@ -452,16 +451,7 @@ impl Bots {
             _ = self.wake(&receiver.id, &other).await;
             // Anything else needs the user to be there.
             let is_allowed = |order: &&Order| {
-                matches!(
-                    order,
-                    Order::Watch(_)
-                        | Order::Name(_)
-                        | Order::Icon(_)
-                        | Order::Voice(_)
-                        | Order::Speed(_)
-                        | Order::Mail { .. }
-                        | Order::Email { .. }
-                )
+                matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_))
             };
             let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
             self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
@@ -497,13 +487,21 @@ impl Bots {
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
                     Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
                     Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
-                    // Carried out above, so the bot that asked knows where the user finds it.
-                    Order::Mail { .. } => held_back.push(format!(
-                        "It had the app look in Gmail. The answer is only for the user, in {}'s chat.",
-                        receiver.name
-                    )),
-                    Order::Email { .. } => held_back
-                        .push(format!("It prepared an email, which only the user can send, in {}'s chat.", receiver.name)),
+                    // All these can do is show the user a card.
+                    Order::Mail { search, ask } => held_back.push(match self.look_in_mail(&receiver.id, search, ask) {
+                        Ok(()) => {
+                            format!("It had the app look in Gmail. The answer is only for the user, in {}'s chat.", receiver.name)
+                        }
+                        Err(why) => format!("It couldn't have the app look in Gmail. {why}"),
+                    }),
+                    Order::Email { to, subject, body } => {
+                        held_back.push(match self.prepare_mail(&receiver.id, &to, &subject, &body) {
+                            Ok(()) => {
+                                format!("It prepared an email, which only the user can send, in {}'s chat.", receiver.name)
+                            }
+                            Err(why) => format!("It couldn't prepare an email. {why}"),
+                        })
+                    }
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }

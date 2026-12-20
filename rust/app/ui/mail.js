@@ -5,7 +5,7 @@ import { act, pickGmailClient } from "./app.js";
 import { Icon } from "./icons.js";
 import { isMac, Shown } from "./parts.js";
 
-/** How long the buttons stay off after the cards changed, so a click meant for another one can't send an email. */
+/** How long the buttons stay off after the cards changed or moved, so a click meant for another one can't send an email. */
 const settling = 600;
 
 const when = (at) => new Date(at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -16,10 +16,23 @@ export function MailCards({ mail, bot }) {
   const layout = JSON.stringify([bot.id, mail.news.map((it) => it.id), cards.map((card) => [card.id, card.note.is, card.note.stage?.is])]);
   const [settled, setSettled] = useState(null);
   useLayoutEffect(() => {
-    // The newest is what they're waiting for.
-    if (place.current) place.current.scrollTop = place.current.scrollHeight;
-    const wait = setTimeout(() => setSettled(layout), settling);
-    return () => clearTimeout(wait);
+    // The newest is what they're waiting for, from its start.
+    const all = place.current;
+    if (!all) return;
+    all.scrollTop = all.lastElementChild.offsetTop - all.firstElementChild.offsetTop;
+    let wait;
+    const watcher = new ResizeObserver(() => {
+      setSettled(null);
+      clearTimeout(wait);
+      wait = setTimeout(() => setSettled(layout), settling);
+    });
+    // The chat takes the room that everything below it leaves, so it changes size whenever the cards move.
+    watcher.observe(all);
+    watcher.observe(all.parentElement.firstElementChild);
+    return () => {
+      watcher.disconnect();
+      clearTimeout(wait);
+    };
   }, [layout]);
   if (!cards.length && !mail.news.length) return null;
   return html`<div class="mail" ref=${place}>
@@ -65,10 +78,14 @@ const titles = { ready: "Send this email?", sending: "Sending…", sent: "Email 
 
 /** Exactly what Send sends. Nothing but that button does. */
 function Draft({ id, note, isReady, onClose }) {
-  const { to, subject, body, stage } = note, written = useRef(), [isLong, setLong] = useState(false);
+  const { to, subject, body, stage } = note, written = useRef(), [isLong, setLong] = useState(false), [isRead, setRead] = useState(false);
   const canSend = stage.is === "ready" || stage.is === "failed";
+  const look = () => {
+    const { scrollHeight, scrollTop, clientHeight } = written.current;
+    setLong(scrollHeight > clientHeight);
+    if (scrollHeight - scrollTop - clientHeight < 4) setRead(true);
+  };
   useLayoutEffect(() => {
-    const look = () => setLong(written.current.scrollHeight > written.current.clientHeight);
     const watcher = new ResizeObserver(look);
     watcher.observe(written.current);
     return () => watcher.disconnect();
@@ -78,14 +95,14 @@ function Draft({ id, note, isReady, onClose }) {
     ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
     ${stage.is === "unsure" && html`<p class="trouble" role="alert">Google didn’t confirm it. Look in Sent in Gmail before you send it again.</p>`}
     <dl class="envelope">
-      <dt>To</dt><dd class="selectable">${to.map((it) => html`<div key=${it}><${Shown} text=${it} /></div>`)}</dd>
+      <dt>To</dt><dd class="people selectable">${to.map((it) => html`<div key=${it}><${Shown} text=${it} /></div>`)}</dd>
       <dt>Subject</dt><dd class="selectable">${subject ? html`<${Shown} text=${subject} />` : html`<i>No subject</i>`}</dd>
     </dl>
-    <pre class="input selectable" ref=${written} tabindex="0" role="group" aria-label="Message"><${Shown} text=${body} /></pre>
+    <pre class="input selectable" ref=${written} onScroll=${look} tabindex="0" role="group" aria-label="Message"><${Shown} text=${body} /></pre>
     ${canSend && html`<div class="answers">
-      ${isLong && html`<small>Scroll to read all of it</small>`}
+      ${isLong && !isRead && html`<small>Read to the end to send it</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${onClose}>Discard</button>
-      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => act("sendMail", { id })}>${stage.is === "failed" ? "Try again" : "Send"}</button>
+      <button type="button" class="push large default" disabled=${!isReady || !isRead} onClick=${() => act("sendMail", { id })}>${stage.is === "failed" ? "Try again" : "Send"}</button>
     </div>`}
   </section>`;
 }

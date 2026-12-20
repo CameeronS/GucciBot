@@ -108,10 +108,16 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                 order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. }) => {
                     reply.is_passing_on = true;
                     let start = next;
-                    let is_rule = |line: &str| matches!(self::order(line), Some((Order::Rule(_), _)));
+                    // A line of a message can begin this way too: "(mail me if you can't come)".
+                    let is_order = |line: &str| match self::order(line) {
+                        Some((Order::Rule(_), _)) => true,
+                        Some((Order::Mail { search, .. }, _)) => search.contains(':'),
+                        Some((Order::Email { to, .. }, _)) => to.iter().all(|to| to.contains('@')),
+                        _ => false,
+                    };
                     let is_next = |line: &&str| {
                         let line = trim_spaces(line);
-                        ["(send ", "(delete ", "(mail ", "(email "].iter().any(|order| has_prefix(line, order)) || is_rule(line)
+                        ["(send ", "(delete "].iter().any(|order| has_prefix(line, order)) || is_order(line)
                     };
                     next = lines[start..].iter().position(is_next).map_or(lines.len(), |count| start + count);
                     if is_final {

@@ -269,6 +269,21 @@ async fn another_bot_can_prepare_an_email_but_not_send_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_bot_that_asked_for_an_email_hears_when_there_is_none() {
+    let script = |thread: &str, message: &str| {
+        done(match message {
+            _ if thread != "main" => "(email Anna)\nSubject: Lunch\n12:30?",
+            _ if message.starts_with("Ask") => "(send Waffle)\nWrite to Anna.",
+            _ => "Okay.",
+        })
+    };
+    let (world, _google) = world(script).await;
+    world.say("Ask Waffle to write to Anna").await;
+    world.until("the answer", || world.last_sent().contains("It couldn't prepare an email. Give each recipient")).await;
+    assert!(world.view().mail.cards.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_round_can_prepare_and_look_but_not_send() {
     let (world, google) = world(obliging).await;
     run_with(&world, Runner::Claude).await;
