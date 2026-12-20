@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::{
-    roster::Tag,
     rules::Change,
     speech_text::{is_newline, trim},
     vault::SecretName,
@@ -36,7 +35,7 @@ pub enum Order {
     /// `(name NEW NAME)`: what the bot is called from now on.
     Name(String),
     /// `(tag TEXT)` sets the speaker's sidebar tag. `(tag)` clears it.
-    Tag(Tag),
+    Tag(crate::roster::Tag),
     /// `(icon ADDRESS)`: the web address or file name of a picture to use as the bot's icon.
     Icon(String),
     /// `(voice NAME)`: which of the voices in `voices` the bot speaks with from now on.
