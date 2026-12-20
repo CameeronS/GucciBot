@@ -296,7 +296,7 @@ pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName,
 mod store {
     use security_framework::{
         item::{ItemClass, ItemSearchOptions, Limit},
-        passwords,
+        os::macos::keychain::SecKeychain,
     };
 
     use super::{FAILED, Item};
@@ -314,30 +314,44 @@ mod store {
         }
     }
 
-    /// Without kSecAttrSynchronizable, an item never goes to iCloud.
+    fn keychain() -> Result<SecKeychain, &'static str> {
+        SecKeychain::default().map_err(|error| failure("open", error.code()))
+    }
+
+    fn search(service: &str) -> Result<ItemSearchOptions, &'static str> {
+        let mut query = ItemSearchOptions::new();
+        query.keychains(&[keychain()?]).class(ItemClass::generic_password()).service(service);
+        Ok(query)
+    }
+
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
-        match passwords::get_generic_password(&item.service, &item.account) {
-            Ok(value) => Ok(Some(value)),
+        match keychain()?.find_generic_password(&item.service, &item.account) {
+            Ok((value, _)) => Ok(Some(value.to_vec())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
             Err(error) => Err(failure("read", error.code())),
         }
     }
 
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
-        passwords::set_generic_password(&item.service, &item.account, value).map_err(|error| failure("write", error.code()))
+        let keychain = keychain()?;
+        match keychain.find_generic_password(&item.service, &item.account) {
+            Ok((_, mut existing)) => existing.set_password(value),
+            Err(error) if error.code() == NOT_FOUND => keychain.add_generic_password(&item.service, &item.account, value),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| failure("write", error.code()))
     }
 
     pub fn delete(item: &Item) -> Result<(), &'static str> {
-        match passwords::delete_generic_password(&item.service, &item.account) {
+        match search(&item.service)?.account(&item.account).delete() {
             Err(error) if error.code() != NOT_FOUND => Err(failure("delete", error.code())),
             _ => Ok(()),
         }
     }
 
-    /// The accounts under a service, from their attributes alone.
     pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
-        let mut search = ItemSearchOptions::new();
-        search.class(ItemClass::generic_password()).service(service).load_attributes(true).limit(Limit::All);
+        let mut search = search(service)?;
+        search.load_attributes(true).limit(Limit::All);
         match search.search() {
             Ok(found) => Ok(found.iter().filter_map(|item| item.simplify_dict()?.remove("acct")).collect()),
             Err(error) if error.code() == NOT_FOUND => Ok(vec![]),
@@ -460,6 +474,24 @@ mod tests {
         assert_eq!(vault.names().unwrap(), []);
         vault.forget(&name).unwrap();
         assert!(vault.save(&name, &Secret::new(String::new())).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn credentials_from_previous_builds_stay_in_the_same_keychain() {
+        use security_framework::passwords;
+        let service = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
+        let scratch = Scratch(BotVault::named(&service));
+        let item = System { service: service.clone(), account: "TOKEN", problem: FAILED };
+        passwords::set_generic_password(&service, "TOKEN", b"fake-old").unwrap();
+        passwords::set_generic_password(&service, "OTHER", b"fake-other").unwrap();
+        assert_eq!(scratch.0.names().unwrap().len(), 2);
+        assert_eq!(item.read().unwrap(), b"fake-old");
+        item.write(b"fake-new").unwrap();
+        assert_eq!(passwords::get_generic_password(&service, "TOKEN").unwrap(), b"fake-new");
+        item.delete().unwrap();
+        assert_eq!(passwords::get_generic_password(&service, "TOKEN").unwrap_err().code(), -25300);
+        assert_eq!(passwords::get_generic_password(&service, "OTHER").unwrap(), b"fake-other");
     }
 
     #[test]
