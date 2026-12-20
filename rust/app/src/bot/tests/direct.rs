@@ -176,7 +176,7 @@ async fn only_the_users_click_lets_a_bot_do_something() {
 /// What the check answers from now on.
 fn judge(world: &World, verdict: &str, ask_first: Option<usize>, allow: Option<usize>) {
     let reason = "It only makes an empty file.";
-    let answer = json!({"verdict": verdict, "reason": reason, "askFirstRule": ask_first, "allowRule": allow});
+    let answer = json!({"verdict": verdict, "reason": reason, "publishes": false, "askFirstRule": ask_first, "allowRule": allow});
     let said = json!({"type": "result", "subtype": "success", "is_error": false, "structured_output": answer});
     write(world.folder.path().join("claude.judgment"), said.to_string());
 }

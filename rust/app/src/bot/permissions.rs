@@ -80,6 +80,7 @@ impl Policy {
         let choices = Choices {
             computer: self.computer,
             denied: known.denied.iter().any(covers),
+            publishes: permissions::publishes(&request.tool, &request.input),
             allowed: known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
             has_allow_rules: !rules.allow.is_empty(),
         };
@@ -160,20 +161,20 @@ impl Bots {
     pub(super) fn decide(&self, thread: &str, request: &str, answer: Answer) {
         let Some(direct) = self.now().direct.clone() else { return };
         let asked = direct.waiting().into_iter().find(|waiting| waiting.thread == thread && waiting.request.id == request);
-        let asked =
-            asked.map(|Waiting { folder, request, .. }| (folder, permissions::allowance_for(&request.tool, &request.input)));
+        let allowance = |Request { tool, input, .. }: &Request| permissions::allowance_for(tool, input);
         let reply = match (answer, asked) {
-            (Answer::Always, Some((folder, allowance))) if allowance.tool != RUN_WITH_SECRETS => {
-                let bot = self.now().policy.lock().unwrap().folders.get(&folder).cloned();
+            (Answer::Always, Some(asked)) if asked.can_always_allow() => {
+                let bot = self.now().policy.lock().unwrap().folders.get(&asked.folder).cloned();
                 if let Some(bot) = bot {
+                    let allowance = allowance(&asked.request);
                     let now = Timestamp::now().as_millisecond();
                     self.edit(&bot, |bot| _ = rules::always_allow(&mut bot.rules, allowance, now));
                 }
                 Reply::Allow
             }
-            (Answer::Deny, Some((folder, allowance))) => {
+            (Answer::Deny, Some(Waiting { folder, request, .. })) => {
                 if let Some(known) = self.now().policy.lock().unwrap().known(&folder) {
-                    known.denied.push(allowance);
+                    known.denied.push(allowance(&request));
                 }
                 Reply::Deny(DENIED.into())
             }

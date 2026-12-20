@@ -22,7 +22,8 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, Reply, Request, Secrets, Session, Tools,
+    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
+    Tools,
     rounds::{Continued, RoundTools},
     secrets,
     tools::T3Tools,
@@ -36,7 +37,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
-    permissions::Screened,
+    permissions::{PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
     rounds::{Round, Source, Threads},
@@ -97,6 +98,13 @@ pub struct Waiting {
     pub request: Request,
     /// Why the gate asks, if it says.
     pub note: Option<String>,
+}
+
+impl Waiting {
+    /// Whether the user may allow this from now on. A run with secrets and publishing are allowed one at a time.
+    pub fn can_always_allow(&self) -> bool {
+        self.request.tool != RUN_WITH_SECRETS && self.note.as_deref() != Some(PUBLISHES)
+    }
 }
 
 /// A request that waits for the user.

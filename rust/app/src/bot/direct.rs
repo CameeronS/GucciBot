@@ -297,9 +297,10 @@ impl Bots {
                     }
                 })
                 .collect();
-            let approvals = waiting.into_iter().map(|Waiting { thread, title, request, note, .. }| {
-                // A run with secrets is allowed one at a time, every time.
-                let always = (request.tool != RUN_WITH_SECRETS).then(|| describe(&allowance_for(&request.tool, &request.input)));
+            let approvals = waiting.into_iter().map(|waiting| {
+                let can_always = waiting.can_always_allow();
+                let Waiting { thread, title, request, note, .. } = waiting;
+                let always = can_always.then(|| describe(&allowance_for(&request.tool, &request.input)));
                 let Request { id, tool, input, about } = request;
                 let tool = if tool == RUN_WITH_SECRETS { "secrets from the Vault".into() } else { tool };
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
