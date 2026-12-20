@@ -1,4 +1,4 @@
-//! What a bot may do without asking, when Claude Code or Codex runs it. See `t3bot_core::permissions`.
+//! What a bot may do without asking, when Claude Code or Codex runs it. See `guccibot_core::permissions`.
 //!
 //! The gate runs away from the app's own thread, so it works from a copy of what it needs, which `Bots::save` keeps
 //! up to date. What the user said to a bot and denied it since goes into the copy as it happens. A thread is a bot's
@@ -12,12 +12,12 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
-use jiff::Timestamp;
-use t3bot_core::{
+use guccibot_core::{
     direct::{Agent, Errand, Gate, RUN_WITH_SECRETS, Reply, Request, threads::Waiting},
     permissions::{self, Allowance, Choices, Computer, DENIED, NEVER_ALLOWED, Rules, Screened},
     rules::{self, Rule},
 };
+use jiff::Timestamp;
 use tokio::time::timeout;
 
 use super::{Bots, direct::written};
@@ -179,7 +179,7 @@ impl Bots {
 
 #[cfg(test)]
 mod tests {
-    use t3bot_core::{direct::Secrets, vault::SecretName};
+    use guccibot_core::{direct::Secrets, vault::SecretName};
 
     use super::*;
     use crate::{
@@ -193,7 +193,7 @@ mod tests {
         let mut policy = Policy::default();
         policy.folders.insert(folder.clone(), "max".into());
         policy.bots.insert("max".into(), Known { is_on_team: true, ..Known::default() });
-        let vault = BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple()));
+        let vault = BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple()));
         let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
         let token = [SecretName::parse("TOKEN").unwrap()];
         assert_eq!(lender.names(&folder), Err(TEAM.into()));

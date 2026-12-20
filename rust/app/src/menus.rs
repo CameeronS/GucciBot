@@ -2,8 +2,8 @@
 
 use std::sync::Mutex;
 
+use guccibot_core::{orders::ThreadRef, roster::Profile};
 use serde_json::json;
-use t3bot_core::{orders::ThreadRef, roster::Profile};
 use tauri::{
     AppHandle, Manager, Wry,
     image::Image,
@@ -59,7 +59,7 @@ fn items(view: &View) -> Vec<Item> {
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
         items.push(item("stop", "Stop"));
     }
-    items.extend([Item::Line, item("settings", "Settings…"), item("quit", "Quit T3Bot")]);
+    items.extend([Item::Line, item("settings", "Settings…"), item("quit", "Quit GucciBot")]);
     items
 }
 
@@ -181,7 +181,7 @@ pub fn choose(app: &AppHandle, id: &str) {
         "open" => windows::show_main(app, Some("chat")),
         "settings" => windows::show_main(app, Some("settings")),
         "quit" => {
-            journal::closing("the user chose Quit T3Bot");
+            journal::closing("the user chose Quit GucciBot");
             #[cfg(feature = "direct")]
             bot.quit();
             #[cfg(not(feature = "direct"))]
@@ -216,25 +216,28 @@ pub fn choose(app: &AppHandle, id: &str) {
 #[cfg(target_os = "macos")]
 pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let item = |id, name, keys| MenuItem::with_id(app, id, name, true, Some(keys));
-    let about =
-        tauri::menu::AboutMetadata { name: Some("T3Bot".into()), icon: app.default_window_icon().cloned(), ..Default::default() };
-    let t3bot = SubmenuBuilder::new(app, "T3Bot")
-        .about_with_text("About T3Bot", Some(about))
+    let about = tauri::menu::AboutMetadata {
+        name: Some("GucciBot".into()),
+        icon: app.default_window_icon().cloned(),
+        ..Default::default()
+    };
+    let guccibot = SubmenuBuilder::new(app, "GucciBot")
+        .about_with_text("About GucciBot", Some(about))
         .separator()
         .item(&item("settings", "Settings…", "Cmd+,")?)
         .separator()
         .services()
         .separator()
-        .hide_with_text("Hide T3Bot")
+        .hide_with_text("Hide GucciBot")
         .hide_others()
         .show_all()
         .separator();
     // The system's own quits at once, without ending the bots' programs first.
     #[cfg(feature = "direct")]
-    let t3bot = t3bot.item(&item("quit", "Quit T3Bot", "Cmd+Q")?);
+    let guccibot = guccibot.item(&item("quit", "Quit GucciBot", "Cmd+Q")?);
     #[cfg(not(feature = "direct"))]
-    let t3bot = t3bot.quit_with_text("Quit T3Bot");
-    let t3bot = t3bot.build()?;
+    let guccibot = guccibot.quit_with_text("Quit GucciBot");
+    let guccibot = guccibot.build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("newConversation", "New Conversation", "Cmd+N")?)
         .item(&item("newBot", "New Bot…", "Cmd+Shift+N")?)
@@ -243,7 +246,7 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().fullscreen().build()?;
-    Menu::with_items(app, &[&t3bot, &file, &edit, &window])
+    Menu::with_items(app, &[&guccibot, &file, &edit, &window])
 }
 
 /// Lines through points on an 18 by 18 square, each with its width. A negative width rubs out what's below.
@@ -371,22 +374,22 @@ mod tests {
     #[test]
     fn the_menu_follows_what_the_bot_does() {
         let keys = if cfg!(target_os = "macos") { "⌃⌥Space" } else { "Ctrl+Alt+Space" };
-        let ready = format!("[Hold {keys} to talk], -, Open T3Bot");
-        let end = "-, Settings…, Quit T3Bot";
+        let ready = format!("[Hold {keys} to talk], -, Open GucciBot");
+        let end = "-, Settings…, Quit GucciBot";
         assert_eq!(menu_of("empty"), format!("{ready}, Start Hands-free, {end}"));
-        assert_eq!(menu_of("chat"), format!("{ready}, ✓T3Bot/Chef/Coach, Start Hands-free, {end}"));
-        assert_eq!(menu_of("call"), format!("[Listening…], -, Open T3Bot, Mute Microphone, End Call, {end}"));
-        assert_eq!(menu_of("muted"), format!("[Microphone muted], -, Open T3Bot, Unmute Microphone, End Call, {end}"));
-        assert_eq!(menu_of("dictation"), format!("[Dictating…], -, Open T3Bot, Finish Dictation, Cancel Dictation, {end}"));
-        assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open T3Bot, Start Hands-free, Stop, {end}"));
-        assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open T3Bot, Microphone Settings…, {end}"));
-        assert!(menu_of("glance").contains("Open Chef, ✓T3Bot/Chef/Coach, Mute Microphone, End Call"));
+        assert_eq!(menu_of("chat"), format!("{ready}, ✓GucciBot/Chef/Coach, Start Hands-free, {end}"));
+        assert_eq!(menu_of("call"), format!("[Listening…], -, Open GucciBot, Mute Microphone, End Call, {end}"));
+        assert_eq!(menu_of("muted"), format!("[Microphone muted], -, Open GucciBot, Unmute Microphone, End Call, {end}"));
+        assert_eq!(menu_of("dictation"), format!("[Dictating…], -, Open GucciBot, Finish Dictation, Cancel Dictation, {end}"));
+        assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open GucciBot, Start Hands-free, Stop, {end}"));
+        assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open GucciBot, Microphone Settings…, {end}"));
+        assert!(menu_of("glance").contains("Open Chef, ✓GucciBot/Chef/Coach, Mute Microphone, End Call"));
         assert!(menu_of("broken-small").contains("[Start Hands-free]"));
     }
 
     #[test]
     fn the_bar_offers_everyone_to_talk_to() {
-        let contact = |id: &str, name: &str, on: Option<&str>| t3bot_core::overview::Contact {
+        let contact = |id: &str, name: &str, on: Option<&str>| guccibot_core::overview::Contact {
             thread: ThreadRef { id: id.into(), environment: on.map(Into::into) },
             name: name.into(),
             machine: on.unwrap_or("This Mac").into(),
@@ -394,14 +397,14 @@ mod tests {
         let mut view = view("chat");
         view.contacts = vec![contact("a", "Website", None), contact("b", "Game", Some("PC"))];
         view.contact = None;
-        let bots = "[Bots], ✓T3Bot, Chef, Coach, -";
+        let bots = "[Bots], ✓GucciBot, Chef, Coach, -";
         let rest = "-, [This Mac], Website, -, [PC]";
-        assert_eq!(written(people(&view)), format!("{bots}, ✓T3Bot, {rest}, Game"));
+        assert_eq!(written(people(&view)), format!("{bots}, ✓GucciBot, {rest}, Game"));
         view.contact = Some(view.contacts[1].clone());
-        assert_eq!(written(people(&view)), format!("{bots}, Back to T3Bot, {rest}, ✓Game"));
+        assert_eq!(written(people(&view)), format!("{bots}, Back to GucciBot, {rest}, ✓Game"));
         // During a call picking one takes the call along, and the menu says so.
         view.is_hands_free = true;
-        assert!(written(people(&view)).starts_with("[Switch call to], ✓T3Bot, Chef, Coach, -"));
+        assert!(written(people(&view)).starts_with("[Switch call to], ✓GucciBot, Chef, Coach, -"));
         let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
         assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
     }
@@ -411,10 +414,10 @@ mod tests {
         let mut view = view("chat");
         let chef = view.roster.others()[0].id.clone();
         view.notice(&chef, crate::view::Attention::Question);
-        assert!(written(items(&view)).contains(", ✓T3Bot/Chef •/Coach, "));
-        assert!(written(people(&view)).starts_with("[Bots], ✓T3Bot, Chef •, Coach, -"));
+        assert!(written(items(&view)).contains(", ✓GucciBot/Chef •/Coach, "));
+        assert!(written(people(&view)).starts_with("[Bots], ✓GucciBot, Chef •, Coach, -"));
         view.read(&chef);
-        assert!(written(items(&view)).contains(", ✓T3Bot/Chef/Coach, "));
+        assert!(written(items(&view)).contains(", ✓GucciBot/Chef/Coach, "));
     }
 
     #[test]

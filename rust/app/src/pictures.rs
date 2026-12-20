@@ -1,4 +1,4 @@
-//! Answers `t3bot://image/ID` and `t3bot://icon/ID` with the pictures the bots have in memory, and with
+//! Answers `guccibot://image/ID` and `guccibot://icon/ID` with the pictures the bots have in memory, and with
 //! nothing else.
 
 use percent_encoding::percent_decode_str;

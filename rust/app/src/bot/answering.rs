@@ -2,7 +2,7 @@
 
 use std::{mem, pin::pin, rc::Rc, time::Duration};
 
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{self, Brain, Context, Ending, Event, Input, Interruption, Kind, NOT_FOR_ME, Outcome, Steer},
     deletion::{self, Deletion},
@@ -563,7 +563,7 @@ impl Bots {
                     }
                     Event::PassingOn => {}
                     Event::Asking => {
-                        let request = "I need your OK in T3Bot's window before I can carry on.";
+                        let request = "I need your OK in GucciBot's window before I can carry on.";
                         if aloud {
                             self.say_aloud(request)
                         } else {

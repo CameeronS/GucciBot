@@ -40,7 +40,7 @@ async fn the_browser_signs_in_and_the_account_survives_a_restart() {
     let address = sign_in.address().to_owned();
     assert_eq!(query(&address, "scope"), format!("{READ} {SEND}"));
     let (account, page) = tokio::join!(sign_in.finish(), reqwest::get(address));
-    assert!(page.unwrap().text().await.unwrap().contains("go back to T3Bot"));
+    assert!(page.unwrap().text().await.unwrap().contains("go back to GucciBot"));
     let account = account.unwrap();
     assert_eq!(account.email(), EMAIL);
     assert!(account.search("", 5).await.unwrap().is_empty());

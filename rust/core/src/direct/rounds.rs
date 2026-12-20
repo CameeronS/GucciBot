@@ -77,8 +77,8 @@ impl Tools for RoundTools {
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
-            let direct = self.direct.upgrade().ok_or_else(|| Error::new("T3Bot is closing."))?;
-            let connection = direct.t3().connection.ok_or_else(|| Error::new("T3Bot isn't connected to T3 Code."))?;
+            let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is closing."))?;
+            let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
             if name == CONTINUE && self.threads == Threads::Continue {
                 let wanted = Wanted::deserialize(arguments).map_err(|_| Error::new("Give the thread's `threadId`."))?;
                 let said = continue_thread(&direct, &connection, &self.task, wanted).await?;
@@ -238,7 +238,7 @@ async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str,
         }
     }
     let arguments = json!({
-        "threadId": id, "message": MESSAGE, "mode": "queue", "clientRequestId": format!("t3bot-round:{run}"),
+        "threadId": id, "message": MESSAGE, "mode": "queue", "clientRequestId": format!("guccibot-round:{run}"),
     });
     // Whatever goes wrong here, it may have arrived, so it's never sent again.
     let started: Started = connection.call("t3_thread_send", arguments).await?;
@@ -334,5 +334,5 @@ fn twice() -> Error {
 }
 
 fn unsure() -> Error {
-    Error::new("T3Bot can't keep track of which threads rounds continued, so it left this one alone.")
+    Error::new("GucciBot can't keep track of which threads rounds continued, so it left this one alone.")
 }

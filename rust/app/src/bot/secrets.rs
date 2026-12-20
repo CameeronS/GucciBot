@@ -1,5 +1,5 @@
 //! The Vault for bots: the user's secrets, which a bot asks for by name and uses without seeing them. See
-//! `t3bot_core::vault` and `crate::vault`.
+//! `guccibot_core::vault` and `crate::vault`.
 
 use std::rc::Rc;
 #[cfg(feature = "direct")]
@@ -9,8 +9,8 @@ use std::{
 };
 
 #[cfg(feature = "direct")]
-use t3bot_core::direct::Secrets;
-use t3bot_core::{
+use guccibot_core::direct::Secrets;
+use guccibot_core::{
     brain::{Heard, Kind},
     vault::{Secret, SecretName},
 };
@@ -50,7 +50,7 @@ impl Bots {
         self.spawn(async move {
             let saving = name.clone();
             let saved = tokio::task::spawn_blocking(move || vault.save(&saving, &value)).await;
-            let saved = saved.unwrap_or_else(|_| Err("T3Bot couldn't save it.".into()));
+            let saved = saved.unwrap_or_else(|_| Err("GucciBot couldn't save it.".into()));
             if saved.is_ok() {
                 log::info!("Saved the secret {name} in the Vault");
                 this.close_secret(&bot, format!("Saved {name} securely."));
@@ -67,13 +67,13 @@ impl Bots {
             if state.current() == bot {
                 state.add_line(Kind::Note, &outcome, vec![]);
             }
-            state.answers.add(Answer { to: bot.into(), from: "T3Bot".into(), text: outcome, heard: Heard::Vault });
+            state.answers.add(Answer { to: bot.into(), from: "GucciBot".into(), text: outcome, heard: Heard::Vault });
         }
         self.speak_up_when_quiet();
     }
 }
 
-/// Lends the bots T3Bot runs the Vault, by the folder their conversation is in. Whether a bot is on a team counts as
+/// Lends the bots GucciBot runs the Vault, by the folder their conversation is in. Whether a bot is on a team counts as
 /// it is when the bot asks, since its conversation keeps the tools it began with.
 #[cfg(feature = "direct")]
 pub struct Lender {

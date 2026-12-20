@@ -170,7 +170,7 @@ impl Rehearsal {
     /// Waits for a reply to the user's last words, and returns both.
     async fn reply(&self, before: usize) -> (String, String) {
         let is_there = |view: View| {
-            view.lines.len() >= before + 2 && view.lines.last().is_some_and(|line| line.kind != t3bot_core::brain::Kind::User)
+            view.lines.len() >= before + 2 && view.lines.last().is_some_and(|line| line.kind != guccibot_core::brain::Kind::User)
         };
         self.until("a reply", || is_there(self.world.view())).await;
         let view = self.world.view();
@@ -216,11 +216,11 @@ fn script(_: &str, message: &str) -> Reply {
     }
 }
 
-/// The models stay in the folder `T3BOT_MODELS`, or in a temporary one.
+/// The models stay in the folder `GUCCIBOT_MODELS`, or in a temporary one.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the real ears and voice, which are a big download, and takes a few minutes"]
 async fn a_call_with_the_real_ears_and_voice() {
-    let models = env::var_os("T3BOT_MODELS").map_or_else(|| env::temp_dir().join("t3bot-models"), PathBuf::from);
+    let models = env::var_os("GUCCIBOT_MODELS").map_or_else(|| env::temp_dir().join("guccibot-models"), PathBuf::from);
     println!("The models are in {}.", models.display());
     let real = Senses::real();
     let (voice, ears) = tokio::task::block_in_place(|| {
@@ -330,7 +330,7 @@ async fn a_call_with_the_real_ears_and_voice() {
     it.check("adding something while it thinks counts", said.contains("france") && said.contains("spain"));
     it.quiet().await;
 
-    it.check("opening another chat leaves the call with the bot they talk to", name(&it.world.view()) == "T3Bot");
+    it.check("opening another chat leaves the call with the bot they talk to", name(&it.world.view()) == "GucciBot");
     it.world.act(Act::HangUp);
     it.until("the microphone to close", || it.room.air().listener.is_none()).await;
     it.world.wait("the end of the call", |view| view.phase == Phase::Ready && !view.is_hands_free).await;

@@ -28,7 +28,7 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
     world.act(Act::RenameGroup { id: group.clone(), name: " () ".into() });
     world.act(Act::SetTeam { id: group.clone(), on: true });
     world.act(place_last("first", Some(&group)));
-    let expected = [("Breakfast club", true, vec!["Waffle", "Zebra"]), ("New Group", true, vec!["Pumpkin", "T3Bot"])];
+    let expected = [("Breakfast club", true, vec!["Waffle", "Zebra"]), ("New Group", true, vec!["Pumpkin", "GucciBot"])];
     world.wait("all of it", |view| groups(view) == expected).await;
 
     world.open();
@@ -38,7 +38,7 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
     world.act(place_last("w", None));
     world.act(Act::Delete { id: "z".into() });
     let view = world.wait("no groups", |view| view.roster.groups().is_empty()).await;
-    assert_eq!(names(&view), ["Pumpkin", "T3Bot", "Waffle"], "only Zebra was deleted, and Waffle is last");
+    assert_eq!(names(&view), ["Pumpkin", "GucciBot", "Waffle"], "only Zebra was deleted, and Waffle is last");
     assert!(view.roster.bots().iter().all(|bot| bot.group.is_none()));
 }
 
@@ -46,7 +46,7 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
 async fn several_bots_team_up_with_one() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.act(Act::TeamUp { bots: vec!["p".into(), "w".into(), "first".into()], with: "w".into() });
-    let expected = [("Waffle & Pumpkin", true, vec!["T3Bot", "Waffle", "Pumpkin"])];
+    let expected = [("Waffle & Pumpkin", true, vec!["GucciBot", "Waffle", "Pumpkin"])];
     world.wait("the team", |view| groups(view) == expected).await;
 }
 
@@ -94,7 +94,7 @@ pub(super) async fn kitchen(team: &[&str], script: impl Fn(&str, &str) -> Reply 
     world
 }
 
-/// What T3Bot heard back, once it has.
+/// What GucciBot heard back, once it has.
 async fn heard(world: &World) -> String {
     let found = || world.sent_to("main").into_iter().find(|message| message.starts_with(ANSWERED));
     world.wait_for("the answer", found).await
@@ -106,7 +106,7 @@ async fn a_teammate_is_asked_along_the_way_and_the_first_bot_gets_the_whole_answ
         ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
         ("w", false) => done("Dinner is at seven.\n(send Zebra)\nWhat's left?"),
         ("w", true) => done("We're having eggs."),
-        ("z", _) => done("Twelve eggs.\n(send T3Bot)\nBuy milk."),
+        ("z", _) => done("Twelve eggs.\n(send GucciBot)\nBuy milk."),
         _ => done("Okay."),
     })
     .await;
@@ -115,8 +115,9 @@ async fn a_teammate_is_asked_along_the_way_and_the_first_bot_gets_the_whole_answ
     assert!(answer.ends_with("\nDinner is at seven.\n\nWe're having eggs."), "{answer}");
     assert!(world.sent_to("main")[0].contains("[Your team]\nYou're on the team \"Kitchen\" with:\n- Waffle\n- Zebra"));
     let [asked, told] = &world.sent_to("w")[..] else { panic!("{:?}", world.sent_to("w")) };
-    assert!(asked.ends_with("[Your team]\nYou're on the team \"Kitchen\" with:\n- T3Bot\n- Zebra"), "{asked}");
-    let eggs = "Zebra answered your message:\nTwelve eggs. It has words for T3Bot too, which waits for this answer: “Buy milk.”";
+    assert!(asked.ends_with("[Your team]\nYou're on the team \"Kitchen\" with:\n- GucciBot\n- Zebra"), "{asked}");
+    let eggs =
+        "Zebra answered your message:\nTwelve eggs. It has words for GucciBot too, which waits for this answer: “Buy milk.”";
     assert!(told.starts_with(&format!("{ANSWERED}\n{eggs}\n\n")), "{told}");
     assert!(world.sent_to("z")[0].starts_with("[Message from another bot]\nWaffle: What's left?"));
 }
@@ -136,7 +137,7 @@ async fn bots_on_no_team_hand_work_on_by_themselves() {
     assert!(heard(&world).await.ends_with("\nDinner is at seven.\n\nWe're having eggs."));
     // It has to know whom it could ask.
     let asked = &world.sent_to("w")[0];
-    assert!(asked.ends_with("[Your name]\nWaffle\n\n[Other bots]\n- T3Bot\n- Zebra: Know the fridge\n- Pumpkin"), "{asked}");
+    assert!(asked.ends_with("[Your name]\nWaffle\n\n[Other bots]\n- GucciBot\n- Zebra: Know the fridge\n- Pumpkin"), "{asked}");
     assert!(!asked.contains("[Your team]"));
     assert!(world.sent_to("z").iter().any(|message| message.starts_with("[Message from another bot]\nWaffle: What's left?")));
 }
@@ -156,7 +157,7 @@ async fn every_reply_counts_also_the_ones_to_other_bots() {
             .collect::<Vec<_>>()
     };
     world.say("Plan dinner").await;
-    // T3Bot wrote to the user and told them the answer. Waffle wrote to Zebra and then gave its answer.
+    // GucciBot wrote to the user and told them the answer. Waffle wrote to Zebra and then gave its answer.
     let expected = [(2, 0), (0, 2), (0, 1), (0, 0)].map(|(user, bots)| (json!(user), json!(bots)));
     world.wait("the counts", |view| view.can_submit() && written(view) == expected).await;
     world.open();
@@ -256,7 +257,7 @@ async fn a_teammate_that_cannot_be_reached_does_not_keep_the_others_waiting() {
     let view = world.wait("Max", |view| view.roster.named("Max").is_some()).await;
     world.act(place_last(&view.roster.named("Max").unwrap().id, Some("kitchen")));
     world.act(switch("first"));
-    world.wait("T3Bot", |view| name(view) == "T3Bot" && view.can_submit()).await;
+    world.wait("GucciBot", |view| name(view) == "GucciBot" && view.can_submit()).await;
     world.say("Ask Waffle").await;
     assert!(heard(&world).await.ends_with("Let's order in."));
     assert!(world.sent_to("w")[1].contains("Max answered your message:\nIt couldn't be reached: "));

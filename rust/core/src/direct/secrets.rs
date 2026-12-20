@@ -1,4 +1,4 @@
-//! `run_with_secrets`: a command T3Bot runs itself for a bot, with secrets from the Vault in its environment. The bot
+//! `run_with_secrets`: a command GucciBot runs itself for a bot, with secrets from the Vault in its environment. The bot
 //! only names them: the command refers to each by its name, and what it says comes back with every value hidden. The
 //! user is asked before every run.
 
@@ -115,7 +115,7 @@ impl Run {
             id,
             tool: RUN_WITH_SECRETS.into(),
             input: json!({"command": command, "secrets": secrets, "folder": folder, "timeout_seconds": wait}),
-            about: Some("T3Bot runs this with these secrets from the Vault. The bot never sees their values.".into()),
+            about: Some("GucciBot runs this with these secrets from the Vault. The bot never sees their values.".into()),
         }
     }
 
@@ -149,10 +149,10 @@ impl Run {
                 Some(code) => format!("Exit code {code}."),
                 None => "It ended without an exit code.".into(),
             },
-            Ok(Err(error)) => format!("T3Bot lost track of it: {error}"),
+            Ok(Err(error)) => format!("GucciBot lost track of it: {error}"),
             Err(_) => {
                 _ = child.start_kill();
-                format!("It took longer than {} seconds, so T3Bot stopped it.", self.wait)
+                format!("It took longer than {} seconds, so GucciBot stopped it.", self.wait)
             }
         };
         match shown([&said, &complained], &lent) {
@@ -228,7 +228,7 @@ fn shown(outputs: [&Kept; 2], lent: &[(SecretName, Secret)]) -> String {
 mod tests {
     use super::*;
 
-    const FAKE: &str = "t3bot-fake-secret-9f2c";
+    const FAKE: &str = "guccibot-fake-secret-9f2c";
 
     fn lent() -> Vec<(SecretName, Secret)> {
         vec![(SecretName::parse("TOKEN").unwrap(), Secret::new(FAKE.into()))]
@@ -249,7 +249,7 @@ mod tests {
         let before = "a".repeat(SHOWN - 10);
         let shown = shown([&kept(&format!("{before}{FAKE}{FAKE}"), false), &kept("", false)], &lent());
         assert!(shown.starts_with(&format!("{before}[secret TO")), "cut after hiding");
-        assert!(!shown.contains("t3bot-fake") && shown.ends_with("[Cut after 64 KB.]"), "{}", &shown[SHOWN - 20..]);
+        assert!(!shown.contains("guccibot-fake") && shown.ends_with("[Cut after 64 KB.]"), "{}", &shown[SHOWN - 20..]);
     }
 
     #[test]

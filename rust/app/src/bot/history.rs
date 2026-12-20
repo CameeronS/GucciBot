@@ -1,11 +1,11 @@
 use std::{fs, path::PathBuf, rc::Rc};
 
-use serde::{Deserialize, Serialize};
-use t3bot_core::{
+use guccibot_core::{
     brain::{Brain, HistoryCursor, Kind, PAGE_BYTES, PAGE_TURNS},
     orders::ThreadRef,
     roster::Profile,
 };
+use serde::{Deserialize, Serialize};
 
 use super::{Bots, Setup, State, write_whole};
 use crate::view::{Earlier, Line};

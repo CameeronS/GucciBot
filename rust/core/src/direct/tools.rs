@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{Tool, Tools, secrets, threads::Direct};
 use crate::{Error, Result};
 
-const OUT_OF_REACH: &str = "T3Bot can't reach T3 Code right now, so you can't see or start threads. Tell the user to open \
+const OUT_OF_REACH: &str = "GucciBot can't reach T3 Code right now, so you can't see or start threads. Tell the user to open \
     T3 Code and, if Settings doesn't say Connected, to press Connect there.";
 
 /// What a bot's instructions have it do: list projects, and start, read, rename and check on threads.
@@ -15,8 +15,8 @@ const USUAL: [&str; 6] =
 /// Stands in for all the others when T3 Code couldn't say what they are.
 const ANY: &str = "t3_code";
 
-/// T3 Code's own tools, for a bot that runs outside it. Calls go over T3Bot's connection, so the bot's agent never
-/// gets the key to it. With a Vault there's `run_with_secrets` too, which T3Bot answers itself.
+/// T3 Code's own tools, for a bot that runs outside it. Calls go over GucciBot's connection, so the bot's agent never
+/// gets the key to it. With a Vault there's `run_with_secrets` too, which GucciBot answers itself.
 pub(super) struct T3Tools {
     pub direct: Weak<Direct>,
     /// As T3 Code listed them. Empty when it never could.
@@ -38,7 +38,7 @@ impl Tools for T3Tools {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
             if name == secrets::TOOL && self.has_vault {
-                let direct = self.direct.upgrade().ok_or_else(|| Error::new("T3Bot is quitting."))?;
+                let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is quitting."))?;
                 return direct.run_with_secrets(&self.thread, arguments).await;
             }
             let connection = self.direct.upgrade().and_then(|direct| direct.t3().connection);

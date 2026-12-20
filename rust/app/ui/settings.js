@@ -108,12 +108,12 @@ const General = ({ view, version, speech }) => html`
   </section>
   <h5>App</h5>
   <section>
-    ${view.canLaunchAtLogin && html`<${Switch} label="Launch T3Bot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
+    ${view.canLaunchAtLogin && html`<${Switch} label="Launch GucciBot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
     <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
-    ${version && html`<${Row} label="T3Bot version"><span class="selectable">${version}</span></${Row}>`}
-    <${Row} label="Logs" title="What T3Bot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
+    ${version && html`<${Row} label="GucciBot version"><span class="selectable">${version}</span></${Row}>`}
+    <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>`;
 
@@ -333,7 +333,7 @@ function Profile({ view, bot, speech }) {
     <section>
       <${Row} label="Today"><span>${written(bot.replies.today)}</span></${Row}>
       <${Row} label="Last 30 days"><span>${written(bot.replies.month)}</span></${Row}>
-      <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what T3Bot asked for on this computer is counted.</p>
+      <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what GucciBot asked for on this computer is counted.</p>
     </section>
   </fieldset>`;
 }

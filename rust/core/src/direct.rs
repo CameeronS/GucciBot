@@ -42,13 +42,13 @@ pub fn known_as(provider: &str) -> &str {
     }
 }
 
-/// A command-line coding agent the user installed and signed in to themselves. T3Bot starts it as it is, and never
+/// A command-line coding agent the user installed and signed in to themselves. GucciBot starts it as it is, and never
 /// signs in for them, or reads, passes on or keeps a login.
 pub trait Agent: Send + Sync {
     /// What its models have as their `provider`.
     fn provider(&self) -> &'static str;
 
-    /// Looks whether it's installed, signed in and speaks the way T3Bot expects, without asking it anything.
+    /// Looks whether it's installed, signed in and speaks the way GucciBot expects, without asking it anything.
     /// The error says what's wrong in words the user can act on.
     fn check(&self) -> BoxFuture<'_, Result<Found>>;
 
@@ -105,7 +105,7 @@ pub struct Opening {
     pub is_task: bool,
 }
 
-/// What T3Bot itself offers an agent to call, without a server or a port.
+/// What GucciBot itself offers an agent to call, without a server or a port.
 pub trait Tools: Send + Sync {
     fn list(&self) -> Vec<Tool>;
 

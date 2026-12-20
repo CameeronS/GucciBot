@@ -2,7 +2,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "publisher": "T3Bot",
+    "publisher": "GucciBot",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": {

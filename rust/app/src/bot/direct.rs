@@ -1,13 +1,11 @@
-//! Running the bots' own conversations outside T3 Code. See `t3bot_core::direct`.
+//! Running the bots' own conversations outside T3 Code. See `guccibot_core::direct`.
 //!
 //! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
-//! where they always were, so an older T3Bot finds them. The threads bots work with are the same ones.
+//! where they always were, so an older GucciBot finds them. The threads bots work with are the same ones.
 
 use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain_model::BrainModel,
     client::T3Client,
@@ -24,6 +22,8 @@ use t3bot_core::{
     provider::Provider,
     roster::{Profile, Roster},
 };
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use tokio::time::timeout;
 

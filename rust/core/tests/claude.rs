@@ -9,14 +9,14 @@ use std::{
 };
 
 use agents::*;
-use serde_json::{Value, json};
-use t3bot_core::{
+use guccibot_core::{
     Error,
     brain_model::BrainModel,
     chat_image::ChatImage,
     direct::{Agent, Command, DECLINED, Ending, Happening, Opening, Reply, Request, Session, Tools, claude::Claude, search_path},
     place,
 };
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -71,7 +71,7 @@ impl Fake {
         fs::read_to_string(self.folder.path().join(file)).unwrap().lines().map(String::from).collect()
     }
 
-    /// What T3Bot said to it, without the handshake.
+    /// What GucciBot said to it, without the handshake.
     async fn heard(&self, session: Session) -> Vec<Value> {
         assert_eq!(rest(session).await.pop(), Some(Happening::Gone(None)));
         let heard = self.lines("heard").into_iter().map(|line| serde_json::from_str::<Value>(&line).unwrap());
@@ -102,7 +102,7 @@ fn model(slug: &str, fast_option: Option<&str>) -> BrainModel {
     }
 }
 
-/// What T3Bot answered to one request.
+/// What GucciBot answered to one request.
 fn answer<'a>(heard: &'a [Value], id: &str) -> &'a Value {
     heard.iter().map(|said| &said["response"]).find(|response| response["request_id"] == id).expect("an answer")
 }
@@ -165,7 +165,7 @@ fn it_is_found_where_it_installs_itself_unless_another_is_chosen() {
     let found = || Claude::new(None, OsString::new()).map(|claude| format!("{claude:?}"));
     // Homebrew's folders are always looked in, and the computer that runs this may have the real one there.
     if let Err(error) = found() {
-        assert_eq!(error, Error::new("I can't find the claude command. Install Claude Code, then reopen T3Bot."));
+        assert_eq!(error, Error::new("I can't find the claude command. Install Claude Code, then reopen GucciBot."));
     }
     for folder in [".claude/local", ".local/bin"] {
         let file = place::home().join(folder).join("claude");
@@ -208,7 +208,7 @@ async fn a_bot_asks_about_everything_but_its_tools_and_the_web() {
     assert!(has(["--session-id", "00000000-0000-4000-8000-000000000001"]) && has(["--permission-prompt-tool", "stdio"]));
     assert!(has(["--model", "claude-sonnet-5-5"]) && has(["--effort", "low"]));
     for argument in
-        ["--strict-mcp-config", "--allowedTools=mcp__t3bot__*,WebSearch,WebFetch", "--disallowedTools=AskUserQuestion"]
+        ["--strict-mcp-config", "--allowedTools=mcp__guccibot__*,WebSearch,WebFetch", "--disallowedTools=AskUserQuestion"]
     {
         assert!(arguments.contains(&argument.into()), "{argument}");
     }
@@ -241,7 +241,7 @@ async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
 
 #[tokio::test]
 async fn dropping_a_task_during_the_handshake_ends_its_program() {
-    use t3bot_core::{client::T3Client, direct::threads::Direct, provider::NewThread, rounds::Threads};
+    use guccibot_core::{client::T3Client, direct::threads::Direct, provider::NewThread, rounds::Threads};
 
     let fake = Fake::new(&["! exec sleep 60"]);
     let t3 = T3Client::new(Some(env::current_exe().unwrap())).unwrap();
@@ -265,7 +265,7 @@ async fn dropping_a_task_during_the_handshake_ends_its_program() {
 
 #[tokio::test]
 async fn every_command_is_asked_about_even_one_claude_takes_for_harmless() {
-    let hook = r#"< {"type": "control_request", "request_id": "hook-1", "request": {"subtype": "hook_callback", "callback_id": "t3bot-ask", "input": {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "tool_input": {"command": "whoami"}}}}"#;
+    let hook = r#"< {"type": "control_request", "request_id": "hook-1", "request": {"subtype": "hook_callback", "callback_id": "guccibot-ask", "input": {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "tool_input": {"command": "whoami"}}}}"#;
     let (fake, session) = Fake::bot(&[hook, "> answer"]).await;
     let raw = || fake.lines("heard").into_iter().map(|line| serde_json::from_str::<Value>(&line).unwrap()).collect::<Vec<_>>();
     for _ in 0..500 {
@@ -275,7 +275,7 @@ async fn every_command_is_asked_about_even_one_claude_takes_for_harmless() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let hello = raw().into_iter().find(|said| said["request_id"] == "hello").expect("the handshake");
-    let hooks = json!({"PreToolUse": [{"matcher": "Bash|PowerShell", "hookCallbackIds": ["t3bot-ask"]}]});
+    let hooks = json!({"PreToolUse": [{"matcher": "Bash|PowerShell", "hookCallbackIds": ["guccibot-ask"]}]});
     assert_eq!(hello["request"]["hooks"], hooks);
     let heard = fake.heard(session).await;
     let ask = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}});
@@ -454,7 +454,7 @@ async fn an_agent_under_this_one_can_ask_but_is_not_heard() {
 
 fn call(name: &str) -> String {
     let call = json!({"method": "tools/call", "params": {"name": name, "arguments": {"limit": 2}}, "jsonrpc": "2.0", "id": 7});
-    let request = json!({"subtype": "mcp_message", "server_name": "t3bot", "message": call});
+    let request = json!({"subtype": "mcp_message", "server_name": "guccibot", "message": call});
     format!("< {}", json!({"type": "control_request", "request_id": name, "request": request}))
 }
 
@@ -554,7 +554,7 @@ async fn broken_lines_and_chatter_are_skipped() {
 
 /// With the real Claude Code and the user's own sign-in, on their account:
 ///
-///     cargo test -p t3bot-core --test claude live -- --ignored --nocapture
+///     cargo test -p guccibot-core --test claude live -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "uses the real Claude Code"]
 async fn live() {
@@ -649,7 +649,7 @@ async fn the_usual_tools_are_there_in_full_from_the_start() {
     let asked = json!({
         "type": "control_request",
         "request_id": "tools",
-        "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": message},
+        "request": {"subtype": "mcp_message", "server_name": "guccibot", "message": message},
     });
     let done = r#"< {"type": "result", "subtype": "success"}"#;
     let (fake, mut session) = Fake::bot(&[&format!("< {asked}"), "> the tools", done]).await;
@@ -676,20 +676,20 @@ async fn a_task_the_user_gave_tools_has_those_and_still_no_web() {
     rest(session).await;
     assert_eq!(results(&fake, 3)[0]["result"]["isError"], false);
     let args = fake.lines("arguments");
-    assert!(args.contains(&"--allowedTools=mcp__t3bot__*".into()) && args.contains(&"--safe-mode".into()));
+    assert!(args.contains(&"--allowedTools=mcp__guccibot__*".into()) && args.contains(&"--safe-mode".into()));
     assert!(args.contains(&"--no-session-persistence".into()) && !args.iter().any(|arg| arg.contains("Web")));
 }
 
 // MARK: Reading what nobody should trust
 
 /// A Claude Code that says it has `tools` and `servers`, and answers a moment later.
-async fn reader(tools: Value, servers: Value) -> (TempDir, t3bot_core::Result<Value>) {
+async fn reader(tools: Value, servers: Value) -> (TempDir, guccibot_core::Result<Value>) {
     let answer = json!({"answer": "Lunch on Friday."});
     let end = json!({"type": "result", "subtype": "success", "is_error": false, "structured_output": answer});
     reader_that_ends(tools, servers, end).await
 }
 
-async fn reader_that_ends(tools: Value, servers: Value, end: Value) -> (TempDir, t3bot_core::Result<Value>) {
+async fn reader_that_ends(tools: Value, servers: Value, end: Value) -> (TempDir, guccibot_core::Result<Value>) {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("claude");
     let start = json!({"type": "system", "subtype": "init", "tools": tools, "mcp_servers": servers});

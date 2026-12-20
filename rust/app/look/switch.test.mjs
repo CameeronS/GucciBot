@@ -68,7 +68,7 @@ after(() => server.close());
 async function run({ open = null, steps, width = 900 }) {
   const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
-  const profile = mkdtempSync(join(tmpdir(), "t3bot-pages-"));
+  const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
     "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width},700`,
     "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));

@@ -37,7 +37,7 @@ pub async fn search_path() -> OsString {
 /// The PATH in a terminal. What the user's shell prints while it starts is skipped, and what it leaves running in the
 /// background isn't waited for.
 async fn shells_path() -> Option<OsString> {
-    const MARK: &str = "__T3BOT_PATH__";
+    const MARK: &str = "__GUCCIBOT_PATH__";
     let mut shell = Command::new(env::var_os("SHELL").unwrap_or("/bin/zsh".into()));
     shell.args(["-ilc", &format!("echo {MARK}; /usr/bin/printenv PATH")]);
     let mut shell = shell.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;

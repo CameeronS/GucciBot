@@ -36,7 +36,7 @@ async fn a_thread_a_bot_starts_gets_its_name_in_t3_code_but_not_here() {
     let world = World::start(obedient).await;
     world.threads.start("login", "Fix the login page", None);
     assert_eq!(last(&world.say("Start login").await), "On it.");
-    world.until("the label", || world.threads.title("login") == "[T3Bot] Fix the login page").await;
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
     look_again(&world);
     let view = world.wait("the thread", |view| view.contacts.len() == 2).await;
     assert_eq!(contacts(&view), ["Dashboard", "Fix the login page"]);
@@ -44,10 +44,10 @@ async fn a_thread_a_bot_starts_gets_its_name_in_t3_code_but_not_here() {
     world.answer(|_, message| done(if message.starts_with("Tell") { "(tell login)\nUse passkeys." } else { "Okay." }));
     let view = world.say("Tell it to use passkeys").await;
     assert_eq!(last(&view), "Use passkeys.");
-    assert_eq!(view.lines.last().unwrap().kind, t3bot_core::brain::Kind::SentThread("Fix the login page".into()));
+    assert_eq!(view.lines.last().unwrap().kind, guccibot_core::brain::Kind::SentThread("Fix the login page".into()));
     assert_eq!(view.contact.as_ref().map(|contact| contact.name.as_str()), Some("Fix the login page"));
     let told = world.sent_to("main").concat();
-    assert!(told.contains("\"[T3Bot] Fix the login page\""), "the bots see the whole title: {told}");
+    assert!(told.contains("\"[GucciBot] Fix the login page\""), "the bots see the whole title: {told}");
 }
 
 #[tokio::test]
@@ -56,7 +56,7 @@ async fn only_a_new_thread_of_a_bot_gets_a_label() {
     for thread in ["labelled", "old", "users", "undated", "new"] {
         world.threads.start(thread, "Fix it", None);
     }
-    world.threads.rename("labelled", "[T3Bot] Fix it");
+    world.threads.rename("labelled", "[GucciBot] Fix it");
     for (thread, key, value) in [
         ("old", "createdAt", json!("2026-12-18T00:00:00.000Z")),
         ("users", "createdBy", json!("user")),
@@ -65,7 +65,7 @@ async fn only_a_new_thread_of_a_bot_gets_a_label() {
         world.threads.started.lock().unwrap().iter_mut().find(|it| it["threadId"] == thread).unwrap()[key] = value;
     }
     world.say("Start labelled, old, users, undated, new").await;
-    world.until("the label", || world.threads.title("new") == "[T3Bot] Fix it").await;
+    world.until("the label", || world.threads.title("new") == "[GucciBot] Fix it").await;
     // Another bot asked to watch one too didn't start it.
     world.threads.start("next", "Fix it", None);
     world.act(switch("w"));
@@ -75,7 +75,7 @@ async fn only_a_new_thread_of_a_bot_gets_a_label() {
     look_again(&world);
     world.wait("the threads", |view| view.contacts.len() == 7).await;
     let here = |thread: &str, title: &str| (thread.to_string(), title.to_string(), None);
-    assert_eq!(renames(&world), [here("new", "[T3Bot] Fix it"), here("next", "[Waffle] Fix it")]);
+    assert_eq!(renames(&world), [here("new", "[GucciBot] Fix it"), here("next", "[Waffle] Fix it")]);
 }
 
 #[tokio::test]
@@ -97,11 +97,11 @@ async fn a_renamed_thread_gets_its_label_back_even_after_a_restart() {
     world.threads.start("login", "Fix the login page", None);
     world.threads.start("users", "[Waffle] Mine", None);
     world.say("Start login").await;
-    world.until("the label", || world.threads.title("login") == "[T3Bot] Fix the login page").await;
-    for title in ["Log in with a passkey", "[Waffle] [T3Bot] Log in with a passkey"] {
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
+    for title in ["Log in with a passkey", "[Waffle] [GucciBot] Log in with a passkey"] {
         world.threads.rename("login", title);
         look_again(&world);
-        world.until(title, || world.threads.title("login") == "[T3Bot] Log in with a passkey").await;
+        world.until(title, || world.threads.title("login") == "[GucciBot] Log in with a passkey").await;
     }
     // It keeps the name the bot had when it started the thread.
     world.act(Act::Rename { id: "first".into(), name: "Max".into() });
@@ -110,7 +110,7 @@ async fn a_renamed_thread_gets_its_label_back_even_after_a_restart() {
     world.bot = None;
     world.threads.rename("login", "Passkeys");
     world.open();
-    world.until("the label after a restart", || world.threads.title("login") == "[T3Bot] Passkeys").await;
+    world.until("the label after a restart", || world.threads.title("login") == "[GucciBot] Passkeys").await;
     let view = world.wait("the threads", |view| view.contacts.len() == 3).await;
     assert_eq!(contacts(&view), ["Dashboard", "Passkeys", "Mine"]);
     assert_eq!(world.threads.title("users"), "[Waffle] Mine", "nobody remembers that one");
@@ -121,13 +121,13 @@ async fn one_look_is_enough_for_a_thread_renamed_right_after_the_last() {
     let world = World::start(obedient).await;
     world.threads.start("login", "Fix the login page", None);
     world.say("Start login").await;
-    world.until("the label", || world.threads.title("login") == "[T3Bot] Fix the login page").await;
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
     look_again(&world);
     world.wait("the thread", |view| view.contacts.len() == 2).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     world.threads.rename("login", "Passkeys");
     look_again(&world);
-    world.until("the label", || world.threads.title("login") == "[T3Bot] Passkeys").await;
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Passkeys").await;
 }
 
 #[tokio::test]
@@ -137,20 +137,20 @@ async fn a_thread_on_another_machine_is_labelled_there() {
     world.threads.start("gone-to-mac", "Fix the login page", Some("mac"));
     world.say("Start gone-to-mac on mac").await;
     world.until("the label", || !renames(&world).is_empty()).await;
-    assert_eq!(renames(&world), [("gone-to-mac".into(), "[T3Bot] Fix the login page".into(), Some("mac".into()))]);
+    assert_eq!(renames(&world), [("gone-to-mac".into(), "[GucciBot] Fix the login page".into(), Some("mac".into()))]);
 }
 
 #[tokio::test]
 async fn only_the_last_two_hundred_threads_are_remembered() {
     let mut world = World::new(obedient).await;
     let mut settings: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
-    let labels: Vec<_> = (0..200).map(|id| json!({"thread": {"id": id.to_string()}, "bot": "T3Bot"})).collect();
+    let labels: Vec<_> = (0..200).map(|id| json!({"thread": {"id": id.to_string()}, "bot": "GucciBot"})).collect();
     settings["labels"] = labels.into();
     write(world.folder.path().join("support/settings.json"), settings.to_string());
     world.open();
     world.threads.start("login", "Fix the login page", None);
     world.say("Start login").await;
-    world.until("the label", || world.threads.title("login") == "[T3Bot] Fix the login page").await;
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
     let saved = || serde_json::from_str::<Value>(&world.read("support/settings.json")).ok()?["labels"].as_array().cloned();
     let saved = world.wait_for("the save", || saved().filter(|it| it.last().unwrap()["thread"]["id"] == "login")).await;
     assert_eq!((saved.len(), &saved[0]["thread"]["id"]), (200, &json!("1")));

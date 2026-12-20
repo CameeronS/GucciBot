@@ -1,12 +1,12 @@
 //! Made-up states for every screen, the same ones `Snapshot.swift` draws, so the two can be compared.
 
-use serde::Serialize;
-use t3bot_core::{
+use guccibot_core::{
     orders::ThreadRef,
     overview::Contact,
     roster::{Profile, Roster},
     rules::{Author, Rule},
 };
+use serde::Serialize;
 
 use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 #[cfg(feature = "direct")]
@@ -14,9 +14,9 @@ use crate::{
     gmail::Heading,
     view::{Agents, Approval, Card, GmailAccount, Mail, Note, Runner, Stage, Watched},
 };
-use t3bot_core::brain::Kind;
+use guccibot_core::brain::Kind;
 
-/// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
+/// One screen to draw. The name is the one `GucciBot --snapshot` gives the same picture.
 #[derive(Serialize)]
 pub struct Shot {
     pub name: &'static str,
@@ -99,16 +99,16 @@ pub fn shots() -> Vec<Shot> {
     // With the 52 and the 28 points of their title bars, as the Swift windows come out.
     const SMALL: (u32, u32) = (400, 524);
     const BAR: (u32, u32) = (376, 62);
-    let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "T3Bot", others);
-    let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "T3Bot", others) };
-    let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "T3Bot", &[]) };
+    let ready = |lines, others: &[&str]| demo(Phase::Ready, lines, "GucciBot", others);
+    let call = |others: &[&str]| View { is_hands_free: true, ..demo(Phase::Listening, talk(), "GucciBot", others) };
+    let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "GucciBot", &[]) };
     let with_draft = |mut view: View, text: &str, images: usize| {
         view.draft.text = text.into();
         view.draft.images = vec![Picture { id: "sample".into(), name: "Reference.png".into() }; images];
         view
     };
     let dictating = || {
-        let mut view = demo(Phase::Dictating, talk(), "T3Bot", &[]);
+        let mut view = demo(Phase::Dictating, talk(), "GucciBot", &[]);
         view.draft.dictation = Some("Can you check the mobile layout too?".into());
         view
     };
@@ -179,7 +179,7 @@ pub fn shots() -> Vec<Shot> {
         view.notice(&coach, Attention::Message);
         view
     };
-    // On a call with T3Bot, while the window shows what Chef had for them.
+    // On a call with GucciBot, while the window shows what Chef had for them.
     let glance = || {
         let mut view = call(&["Chef", "Coach"]);
         let chef = view.roster.others()[0].id.clone();
@@ -209,11 +209,11 @@ pub fn shots() -> Vec<Shot> {
     // The first start on Windows, while speech recognition downloads.
     let loading = || {
         let what = "Getting speech recognition… 42% of 488\u{a0}MB";
-        demo(Phase::Loading(what.into()), vec![], "T3Bot", &[])
+        demo(Phase::Loading(what.into()), vec![], "GucciBot", &[])
     };
     let broken = || {
         let what = "I can’t find a provider that’s ready. Set one up in T3 Code, then try again.";
-        demo(Phase::Broken(what.into()), vec![], "T3Bot", &[])
+        demo(Phase::Broken(what.into()), vec![], "GucciBot", &[])
     };
 
     // Potato's rules: from the user, from Potato with their yes, and one that's off.
@@ -311,7 +311,7 @@ pub fn shots() -> Vec<Shot> {
     shot("sent", "main", USUAL, false, None, ready(sent, &[]));
     shot("inbox", "main", USUAL, true, None, demo(Phase::Ready, inbox, "Coach", &["Chef"]));
     shot("crowded", "main", SMALL, false, None, with_draft(unconnected(), &long, 1));
-    shot("talking", "main", USUAL, false, None, demo(Phase::Speaking, talk(), "T3Bot", &[]));
+    shot("talking", "main", USUAL, false, None, demo(Phase::Speaking, talk(), "GucciBot", &[]));
     shot("hands-free-light", "main", USUAL, true, None, call(&[]));
     shot("renamed", "main", USUAL, false, None, renamed());
     shot("small", "main", SMALL, false, None, narrow());
@@ -329,7 +329,7 @@ pub fn shots() -> Vec<Shot> {
     shot("tagged", "main", USUAL, false, None, tagged());
     shot("tagged-light", "main", USUAL, true, None, tagged());
     let rounds = || {
-        use t3bot_core::rounds::{Round, Source};
+        use guccibot_core::rounds::{Round, Source};
         let mut view = potato(rules(), talk());
         let time = 1_797_685_320_000;
         let mut sweep = Round::new("Morning sweep", Source::Activity, 120, time).unwrap();
@@ -360,7 +360,7 @@ pub fn shots() -> Vec<Shot> {
             line(false, "I need a GitHub token for that. Enter it below, and I’ll never see it."),
         ];
         let mut view = potato(rules(), lines);
-        let (bot, name) = (view.roster.current().id.clone(), t3bot_core::vault::SecretName::parse("GITHUB_TOKEN").unwrap());
+        let (bot, name) = (view.roster.current().id.clone(), guccibot_core::vault::SecretName::parse("GITHUB_TOKEN").unwrap());
         view.secret = Some(SecretAsked { bot, name, why: "To open the pull request on GitHub.".into() });
         view
     };
@@ -370,7 +370,7 @@ pub fn shots() -> Vec<Shot> {
     shot("vault-light", "main", USUAL, true, Some("vault"), chat());
     #[cfg(feature = "direct")]
     {
-        use t3bot_core::permissions::{Computer, allowance_for, describe};
+        use guccibot_core::permissions::{Computer, allowance_for, describe};
 
         // Tall enough for all of General.
         const TALL: (u32, u32) = (640, 1400);
@@ -396,7 +396,7 @@ pub fn shots() -> Vec<Shot> {
             note: None,
             always: Some(describe(&allowance_for(tool, &serde_json::json!({"command": input})))),
         };
-        let short = vec![ask(1, "T3Bot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
+        let short = vec![ask(1, "GucciBot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
         // Hidden characters among them, which the card writes out.
         let script = [
             "#!/bin/sh",
@@ -414,7 +414,7 @@ pub fn shots() -> Vec<Shot> {
         let long = vec![
             ask(1, "Waffle", "Bash", script.as_str(), None),
             ask(2, "Zebra", "Edit", "src/theme.ts", None),
-            ask(3, "T3Bot", "Write", "notes.txt", None),
+            ask(3, "GucciBot", "Write", "notes.txt", None),
         ];
         let broken = || View { phase: Phase::Broken(problem.into()), ..ready(vec![], &[]) };
         shot(
@@ -444,7 +444,7 @@ pub fn shots() -> Vec<Shot> {
         // A command with a secret from the Vault, which can only be allowed once.
         let input =
             "command: gh pr create --fill\nfolder: /Users/you/Code/app\nsecrets: [\"GITHUB_TOKEN\"]\ntimeout_seconds: 120";
-        let about = "T3Bot runs this with these secrets from the Vault. The bot never sees their values.";
+        let about = "GucciBot runs this with these secrets from the Vault. The bot never sees their values.";
         let secret = Approval { always: None, ..ask(1, "Potato", "secrets from the Vault", input, Some(about)) };
         shot(
             "approval-secrets",

@@ -13,8 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use guccibot_core::{Error, Result, brain::Interruption, manners, tag};
 use jiff::{SignedDuration, Timestamp};
-use t3bot_core::{Error, Result, brain::Interruption, manners, tag};
 use tokio::{
     sync::{Notify, mpsc as queue, oneshot},
     time::{sleep, timeout, timeout_at},
@@ -334,12 +334,12 @@ impl Bots {
                 Phase::Thinking
                     if last
                         .as_ref()
-                        .is_some_and(|line| line.kind == t3bot_core::brain::Kind::User && state.spoken == Some(line.id)) =>
+                        .is_some_and(|line| line.kind == guccibot_core::brain::Kind::User && state.spoken == Some(line.id)) =>
                 {
                     state.interruption = Some(Interruption::StillTalking);
                 }
                 Phase::Thinking | Phase::Speaking => {
-                    if let Some(line) = last.filter(|line| line.kind != t3bot_core::brain::Kind::User && !heard.is_empty())
+                    if let Some(line) = last.filter(|line| line.kind != guccibot_core::brain::Kind::User && !heard.is_empty())
                         && line.text.len() > heard.len()
                         && line.text.starts_with(&heard)
                     {

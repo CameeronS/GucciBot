@@ -96,7 +96,9 @@ pub const SHAPES: usize = 8;
 /// Every computer's first bot has this id, so the first bots of the user's computers are one bot to syncing.
 pub const FIRST_ID: &str = "first";
 /// The first bot's name until the user names it.
-pub const ORIGINAL_NAME: &str = "T3Bot";
+pub const ORIGINAL_NAME: &str = "GucciBot";
+/// What that was before the app was called GucciBot.
+pub const OLD_NAME: &str = "T3Bot";
 
 /// Bots the user put together in the sidebar. On a team they also know and message each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

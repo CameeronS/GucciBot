@@ -1,4 +1,4 @@
-//! T3Bot's windows. Everything they show comes from `bot`.
+//! GucciBot's windows. Everything they show comes from `bot`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -15,6 +15,8 @@ mod journal;
 mod login;
 mod menus;
 mod notion;
+#[cfg(target_os = "macos")]
+mod old_name_mac;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
@@ -258,6 +260,13 @@ fn main() {
     let is_real = demo.is_none();
     #[cfg(not(debug_assertions))]
     let is_real = true;
+    #[cfg(target_os = "macos")]
+    if is_real {
+        if old_name_mac::rename() {
+            return;
+        }
+        old_name_mac::finish();
+    }
     if is_real {
         journal::start();
     }
@@ -285,7 +294,7 @@ fn main() {
         _ = page.reload();
     });
     let app = app
-        .register_uri_scheme_protocol("t3bot", |context, request| {
+        .register_uri_scheme_protocol("guccibot", |context, request| {
             pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
         })
         .manage(notion::Pending::default())

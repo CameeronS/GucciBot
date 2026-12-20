@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
+use guccibot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use t3bot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News};
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -44,7 +44,7 @@ pub struct Settings {
     pub direct: Option<super::direct::Saved>,
     /// What bots may do on this computer without asking.
     #[cfg(feature = "direct")]
-    pub computer: Option<t3bot_core::permissions::Computer>,
+    pub computer: Option<guccibot_core::permissions::Computer>,
     /// What new mail the user wants to hear about, and what they heard of already.
     #[cfg(feature = "direct")]
     pub gmail: Option<super::mail::Saved>,
@@ -121,13 +121,13 @@ impl Settings {
         }
         let Some(saved) = swift() else { return };
         if let Err(error) = Self::from_swift(&saved).save(file) {
-            log::warn!("T3Bot couldn't take over the Swift app's settings: {error}");
+            log::warn!("GucciBot couldn't take over the Swift app's settings: {error}");
         }
     }
 
     /// What doesn't fit is left to the defaults, as the Swift app would have done.
     fn from_swift(saved: &Saved) -> Self {
-        use t3bot_core::roster::Profile;
+        use guccibot_core::roster::Profile;
 
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -194,7 +194,7 @@ mod tests {
     #[cfg(feature = "direct")]
     #[test]
     fn the_choice_for_this_computer_survives_a_restart() {
-        use t3bot_core::permissions::Computer;
+        use guccibot_core::permissions::Computer;
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
         assert_eq!(Settings::load(&file).computer, None);
@@ -266,7 +266,7 @@ mod tests {
     fn a_dot_stays_across_restarts_until_the_user_opens_that_bot() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
-        let mut roster = Roster::new(t3bot_core::roster::Profile::new("Max", "Alfie"));
+        let mut roster = Roster::new(guccibot_core::roster::Profile::new("Max", "Alfie"));
         let chef = roster.add("Chef", "", None, &[]).id.clone();
         let coach = roster.add("Coach", "", None, &[]).id.clone();
         let mut view = crate::view::View::new(roster);
@@ -286,7 +286,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
         assert_eq!(Settings::load(&file).attention, None);
-        let roster = Roster::new(t3bot_core::roster::Profile::new("Max", "Alfie"));
+        let roster = Roster::new(guccibot_core::roster::Profile::new("Max", "Alfie"));
         let max = roster.current().id.clone();
         let bots = serde_json::to_value(&roster).unwrap();
         let saved = serde_json::json!({"bots": bots, "attention": {max.clone(): "message", "gone": "question"}});

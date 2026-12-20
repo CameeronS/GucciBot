@@ -13,11 +13,11 @@ use std::{cmp::Reverse, fmt, sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use guccibot_core::sign_in::form;
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{RequestBuilder, Response, StatusCode, redirect::Policy, retry};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use t3bot_core::sign_in::form;
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -96,8 +96,8 @@ impl fmt::Display for Trouble {
             Self::Refused => "Google refused the request.",
             Self::Unreachable => "Google couldn't be reached.",
             Self::NoAnswer => "Google didn't give a clear answer.",
-            Self::Declined => "You didn't let T3Bot use Gmail.",
-            Self::Unticked => "T3Bot needs to both read and send mail. Sign in again and tick both boxes.",
+            Self::Declined => "You didn't let GucciBot use Gmail.",
+            Self::Unticked => "GucciBot needs to both read and send mail. Sign in again and tick both boxes.",
             Self::TooLate => "The Google sign-in timed out. Try again.",
             Self::NoPort => "I couldn't wait for the browser's answer.",
         })

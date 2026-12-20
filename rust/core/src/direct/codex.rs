@@ -55,8 +55,8 @@ const LEFT_OUT: &[&str] = &[
     "unified_exec",
     "view_image",
 ];
-/// What Codex calls T3Bot's tools.
-const GROUP: &str = "t3bot";
+/// What Codex calls GucciBot's tools.
+const GROUP: &str = "guccibot";
 
 const START: &str = "thread/start";
 const RESUME: &str = "thread/resume";
@@ -74,9 +74,9 @@ impl Codex {
     /// Finds the `codex` command, or uses the one given. It runs with `path` as its PATH.
     pub fn new(executable: Option<PathBuf>, path: OsString) -> Result<Self> {
         let own = [place::home().join(".local").join("bin")];
-        find_program(executable, "T3BOT_CODEX", NAMES, &own, &path)
+        find_program(executable, "GUCCIBOT_CODEX", NAMES, &own, &path)
             .map(|executable| Self { executable, path })
-            .ok_or_else(|| Error::new("I can't find the codex command. Install Codex, then reopen T3Bot."))
+            .ok_or_else(|| Error::new("I can't find the codex command. Install Codex, then reopen GucciBot."))
     }
 
     /// Its command, in this folder, with what a bot does without.
@@ -92,11 +92,11 @@ impl Codex {
         command
     }
 
-    /// Starts it and introduces T3Bot.
+    /// Starts it and introduces GucciBot.
     async fn greet(&self, folder: PathBuf) -> Result<(Program, Hello)> {
         let command = self.command("app-server", &folder);
         let mut program = Program::start(command).ok_or_else(failed)?;
-        let client = json!({"name": "t3bot", "title": "T3Bot", "version": env!("CARGO_PKG_VERSION")});
+        let client = json!({"name": "guccibot", "title": "GucciBot", "version": env!("CARGO_PKG_VERSION")});
         // Tools over the same pipe are still experimental there.
         let capabilities = json!({"experimentalApi": true, "requestAttestation": false});
         let hello = ask(&mut program, "initialize", json!({"clientInfo": client, "capabilities": capabilities})).await?;
@@ -123,7 +123,7 @@ impl Agent for Codex {
             if models.is_empty() {
                 return Err(unfamiliar());
             }
-            // It tells its own version behind the name it was given, as in "t3bot/0.179.0 (Mac OS 27.2.0; arm64)".
+            // It tells its own version behind the name it was given, as in "guccibot/0.179.0 (Mac OS 27.2.0; arm64)".
             let version = hello.user_agent.split(['/', ' ']).nth(1).unwrap_or_default();
             let name = format!("{NAME} {version}").trim_end().into();
             Ok(Found { name, models: models.into_iter().map(Model::into).collect() })
@@ -202,7 +202,7 @@ impl Agent for Codex {
 
     fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>> {
         async move {
-            let folder = Scratch(env::temp_dir().join(format!("t3bot-check-{}", Uuid::new_v4())));
+            let folder = Scratch(env::temp_dir().join(format!("guccibot-check-{}", Uuid::new_v4())));
             let (rules, answer) = (folder.0.join("schema.json"), folder.0.join("answer.json"));
             fs::create_dir_all(&folder.0).and_then(|()| fs::write(&rules, schema.to_string())).map_err(|_| failed())?;
             let mut command = self.command("exec", &folder.0);
@@ -236,7 +236,7 @@ struct Hello {
     user_agent: String,
 }
 
-/// It also tells who the user is, which is none of T3Bot's business.
+/// It also tells who the user is, which is none of GucciBot's business.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SignIn {
@@ -311,7 +311,7 @@ struct Running {
     conversation: String,
     model: BrainModel,
     tools: Option<Arc<dyn Tools>>,
-    /// What waits for the user: the ids as Codex wrote them, by how T3Bot does.
+    /// What waits for the user: the ids as Codex wrote them, by how GucciBot does.
     open: HashMap<String, Value>,
     /// The edits it's about to make, by item. It asks about one without saying again what it is.
     changes: HashMap<String, Value>,
@@ -464,7 +464,7 @@ impl Running {
         }
     }
 
-    /// An answer to a request of T3Bot's. Only whether it took a message matters.
+    /// An answer to a request of GucciBot's. Only whether it took a message matters.
     fn answered(&mut self, answer: &Value) {
         if answer["id"] != SAY {
             return;
@@ -495,7 +495,7 @@ impl Running {
                 ("Edit", changes.map(|changes| json!({"changes": changes, "grantRoot": params["grantRoot"]})))
             }
             _ => {
-                let error = json!({"code": -32601, "message": "T3Bot doesn't know this request."});
+                let error = json!({"code": -32601, "message": "GucciBot doesn't know this request."});
                 return self.program.send(json!({"id": id, "error": error}));
             }
         };
@@ -608,5 +608,5 @@ fn failed() -> Error {
 }
 
 fn unfamiliar() -> Error {
-    Error::new("This version of Codex answers in a way I don't understand. Try updating it, or T3Bot.")
+    Error::new("This version of Codex answers in a way I don't understand. Try updating it, or GucciBot.")
 }

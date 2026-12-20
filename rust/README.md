@@ -1,6 +1,6 @@
-# T3Bot in Rust
+# GucciBot in Rust
 
-T3Bot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
+GucciBot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
 T3 Code, the bots and their messages, the sign-in. `app` is the app itself, made with Tauri. It took over from
 the Swift app in `Sources`: on a Mac it keeps its bots in the same folder and has the same identifier, and the
 first time it starts it takes that app's settings from UserDefaults. It only reads them, so the Swift app still
@@ -16,28 +16,28 @@ cargo run --example live -- /tmp/some-folder           # a short talk with the r
 `parity/golden.json`. Whatever then fails in Rust is what still has to be carried over.
 `parity/swift-defaults.plist` holds settings as the Swift app saves them, for the tests of taking over from it.
 After the Swift app saves something new, make it again from the top folder with
-`T3BOT_DEFAULTS=$PWD/rust/parity/swift-defaults.plist swift test --filter savedForTheRustApp`.
+`GUCCIBOT_DEFAULTS=$PWD/rust/parity/swift-defaults.plist swift test --filter savedForTheRustApp`.
 
 ## The app
 
 ```sh
-cargo run -p t3bot                                     # the real thing
-cargo run -p t3bot -- --demo chat                      # one screen in a made-up state, without T3 Code
-cargo run -p t3bot -- --try-line                       # records you for a moment and plays it back
-cargo run -p t3bot -- --make-icons app/icons            # draws the app icon again from app/ui/faces.json
-cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
-cargo build --release -p t3bot                         # a small program, without the demos
-./app/bundle.sh /tmp                                   # T3Bot.app, which can use the microphone (Mac)
+cargo run -p guccibot                                     # the real thing
+cargo run -p guccibot -- --demo chat                      # one screen in a made-up state, without T3 Code
+cargo run -p guccibot -- --try-line                       # records you for a moment and plays it back
+cargo run -p guccibot -- --make-icons app/icons            # draws the app icon again from app/ui/faces.json
+cargo test -p guccibot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
+cargo build --release -p guccibot                         # a small program, without the demos
+./app/bundle.sh /tmp                                   # GucciBot.app, which can use the microphone (Mac)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 node --test app/look/switch.test.mjs                   # the pages in Chrome or Edge: switching bots shows their chat
 ```
 
 The demos are in `app/src/demo.rs`. `--demo settings` opens Settings in the main window and `--demo call` opens the call bar.
-Their menus and windows work as usual. Only one T3Bot runs at a time: starting a second one brings the first
+Their menus and windows work as usual. Only one GucciBot runs at a time: starting a second one brings the first
 to the front.
 
 `look.sh` can also compare the screens with the Swift ones. First draw those with
-`swift run T3Bot --snapshot /tmp/swift`, then pass that folder and, if you like, the names of some screens:
+`swift run GucciBot --snapshot /tmp/swift`, then pass that folder and, if you like, the names of some screens:
 `./app/look/look.sh /tmp/look /tmp/swift chat settings`.
 
 - `src/main.rs` starts everything and has the commands the pages can call.
@@ -54,9 +54,10 @@ minute or two and about 1 GB in the target folder. The app needs macOS 15.
 
 ## Logs
 
-The app writes down what happens in `logs/t3bot.log` in its folder: `~/Library/Application Support/T3Bot` on a Mac and
-`%APPDATA%\T3Bot` on Windows. **Settings → App → Logs** opens it. A full file becomes `t3bot.1.log`, and at most five
-are kept, 10 MB in all. In them:
+The app writes down what happens in `logs/guccibot.log` in its folder: `~/Library/Application Support/GucciBot` on a Mac
+and `%APPDATA%\GucciBot` on Windows, or the `T3Bot` folder next to it on a computer that had the app under its old name.
+**Settings → App → Logs** opens it. A full file becomes `guccibot.1.log`, and at most five are kept, 10 MB in all. In
+them:
 
 - every start, with the version and system, and every close with its cause. On a Mac that names the program that asked,
   such as "asked to quit by osascript (1763), started by zsh (1760), started by codex (1201)".
@@ -75,11 +76,11 @@ gets a notice. It doesn't count when the whole computer stopped. `app/src/journa
 ## Bots outside T3 Code
 
 The app can also run the bots themselves without T3 Code. Each bot is then a Claude Code or Codex
-conversation that T3Bot runs, and the threads it starts are still ordinary T3 Code threads. `cargo test` tries it with a
+conversation that GucciBot runs, and the threads it starts are still ordinary T3 Code threads. `cargo test` tries it with a
 made-up `claude` and `codex`. To try it with the real ones:
 
 ```sh
-cargo test -p t3bot direct::live -- --ignored --nocapture --test-threads 1
+cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
 ```
 
 It's the `direct` feature, which is on by default, also in the releases. To release without it, take it out of `default`
@@ -90,11 +91,11 @@ in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 them as one. If the one chosen is missing, signed out or too different, the app says so and offers
 **Use T3 Code**.
 
-- It starts the `claude` or `codex` the user installed, with the login that already has. T3Bot never signs in, and never
-  reads or keeps a login. `T3BOT_CLAUDE` and `T3BOT_CODEX` name other programs to use.
+- It starts the `claude` or `codex` the user installed, with the login that already has. GucciBot never signs in, and never
+  reads or keeps a login. `GUCCIBOT_CLAUDE` and `GUCCIBOT_CODEX` name other programs to use.
 - It looks in the folders where they install themselves and on the PATH. An app opened from the Finder only gets macOS's own
-  folders there, so T3Bot then asks the user's shell for the PATH it has in a terminal. One from npm needs that to run, too.
-- A bot gets T3 Code's own tools, as T3 Code lists them for T3Bot. Its calls go over T3Bot's direct connection, so
+  folders there, so GucciBot then asks the user's shell for the PATH it has in a terminal. One from npm needs that to run, too.
+- A bot gets T3 Code's own tools, as T3 Code lists them for GucciBot. Its calls go over GucciBot's direct connection, so
   that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.
 - A bot may use those tools and the web. For anything else the window shows the whole request with **Deny**, **Always
@@ -116,7 +117,7 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
   that passes calls on.
-- Type `/` at the start of a chat message to pick an installed skill, as in [Rounds](#tasks-and-skills). T3Bot sends
+- Type `/` at the start of a chat message to pick an installed skill, as in [Rounds](#tasks-and-skills). GucciBot sends
   the skill's `SKILL.md` along with the message, and the chat shows only what the user typed. A message to a thread, or
   one that starts with a path or a name no skill has, goes as it is. With T3 Code as the runner there's no menu.
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
@@ -141,7 +142,7 @@ knows that an agent started it, so the bots are told to write their name there, 
 which bot it was and adds the label if it's missing, on whichever computer the thread is.
 
 It remembers the last 200 in `settings.json`, and each time it looks at the threads, one that was renamed gets its label
-back in front of the new title. It never touches any other thread. The label keeps the name the bot had then. T3Bot
+back in front of the new title. It never touches any other thread. The label keeps the name the bot had then. GucciBot
 itself leaves it off where it names a thread. This needs the direct connection. `core/src/label.rs` puts it on and takes
 it off.
 
@@ -200,7 +201,7 @@ Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a
 Until the user picks a kind, a rule goes by its words (`Kind::of`): "ask before", "ask first", "check with me" and the
 like make Ask first, "without asking", "no need to ask" and the like make Allow automatically, and anything else is
 Remember. Words for both make Ask first, so a rule never asks less. A kind the user picked is saved with the rule and
-stays through an edit. Older T3Bots ignore it.
+stays through an edit. Older GucciBots ignore it.
 
 The bot hears its rules that aren't Always allow entries, all kinds and the ones that are off, each with its number,
 with the first message it acts on in a conversation, and again only when they change (`Brain::use_rules`). When the
@@ -233,8 +234,8 @@ The chat keeps only "Saved GITHUB_TOKEN securely." or that the user cancelled, a
 **Settings → Vault** lists the names, with **Replace** and **Forget** on each, and **Add**. A value is never shown
 again: no command gives one back.
 
-- A bot on Claude Code or Codex uses them with `run_with_secrets`, a tool T3Bot answers itself. The bot names the
-  secrets and writes `$NAME` in the command, or `$env:NAME` on Windows. T3Bot runs it with `/bin/sh` on a Mac and
+- A bot on Claude Code or Codex uses them with `run_with_secrets`, a tool GucciBot answers itself. The bot names the
+  secrets and writes `$NAME` in the command, or `$env:NAME` on Windows. GucciBot runs it with `/bin/sh` on a Mac and
   Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
   chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
   with its exit code. It stops after 120 seconds, or up to 600 if the bot asks, and when the turn stops.
@@ -242,7 +243,7 @@ again: no command gives one back.
   gate sees it first: what it would deny, such as with Never allow, stays denied, and what it would let through is
   asked about all the same.
 - A bot on a team has no Vault, as it is when it asks. Rounds tasks have no tools, so they have none either. On T3
-  Code's route a bot can't use it, as T3Bot doesn't run its agent, and its instructions say so. A Codex conversation
+  Code's route a bot can't use it, as GucciBot doesn't run its agent, and its instructions say so. A Codex conversation
   keeps the tools it began with, so one from before needs **New Conversation**.
 - Each secret is an item of its own: service `dev.t3bot.app.vault` and the name as account in the Keychain, and a
   generic credential `dev.t3bot.app.vault/NAME` kept on this computer in Credential Manager. Neither syncs. No file,
@@ -251,7 +252,7 @@ again: no command gives one back.
 
 What it doesn't do:
 
-- Fill in a password on a web page, as T3Bot has no browser it controls. It keeps no cards or contact details either.
+- Fill in a password on a web page, as GucciBot has no browser it controls. It keeps no cards or contact details either.
 - Hide a value the command changes first, such as into base64. That's why every run asks.
 - Keep the value from other programs that run as the user, which can read the store, as with the ElevenLabs key.
 
@@ -261,7 +262,7 @@ store and `app/src/bot/secrets.rs` the card.
 ## Rounds
 
 Open **Rounds** in a bot's chat header. Set the interval between one minute and seven days. Rounds run
-on the bot's home computer while T3Bot is open, even with its window hidden. **Run Now** works while
+on the bot's home computer while GucciBot is open, even with its window hidden. **Run Now** works while
 paused and keeps the schedule. **Settings → General → App** offers launch at login.
 
 ### Tasks and skills
@@ -269,7 +270,7 @@ paused and keeps the schedule. **Settings → General → App** offers launch at
 **An unattended task can change or delete files.** Each run and its permission checks count toward your
 provider's usage limits. Bot Profile counts one reply to you when the runner takes the task.
 Select Claude Code or Codex under **Run bots with**. T3 Code handles its own
-approvals, so T3Bot can't run unattended tasks through it.
+approvals, so GucciBot can't run unattended tasks through it.
 
 Select **Add Round → Task or skill**, enter the instructions, and review the warning. For voice setup,
 say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
@@ -278,7 +279,7 @@ the build log every two hours". Listen to the readback and say "yes" to confirm.
 Type `/` at the start of **Instructions** to browse installed skills. Type to filter by name or
 description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
 You can add details after the command, as in `/free-disk-space report only`, or start with
-`Run the free-disk-space skill`. At each run, T3Bot reads the named skill's `SKILL.md` under
+`Run the free-disk-space skill`. At each run, GucciBot reads the named skill's `SKILL.md` under
 `~/.claude/skills` or `~/.codex/skills` for the chosen runner, then tries `~/.agents/skills`. The file
 must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
 separate session. Codex still has no shell. Changing runners requires reviewing and saving the task again
@@ -301,7 +302,7 @@ A round sends only "This thread stopped with an error before it was done. Contin
 and switches the model if your instructions name one. It can't write its own messages, or start, stop,
 archive, settle or delete threads. It leaves archived and settled threads and subagents alone.
 
-T3Bot keeps a record of what its rounds continued, so no round continues the same stop twice, even after
+GucciBot keeps a record of what its rounds continued, so no round continues the same stop twice, even after
 a restart. If the continued thread stops again, rounds leave it alone until someone else continues it. If
 T3 Code didn't confirm that the message arrived, rounds leave the thread alone for good.
 
@@ -321,7 +322,7 @@ an interruption, or a ten-minute timeout pauses the task.
 
 After sleep or a restart, each overdue check runs once. Three consecutive failures pause that check.
 
-- **Recent activity** checks the latest turn in the bot's conversation, including turns started outside T3Bot.
+- **Recent activity** checks the latest turn in the bot's conversation, including turns started outside GucciBot.
 - **Watched threads** checks the threads this bot is still waiting for.
 - **Pull requests** reads GitHub PR links from the bot's working threads through the direct T3 Code connection.
   Open PRs need GitHub CLI signed in on this computer. Older watches and thread labels without a bot ID
@@ -353,14 +354,14 @@ Tests use the Google in `app/src/gmail/fake.rs`.
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
-bots it knows of into an archived project of its own T3 Code, "T3Bot sync", and reads those of the other computers
+bots it knows of into an archived project of its own T3 Code, "GucciBot sync", and reads those of the other computers
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
 (Connect in settings) on each computer, and the computers linked in T3 Code.
 
 Name, job, rules, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
 teams themselves. The image is at most 256 pixels.
 The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
-T3Bot's own icon is the `app` face there, in the first color.
+GucciBot's own icon is the `app` face there, in the first color.
 Older profiles without a shape get one based on their color. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
@@ -373,7 +374,7 @@ types or says goes there, and the replies are read and spoken from there. Every 
 its home is the computer whose own first-bot thread is the oldest: each computer writes on its page when its thread
 was started. One that had no thread, or that was untouched when the computer started syncing, claims nothing, and
 neither does a computer still on 0.4.0. A computer whose first bot could claim keeps it until it has read how old
-its own thread is, so a T3 Code hiccup never puts away what may be the real one. A computer whose T3Bot was set up
+its own thread is, so a T3 Code hiccup never puts away what may be the real one. A computer whose GucciBot was set up
 again signs with a new name; once only that name's page is in its T3 Code, the old name's claim and threads are
 forgotten, and nothing is archived for it.
 
@@ -397,7 +398,7 @@ it go.
 `.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
 where a warning fails. Changes to only documents or the older Swift app skip all of that.
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
-None of it builds the installer or `T3Bot.app`: after changing how those are made, run "Build" by hand on the branch.
+None of it builds the installer or `GucciBot.app`: after changing how those are made, run "Build" by hand on the branch.
 
 `.github/workflows/screenshots.yml` goes red when a pull request changes the screens and its description has no picture
 and no ticked "No visible change". It's a reminder: "Checks passed" doesn't include it.
@@ -408,7 +409,7 @@ and no ticked "No visible change". It's a reminder: "Checks passed" doesn't incl
 nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
 as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
-newest one. `--dry-run` shows what it would do. Agents have it as the `release-t3bot` skill, in `.agents/skills` for
+newest one. `--dry-run` shows what it would do. Agents have it as the `release-guccibot` skill, in `.agents/skills` for
 Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 
 For each release, `app/updates.sh` signs the downloads with the `TAURI_SIGNING_PRIVATE_KEY` secret and writes
@@ -424,21 +425,25 @@ To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, pu
 
 ```sh
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
-cargo build --release -p t3bot --target x86_64-pc-windows-gnullvm
+cargo build --release -p guccibot --target x86_64-pc-windows-gnullvm
 ```
 
 The program needs three DLLs from the `release` folder next to it: `WebView2Loader.dll`, `sherpa-onnx-c-api.dll`
 and `onnxruntime.dll`.
 
-The installer, `T3Bot_<version>_x64-setup.exe` in `target/release/bundle/nsis`, comes from `./app/installer.sh`. It
+The installer, `GucciBot_<version>_x64-setup.exe` in `target/release/bundle/nsis`, comes from `./app/installer.sh`. It
 needs `cargo install tauri-cli --version 2.13.1 --locked`. GitHub makes it with the "Build" workflow, when started
 by hand or for a tag `v*`, which also puts it in a release. On a Mac, with the above and `brew install makensis`,
 run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64-pc-windows-gnullvm/release/bundle/nsis`.
 
-The installer needs no administrator. It puts the program in `%LOCALAPPDATA%\T3Bot`, adds it to the Start menu and to
+The installer needs no administrator. It puts the program in `%LOCALAPPDATA%\GucciBot`, adds it to the Start menu and to
 the apps Windows can uninstall, and installs WebView2 if the PC doesn't have it. The app keeps its bots, sign-in and
-speech models in `%APPDATA%\T3Bot`, its window places in `%APPDATA%\dev.t3bot.app` and the pages' data in
-`%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless "Delete the application data" is ticked.
+speech models in `%APPDATA%\GucciBot` (`%APPDATA%\T3Bot` on a PC that had T3Bot), its window places in
+`%APPDATA%\dev.t3bot.app` and the pages' data in `%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless
+"Delete the application data" is ticked.
+
+Installing GucciBot on a PC with T3Bot runs T3Bot's uninstaller first, silently and without its data, and keeps
+opening at login if T3Bot did. That's `app/windows/hooks.nsh`.
 
 It isn't signed, so SmartScreen says "Windows protected your PC" the first time; "More info" and then "Run anyway"
 runs it.
@@ -468,7 +473,7 @@ stretches or squeezes the sound without changing its pitch while it streams. At 
 To hear and measure it with the real voice, which saves WAV clips and prints their length, pitch, peaks and clicks:
 
 ```sh
-T3BOT_MODELS=/tmp/models T3BOT_CLIPS=/tmp/clips cargo test -p t3bot speeds_with_the_real_voice -- --ignored --nocapture
+GUCCIBOT_MODELS=/tmp/models GUCCIBOT_CLIPS=/tmp/clips cargo test -p guccibot speeds_with_the_real_voice -- --ignored --nocapture
 ```
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
@@ -479,8 +484,8 @@ disk it stays with 110M and tries again ten minutes later. To try the real model
 you can hear:
 
 ```sh
-export T3BOT_MODELS=/tmp/models                        # they're downloaded here, about 565 MB
-cargo test --release -p t3bot trial -- --ignored --nocapture --test-threads 1
+export GUCCIBOT_MODELS=/tmp/models                        # they're downloaded here, about 565 MB
+cargo test --release -p guccibot trial -- --ignored --nocapture --test-threads 1
 ```
 
 It says sentences, turns them back into words, and compares voices with clicks, coughs and noise. With

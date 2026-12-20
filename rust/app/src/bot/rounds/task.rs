@@ -115,8 +115,7 @@ impl Bots {
 
     #[cfg(feature = "direct")]
     async fn execute_task(self: &Rc<Self>, id: &str, round: &Round) -> Result<String, String> {
-        use std::time::Duration;
-        use t3bot_core::{
+        use guccibot_core::{
             brain::MAIL,
             direct::threads::TaskError,
             lean_workspace,
@@ -124,6 +123,7 @@ impl Bots {
             rounds::{Source, Threads},
             rules,
         };
+        use std::time::Duration;
 
         let Some(runner) = self.task_runner() else { return Err(CHOOSE_RUNNER.into()) };
         if round.runner.as_deref() != Some(runner) {
@@ -154,7 +154,7 @@ impl Bots {
         };
         let mail = if self.has_gmail() { format!(" Put these lines in the report:\n{MAIL}") } else { String::new() };
         let message = format!(
-            "You are {}. Your job: {}\n{rules}\n\nThis is one unattended T3Bot round. Do only the task below. \
+            "You are {}. Your job: {}\n{rules}\n\nThis is one unattended GucciBot round. Do only the task below. \
              Never bypass approval or delegate work.{threads} If blocked, stop and explain why. Finish with a short \
              plain-text report of what you did and what changed, without links or other Markdown.{mail}\n\n{task}{skill}",
             bot.name, bot.job

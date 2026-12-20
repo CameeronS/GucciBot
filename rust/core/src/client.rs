@@ -116,9 +116,9 @@ impl T3Client {
     /// Finds the `t3` command, or uses the one given.
     pub fn new(executable: Option<PathBuf>) -> Result<Self> {
         let own = [place::home().join(".t3").join("bin")];
-        find_program(executable, "T3BOT_T3", NAMES, &own, &env::var_os("PATH").unwrap_or_default())
+        find_program(executable, "GUCCIBOT_T3", NAMES, &own, &env::var_os("PATH").unwrap_or_default())
             .map(|executable| Self { executable, connection: None })
-            .ok_or_else(|| Error::new("I can't find the t3 command. Install it from T3 Code, then reopen T3Bot."))
+            .ok_or_else(|| Error::new("I can't find the t3 command. Install it from T3 Code, then reopen GucciBot."))
     }
 
     pub async fn add_project(&self, path: &str, title: &str) -> Result<()> {

@@ -8,14 +8,14 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
-use serde_json::{Value, json};
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     direct::{Command, Ending, Happening, Reply, Request, Session, Tool, Tools},
 };
+use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
 
-/// Replays recordings. In them, `> ` is what T3Bot says, which it waits for, and `< ` what the agent does.
+/// Replays recordings. In them, `> ` is what GucciBot says, which it waits for, and `< ` what the agent does.
 /// `! ` runs a command, for what can't be recorded.
 pub const REPLAY: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
@@ -36,11 +36,11 @@ cat <&3 >> heard
 
 /// Variables can't be changed safely in here, so the test runs itself again with them. True the second time.
 pub fn is_again(test: &str, variables: &[(&str, &str)]) -> bool {
-    if env::var_os("T3BOT_TEST_AGAIN").is_some() {
+    if env::var_os("GUCCIBOT_TEST_AGAIN").is_some() {
         return true;
     }
     let mut again = Program::new(env::current_exe().unwrap());
-    let output = again.args(["--exact", test]).env("T3BOT_TEST_AGAIN", "1").envs(variables.iter().copied()).output().unwrap();
+    let output = again.args(["--exact", test]).env("GUCCIBOT_TEST_AGAIN", "1").envs(variables.iter().copied()).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     false
 }

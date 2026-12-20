@@ -95,7 +95,7 @@ pub async fn run(server: &Url, open: impl FnOnce(&Url)) -> Result<T3Credential> 
     let redirect = format!("http://{}/callback", listener.local_addr().map_err(cannot_listen)?);
 
     let http = http();
-    let register = json!({"client_name": "T3Bot", "redirect_uris": [redirect], "token_endpoint_auth_method": "none"});
+    let register = json!({"client_name": "GucciBot", "redirect_uris": [redirect], "token_endpoint_auth_method": "none"});
     let client: Client = fetch(http.post(at("oauth/mcp/register")).json(&register)).await?;
 
     let (verifier, state) = (random(), random());
@@ -114,7 +114,7 @@ pub async fn run(server: &Url, open: impl FnOnce(&Url)) -> Result<T3Credential> 
     let answer = answer(listener, &state).await?;
     let Some(code) = answer.get("code") else {
         let refused = answer.get("error").is_some_and(|error| error == "access_denied");
-        return Err(Error::new(if refused { "You didn't approve T3Bot." } else { "T3 Code didn't approve T3Bot." }));
+        return Err(Error::new(if refused { "You didn't approve GucciBot." } else { "T3 Code didn't approve GucciBot." }));
     };
     let exchange = form(&[
         ("grant_type", "authorization_code"),
@@ -182,11 +182,12 @@ async fn greet(browser: TcpStream, feed: mpsc::UnboundedSender<Answer>) {
     let line = String::from_utf8_lossy(&line);
     let query = line.split_whitespace().nth(1).and_then(|target| target.strip_prefix("/callback?"));
     let (status, words) = match query {
-        Some(_) => ("200 OK", "All set. You can close this tab and go back to T3Bot."),
+        Some(_) => ("200 OK", "All set. You can close this tab and go back to GucciBot."),
         None => ("404 Not Found", "Nothing here."),
     };
-    let page =
-        format!("<!doctype html><meta charset=utf-8><title>T3Bot</title><body style='font:18px system-ui;padding:3em'>{words}");
+    let page = format!(
+        "<!doctype html><meta charset=utf-8><title>GucciBot</title><body style='font:18px system-ui;padding:3em'>{words}"
+    );
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
         page.len()

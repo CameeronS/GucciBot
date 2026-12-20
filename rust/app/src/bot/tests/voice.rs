@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use t3bot_core::brain::Heard;
+use guccibot_core::brain::Heard;
 
 use super::{
     super::{Answer, mouth::Mouth, shortcut},
@@ -696,7 +696,7 @@ impl World {
 
     /// The app, whose bots each say their own name, with a conversation Waffle had before.
     async fn with_waffle() -> Self {
-        let mut world = Self::new(|thread, _| done(if thread == "main" { "T3Bot here." } else { "Waffle here." })).await;
+        let mut world = Self::new(|thread, _| done(if thread == "main" { "GucciBot here." } else { "Waffle here." })).await;
         let settings = world.read("support/settings.json");
         let waffle = r#""name":"Waffle""#;
         assert!(settings.contains(waffle));
@@ -715,29 +715,29 @@ async fn opening_another_bots_chat_leaves_the_call_where_it_is() {
     world.call().await;
     world.bot().run(|bots| bots.notice("w", Attention::Finished));
     let view = world.see("news from Waffle", |view| view.attention.contains_key("w")).await;
-    assert_eq!((window(&view).0, view.glance.is_none()), ("T3Bot", true), "news by itself changes nothing");
+    assert_eq!((window(&view).0, view.glance.is_none()), ("GucciBot", true), "news by itself changes nothing");
 
-    // They open it while T3Bot talks, and it goes on.
-    world.pretend.stay_at("T3Bot here.");
+    // They open it while GucciBot talks, and it goes on.
+    world.pretend.stay_at("GucciBot here.");
     world.tell("Are you still there?").await;
-    world.hears("T3Bot here.").await;
+    world.hears("GucciBot here.").await;
     let view = world.glance("w").await;
-    assert_eq!((name(&view), window(&view)), ("T3Bot", ("Waffle", vec!["Hi Waffle", "Waffle here."])));
+    assert_eq!((name(&view), window(&view)), ("GucciBot", ("Waffle", vec!["Hi Waffle", "Waffle here."])));
     assert_eq!((view.phase, view.attention.contains_key("w")), (Phase::Speaking, false));
     world.pretend.go_on();
     world.see("listening", is_listening).await;
 
     world.tell("And are you now?").await;
-    world.until("the answer", || world.times_heard("T3Bot here.") == 2).await;
+    world.until("the answer", || world.times_heard("GucciBot here.") == 2).await;
     let view = world.see("listening", is_listening).await;
-    assert_eq!(texts(&view), ["Are you still there?", "T3Bot here.", "And are you now?", "T3Bot here."]);
+    assert_eq!(texts(&view), ["Are you still there?", "GucciBot here.", "And are you now?", "GucciBot here."]);
     assert_eq!(window(&view), ("Waffle", vec!["Hi Waffle", "Waffle here."]));
-    assert_eq!((world.pretend.heard(), world.sent_to("waffle").len()), (vec!["T3Bot here.".to_string(); 2], 1));
+    assert_eq!((world.pretend.heard(), world.sent_to("waffle").len()), (vec!["GucciBot here.".to_string(); 2], 1));
 
-    // Back in T3Bot's chat everything they said is there.
+    // Back in GucciBot's chat everything they said is there.
     world.act(switch("first"));
-    let view = world.see("T3Bot", |view| view.glance.is_none()).await;
-    assert_eq!((window(&view).0, view.lines.len(), view.is_hands_free), ("T3Bot", 4, true));
+    let view = world.see("GucciBot", |view| view.glance.is_none()).await;
+    assert_eq!((window(&view).0, view.lines.len(), view.is_hands_free), ("GucciBot", 4, true));
 }
 
 #[tokio::test]
@@ -776,7 +776,7 @@ async fn after_the_call_they_talk_to_the_bot_they_see() {
     world.see("the call", |view| view.is_hands_free).await;
     world.act(switch("first"));
     let view = world.see("the end", |view| !view.is_hands_free && view.phase == Phase::Ready).await;
-    assert_eq!(name(&view), "T3Bot");
+    assert_eq!(name(&view), "GucciBot");
     assert_eq!(view.problem.as_deref(), Some("I turned hands-free off after five quiet minutes."));
 }
 
@@ -787,7 +787,7 @@ async fn an_answer_for_the_bot_they_only_look_at_is_shown_and_not_said() {
     world.see("Zebra", |view| name(view) == "Zebra" && view.phase == Phase::Ready).await;
     world.call().await;
     world.glance("first").await;
-    // T3Bot asked Waffle something before they moved on, and now hears back.
+    // GucciBot asked Waffle something before they moved on, and now hears back.
     world.bot().run(|bots| {
         let (to, from, text) = ("first".into(), "Waffle".into(), "Say hi.".into());
         bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer });
@@ -806,7 +806,7 @@ async fn nothing_in_the_window_touches_the_chat_behind_it() {
     let world = World::with_waffle().await;
     world.call().await;
     world.tell("Are you still there?").await;
-    world.hears("T3Bot here.").await;
+    world.hears("GucciBot here.").await;
     world.see("listening", is_listening).await;
     world.glance("w").await;
     world.act(Act::NewConversation);
@@ -816,7 +816,7 @@ async fn nothing_in_the_window_touches_the_chat_behind_it() {
     // A new bot doesn't take the call either.
     world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.see("Max", |view| view.shown().name == "Max").await;
-    assert_eq!((name(&view), view.is_hands_free), ("T3Bot", true));
+    assert_eq!((name(&view), view.is_hands_free), ("GucciBot", true));
 }
 
 #[tokio::test]
@@ -826,8 +826,8 @@ async fn deleting_a_bot_never_hands_its_call_to_another() {
     world.glance("w").await;
     // The one they look at: they're back with the one they talk to.
     world.act(Act::Delete { id: "w".into() });
-    let view = world.see("T3Bot", |view| view.glance.is_none()).await;
-    assert_eq!((window(&view).0, is_listening(&view), names(&view)), ("T3Bot", true, vec!["T3Bot", "Zebra", "Pumpkin"]));
+    let view = world.see("GucciBot", |view| view.glance.is_none()).await;
+    assert_eq!((window(&view).0, is_listening(&view), names(&view)), ("GucciBot", true, vec!["GucciBot", "Zebra", "Pumpkin"]));
     // The one they talk to: the call is over.
     world.act(Act::Delete { id: "first".into() });
     let view = world.see("Zebra", |view| name(view) == "Zebra" && view.phase == Phase::Ready).await;
@@ -878,7 +878,7 @@ Add a dark theme."
     let is_sent = |message: &String| {
         message.starts_with(
             "[Message from another bot]
-T3Bot: Dashboard has its dark theme.",
+GucciBot: Dashboard has its dark theme.",
         )
     };
     world.until("the message for Waffle", || world.sent_to("new-1").iter().any(is_sent)).await;
@@ -1080,7 +1080,7 @@ async fn a_spoken_yes_deletes_unless_they_stop_it() {
     world.until("the question", || world.times_heard(question) == 3).await;
     world.see("listening", is_listening).await;
     world.tell("Yes.").await;
-    world.see("the goodbye", |view| names(view) == ["T3Bot", "Zebra", "Pumpkin"]).await;
+    world.see("the goodbye", |view| names(view) == ["GucciBot", "Zebra", "Pumpkin"]).await;
 }
 
 #[tokio::test]
@@ -1133,7 +1133,7 @@ async fn a_spoken_yes_adds_the_rule_the_bot_proposed() {
     world.tell("Yes.").await;
     world.hears("Okay, adding that rule.").await;
     let view = world.see("the rule", |view| !rules(view).is_empty()).await;
-    assert_eq!(rules(&view)[0].added_by, t3bot_core::rules::Author::Bot("T3Bot".into()));
+    assert_eq!(rules(&view)[0].added_by, guccibot_core::rules::Author::Bot("GucciBot".into()));
 }
 
 // MARK: The rest
@@ -1264,7 +1264,7 @@ async fn rounds_by_voice_need_a_yes_and_never_send_a_turn() {
     world.call().await;
     let before = world.sent_to("main");
     world.tell("Waffle, sweep every 2 hours.").await;
-    world.hears("Add sweep for Waffle to report on bot activity every 2 hours while T3Bot is open?").await;
+    world.hears("Add sweep for Waffle to report on bot activity every 2 hours while GucciBot is open?").await;
     let v = world.see("listening", is_listening).await;
     assert!(v.roster.get("w").unwrap().rounds.is_empty());
     world.tell("Yes.").await;
@@ -1280,7 +1280,7 @@ async fn declining_a_round_delete_keeps_the_paused_round() {
         id: "first".into(),
         round: None,
         name: "Watcher".into(),
-        source: t3bot_core::rounds::Source::Watched,
+        source: guccibot_core::rounds::Source::Watched,
         threads: Default::default(),
         consent: None,
         minutes: 60,
@@ -1289,12 +1289,12 @@ async fn declining_a_round_delete_keeps_the_paused_round() {
     world.call().await;
     let before = world.sent_to("main");
     world.tell("Pause the watcher.").await;
-    world.hears("Should I pause the Watcher round for T3Bot?").await;
+    world.hears("Should I pause the Watcher round for GucciBot?").await;
     world.see("listening", is_listening).await;
     world.tell("Yes.").await;
     world.see("paused", |v| is_listening(v) && v.roster.current().rounds[0].paused).await;
     world.tell("Delete the watcher.").await;
-    world.hears("Should I delete the Watcher round for T3Bot?").await;
+    world.hears("Should I delete the Watcher round for GucciBot?").await;
     world.see("listening", is_listening).await;
     world.tell("No.").await;
     let view = world.see("declined", |v| is_listening(v) && last(v) == "Okay, no changes.").await;
@@ -1318,7 +1318,7 @@ async fn voice_task_round_on_t3_code_explains_how_to_enable_it_without_sending_t
 #[tokio::test(flavor = "multi_thread")]
 async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
     use crate::view::Runner;
-    use t3bot_core::rounds::Source;
+    use guccibot_core::rounds::Source;
 
     let world = direct::world().await;
     direct::run_with(&world, Runner::Claude).await;

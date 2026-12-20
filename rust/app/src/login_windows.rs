@@ -2,7 +2,7 @@ use std::{ffi::OsString, io};
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const NAME: &str = "T3Bot";
+const NAME: &str = "GucciBot";
 
 fn command() -> io::Result<OsString> {
     let mut value = OsString::from("\"");

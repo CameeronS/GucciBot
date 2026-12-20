@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::super::{Asked, Bots};
 use crate::view::Phase;
-use t3bot_core::{
+use guccibot_core::{
     brain::Kind,
     roster::Profile,
     rounds::{Round, Source, Threads},
@@ -149,9 +149,9 @@ fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interva
             "It can read your T3 Code threads and continue ones that stopped with an error, also on another model. "
         }
     };
-    let limit = if runner == "Codex" { "Codex can’t run shell commands in T3Bot. " } else { "" };
+    let limit = if runner == "Codex" { "Codex can’t run shell commands in GucciBot. " } else { "" };
     format!(
-        "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while T3Bot is open. \
+        "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while GucciBot is open. \
          Each run uses your plan and may change or delete files unattended. If a command needs approval, the round pauses. \
          {access}{limit}{action}?"
     )
@@ -247,7 +247,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
             ));
         };
         let how = if old.is_some() { "Change" } else { "Add" };
-        let check = |what| format!("{how} {title} for {name} to report on {what} every {interval} while T3Bot is open?");
+        let check = |what| format!("{how} {title} for {name} to report on {what} every {interval} while GucciBot is open?");
         let question = match &new.source {
             Source::Watched => check("watched threads"),
             Source::Activity => check("bot activity"),

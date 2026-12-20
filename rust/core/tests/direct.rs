@@ -1,4 +1,4 @@
-//! The bots' conversations that T3Bot runs itself, with a scripted agent in place of a real program.
+//! The bots' conversations that GucciBot runs itself, with a scripted agent in place of a real program.
 
 mod support;
 
@@ -13,9 +13,7 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
-use serde_json::{Value, json};
-use support::TestServer;
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain_model::BrainModel,
     client::{Snapshot, Started, T3Client},
@@ -31,6 +29,8 @@ use t3bot_core::{
     rounds::Threads,
     vault::{Secret, SecretName},
 };
+use serde_json::{Value, json};
+use support::TestServer;
 use tempfile::TempDir;
 use tokio::{
     sync::{
@@ -42,7 +42,7 @@ use tokio::{
 };
 
 /// How the first words to a bot begin, which are the app's.
-const TEACHING: &str = "You are T3Bot, a voice assistant that runs tests.";
+const TEACHING: &str = "You are GucciBot, a voice assistant that runs tests.";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 fn model(slug: &str) -> BrainModel {
@@ -87,7 +87,7 @@ impl Program {
         self.says(Happening::Text { message: message.into(), piece: piece.into() });
     }
 
-    /// Whether T3Bot let go of it.
+    /// Whether GucciBot let go of it.
     async fn is_closed(&mut self) -> bool {
         timeout(PATIENCE, async { while self.commands.recv().await.is_some() {} }).await.is_ok()
     }
@@ -175,7 +175,7 @@ impl Setup {
         Self::new(Limits::default())
     }
 
-    /// The same threads, as T3Bot finds them after a restart.
+    /// The same threads, as GucciBot finds them after a restart.
     fn restarted(&self) -> Arc<Direct> {
         Direct::new(self.agent.clone(), t3_code(), &self.folder.path().join("threads"))
     }
@@ -703,7 +703,7 @@ async fn a_conversation_stays_with_its_agent_under_the_name_it_gave() {
     let mut setup = Setup::usual();
     let other = BrainModel { provider: "codex".into(), provider_name: "Codex".into(), ..model("sol") };
     let new = NewThread { folder: &setup.project, title: "Max", model: &other, message: "Hello" };
-    assert_eq!(setup.direct.start(new).await.unwrap_err(), Error::new("Codex isn't set up in T3Bot."));
+    assert_eq!(setup.direct.start(new).await.unwrap_err(), Error::new("Codex isn't set up in GucciBot."));
 
     let (opened, mut programs) = mpsc::unbounded_channel();
     let codex = Arc::new(Script { provider: "codex", opened, failures: Mutex::new(vec![]) });
@@ -800,7 +800,7 @@ async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() 
 
 #[tokio::test]
 async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
-    use t3bot_core::{
+    use guccibot_core::{
         brain::{Brain, Context, Event, Input, Steer, lesson},
         orders::Order,
     };
@@ -815,7 +815,7 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
             model("sonnet"),
             Some(initial.thread_id.clone()),
             Some(lesson("")),
-            "T3Bot",
+            "GucciBot",
             "",
             setup.folder.path().to_owned(),
         );
@@ -860,7 +860,7 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
 
 #[tokio::test]
 async fn every_turn_of_a_saved_chat_can_be_read_after_a_restart() {
-    use t3bot_core::brain::Brain;
+    use guccibot_core::brain::Brain;
 
     let mut setup = Setup::usual();
     let (initial, program) = setup.busy().await;
@@ -909,7 +909,7 @@ async fn every_turn_of_a_saved_chat_can_be_read_after_a_restart() {
 
 #[tokio::test]
 async fn a_bots_conversations_are_one_chat_and_start_over_together() {
-    use t3bot_core::{
+    use guccibot_core::{
         brain::{Brain, Kind},
         handoff::{Kept, PROBLEM, Past},
     };
@@ -931,7 +931,7 @@ async fn a_bots_conversations_are_one_chat_and_start_over_together() {
     assert_eq!(setup.direct.others(&elsewhere, None), []);
 
     let kept = Arc::new(Kept::load(setup.folder.path().join("chats").join("first.json")));
-    let mut said = ["zero", "half"].map(|text| t3bot_core::client::Message {
+    let mut said = ["zero", "half"].map(|text| guccibot_core::client::Message {
         created_at: Some("2026-01-01T00:00:00Z".into()),
         role: if text == "zero" { "user" } else { "assistant" }.into(),
         run_id: Some("run".into()),
@@ -1097,7 +1097,7 @@ async fn tasks_in_the_same_bot_folder_take_turns() {
 
 // MARK: The Vault
 
-const FAKE: &str = "t3bot-fake-secret-9f2c";
+const FAKE: &str = "guccibot-fake-secret-9f2c";
 const TEAM: &str = "Bots on a team can't use the Vault.";
 
 /// Has one secret, TOKEN, for the bot in the project, unless that's on a team.
@@ -1272,7 +1272,7 @@ async fn a_command_that_takes_too_long_is_stopped() {
     let waiting = asked(&setup.direct).await;
     setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
     let said = called(call).await.unwrap();
-    assert!(said.starts_with("It took longer than 3 seconds, so T3Bot stopped it.") && said.contains("started"), "{said}");
+    assert!(said.starts_with("It took longer than 3 seconds, so GucciBot stopped it.") && said.contains("started"), "{said}");
 }
 
 /// T3 Code with threads by their id: what a read says of each, which a sent message changes to a new running turn.
@@ -1425,7 +1425,7 @@ async fn a_round_continues_a_stopped_thread_once_even_after_a_restart() {
     for thread in ["done", "asked", "away", "child", "limit"] {
         assert!(go_on(&program, thread).await.is_err(), "{thread}");
     }
-    // The turn it started stops too, and another T3Bot looks.
+    // The turn it started stops too, and another GucciBot looks.
     work.set("limit", "failed", "2");
     setup.direct = setup.restarted();
     setup.direct.use_gate(gate());

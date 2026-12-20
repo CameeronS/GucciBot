@@ -2,7 +2,7 @@
 //! bot, and tells it them at the start of each conversation and whenever they change.
 //!
 //! Each is of a kind. The bot remembers them all and uses them when they matter. The ones that say to ask first, or
-//! to allow something automatically, are also what T3Bot's check goes by when the bot is about to do something. See
+//! to allow something automatically, are also what GucciBot's check goes by when the bot is about to do something. See
 //! `permissions`.
 //!
 //! The user changes them in the bot's window, or asks the bot to. A bot only ever proposes a change, and the app
@@ -34,7 +34,7 @@ pub struct Rule {
     /// What it lets the bot do without asking, when it's an Always allow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allows: Option<Allowance>,
-    /// The kind the user chose for it. None goes by its words. Older T3Bots leave it out.
+    /// The kind the user chose for it. None goes by its words. Older GucciBots leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<Kind>,
 }
@@ -223,8 +223,8 @@ pub fn block(rules: &[Rule]) -> Option<String> {
     let on = |kind: Kind| move |rule: &Rule| rule.is_on && rule.kind() == kind;
     let kinds: Vec<_> = [
         listed("Remember:", &on(Kind::Remember)),
-        listed("Ask first (T3Bot checks these when you're about to run something, and asks the user):", &on(Kind::AskFirst)),
-        listed("Allow automatically (T3Bot checks these too):", &on(Kind::AllowAutomatically)),
+        listed("Ask first (GucciBot checks these when you're about to run something, and asks the user):", &on(Kind::AskFirst)),
+        listed("Allow automatically (GucciBot checks these too):", &on(Kind::AllowAutomatically)),
     ]
     .into_iter()
     .flatten()

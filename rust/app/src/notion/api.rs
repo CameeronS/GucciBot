@@ -121,7 +121,7 @@ fn mcp(client: &Client, endpoint: &str, tool: &str, args: &Value) -> RequestBuil
     let mut params = json!({"_meta":{
         "io.modelcontextprotocol/protocolVersion": PROTOCOL,
         "io.modelcontextprotocol/clientCapabilities": {},
-        "io.modelcontextprotocol/clientInfo": {"name":"t3bot","version":env!("CARGO_PKG_VERSION")}
+        "io.modelcontextprotocol/clientInfo": {"name":"guccibot","version":env!("CARGO_PKG_VERSION")}
     }});
     let mut post =
         client.post(endpoint).header("Accept", "application/json, text/event-stream").header("MCP-Protocol-Version", PROTOCOL);

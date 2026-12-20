@@ -14,9 +14,7 @@ use std::{
 };
 
 use futures_util::future::{BoxFuture, FutureExt};
-use serde_json::json;
-use support::TestServer;
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{Brain, Context, Ending, Input},
     brain_model::BrainModel,
@@ -26,6 +24,8 @@ use t3bot_core::{
     orders::ThreadRef,
     provider::{NewThread, Provider},
 };
+use serde_json::json;
+use support::TestServer;
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -90,7 +90,7 @@ async fn starts_a_thread_whose_run_answers(provider: &dyn Provider, folder: &Pat
 
 /// A bot through `Brain`, the way the app uses a provider: it starts its own thread, then talks in it.
 async fn talks_through_a_brain(provider: Arc<dyn Provider>, folder: &Path, answer: &str) {
-    let bot = Brain::new(provider, model("test"), None, None, "T3Bot", "", folder.join("bot"));
+    let bot = Brain::new(provider, model("test"), None, None, "GucciBot", "", folder.join("bot"));
     let thread = bot.prepare().await.unwrap();
     assert_eq!(bot.thread(), Some(here(&thread)));
     let outcome = bot.ask("Hello", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
@@ -267,7 +267,7 @@ impl Agent for Scripted {
     }
 
     fn judge(&self, _: String, _: serde_json::Value) -> BoxFuture<'_, Result<serde_json::Value>> {
-        async { Err(t3bot_core::Error::new("This script doesn't judge.")) }.boxed()
+        async { Err(guccibot_core::Error::new("This script doesn't judge.")) }.boxed()
     }
 }
 

@@ -14,7 +14,7 @@ let reference = folders.count > 3 ? folders[3] : nil
 final class Files: NSObject, WKURLSchemeHandler {
     func webView(_ view: WKWebView, start task: WKURLSchemeTask) {
         let url = task.request.url!, path = url.path
-        let file = url.scheme == "t3bot" ? reference?.appending(path: path.contains("icon") ? "icon.png" : "image.png") : folders[0].appending(path: path)
+        let file = url.scheme == "guccibot" ? reference?.appending(path: path.contains("icon") ? "icon.png" : "image.png") : folders[0].appending(path: path)
         guard let file, let body = try? Data(contentsOf: file) else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
         let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "png": "image/png", "svg": "image/svg+xml"]
         task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
@@ -64,7 +64,7 @@ func bitmap(_ width: Int, _ height: Int, _ draw: () -> Void) -> NSBitmapImageRep
         window.isReleasedWhenClosed = false
         let setup = WKWebViewConfiguration(), files = Files()
         setup.setURLSchemeHandler(files, forURLScheme: "app")
-        setup.setURLSchemeHandler(files, forURLScheme: "t3bot")
+        setup.setURLSchemeHandler(files, forURLScheme: "guccibot")
         let json = String(decoding: try JSONSerialization.data(withJSONObject: demo), as: UTF8.self)
         setup.userContentController.addUserScript(.init(source: """
             window.demo = \(json); window.errors = [];

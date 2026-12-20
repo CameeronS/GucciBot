@@ -2,9 +2,9 @@
 
 use std::{sync::Arc, time::Duration};
 
+use guccibot_core::speed::Speed;
 use nanomp3_core::{Channels, DecodeError, Decoder, MAX_SAMPLES_PER_FRAME};
 use reqwest::{Client, Response, header::CONTENT_TYPE, redirect::Policy};
-use t3bot_core::speed::Speed;
 use tokio::{
     runtime::{Builder, Runtime},
     time::sleep,
@@ -14,7 +14,7 @@ use crate::elevenlabs::{Credentials, ElevenLabs, Format};
 
 const MP3_RATE: u32 = 44_100;
 const PCM_RATE: u32 = 24_000;
-const UNAVAILABLE: &str = "Couldn’t start the ElevenLabs network client. Restart T3Bot and try again.";
+const UNAVAILABLE: &str = "Couldn’t start the ElevenLabs network client. Restart GucciBot and try again.";
 const TIMED_OUT: &str = "ElevenLabs took too long to respond. Retry, then select Test voice.";
 const INTERRUPTED: &str = "ElevenLabs stopped sending audio.";
 const INVALID: &str = "ElevenLabs returned invalid audio.";

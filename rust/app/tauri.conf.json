@@ -1,5 +1,5 @@
 {
-  "productName": "T3Bot",
+  "productName": "GucciBot",
   "version": "0.8.0",
   "identifier": "dev.t3bot.app",
   "build": { "frontendDist": "ui" },
@@ -8,7 +8,7 @@
     "macOSPrivateApi": true,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' t3bot: http://t3bot.localhost data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'self'; img-src 'self' guccibot: http://guccibot.localhost data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] },

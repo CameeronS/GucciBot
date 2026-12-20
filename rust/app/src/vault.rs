@@ -2,7 +2,7 @@
 //! ElevenLabs key and the Vault. Items stay on this computer, and only their names can be listed. Nothing here gives
 //! a page a value.
 
-use t3bot_core::vault::{Secret, SecretName};
+use guccibot_core::vault::{Secret, SecretName};
 use tauri::{Manager, WebviewWindow};
 
 use crate::bot::Bot;
@@ -159,7 +159,7 @@ pub async fn forget_secret(window: WebviewWindow, name: SecretName) -> Result<Ve
 /// Save securely or Cancel on the card in a bot's chat. Cancel has no value.
 #[tauri::command]
 pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName, value: Option<String>) -> Result<(), String> {
-    let bots = window.try_state::<Bot>().ok_or("T3Bot isn't ready yet.")?;
+    let bots = window.try_state::<Bot>().ok_or("GucciBot isn't ready yet.")?;
     let answered = bots.answer_secret(bot, name, value.map(Secret::new));
     answered.await
 }
@@ -304,18 +304,18 @@ mod tests {
 
     #[test]
     fn a_secret_goes_in_and_out_of_the_systems_store_by_name() {
-        let vault = Scratch(BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())));
-        let (vault, name) = (&vault.0, SecretName::parse("T3BOT_TEST_TOKEN").unwrap());
+        let vault = Scratch(BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple())));
+        let (vault, name) = (&vault.0, SecretName::parse("GUCCIBOT_TEST_TOKEN").unwrap());
         let names = std::slice::from_ref(&name);
         assert_eq!(vault.names().unwrap(), []);
-        assert!(vault.lend(names).unwrap_err().contains("There's no T3BOT_TEST_TOKEN"));
+        assert!(vault.lend(names).unwrap_err().contains("There's no GUCCIBOT_TEST_TOKEN"));
 
-        vault.save(&name, &Secret::new("t3bot-fake-secret-9f2c".into())).unwrap();
+        vault.save(&name, &Secret::new("guccibot-fake-secret-9f2c".into())).unwrap();
         assert_eq!(vault.names().unwrap(), names);
         let lent = vault.lend(names).unwrap();
-        assert_eq!((&lent[0].0, lent[0].1.reveal()), (&name, "t3bot-fake-secret-9f2c"));
-        vault.save(&name, &Secret::new("t3bot-fake-secret-0a1b".into())).unwrap();
-        assert_eq!(vault.lend(names).unwrap()[0].1.reveal(), "t3bot-fake-secret-0a1b");
+        assert_eq!((&lent[0].0, lent[0].1.reveal()), (&name, "guccibot-fake-secret-9f2c"));
+        vault.save(&name, &Secret::new("guccibot-fake-secret-0a1b".into())).unwrap();
+        assert_eq!(vault.lend(names).unwrap()[0].1.reveal(), "guccibot-fake-secret-0a1b");
         assert_eq!(vault.names().unwrap().len(), 1, "replaced, not added");
 
         vault.forget(&name).unwrap();
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn an_item_of_the_apps_own_goes_in_and_out() {
-        let service = format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple());
+        let service = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
         let item = System { service, account: "test", problem: "problem" };
         assert_eq!(item.read(), Ok(vec![]));
         // As much as Windows allows, and more than text.

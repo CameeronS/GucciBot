@@ -213,8 +213,8 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
     }
     let judgment = match judgment {
         Some(Ok(judgment)) => judgment,
-        Some(Err(problem)) => return Screened::Ask(Some(format!("T3Bot's check couldn't decide: {problem}"))),
-        None => return Screened::Ask(Some("T3Bot's check couldn't decide.".into())),
+        Some(Err(problem)) => return Screened::Ask(Some(format!("GucciBot's check couldn't decide: {problem}"))),
+        None => return Screened::Ask(Some("GucciBot's check couldn't decide.".into())),
     };
     if let Some(rule) = judgment.ask_first {
         return Screened::Ask(Some(format!("Your rule “{rule}”")));
@@ -229,7 +229,7 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
         (Computer::AskEveryTime, Verdict::Ask | Verdict::Block) | (_, Verdict::Ask) => Screened::Ask(Some(reason)),
         (_, Verdict::Allow) => Screened::Allow,
         (_, Verdict::Block) => Screened::Deny(format!(
-            "T3Bot's check blocked this: {}. Tell the user what you wanted to do and why. They can ask you to try again.",
+            "GucciBot's check blocked this: {}. Tell the user what you wanted to do and why. They can ask you to try again.",
             reason.trim_end_matches('.')
         )),
     }
@@ -481,8 +481,8 @@ mod tests {
         for choices in all.map(|(computer, allowed, has_allow_rules)| choices(computer, allowed, has_allow_rules)) {
             assert!(choices.needs_check(), "{choices:?}");
             let failed = decide(choices, Some(Err("it took too long.".into())));
-            assert_eq!(failed, asks("T3Bot's check couldn't decide: it took too long."));
-            assert_eq!(decide(choices, None), asks("T3Bot's check couldn't decide."));
+            assert_eq!(failed, asks("GucciBot's check couldn't decide: it took too long."));
+            assert_eq!(decide(choices, None), asks("GucciBot's check couldn't decide."));
         }
     }
 
@@ -537,7 +537,7 @@ mod tests {
             assert_eq!(decide(always, check(Verdict::Allow, false, false)), Screened::Allow);
             assert_eq!(decide(always, check(Verdict::Ask, false, false)), asks(REASON));
             let Screened::Deny(told) = decide(always, check(Verdict::Block, false, false)) else { panic!() };
-            assert!(told.starts_with("T3Bot's check blocked this: It deletes files. Tell the user"), "{told}");
+            assert!(told.starts_with("GucciBot's check blocked this: It deletes files. Tell the user"), "{told}");
         }
     }
 

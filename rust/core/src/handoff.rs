@@ -1,6 +1,6 @@
 //! One chat per bot, whatever runs it.
 //!
-//! A bot has a conversation with T3 Code and one with each agent T3Bot runs itself. The user sees them as one, and
+//! A bot has a conversation with T3 Code and one with each agent GucciBot runs itself. The user sees them as one, and
 //! the one in use hears what was said in the others since it last did.
 
 use std::{
@@ -64,7 +64,7 @@ pub struct Past {
     pub runner: String,
     /// The others, given the thread of the one in use.
     pub others: Others,
-    /// Where to keep a copy of the one in use and what it has heard. Only for T3 Code: the agents T3Bot runs
+    /// Where to keep a copy of the one in use and what it has heard. Only for T3 Code: the agents GucciBot runs
     /// itself look after that themselves.
     pub kept: Option<Arc<Kept>>,
 }
@@ -271,7 +271,7 @@ impl Kept {
     fn save(&self, copy: &Copy) {
         let data = serde_json::to_vec_pretty(copy).map_err(io::Error::from);
         if let Err(error) = data.and_then(|data| write_whole(&self.file, &data)) {
-            log::warn!("T3Bot couldn't keep a copy of a conversation: {error}");
+            log::warn!("GucciBot couldn't keep a copy of a conversation: {error}");
         }
     }
 }

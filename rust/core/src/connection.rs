@@ -165,7 +165,7 @@ impl T3Connection {
         })
     }
 
-    /// Everything T3 Code offers T3Bot, as MCP's `tools/list` has it.
+    /// Everything T3 Code offers GucciBot, as MCP's `tools/list` has it.
     #[cfg(feature = "direct")]
     pub async fn tools(&self) -> Result<Vec<Value>> {
         #[derive(Deserialize)]
@@ -242,7 +242,7 @@ impl T3Connection {
 
     async fn open(&self) -> Attempt<Option<String>> {
         let hello = json!({
-            "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "T3Bot", "version": "0.3.0"},
+            "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "GucciBot", "version": "0.3.0"},
         });
         let (_, session) = self.post("initialize", Some(&hello), OPEN_TIMEOUT, None).await?;
         self.post("notifications/initialized", None, OPEN_TIMEOUT, session.as_deref()).await?;

@@ -1,6 +1,6 @@
 //! Tries the real models, with sound that's only in memory. Needs a folder for the models, and downloads what
 //! isn't there yet:
-//! `T3BOT_MODELS=/some/folder cargo test --release -p t3bot trial -- --ignored --nocapture --test-threads 1`
+//! `GUCCIBOT_MODELS=/some/folder cargo test --release -p guccibot trial -- --ignored --nocapture --test-threads 1`
 //! On a Mac, `--features sherpa` also tries the ears for Windows.
 
 use std::{
@@ -23,7 +23,7 @@ const SENTENCES: [&str; 5] = [
 ];
 
 fn folder() -> PathBuf {
-    std::env::var_os("T3BOT_MODELS").expect("T3BOT_MODELS, a folder for the models").into()
+    std::env::var_os("GUCCIBOT_MODELS").expect("GUCCIBOT_MODELS, a folder for the models").into()
 }
 
 fn all_ears() -> Vec<(&'static str, Arc<dyn Ears>)> {
@@ -94,7 +94,7 @@ fn hears_what_the_voice_says() {
     let start = Instant::now();
     let voice = speech::load(&folder(), |_| {}).unwrap();
     println!("voice loaded in {:.1?}, {}", start.elapsed(), memory());
-    assert!(voice.names().iter().eq(t3bot_core::voices::all().collect::<std::collections::BTreeSet<_>>()));
+    assert!(voice.names().iter().eq(guccibot_core::voices::all().collect::<std::collections::BTreeSet<_>>()));
     let all = all_ears();
     let plain = |text: &str| text.to_lowercase().replace(|it: char| !it.is_alphanumeric() && it != ' ', "");
     for text in SENTENCES {
@@ -124,14 +124,14 @@ fn hears_minutes_at_once() {
     }
 }
 
-/// Starts as someone who updates T3Bot does, with the Parakeet that Windows had before and not the new one. They
+/// Starts as someone who updates GucciBot does, with the Parakeet that Windows had before and not the new one. They
 /// hear with the old one at once and all through the download, then with the new one, and the old one is gone.
 #[cfg(windows)]
 #[test]
 #[ignore]
 fn moves_to_the_new_parakeet() {
     let (models, old) = (folder(), folder().join(models::OLD_PARAKEET));
-    assert!(old.exists() && !models::is_ready(&models, &models::parakeet()), "T3BOT_MODELS needs only the old Parakeet");
+    assert!(old.exists() && !models::is_ready(&models, &models::parakeet()), "GUCCIBOT_MODELS needs only the old Parakeet");
     let voice = speech::load(&models, |_| {}).unwrap();
     let sound = speech(&voice, SENTENCES[1], "Harper");
     println!("before the ears, {}", memory());

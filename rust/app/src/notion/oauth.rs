@@ -12,7 +12,7 @@ use url::Url;
 // Pinned from https://mcp.notion.com/.well-known/oauth-authorization-server.
 const ISSUER: &str = "https://mcp.notion.com";
 const RESOURCE: &str = "https://mcp.notion.com/mcp";
-const RECONNECT: &str = "Please reconnect Notion in T3Bot.";
+const RECONNECT: &str = "Please reconnect Notion in GucciBot.";
 const LISTEN_ERROR: &str = "I couldn't wait for the browser's answer.";
 
 #[derive(Serialize, Deserialize)]
@@ -76,7 +76,7 @@ fn client() -> Result<Client, String> {
 async fn fetch<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, String> {
     let response = request.send().await.map_err(|_| "I couldn't reach Notion.")?;
     if !response.status().is_success() {
-        return Err("Notion refused the sign-in. Please reconnect Notion in T3Bot.".into());
+        return Err("Notion refused the sign-in. Please reconnect Notion in GucciBot.".into());
     }
     response.json().await.map_err(|_| "I couldn't read Notion's sign-in response.".into())
 }
@@ -101,7 +101,7 @@ async fn authorize(issuer: &str, open: impl FnOnce(Url) -> Result<(), String>) -
     let redirect = format!("http://{}/callback", listener.local_addr().map_err(|_| LISTEN_ERROR)?);
     let http = client()?;
     let registration = json!({
-        "client_name": "T3Bot",
+        "client_name": "GucciBot",
         "redirect_uris": [redirect],
         "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code", "refresh_token"],
@@ -153,7 +153,10 @@ async fn callback(listener: TcpListener, state: String) -> Result<String, String
         }
         let code = answer.code.filter(|code| !code.is_empty() && answer.error.is_none());
         let _ = send.try_send(code);
-        Ok(([("cache-control", "no-store"), ("referrer-policy", "no-referrer")], "You can close this tab and return to T3Bot."))
+        Ok((
+            [("cache-control", "no-store"), ("referrer-policy", "no-referrer")],
+            "You can close this tab and return to GucciBot.",
+        ))
     });
     let server = axum::serve(listener, Router::new().route("/callback", route));
     tokio::select! {

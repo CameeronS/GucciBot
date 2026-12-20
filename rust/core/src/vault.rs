@@ -110,15 +110,15 @@ mod tests {
 
     #[test]
     fn a_secret_never_shows_its_value() {
-        let secret = Secret::new("t3bot-fake-secret-9f2c".into());
+        let secret = Secret::new("guccibot-fake-secret-9f2c".into());
         assert_eq!(format!("{secret:?}"), "Secret(…)");
-        assert_eq!(format!("{:?}", lent(&[("KEY", "t3bot-fake-secret-9f2c")])), r#"[(SecretName("KEY"), Secret(…))]"#);
+        assert_eq!(format!("{:?}", lent(&[("KEY", "guccibot-fake-secret-9f2c")])), r#"[(SecretName("KEY"), Secret(…))]"#);
     }
 
     #[test]
     fn every_value_is_replaced_by_its_name() {
-        let secrets = lent(&[("TOKEN", "t3bot-fake-secret-9f2c"), ("PASSWORD", "hunter2"), ("EMPTY", "")]);
-        let said = "token t3bot-fake-secret-9f2c, again t3bot-fake-secret-9f2c, then hunter2hunter2.";
+        let secrets = lent(&[("TOKEN", "guccibot-fake-secret-9f2c"), ("PASSWORD", "hunter2"), ("EMPTY", "")]);
+        let said = "token guccibot-fake-secret-9f2c, again guccibot-fake-secret-9f2c, then hunter2hunter2.";
         assert_eq!(
             redact(said, &secrets),
             "token [secret TOKEN], again [secret TOKEN], then [secret PASSWORD][secret PASSWORD]."

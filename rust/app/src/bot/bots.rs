@@ -2,8 +2,7 @@
 
 use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 
-use jiff::{SignedDuration, Timestamp, ZonedDateTime};
-use t3bot_core::{
+use guccibot_core::{
     Error, Result,
     brain::{Brain, Counter, Heard},
     client::ThreadState,
@@ -12,10 +11,11 @@ use t3bot_core::{
     lean_workspace,
     orders::ThreadRef,
     replies::Reader,
-    roster::{Appearance, Profile, Roster},
+    roster::{Appearance, FIRST_ID, OLD_NAME, ORIGINAL_NAME, Profile, Roster},
     shelf::Shelf,
     watcher::Watcher,
 };
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
@@ -60,6 +60,17 @@ impl Bots {
         self.save();
     }
 
+    /// The first bot had the app's name until the user named it. The app is called GucciBot now, and so is that bot.
+    pub(super) fn drop_old_name(&self) {
+        let is_old = {
+            let roster = &self.now().view.roster;
+            roster.get(FIRST_ID).is_some_and(|bot| bot.name == OLD_NAME) && roster.named(ORIGINAL_NAME).is_none()
+        };
+        if is_old {
+            self.edit(FIRST_ID, |bot| bot.name = ORIGINAL_NAME.into());
+        }
+    }
+
     /// Changes who is with whom.
     pub(super) fn regroup(&self, change: impl FnOnce(&mut Roster)) {
         {
@@ -84,7 +95,7 @@ impl Bots {
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
         // A bot that moved talks on its home computer. One whose home has no thread for it yet waits for that,
         // rather than start a conversation here that would only be put away. Any other talks here, in the thread it
-        // has or a new one, as its home may never tell: it may be gone, or have an older T3Bot.
+        // has or a new one, as its home may never tell: it may be gone, or have an older GucciBot.
         let (thread, elsewhere) = match (&bot.home, state.ledger.home(&bot.id)) {
             (Some(environment), _) => (bot.thread.clone(), Some(Some(environment.clone()))),
             _ if state.is_direct() => (bot.thread.clone(), None),
@@ -206,7 +217,7 @@ impl Bots {
                 lines.push(Line {
                     id: state.last_line,
                     created_at: None,
-                    kind: t3bot_core::brain::Kind::Note,
+                    kind: guccibot_core::brain::Kind::Note,
                     text,
                     images: vec![],
                     image_count: 0,
@@ -522,7 +533,7 @@ impl Bots {
             let _turn = this.shelf.lock().await;
             if let Err(error) = this.tidy_up(&id, connection, &thread).await {
                 this.state.borrow_mut().looks.remove(&id);
-                log::warn!("T3Bot couldn't tidy up a bot in T3 Code: {error}");
+                log::warn!("GucciBot couldn't tidy up a bot in T3 Code: {error}");
             }
         });
     }
@@ -577,7 +588,7 @@ impl Bots {
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             match Shelf::new(connection, &group, GROUP_NAME).file_work(since, &names).await {
                 Ok(()) => this.state.borrow_mut().filed_until = now,
-                Err(error) => log::warn!("T3Bot couldn't file a new thread in T3 Code: {error}"),
+                Err(error) => log::warn!("GucciBot couldn't file a new thread in T3 Code: {error}"),
             }
         });
     }
@@ -611,7 +622,7 @@ impl Bots {
             for Label { thread, bot, .. } in labels {
                 let title = |title: &str| label::put_on(title, &bot, &this.now().labels_known());
                 if let Err(error) = shelf.retitle(&thread, title).await {
-                    log::warn!("T3Bot couldn't label a thread in T3 Code: {error}");
+                    log::warn!("GucciBot couldn't label a thread in T3 Code: {error}");
                 }
             }
         });
@@ -658,8 +669,8 @@ impl Bots {
         }
     }
 
-    /// What T3Bot made here for a bot before it knew its conversation is on another computer: its threads, and
-    /// the project of its folder. Nothing else, as the rest isn't T3Bot's.
+    /// What GucciBot made here for a bot before it knew its conversation is on another computer: its threads, and
+    /// the project of its folder. Nothing else, as the rest isn't GucciBot's.
     pub(super) fn leftovers(&self, bot: &Profile) -> (Vec<String>, Option<PathBuf>) {
         if bot.home.is_some() {
             return (vec![], None);

@@ -2,7 +2,7 @@
 
 use std::{path::Path, process::Command};
 
-use t3bot_core::watcher::Watch;
+use guccibot_core::watcher::Watch;
 use uuid::Uuid;
 
 use super::*;
@@ -46,7 +46,7 @@ fn the_swift_apps_settings_carry_over() {
 fn what_doesnt_fit_is_left_to_the_defaults() {
     let folder = tempfile::tempdir().unwrap();
     let (file, swift) = (folder.path().join("settings.json"), folder.path().join("swift.plist"));
-    Settings::take_over(&file, || Saved::read(&format!("dev.t3bot.test-{}", Uuid::new_v4())));
+    Settings::take_over(&file, || Saved::read(&format!("dev.guccibot.test-{}", Uuid::new_v4())));
     assert!(!file.exists(), "nothing to take over");
 
     let plutil = |args: &[&str]| assert!(Command::new("plutil").args(args).arg(&swift).status().unwrap().success(), "{args:?}");

@@ -38,14 +38,14 @@ const NESTED: &[&str] = &[
     "CLAUDE_EFFORT",
     "CLAUDE_PID",
 ];
-/// What Claude Code calls T3Bot's tools.
-const SERVER: &str = "t3bot";
+/// What Claude Code calls GucciBot's tools.
+const SERVER: &str = "guccibot";
 /// What T3 Code calls it, so a bot keeps its model when the user changes between the two.
 pub const PROVIDER: &str = "claudeAgent";
 const HELLO: &str = "hello";
 /// Claude Code runs some commands it takes for harmless without asking. Its hook for these makes it ask about every one.
 const SHELLS: &str = "Bash|PowerShell";
-const ASK: &str = "t3bot-ask";
+const ASK: &str = "guccibot-ask";
 /// With many tools, Claude Code shows only their names until it looks one up. It then may guess what one takes, and
 /// start a thread without its task. A tool with this in its `_meta` is there in full from the start.
 const ALWAYS: &str = "anthropic/alwaysLoad";
@@ -61,9 +61,9 @@ impl Claude {
     /// Finds the `claude` command, or uses the one given. It runs with `path` as its PATH.
     pub fn new(executable: Option<PathBuf>, path: OsString) -> Result<Self> {
         let own = [place::home().join(".local").join("bin"), place::home().join(".claude").join("local")];
-        find_program(executable, "T3BOT_CLAUDE", NAMES, &own, &path)
+        find_program(executable, "GUCCIBOT_CLAUDE", NAMES, &own, &path)
             .map(|executable| Self { executable, path })
-            .ok_or_else(|| Error::new("I can't find the claude command. Install Claude Code, then reopen T3Bot."))
+            .ok_or_else(|| Error::new("I can't find the claude command. Install Claude Code, then reopen GucciBot."))
     }
 
     fn program(&self) -> Invocation {
@@ -85,7 +85,7 @@ impl Claude {
     async fn is_signed_in(&self) -> Result<bool> {
         let output = self.program().args(["auth", "status"]).stdin(Stdio::null()).output();
         let output = timeout(TIMEOUT, output).await.map_err(|_| too_slow())?.map_err(|_| failed())?;
-        // It also tells who the user is, which is none of T3Bot's business.
+        // It also tells who the user is, which is none of GucciBot's business.
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Status {
@@ -120,7 +120,7 @@ impl Claude {
                 let has_only_answers = said["tools"].as_array().is_some_and(|tools| tools.iter().all(|tool| tool == ANSWERS));
                 is_harmless = has_only_answers && said["mcp_servers"].as_array().is_some_and(Vec::is_empty);
                 if !is_harmless {
-                    return Err(Error::new("Claude Code gave the reader tools, so T3Bot stopped it. Try updating T3Bot."));
+                    return Err(Error::new("Claude Code gave the reader tools, so GucciBot stopped it. Try updating GucciBot."));
                 }
             } else if said["type"] == "result" {
                 if !is_harmless {
@@ -430,7 +430,7 @@ impl Running {
                     let about = request["description"].as_str().map(String::from);
                     self.tell(Happening::Asks(Request { id: id.into(), tool: tool.into(), input: input.clone(), about }));
                 }
-                _ => self.respond(id, json!({"behavior": "deny", "message": "T3Bot couldn't read this request."})),
+                _ => self.respond(id, json!({"behavior": "deny", "message": "GucciBot couldn't read this request."})),
             },
             "hook_callback" if request["callback_id"] == ASK => {
                 self.respond(id, json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}))
@@ -447,7 +447,7 @@ impl Running {
             }
             _ => self.program.send(json!({
                 "type": "control_response",
-                "response": {"subtype": "error", "request_id": id, "error": "T3Bot doesn't know this request."},
+                "response": {"subtype": "error", "request_id": id, "error": "GucciBot doesn't know this request."},
             })),
         }
     }
@@ -540,5 +540,5 @@ fn too_slow() -> Error {
 }
 
 fn unfamiliar() -> Error {
-    Error::new("This version of Claude Code answers in a way I don't understand. Try updating it, or T3Bot.")
+    Error::new("This version of Claude Code answers in a way I don't understand. Try updating it, or GucciBot.")
 }

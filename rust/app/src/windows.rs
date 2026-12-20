@@ -103,7 +103,7 @@ pub fn show_sidebar(window: &WebviewWindow, is_shown: bool) {
 }
 
 pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
-    let window = page(app, "main").title("T3Bot").inner_size(640., 600.).min_inner_size(400., LOWEST);
+    let window = page(app, "main").title("GucciBot").inner_size(640., 600.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
     let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
     // A cold open precedes the page's menu listener.
@@ -275,7 +275,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
 /// Makes the bar, hidden. It's there from the start, so it can appear at once.
 pub fn make_bar(app: &AppHandle) -> tauri::Result<()> {
     let bar = page(app, "bar")
-        .title("T3Bot Call")
+        .title("GucciBot Call")
         .inner_size(376., 62.)
         .decorations(false)
         .transparent(true)
@@ -380,7 +380,7 @@ fn when_front_changes(app: &AppHandle) {
     });
 }
 
-/// Whether the user closed the bar. That lasts until they next leave T3Bot.
+/// Whether the user closed the bar. That lasts until they next leave GucciBot.
 static IS_CLOSED: AtomicBool = AtomicBool::new(false);
 
 static IS_IN_FRONT: AtomicBool = AtomicBool::new(false);
@@ -390,7 +390,7 @@ fn is_in_front(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()))
 }
 
-/// Brings back a bar the user closed, once they leave T3Bot for another app.
+/// Brings back a bar the user closed, once they leave GucciBot for another app.
 fn follow_front(app: &AppHandle, is_in_front: bool) {
     let has_left = IS_IN_FRONT.swap(is_in_front, Relaxed) && !is_in_front;
     if has_left && IS_CLOSED.swap(false, Relaxed) && (app.state::<Bot>().view().is_hands_free || is_chat_minimized(app)) {

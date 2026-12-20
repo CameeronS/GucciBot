@@ -1,6 +1,6 @@
-//! Whose chat a thread's news ends up in. `kitchen` gives every bot a thread with its own id, and T3Bot's is "main".
+//! Whose chat a thread's news ends up in. `kitchen` gives every bot a thread with its own id, and GucciBot's is "main".
 
-use t3bot_core::brain::Kind;
+use guccibot_core::brain::Kind;
 
 use super::{teams::kitchen, *};
 use crate::view::Attention;
@@ -184,7 +184,7 @@ async fn a_bot_deleted_while_it_is_told_does_not_come_back() {
     world.until("the news", || !world.news_for("w").is_empty()).await;
     let threads = world.read("t3.log").matches("thread start").count();
     world.act(Act::Delete { id: "w".into() });
-    world.wait("no Waffle", |view| names(view) == ["T3Bot", "Zebra", "Pumpkin"]).await;
+    world.wait("no Waffle", |view| names(view) == ["GucciBot", "Zebra", "Pumpkin"]).await;
     world.answer(script);
     world.until("the news", || !world.news_for("main").is_empty()).await;
     world.until("the end", || world.kept().is_empty()).await;
@@ -211,7 +211,7 @@ async fn in_a_call_with_another_bot_they_hear_who_has_news_and_stay_on_the_line(
     assert_eq!(world.pretend.heard().len(), 1);
 }
 
-/// Another computer's T3Bot started it, so all this one has to go by is the name on the thread.
+/// Another computer's GucciBot started it, so all this one has to go by is the name on the thread.
 #[tokio::test]
 async fn a_thread_on_another_machine_belongs_to_the_bot_on_its_label() {
     let world = kitchen(&[], |thread, message| match message {
@@ -229,10 +229,10 @@ async fn a_thread_on_another_machine_belongs_to_the_bot_on_its_label() {
 async fn without_its_bot_the_news_goes_to_the_first_one() {
     let world = World::waffle_works_while_they_talk_to_zebra().await;
     world.act(Act::Delete { id: "w".into() });
-    world.wait("no Waffle", |view| names(view) == ["T3Bot", "Zebra", "Pumpkin"]).await;
+    world.wait("no Waffle", |view| names(view) == ["GucciBot", "Zebra", "Pumpkin"]).await;
     // Another bot with that name has nothing to do with it.
     world.act(Act::Rename { id: "p".into(), name: "Waffle".into() });
-    world.wait("a new Waffle", |view| names(view) == ["T3Bot", "Zebra", "Waffle"]).await;
+    world.wait("a new Waffle", |view| names(view) == ["GucciBot", "Zebra", "Waffle"]).await;
     world.login(json!({"status": "completed"}));
     world.only("first").await;
 }
@@ -262,8 +262,8 @@ async fn several_bots_hear_of_their_own_threads_at_once() {
 
 // MARK: Orders in the reply to news
 
-/// T3Bot asks Dashboard for something and answers its news with `news`.
-async fn t3bot_answers_news_with(news: &'static str) -> World {
+/// GucciBot asks Dashboard for something and answers its news with `news`.
+async fn guccibot_answers_news_with(news: &'static str) -> World {
     let world = kitchen(&[], move |thread, message| {
         done(match message {
             _ if thread == "dash" => "The dark theme is in.",
@@ -286,8 +286,8 @@ fn from(sender: &str, words: &str) -> impl Fn(&String) -> bool {
 /// It ran tools first, so its reply came in parts, and the order is in the last one.
 #[tokio::test]
 async fn the_bot_whose_chat_is_open_carries_out_what_it_orders_in_reply_to_news() {
-    let world = t3bot_answers_news_with("I merged it.\u{1e}(send Waffle)\nDashboard has its dark theme, so check it.").await;
-    let is_sent = from("T3Bot", "Dashboard has its dark theme, so check it.");
+    let world = guccibot_answers_news_with("I merged it.\u{1e}(send Waffle)\nDashboard has its dark theme, so check it.").await;
+    let is_sent = from("GucciBot", "Dashboard has its dark theme, so check it.");
     world.until("the message for Waffle", || world.sent_to("w").iter().any(&is_sent)).await;
     let view = world.wait("the sent line", |view| view.lines.iter().any(|line| line.kind == Kind::Sent("Waffle".into()))).await;
     assert_eq!(view.problem, None);
@@ -352,7 +352,7 @@ Add a dark theme."
     world.until("the news", || !world.news_for("main").is_empty()).await;
     world.go_to("z").await;
     world.threads.held.lock().unwrap().clear();
-    let is_sent = from("T3Bot", "Dashboard has its dark theme, so check it.");
+    let is_sent = from("GucciBot", "Dashboard has its dark theme, so check it.");
     world.until("the message for Waffle", || world.sent_to("w").iter().any(&is_sent)).await;
     assert_eq!(name(&world.view()), "Zebra");
 }

@@ -226,7 +226,7 @@ fn not_saved(error: std::io::Error) -> String {
     format!("I couldn't save what I need to hear and talk: {error}")
 }
 
-/// The voices `t3bot_core::voices` lists, as the makers name their files.
+/// The voices `guccibot_core::voices` lists, as the makers name their files.
 const VOICE_FILES: &[(&str, &str, &str)] = &[
     ("Alfie", "X6NceqF285Gr04gb", "4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c"),
     ("Azgorath", "dGyGDKo2osj7h3s7", "83900e020c14946426614c6553c5a138ba6277e1aaa69832223bd0f0f8b73893"),
@@ -412,7 +412,7 @@ pub mod tests {
 
     #[test]
     fn has_every_voice_the_bots_can_choose() {
-        let mut names: Vec<_> = t3bot_core::voices::all().collect();
+        let mut names: Vec<_> = guccibot_core::voices::all().collect();
         names.sort();
         assert!(VOICE_FILES.iter().map(|(name, ..)| *name).eq(names));
     }

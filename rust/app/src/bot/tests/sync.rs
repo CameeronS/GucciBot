@@ -3,15 +3,15 @@
 use std::collections::{BTreeMap, HashMap};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use jiff::Timestamp;
-use t3bot_core::{
+use guccibot_core::{
     roster::{Profile, Roster},
     sync::{Ledger, Machine, Page, Post, Stamp, Step, name_of},
 };
+use jiff::Timestamp;
 
 use super::*;
 
-/// The user's Mac, as its own T3Bot writes its bots down.
+/// The user's Mac, as its own GucciBot writes its bots down.
 struct Mac {
     roster: Roster,
     ledger: Ledger,
@@ -22,7 +22,7 @@ struct Mac {
 impl Mac {
     /// It has the first bot too, from before there was syncing.
     fn new() -> Self {
-        let first = Profile { id: "first".into(), ..Profile::new("T3Bot", "Harper") };
+        let first = Profile { id: "first".into(), ..Profile::new("GucciBot", "Harper") };
         let mut mac = Self {
             roster: Roster::new(first),
             ledger: Ledger { machine: "mac".into(), ..Ledger::new() },
@@ -67,7 +67,7 @@ impl Mac {
         self.publish_page(world, page).await;
     }
 
-    /// As T3Bot 0.4.0 did, which told of no conversations and claimed no first bot.
+    /// As GucciBot 0.4.0 did, which told of no conversations and claimed no first bot.
     async fn publish_as_0_4_0(&self, world: &World) {
         let page = Page { since: None, conversations: None, ..self.ledger.page() };
         self.publish_page(world, page).await;
@@ -94,7 +94,7 @@ impl Mac {
 /// What this computer last told the others, and the pictures it handed on.
 fn told(world: &World) -> Option<(Page, Vec<String>)> {
     let updates = world.server.calls("t3_project_update");
-    let last = updates.iter().map(Request::args).rfind(|it| it["title"] == "T3Bot sync")?;
+    let last = updates.iter().map(Request::args).rfind(|it| it["title"] == "GucciBot sync")?;
     let scripts = last["scripts"].as_array()?.clone();
     let decode = |script: &Value| STANDARD.decode(script["command"].as_str()?.strip_prefix("exit 0 # ")?).ok();
     let page = decode(scripts.iter().find(|script| script["id"] == "t3bot-sync")?)?;
@@ -127,9 +127,9 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     let view = world.wait("Amy", |view| names(view).contains(&"Amy")).await;
     let here = view.roster.get(&amy).unwrap();
     assert_eq!((here.job.as_str(), here.voice.as_str(), here.thread.as_ref()), ("Plans meals", "Zoey", None));
-    assert_eq!(name(&view), "T3Bot", "the user stays with whom they were talking to");
+    assert_eq!(name(&view), "GucciBot", "the user stays with whom they were talking to");
     // The first bot was on both from before, and is the same one.
-    assert_eq!(view.roster.bots().iter().filter(|bot| bot.name == "T3Bot").count(), 1);
+    assert_eq!(view.roster.bots().iter().filter(|bot| bot.name == "GucciBot").count(), 1);
 
     // Her conversation is on the Mac, so that's where the user talks to her.
     mac.roster.get_mut(&amy).unwrap().thread = Some("amy".into());
@@ -139,14 +139,14 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     let view = world.wait("Amy's thread", |view| name(view) == "Amy" && view.can_submit() && is_there(view)).await;
     assert_eq!(view.roster.current().home.as_deref(), Some("mac"));
 
-    let face = t3bot_core::roster::Appearance { shape: 7, color: 0 };
+    let face = guccibot_core::roster::Appearance { shape: 7, color: 0 };
     world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new(), appearance: Some(face) });
     let (page, _) = world.wait_for("Max there", || told(&world).filter(|(page, _)| has(page, "Max"))).await;
     mac.hear(&page);
     assert_eq!(mac.roster.named("Max").unwrap().appearance(), face);
     let mut names: Vec<_> = mac.roster.bots().iter().map(|bot| bot.name.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["Amy", "Max", "Pumpkin", "T3Bot", "Waffle", "Zebra"]);
+    assert_eq!(names, ["Amy", "GucciBot", "Max", "Pumpkin", "Waffle", "Zebra"]);
     // Only the bots whose home this is have their threads written down.
     assert!(page.cards.iter().all(|card| !serde_json::to_string(card).unwrap().contains("new-")));
     let conversations = page.conversations.unwrap();
@@ -164,7 +164,7 @@ async fn changes_and_deletions_carry_over_both_ways() {
     mac.roster.remove("p");
     mac.save();
     mac.publish(&world).await;
-    let view = world.wait("the changes", |view| names(view) == ["T3Bot", "Waffles", "Zebra"]).await;
+    let view = world.wait("the changes", |view| names(view) == ["GucciBot", "Waffles", "Zebra"]).await;
     assert_eq!(view.roster.get("z").unwrap().job, "Counts stripes");
     world.until("saved", || world.read("support/settings.json").contains("Waffles")).await;
 
@@ -175,13 +175,13 @@ async fn changes_and_deletions_carry_over_both_ways() {
         world.wait_for("the PC's changes", || told(&world).filter(|(page, _)| has(page, "Zed") && !has(page, "Waffles"))).await;
     mac.hear(&page);
     let on_mac: Vec<_> = mac.roster.bots().iter().map(|bot| bot.name.as_str()).collect();
-    assert_eq!(on_mac, ["T3Bot", "Zed"]);
+    assert_eq!(on_mac, ["GucciBot", "Zed"]);
 
     // Starting again keeps all of it, and doesn't bring anybody back.
     let mut world = world;
     world.open();
     let view = world.wait("the start", View::can_submit).await;
-    assert_eq!(names(&view), ["T3Bot", "Zed"]);
+    assert_eq!(names(&view), ["GucciBot", "Zed"]);
 }
 
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn teams_are_the_same_here_and_on_the_mac() {
     mac.roster.remove("p");
     mac.save();
     mac.publish(&world).await;
-    let view = world.wait("only T3Bot", |view| view.roster.bots().len() == 1).await;
+    let view = world.wait("only GucciBot", |view| view.roster.bots().len() == 1).await;
     assert_eq!(view.roster.groups().len(), 1);
 }
 
@@ -292,19 +292,19 @@ async fn bots_made_apart_with_the_same_name_are_told_apart() {
 
 // MARK: One conversation per bot
 
-/// Machine ids for the PC's T3Bot that sort before the Mac's, and after.
+/// Machine ids for the PC's GucciBot that sort before the Mac's, and after.
 const PCS: [&str; 2] = ["1a2b3c4d", "a7f57312"];
 const MAC: &str = "3f5ddf16";
 
-/// The user's Mac and PC as they were with T3Bot 0.4.0, which stamped every first bot at 0 and gave every
+/// The user's Mac and PC as they were with GucciBot 0.4.0, which stamped every first bot at 0 and gave every
 /// computer its own conversation with every bot. Overlord, Dr. Eggbot and Potato were made on the Mac, all at 0,
-/// and have their threads there. The PC was set up again, so its T3Bot has a new id, its untouched first bot
+/// and have their threads there. The PC was set up again, so its GucciBot has a new id, its untouched first bot
 /// got a thread of its own, and so did Dr. Eggbot and Potato. Bugsy was made on the PC before that, under its old
-/// id, which has no page any more. Then the Mac got this T3Bot, which claims the first bot with its old thread.
+/// id, which has no page any more. Then the Mac got this GucciBot, which claims the first bot with its old thread.
 async fn mac_and_pc(pc_id: &str) -> (World, Mac) {
     let mut world = World::new(|thread, _| done(if thread.ends_with("on-mac") { "Here, on the Mac." } else { "Okay." })).await;
     world.sync_every = Duration::from_millis(60);
-    let lesson = t3bot_core::brain::lesson("");
+    let lesson = guccibot_core::brain::lesson("");
     let made_on_mac = |id: &str, name: &str| Profile {
         id: id.into(),
         thread: Some(format!("{id}-on-mac")),
@@ -328,7 +328,7 @@ async fn mac_and_pc(pc_id: &str) -> (World, Mac) {
     first.name.stamp.at = 20;
     mac.ledger.first = None;
     mac.save();
-    assert_eq!(mac.ledger.first, Some(Stamp { at: 0, by: MAC.into() }), "as this T3Bot works it out from 0.4.0's");
+    assert_eq!(mac.ledger.first, Some(Stamp { at: 0, by: MAC.into() }), "as this GucciBot works it out from 0.4.0's");
     assert!(mac.ledger.claim("2025-03-01T09:00:00.000Z"));
 
     let bot = |id: &str, name: &str, thread: &str| {
@@ -526,7 +526,7 @@ async fn news_waits_for_a_bot_whose_computer_cannot_be_reached() {
     assert_eq!(told(), ["overlord-on-mac"]);
     world.act(switch("first"));
     let view = world.wait("Overlord", |view| name(view) == "Overlord" && last(view) == "The login page is fixed.").await;
-    assert!(matches!(&view.lines.last().unwrap().kind, t3bot_core::brain::Kind::News(thread) if thread.contains("login")));
+    assert!(matches!(&view.lines.last().unwrap().kind, guccibot_core::brain::Kind::News(thread) if thread.contains("login")));
 
     // This time it's gone right after it got the news. The bot has it, so it isn't told again.
     world.act(switch("w"));
@@ -661,7 +661,7 @@ async fn a_thread_that_finishes_starting_here_after_the_move_is_put_away() {
     world.act(switch(&ham));
     world.until("a thread started here", || world.read("t3.log").contains("thread start")).await;
 
-    // The Mac gets this T3Bot meanwhile and tells of Ham's conversation there.
+    // The Mac gets this GucciBot meanwhile and tells of Ham's conversation there.
     mac.roster.get_mut(&ham).unwrap().thread = Some("ham-on-mac".into());
     mac.publish(&world).await;
     world.wait("the move", |view| view.roster.get(&ham).is_some_and(|bot| bot.home.as_deref() == Some("mac"))).await;
@@ -724,7 +724,7 @@ async fn a_mac_set_up_again_is_heard_under_its_new_name_and_nothing_is_put_away(
     let (world, mut mac) = moved(PCS[0]).await;
     world.until("put away", || put_away(&world).len() == 2).await;
     let before = archived(&world).len();
-    // Its T3Bot signs with a new name now, in the same T3 Code, and Overlord's conversation there is a new one.
+    // Its GucciBot signs with a new name now, in the same T3 Code, and Overlord's conversation there is a new one.
     mac.ledger.machine = "4e5f6a7b".into();
     mac.ledger.since = Some("2026-12-18T05:00:00.000Z".into());
     mac.roster.get_mut("first").unwrap().thread = Some("overlord-again-on-mac".into());

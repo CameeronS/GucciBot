@@ -1,6 +1,6 @@
 //! What is said aloud, what is an order, and the manners of a call. The same cases as the Swift tests.
 
-use t3bot_core::{
+use guccibot_core::{
     brain,
     manners::{is_cutting_in, is_echo, sounds_unfinished},
     orders::{Order, Reply, ThreadRef, read},

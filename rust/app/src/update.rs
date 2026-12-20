@@ -1,4 +1,4 @@
-//! Finds a newer T3Bot on GitHub and downloads it in the background, so updating only has to swap it in and restart.
+//! Finds a newer GucciBot on GitHub and downloads it in the background, so updating only has to swap it in and restart.
 
 use std::{
     sync::{Arc, Mutex},
@@ -105,7 +105,7 @@ pub fn start(app: &AppHandle) {
     }
     let config = app.config().plugins.0.get("updater");
     let Some(url) = config.and_then(|it| it["endpoints"][0].as_str()) else {
-        return log::warn!("T3Bot has nowhere to look for updates");
+        return log::warn!("GucciBot has nowhere to look for updates");
     };
     let recheck = Arc::new(Notify::new());
     app.manage(Updates { stage: Mutex::new(Stage::Idle), recheck: recheck.clone() });
@@ -154,7 +154,7 @@ async fn download(app: &AppHandle, manifest: Option<tauri::Url>) -> Result<(), S
         }
     };
     let bytes = update.download(chunk, || {}).await.map_err(|error| error.to_string())?;
-    log::info!("T3Bot {version} is downloaded and ready to install");
+    log::info!("GucciBot {version} is downloaded and ready to install");
     updates.change(app, |_| Some(Stage::Ready { version, package: Arc::new((update, bytes)), error: None }));
     Ok(())
 }
@@ -259,12 +259,12 @@ async fn watch<F: Future<Output = Result<(), String>>>(
                 (timing.every, Duration::ZERO)
             }
             Err(Missed::Unreachable(why)) => {
-                log::warn!("T3Bot couldn't reach GitHub to look for an update: {why}");
+                log::warn!("GucciBot couldn't reach GitHub to look for an update: {why}");
                 outcome(Some(why));
                 (timing.offline, Duration::ZERO)
             }
             Err(Missed::Failed { why, retry_after }) => {
-                log::warn!("T3Bot couldn't look for an update: {why}");
+                log::warn!("GucciBot couldn't look for an update: {why}");
                 outcome(Some(why));
                 failures += 1;
                 let backoff = timing.every.saturating_mul(1 << (failures - 1).min(16));
@@ -332,10 +332,10 @@ pub async fn install_update(app: AppHandle) {
         _ = app.emit("update", &*stage);
         ready
     };
-    log::info!("Installing T3Bot {version}");
+    log::info!("Installing GucciBot {version}");
     let (update, bytes) = &*package;
     if let Err(error) = update.install(bytes) {
-        log::warn!("T3Bot couldn't update: {error}");
+        log::warn!("GucciBot couldn't update: {error}");
         updates.change(&app, |_| Some(Stage::Ready { version, package, error: Some(error.to_string()) }));
         return;
     }

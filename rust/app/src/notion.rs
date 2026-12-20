@@ -43,7 +43,7 @@ impl Connection {
 }
 
 fn vault(bot: &str) -> Result<System, String> {
-    if bot != t3bot_core::roster::FIRST_ID && !Uuid::try_parse(bot).is_ok_and(|id| format!("{:X}", id.hyphenated()) == bot) {
+    if bot != guccibot_core::roster::FIRST_ID && !Uuid::try_parse(bot).is_ok_and(|id| format!("{:X}", id.hyphenated()) == bot) {
         return Err(CHANGED.into());
     }
     Ok(System { service: format!("dev.t3bot.app.notion.{bot}"), account: "connection", problem: STORE })
@@ -144,7 +144,7 @@ impl Turn {
         format!(
             r#"
 
-T3Bot Notion request ({mode}). Propose exactly one action. Reply only with a JSON object {{"tool":"notion-search","args":{{"query":"example"}}}} using the actual tool and arguments. Never run commands, contact threads or other bots, use external tools, or ask for credentials. The app asks the user before execution and shows results privately.
+GucciBot Notion request ({mode}). Propose exactly one action. Reply only with a JSON object {{"tool":"notion-search","args":{{"query":"example"}}}} using the actual tool and arguments. Never run commands, contact threads or other bots, use external tools, or ask for credentials. The app asks the user before execution and shows results privately.
 {}"#,
             api::GUIDE
         )
@@ -222,7 +222,7 @@ pub fn connect_fixture(bot: &str, token: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use t3bot_core::roster::Profile;
+    use guccibot_core::roster::Profile;
 
     #[tokio::test]
     async fn device_connection_is_private_to_one_bot_and_approval_is_single_use() {
