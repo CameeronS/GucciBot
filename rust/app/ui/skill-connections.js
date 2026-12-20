@@ -1,8 +1,8 @@
 import { html, useEffect, useRef, useState } from "./preact.js";
-import { setSkill, skillConnections } from "./app.js";
+import { importSkill, setSkill, skillConnections } from "./app.js";
 import { Icon } from "./icons.js";
 
-export function SkillConnections({ bot, runner, team }) {
+export function SkillConnections({ bot, runner, team, onClose }) {
   const [list, setList] = useState(null), [open, show] = useState(!!window.demo?.connections);
   const heading = useRef();
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -10,6 +10,10 @@ export function SkillConnections({ bot, runner, team }) {
     setBusy(true);
     setError("");
     try {
+      if (change === "import") {
+        if (await importSkill(bot.id)) onClose();
+        return;
+      }
       if (change) await setSkill(bot.id, change.name, change.on);
       setList(await skillConnections(bot.id));
     } catch (reason) {
@@ -39,14 +43,15 @@ export function SkillConnections({ bot, runner, team }) {
       </div>
       ${error && html`<div class="row trouble" role="alert"><span>${error}</span><button class="link" onClick=${() => refresh()}>Retry</button></div>`}
       ${open && list && html`
-        ${(team || list.owned.length > 0) && html`
-          <div class="row"><strong>Only ${bot.name}</strong></div>
-          <p class="row about">${team ? "Ask this bot to save a workflow as its skill. Type / in chat or a Round to use it." : "These skills stay with this bot even after it leaves a team."}</p>
-          ${list.owned.map((item) => skill(item, true))}`}
+        <div class="row"><strong>Only ${bot.name}</strong>
+          <button class="link" disabled=${busy} onClick=${() => refresh("import")}>Import SKILL.md…</button>
+        </div>
+        <p class="row about">Ask ${bot.name} to save a workflow as a skill. Review the instructions and choose Approve. Type / in chat or a Round to run it.</p>
+        ${list.owned.map((item) => skill(item, true))}
         <div class="row"><strong>Private skills</strong></div>
         <p class="row about">All your bots share this library. These switches apply only to ${bot.name}.</p>
         ${list.private.length ? list.private.map((item) => skill(item, false)) : html`
-          <p class="row about">Ask a bot outside a team to save a workflow, or install a skill for Claude Code or Codex and choose that runner.</p>`}
+          <p class="row about">Install a skill for Claude Code or Codex and choose that runner.</p>`}
       `}
     </section>`;
 }

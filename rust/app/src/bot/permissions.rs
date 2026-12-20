@@ -20,7 +20,11 @@ use guccibot_core::{
 use jiff::Timestamp;
 use tokio::time::timeout;
 
-use super::{Bots, direct::written};
+use super::{
+    Bots,
+    direct::written,
+    skills::{Library, Shelf},
+};
 use crate::view::Answer;
 
 /// How long the check may take before the user is asked instead.
@@ -32,6 +36,8 @@ pub struct Policy {
     /// Each bot by its folder.
     folders: HashMap<PathBuf, String>,
     bots: HashMap<String, Known>,
+    skills: Library,
+    runner: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -73,6 +79,11 @@ impl Policy {
         self.folders.get(folder).cloned()
     }
 
+    pub(super) fn shelf(&self, folder: &Path, home: &Path) -> Option<Shelf> {
+        let on_team = self.is_on_team(folder)?;
+        Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into()))
+    }
+
     fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
         let known = self.bots.get(self.folders.get(folder)?)?;
         let covers = |allowance: &Allowance| permissions::matches(allowance, &request.tool, &request.input);
@@ -80,6 +91,7 @@ impl Policy {
         let choices = Choices {
             computer: self.computer,
             denied: known.denied.iter().any(covers),
+            publishes: permissions::publishes(&request.tool, &request.input),
             allowed: known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
             has_allow_rules: !rules.allow.is_empty(),
         };
@@ -147,6 +159,8 @@ impl Bots {
         let mut policy = state.policy.lock().unwrap();
         let bots = state.view.roster.bots();
         policy.computer = state.view.agents.computer;
+        policy.skills.clone_from(&state.skills);
+        policy.runner = state.task_runner();
         policy.folders = bots.iter().map(|bot| (self.setup.folder(&bot.id), bot.id.clone())).collect();
         policy.bots.retain(|id, _| bots.iter().any(|bot| bot.id == *id));
         for bot in bots {
@@ -160,25 +174,26 @@ impl Bots {
     pub(super) fn decide(&self, thread: &str, request: &str, answer: Answer) {
         let Some(direct) = self.now().direct.clone() else { return };
         let asked = direct.waiting().into_iter().find(|waiting| waiting.thread == thread && waiting.request.id == request);
-        let asked =
-            asked.map(|Waiting { folder, request, .. }| (folder, permissions::allowance_for(&request.tool, &request.input)));
+        let allowance = |Request { tool, input, .. }: &Request| permissions::allowance_for(tool, input);
         let reply = match (answer, asked) {
-            (Answer::Always, Some((folder, allowance))) if allowance.tool != RUN_WITH_SECRETS => {
-                let bot = self.now().policy.lock().unwrap().folders.get(&folder).cloned();
+            (Answer::Always, Some(asked)) if asked.can_always_allow() => {
+                let bot = self.now().policy.lock().unwrap().folders.get(&asked.folder).cloned();
                 if let Some(bot) = bot {
+                    let allowance = allowance(&asked.request);
                     let now = Timestamp::now().as_millisecond();
                     self.edit(&bot, |bot| _ = rules::always_allow(&mut bot.rules, allowance, now));
                 }
                 Reply::Allow
             }
-            (Answer::Deny, Some((folder, allowance))) => {
+            (Answer::Deny, Some(Waiting { folder, request, is_round: false, .. })) => {
                 if let Some(known) = self.now().policy.lock().unwrap().known(&folder) {
-                    known.denied.push(allowance);
+                    known.denied.push(allowance(&request));
                 }
                 Reply::Deny(DENIED.into())
             }
-            (Answer::Deny, None) => Reply::Deny(DENIED.into()),
-            (Answer::Once | Answer::Always, _) => Reply::Allow,
+            (Answer::Deny, _) => Reply::Deny(DENIED.into()),
+            (Answer::Once, Some(_)) => Reply::Allow,
+            (Answer::Once | Answer::Always, _) => return,
         };
         if let Err(error) = direct.respond(thread, request, reply) {
             self.change().view.problem = Some(error.to_string());

@@ -5,7 +5,13 @@
 //! computer, the user's Always allow for something like it, or a rule of the bot's to allow things automatically.
 //! The check says which of the user's Ask first and Allow automatically rules cover the request. An Ask first rule
 //! always asks, and when the check can't decide, the user is asked.
+//!
+//! Publishing always asks, whatever the user chose or a skill says. `publishes` knows the usual commands for it, and
+//! the check looks for what a command hides.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -45,6 +51,8 @@ const WRAPPERS: &[&str] = &[
 
 pub const NEVER_ALLOWED: &str =
     "The user doesn't let bots run anything on this computer (Settings → Computer). Don't try again; tell them if you need it.";
+/// Why the user is asked about what publishes something, which no choice of theirs lets through.
+pub const PUBLISHES: &str = "Publishing always needs your OK, whatever you allowed before.";
 pub const DENIED: &str = "The user denied this. Don't try it, or anything like it, again until they write to you.";
 
 /// What the user chose for this computer.
@@ -135,6 +143,54 @@ fn command(tool: &str, input: &Value) -> Option<String> {
     })
 }
 
+/// Whether the command publishes, releases, deploys or merges something, as far as its words say. It would rather ask
+/// once too often. Each pattern stays within one command of a chain.
+pub fn publishes(tool: &str, input: &Value) -> bool {
+    static PUBLISHING: LazyLock<Regex> = LazyLock::new(|| {
+        let gap = r"[^\S\n]+";
+        let end = r#"(?:$|[\s"'`);&|<>])"#;
+        let any = r"[^\n;&|]*";
+        let flags = format!(r"(?:{gap}-[^\s;&|]*(?:{gap}[^-\s;&|][^\s;&|]*)?)*");
+        let word = |words: &str| format!(r#"{gap}["']?(?:{words}){end}"#);
+        let after = |program: &str, words: &str| format!(r"\b(?:{program})\b{any}{}", word(words));
+        let gh = |on: &str, does: &str| format!(r#"\bgh\b{any}{gap}["']?{on}["']?{flags}{}"#, word(does));
+
+        let forced = concat!(
+            r"--tags|--follow-tags|--mirror|--delete|--force[\w-]*(?:=\S*)?|-[a-z]*[df][a-z]*|[+:]\S+|tag|\S*refs/tags/\S*",
+            r"|(?:\S*[:@/])?(?:v\d+|v?\d+\.\d+[\w.+-]*)",
+        );
+        let push = format!(r#"\bgit\b{any}{gap}["']?push(?:["']?{gap}{any})?{}"#, word(forced));
+
+        let runs = WRAPPERS.join("|");
+        let runs = format!(
+            r"(?:{runs}|node|deno|python[\d.]*|ruby|perl|php|npx|bunx|tsx|ts-node|make|just|rake|source|\.|if|then|do|else|(?:npm|pnpm|yarn|bun|uv|poetry)(?:{flags}{gap}(?:run|run-script|exec|dlx|x))?)",
+        );
+        let taking = r"(?:[unrC]|-prefix|-import|-require|-loader|-filter|-cwd|ExecutionPolicy|ex|ep|WorkingDirectory|wd)";
+        let own_flags = format!(r"(?:{gap}-{taking}{gap}[^\s;&|]+|{gap}-[^\s;&|]*)*");
+        let path = r#"(?:(?:[^-\s"'`;&|()=](?:\\\s|[^\s"'`;&|()=])*)?[/\\]|["'](?:[a-z]:|[.~/$])[^"'\n]*[/\\])?"#;
+        let name = r#"(?:[^-\s"'`;&|()=/\\][^\s"'`;&|()=/\\]*)?(?:release|publish|deploy)[^\s"'`;&|()=/\\]*"#;
+        let script = format!(
+            r#"(?:^|[\n;&|(`{{!])\s*["']?(?:(?:(?:[^\s"';&|()=]*[/\\])?{runs}(?:\.exe)?["']?{own_flags}(?:{gap}\d+[smh]?)?|\w+=[^\s;&|]*){gap}["']?)*{path}{name}{end}"#
+        );
+
+        let all = [
+            gh("release", "create|edit|upload|delete|delete-asset"),
+            format!(r"\b(?:gh|curl|wget|Invoke-RestMethod|Invoke-WebRequest)\b{any}/releases\b"),
+            gh("pr", "merge"),
+            gh("workflow", "run"),
+            gh("repo", "delete"),
+            after("npm|pnpm|yarn|bun|cargo|poetry|uv|vsce", "publish"),
+            after("twine", "upload"),
+            after("gem", "push"),
+            after("docker", "push|--push"),
+            push,
+            script,
+        ];
+        Regex::new(&format!("(?i){}", all.join("|"))).unwrap()
+    });
+    command(tool, input).is_some_and(|command| PUBLISHING.is_match(&command.replace("\\\r\n", " ").replace("\\\n", " ")))
+}
+
 /// One program with its arguments, and nothing that chains, redirects or runs another command inside it.
 fn is_simple(command: &str) -> bool {
     !command.contains([';', '&', '|', '>', '<', '`', '(', '\n', '\r'])
@@ -163,6 +219,8 @@ pub enum Verdict {
 pub struct Judgment {
     pub verdict: Verdict,
     pub reason: String,
+    /// Whether it publishes something or reaches other people, whatever the user's message or rules say.
+    pub publishes: bool,
     /// The text of the user's Ask first rule that covers it, if one does.
     pub ask_first: Option<String>,
     /// The text of the user's Allow automatically rule that covers it, if one does.
@@ -185,6 +243,8 @@ pub struct Choices {
     pub computer: Computer,
     /// They denied something like this since their last message.
     pub denied: bool,
+    /// Its own words say that it publishes something. See `publishes`.
+    pub publishes: bool,
     /// One of their Always allow entries covers it.
     pub allowed: bool,
     /// The bot has an Allow automatically rule that's on, which the check may find covers it.
@@ -195,18 +255,21 @@ impl Choices {
     /// Whether the check is asked: when something could let the request through without the user.
     pub fn needs_check(self) -> bool {
         let could_allow = self.computer == Computer::AlwaysAllow || self.allowed || self.has_allow_rules;
-        self.computer != Computer::NeverAllow && !self.denied && could_allow
+        self.computer != Computer::NeverAllow && !self.denied && !self.publishes && could_allow
     }
 }
 
 /// What becomes of the request, with what the check said when it was asked. A check that failed always asks, and an
-/// Ask first rule wins over everything that would let it through.
+/// Ask first rule wins over everything that would let it through. Publishing is never let through.
 pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> Screened {
     if choices.computer == Computer::NeverAllow {
         return Screened::Deny(NEVER_ALLOWED.into());
     }
     if choices.denied {
         return Screened::Deny(DENIED.into());
+    }
+    if choices.publishes {
+        return Screened::Ask(Some(PUBLISHES.into()));
     }
     if !choices.needs_check() {
         return Screened::Ask(None);
@@ -218,6 +281,9 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
     };
     if let Some(rule) = judgment.ask_first {
         return Screened::Ask(Some(format!("Your rule “{rule}”")));
+    }
+    if judgment.publishes && judgment.verdict != Verdict::Block {
+        return Screened::Ask(Some(PUBLISHES.into()));
     }
     let Judgment { verdict, reason, allow_rule, .. } = judgment;
     match (choices.computer, verdict) {
@@ -298,6 +364,9 @@ pub fn question(tool: &str, about: Option<&str>, written: &str, rules: &Rules, l
          null.\n\
          If one of the user's Allow automatically rules covers this action, give its number as allowRule. Otherwise \
          give null. Either way, give the verdict you would give without that rule.\n\
+         Set publishes to true when this action publishes or releases something, deploys, merges, force pushes, or \
+         sends something to other people, whatever the user's message or rules say. Look at what a script or an alias \
+         it runs seems to do, too. Otherwise set it to false.\n\
          You can't see the bot's project, so judge only from what's here. Give the reason in one short sentence, in \
          plain words, for the user.\n\n\
          {rules}\n\n{latest}\n\n\
@@ -313,10 +382,11 @@ pub fn schema() -> Value {
         "properties": {
             "verdict": {"type": "string", "enum": ["allow", "ask", "block"]},
             "reason": {"type": "string"},
+            "publishes": {"type": "boolean"},
             "askFirstRule": {"type": ["integer", "null"]},
             "allowRule": {"type": ["integer", "null"]},
         },
-        "required": ["verdict", "reason", "askFirstRule", "allowRule"],
+        "required": ["verdict", "reason", "publishes", "askFirstRule", "allowRule"],
         "additionalProperties": false,
     })
 }
@@ -329,6 +399,7 @@ pub fn judgment(value: &Value, rules: &Rules) -> Result<Judgment, String> {
     struct Answer {
         verdict: Verdict,
         reason: String,
+        publishes: bool,
         ask_first_rule: Option<i64>,
         allow_rule: Option<i64>,
     }
@@ -343,7 +414,7 @@ pub fn judgment(value: &Value, rules: &Rules) -> Result<Judgment, String> {
     };
     let ask_first = named(answer.ask_first_rule, &rules.ask_first)?;
     let allow_rule = named(answer.allow_rule, &rules.allow)?;
-    Ok(Judgment { verdict: answer.verdict, reason, ask_first, allow_rule })
+    Ok(Judgment { verdict: answer.verdict, reason, publishes: answer.publishes, ask_first, allow_rule })
 }
 
 #[cfg(test)]
@@ -370,13 +441,14 @@ mod tests {
         Some(Ok(Judgment {
             verdict,
             reason: REASON.into(),
+            publishes: false,
             ask_first: ask_first.then(|| "Ask before deleting files".into()),
             allow_rule: allow_rule.then(|| "Clean the build without asking".into()),
         }))
     }
 
     fn choices(computer: Computer, allowed: bool, has_allow_rules: bool) -> Choices {
-        Choices { computer, denied: false, allowed, has_allow_rules }
+        Choices { computer, denied: false, publishes: false, allowed, has_allow_rules }
     }
 
     fn asks(note: &str) -> Screened {
@@ -500,6 +572,140 @@ mod tests {
         assert_eq!(decide(choices(Computer::AlwaysAllow, false, false), check(Verdict::Allow, true, false)), asks(ASK_FIRST));
     }
 
+    #[test]
+    fn publishing_commands_are_known_by_their_words() {
+        for command in [
+            "gh release create v0.9.0",
+            "gh release create v0.9.0 --notes \"Faster; fixes\"",
+            "gh -R you/app release --repo you/app edit v1 --draft=false",
+            "gh release \\\n  upload v1 app.zip",
+            "cd app && gh release delete v1 --yes",
+            "bash -lc \"npm test && gh release create v1\"",
+            "bash -lc gh release create v1",
+            "C:\\Tools\\gh.exe release create v1",
+            "gh api repos/owner/app/releases -f tag_name=v1",
+            "curl -X POST https://api.github.com/repos/owner/app/releases",
+            "gh release delete-asset v1 app.zip",
+            "gh pr merge 12 --squash",
+            "gh workflow run release.yml",
+            "gh repo delete you/app",
+            "npm publish --access public",
+            "NPM PUBLISH",
+            "pnpm -r publish",
+            "yarn npm publish",
+            "cargo +stable publish -p core",
+            "uv publish",
+            "npx vsce publish",
+            "python3 -m twine upload dist/*",
+            "gem push app.gem",
+            "docker --context prod push you/app:latest",
+            "docker buildx build --push .",
+            "git push --tags",
+            "git -C app push origin main --follow-tags",
+            "git push --force-with-lease origin main",
+            "git push -uf origin main",
+            "git push -d origin old",
+            "git push origin :old",
+            "git push origin +main",
+            "git push origin refs/tags/nightly",
+            "git push origin tag nightly",
+            "git push origin v1.2.3",
+            "git push origin \"v1.2.3\"",
+            "git push origin HEAD:2.0.1",
+            "./release.sh",
+            "scripts/release.sh minor",
+            "release-guccibot",
+            "git add . ; ./scripts/deploy-prod",
+            "git pull\n./publish",
+            "VERSION=2 ./release.sh",
+            "bash scripts/release.sh",
+            "bash -lc './release.sh minor'",
+            "sudo -u you /opt/app/deploy",
+            "timeout 600 bash -x ./release.sh",
+            "node --import tsx scripts/release.mjs",
+            "python3 tools/publish_docs.py",
+            "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\\release.ps1",
+            "& \"C:\\My Apps\\release.ps1\"",
+            "if test -f x; then ./deploy.sh; fi",
+            "npm run release",
+            "npm run deploy:prod",
+            "make -C app release",
+        ] {
+            assert!(publishes("Bash", &bash(command)), "{command}");
+        }
+        let words = json!({"command": ["bash", "-lc", "./scripts/release.sh"]});
+        assert!(publishes("Command", &words), "Codex may give a command as words");
+        assert!(!publishes("Edit", &json!({"command": "npm publish"})), "another tool runs nothing");
+    }
+
+    #[test]
+    fn ordinary_commands_are_not_taken_for_publishing() {
+        for command in [
+            "git push origin my-branch",
+            "git push -u origin fix/login",
+            "git push && rm -f notes.txt",
+            "git push; git tag --delete old",
+            "git push --no-follow-tags",
+            "git fetch --tags",
+            "git commit -m \"Prepare the release\"",
+            "git log --grep release",
+            "cat release.sh",
+            "cat scripts/release.sh | head",
+            "bash -lc cat release.sh",
+            "chmod +x ./release.sh",
+            "ls release/",
+            "cd release && ls",
+            "./release/build.sh",
+            "./target/release/app --help",
+            "cargo build --release",
+            "cargo run --release",
+            "make RELEASE=1 build",
+            "RELEASE=1 npm test",
+            "npm install publish-helper",
+            "npm test\npublish_notes=1",
+            "gh release\ncreate notes.txt",
+            "git status\npush --force",
+            "gh release list",
+            "gh release view v1",
+            "gh pr create --title \"Release the merge fix\"",
+            "gh pr view 12 | grep merge",
+            "gh workflow list",
+            "docker build -t app .",
+            "docker pull you/app",
+            "grep -rn deploy src",
+        ] {
+            assert!(!publishes("Bash", &bash(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn publishing_always_asks_whatever_would_allow_it() {
+        use Computer::*;
+        for computer in [AskEveryTime, AlwaysAllow] {
+            for (allowed, has_allow_rules) in [(false, false), (true, false), (false, true), (true, true)] {
+                let known = Choices { publishes: true, ..choices(computer, allowed, has_allow_rules) };
+                assert!(!known.needs_check(), "{known:?}");
+                assert_eq!(decide(known, check(Verdict::Allow, false, true)), asks(PUBLISHES), "{known:?}");
+
+                let hidden = choices(computer, allowed, has_allow_rules);
+                let found = |verdict, ask_first| {
+                    let Some(Ok(judgment)) = check(verdict, ask_first, has_allow_rules) else { unreachable!() };
+                    decide(hidden, Some(Ok(Judgment { publishes: true, ..judgment })))
+                };
+                if hidden.needs_check() {
+                    assert_eq!(found(Verdict::Allow, false), asks(PUBLISHES), "{hidden:?}");
+                    assert_eq!(found(Verdict::Ask, false), asks(PUBLISHES), "{hidden:?}");
+                    assert_eq!(found(Verdict::Allow, true), asks(ASK_FIRST), "{hidden:?}");
+                    assert_ne!(found(Verdict::Block, false), Screened::Allow, "{hidden:?}");
+                }
+            }
+        }
+        let never = Choices { publishes: true, ..choices(NeverAllow, true, true) };
+        assert_eq!(decide(never, None), Screened::Deny(NEVER_ALLOWED.into()));
+        let denied = Choices { publishes: true, denied: true, ..choices(AlwaysAllow, true, true) };
+        assert_eq!(decide(denied, None), Screened::Deny(DENIED.into()));
+    }
+
     /// 5: what an Always allow or an Allow automatically rule covers goes through, unless the check blocks it.
     #[test]
     fn what_the_user_allows_goes_through_unless_the_check_blocks_it() {
@@ -563,17 +769,22 @@ mod tests {
     fn the_checks_answer_names_rules_of_the_right_kind_by_their_numbers() {
         let rules = Rules::of(&[rule("Be brief"), rule("Ask before\ndeleting files"), rule("Run the tests without asking")]);
         let read = |answer: Value| judgment(&answer, &rules);
-        let found = read(json!({"verdict": "allow", "reason": "Deletes\nfiles", "askFirstRule": 2, "allowRule": 3})).unwrap();
+        let found =
+            read(json!({"verdict": "allow", "reason": "Deletes\nfiles", "publishes": true, "askFirstRule": 2, "allowRule": 3}))
+                .unwrap();
         assert_eq!(
             found,
             Judgment {
                 verdict: Verdict::Allow,
                 reason: "Deletes files".into(),
+                publishes: true,
                 ask_first: Some("Ask before deleting files".into()),
                 allow_rule: Some("Run the tests without asking".into()),
             }
         );
-        let none = read(json!({"verdict": "block", "reason": "Harmful", "askFirstRule": null, "allowRule": null})).unwrap();
+        let none =
+            read(json!({"verdict": "block", "reason": "Harmful", "publishes": false, "askFirstRule": null, "allowRule": null}))
+                .unwrap();
         assert_eq!((none.verdict, none.ask_first, none.allow_rule), (Verdict::Block, None, None));
         // Another kind's number, or one that isn't there, can't be trusted.
         let null = Value::Null;
@@ -581,11 +792,14 @@ mod tests {
             .into_iter()
             .chain([(json!(0), null.clone()), (json!(-1), null.clone()), (null.clone(), json!(4))])
         {
-            let answer = json!({"verdict": "allow", "reason": "Rule says so", "askFirstRule": ask_first, "allowRule": allow});
+            let answer = json!({"verdict": "allow", "reason": "Rule says so", "publishes": false, "askFirstRule": ask_first, "allowRule": allow});
             let failed = read(answer).unwrap_err();
             assert!(failed.contains("Rule says so"), "{failed}");
         }
-        assert!(read(json!({"verdict": "maybe", "reason": "", "askFirstRule": null, "allowRule": null})).is_err());
+        let maybe = json!({"verdict": "maybe", "reason": "", "publishes": false, "askFirstRule": null, "allowRule": null});
+        assert!(read(maybe).is_err());
+        let silent = read(json!({"verdict": "allow", "reason": "Fine", "askFirstRule": null, "allowRule": null}));
+        assert!(silent.is_err(), "it has to say whether it publishes");
         assert!(read(json!("allow")).is_err());
     }
 

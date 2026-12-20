@@ -49,6 +49,9 @@ function drive(steps, activity) {
         approved: window.demo.grants.map(({ url }) => url),
       };
     }
+    if (window.demo.open === "profile") {
+      return document.querySelector("#settings-apps").parentElement.innerText;
+    }
     const settings = document.querySelector(".settings");
     if (settings) {
       const tabs = [...settings.querySelectorAll('[aria-label="Settings"] label')];
@@ -172,4 +175,12 @@ test("reviewing a Vault destination grants nothing until confirmed and the user 
   assert.deepEqual(await inspect(), { approved: ["https://api.github.com/repos/example/mobile/issues"] });
   steps.push(".vault .destination + button");
   assert.deepEqual(await inspect(), { approved: [] });
+});
+
+test("a bot outside a team shows how to save its first skill", { skip }, async () => {
+  const panel = await run({ open: "profile", steps: ["#settings-apps + .row button"] });
+  assert.match(panel, /Only Potato/);
+  assert.match(panel, /Import SKILL\.md/);
+  assert.match(panel, /save a workflow/);
+  assert.match(panel, /Private skills/);
 });

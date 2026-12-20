@@ -157,7 +157,8 @@ fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interva
     let limit = if runner == "Codex" { "Codex can’t run shell commands in GucciBot. " } else { "" };
     format!(
         "{name}'s instruction for {runner} is “{task}”. The schedule is every {interval} while GucciBot is open. \
-         Each run uses your plan and may change or delete files unattended. If a command needs approval, the round pauses. \
+         Each run uses your plan and may change or delete files unattended. \
+         If a command needs approval, the round waits up to an hour. It always asks before publishing. \
          {access}{limit}{action}?"
     )
 }
@@ -376,7 +377,9 @@ mod tests {
                 "Codex",
                 "uses your plan",
                 "delete files unattended",
-                "approval",
+                "needs approval",
+                "waits up to an hour",
+                "always asks before publishing",
                 "can’t run shell commands",
             ] {
                 assert!(question.contains(part), "{question}");

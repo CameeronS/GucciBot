@@ -22,10 +22,11 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, Reply, Request, Secrets, Session, Tools,
+    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
+    Skills, Tools,
     rounds::{Continued, RoundTools},
     secrets,
-    tools::T3Tools,
+    tools::{T3Tools, USE_SKILL},
 };
 use crate::{
     Error, Result,
@@ -36,7 +37,7 @@ use crate::{
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
     orders::ThreadRef,
-    permissions::Screened,
+    permissions::{PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
     rounds::{Round, Source, Threads},
@@ -53,15 +54,17 @@ const LEFTOVER: Duration = Duration::from_secs(2);
 const LISTING: Duration = Duration::from_secs(3);
 
 /// How many programs may be open at once, and how long one may sit idle before it's closed. Each takes about 215 MB.
+/// `answer` is how long a task waits for the user to allow something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub programs: usize,
     pub idle: Duration,
+    pub answer: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { programs: 6, idle: Duration::from_secs(5 * 60) }
+        Self { programs: 6, idle: Duration::from_secs(5 * 60), answer: Duration::from_secs(60 * 60) }
     }
 }
 
@@ -74,6 +77,7 @@ pub struct Direct {
     gate: Mutex<Option<Arc<dyn Gate>>>,
     /// Where `run_with_secrets` gets them, if there's a Vault.
     secrets: Mutex<Option<Arc<dyn Secrets>>>,
+    skills: Mutex<Option<Arc<dyn Skills>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -97,6 +101,15 @@ pub struct Waiting {
     pub request: Request,
     /// Why the gate asks, if it says.
     pub note: Option<String>,
+    /// Whether a round asks, and not a chat.
+    pub is_round: bool,
+}
+
+impl Waiting {
+    /// Whether the user may allow this from now on. A run with secrets and publishing are allowed one at a time.
+    pub fn can_always_allow(&self) -> bool {
+        self.request.tool != RUN_WITH_SECRETS && self.note.as_deref() != Some(PUBLISHES)
+    }
 }
 
 /// A request that waits for the user.
@@ -107,7 +120,7 @@ struct Open {
     note: Option<String>,
 }
 
-/// A task stops at the first request left for a person.
+/// Why a task has no report. `Approval` has what needed the user's OK and why it didn't get one.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TaskError {
     Approval(String),
@@ -330,9 +343,6 @@ impl Thread {
     }
 
     fn task_result(&self) -> Option<TaskResult> {
-        if let Some(open) = self.requests.first() {
-            return Some(Err(TaskError::Approval(approval(&open.request.tool, open.note.as_deref()))));
-        }
         if let Some(error) = &self.refusal {
             return Some(Err(TaskError::Failed(error.to_string())));
         }
@@ -342,7 +352,7 @@ impl Thread {
             COMPLETED if matches!(self.program, Program::Closed) => {
                 Some(Err(TaskError::Failed("The agent stopped with work still in progress.".into())))
             }
-            COMPLETED if self.background == 0 && self.screening.is_empty() => {
+            COMPLETED if self.background == 0 && self.screening.is_empty() && self.requests.is_empty() => {
                 let text: Vec<_> = messages.filter(|said| said.agent_id.is_some()).map(|said| said.text.as_str()).collect();
                 match text.join("\n").trim() {
                     "" => Some(Err(TaskError::Failed("The agent returned no text.".into()))),
@@ -523,6 +533,7 @@ impl Direct {
             agents: Mutex::default(),
             gate: Mutex::default(),
             secrets: Mutex::default(),
+            skills: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -550,16 +561,20 @@ impl Direct {
         *self.secrets.lock().unwrap() = Some(secrets);
     }
 
+    /// Has bots' chats offer `use_skill` from the next time their program opens.
+    pub fn use_skills(&self, skills: Arc<dyn Skills>) {
+        *self.skills.lock().unwrap() = Some(skills);
+    }
+
     /// Codex can only add tools at thread/start. The first instructions, unlike later updates,
-    /// tell whether this session predates the Vault. Keep it as part of the bot's history.
-    pub fn predates_vault(&self, id: &str) -> bool {
+    /// tell whether this session predates the newest one. Keep it as part of the bot's history.
+    pub fn predates_tools(&self, id: &str) -> bool {
         let state = self.lock();
         let Some(thread) = state.threads.get(id) else { return false };
         thread.saved.model.provider == super::codex::PROVIDER
             && thread.saved.has_begun
             && thread.saved.messages.first().is_some_and(|first| {
-                first.role == "user"
-                    && lesson_for_retry(&first.text).is_some_and(|lesson| !lesson.contains("approved destination ID"))
+                first.role == "user" && lesson_for_retry(&first.text).is_some_and(|lesson| !lesson.contains(USE_SKILL))
             })
     }
 
@@ -662,12 +677,11 @@ impl Direct {
         let mut all: Vec<_> = state
             .threads
             .values()
-            .filter(|thread| thread.task.is_none())
             .flat_map(|thread| {
                 thread.requests.iter().map(|Open { asked, request, note }| {
                     let (id, folder) = (thread.saved.id.clone(), thread.saved.folder.clone());
                     let (title, request, note) = (thread.saved.title.clone(), request.clone(), note.clone());
-                    (*asked, Waiting { thread: id, folder, title, request, note })
+                    (*asked, Waiting { thread: id, folder, title, request, note, is_round: thread.task.is_some() })
                 })
             })
             .collect();
@@ -678,7 +692,7 @@ impl Direct {
     /// An error means it's no longer open.
     pub fn respond(&self, thread: &str, request: &str, reply: Reply) -> Result<()> {
         let mut state = self.lock();
-        let found = state.thread(thread)?;
+        let found = state.threads.get_mut(thread).ok_or_else(|| missing(thread))?;
         let index = found.requests.iter().position(|open| open.request.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
         if let Some(answer) = found.answers.remove(request) {
@@ -932,8 +946,8 @@ impl Direct {
             None => {
                 let listed = self.listed().await;
                 let lacks_tools = listed.is_empty();
-                let has_vault = self.secrets.lock().unwrap().is_some();
-                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_vault })), lacks_tools)
+                let (has_skills, has_vault) = (self.skills.lock().unwrap().is_some(), self.secrets.lock().unwrap().is_some());
+                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault })), lacks_tools)
             }
         };
         let opening = {
@@ -1064,7 +1078,7 @@ impl Direct {
                         }));
                     }
                     None => {
-                        thread.requests.push(Open { asked, request, note: None });
+                        self.leave_to_user(thread, Open { asked, request, note: None });
                         state.changed(id);
                     }
                 }
@@ -1130,12 +1144,31 @@ impl Direct {
                 Screened::Deny(message) => _ = commands.send(reply(Reply::Deny(message))),
                 Screened::Ask(note) => {
                     open.note = note;
-                    thread.requests.push(open);
+                    self.leave_to_user(thread, open);
                 }
             }
         }
         state.changed(id);
         self.settle(&mut state, id);
+    }
+
+    fn leave_to_user(&self, thread: &mut Thread, open: Open) {
+        let (asked, id) = (open.asked, thread.saved.id.clone());
+        thread.requests.push(open);
+        if thread.task.is_none() {
+            return;
+        }
+        let (this, patience) = (self.me.clone(), self.limits.answer);
+        tokio::spawn(async move {
+            tokio::time::sleep(patience).await;
+            let Some(this) = this.upgrade() else { return };
+            let mut state = this.lock();
+            let open = state.threads.get(&id).and_then(|thread| thread.requests.iter().find(|open| open.asked == asked));
+            if let Some(open) = open {
+                let error = TaskError::Approval(approval(&open.request.tool, Some("nobody answered within the hour")));
+                this.end_task(&mut state, &id, Err(error));
+            }
+        });
     }
 
     async fn vault_step(&self, id: &str, folder: &Path) -> Result<()> {
@@ -1163,6 +1196,21 @@ impl Direct {
             text.push_str(&output);
         }
         Ok(())
+    }
+
+    pub(super) async fn use_skill(&self, id: &str, arguments: &Value) -> Result<Value> {
+        let skills = self.skills.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no skills here."))?;
+        let folder = self.lock().threads.get(id).map(|thread| thread.saved.folder.clone()).ok_or_else(|| missing(id))?;
+        let name = arguments["name"].as_str().map(|name| name.trim().trim_start_matches('/').to_lowercase());
+        let found = tokio::task::spawn_blocking(move || {
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                return skills.read(&folder, &name);
+            }
+            let listed: Vec<_> = skills.list(&folder)?.iter().map(|(name, about)| format!("{name}: {about}")).collect();
+            Ok(if listed.is_empty() { "You have no skills yet.".into() } else { listed.join("\n") })
+        });
+        let found = found.await.map_err(|_| Error::new("GucciBot couldn't read the skill."))?;
+        Ok(said(&found.map_err(Error::new)?))
     }
 
     /// A bot's `run_with_secrets`. What it returns is what the bot gets back.
@@ -1331,7 +1379,7 @@ impl Direct {
     }
 
     /// Whether the task may go on with something GucciBot does for it, which the user let it do in general. One that may not
-    /// ends here, as with any other request. `what` is how the user knows it.
+    /// ends here, as nothing could answer for it later. `what` is how the user knows it.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
         let (folder, provider, instruction) = {

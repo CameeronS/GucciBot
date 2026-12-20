@@ -780,13 +780,14 @@ impl Bots {
     }
 
     /// A yes long after the question is probably about something else.
-    fn wait_for_answer(self: &Rc<Self>) {
+    pub(super) fn wait_for_answer(self: &Rc<Self>) {
         if self.now().waiting_for_answer.is_some() {
             return;
         }
+        let seconds = if matches!(self.now().asked, Some(Asked::Skill(_))) { 600 } else { 30 };
         let this = self.clone();
         let waiting = self.spawn(async move {
-            sleep(this.setup.second * 30).await;
+            sleep(this.setup.second * seconds).await;
             // They may be answering right now.
             while !this.is_quiet() {
                 sleep(this.setup.second).await;
@@ -824,11 +825,7 @@ impl Bots {
                     self.report(asked, &why);
                     self.change().view.problem = Some(why);
                 } else {
-                    self.change().add_line(
-                        Kind::Reply,
-                        &format!("Saved /{}. Type / in chat or a Round to use it.", proposal.name),
-                        vec![],
-                    );
+                    self.change().add_line(Kind::Reply, &proposal.saved(), vec![]);
                 }
             }
             Asked::Round(p) => self.confirm_round(p),

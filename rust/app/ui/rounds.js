@@ -197,7 +197,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
         ${isTask && html`<div class="round-warning" id="task-warning">
           <${Icon} name="warning" size=${12} />
           <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
+            Each run counts toward your usage. Saving grants no command permissions. If a command needs your OK, the round waits up to an hour. It always asks before publishing. Errors pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"

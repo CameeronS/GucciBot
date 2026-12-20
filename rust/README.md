@@ -98,8 +98,8 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - A bot gets T3 Code's own tools, as T3 Code lists them for GucciBot. Its calls go over GucciBot's direct connection, so
   that has to be there, and the agent never gets the key to it. Threads start with their project's own model and
   permissions.
-- A bot may use those tools and the web. For anything else the window shows the whole request with **Deny**, **Always
-  allow** and **Allow once**. Answers are clicks only: a spoken yes couldn't say which command it's for.
+- A bot may use those tools and the web. When approval is required, the window shows the whole request with **Deny**,
+  **Allow once** and, when available, **Always allow**. Answers are clicks only: a spoken yes couldn't say which command it's for.
 - A gate sees each request first (`core/src/permissions.rs`, `app/src/bot/permissions.rs`). It goes by **Settings →
   General → Computer**: **Ask every time** (the default), **Always allow** or **Never allow**. A check asks the bot's own
   agent, with no tools and nothing kept (Claude Code with haiku, Codex with low effort, about 3 and 5 seconds), when the
@@ -107,10 +107,11 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   It reads the bot's rules by kind, lets routine things through, asks about the rest, blocks what's clearly harmful or
   what a rule forbids, and names the Ask first and Allow automatically rules that cover the request. It's a model's
   judgment, not a guarantee, so a check that fails, takes over 20 seconds or names a rule that isn't there asks the
-  user. An Ask first rule always asks. What an Allow automatically rule or an Always allow covers goes through unless
-  the check blocks it, which asks. Otherwise Ask every time asks, and Always allow follows the check. `decide` has the
+  user. An Ask first rule always asks. Publishing requires **Allow once**, even with a saved permission or rule.
+  For other actions, a matching allowance applies unless the check blocks the action. In that case GucciBot asks.
+  Without a match, Ask every time asks and Always allow follows the check. `decide` has the
   whole order. While the gate decides, the user sees nothing and the bot isn't said to wait for them.
-- **Deny** tells the agent not to try the same again, and the gate denies anything like it until the user writes to the
+- In chat, **Deny** tells the agent not to try the same again, and the gate denies anything like it until the user writes to the
   bot again. **Always allow** saves the request's command by its program and subcommand, such as `git status`, or exactly
   as it is when it does more than one thing.
 - With Codex a bot has no shell. Codex runs any command the user's own rules allow without asking, and its app server
@@ -194,8 +195,8 @@ Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a
   matters.
 - **Ask first**, such as "Ask before releasing". Only the gate's check reads these as such. A match always asks.
 - **Allow automatically**, such as "Run the tests without asking". The check decides what matches, and a match goes
-  through without asking, unless an Ask first rule matches or the check blocks it. The user's Always allow entries are
-  this kind too, matched by code.
+  through without asking unless it publishes, an Ask first rule matches, or the check blocks it.
+  The user's Always allow entries are this kind too, matched by code.
 
 Until the user picks a kind, a rule goes by its words (`Kind::of`): "ask before", "ask first", "check with me" and the
 like make Ask first, "without asking", "no need to ask" and the like make Allow automatically, and anything else is
@@ -288,21 +289,26 @@ a redirect or a request that needs further approval pauses the Round.
 
 ### Skills and routines
 
-To keep a workflow on one bot, save it while that bot is on a team.
+A bot runs installed and saved skills directly in chat or in a Round. It starts a T3 Code thread only if
+you ask it to. For skills that need shell commands, choose Claude Code under **Run bots with**.
 
-1. Open that bot’s chat. Describe the workflow and say “Save this as your morning-report skill.”
-2. Review the instructions and select **Approve**. Only this bot can use `/morning-report`, even if it leaves the team.
-3. In the same bot’s **Rounds**, select **Add Round → Task or skill**. Enter `/morning-report` in **Instructions**
-   and choose how often the routine should run.
+1. In the bot's chat, describe a workflow or point to a task it just finished. Say "Save this as your morning-report skill."
+2. Check the instructions for secrets. Click **Approve** to save the skill for this bot only. Team membership makes no difference.
+3. Type `/morning-report` in chat to run it again. To schedule it, open **Rounds → Add Round → Task or skill**.
+   Enter `/morning-report` in **Instructions** and choose how often to run it.
 
-A bot outside a team saves workflows in **Private skills**, a library shared by all your bots on this computer.
-Only the bot that saved a workflow starts with access. To give another bot access, select it and open
-**Settings → Bot Profile**. Under **Connect apps**, select the connected count. Turn on the workflow under
-**Private skills**. Turning it off blocks future runs for that bot. A Round that tries to use it pauses.
+To replace a skill, ask the same bot to save it again under the same name. You have ten minutes to review the instructions before the request expires.
+GucciBot keeps saved skills and access settings in its local settings file. Leave secrets out of skills.
 
-GucciBot keeps saved workflows and access settings in its local settings file. Leave secrets out of workflows.
-Claude Code and Codex also offer installed skills. These start enabled for bots outside teams. For a bot on
-a team, turn them on individually under **Private skills**.
+To see a bot's skills, open **Settings → Bot Profile** and select the connected count under **Connect apps**.
+To use a skill from a project, choose **Import SKILL.md…** and select its file, for example
+`.agents/skills/release-guccibot/SKILL.md`. On Mac, press Command-Shift-Period to show hidden folders.
+Review the copy in chat before approving. The bot keeps the project path for relative commands.
+Reimport to review and accept later edits. Changes in the repository never update the saved instructions automatically.
+
+**Private skills** includes installed skills and older workflows saved to the shared library.
+Installed skills start enabled for bots outside teams. For a team bot, turn them on individually.
+Turning a skill off blocks future runs for that bot. A Round that tries to use it pauses.
 
 Type `/` at the start of **Instructions** to browse the bot’s skills. Type to filter by name or
 description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
@@ -339,8 +345,10 @@ one. The run stops and the round pauses if the task doesn't cover the thread or 
 first rule matches.
 
 Scheduling grants no command permissions. The same computer setting, saved permissions, and Ask first
-rules apply. A command that needs approval stops the run and pauses the round. Check what already
-changed before trying again in chat. Nothing waits for a later "yes".
+rules apply. When a command needs approval, the Round waits up to an hour for you to click an answer.
+Publishing always requires **Allow once**. Neither a chat reply nor a skill can approve it.
+**Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
+ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.
 
 The bot posts each result or failure in its chat. **Rounds** also shows the latest report. Tasks skip missed times after sleep or
 a restart. Each bot runs one task at a time. A round skips times that pass during its run. A failure,
