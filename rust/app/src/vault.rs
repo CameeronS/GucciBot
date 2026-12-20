@@ -219,7 +219,7 @@ fn selected(window: &WebviewWindow, bot: &str) -> Result<BotVault, String> {
     let vault = settings_vault(window)?;
     let view = window.state::<Bot>().view();
     let current = view.roster.current();
-    if current.id != bot || current.home.is_some() {
+    if current.id != bot || current.home.is_some() || view.remote_bots.contains(&current.id) {
         return Err("Open the bot on its home computer.".into());
     }
     Ok(vault)

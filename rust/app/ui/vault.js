@@ -190,7 +190,7 @@ const headers = { bearer: "Authorization: Bearer", apiKey: "X-API-Key" };
 export function Destination({ grant }) {
   return html`<span class="destination">
     <span><code>${grant.name}</code> · ${headers[grant.auth]}</span>
-    <span dir="ltr">GET ${grant.url}</span>
+    <span dir="ltr">GET ${grant.url.split(/(?<=[/?&])/).map((part) => html`${part}<wbr />`)}</span>
   </span>`;
 }
 
