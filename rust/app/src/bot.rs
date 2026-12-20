@@ -11,6 +11,8 @@ mod draft;
 mod history;
 mod icon;
 mod listening;
+#[cfg(feature = "direct")]
+mod mail;
 mod mouth;
 mod news;
 mod ordering;
@@ -150,6 +152,11 @@ struct Setup {
     #[cfg(feature = "direct")]
     /// The same for `codex`.
     codex: Option<PathBuf>,
+    #[cfg(feature = "direct")]
+    google: crate::gmail::Google,
+    /// Where the Gmail sign-in is kept.
+    #[cfg(feature = "direct")]
+    vault: Arc<dyn crate::vault::Vault>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
@@ -207,6 +214,10 @@ impl Bot {
             claude: None,
             #[cfg(feature = "direct")]
             codex: None,
+            #[cfg(feature = "direct")]
+            google: crate::gmail::Google::real(),
+            #[cfg(feature = "direct")]
+            vault: Arc::new(mail::VAULT),
             connect: |_, credential| credential.connection(),
             senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
@@ -272,6 +283,8 @@ impl Bot {
             };
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
+            #[cfg(feature = "direct")]
+            state.restore_mail(saved.gmail.unwrap_or_default());
             let current = state.view.roster.current().clone();
             state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
@@ -297,6 +310,8 @@ impl Bot {
                 });
                 bots.load();
                 bots.schedule_rounds();
+                #[cfg(feature = "direct")]
+                bots.open_mail();
                 while let Some(job) = inbox.recv().await {
                     if catch_unwind(AssertUnwindSafe(|| job(&bots))).is_err() {
                         bots.break_down();
@@ -334,6 +349,12 @@ impl Bot {
 
     pub fn choose_icon(&self, bot: String, file: PathBuf) {
         self.run(move |bots| bots.choose_icon(bot, file));
+    }
+
+    /// Signs in to Gmail with the client in this file, which Google gave the user.
+    #[cfg(feature = "direct")]
+    pub fn connect_gmail(&self, client: PathBuf) {
+        self.run(move |bots| bots.connect_gmail(client));
     }
 
     /// A picture in a message or a draft, and its type.
@@ -400,6 +421,8 @@ struct State {
     /// What the gate goes by. See `permissions`.
     #[cfg(feature = "direct")]
     policy: Arc<Mutex<permissions::Policy>>,
+    #[cfg(feature = "direct")]
+    mailbox: mail::Mailbox,
     /// What other versions of T3Bot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     models: Vec<BrainModel>,
@@ -478,6 +501,8 @@ impl State {
             kept: HashMap::new(),
             #[cfg(feature = "direct")]
             policy: Arc::default(),
+            #[cfg(feature = "direct")]
+            mailbox: Default::default(),
             others_settings: Default::default(),
             models: vec![],
             brains: HashMap::new(),
@@ -969,6 +994,8 @@ impl Bots {
                 direct: Some(direct),
                 #[cfg(feature = "direct")]
                 computer: Some(state.view.agents.computer),
+                #[cfg(feature = "direct")]
+                gmail: Some(state.saved_mail()),
                 rest: state.others_settings.clone(),
             }
         };
@@ -1286,6 +1313,20 @@ impl Bots {
                 self.change().view.agents.computer = computer;
                 self.save();
             }
+            #[cfg(feature = "direct")]
+            Act::CancelGmail => self.cancel_gmail(),
+            #[cfg(feature = "direct")]
+            Act::DisconnectGmail => self.disconnect_gmail(),
+            #[cfg(feature = "direct")]
+            Act::WatchMail { what } => self.watch_mail(what),
+            #[cfg(feature = "direct")]
+            Act::UnwatchMail { what } => self.unwatch_mail(&what),
+            #[cfg(feature = "direct")]
+            Act::SendMail { id } => self.send_mail(&id),
+            #[cfg(feature = "direct")]
+            Act::DismissMail { id } => self.dismiss_mail(&id),
+            #[cfg(feature = "direct")]
+            Act::DismissNewMail => self.change().view.mail.news.clear(),
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {

@@ -45,6 +45,9 @@ pub struct Settings {
     /// What bots may do on this computer without asking.
     #[cfg(feature = "direct")]
     pub computer: Option<t3bot_core::permissions::Computer>,
+    /// What new mail the user wants to hear about, and what they heard of already.
+    #[cfg(feature = "direct")]
+    pub gmail: Option<super::mail::Saved>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
@@ -81,6 +84,8 @@ impl Settings {
             direct: take(&mut saved, "direct", &mut is_whole),
             #[cfg(feature = "direct")]
             computer: take(&mut saved, "computer", &mut is_whole),
+            #[cfg(feature = "direct")]
+            gmail: take(&mut saved, "gmail", &mut is_whole),
             rest: Map::new(),
         };
         settings.rest = saved;
@@ -163,6 +168,8 @@ impl Settings {
             direct: None,
             #[cfg(feature = "direct")]
             computer: None,
+            #[cfg(feature = "direct")]
+            gmail: None,
             rest: Map::new(),
         }
     }

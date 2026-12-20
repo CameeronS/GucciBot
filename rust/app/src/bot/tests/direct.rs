@@ -7,7 +7,7 @@ use crate::view::{Alerts, Answer, Runner};
 
 /// Answers anything, asks before it touches a file, and takes for ever when told to dawdle. Asked to check something,
 /// it keeps the question and says what `claude.judgment` has. After a denial it asks for the same once more if there's
-/// a `claude.again`.
+/// a `claude.again`. To anything else it says what's in `claude.says`, if that's there.
 const CLAUDE: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "$@" >> claude.log
@@ -37,7 +37,7 @@ while IFS= read -r line; do
     *'Ask Dashboard for blue'*) answers 'How about red?' | sed -n '$p'; answers 'Blue it is.\\n(tell dash)\\nUse blue.' ;;
     *'the dashboard'*) answers '(tell dash)\\nMake it blue.' ;;
     *'[News from a thread]'*) answers 'Dashboard is done.' ;;
-    *'"type":"user"'*) answers 'Claude here.' ;;
+    *'"type":"user"'*) answers "$(cat claude.says 2> /dev/null || echo 'Claude here.')" ;;
     esac
 done
 "#;
@@ -78,7 +78,7 @@ pub(super) async fn world() -> World {
     world
 }
 
-fn install(world: &World) {
+pub(super) fn install(world: &World) {
     let file = |name: &str| world.folder.path().join(name);
     write(file("claude.status"), r#"{"loggedIn": true, "authMethod": "claude.ai"}"#);
     write(file("codex.status"), r#"{"id":"account/read","result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}"#);
@@ -848,7 +848,7 @@ async fn conversations_no_bot_points_to_come_back() {
     assert!(world.last_sent().contains("violet kite"));
 }
 
-async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
+pub(super) async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
     world.act(Act::SaveRound {
         id: "first".into(),
         round: None,

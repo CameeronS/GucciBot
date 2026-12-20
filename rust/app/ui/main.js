@@ -6,6 +6,7 @@ import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
+import { MailCards } from "./mail.js";
 import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
@@ -143,6 +144,7 @@ function Main({ view: now, open }) {
               <button class="link" onClick=${showSettings}>Settings</button>
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
+          ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
               <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>

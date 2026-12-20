@@ -385,6 +385,23 @@ div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .approval > p.note { padding-left: 8px; border-left: 2px solid var(--accent); color: var(--text); }
 .approval .always { margin-top: -3px; text-align: right; overflow-wrap: anywhere; white-space: pre-wrap; }
 
+.mail { flex: none; max-height: 55vh; overflow-y: auto; scrollbar-width: thin; }
+.mail .asking { justify-content: space-between; align-items: center; min-height: 20px; }
+.mail .asking .tool { margin: -4px -6px -4px 0; }
+.mail .answer { font-size: 14px; line-height: 20px; color: var(--text); }
+.mail .trouble { color: var(--danger); }
+.mail summary { font-size: 12px; color: var(--quiet); cursor: pointer; }
+.letters, .envelope, .envelope dd { margin: 0; padding: 0; }
+.letters { display: grid; gap: 8px; list-style: none; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.letters li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; }
+.letters strong { grid-column: 1 / -1; font-weight: 500; }
+.letters time { color: var(--quiet); }
+.mail details .letters { margin-top: 8px; }
+.envelope { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.envelope dt { color: var(--quiet); }
+.row.account > span:first-child { margin-right: auto; }
+.mail .input { font: 13px/18px system-ui; }
+
 .spinner { flex: none; display: grid; place-items: center; }
 .spinner svg { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; animation: spin 0.8s steps(8) infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }

@@ -96,6 +96,44 @@ impl Claude {
     }
 }
 
+/// All that a model which reads what nobody should trust may have. Claude Code takes the answer's shape with it.
+const ANSWERS: &str = "StructuredOutput";
+
+impl Claude {
+    /// Has a model read text that strangers wrote, such as mail, and answer in the shape of `schema`. It has no tools and
+    /// keeps nothing, so whatever the text tells it to do, it can only write an answer. Claude Code says what it gave the
+    /// model before the model starts. If that's anything more, this ends it there. `instructions` is one line, as Windows
+    /// can't pass more to a `.cmd`.
+    pub async fn read_untrusted(&self, instructions: &str, text: String, schema: &Value) -> Result<Value> {
+        let mut program = self.program();
+        program.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false").current_dir(env::temp_dir());
+        program.args(["-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--safe-mode", "--setting-sources", ""]);
+        program.args(["--disable-slash-commands", "--no-session-persistence", "--system-prompt", instructions]);
+        program.args(["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+        program.args(["--json-schema", &schema.to_string()]);
+        let mut program = Program::start(program).ok_or_else(failed)?;
+        program.send(json!({"type": "user", "message": {"role": "user", "content": text}}));
+        program.end();
+        let mut is_harmless = false;
+        while let Some(mut said) = program.next().await {
+            if said["type"] == "system" && said["subtype"] == "init" {
+                let has_only_answers = said["tools"].as_array().is_some_and(|tools| tools.iter().all(|tool| tool == ANSWERS));
+                is_harmless = has_only_answers && said["mcp_servers"].as_array().is_some_and(Vec::is_empty);
+                if !is_harmless {
+                    return Err(Error::new("Claude Code gave the reader tools, so T3Bot stopped it. Try updating T3Bot."));
+                }
+            } else if said["type"] == "result" {
+                return match said["structured_output"].take() {
+                    _ if !is_harmless => Err(unfamiliar()),
+                    Value::Null => Err(Error::new("Claude Code gave no answer.")),
+                    answer => Ok(answer),
+                };
+            }
+        }
+        Err(Error::new(program.reason(NAME).await))
+    }
+}
+
 impl Agent for Claude {
     fn provider(&self) -> &'static str {
         PROVIDER

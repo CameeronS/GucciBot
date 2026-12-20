@@ -95,6 +95,16 @@ async fn pick_icon(window: WebviewWindow, bot: String) {
     }
 }
 
+/// Has the user choose the file Google gave them for their own client, and signs in with it.
+#[cfg(feature = "direct")]
+#[tauri::command]
+async fn pick_gmail_client(window: WebviewWindow) {
+    let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
+    if let Some(file) = dialog.pick_file().await {
+        window.state::<Bot>().connect_gmail(file.into());
+    }
+}
+
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
@@ -283,6 +293,8 @@ fn main() {
             show_sidebar,
             pick_images,
             pick_icon,
+            #[cfg(feature = "direct")]
+            pick_gmail_client,
             paste_image,
             open_link,
             copy,

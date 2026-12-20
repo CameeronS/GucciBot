@@ -3,6 +3,8 @@
 
 use std::{collections::BTreeMap, mem};
 
+#[cfg(feature = "direct")]
+use crate::gmail::Heading;
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 #[cfg(feature = "direct")]
@@ -249,6 +251,93 @@ pub enum Answer {
     Deny,
 }
 
+/// The user's Gmail, as far as the screens go. Bots never see any of this.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Mail {
+    pub account: GmailAccount,
+    /// Whose or which new mail the user wants to hear about.
+    pub watches: Vec<Watched>,
+    /// What came for those since they last looked, the newest first.
+    pub news: Vec<Heading>,
+    /// What bots looked up or wrote, the oldest first.
+    pub cards: Vec<Card>,
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", content = "what", rename_all = "camelCase")]
+pub enum GmailAccount {
+    #[default]
+    Off,
+    /// The user is in the browser.
+    Connecting,
+    /// The address.
+    Connected(String),
+    Broken(String),
+}
+
+/// Only these, so what's typed can't turn into another search.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Watched {
+    /// An address, or a domain for everyone there.
+    From(String),
+    Important,
+    Primary,
+    Updates,
+    Promotions,
+    Social,
+    Forums,
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Card {
+    pub id: String,
+    /// The bot that wanted it, whose chat it's in.
+    pub bot: String,
+    pub note: Note,
+}
+
+/// Anything in here can be a stranger's words, so the page shows it as plain text.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "camelCase")]
+pub enum Note {
+    Looking {
+        search: String,
+    },
+    Answer {
+        text: String,
+        letters: Vec<Heading>,
+    },
+    Failed {
+        why: String,
+    },
+    /// Exactly what goes out when the user clicks Send.
+    Draft {
+        to: Vec<String>,
+        subject: String,
+        body: String,
+        stage: Stage,
+    },
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", content = "what", rename_all = "camelCase")]
+pub enum Stage {
+    Ready,
+    Sending,
+    Sent,
+    /// Google never said, so it may have arrived.
+    Unsure,
+    /// It wasn't sent, so the user can try again.
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub earlier: Option<Earlier>,
@@ -297,6 +386,8 @@ pub struct View {
     pub theme: Theme,
     #[cfg(feature = "direct")]
     pub agents: Agents,
+    #[cfg(feature = "direct")]
+    pub mail: Mail,
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
     pub alerts: Alerts,
@@ -376,6 +467,8 @@ impl View {
             theme: Theme::default(),
             #[cfg(feature = "direct")]
             agents: Agents::default(),
+            #[cfg(feature = "direct")]
+            mail: Mail::default(),
             attention: BTreeMap::new(),
             alerts: Alerts::default(),
             replies: BTreeMap::new(),
@@ -614,7 +707,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 43 } else { 42 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 44 } else { 42 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -657,6 +750,8 @@ impl Serialize for View {
         view.serialize_field("theme", &self.theme)?;
         #[cfg(feature = "direct")]
         view.serialize_field("agents", &self.agents)?;
+        #[cfg(feature = "direct")]
+        view.serialize_field("mail", &self.mail)?;
         view.serialize_field("alerts", &self.alerts)?;
         view.serialize_field("proposed", &self.proposed)?;
         view.end()
@@ -895,6 +990,33 @@ pub enum Act {
     ChooseComputer {
         computer: Computer,
     },
+    /// The user gave up on signing in to Gmail in the browser.
+    #[cfg(feature = "direct")]
+    CancelGmail,
+    /// Signs out of Gmail, here and at Google.
+    #[cfg(feature = "direct")]
+    DisconnectGmail,
+    /// Says so when there's new mail like this, from now on.
+    #[cfg(feature = "direct")]
+    WatchMail {
+        what: Watched,
+    },
+    #[cfg(feature = "direct")]
+    UnwatchMail {
+        what: Watched,
+    },
+    /// Sends the draft on this card, just as it is.
+    #[cfg(feature = "direct")]
+    SendMail {
+        id: String,
+    },
+    /// Closes a card. A draft on it is thrown away.
+    #[cfg(feature = "direct")]
+    DismissMail {
+        id: String,
+    },
+    #[cfg(feature = "direct")]
+    DismissNewMail,
     NewConversation,
     DismissProblem,
     /// Starts over after the app couldn't start.
