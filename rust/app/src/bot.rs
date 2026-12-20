@@ -1213,8 +1213,8 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, minutes, consent } => {
-                self.save_round(&id, round, &name, source, minutes, consent.as_deref())
+            Act::SaveRound { id, round, name, source, threads, minutes, consent } => {
+                self.save_round(&id, round, &name, source, minutes, consent.as_deref().map(|runner| (runner, threads)))
             }
             Act::RunRound { id, round } => self.run_round(&id, &round),
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),

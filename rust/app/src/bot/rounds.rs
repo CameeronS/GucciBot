@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use t3bot_core::{
     brain::Kind,
     orders::ThreadRef,
-    rounds::{Round, Source},
+    rounds::{Round, Source, Threads},
     watcher::Watch,
 };
 
@@ -25,8 +25,9 @@ impl Bots {
         state.view.roster.get(id).is_some_and(|bot| bot.home.is_none()) && state.ledger.home(id).is_none()
     }
 
+    /// `consent` is what the user let a task have: the runner, and what it may do with threads.
     pub(super) fn save_round(
-        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, consent: Option<&str>,
+        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, consent: Option<(&str, Threads)>,
     ) {
         if !self.owns(id) {
             return;
@@ -36,11 +37,12 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some(runner) = self.task_runner().filter(|runner| Some(*runner) == consent) else {
+            let Some((runner, threads)) = consent.filter(|(runner, _)| self.task_runner() == Some(*runner)) else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;
             };
             new.runner = Some(runner.to_owned());
+            new.threads = threads;
         }
         self.edit(id, |bot| {
             if let Some(key) = key {

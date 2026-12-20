@@ -159,7 +159,7 @@ impl Agent for Claude {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, tools } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task } = opening;
             let mut program = self.conversation();
             program.current_dir(folder);
             program.args([if is_resuming { "--resume" } else { "--session-id" }, &conversation]);
@@ -169,10 +169,13 @@ impl Agent for Claude {
             }
             // The user's own settings may allow more than a bot should do by itself.
             program.args(["--strict-mcp-config", "--permission-mode", "manual"]);
-            if tools.is_some() {
+            if !is_task {
                 program.args(["--setting-sources", "project"]);
                 program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
             } else {
+                if tools.is_some() {
+                    program.arg(format!("--allowedTools=mcp__{SERVER}__*"));
+                }
                 program.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
                 program.args(["--safe-mode", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands"]);
                 // Manual mode alone lets some commands and file reads through without asking.

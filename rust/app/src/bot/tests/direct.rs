@@ -1,7 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
 use super::*;
-use t3bot_core::{permissions::Computer, rules::Author};
+use t3bot_core::{permissions::Computer, rounds::Threads, rules::Author};
 
 use crate::view::{Alerts, Answer, Runner};
 
@@ -31,6 +31,9 @@ while IFS= read -r line; do
     *'"interrupt"'*) sed '1,/"interrupt"/d' "$RECORDINGS/interrupted.ndjson" | says ;;
     *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'"behavior":"deny"'*) if [ -f claude.again ]; then rm claude.again; again; else sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says; fi ;;
+    *'go on with the stopped thread'*) echo '{"type":"system","subtype":"init"}'
+        echo '{"type":"control_request","request_id":"go-on","request":{"subtype":"mcp_message","server_name":"t3bot","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"continue_thread","arguments":{"threadId":"stopped"}}}}}' ;;
+    *'"request_id":"go-on"'*) answers "$(printf '%s' "$line" | grep -oE 'Continued “[^”]*”|already continued' | head -1)" ;;
     *'touch a file'*) sed '/"behavior"/,$d' "$RECORDINGS/allowed.ndjson" | says ;;
     *'dawdle'*) sed '/"interrupt"/,$d' "$RECORDINGS/interrupted.ndjson" | says ;;
     *'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
@@ -854,6 +857,7 @@ pub(super) async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::R
         round: None,
         name: "Janitor".into(),
         source: t3bot_core::rounds::Source::Task(text.into()),
+        threads: Default::default(),
         consent: Some("Claude Code".into()),
         minutes: 60,
     });
@@ -1135,6 +1139,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
             name: "Unconfirmed".into(),
             source: t3bot_core::rounds::Source::Task("Do something".into()),
             minutes: 1,
+            threads: Threads::None,
             consent,
         });
     }
@@ -1146,4 +1151,87 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     assert_eq!(view.roster.current().rounds.len(), 1);
     assert!(!world.read("claude.said").contains("missing-skill"));
     assert!(!view.replies.contains_key("first"));
+}
+
+/// A round that may do this with threads, and a thread in T3 Code that stopped.
+async fn round_for_threads(world: &World, threads: Threads) -> t3bot_core::rounds::Round {
+    run_with(world, Runner::Claude).await;
+    world.threads.start("stopped", "Write the tests", None);
+    {
+        let work = &mut world.threads.started.lock().unwrap()[0];
+        (work["status"], work["latestRunId"], work["projectId"]) = ("failed".into(), "run 1".into(), "pay".into());
+    }
+    judge(world, "allow", None, None);
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Go on".into(),
+        source: t3bot_core::rounds::Source::Task("Please go on with the stopped thread".into()),
+        threads,
+        consent: Some("Claude Code".into()),
+        minutes: 10,
+    });
+    world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await.roster.current().rounds[0].clone()
+}
+
+async fn run_again(world: &World, round: &str, result: &str) -> t3bot_core::rounds::Round {
+    world.act(Act::RunRound { id: "first".into(), round: round.into() });
+    let is_it = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].result.contains(result);
+    world.wait(result, is_it).await.roster.current().rounds[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_continues_a_stopped_thread_once_with_the_access_the_user_confirmed() {
+    let mut world = world().await;
+    let round = round_for_threads(&world, Threads::Continue).await;
+    assert_eq!(round.threads, Threads::Continue);
+    let done = run_again(&world, &round.id, "Continued “Write the tests”").await;
+    assert!(!done.paused);
+    assert_eq!(world.sent_to("stopped").len(), 1);
+    let check = world.read("claude.question");
+    for part in ["Continue a T3 Code thread", "Write the tests", "Payments", "Please go on with the stopped thread"] {
+        assert!(check.contains(part), "{check}");
+    }
+    world.open();
+    world.wait("the next start", View::can_submit).await;
+    run_again(&world, &round.id, "already continued").await;
+    assert_eq!(world.sent_to("stopped").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ask_first_rule_or_never_allow_stops_a_round_from_continuing_a_thread() {
+    for (never, result) in [(false, "Ask before continuing threads"), (true, "Settings → Computer")] {
+        let world = world().await;
+        let round = round_for_threads(&world, Threads::Continue).await;
+        if never {
+            world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
+        } else {
+            world.act(Act::AddRule { id: "first".into(), text: "Ask before continuing threads".into() });
+            judge(&world, "allow", Some(1), None);
+        }
+        assert!(run_again(&world, &round.id, result).await.paused);
+        assert!(world.sent_to("stopped").is_empty());
+        assert!(world.view().agents.approvals.is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_the_task_does_not_cover_stops_the_round() {
+    let world = world().await;
+    let round = round_for_threads(&world, Threads::Continue).await;
+    judge(&world, "ask", None, None);
+    assert!(run_again(&world, &round.id, "needs approval").await.paused);
+    assert!(world.sent_to("stopped").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_without_confirmed_access_cannot_continue_a_thread() {
+    for threads in [Threads::None, Threads::Read] {
+        let world = world().await;
+        let round = round_for_threads(&world, threads).await;
+        world.act(Act::RunRound { id: "first".into(), round: round.id });
+        world.until("the try", || world.read("claude.said").contains("go-on")).await;
+        assert!(world.sent_to("stopped").is_empty());
+        assert!(!world.read("claude.said").contains("Continued"));
+    }
 }

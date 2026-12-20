@@ -21,7 +21,11 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Gate, Happening, Opening, Reply, Request, Session, tools::T3Tools};
+use super::{
+    Agent, Command, Ending, Errand, Gate, Happening, Opening, Reply, Request, Session, Tools,
+    rounds::{Continued, RoundTools},
+    tools::T3Tools,
+};
 use crate::{
     Error, Result,
     brain::{Counter, lesson_for_retry, user_words},
@@ -34,6 +38,7 @@ use crate::{
     permissions::Screened,
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
+    rounds::Threads,
 };
 
 const QUEUED: &str = "queued";
@@ -75,6 +80,7 @@ pub struct Direct {
     state: Mutex<State>,
     /// Held while a file is written, so the newest state is the one that stays.
     saving: Mutex<()>,
+    pub(super) continued: Continued,
     changes: watch::Sender<u64>,
 }
 
@@ -110,6 +116,7 @@ type TaskResult = std::result::Result<String, TaskError>;
 struct Task {
     count: Option<Counter>,
     instruction: String,
+    threads: Threads,
     answer: oneshot::Sender<TaskResult>,
     worker: Option<AbortHandle>,
 }
@@ -293,11 +300,7 @@ impl Thread {
 
     fn task_result(&self) -> Option<TaskResult> {
         if let Some(open) = self.requests.first() {
-            let tool = &open.request.tool;
-            return Some(Err(TaskError::Approval(match &open.note {
-                None => tool.clone(),
-                Some(reason) => format!("{tool} ({reason})"),
-            })));
+            return Some(Err(TaskError::Approval(approval(&open.request.tool, open.note.as_deref()))));
         }
         if let Some(error) = &self.refusal {
             return Some(Err(TaskError::Failed(error.to_string())));
@@ -495,6 +498,7 @@ impl Direct {
             me: me.clone(),
             state: Mutex::new(state),
             saving: Mutex::new(()),
+            continued: Continued::new(folder.join("rounds/continued.json")),
             changes: watch::channel(0).0,
         })
     }
@@ -686,10 +690,10 @@ impl Direct {
     }
 
     /// One unattended turn, with neither a saved conversation nor a handoff. Dropping the future ends its program.
-    pub async fn run_task(&self, new: NewThread<'_>, instruction: &str, count: Counter) -> TaskResult {
+    pub async fn run_task(&self, new: NewThread<'_>, instruction: &str, threads: Threads, count: Counter) -> TaskResult {
         let (answer, result) = oneshot::channel();
-        let started =
-            self.start_thread(new, Some(Task { count: Some(count), instruction: instruction.into(), answer, worker: None }));
+        let task = Task { count: Some(count), instruction: instruction.into(), threads, answer, worker: None };
+        let started = self.start_thread(new, Some(task));
         let _guard = TaskGuard { direct: self, id: started.thread_id };
         result.await.unwrap_or_else(|_| Err(TaskError::Failed("The task was stopped.".into())))
     }
@@ -833,18 +837,36 @@ impl Direct {
         }
     }
 
-    async fn tools(&self) -> T3Tools {
+    /// T3 Code's tools, as it has them now or last had them.
+    async fn listed(&self) -> Vec<Value> {
         if let Some(connection) = self.t3().connection
             && let Ok(Ok(listed)) = timeout(LISTING, connection.tools()).await
         {
             *self.tools.lock().unwrap() = listed;
         }
-        T3Tools { direct: self.me.clone(), listed: self.tools.lock().unwrap().clone() }
+        self.tools.lock().unwrap().clone()
     }
 
     async fn open(self: Arc<Self>, id: String, is_task: bool) {
-        let tools = if is_task { None } else { Some(self.tools().await) };
-        let lacks_tools = tools.as_ref().is_some_and(|tools| tools.listed.is_empty());
+        let threads = {
+            let state = self.lock();
+            let Some(thread) = state.threads.get(&id) else { return };
+            thread.task.as_ref().map(|task| task.threads)
+        };
+        let direct = self.me.clone();
+        let (tools, lacks_tools): (Option<Arc<dyn Tools>>, bool) = match threads {
+            Some(Threads::None) => (None, false),
+            Some(threads) => {
+                let listed = self.listed().await;
+                let lacks_tools = listed.is_empty();
+                (Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed })), lacks_tools)
+            }
+            None => {
+                let listed = self.listed().await;
+                let lacks_tools = listed.is_empty();
+                (Some(Arc::new(T3Tools { direct, listed })), lacks_tools)
+            }
+        };
         let opening = {
             let state = self.lock();
             let Some(thread) = state.threads.get(&id) else { return };
@@ -854,11 +876,13 @@ impl Direct {
                 is_resuming: saved.has_begun,
                 folder: saved.folder.clone(),
                 model: (&saved.model).into(),
-                tools: tools.map(|tools| Arc::new(tools) as _),
+                tools,
+                is_task,
             }
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
         let opened = match agent {
+            _ if is_task && lacks_tools => Err(Error::new("T3Bot can't reach T3 Code. Open it, and connect it in Settings.")),
             Some(agent) => agent.open(opening).await,
             None => Err(Error::new(format!("{} isn't set up in T3Bot.", opening.model.provider_name))),
         };
@@ -955,7 +979,8 @@ impl Direct {
                         let (this, id, folder) = (self.me.upgrade().unwrap(), id.to_string(), thread.saved.folder.clone());
                         let task = thread.task.as_ref().map(|task| task.instruction.clone());
                         state.keep(tokio::spawn(async move {
-                            let screened = gate.screen(&folder, &request, agent, task.as_deref()).await;
+                            let errand = task.as_deref().map(|instruction| Errand { instruction, is_granted: false });
+                            let screened = gate.screen(&folder, &request, agent, errand).await;
                             this.screened(&id, generation, Open { asked, request, note: None }, screened);
                         }));
                     }
@@ -1086,6 +1111,43 @@ impl Direct {
         state.changed(id);
         self.settle(state, id);
         false
+    }
+
+    /// Whether the task may go on with something T3Bot does for it, which the user let it do in general. One that may not
+    /// ends here, as with any other request. `what` is how the user knows it.
+    pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
+        let stopped = || Error::new("This round was stopped.");
+        let (folder, provider, instruction) = {
+            let state = self.lock();
+            let thread = state.threads.get(id).ok_or_else(stopped)?;
+            let task = thread.task.as_ref().ok_or_else(stopped)?;
+            (thread.saved.folder.clone(), thread.saved.model.provider.clone(), task.instruction.clone())
+        };
+        let gate = self.gate.lock().unwrap().clone();
+        let agent = self.agents.lock().unwrap().get(provider.as_str()).cloned();
+        let screened = match gate.zip(agent) {
+            Some((gate, agent)) => {
+                let errand = Errand { instruction: &instruction, is_granted: true };
+                gate.screen(&folder, &request, agent, Some(errand)).await
+            }
+            None => Screened::Ask(None),
+        };
+        let mut state = self.lock();
+        if !state.threads.contains_key(id) {
+            return Err(stopped());
+        }
+        let error = match screened {
+            Screened::Allow => return Ok(()),
+            Screened::Deny(message) => TaskError::Failed(message),
+            Screened::Ask(note) => TaskError::Approval(approval(what, note.as_deref())),
+        };
+        self.end_task(&mut state, id, Err(error));
+        Err(stopped())
+    }
+
+    /// Fails once the round is over, as what it asked for may take a while.
+    pub(super) fn still_runs(&self, id: &str) -> Result<()> {
+        if self.lock().threads.contains_key(id) { Ok(()) } else { Err(Error::new("This round was stopped.")) }
     }
 
     fn end_task(&self, state: &mut State, id: &str, result: TaskResult) {
@@ -1309,6 +1371,11 @@ fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     }
     thread.is_stopping = false;
     thread.touch();
+}
+
+/// What needs the user's approval, and why.
+fn approval(what: &str, why: Option<&str>) -> String {
+    why.map_or_else(|| what.into(), |why| format!("{what} ({why})"))
 }
 
 fn missing(id: &str) -> Error {

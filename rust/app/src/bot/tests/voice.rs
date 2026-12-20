@@ -1281,6 +1281,7 @@ async fn declining_a_round_delete_keeps_the_paused_round() {
         round: None,
         name: "Watcher".into(),
         source: t3bot_core::rounds::Source::Watched,
+        threads: Default::default(),
         consent: None,
         minutes: 60,
     });
@@ -1352,6 +1353,7 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
         round: Some(round.id.clone()),
         name: round.name.clone(),
         source: Source::Task("Different instruction".into()),
+        threads: Default::default(),
         consent: Some("Claude Code".into()),
         minutes: 120,
     });
