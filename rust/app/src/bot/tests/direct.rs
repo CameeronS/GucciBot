@@ -77,6 +77,13 @@ while IFS= read -r line; do
     count=$((count + 1))
     printf '%s\n' "$line" >> codex.said
     case "$line" in
+    *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
+        says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
+    *'"method":"turn/start"'*'Check the command folder'*)
+        answers 'Checking.' | head -1
+        echo '{"id":77,"method":"item/tool/call","params":{'$thread',"tool":"run_command","arguments":{"command":"pwd"}}}' ;;
+    *'"id":77'*'Exit code 0.'*) answers 'Command succeeded.' | sed '1d' ;;
+    *'"id":77'*) answers 'Command blocked.' | sed '1d' ;;
     *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"turn/start"'*'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
     *'"method":"turn/start"'*'Ask Dashboard for blue'*) answers 'Blue it is.\\n(tell dash)\\nUse blue.' | sed '1d' ;;
@@ -310,7 +317,7 @@ async fn never_allow_refuses_without_asking_anyone() {
     world.submit("Please touch a file");
     world.wait("the answer", |view| view.can_submit() && last(view).starts_with("The command was refused")).await;
     assert!(world.views()[seen..].iter().all(|view| view.agents.approvals.is_empty()));
-    assert!(answered(&world, "deny")[0].contains("Settings → Computer"));
+    assert!(answered(&world, "deny")[0].contains("Read-only mode"));
     assert!(!world.read("claude.log").contains("--json-schema"));
 }
 
@@ -458,7 +465,7 @@ async fn codex_picks_up_the_newest_tool_once_and_keeps_the_old_chat() {
     let thread = before.roster.current().thread.as_ref().unwrap();
     world.bot = None;
     let file = format!("support/direct/{thread}.json");
-    let old = world.read(&file).replace("use_skill", "legacy").replace("You are GucciBot", "You are T3Bot");
+    let old = world.read(&file).replace("run_command", "legacy");
     write(world.folder.path().join(&file), old);
     write(world.folder.path().join("codex.said"), "");
     world.open();
@@ -467,7 +474,7 @@ async fn codex_picks_up_the_newest_tool_once_and_keeps_the_old_chat() {
     let after = world.say("green boat").await;
     assert_eq!(texts(&after), ["violet kite", "Codex here.", "green boat", "Codex here."]);
     let sent = world.read("codex.said");
-    assert!(sent.lines().any(|line| line.contains("thread/start") && line.contains("use_skill")));
+    assert!(sent.lines().any(|line| line.contains("thread/start") && line.contains("run_command") && line.contains("use_skill")));
     assert!(sent.lines().any(|line| line.contains("green boat") && line.contains("violet kite")));
     world.open();
     let again = world.wait("reopened", View::can_submit).await;
@@ -897,6 +904,7 @@ async fn conversations_no_bot_points_to_come_back() {
 
 pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds::Round {
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -1023,7 +1031,7 @@ async fn queued_and_steered_skills_reach_the_bot_too() {
         for words in ["/check Ask Dashboard for blue", "/check later"] {
             let sent = said.lines().find(|line| line.contains(&format!(r#"" {words}\n\n[Typed message]"#)));
             let sent = sent.filter(|line| line.contains("Shared instructions.")).expect(&said);
-            assert_eq!(sent.contains("Shell commands can’t run here"), runner == Runner::Codex, "{sent}");
+            assert_eq!(sent.contains("run_command"), runner == Runner::Codex, "{sent}");
         }
     }
 }
@@ -1410,7 +1418,7 @@ async fn never_allow_stops_a_round_without_a_check_or_an_approval() {
     world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
     let task = add_task(&world, "Please touch a file").await;
     world.act(Act::RunRound { id: "first".into(), round: task.id });
-    let view = world.wait("denied", |v| v.roster.current().rounds[0].result.contains("Settings → Computer")).await;
+    let view = world.wait("denied", |v| v.roster.current().rounds[0].result.contains("Read-only mode")).await;
     assert!(view.roster.current().rounds[0].paused);
     assert!(answered(&world, "allow").is_empty() && view.agents.approvals.is_empty());
     assert!(world.read("claude.question").is_empty());
@@ -1423,6 +1431,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     for consent in [None, Some("Codex".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
+            access: Default::default(),
             vault: None,
             id: "first".into(),
             round: None,
@@ -1524,6 +1533,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
     }
     judge(world, "allow", None, None);
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -1562,7 +1572,7 @@ async fn a_round_continues_a_stopped_thread_once_with_the_access_the_user_confir
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ask_first_rule_or_never_allow_stops_a_round_from_continuing_a_thread() {
-    for (never, result) in [(false, "Ask before continuing threads"), (true, "Settings → Computer")] {
+    for (never, result) in [(false, "Ask before continuing threads"), (true, "Read-only mode")] {
         let world = world().await;
         let round = round_for_threads(&world, Threads::Continue).await;
         if never {
@@ -1611,6 +1621,7 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
     let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
     judge(world, "ask", None, None);
     world.act(Act::SaveRound {
+        access: Default::default(),
         id: "first".into(),
         round: None,
         name: "Service status".into(),
@@ -1702,7 +1713,7 @@ async fn a_vault_grant_cannot_move_or_change_and_never_allow_wins() {
     judge(&world, "block", None, None);
     assert!(run_again(&world, &round.id, "It only makes an empty file.").await.paused);
     world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
-    assert!(run_again(&world, &round.id, "Settings → Computer").await.paused);
+    assert!(run_again(&world, &round.id, "Read-only mode").await.paused);
     let mut settings = saved(&world);
     settings["bots"]["bots"][0]["rounds"][0]["vault"] = json!(changed);
     write(world.folder.path().join("support/settings.json"), settings.to_string());
@@ -1826,4 +1837,71 @@ async fn antigravity_vault_round_waits_before_fetching() {
     assert!(asked.always.is_none());
     decide(&world, &asked, Answer::Deny);
     world.wait("round paused", |v| v.roster.current().rounds[0].paused && v.running_rounds.is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_chat() {
+    let mut world = world().await;
+    run_with(&world, Runner::Codex).await;
+    write(world.folder.path().join("home/.agents/skills/check/SKILL.md"), "Check the command folder");
+    world.act(Act::ChooseBotComputer { id: "first".into(), computer: Some(Computer::NeverAllow) });
+    assert_eq!(last(&world.say("/check").await), "Command blocked.");
+    let folder = world.folder.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let access = guccibot_core::rounds::RoundAccess {
+        computer: Some(Computer::FullAccess),
+        folder: Some(folder.display().to_string()),
+        skip_approval: true,
+        publish: false,
+    };
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Check".into(),
+        source: guccibot_core::rounds::Source::Task("/check".into()),
+        threads: Threads::None,
+        vault: None,
+        consent: Some("Codex".into()),
+        minutes: 60,
+        access: access.clone(),
+    });
+    let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
+    world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
+    let view = world.wait("report", |v| !v.round_history.is_empty()).await;
+    assert!(view.round_history[0].result.contains("Command succeeded."), "{:?}", view.round_history);
+    let said = world.read("codex.said");
+    assert!(
+        said.lines()
+            .any(|line| line.contains("Exit code 0.") && line.contains(&folder.canonicalize().unwrap().display().to_string())),
+        "{said}"
+    );
+    assert!(world.views().iter().all(|v| v.agents.approvals.is_empty()));
+    world.open();
+    let view = world.wait("restored", |v| v.can_submit() && !v.round_history.is_empty()).await;
+    assert_eq!(view.roster.current().computer, Some(Computer::NeverAllow));
+    assert_eq!(view.roster.current().rounds[0].access, access);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Check".into(),
+        source: guccibot_core::rounds::Source::Task("Check the command folder".into()),
+        threads: Threads::None,
+        vault: None,
+        consent: Some("Codex".into()),
+        minutes: 60,
+        access: guccibot_core::rounds::RoundAccess { skip_approval: true, ..Default::default() },
+    });
+    let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
+    world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
+    let view = world.wait("report", |v| !v.round_history.is_empty()).await;
+    assert!(view.roster.current().rounds[0].paused);
+    assert!(view.round_history[0].result.contains("approval"));
+    assert!(!world.read("codex.said").contains("Exit code 0."));
+    assert!(world.views().iter().all(|v| v.agents.approvals.is_empty()));
 }

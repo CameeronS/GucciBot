@@ -424,6 +424,7 @@ pub struct View {
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
     pub launch_at_login: bool,
+    pub round_history: Vec<RoundReport>,
     pub running_rounds: std::collections::HashSet<String>,
     pub remote_bots: Vec<String>,
     pub speaks_up: bool,
@@ -514,6 +515,7 @@ impl View {
             speed: Speed::NORMAL,
             launch_at_login: false,
             remote_bots: vec![],
+            round_history: Vec::new(),
             running_rounds: Default::default(),
             speaks_up: true,
             shows_in_tray: true,
@@ -727,8 +729,16 @@ impl Icon {
 }
 
 /// What the page knows about a bot.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RoundReport {
+    pub when: String,
+    pub task: String,
+    pub result: String,
+}
+
 #[derive(Serialize)]
 struct Bot<'a> {
+    computer: Option<guccibot_core::permissions::Computer>,
     id: &'a str,
     name: &'a str,
     tag: &'a Tag,
@@ -788,12 +798,13 @@ impl Serialize for View {
                 activity: self.activity_of(it),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
+                computer: it.computer,
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 49 } else { 46 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 50 } else { 47 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -808,6 +819,7 @@ impl Serialize for View {
         view.serialize_field("lines", &self.lines)?;
         view.serialize_field("glance", &self.glance)?;
         view.serialize_field("problem", &self.problem)?;
+        view.serialize_field("roundHistory", &self.round_history)?;
         view.serialize_field("runningRounds", &self.running_rounds)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("groups", self.roster.groups())?;
@@ -861,6 +873,8 @@ pub enum Act {
         enabled: bool,
     },
     SaveRound {
+        #[serde(default)]
+        access: guccibot_core::rounds::RoundAccess,
         id: String,
         round: Option<String>,
         name: String,
@@ -1090,6 +1104,11 @@ pub enum Act {
         thread: String,
         request: String,
         answer: Answer,
+    },
+    #[cfg(feature = "direct")]
+    ChooseBotComputer {
+        id: String,
+        computer: Option<Computer>,
     },
     #[cfg(feature = "direct")]
     ChooseComputer {

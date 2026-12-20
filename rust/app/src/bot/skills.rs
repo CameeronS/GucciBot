@@ -16,8 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::permissions::Policy;
 use super::{Bot, Bots, RoundSkill, State, elsewhere};
 
-const NO_SHELL: &str = "\n\nShell commands can’t run here, because you run with Codex. If the skill needs one, stop and tell \
-    the user to choose Claude Code or Gemini (Antigravity) under Run bots with in Settings.";
+const MANAGED_SHELL: &str = "\n\nFor shell commands, use GucciBot's run_command tool. Use run_with_secrets for Vault secrets.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Saved {
@@ -162,7 +161,7 @@ impl Shelf {
             }
             format!("\n\nUse the skill in {}:\n{body}", file.display())
         };
-        let note = if self.runner == Some("Codex") { NO_SHELL } else { "" };
+        let note = if self.runner == Some("Codex") { MANAGED_SHELL } else { "" };
         Ok(Some(Skill { name: name.into(), text: format!("{note}{text}") }))
     }
 }

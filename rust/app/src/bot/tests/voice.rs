@@ -1350,6 +1350,7 @@ async fn rounds_by_voice_need_a_yes_and_never_send_a_turn() {
 async fn declining_a_round_delete_keeps_the_paused_round() {
     let world = World::start(|_, _| done("unexpected")).await;
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -1425,6 +1426,7 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
     world.tell("Waffle run the free-disk-space round now.").await;
     world.see("run readback", |v| is_listening(v) && last(v).contains("once now")).await;
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "w".into(),
         round: Some(round.id.clone()),
