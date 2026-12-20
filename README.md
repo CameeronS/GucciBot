@@ -67,6 +67,7 @@ reopen T3Bot when you want to use voice.
 - **Type a message** and press Return to send. Shift-Return adds a line. T3Bot reads replies and news
   aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
   the hotkey. Unsent drafts stay with their bot while you switch.
+  With bots on Claude Code or Codex, type `/` to pick one of your skills and run it.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.

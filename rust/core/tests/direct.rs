@@ -812,7 +812,8 @@ async fn a_steer_follows_the_agents_leftover_turn_even_between_reads() {
         let (send, mut steers) = mpsc::unbounded_channel();
         let ask = bot.ask_steerable("First", &first, Context::default(), &mut steers, |event| {
             if event == Event::CanSteer(true) {
-                send.send(Steer { id: "two".into(), text: "Second".into(), input: second.clone(), contact: None }).unwrap();
+                send.send(Steer { id: "two".into(), text: "Second".into(), input: second.clone(), contact: None, skill: None })
+                    .unwrap();
             }
         });
         let answer = async {
