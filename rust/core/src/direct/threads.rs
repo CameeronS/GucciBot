@@ -21,7 +21,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Agent, Command, Ending, Gate, Happening, Opening, Reply, Request, Session, tools::T3Tools};
+use super::{
+    Agent, Command, DECLINED, Ending, Gate, Happening, Opening, Reply, Request, Secrets, Session, secrets, tools::T3Tools,
+};
 use crate::{
     Error, Result,
     brain::{Counter, lesson_for_retry, user_words},
@@ -66,6 +68,8 @@ pub struct Direct {
     agents: Mutex<HashMap<&'static str, Arc<dyn Agent>>>,
     /// What every request goes through before the user sees it, if anything.
     gate: Mutex<Option<Arc<dyn Gate>>>,
+    /// Where `run_with_secrets` gets them, if there's a Vault.
+    secrets: Mutex<Option<Arc<dyn Secrets>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -128,6 +132,28 @@ impl Drop for TaskGuard<'_> {
     }
 }
 
+/// One `run_with_secrets`. Once it's done or given up on, its request and command go with it.
+struct Lending<'a> {
+    direct: &'a Direct,
+    thread: String,
+    request: String,
+}
+
+impl Drop for Lending<'_> {
+    fn drop(&mut self) {
+        let mut state = self.direct.lock();
+        let Some(thread) = state.threads.get_mut(&self.thread) else { return };
+        let was_asked = thread.answers.remove(&self.request).is_some();
+        thread.requests.retain(|open| open.request.id != self.request);
+        if let Some(run) = thread.runs.remove(&self.request) {
+            run.abort();
+        }
+        if was_asked {
+            state.changed(&self.thread);
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     threads: HashMap<String, Thread>,
@@ -155,6 +181,10 @@ struct Thread {
     requests: Vec<Open>,
     /// The ids of the requests the gate is still deciding about. The user doesn't see them yet.
     screening: HashSet<String>,
+    /// What each `run_with_secrets` waits for the user to answer, by its request.
+    answers: HashMap<String, oneshot::Sender<Reply>>,
+    /// The commands `run_with_secrets` runs, which end with the turn.
+    runs: HashMap<String, AbortHandle>,
     background: usize,
     is_stopping: bool,
     /// Whether it got words during the turn, which it may take up in a turn of their own once this one ends.
@@ -277,6 +307,8 @@ impl Thread {
             queue: VecDeque::new(),
             requests: vec![],
             screening: HashSet::new(),
+            answers: HashMap::new(),
+            runs: HashMap::new(),
             background: 0,
             is_stopping: false,
             has_said_more: false,
@@ -488,6 +520,7 @@ impl Direct {
         Arc::new_cyclic(|me| Self {
             agents: Mutex::default(),
             gate: Mutex::default(),
+            secrets: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -507,6 +540,11 @@ impl Direct {
     /// Has every request from now on go through this first.
     pub fn use_gate(&self, gate: Arc<dyn Gate>) {
         *self.gate.lock().unwrap() = Some(gate);
+    }
+
+    /// Has bots' chats offer `run_with_secrets` from the next time their program opens.
+    pub fn use_secrets(&self, secrets: Arc<dyn Secrets>) {
+        *self.secrets.lock().unwrap() = Some(secrets);
     }
 
     /// Reaches T3 Code over this connection from now on, or without one.
@@ -615,10 +653,14 @@ impl Direct {
         let found = state.thread(thread)?;
         let index = found.requests.iter().position(|open| open.request.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
-        let Program::Open { commands, .. } = &found.program else {
-            return Err(Error::new("That request is no longer open."));
-        };
-        _ = commands.send(Command::Reply { request: request.into(), reply });
+        if let Some(answer) = found.answers.remove(request) {
+            _ = answer.send(reply);
+        } else {
+            let Program::Open { commands, .. } = &found.program else {
+                return Err(Error::new("That request is no longer open."));
+            };
+            _ = commands.send(Command::Reply { request: request.into(), reply });
+        }
         found.requests.remove(index);
         state.changed(thread);
         self.settle(&mut state, thread);
@@ -642,6 +684,7 @@ impl Direct {
                 thread.program = Program::Closed;
                 thread.outbox.clear();
                 thread.queue.clear();
+                stop_runs(thread);
                 thread.requests.clear();
                 thread.screening.clear();
                 thread.background = 0;
@@ -833,17 +876,18 @@ impl Direct {
         }
     }
 
-    async fn tools(&self) -> T3Tools {
+    async fn tools(&self, thread: &str) -> T3Tools {
         if let Some(connection) = self.t3().connection
             && let Ok(Ok(listed)) = timeout(LISTING, connection.tools()).await
         {
             *self.tools.lock().unwrap() = listed;
         }
-        T3Tools { direct: self.me.clone(), listed: self.tools.lock().unwrap().clone() }
+        let (listed, has_vault) = (self.tools.lock().unwrap().clone(), self.secrets.lock().unwrap().is_some());
+        T3Tools { direct: self.me.clone(), listed, thread: thread.into(), has_vault }
     }
 
     async fn open(self: Arc<Self>, id: String, is_task: bool) {
-        let tools = if is_task { None } else { Some(self.tools().await) };
+        let tools = if is_task { None } else { Some(self.tools(&id).await) };
         let lacks_tools = tools.as_ref().is_some_and(|tools| tools.listed.is_empty());
         let opening = {
             let state = self.lock();
@@ -990,6 +1034,7 @@ impl Direct {
             }
             Happening::Gone(reason) => {
                 thread.program = Program::Closed;
+                stop_runs(thread);
                 thread.requests.clear();
                 thread.screening.clear();
                 (thread.background, thread.has_said_more, thread.awaits_leftover) = (0, false, false);
@@ -1033,6 +1078,74 @@ impl Direct {
         self.settle(&mut state, id);
     }
 
+    /// A bot's `run_with_secrets`. What it returns is what the bot gets back.
+    pub(super) async fn run_with_secrets(&self, id: &str, arguments: Value) -> Result<Value> {
+        let secrets = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("T3Bot has no Vault here."))?;
+        let folder = self.state.lock().unwrap().threads.get(id).map(|thread| thread.saved.folder.clone());
+        let folder = folder.ok_or_else(|| missing(id))?;
+        let names = from_vault(&secrets, &folder, |secrets, folder| secrets.names(folder)).await?;
+        let Some(run) = secrets::Run::read(&arguments, &folder)? else { return Ok(said(&secrets::listed(&names))) };
+        if let Some(name) = run.secrets().iter().find(|name| !names.contains(name)) {
+            return Err(Error::new(format!("There's no {name} in the Vault. Ask the user for it with (secret {name}: why).")));
+        }
+        let wanted: Vec<_> = run.secrets().iter().map(|name| name.as_str()).collect();
+        let wanted = wanted.join(", ");
+        let lending = Lending { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
+        log::info!("A bot asks to run a command with {wanted} from the Vault");
+        if let Reply::Deny(why) = self.ask(id, run.request(lending.request.clone())).await? {
+            return Err(Error::new(why));
+        }
+        let names = run.secrets().to_vec();
+        let lent = from_vault(&secrets, &folder, move |secrets, folder| secrets.lend(folder, &names)).await?;
+        log::info!("A bot runs a command with {wanted} from the Vault");
+        let running = tokio::spawn(run.carry_out(lent));
+        {
+            let mut state = self.lock();
+            let thread = state.thread(id)?;
+            // The turn may have stopped since the user's answer.
+            if thread.is_stopping || !matches!(thread.program, Program::Open { .. }) {
+                running.abort();
+            }
+            thread.runs.insert(lending.request.clone(), running.abort_handle());
+        }
+        let output = running.await.map_err(|_| Error::new("The command was stopped with the turn."))?;
+        Ok(said(&output))
+    }
+
+    /// The gate, and then the user, decide about a request of T3Bot's own. Whatever the gate would let through, the
+    /// user is asked about all the same, and only once.
+    async fn ask(&self, id: &str, request: Request) -> Result<Reply> {
+        let (gate, agent, folder) = {
+            let state = self.state.lock().unwrap();
+            let thread = state.threads.get(id).ok_or_else(|| missing(id))?;
+            let agent = self.agents.lock().unwrap().get(thread.saved.model.provider.as_str()).cloned();
+            (self.gate.lock().unwrap().clone(), agent, thread.saved.folder.clone())
+        };
+        let screened = match gate.zip(agent) {
+            Some((gate, agent)) => gate.screen(&folder, &request, agent, None).await,
+            None => Screened::Ask(None),
+        };
+        let note = match screened {
+            Screened::Deny(why) => return Ok(Reply::Deny(why)),
+            Screened::Allow => None,
+            Screened::Ask(note) => note,
+        };
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.lock();
+            let asked = state.next();
+            let thread = state.thread(id)?;
+            if !matches!(thread.program, Program::Open { .. }) {
+                return Err(Error::new("The agent stopped."));
+            }
+            thread.answers.insert(request.id.clone(), answer);
+            thread.requests.push(Open { asked, request, note });
+            state.changed(id);
+            self.settle(&mut state, id);
+        }
+        answered.await.map_err(|_| Error::new(DECLINED))
+    }
+
     /// Something in the background is done, or the agent took up a message after its turn.
     fn began_by_itself(&self, state: &mut State, id: &str) {
         let since = state.next();
@@ -1071,6 +1184,11 @@ impl Direct {
 
     /// Stops the active run. Whether it's still going until the program says it stopped.
     fn stop(&self, state: &mut State, id: &str) -> bool {
+        let thread = state.threads.get_mut(id).unwrap();
+        if !thread.answers.is_empty() || !thread.runs.is_empty() {
+            stop_runs(thread);
+            state.changed(id);
+        }
         let thread = state.threads.get_mut(id).unwrap();
         let is_said = thread.active().is_some_and(|run| run.status == RUNNING);
         if let (Program::Open { commands, .. }, true) = (&thread.program, is_said) {
@@ -1296,6 +1414,13 @@ impl Provider for Direct {
     }
 }
 
+/// Ends what `run_with_secrets` runs in the thread, and takes back what it asks.
+fn stop_runs(thread: &mut Thread) {
+    let asked: Vec<_> = thread.answers.drain().map(|(request, _)| request).collect();
+    thread.requests.retain(|open| !asked.contains(&open.request.id));
+    thread.runs.drain().for_each(|(_, run)| run.abort());
+}
+
 /// Ends the active run, if there is one. The agent may have said the problem already, and it's shown once.
 fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     let Some(run) = thread.active() else { return };
@@ -1309,6 +1434,21 @@ fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     }
     thread.is_stopping = false;
     thread.touch();
+}
+
+/// Asks the Vault away from the async threads, as the system may take a while.
+async fn from_vault<T: Send + 'static>(
+    secrets: &Arc<dyn Secrets>, folder: &Path,
+    ask: impl FnOnce(&dyn Secrets, &Path) -> std::result::Result<T, String> + Send + 'static,
+) -> Result<T> {
+    let (secrets, folder) = (secrets.clone(), folder.to_path_buf());
+    let asked = tokio::task::spawn_blocking(move || ask(&*secrets, &folder)).await;
+    asked.map_err(|_| Error::new("T3Bot couldn't reach the Vault."))?.map_err(Error::new)
+}
+
+/// A tool's result that's only text.
+fn said(text: &str) -> Value {
+    serde_json::json!({"content": [{"type": "text", "text": text}]})
 }
 
 fn missing(id: &str) -> Error {

@@ -21,12 +21,13 @@ use t3bot_core::{
     client::{Snapshot, Started, T3Client},
     connection::Mode,
     direct::{
-        Agent, Command, DECLINED, Ending, Found, Gate, Happening, Opening, Reply, Request, Session,
-        threads::{Direct, Limits, TaskError},
+        Agent, Command, DECLINED, Ending, Found, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
+        threads::{Direct, Limits, TaskError, Waiting},
     },
     orders::ThreadRef,
     permissions::Screened,
     provider::{NewThread, Provider},
+    vault::{Secret, SecretName},
 };
 use tempfile::TempDir;
 use tokio::{
@@ -34,6 +35,7 @@ use tokio::{
         Notify,
         mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
     },
+    task::JoinHandle,
     time::timeout,
 };
 
@@ -1079,4 +1081,184 @@ async fn tasks_in_the_same_bot_folder_take_turns() {
     next.text("two", "Second");
     next.says(Happening::Finished(Ending::Completed));
     assert_eq!(second.await, Ok("Second".into()));
+}
+
+// MARK: The Vault
+
+const FAKE: &str = "t3bot-fake-secret-9f2c";
+const TEAM: &str = "Bots on a team can't use the Vault.";
+
+/// Has one secret, TOKEN, for the bot in the project, unless that's on a team.
+#[derive(Default)]
+struct Vault {
+    is_team: AtomicBool,
+}
+
+impl Secrets for Vault {
+    fn names(&self, folder: &Path) -> std::result::Result<Vec<SecretName>, String> {
+        assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
+        if self.is_team.load(SeqCst) {
+            return Err(TEAM.into());
+        }
+        Ok(vec![SecretName::parse("TOKEN").unwrap()])
+    }
+
+    fn lend(&self, folder: &Path, names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String> {
+        self.names(folder)?;
+        Ok(names.iter().map(|name| (name.clone(), Secret::new(FAKE.into()))).collect())
+    }
+}
+
+/// Always decides the same.
+struct Says(Screened);
+
+impl Gate for Says {
+    fn screen<'a>(&'a self, _: &'a Path, _: &'a Request, _: Arc<dyn Agent>, _: Option<&'a str>) -> BoxFuture<'a, Screened> {
+        async { self.0.clone() }.boxed()
+    }
+}
+
+/// A bot busy with a turn, which can use the Vault, and the gate it goes through.
+async fn with_vault(gate: Screened) -> (Setup, Arc<Vault>, Started, Program) {
+    let mut setup = Setup::usual();
+    let vault = Arc::new(Vault::default());
+    setup.direct.use_gate(Arc::new(Says(gate)));
+    setup.direct.use_secrets(vault.clone());
+    let (started, program) = setup.busy().await;
+    (setup, vault, started, program)
+}
+
+/// The same command for this computer's shell: `sh` on a Mac, PowerShell on Windows.
+fn shell<'a>(sh: &'a str, powershell: &'a str) -> &'a str {
+    if cfg!(windows) { powershell } else { sh }
+}
+
+/// Calls the tool as the agent does, without waiting for it.
+fn run_with_secrets(program: &Program, arguments: Value) -> JoinHandle<Result<Value>> {
+    let tools = program.opening.tools.clone().unwrap();
+    tokio::spawn(async move { tools.call("run_with_secrets", arguments).await })
+}
+
+async fn called(call: JoinHandle<Result<Value>>) -> Result<String> {
+    let result = timeout(Duration::from_secs(60), call).await.expect("the call to end").unwrap()?;
+    Ok(result["content"][0]["text"].as_str().unwrap().into())
+}
+
+/// The request the user sees, once they see one.
+async fn asked(direct: &Direct) -> Waiting {
+    let waited = timeout(PATIENCE, async {
+        loop {
+            if let Some(waiting) = direct.waiting().pop() {
+                return waiting;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    waited.await.expect("the user to be asked")
+}
+
+#[tokio::test]
+async fn a_command_uses_a_secret_the_bot_never_sees_once_the_user_allows_it() {
+    let (setup, _, started, program) = with_vault(Screened::Allow).await;
+    assert_eq!(names(&program).last().map(String::as_str), Some("run_with_secrets"));
+    let listed = called(run_with_secrets(&program, json!({}))).await.unwrap();
+    assert_eq!(listed, "The Vault has TOKEN.");
+
+    let command = shell(
+        r#"echo "token $TOKEN"; echo "$TOKEN" >&2; ps -o args= -p $$ > argv"#,
+        r#""token $env:TOKEN"; [Console]::Error.WriteLine($env:TOKEN); (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").CommandLine | Set-Content argv"#,
+    );
+    let call = run_with_secrets(&program, json!({"command": command, "secrets": ["TOKEN"]}));
+    let waiting = asked(&setup.direct).await;
+    let input = &waiting.request.input;
+    assert_eq!(
+        (waiting.request.tool.as_str(), &input["command"], &input["secrets"]),
+        (RUN_WITH_SECRETS, &json!(command), &json!(["TOKEN"]))
+    );
+    assert_eq!(input["folder"], json!(setup.project));
+    assert_eq!(waiting.note, None, "the gate let it through, and the user is asked all the same");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!setup.project.join("argv").exists(), "nothing runs before the user allows it");
+
+    setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
+    let said = called(call).await.unwrap();
+    assert!(said.starts_with("Exit code 0.") && said.contains("token [secret TOKEN]"), "{said}");
+    assert_eq!(said.matches("[secret TOKEN]").count(), 2, "from both outputs: {said}");
+    assert!(!said.contains(FAKE), "{said}");
+    let argv = fs::read_to_string(setup.project.join("argv")).unwrap();
+    assert!(!argv.trim().is_empty() && !argv.contains(FAKE), "only the reference is on the command line: {argv}");
+    assert!(setup.direct.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_runs_when_the_user_or_the_gate_says_no() {
+    let (setup, _, started, program) = with_vault(Screened::Ask(Some("Your rule “Ask first”".into()))).await;
+    let touch = json!({"command": shell("touch ran", "New-Item ran"), "secrets": ["TOKEN"]});
+    let call = run_with_secrets(&program, touch.clone());
+    let waiting = asked(&setup.direct).await;
+    assert_eq!(waiting.note.as_deref(), Some("Your rule “Ask first”"));
+    setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Deny("The user denied this.".into())).unwrap();
+    assert_eq!(called(call).await, Err(Error::new("The user denied this.")));
+
+    setup.direct.use_gate(Arc::new(Says(Screened::Deny("No.".into()))));
+    assert_eq!(called(run_with_secrets(&program, touch)).await, Err(Error::new("No.")));
+    assert!(setup.direct.waiting().is_empty());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!setup.project.join("ran").exists());
+}
+
+#[tokio::test]
+async fn a_bot_on_a_team_has_no_vault_even_when_it_joined_while_asking() {
+    let (setup, vault, started, program) = with_vault(Screened::Ask(None)).await;
+    let touch = json!({"command": shell("touch ran", "New-Item ran"), "secrets": ["TOKEN"]});
+    vault.is_team.store(true, SeqCst);
+    assert_eq!(called(run_with_secrets(&program, json!({}))).await, Err(Error::new(TEAM)));
+    assert_eq!(called(run_with_secrets(&program, touch.clone())).await, Err(Error::new(TEAM)));
+    assert!(setup.direct.waiting().is_empty(), "nobody is asked");
+
+    vault.is_team.store(false, SeqCst);
+    let call = run_with_secrets(&program, touch);
+    let waiting = asked(&setup.direct).await;
+    vault.is_team.store(true, SeqCst);
+    setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
+    assert_eq!(called(call).await, Err(Error::new(TEAM)));
+    let missing = json!({"command": "deploy", "secrets": ["OTHER"]});
+    vault.is_team.store(false, SeqCst);
+    assert!(called(run_with_secrets(&program, missing)).await.unwrap_err().to_string().contains("There's no OTHER"));
+    assert!(!setup.project.join("ran").exists());
+}
+
+#[tokio::test]
+async fn stopping_the_turn_takes_back_the_question() {
+    let (setup, _, started, program) = with_vault(Screened::Ask(None)).await;
+    let call = run_with_secrets(&program, json!({"command": shell("touch ran", "New-Item ran"), "secrets": ["TOKEN"]}));
+    asked(&setup.direct).await;
+    setup.direct.interrupt(&started.thread_id);
+    assert_eq!(called(call).await, Err(Error::new(DECLINED)));
+    assert!(setup.direct.waiting().is_empty());
+    assert!(!setup.project.join("ran").exists());
+}
+
+#[tokio::test]
+async fn stopping_the_turn_ends_the_command() {
+    let (setup, _, started, program) = with_vault(Screened::Ask(None)).await;
+    let slow = shell("sleep 20; touch late", "Start-Sleep 20; New-Item late");
+    let call = run_with_secrets(&program, json!({"command": slow, "secrets": ["TOKEN"]}));
+    let waiting = asked(&setup.direct).await;
+    setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    setup.direct.interrupt(&started.thread_id);
+    let stopped = timeout(PATIENCE, called(call)).await.expect("it ends at once");
+    assert_eq!(stopped, Err(Error::new("The command was stopped with the turn.")));
+}
+
+#[tokio::test]
+async fn a_command_that_takes_too_long_is_stopped() {
+    let (setup, _, started, program) = with_vault(Screened::Ask(None)).await;
+    let slow = shell("echo started; sleep 20", "'started'; Start-Sleep 20");
+    let call = run_with_secrets(&program, json!({"command": slow, "secrets": ["TOKEN"], "timeout_seconds": 3}));
+    let waiting = asked(&setup.direct).await;
+    setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
+    let said = called(call).await.unwrap();
+    assert!(said.starts_with("It took longer than 3 seconds, so T3Bot stopped it.") && said.contains("started"), "{said}");
 }

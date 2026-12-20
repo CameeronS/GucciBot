@@ -2,11 +2,13 @@
 //! T3 Code's. The `direct` feature has all of it, and is on unless a build leaves it out.
 //!
 //! An `Agent` knows one command-line tool and turns what it writes into `Happening`s. `threads::Direct` is the
-//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code.
+//! provider: it keeps the conversations, and knows nothing of any one tool. `tools::T3Tools` lets a bot use T3 Code,
+//! and `secrets` the Vault.
 
 pub mod claude;
 pub mod codex;
 mod program;
+mod secrets;
 pub mod threads;
 mod tools;
 
@@ -20,8 +22,15 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use program::search_path;
+pub use secrets::RUN_WITH_SECRETS;
 
-use crate::{Result, brain_model::BrainModel, chat_image::ChatImage, permissions::Screened};
+use crate::{
+    Result,
+    brain_model::BrainModel,
+    chat_image::ChatImage,
+    permissions::Screened,
+    vault::{Secret, SecretName},
+};
 
 /// What the user knows the agent of this provider by.
 pub fn known_as(provider: &str) -> &str {
@@ -56,6 +65,15 @@ pub trait Gate: Send + Sync {
     fn screen<'a>(
         &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, task: Option<&'a str>,
     ) -> BoxFuture<'a, Screened>;
+}
+
+/// Lends a bot the user's secrets for one command, which it names and never sees. See `vault`.
+pub trait Secrets: Send + Sync {
+    /// The names the bot in this folder may use, or why it may use none. It may wait for the system.
+    fn names(&self, folder: &Path) -> std::result::Result<Vec<SecretName>, String>;
+
+    /// The values for one run the user allowed, or why there are none.
+    fn lend(&self, folder: &Path, names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
