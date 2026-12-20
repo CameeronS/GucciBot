@@ -74,7 +74,8 @@ nav .bot + .bot { margin-top: 3px; }
 nav .bot { position: relative; }
 nav .identity { flex: 1; min-width: 0; container-type: inline-size; }
 nav .bot .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-nav [data-activity] .name { display: block; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
+nav :is([data-activity], .identity:has(.bot-tag, input)) .name { display: block; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
+.bot-tag { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 500; line-height: 14px; color: var(--quiet); }
 nav [data-activity] .identity:has(~ .unread) .name { padding-right: 14px; }
 nav [data-activity] .unread { position: absolute; top: 10px; right: 9px; }
 nav .team [data-activity] .unread { right: 6px; }
@@ -113,7 +114,8 @@ nav .team .heading { padding-left: 1px; }
 .heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .heading > .icon { margin: 0 1px; opacity: .8; }
 .heading.current strong { color: var(--accent); }
-.heading input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--primary); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+.heading input, nav .identity input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--primary); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+nav .identity input { display: block; width: calc(100% + 8px); font-size: 12px; font-weight: 500; }
 nav section p { padding: 3px 9px 8px 27px; font-size: 12px; color: var(--quiet); }
 /* Bots picked to move together. */
 .chosen-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; margin-bottom: 4px; padding: 0 2px 0 9px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--selected); }

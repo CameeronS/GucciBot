@@ -74,6 +74,19 @@ fn orders_are_split_from_what_is_said() {
     assert_eq!(read("(not for me)", true), said("(not for me)", vec![]));
 }
 
+#[test]
+fn a_sidebar_tag_can_be_set_and_cleared_without_saying_the_order() {
+    let instructions = brain::instructions("");
+    assert!(instructions.contains("(tag TEXT)") && instructions.contains("(tag)"));
+    assert_eq!(read("(tag Chief of", false), Reply::default());
+    assert_eq!(
+        read("(tag  Chief  of staff )\nDone.", true),
+        said("Done.", vec![Order::Tag("Chief of staff".to_string().into())])
+    );
+    assert_eq!(read("(tag) Gone.", true), said("Gone.", vec![Order::Tag(Default::default())]));
+    assert_eq!(read("(tagged)", true), said("(tagged)", vec![]));
+}
+
 /// The bot used to answer that it can't change its voice.
 #[test]
 fn a_bot_knows_how_to_change_its_voice() {

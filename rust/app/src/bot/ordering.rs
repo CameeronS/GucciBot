@@ -159,6 +159,7 @@ impl Bots {
                         this.keep_an_eye_on(&speaker, thread);
                     }
                     Order::Name(new) => this.rename(&speaker, &new),
+                    Order::Tag(tag) => this.edit(&speaker, |bot| bot.tag = tag),
                     // All at once below, as one question.
                     Order::Delete(name) => doomed.push(name),
                     // Asked about below, after the rest.
@@ -475,7 +476,10 @@ impl Bots {
             _ = self.wake(&receiver.id, &other).await;
             // Anything else needs the user to be there.
             let is_allowed = |order: &&Order| {
-                matches!(order, Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_))
+                matches!(
+                    order,
+                    Order::Watch(_) | Order::Name(_) | Order::Tag(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_)
+                )
             };
             let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
             self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
@@ -529,7 +533,13 @@ impl Bots {
                     Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
                     // Carried out above. The user isn't talking to a thread through this bot.
-                    Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
+                    Order::Watch(_)
+                    | Order::Name(_)
+                    | Order::Tag(_)
+                    | Order::Icon(_)
+                    | Order::Voice(_)
+                    | Order::Speed(_)
+                    | Order::Back => {}
                 }
             }
             if questions.is_empty() {

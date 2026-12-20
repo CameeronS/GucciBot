@@ -13,7 +13,7 @@ use guccibot_core::{
     orders::ThreadRef,
     overview::Contact,
     replies::{Replies, Written},
-    roster::{Appearance, Profile, Roster},
+    roster::{Appearance, Profile, Roster, Tag},
     rules::{Kind as RuleKind, Rule},
     speed::Speed,
     vault::SecretName,
@@ -697,6 +697,7 @@ impl Icon {
 struct Bot<'a> {
     id: &'a str,
     name: &'a str,
+    tag: &'a Tag,
     job: &'a str,
     voice: &'a str,
     /// None follows everyone's speed.
@@ -743,6 +744,7 @@ impl Serialize for View {
             .map(|it| Bot {
                 id: &it.id,
                 name: &it.name,
+                tag: &it.tag,
                 job: &it.job,
                 voice: &it.voice,
                 speed: it.speed,
@@ -911,6 +913,10 @@ pub enum Act {
     Rename {
         id: String,
         name: String,
+    },
+    SetTag {
+        id: String,
+        tag: Tag,
     },
     /// Puts bots on another one's team, or makes them a team with it.
     TeamUp {

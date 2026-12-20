@@ -252,6 +252,10 @@ right-click a bot to move or delete it. You can also say "delete Max and Chef". 
 deletes them only after you say yes. Use the sidebar button beside the window controls to hide or show
 the list. You can still switch bots from the name above the chat when the sidebar is hidden.
 
+Right-click a bot in the sidebar and choose **Add tag** to put a short label like “Chief of staff”
+under its name. Choose **Edit tag** to change it. Press Enter to save, or clear the text and press
+Enter to remove it. A bot can set or clear its own tag. Only you can change its job.
+
 Bots also hand work to each other. Try "ask Max what I can make with eggs and rice". Max works it out
 in the background and the bot you asked tells you the answer. The incoming message appears as a note
 in Max's conversation. They do this by themselves too, without asking you first, when another bot's job fits
