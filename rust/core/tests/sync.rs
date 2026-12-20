@@ -279,6 +279,14 @@ fn rules_go_everywhere_and_the_newer_change_wins() {
     meet(&mut mac, &mut pc);
     assert_eq!(rules_of(&mac, &amy), [("Be brief".into(), true), ("Be kind".into(), true)]);
 
+    // Copied to another bot on one computer, they're with that bot on the other.
+    let bugsy = mac.make("Bugsy", "");
+    meet(&mut mac, &mut pc);
+    let both = pc.roster.get(&amy).unwrap().rules.clone();
+    pc.edit(&bugsy, |bot| assert!(rules::copy(&mut bot.rules, &both, 2)));
+    meet(&mut mac, &mut pc);
+    assert_eq!(rules_of(&mac, &bugsy), rules_of(&mac, &amy));
+
     // Made apart, the later one wins on both, whichever hears first.
     let id = rules[0].id.clone();
     change_rules(&mut mac, &amy, &Change::Remove { rule: id.clone() });

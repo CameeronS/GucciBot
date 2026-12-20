@@ -239,3 +239,49 @@ async fn the_window_changes_rules_and_the_next_message_carries_them() {
     world.say("Hi Waffle").await;
     assert!(world.sent_to("new-1").last().unwrap().contains("1. Be brief"));
 }
+
+#[tokio::test]
+async fn copied_rules_go_along_with_each_bots_next_message() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    for text in ["Never push to main", "Ask before releasing", "Be brief"] {
+        world.act(Act::AddRule { id: "first".into(), text: text.into() });
+    }
+    let view = world.wait("three rules", |view| rules_of(view, "first").len() == 3).await;
+    let rules = rules_of(&view, "first").to_vec();
+    // Waffle has been talked to already, and Zebra hasn't.
+    let talk = async |id: &str, text: &str| {
+        world.act(switch(id));
+        world.wait("the bot", |view| view.roster.current().id == id && view.can_submit()).await;
+        world.say(text).await;
+        world.threads.sent.lock().unwrap().last().unwrap().1.clone()
+    };
+    assert!(!talk("w", "Hi Waffle").await.contains("[Your rules]"));
+
+    let copy = |id: &str, rules: Vec<String>, to: &[&str]| {
+        world.act(Act::CopyRules { id: id.into(), rules, to: to.iter().map(|id| id.to_string()).collect() })
+    };
+    let picked = || vec![rules[1].id.clone(), "gone".into(), rules[0].id.clone()];
+    copy("first", picked(), &["w", "first", "gone", "z"]);
+    let copied = ["Never push to main", "Ask before releasing"];
+    let view = world.wait("the copies", |view| rules_of(view, "z").len() == 2).await;
+    assert_eq!([texts_of(&view, "w"), texts_of(&view, "z")], [copied, copied]);
+    assert_eq!(rules_of(&view, "first"), rules, "the bot they come from keeps its own");
+    let saved: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
+    let saved = saved["bots"]["bots"].as_array().unwrap().iter().map(|bot| bot["rules"].as_array().map_or(0, Vec::len));
+    assert_eq!(saved.collect::<Vec<_>>(), [3, 2, 2, 0]);
+    for (id, text) in [("w", "Hello again"), ("z", "Hi Zebra")] {
+        let sent = talk(id, text).await;
+        assert!(sent.contains("Remember:\n1. Never push to main\n") && sent.contains("\n2. Ask before releasing"), "{sent}");
+    }
+
+    // Again changes nothing, and neither do rules or bots that aren't there.
+    copy("first", picked(), &["w", "z"]);
+    copy("gone", picked(), &["p"]);
+    copy("first", vec!["gone".into()], &["p"]);
+    let now = talk("w", "Still there?").await;
+    assert!(!now.contains("[Your rules]"), "{now}");
+    let after = world.view();
+    for id in ["first", "w", "z", "p"] {
+        assert_eq!(rules_of(&after, id), rules_of(&view, id), "{id}");
+    }
+}

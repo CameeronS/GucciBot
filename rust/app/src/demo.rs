@@ -233,6 +233,14 @@ pub fn shots() -> Vec<Shot> {
         view.roster.current_mut().rules = rules;
         view
     };
+    // One of its rules on its way to others, the first of whom has it already.
+    let copying = |others: &[&str]| {
+        let mut view = demo(Phase::Ready, talk(), "Potato", others);
+        view.roster.current_mut().rules = rules();
+        let first = view.roster.bots()[1].id.clone();
+        view.roster.get_mut(&first).unwrap().rules = rules()[..1].to_vec();
+        view
+    };
     // Potato asked to add a rule, and the app asks the user.
     let proposing = || {
         let question = "Add the rule “Run the tests before every commit”?";
@@ -334,6 +342,8 @@ pub fn shots() -> Vec<Shot> {
     shot("rules-light", "main", USUAL, true, Some("rules"), potato(rules(), talk()));
     shot("rules-small", "main", SMALL, true, Some("rules"), potato(rules(), talk()));
     shot("rules-empty", "main", USUAL, false, Some("rules"), potato(vec![], talk()));
+    shot("rules-copy", "main", USUAL, false, Some("ruleCopy"), copying(&["Chef", "Coach", "Editor"]));
+    shot("rules-copy-small", "main", SMALL, true, Some("ruleCopy"), copying(&many));
     shot("rules-proposal", "main", USUAL, true, None, proposing());
     shot("rules-proposal-dark", "main", USUAL, false, None, proposing());
     shot("rules-proposal-panel", "main", SMALL, false, Some("rules"), proposing());

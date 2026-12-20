@@ -34,7 +34,7 @@ function Main({ view: now, open }) {
   const [appearance, setAppearance] = useState(() => open === "newBot" ? nextAppearance(view.bots) : null);
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
-  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
+  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
   const [settings, setSettings] = useState(open === "settings" || open === "profile");
   // Profile actions always address the bot on the call, even when browsing another chat.
   const shown = settings ? now : view;
@@ -156,7 +156,7 @@ function Main({ view: now, open }) {
         </div>
         <div hidden=${settings}>
           ${isMaking ? html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`
-            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`
+            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} open=${open} suspended=${settings} onClose=${closePanel} />`
             : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
                 suspended=${settings} onSettings=${showSettings} onClose=${closePanel} />`}
         </div>
