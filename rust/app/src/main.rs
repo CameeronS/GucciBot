@@ -190,10 +190,6 @@ fn react(app: &AppHandle, change: Change) {
             follow_recording(&to, view.is_recording());
         }
         Change::Level(level) => _ = to.emit("level", level),
-        Change::Notion(proposal) => {
-            to.state::<notion::Pending>().offer(proposal.clone());
-            _ = to.emit_to("main", "notion-request", proposal);
-        }
         Change::Heard => play_heard(),
         Change::Open(address) => open_link(address),
         Change::Front => windows::show_main(&to, None),
@@ -315,7 +311,6 @@ fn main() {
         .register_uri_scheme_protocol("guccibot", |context, request| {
             pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
         })
-        .manage(notion::Pending::default())
         .invoke_handler(tauri::generate_handler![
             view,
             act,
@@ -340,7 +335,6 @@ fn main() {
             show_microphone_modes,
             notion::notion_status,
             notion::notion_connect,
-            notion::notion_decide,
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,

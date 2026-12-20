@@ -40,6 +40,7 @@ const LOST: &str = "I lost the microphone. Try again.";
 /// Opens and closes the microphone one after the other on a thread of its own, because that can take a while.
 pub struct Microphone {
     asks: mpsc::Sender<Ask>,
+    private_playback: Arc<AtomicUsize>,
     /// The last one, which may be over.
     recording: RefCell<Rc<Recording>>,
     /// When the key was last let go right after it was pressed.
@@ -115,7 +116,7 @@ impl Microphone {
             line.stop_listening();
         };
         thread::Builder::new().name("microphone".into()).spawn(work).expect("a thread for the microphone");
-        Self { asks, recording: RefCell::new(Recording::new(false)), tapped: Cell::default() }
+        Self { asks, private_playback: Arc::default(), recording: RefCell::new(Recording::new(false)), tapped: Cell::default() }
     }
 
     fn now(&self) -> Rc<Recording> {
@@ -133,9 +134,11 @@ impl Microphone {
     async fn open(&self, is_call: bool, recording: Rc<Recording>) -> Result<Sound> {
         let (feed, coming) = queue::unbounded_channel();
         let count = recording.count.clone();
+        let private = self.private_playback.clone();
         let heard = move |sound: &[f32]| {
             count.fetch_add(sound.len(), SeqCst);
-            _ = feed.send(sound.to_vec());
+            // Discard at capture, before queued samples can outlive playback.
+            _ = feed.send(if private.load(SeqCst) == 0 { sound.to_vec() } else { vec![0.0; sound.len()] });
         };
         let (done, result) = oneshot::channel();
         recording.is_open.set(true);
@@ -355,6 +358,20 @@ impl Bots {
 
     pub(super) fn heard_of_reply(&self) -> String {
         self.now().mouth.as_ref().map(|mouth| mouth.heard_of_reply()).unwrap_or_default()
+    }
+
+    #[cfg(feature = "direct")]
+    pub(super) fn say_private(self: &Rc<Self>, words: &str) {
+        let Ok(mouth) = self.now().mouth.clone() else { return };
+        let playing = self.microphone.private_playback.clone();
+        playing.fetch_add(1, SeqCst);
+        mouth.say_private(words);
+        self.spawn(async move {
+            mouth.finish().await;
+            // Allow the speaker and microphone buffers to drain.
+            sleep(Duration::from_millis(200)).await;
+            playing.fetch_sub(1, SeqCst);
+        });
     }
 
     pub(super) fn say_aloud(&self, words: &str) {

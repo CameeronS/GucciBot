@@ -302,6 +302,12 @@ impl Bots {
                         }
                         this.send(message, sender, to, input.clone());
                     }
+                    Order::Notion(_) => refuse(
+                        "(notion)",
+                        "Ask me directly about Notion.",
+                        "couldn’t use Notion",
+                        Some("Only on a direct request."),
+                    ),
                     Order::Mail { search, ask } => {
                         if let Err(reason) = this.look_in_mail(&speaker, search.clone(), ask) {
                             refuse(&format!("(mail {search})"), reason, "couldn't look in your mail", None);
@@ -516,6 +522,7 @@ impl Bots {
                     Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
                     Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
                     // All these can do is show the user a card.
+                    Order::Notion(_) => held_back.push("Only the user can ask about Notion.".into()),
                     Order::Mail { search, ask } => held_back.push(match self.look_in_mail(&receiver.id, search, ask) {
                         Ok(()) => {
                             format!("It had the app look in Gmail. The answer is only for the user, in {}'s chat.", receiver.name)

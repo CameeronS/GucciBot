@@ -128,7 +128,6 @@ function Main({ view: now, open }) {
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       <${FaceLight} />
-      <${Notion} bot=${bot} />
       ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)} />
@@ -143,6 +142,7 @@ function Main({ view: now, open }) {
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
+          ${view.notion?.bot === bot.id && html`<${Notion} key=${view.notion.id} request=${view.notion} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
           ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
@@ -355,7 +355,7 @@ function Line({ line, previous, pause, bot, bots }) {
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
   if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
-  const same = type === previous || (!mine && !note && ["reply", "sent", "sentThread"].includes(previous));
+  const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
   const time = Date.parse(line.createdAt);
   const images = line.images.length ? html`<${Images} images=${line.images} />`
     : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
@@ -371,7 +371,8 @@ function Line({ line, previous, pause, bot, bots }) {
         ${!open && html`<span>${line.text}</span>`}
       </button>`}
       ${sent ? open && html`<${Markdown} text=${line.text} />` : line.text && html`<${Fold} pause=${pause}>
-        ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>` : html`<${Markdown} text=${line.text} />`}
+        ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>`
+          : type === "found" ? html`<p class="selectable">${line.text}</p>` : html`<${Markdown} text=${line.text} />`}
       <//>`}
       <div class="message-tools">
         ${!(note && name) && Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`}

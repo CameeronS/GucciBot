@@ -172,6 +172,3 @@ export async function start(Page) {
   const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
   render(html`<${Root} first=${first} />`, document.body);
 }
-
-export const onNotion = (show) => tauri?.event.listen("notion-request", ({ payload }) => show(payload));
-export const decideNotion = (id, approve) => ask("notion_decide", { id, approve });

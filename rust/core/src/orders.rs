@@ -61,6 +61,9 @@ pub enum Order {
     /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
     /// click in the app sends it.
     Email { to: Vec<String>, subject: String, body: String },
+    /// `(notion)`: have the app read or change the user's Notion. What they want comes after the line like a send's message.
+    /// The bot never hears what was found, and the app asks the user before anything changes.
+    Notion(String),
     /// `(save skill NAME)`: the rest of the reply is a workflow the user can approve.
     SaveSkill { name: String, body: String },
     /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
@@ -83,6 +86,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
         r"|tag(?<tag>(?: [^()\n]*)?)",
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
+        r"|(?<notion>notion):?",
         r"|save skill (?<skill>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
@@ -122,12 +126,12 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                     }
                     break;
                 }
-                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. }) => {
+                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. } | Order::Notion(_)) => {
                     reply.is_passing_on = true;
                     let start = next;
                     // A line of a message can begin this way too: "(mail me if you can't come)".
                     let is_order = |line: &str| match self::order(line) {
-                        Some((Order::Rule(_), _)) => true,
+                        Some((Order::Rule(_) | Order::Notion(_), _)) => true,
                         Some((Order::Mail { search, .. }, _)) => search.contains(':'),
                         Some((Order::Email { to, .. }, _)) => to.iter().all(|to| to.contains('@')),
                         _ => false,
@@ -162,6 +166,7 @@ impl Order {
         match self {
             Self::Send { to, .. } => Self::Send { to, message: words },
             Self::Mail { search, .. } => Self::Mail { search, ask: words },
+            Self::Notion(_) => Self::Notion(words),
             Self::Email { to, .. } => {
                 let (first, rest) = words.split_once('\n').unwrap_or((&words, ""));
                 let (subject, body) = match first.split_once(':') {
@@ -228,6 +233,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
     } else if let Some(to) = trimmed("email") {
         let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
         Order::Email { to, subject: String::new(), body: String::new() }
+    } else if part("notion").is_some() {
+        Order::Notion(String::new())
     } else if let Some(name) = trimmed("skill") {
         Order::SaveSkill { name, body: String::new() }
     } else if let Some(name) = trimmed("secret") {
