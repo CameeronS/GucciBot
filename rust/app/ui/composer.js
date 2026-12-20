@@ -21,7 +21,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
   const steer = (id) => act("steer", { bot: bot.id, id });
-  const canSteer = (images) => view.canSteer && (!images.length || isDirect(view));
+  const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (draft.isSending || draft.queued.length > 0));
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
@@ -105,7 +105,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
         <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
         ${draft.steering === id ? html`<${Spinner} size=${16} label="Sending message" />`
-          : html`${canSteer(images) && html`<button onClick=${() => steer(id)}>Send now</button>`}
+          : html`${canSteer(images, text) && html`<button onClick=${() => steer(id)}>Send now</button>`}
             <button disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
               title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
               onClick=${() => { act("editQueued", { id }); field.current.focus(); }}>Edit</button>
@@ -133,8 +133,11 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
               : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}
-            ${showsSend && html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label=${busy ? "Queue Message" : "Send Message"}
-              help=${busy ? queueHelp : "Send Message (Return)"} disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`}`}
+            ${showsSend && (busy ? html`
+              ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => steer(null)}>Send now</button>`}
+              <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${() => act("submit", { bot: bot.id })}>Queue</button>`
+              : html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label="Send Message"
+                  help="Send Message (Return)" disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`)}`}
       </div>
     </div>
   </div>`;

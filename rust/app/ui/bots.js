@@ -120,7 +120,8 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
 
   const row = (bot) => {
     const isChosen = chosen.includes(bot.id), isArmed = drop?.kind === "team" && drop.with === bot.id;
-    const [activity, glyph] = activities[bot.activity] ?? [];
+    const [label, glyph] = activities[bot.activity] ?? [];
+    const activity = bot.activity === "working" && bot.id === (view.caller?.id ?? view.current) && view.currentStep || label;
     const asking = bot.activity === "waiting" && bot.attention === "question";
     const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
       drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];

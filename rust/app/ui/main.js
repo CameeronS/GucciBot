@@ -146,6 +146,9 @@ function Main({ view: now, open }) {
           ${view.notion?.bot === bot.id && html`<${Notion} key=${view.notion.id} request=${view.notion} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
           ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
+          ${view.providerQuestion?.bot === bot.id && html`<${QuestionCard} key=${view.providerQuestion.request} heading=${`${bot.name} asks in T3 Code`}
+              question=${view.providerQuestion} onAnswer=${(picked) => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
+              onCancel=${() => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
           ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
               question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
@@ -256,7 +259,8 @@ function useOpened(view) {
 
 function Messages({ view: latest }) {
   const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
-  if (view.lines.length || view.earlier) return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} />`;
+  const working = view.phase.is === "thinking" && !view.draft.isSending && bot.activity !== "waiting";
+  if (view.lines.length || view.earlier || working) return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} />`;
   if (view.isOpening) return html`<div class="opening" role="status">Opening chat…</div>`;
   return html`<${Welcome} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} />`;
 }
@@ -295,7 +299,7 @@ function readingPosition(node) {
   return line && { line, offset: line.offsetTop - top };
 }
 
-function Transcript({ view, bot }) {
+function Transcript({ view, bot, working }) {
   const place = useRef(), anchor = useRef(null), top = useRef(0);
   const [away, setAway] = useState(false);
   const scroll = () => {
@@ -334,7 +338,8 @@ function Transcript({ view, bot }) {
         ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
       </button>`}
       ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]?.kind.type} pause=${pause} bot=${bot} bots=${view.bots} />`)}
-      ${view.phase.is === "thinking" && !view.draft.isSending && html`<div class="thinking"><${Icon} name="dots" size=${15} />Thinking…</div>`}
+      ${working && html`
+        <div class="working" role="status"><${Face} bot=${bot} size=${29} still lit /><span>${view.currentStep || "Working…"}</span></div>`}
     </div>
     </div>
     ${away && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />Jump to latest</button>`}
@@ -353,10 +358,31 @@ function Fold({ children, pause }) {
     ${tall && html`<button class="more" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>${open ? "Show less" : "Show more"}</button>`}`;
 }
 
+const tools = { command: "Command", read: "Read file", edit: "Edit file", search: "Search", web: "Web", tool: "Tool" };
+const states = { running: "Running", succeeded: "Succeeded", failed: "Failed", stopped: "Stopped", unknown: "Unknown" };
+
+function Activity({ steps, pause }) {
+  const [open, setOpen] = useState(false);
+  const failed = steps.filter((step) => step.status === "failed").length;
+  return html`<div class="tool-activity">
+    <button aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>
+      <${Icon} name=${open ? "down" : "chevron"} size=${14} />
+      Activity · ${steps.length} ${steps.length === 1 ? "step" : "steps"}
+      ${failed > 0 && html`<span class="failed">· ${failed} failed</span>`}
+    </button>
+    ${open && html`<ol>${steps.map(({ run, id, tool, status }) => html`
+      <li key=${JSON.stringify([run, id])} class=${status}>
+        ${tools[tool] ?? tools.tool}<span>${states[status] ?? states.unknown}</span>
+      </li>`)}
+    </ol>`}
+  </div>`;
+}
+
 function Line({ line, previous, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
+  if (type === "activity") return html`<${Activity} steps=${name} pause=${pause} />`;
   if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
   const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
   const time = Date.parse(line.createdAt);
