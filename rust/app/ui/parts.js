@@ -18,7 +18,12 @@ const showFront = () => root.toggle("front", document.hasFocus());
 for (const event of ["focus", "blur"]) addEventListener(event, showFront);
 showFront();
 
-const showVisibility = () => root.toggle("background", document.hidden);
+let windowHidden = false;
+const showVisibility = () => root.toggle("background", windowHidden || document.hidden);
+thisWindow?.listen("window-hidden", ({ payload }) => {
+  windowHidden = payload;
+  showVisibility();
+});
 document.addEventListener("visibilitychange", showVisibility);
 showVisibility();
 
