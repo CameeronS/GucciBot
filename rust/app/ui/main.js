@@ -269,7 +269,7 @@ function readingPosition(node) {
 }
 
 function Transcript({ view, bot }) {
-  const place = useRef(), anchor = useRef(null);
+  const place = useRef(), anchor = useRef(null), top = useRef(0);
   const [away, setAway] = useState(false);
   const scroll = () => {
     const node = place.current, at = anchor.current;
@@ -277,7 +277,10 @@ function Transcript({ view, bot }) {
     if (atEnd && (!at || node.scrollHeight > node.clientHeight)) anchor.current = null;
     else if (!at?.line.isConnected || at.line.offsetTop - node.scrollTop !== at.offset) anchor.current = readingPosition(node);
     setAway(!atEnd);
+    top.current = node.scrollTop;
   };
+  // The event for what `follow` did comes late. If the chat or a card below it grew meanwhile, it would pass for the user leaving the end.
+  const scrolled = () => place.current.scrollTop !== top.current && scroll();
   const follow = () => {
     const node = place.current, at = anchor.current;
     if (!at) node.scrollTop = node.scrollHeight;
@@ -298,7 +301,7 @@ function Transcript({ view, bot }) {
   };
   const pause = () => { anchor.current = readingPosition(place.current); };
 
-  return html`<div class="timeline"><div class="transcript" ref=${place} onScroll=${scroll} tabindex="-1">
+  return html`<div class="timeline"><div class="transcript" ref=${place} onScroll=${scrolled} tabindex="-1">
     <div role="log">
       ${view.earlier && html`<button class="link earlier" disabled=${view.earlier === "loading"} onClick=${() => { pause(); act("loadEarlier", { id: bot.id }); }}>
         ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
