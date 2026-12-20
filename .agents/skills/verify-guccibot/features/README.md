@@ -41,3 +41,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Scheduled rounds](./rounds.md) covers opening Rounds, creating a read-only Round and an unattended task Round with runner consent, and pausing or running a Round.
 - [Settings and runner selection](./settings.md) covers opening Settings via button or keyboard shortcut, switching General/Bot Profile/Vault tabs across narrow and wide viewports, and selecting a bot runner.
 - [Vault secrets and destinations](./vault.md) covers adding a secret without exposing its value, reviewing and approving a destination URL, revoking a destination, and forgetting a secret.
+- [Command approvals and permissions](./approvals.md) covers local-runner command approval cards (`Deny`, `Always allow`, `Allow once`), the 600ms settling guard, and rule creation.
+- [Gmail and Notion cards](./gmail-and-notion.md) covers plain-text Gmail lookup/draft cards (settling + scroll-to-read guard) and Notion change approval cards.
+- [Floating hands-free call bar](./call-bar.md) covers `bar.html` (`376x62`), mute/unmute, ending hands-free calls, and bar navigation controls.
