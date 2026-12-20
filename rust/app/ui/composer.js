@@ -161,7 +161,7 @@ function Approval({ approval, more }) {
       if (!place.current.contains(document.activeElement)) return;
       setTimeout(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        (document.querySelector(".approval") ?? document.querySelector("main textarea"))?.focus({ preventScroll: true });
+        (document.querySelector(".approval[tabindex]") ?? document.querySelector("main textarea"))?.focus({ preventScroll: true });
       });
     };
   }, []);

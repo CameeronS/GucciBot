@@ -20,6 +20,8 @@ export const roundSkills = async () => tauri ? ask("round_skills") : window.demo
 export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? [];
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
+/** Asks for the file Google gave the user for their own client, and signs in to Gmail with it. */
+export const pickGmailClient = () => ask("pick_gmail_client");
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
 export const pasteImage = async (file) => ask("paste_image", { name: file.name, data: [...new Uint8Array(await file.arrayBuffer())] });
 export const openMicrophoneSettings = () => ask("open_microphone_settings");

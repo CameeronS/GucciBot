@@ -5,6 +5,8 @@
 mod direct;
 mod history;
 mod labels;
+#[cfg(feature = "direct")]
+mod mail;
 mod news;
 mod opening;
 mod pretend;
@@ -276,6 +278,10 @@ struct World {
     keys: Arc<Mutex<(Option<String>, String)>>,
     second: Duration,
     sync_every: Duration,
+    #[cfg(feature = "direct")]
+    google: crate::gmail::Google,
+    #[cfg(feature = "direct")]
+    gmail: Arc<mail::Safe>,
     /// A Vault of the test's own in the system's store, emptied at the end.
     vault: crate::vault::BotVault,
 }
@@ -350,6 +356,10 @@ impl World {
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
+            #[cfg(feature = "direct")]
+            google: crate::gmail::Google::real(),
+            #[cfg(feature = "direct")]
+            gmail: Arc::default(),
             vault: crate::vault::BotVault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
@@ -394,6 +404,10 @@ impl World {
             claude: Some(folder("claude")),
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
+            #[cfg(feature = "direct")]
+            google: self.google.clone(),
+            #[cfg(feature = "direct")]
+            gmail: self.gmail.clone(),
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             senses,
             hotkey: Arc::new(move |new| {

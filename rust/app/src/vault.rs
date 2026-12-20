@@ -323,4 +323,16 @@ mod tests {
         vault.forget(&name).unwrap();
         assert!(vault.save(&name, &Secret::new(String::new())).is_err());
     }
+
+    #[test]
+    fn an_item_of_the_apps_own_goes_in_and_out() {
+        let service = format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple());
+        let item = System { service, account: "test", problem: "problem" };
+        assert_eq!(item.read(), Ok(vec![]));
+        // As much as Windows allows, and more than text.
+        let long: Vec<u8> = (0..MOST).map(|it| it as u8).collect();
+        let written = item.write(b"first").and_then(|()| item.write(&long)).and_then(|()| item.read());
+        item.delete().unwrap();
+        assert_eq!((written, item.read()), (Ok(long), Ok(vec![])));
+    }
 }

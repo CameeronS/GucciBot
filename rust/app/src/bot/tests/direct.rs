@@ -8,7 +8,7 @@ use crate::view::{Alerts, Answer, Runner};
 /// Answers anything, asks before it touches a file, asks for a secret and then deploys with it, and takes for ever
 /// when told to dawdle. Asked to check something,
 /// it keeps the question and says what `claude.judgment` has. After a denial it asks for the same once more if there's
-/// a `claude.again`.
+/// a `claude.again`. To anything else it says what's in `claude.says`, if that's there.
 const CLAUDE: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "$@" >> claude.log
@@ -45,7 +45,7 @@ while IFS= read -r line; do
     *'Deploy with the token'*) echo '{"type": "system", "subtype": "init"}'
         echo '{"type": "control_request", "request_id": "mcp-1", "request": {"subtype": "mcp_message", "server_name": "t3bot", "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_with_secrets", "arguments": {"command": "echo token $TOKEN; echo $TOKEN >&2", "secrets": ["TOKEN"]}}}}}' ;;
     *'"request_id":"mcp-1"'*) answers 'Deployed.' ;;
-    *'"type":"user"'*) answers 'Claude here.' ;;
+    *'"type":"user"'*) answers "$(cat claude.says 2> /dev/null || echo 'Claude here.')" ;;
     esac
 done
 "#;
@@ -86,7 +86,7 @@ pub(super) async fn world() -> World {
     world
 }
 
-fn install(world: &World) {
+pub(super) fn install(world: &World) {
     let file = |name: &str| world.folder.path().join(name);
     write(file("claude.status"), r#"{"loggedIn": true, "authMethod": "claude.ai"}"#);
     write(file("codex.status"), r#"{"id":"account/read","result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}"#);
@@ -856,7 +856,7 @@ async fn conversations_no_bot_points_to_come_back() {
     assert!(world.last_sent().contains("violet kite"));
 }
 
-async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
+pub(super) async fn add_task(world: &World, text: &str) -> t3bot_core::rounds::Round {
     world.act(Act::SaveRound {
         id: "first".into(),
         round: None,
@@ -1163,7 +1163,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
 const FAKE: &str = "t3bot-fake-secret-9f2c";
 
 /// What the app writes down while these tests run, as it would in its log.
-static LOGGED: Mutex<String> = Mutex::new(String::new());
+pub(super) static LOGGED: Mutex<String> = Mutex::new(String::new());
 
 struct Capture;
 
@@ -1181,6 +1181,12 @@ impl log::Log for Capture {
     fn flush(&self) {}
 }
 
+pub(super) fn capture_log() {
+    if log::set_logger(&CAPTURE).is_ok() {
+        log::set_max_level(log::LevelFilter::Trace);
+    }
+}
+
 /// Every file under the folder.
 fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
@@ -1189,9 +1195,7 @@ fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
-    if log::set_logger(&CAPTURE).is_ok() {
-        log::set_max_level(log::LevelFilter::Trace);
-    }
+    capture_log();
     let world = world().await;
     run_with(&world, Runner::Claude).await;
     world.submit("I need to deploy");

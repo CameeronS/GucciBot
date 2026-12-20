@@ -332,6 +332,24 @@ Say “yes” after the readback to confirm. A sweep checks activity. Use “che
 “check pull requests” to choose another source. Checks never send an agent message or execute orders.
 Changes and problems can be spoken during a call when the line is quiet.
 
+## Gmail
+
+[Use Gmail](../README.md#use-gmail) has the setup. `app/src/gmail` talks to Google, with the scopes `gmail.readonly` and
+`gmail.send`, and `app/src/bot/mail.rs` decides what happens with the mail. Anyone can write to the user, so:
+
+- **Bots never get mail.** A bot orders a look with `(mail SEARCH)` and the question. The app searches, and a separate Claude
+  Code call without tools, MCP servers, settings or a saved session reads what it found. Its answer goes to the screen as
+  plain text. It isn't carried out, spoken, logged, saved, or given to a bot or thread.
+- **The reader fails closed.** Claude Code lists its tools before the model starts. If there's any but the one for the answer,
+  the app stops it there. Codex can't read mail, because it can't be started without tools.
+- **Only a click sends.** `(email ADDRESS)` and the reader both make a draft that can't change. **Send** sends that draft, once.
+  If Google doesn't confirm it, the app says that it may have gone out and doesn't offer to send it again. Orders from bots
+  and rounds end at the draft, and saying "yes" does nothing.
+- **Nobody reads new mail.** The app asks Gmail only about the senders and kinds the user chose, and shows who wrote and the
+  subject. Aloud it says "You have new mail."
+
+Tests use the Google in `app/src/gmail/fake.rs`.
+
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the

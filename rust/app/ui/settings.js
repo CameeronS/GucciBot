@@ -2,6 +2,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
+import { Gmail } from "./mail.js";
 import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice } from "./parts.js";
 import { VaultSettings } from "./vault.js";
 
@@ -92,6 +93,7 @@ const General = ({ view, version, speech }) => html`
       <div class="row about">${computers[view.agents.computer][1]}</div>
       <div class="row about">Applies when bots run with Claude Code or Codex. With T3 Code, T3 Code asks.</div>
     </section>`}
+  ${view.mail && html`<${Gmail} mail=${view.mail} />`}
   <h5>T3 Code</h5>
   <section>
     <${Row} label="Direct connection">${view.isConnected

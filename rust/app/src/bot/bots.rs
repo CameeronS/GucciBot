@@ -336,6 +336,8 @@ impl Bots {
             state.put_through.take_if(|next| next == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
+            #[cfg(feature = "direct")]
+            state.forget_mail_of(id);
             state.view.roster.remove(id);
             // When it was deleted on another computer, that one has seen to its team.
             if state.ledger.card(id).is_none_or(|card| card.deleted.is_none()) {
@@ -440,6 +442,8 @@ impl Bots {
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
+            #[cfg(feature = "direct")]
+            state.forget_mail_talk(&id);
             id
         };
         self.start_turn(async move |this| {

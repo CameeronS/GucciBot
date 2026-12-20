@@ -289,6 +289,16 @@ impl Bots {
                         }
                         this.send(message, sender, to, input.clone());
                     }
+                    Order::Mail { search, ask } => {
+                        if let Err(reason) = this.look_in_mail(&speaker, search.clone(), ask) {
+                            refuse(&format!("(mail {search})"), reason, "couldn't look in your mail", None);
+                        }
+                    }
+                    Order::Email { to, subject, body } => {
+                        if let Err(reason) = this.prepare_mail(&speaker, &to, &subject, &body) {
+                            refuse(&format!("(email {})", to.join(", ")), reason, "couldn't prepare that email", None);
+                        }
+                    }
                     Order::Read(name) => {
                         let Some(bot) = named(&name).filter(|bot| bot.id != speaker) else {
                             let reason = format!("There's no other bot called {name}.");
@@ -491,6 +501,21 @@ impl Bots {
                     Order::Rule(change) => wanted.push(rules::wanted(&change)),
                     Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
                     Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
+                    // All these can do is show the user a card.
+                    Order::Mail { search, ask } => held_back.push(match self.look_in_mail(&receiver.id, search, ask) {
+                        Ok(()) => {
+                            format!("It had the app look in Gmail. The answer is only for the user, in {}'s chat.", receiver.name)
+                        }
+                        Err(why) => format!("It couldn't have the app look in Gmail. {why}"),
+                    }),
+                    Order::Email { to, subject, body } => {
+                        held_back.push(match self.prepare_mail(&receiver.id, &to, &subject, &body) {
+                            Ok(()) => {
+                                format!("It prepared an email, which only the user can send, in {}'s chat.", receiver.name)
+                            }
+                            Err(why) => format!("It couldn't prepare an email. {why}"),
+                        })
+                    }
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
@@ -570,5 +595,16 @@ impl Bots {
             }
             outcome => outcome,
         }
+    }
+}
+
+#[cfg(not(feature = "direct"))]
+impl Bots {
+    fn look_in_mail(&self, _: &str, _: String, _: String) -> std::result::Result<(), &'static str> {
+        Err("This version of T3Bot can't use Gmail.")
+    }
+
+    fn prepare_mail(&self, _: &str, _: &[String], _: &str, _: &str) -> std::result::Result<(), &'static str> {
+        Err("This version of T3Bot can't use Gmail.")
     }
 }

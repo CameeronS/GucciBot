@@ -53,6 +53,12 @@ pub enum Order {
     /// `(rule add TEXT)`, `(rule edit N: TEXT)`, `(rule remove N)`, `(rule on N)` or `(rule off N)`: change this bot's
     /// rules, once the user says yes to the app. See `rules::Proposal`.
     Rule(Change<usize>),
+    /// `(mail SEARCH)`: have the app look in the user's Gmail, and show them the answer. What they want to know, or have
+    /// written, comes after the line like a send's message. The bot never hears what was found.
+    Mail { search: String, ask: String },
+    /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
+    /// click in the app sends it.
+    Email { to: Vec<String>, subject: String, body: String },
     /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
     /// that can't be one leaves the line as it is.
     Secret { name: SecretName, why: String },
@@ -71,6 +77,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
+        r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
         r")\)\s*",
@@ -103,17 +110,23 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                     }
                     break;
                 }
-                Order::Send { to, .. } => {
+                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. }) => {
                     reply.is_passing_on = true;
                     let start = next;
-                    let is_rule = |line: &str| matches!(self::order(line), Some((Order::Rule(_), _)));
+                    // A line of a message can begin this way too: "(mail me if you can't come)".
+                    let is_order = |line: &str| match self::order(line) {
+                        Some((Order::Rule(_), _)) => true,
+                        Some((Order::Mail { search, .. }, _)) => search.contains(':'),
+                        Some((Order::Email { to, .. }, _)) => to.iter().all(|to| to.contains('@')),
+                        _ => false,
+                    };
                     let is_next = |line: &&str| {
                         let line = trim_spaces(line);
-                        ["(send ", "(delete "].iter().any(|order| has_prefix(line, order)) || is_rule(line)
+                        ["(send ", "(delete "].iter().any(|order| has_prefix(line, order)) || is_order(line)
                     };
                     next = lines[start..].iter().position(is_next).map_or(lines.len(), |count| start + count);
                     if is_final {
-                        reply.orders.push(Order::Send { to, message: message(said, &lines[start..next]) });
+                        reply.orders.push(order.with(message(said, &lines[start..next])));
                     }
                     continue;
                 }
@@ -129,6 +142,25 @@ pub fn read(text: &str, is_final: bool) -> Reply {
         reply.speech += said;
     }
     reply
+}
+
+impl Order {
+    /// The same order with the words that came after its line.
+    fn with(self, words: String) -> Self {
+        match self {
+            Self::Send { to, .. } => Self::Send { to, message: words },
+            Self::Mail { search, .. } => Self::Mail { search, ask: words },
+            Self::Email { to, .. } => {
+                let (first, rest) = words.split_once('\n').unwrap_or((&words, ""));
+                let (subject, body) = match first.split_once(':') {
+                    Some((label, subject)) if label.trim().eq_ignore_ascii_case("subject") => (trim(subject), trim(rest)),
+                    _ => ("", words.as_str()),
+                };
+                Self::Email { to, subject: subject.into(), body: body.into() }
+            }
+            order => order,
+        }
+    }
 }
 
 /// The order a line starts with, its message still empty, and what comes after it on the line.
@@ -177,6 +209,11 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Delete(name)
     } else if let Some(name) = trimmed("read") {
         Order::Read(name)
+    } else if let Some(search) = trimmed("mail") {
+        Order::Mail { search, ask: String::new() }
+    } else if let Some(to) = trimmed("email") {
+        let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
+        Order::Email { to, subject: String::new(), body: String::new() }
     } else if let Some(name) = trimmed("secret") {
         Order::Secret { name: SecretName::parse(&name)?, why: trimmed("why").unwrap_or_default() }
     } else if let Some(text) = trimmed("rule") {

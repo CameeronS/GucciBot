@@ -160,6 +160,48 @@ fn bots_are_deleted_by_name() {
 }
 
 #[test]
+fn mail_is_asked_for_and_written_with_what_comes_after_the_line() {
+    let mail = |search: &str, ask: &str| Order::Mail { search: search.into(), ask: ask.into() };
+    let email = |to: &[&str], subject: &str, body: &str| Order::Email {
+        to: to.iter().map(|to| (*to).into()).collect(),
+        subject: subject.into(),
+        body: body.into(),
+    };
+    let look = "Let me look.\n(mail from:anna@example.com newer_than:7d)\nWhat does she want?\nAnd by when?";
+    assert_eq!(
+        read(look, true),
+        Reply {
+            speech: "Let me look.".into(),
+            orders: vec![mail("from:anna@example.com newer_than:7d", "What does she want?\nAnd by when?")],
+            is_passing_on: true,
+        }
+    );
+    assert_eq!(read("(mail is:unread)", true).orders, [mail("is:unread", "")]);
+    let write = "(email a@example.com, b@example.com)\nSubject: Lunch (moved)\n\nHi,\n\nOne o'clock?\n(send Max)\nDone.";
+    assert_eq!(
+        read(write, true).orders,
+        [email(&["a@example.com", "b@example.com"], "Lunch (moved)", "Hi,\n\nOne o'clock?"), send("Max", "Done.")]
+    );
+    assert_eq!(
+        read("(email a@example.com)\nNo subject here: hi", true).orders,
+        [email(&["a@example.com"], "", "No subject here: hi")]
+    );
+    let words = "Come at one.\n(mail me if you can't)\n(email or call, as you like)";
+    assert_eq!(
+        read(&format!("(email a@example.com)\nSubject: Lunch\n{words}\n(mail from:a) Anything?"), true).orders,
+        [email(&["a@example.com"], "Lunch", words), mail("from:a", "Anything?")]
+    );
+    // None of it is said while it arrives, or kept for the bot that a message before it was for.
+    assert_eq!(read("On it.\n(email a@example.com)\nSubject: Hi\nSecret", false).speech, "On it.");
+    assert_eq!(
+        read("(send Max)\nHi.\n(mail is:unread) Anything?", true).orders,
+        [send("Max", "Hi."), mail("is:unread", "Anything?")]
+    );
+    let told = brain::instructions("");
+    assert!(told.contains("(mail SEARCH)") && told.contains("(email ADDRESS, ADDRESS)"));
+}
+
+#[test]
 fn rules_are_changed_by_number() {
     let add = |text: &str| Order::Rule(Change::Add { text: text.into() });
     let edit = |rule, text: &str| Order::Rule(Change::Edit { rule, text: text.into() });

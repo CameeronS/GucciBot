@@ -8,9 +8,12 @@ use t3bot_core::{
     rules::{Author, Rule},
 };
 
-#[cfg(feature = "direct")]
-use crate::view::{Agents, Approval, Runner};
 use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
+#[cfg(feature = "direct")]
+use crate::{
+    gmail::Heading,
+    view::{Agents, Approval, Card, GmailAccount, Mail, Note, Runner, Stage, Watched},
+};
 use t3bot_core::brain::Kind;
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -496,6 +499,70 @@ pub fn shots() -> Vec<Shot> {
         shot("one-chat", "main", USUAL, true, None, one.clone());
         shot("one-chat-dark", "main", SMALL, false, None, one);
         shot("direct-broken", "main", SMALL, true, None, direct(broken(), None, Some(problem), vec![]));
+
+        let heading = |id: &str, from: &str, subject: &str, at: i64| Heading {
+            id: id.into(),
+            from: from.into(),
+            subject: subject.into(),
+            at,
+        };
+        let anna = heading("1", "Anna Berg <anna@example.com>", "Lunch on Thursday?", 1_797_685_320_000);
+        let shop = heading("2", "Corner Books <orders@books.example>", "Your order has shipped", 1_797_681_720_000);
+        let mailing = |lines, cards: Vec<Note>| {
+            let mut view = ready(lines, &["Chef", "Coach"]);
+            let bot = view.roster.current().id.clone();
+            let cards =
+                cards.into_iter().zip(1..).map(|(note, id): (_, usize)| Card { id: id.to_string(), bot: bot.clone(), note });
+            view.mail = Mail {
+                account: GmailAccount::Connected("you@example.com".into()),
+                watches: vec![
+                    Watched::From("anna@example.com".into()),
+                    Watched::From("books.example".into()),
+                    Watched::Important,
+                ],
+                news: vec![],
+                cards: cards.collect(),
+            };
+            view
+        };
+        let asked = vec![line(true, "Anything from Anna? Say yes to lunch if she asks."), line(false, "Let me look.")];
+        let answer = || Note::Answer {
+            text: "Anna Berg asks whether you’re free for lunch on Thursday at 12:30, at the place by the canal. \
+                She’d like to know by tomorrow."
+                .into(),
+            letters: vec![anna.clone()],
+        };
+        let draft = |stage| Note::Draft {
+            to: vec!["anna@example.com".into()],
+            subject: "Re: Lunch on Thursday?".into(),
+            body: "Hi Anna,\n\nYes, Thursday at 12:30 by the canal works for me.\n\nSee you then!".into(),
+            stage,
+        };
+        let look = || Note::Looking { search: "from:anna newer_than:7d".into() };
+        let tall = (760, 780);
+        shot("mail-looking", "main", tall, true, None, mailing(asked.clone(), vec![look()]));
+        shot("mail", "main", tall, true, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
+        shot("mail-dark", "main", tall, false, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
+        shot("mail-small", "main", SMALL, false, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
+        shot("mail-sent", "main", tall, true, None, mailing(asked.clone(), vec![draft(Stage::Sent)]));
+        let unsure = vec![draft(Stage::Unsure), draft(Stage::Failed("Google refused the request.".into()))];
+        shot("mail-unsure", "main", tall, false, None, mailing(asked, unsure));
+        let mut new = mailing(talk(), vec![]);
+        new.mail.news = vec![anna, shop];
+        shot("mail-new", "main", tall, true, None, new);
+        shot(
+            "gmail",
+            "main",
+            (640, 1800),
+            true,
+            Some("settings"),
+            direct(mailing(vec![], vec![]), Some("Claude Code 2.1.352"), None, vec![]),
+        );
+        let mut off = mailing(vec![], vec![]);
+        off.mail = Mail::default();
+        shot("gmail-off", "main", (640, 1800), false, Some("settings"), off.clone());
+        off.mail.account = GmailAccount::Broken("The Google sign-in timed out. Try again.".into());
+        shot("gmail-broken", "main", (640, 1800), false, Some("settings"), off);
     }
     shots
 }

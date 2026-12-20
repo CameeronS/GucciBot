@@ -6,6 +6,8 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
+#[cfg(feature = "direct")]
+mod gmail;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
@@ -91,6 +93,16 @@ async fn pick_images(window: WebviewWindow) {
 async fn pick_icon(window: WebviewWindow, bot: String) {
     if let Some(file) = pictures_dialog(&window).pick_file().await {
         window.state::<Bot>().choose_icon(bot, file.into());
+    }
+}
+
+/// Has the user choose the file Google gave them for their own client, and signs in with it.
+#[cfg(feature = "direct")]
+#[tauri::command]
+async fn pick_gmail_client(window: WebviewWindow) {
+    let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
+    if let Some(file) = dialog.pick_file().await {
+        window.state::<Bot>().connect_gmail(file.into());
     }
 }
 
@@ -287,6 +299,8 @@ fn main() {
             show_sidebar,
             pick_images,
             pick_icon,
+            #[cfg(feature = "direct")]
+            pick_gmail_client,
             paste_image,
             open_link,
             copy,
