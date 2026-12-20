@@ -115,6 +115,9 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
   that passes calls on.
+- Type `/` at the start of a chat message to pick an installed skill, as in [Rounds](#tasks-and-skills). T3Bot sends
+  the skill's `SKILL.md` along with the message, and the chat shows only what the user typed. A message to a thread, or
+  one that starts with a path or a name no skill has, goes as it is. With T3 Code as the runner there's no menu.
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
   takes about 215 MB, and a Codex under 100.
