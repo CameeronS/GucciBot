@@ -15,6 +15,7 @@ use guccibot_core::{
     client::{Message, T3Client},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
+    question::Question,
     roster::{Profile, Team},
     rules::{self, Author, Rule},
     vault::SecretName,
@@ -916,6 +917,28 @@ fn a_bot_asks_for_a_secret_by_its_name_with_a_line() {
     let wrong = orders::read("(secret github token: for git)", true);
     assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(secret github token: for git)"));
     assert!(brain::instructions("").contains("(secret NAME: why)"));
+}
+
+#[test]
+fn a_bot_asks_the_user_to_pick_with_a_line() {
+    let asked = orders::read(
+        "Which one?
+(ask Which database? | Postgres | SQLite)
+Or tell me another.",
+        true,
+    );
+    let question = Question { text: "Which database?".into(), options: vec!["Postgres".into(), "SQLite".into()], several: false };
+    assert_eq!(asked.orders, [Order::Ask(question)]);
+    assert_eq!(
+        asked.speech,
+        "Which one?
+Or tell me another."
+    );
+    let several = orders::read("(ask several: Which toppings? | Cheese | Ham | Olives)", true);
+    assert!(matches!(&several.orders[..], [Order::Ask(Question { several: true, options, .. })] if options.len() == 3));
+    let wrong = orders::read("(ask Which database? | Postgres)", true);
+    assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(ask Which database? | Postgres)"));
+    assert!(orders::read("(ask Which database? | Postg", false).orders.is_empty());
 }
 
 #[tokio::test]
