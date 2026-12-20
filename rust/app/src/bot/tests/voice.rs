@@ -1368,7 +1368,8 @@ async fn voice_task_round_on_t3_code_explains_how_to_enable_it_without_sending_t
     world.tell("Missing, run the free disk space skill every hour.").await;
     world.see("unknown bot", |v| is_listening(v) && last(v).contains("find that bot")).await;
     world.tell("Waffle, run the free disk space skill every hour.").await;
-    let view = world.see("runner choice", |v| is_listening(v) && last(v).contains("Claude Code or Codex")).await;
+    let view =
+        world.see("runner choice", |v| is_listening(v) && last(v).contains("Claude Code, Codex or Gemini (Antigravity)")).await;
     assert!(view.roster.get("w").unwrap().rounds.is_empty());
     assert!(world.sent_to("main").is_empty());
 }
@@ -1423,4 +1424,14 @@ async fn voice_task_round_reads_back_the_instruction_and_rejects_a_stale_yes() {
     let view = world.see("rejected", |v| is_listening(v) && last(v).contains("ask again")).await;
     assert!(view.roster.get("w").unwrap().rounds[0].last.is_none());
     assert!(!world.read("claude.said").contains("Different instruction"));
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravity_speaks_the_streamed_reply_in_a_call() {
+    let world = direct::gemini().await;
+    world.call().await;
+    world.tell("Hello.").await;
+    world.hears("Gemini here.").await;
+    world.see("listening again", is_listening).await;
 }

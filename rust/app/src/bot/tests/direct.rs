@@ -903,7 +903,7 @@ pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds
         name: "Janitor".into(),
         source: guccibot_core::rounds::Source::Task(text.into()),
         threads: Default::default(),
-        consent: Some("Claude Code".into()),
+        consent: Some(world.view().agents.runner.name().into()),
         minutes: 60,
     });
     let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
@@ -1603,7 +1603,9 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
         rounds::Source,
         vault::{Auth, Secret, SecretName},
     };
-    run_with(world, Runner::Claude).await;
+    if world.view().agents.runner != Runner::Antigravity {
+        run_with(world, Runner::Claude).await;
+    }
     let token = SecretName::parse("TOKEN").unwrap();
     world.vault.save(&token, &Secret::new(FAKE.into())).unwrap();
     let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
@@ -1614,7 +1616,7 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
         name: "Service status".into(),
         source: Source::Task("Report the result of the approved feed.".into()),
         threads: Threads::None,
-        consent: Some("Claude Code".into()),
+        consent: Some(world.view().agents.runner.name().into()),
         minutes: 1,
         vault: Some(grant),
     });
@@ -1724,4 +1726,96 @@ async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
         assert!(world.vault.for_destination("first", &before).is_err());
     }
     assert!(run_again(&world, &round.id, "revoked").await.paused);
+}
+
+pub(super) async fn gemini() -> World {
+    let mut world = world().await;
+    let file = world.folder.path().join("agy");
+    write(file.clone(), include_str!("agy.sh"));
+    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    world.open();
+    world.wait("started", View::can_submit).await;
+    run_with(&world, Runner::Antigravity).await;
+    world
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravity_chat_reloads_without_replay_and_stops() {
+    let mut world = gemini().await;
+    assert_eq!(last(&world.say("Hello").await), "Gemini here.");
+    let id = "antigravity/gemini-4-neon-low";
+    world.act(Act::ChooseModel { id: id.into() });
+    world.wait("model saved", |v| v.roster.current().model.as_deref() == Some(id)).await;
+    assert_eq!(last(&world.say("Which model?").await), "yes");
+    world.open();
+    world.wait("ready", View::can_submit).await;
+    assert_eq!(world.view().model, id);
+    assert_eq!(last(&world.say("Hello again").await), "Resumed.");
+    assert!(!texts(&world.view()).iter().any(|s| s.contains("Old replay")));
+    world.submit("Please wait indefinitely");
+    world.until("prompt reached ACP", || world.read("agy.wait").contains("started")).await;
+    world.act(Act::Stop);
+    world.wait("stopped", View::can_submit).await;
+    assert_eq!(last(&world.say("Hello again").await), "Resumed.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravity_round_and_chat_wait_for_single_use_decisions() {
+    let world = gemini().await;
+    let task = add_task(&world, "Please verify approval").await;
+    let asked = round_asks(&world, &task.id).await;
+    assert!(asked.input.contains("echo approval"));
+    decide(&world, &asked, Answer::Once);
+    world.wait("report", |v| v.roster.current().rounds[0].result.contains("Approved.")).await;
+    world.submit("Please verify approval");
+    let view = world.wait("approval", |v| !v.agents.approvals.is_empty()).await;
+    decide(&world, &view.agents.approvals[0], Answer::Deny);
+    world.wait("denial", |v| last(v) == "Declined." && v.can_submit()).await;
+    world.submit("Please verify approval again");
+    world.wait("another approval", |v| !v.agents.approvals.is_empty()).await;
+    world.act(Act::Stop);
+    world.wait("approval cancelled", |v| v.agents.approvals.is_empty() && v.can_submit()).await;
+    assert_eq!(world.read("agy.withdrawn").trim(), "cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the signed-in Antigravity account and live Gemini turns"]
+async fn live_antigravity() {
+    let world = World::start(|_, _| done("T3 Code here.")).await;
+    *world.threads.tools.lock().unwrap() = t3_codes_tools();
+    *world.threads.projects.lock().unwrap() =
+        vec![json!({"id":"giraffe","title":"Purple Giraffe","workspaceRoot":"/code/giraffe"})];
+    world.act(Act::RunWith { runner: Runner::Antigravity });
+    eventually(&world, "connected", |v| v.agents.runner == Runner::Antigravity && v.can_submit()).await;
+    ask(&world, "Use t3_project_list and tell me the project title. Do nothing else.").await;
+    assert!(!world.server.calls("t3_project_list").is_empty());
+    assert!(last(&world.view()).contains("Purple Giraffe"));
+    let task = add_task(&world, "Reply with the single word marmalade. Do not use any tools.").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    eventually(&world, "round report", |v| v.roster.current().rounds[0].result.to_lowercase().contains("marmalade")).await;
+    println!("Gemini returned the expected report in a separate round.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravity_recovers_a_missing_session() {
+    let mut world = gemini().await;
+    world.say("Hello").await;
+    let before = world.view().roster.current().thread.clone();
+    write(world.folder.path().join("agy.missing"), "");
+    world.open();
+    world.wait("started", View::can_submit).await;
+    let view = world.say("Hello again").await;
+    assert_eq!(last(&view), "Gemini here.");
+    assert_ne!(before, view.roster.current().thread);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravity_vault_round_waits_before_fetching() {
+    let world = gemini().await;
+    let round = with_vault(&world).await;
+    let asked = round_asks(&world, &round.id).await;
+    assert!(asked.input.contains("news.example.test"));
+    assert!(asked.always.is_none());
+    decide(&world, &asked, Answer::Deny);
+    world.wait("round paused", |v| v.roster.current().rounds[0].paused && v.running_rounds.is_empty()).await;
 }

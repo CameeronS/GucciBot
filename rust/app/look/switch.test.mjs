@@ -53,6 +53,9 @@ function drive(steps, activity) {
     if (window.demo.open === "profile") {
       return document.querySelector("#settings-apps").parentElement.innerText;
     }
+    if (window.demo.open === "roundAdd") {
+      return (await wait(".round-consent input[required]")).parentElement.innerText;
+    }
     const settings = document.querySelector(".settings");
     if (settings) {
       const tabs = [...settings.querySelectorAll('[aria-label="Settings"] label')];
@@ -63,6 +66,7 @@ function drive(steps, activity) {
       });
       const pane = settings.querySelector(".scroll");
       return {
+        runner: settings.querySelector('select[aria-label="Run bots with"]')?.selectedOptions[0]?.textContent,
         selected: tabs.find((tab) => tab.querySelector(":checked")).textContent.trim(),
         wrapped: wrapped.map((tab) => tab.textContent.trim()),
         overflow: pane.scrollWidth > pane.clientWidth,
@@ -80,8 +84,9 @@ before(async () => {
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://here");
     if (url.pathname === "/test.html") {
-      const { open, steps, activity } = JSON.parse(url.searchParams.get("case"));
+      const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
       if (activity) {
         const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
         bots[1].tag = "Chief of staff";
@@ -104,8 +109,8 @@ before(async () => {
 after(() => server.close());
 
 /** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
-async function run({ open = null, steps, width = 900, activity, reduced = false }) {
-  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, activity }))}`;
+async function run({ open = null, steps, width = 900, activity, runner, reduced = false }) {
+  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, activity, runner }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
@@ -186,4 +191,13 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Import SKILL\.md/);
   assert.match(panel, /save a workflow/);
   assert.match(panel, /Private skills/);
+});
+
+test("Gemini appears in Settings and asks for Antigravity consent on scheduled tasks", { skip }, async () => {
+  const runner = "antigravity";
+  const settings = await run({ open: "settings", runner, steps: [], width: 400 });
+  assert.equal(settings.runner, "Gemini (Antigravity)");
+  assert.equal(settings.overflow, false);
+  const consent = await run({ open: "roundAdd", runner, steps: ['.round-editor [aria-label="Round type"] label:last-child'] });
+  assert.match(consent, /Allow unattended runs with local Antigravity/);
 });

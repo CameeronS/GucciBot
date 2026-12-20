@@ -145,7 +145,7 @@ export function VaultSettings({ bot, team }) {
       <h4>Shell commands that use secrets</h4>
       <p>Chat asks for approval every time. Rounds can only use approved destinations.</p>
       <h4>Using the Vault in chat</h4>
-      <p>Use local Claude Code or Codex. Private bots can request secrets. Team bots can use approved destinations but can’t browse the Vault.</p>
+      <p>Choose a local runner under “Run bots with”. Private bots can request secrets. Team bots can use approved destinations but can’t browse the Vault.</p>
     </div>
     ${forgetting && html`<${Dialog} label=${`Forget ${forgetting}?`} role="alertdialog" onClose=${() => setForgetting(null)}>
       <div class="alert">

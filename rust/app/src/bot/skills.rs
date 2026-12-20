@@ -17,7 +17,7 @@ use super::permissions::Policy;
 use super::{Bot, Bots, RoundSkill, State, elsewhere};
 
 const NO_SHELL: &str = "\n\nShell commands can’t run here, because you run with Codex. If the skill needs one, stop and tell \
-    the user to choose Claude Code under Run bots with in Settings.";
+    the user to choose Claude Code or Gemini (Antigravity) under Run bots with in Settings.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Saved {
@@ -289,8 +289,11 @@ impl Bots {
         if saved == Some(true) {
             return Ok(true);
         }
-        let is_installed = |root: &&str| self.setup.home.join(root).join("skills").join(name).exists();
-        if saved.is_some() || [".agents", ".codex", ".claude"].iter().any(is_installed) {
+        let installed = ["Claude Code", "Codex", "Antigravity"]
+            .into_iter()
+            .flat_map(|runner| skill_roots(&self.setup.home, runner))
+            .any(|root| root.join(name).exists());
+        if saved.is_some() || installed {
             return Err(format!("A skill named /{name} already exists. Choose another name."));
         }
         Ok(false)
@@ -344,17 +347,44 @@ pub(super) fn command(task: &str) -> Option<(String, bool)> {
     Some((name.split_whitespace().collect::<Vec<_>>().join("-"), loosely))
 }
 
-fn skill_roots(runner: &str) -> [&'static str; 2] {
-    [if runner == "Codex" { ".codex" } else { ".claude" }, ".agents"]
+fn skill_roots(home: &Path, runner: &str) -> Vec<PathBuf> {
+    let mut roots = vec![];
+    match runner {
+        "Claude Code" => roots.push(home.join(".claude/skills")),
+        "Codex" => roots.push(home.join(".codex/skills")),
+        "Antigravity" => {
+            roots.push(home.join(".gemini/skills"));
+            let plugins = |path| {
+                let mut folders: Vec<_> =
+                    fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path().join("skills")).collect();
+                folders.sort();
+                folders
+            };
+            roots.extend(plugins(home.join(".gemini/config/plugins")));
+            #[cfg(feature = "direct")]
+            if std::env::var_os("GUCCIBOT_ANTIGRAVITY").is_none()
+                && home == guccibot_core::place::home()
+                && let Ok(Some(profile)) = guccibot_core::direct::antigravity::profile()
+            {
+                roots.extend(plugins(profile.join("config/plugins")));
+            }
+        }
+        _ => {}
+    }
+    roots.push(home.join(".agents/skills"));
+    roots
 }
 
 fn read_skill(home: &Path, runner: &str, name: &str) -> Result<Option<(PathBuf, String)>, String> {
+    find_skill(&skill_roots(home, runner), name)
+}
+
+fn find_skill(roots: &[PathBuf], name: &str) -> Result<Option<(PathBuf, String)>, String> {
     if !valid(name) {
         return Err("Use a skill name like free-disk-space.".into());
     }
-    let roots = skill_roots(runner);
     for root in roots {
-        let file = home.join(root).join("skills").join(name).join("SKILL.md");
+        let file = root.join(name).join("SKILL.md");
         let Some(body) = read_body(&file, name)? else { continue };
         return Ok(Some((file, body)));
     }
@@ -387,7 +417,7 @@ fn project_skill(file: &Path) -> Result<(String, String), String> {
     }
     let mut body = read_body(file, name)?.ok_or("That file is no longer available.")?;
     if let Some(parent) = folder.parent()
-        && [".agents/skills", ".claude/skills", ".codex/skills"].iter().any(|suffix| parent.ends_with(suffix))
+        && [".agents/skills", ".claude/skills", ".codex/skills", ".gemini/skills"].iter().any(|suffix| parent.ends_with(suffix))
         && let Some(root) = parent.ancestors().nth(2)
     {
         body.push_str(&format!("\n\nRun relative commands in {}.", root.display()));
@@ -397,8 +427,9 @@ fn project_skill(file: &Path) -> Result<(String, String), String> {
 
 fn installed_skills(home: &Path, runner: &str) -> Vec<RoundSkill> {
     let mut names = BTreeSet::new();
-    for root in skill_roots(runner) {
-        let Ok(entries) = fs::read_dir(home.join(root).join("skills")) else { continue };
+    let roots = skill_roots(home, runner);
+    for root in &roots {
+        let Ok(entries) = fs::read_dir(root) else { continue };
         for entry in entries.flatten() {
             if let Ok(name) = entry.file_name().into_string() {
                 names.insert(name.to_ascii_lowercase());
@@ -408,7 +439,7 @@ fn installed_skills(home: &Path, runner: &str) -> Vec<RoundSkill> {
     names
         .into_iter()
         .filter_map(|name| {
-            let (_, body) = read_skill(home, runner, &name).ok()??;
+            let (_, body) = find_skill(&roots, &name).ok()??;
             Some(RoundSkill { name, description: skill_description(&body) })
         })
         .collect()
