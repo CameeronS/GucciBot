@@ -363,7 +363,7 @@ pub fn shots() -> Vec<Shot> {
             input: input.into(),
             about: about.map(Into::into),
             note: None,
-            always: describe(&allowance_for(tool, &serde_json::json!({"command": input}))),
+            always: Some(describe(&allowance_for(tool, &serde_json::json!({"command": input})))),
         };
         let short = vec![ask(1, "T3Bot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
         // Hidden characters among them, which the card writes out.

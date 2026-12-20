@@ -186,7 +186,7 @@ async fn a_denied_command_is_not_asked_about_again_until_the_user_writes() {
     run_with(&world, Runner::Claude).await;
     write(world.folder.path().join("claude.again"), "");
     let asked = touch_asked(&world).await;
-    assert_eq!(asked.always, "Run commands that start with “touch”");
+    assert_eq!(asked.always.as_deref(), Some("Run commands that start with “touch”"));
     world.act(Act::Decide { thread: asked.thread, request: asked.request, answer: Answer::Deny });
     let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with("The command was refused")).await;
     assert!(world.views().iter().all(|view| view.agents.approvals.iter().all(|it| it.request != "again")));

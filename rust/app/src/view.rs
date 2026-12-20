@@ -233,8 +233,9 @@ pub struct Approval {
     pub about: Option<String>,
     /// Why it's asked, when T3Bot's check or a rule says.
     pub note: Option<String>,
-    /// What Always allow would let the bot do from now on, such as Run commands that start with “git status”.
-    pub always: String,
+    /// What Always allow would let the bot do from now on, such as Run commands that start with “git status”. None
+    /// when it can only be allowed once.
+    pub always: Option<String>,
 }
 
 /// The user's answer to a bot that asks.

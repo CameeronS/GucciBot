@@ -14,7 +14,7 @@ use std::{
 use futures_util::future::{BoxFuture, FutureExt};
 use jiff::Timestamp;
 use t3bot_core::{
-    direct::{Agent, Gate, Reply, Request, threads::Waiting},
+    direct::{Agent, Gate, RUN_WITH_SECRETS, Reply, Request, threads::Waiting},
     permissions::{self, Allowance, Choices, Computer, DENIED, NEVER_ALLOWED, Rules, Screened},
     rules::{self, Rule},
 };
@@ -41,6 +41,8 @@ struct Known {
     latest: Option<String>,
     /// What the user denied it since.
     denied: Vec<Allowance>,
+    /// Bots on a team can't use the Vault.
+    is_on_team: bool,
 }
 
 /// What the gate goes by for one request.
@@ -61,6 +63,11 @@ impl Policy {
 
     fn known(&mut self, folder: &Path) -> Option<&mut Known> {
         self.bots.get_mut(self.folders.get(folder)?)
+    }
+
+    /// Whether the bot in this folder is on a team now, or none when no bot is there.
+    pub(super) fn is_on_team(&self, folder: &Path) -> Option<bool> {
+        Some(self.bots.get(self.folders.get(folder)?)?.is_on_team)
     }
 
     fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
@@ -125,7 +132,9 @@ impl Bots {
         policy.folders = bots.iter().map(|bot| (self.setup.folder(&bot.id), bot.id.clone())).collect();
         policy.bots.retain(|id, _| bots.iter().any(|bot| bot.id == *id));
         for bot in bots {
-            policy.bots.entry(bot.id.clone()).or_default().rules.clone_from(&bot.rules);
+            let known = policy.bots.entry(bot.id.clone()).or_default();
+            known.rules.clone_from(&bot.rules);
+            known.is_on_team = state.view.roster.team_of(&bot.id).is_some();
         }
     }
 
@@ -136,7 +145,7 @@ impl Bots {
         let asked =
             asked.map(|Waiting { folder, request, .. }| (folder, permissions::allowance_for(&request.tool, &request.input)));
         let reply = match (answer, asked) {
-            (Answer::Always, Some((folder, allowance))) => {
+            (Answer::Always, Some((folder, allowance))) if allowance.tool != RUN_WITH_SECRETS => {
                 let bot = self.now().policy.lock().unwrap().folders.get(&folder).cloned();
                 if let Some(bot) = bot {
                     let now = Timestamp::now().as_millisecond();
@@ -156,5 +165,34 @@ impl Bots {
         if let Err(error) = direct.respond(thread, request, reply) {
             self.change().view.problem = Some(error.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use t3bot_core::{direct::Secrets, vault::SecretName};
+
+    use super::*;
+    use crate::{
+        bot::secrets::{Lender, TEAM},
+        vault::Vault,
+    };
+
+    #[test]
+    fn the_vault_lends_nothing_to_a_bot_on_a_team_as_it_is_now() {
+        let folder = PathBuf::from("bots").join("max");
+        let mut policy = Policy::default();
+        policy.folders.insert(folder.clone(), "max".into());
+        policy.bots.insert("max".into(), Known { is_on_team: true, ..Known::default() });
+        let vault = Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple()));
+        let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
+        let token = [SecretName::parse("TOKEN").unwrap()];
+        assert_eq!(lender.names(&folder), Err(TEAM.into()));
+        assert_eq!(lender.lend(&folder, &token).map(|_| ()), Err(TEAM.into()));
+        assert!(lender.names(Path::new("elsewhere")).is_err(), "no bot's folder");
+
+        lender.policy.lock().unwrap().bots.get_mut("max").unwrap().is_on_team = false;
+        assert_eq!(lender.names(&folder), Ok(vec![]));
+        assert!(lender.lend(&folder, &token).unwrap_err().contains("There's no TOKEN in the Vault"));
     }
 }

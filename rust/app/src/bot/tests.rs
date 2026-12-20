@@ -275,6 +275,16 @@ struct World {
     keys: Arc<Mutex<(Option<String>, String)>>,
     second: Duration,
     sync_every: Duration,
+    /// A Vault of the test's own in the system's store, emptied at the end.
+    vault: crate::vault::Vault,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for name in self.vault.names().unwrap_or_default() {
+            _ = self.vault.forget(&name);
+        }
+    }
 }
 
 /// Makes a thread for a bot that has none, as the real command would. It can also carry on a conversation.
@@ -339,6 +349,7 @@ impl World {
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
+            vault: crate::vault::Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
         write(file("t3"), T3);
@@ -391,6 +402,7 @@ impl World {
             }),
             second: self.second,
             sync_every: self.sync_every,
+            vault: self.vault.clone(),
         };
         let changes = self.changes.clone();
         self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));

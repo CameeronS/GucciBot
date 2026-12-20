@@ -18,6 +18,7 @@ mod ordering;
 mod permissions;
 mod rounds;
 mod rules;
+mod secrets;
 mod senses;
 mod settings;
 mod shortcut;
@@ -157,6 +158,8 @@ struct Setup {
     second: Duration,
     /// How often to look at the other computers while nothing changes here.
     sync_every: Duration,
+    /// Where the secrets for bots are kept.
+    vault: crate::vault::Vault,
 }
 
 /// Has the system tell the app about these keys from now on and no others, and returns whether it will.
@@ -212,6 +215,7 @@ impl Bot {
             hotkey,
             second: Duration::from_secs(1),
             sync_every: sync::EVERY,
+            vault: crate::vault::Vault::system(),
         };
         #[cfg(target_os = "macos")]
         Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));

@@ -228,15 +228,16 @@ mod tests {
     fn a_secret_goes_in_and_out_of_the_systems_store_by_name() {
         let vault = Scratch(Vault::named(&format!("dev.t3bot.test.{}", uuid::Uuid::new_v4().simple())));
         let (vault, name) = (&vault.0, SecretName::parse("T3BOT_TEST_TOKEN").unwrap());
+        let names = std::slice::from_ref(&name);
         assert_eq!(vault.names().unwrap(), []);
-        assert!(vault.lend(std::slice::from_ref(&name)).unwrap_err().contains("There's no T3BOT_TEST_TOKEN"));
+        assert!(vault.lend(names).unwrap_err().contains("There's no T3BOT_TEST_TOKEN"));
 
         vault.save(&name, &Secret::new("t3bot-fake-secret-9f2c".into())).unwrap();
-        assert_eq!(vault.names().unwrap(), [name.clone()]);
-        let lent = vault.lend(std::slice::from_ref(&name)).unwrap();
+        assert_eq!(vault.names().unwrap(), names);
+        let lent = vault.lend(names).unwrap();
         assert_eq!((&lent[0].0, lent[0].1.reveal()), (&name, "t3bot-fake-secret-9f2c"));
         vault.save(&name, &Secret::new("t3bot-fake-secret-0a1b".into())).unwrap();
-        assert_eq!(vault.lend(std::slice::from_ref(&name)).unwrap()[0].1.reveal(), "t3bot-fake-secret-0a1b");
+        assert_eq!(vault.lend(names).unwrap()[0].1.reveal(), "t3bot-fake-secret-0a1b");
         assert_eq!(vault.names().unwrap().len(), 1, "replaced, not added");
 
         vault.forget(&name).unwrap();

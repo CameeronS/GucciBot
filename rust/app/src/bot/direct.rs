@@ -12,7 +12,7 @@ use t3bot_core::{
     brain_model::BrainModel,
     client::T3Client,
     direct::{
-        Agent, Request,
+        Agent, RUN_WITH_SECRETS, Request,
         claude::Claude,
         codex::Codex,
         search_path,
@@ -27,7 +27,7 @@ use t3bot_core::{
 
 use tokio::time::timeout;
 
-use super::{Bots, Change, State, permissions::Screen};
+use super::{Bots, Change, State, permissions::Screen, secrets::Lender};
 use crate::view::{Approval, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -208,6 +208,7 @@ impl Bots {
         }
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
         direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
+        direct.use_secrets(Arc::new(Lender { policy: self.now().policy.clone(), vault: self.setup.vault.clone() }));
         self.state.borrow_mut().direct = Some(direct.clone());
         self.refresh_policy();
         let this = self.clone();
@@ -277,7 +278,8 @@ impl Bots {
         let mut changes = direct.changes();
         loop {
             let approvals = direct.waiting().into_iter().map(|Waiting { thread, title, request, note, .. }| {
-                let always = describe(&allowance_for(&request.tool, &request.input));
+                // A run with secrets is allowed one at a time, every time.
+                let always = (request.tool != RUN_WITH_SECRETS).then(|| describe(&allowance_for(&request.tool, &request.input)));
                 let Request { id, tool, input, about } = request;
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
             });
