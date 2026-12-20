@@ -146,7 +146,7 @@ async fn a_bot_made_on_the_mac_shows_up_here_and_one_made_here_goes_there() {
     assert_eq!(mac.roster.named("Max").unwrap().appearance(), face);
     let mut names: Vec<_> = mac.roster.bots().iter().map(|bot| bot.name.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["Amy", "Max", "Pumpkin", "GucciBot", "Waffle", "Zebra"]);
+    assert_eq!(names, ["Amy", "GucciBot", "Max", "Pumpkin", "Waffle", "Zebra"]);
     // Only the bots whose home this is have their threads written down.
     assert!(page.cards.iter().all(|card| !serde_json::to_string(card).unwrap().contains("new-")));
     let conversations = page.conversations.unwrap();
