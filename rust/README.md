@@ -411,10 +411,11 @@ as `v0.3.1`, which builds both and publishes them as a release. The install prom
 newest one. `--dry-run` shows what it would do. Agents have it as the `release-t3bot` skill, in `.agents/skills` for
 Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 
-Each release also has a `latest.json`, which `app/updates.sh` writes and signs with the `TAURI_SIGNING_PRIVATE_KEY`
-secret. The app checks it when it starts and every four hours, downloads a newer version in the background, and
-shows an Update button that installs it and restarts. The app only takes updates signed with that key, so keep a copy
-of it outside GitHub: a lost key means everyone has to install the next version by hand.
+For each release, `app/updates.sh` signs the downloads with the `TAURI_SIGNING_PRIVATE_KEY` secret and writes
+`latest.json`. Release builds check the stable feed at startup, every minute while online, and when the window regains
+focus or the computer wakes. Checks back off on errors and respect GitHub's `Retry-After`. The sidebar also has
+**Check for updates**. The app downloads in the background and enables **Update & restart** after it verifies the signature.
+Keep a copy of the key outside GitHub. If you lose it, everyone has to install the next version by hand.
 
 ## Windows
 
