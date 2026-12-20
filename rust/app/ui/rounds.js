@@ -1,5 +1,5 @@
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, openWindow } from "./app.js";
+import { act } from "./app.js";
 import { Dialog, Notice } from "./parts.js";
 import { Icon } from "./icons.js";
 import { SkillInput } from "./skill-input.js";
@@ -26,11 +26,11 @@ function cadence(minutes) {
   return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
 }
 
-export function Rounds({ view, bot, open, onClose }) {
+export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
   const { id, rounds = [], away } = bot;
   const running = (round) => view.runningRounds?.includes(round.id);
   const close = useRef();
-  useLayoutEffect(() => close.current.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => { if (!suspended) close.current.focus({ preventScroll: true }); }, [suspended]);
   const [dialog, show] = useState(() => open === "roundAdd" ? { add: true }
     : open === "roundEdit" && rounds.length ? { edit: rounds[0].id } : null);
   const selected = dialog && rounds.find((round) => round.id === dialog.edit);
@@ -48,7 +48,7 @@ export function Rounds({ view, bot, open, onClose }) {
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
       busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} id=${id} round=${selected} agents=${view.agents}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -92,7 +92,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
   </article>`;
 }
 
-function RoundDialog({ id, round, agents, busy, onClose }) {
+function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }) {
   const runner = taskRunners[agents?.runner];
   const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
@@ -103,6 +103,7 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
   const [consent, setConsent] = useState(null);
   const [unit, setUnit] = useState(unitOf(round?.minutes ?? 60));
   const [amount, setAmount] = useState(String((round?.minutes ?? 60) / units[unit]));
+  if (suspended) return null;
   const minutes = Number(amount) * units[unit];
   const length = Array.from(name.trim()).length;
   const taskLength = Array.from(task.trim()).length;
@@ -170,7 +171,7 @@ function RoundDialog({ id, round, agents, busy, onClose }) {
           onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.</span></label>`
           : html`<p class="round-consent" role="status">
             ${agents ? "Choose Claude Code or Codex under “Run bots with” to run tasks locally." : unavailableBuild}
-            ${agents && html`<button type="button" class="push" onClick=${() => openWindow("settings")}>Settings</button>`}
+            ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}
           </p>`}`}`}
       ${busy && html`<small role="status">Wait for this run to finish.</small>`}
       <div class="round-actions">

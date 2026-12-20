@@ -31,8 +31,8 @@ cargo build --release -p t3bot                         # a small program, withou
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 ```
 
-The demos are in `app/src/demo.rs`. `--demo settings` opens the settings and `--demo call` the call bar, and
-their menus and windows work as usual. Only one T3Bot runs at a time: starting a second one brings the first
+The demos are in `app/src/demo.rs`. `--demo settings` opens Settings in the main window and `--demo call` opens the call bar.
+Their menus and windows work as usual. Only one T3Bot runs at a time: starting a second one brings the first
 to the front.
 
 `look.sh` can also compare the screens with the Swift ones. First draw those with
@@ -40,7 +40,7 @@ to the front.
 `./app/look/look.sh /tmp/look /tmp/swift chat settings`.
 
 - `src/main.rs` starts everything and has the commands the pages can call.
-- `src/windows.rs` has the chat, the settings and the call bar, and `src/menus.rs` the tray and the menu bar.
+- `src/windows.rs` opens the main window and the call bar, and `src/menus.rs` builds the tray and the menu bar.
 - `src/voice.rs` is about sound: the microphone and speakers, the ears and the voice. `src/bot/senses.rs` is where the
   bots get the real ones from.
 - `src/bot.rs` has the bots, and `src/view.rs` what the pages show and what the user can do there.
@@ -182,6 +182,7 @@ it up aren't counted, nor is what the user types in T3 Code itself. `core/src/re
 Each bot has its own list of rules, apart from its job and its conversation. The **Rules** button in the chat header
 shows how many are on and opens the list, where the user adds, edits, removes and switches them on and off. Each one
 says who wrote it down and when. Rules count when the bot is about to do something, not with every message.
+The user can copy rules to other bots. Each copy is a rule of its own there, and one the bot has already is left as it is.
 
 Each rule is of a kind (`rules::Kind`), and the panel lists them by kind, with a menu on each to move it:
 

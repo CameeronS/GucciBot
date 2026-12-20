@@ -47,8 +47,8 @@ const hear = (level) => {
 /** Calls back with whether files are being dragged over the window. The app takes them when they're dropped. */
 export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => tell(event.payload));
 
-/** Calls back when the user chooses New Bot in the Mac's menu bar. */
-export const onNewBot = (then) => tauri?.event.listen("menu", then);
+/** Routes native menu and call bar requests to the main window. */
+export const onMenu = (then) => tauri?.event.listen("menu", ({ payload }) => then(payload));
 
 /** The version of the running app, for Settings. */
 export function useVersion() {
@@ -117,7 +117,7 @@ export async function start(Page) {
       tauri.core.invoke("view").then(setView);
       return () => stops.forEach((stop) => stop.then((it) => it()));
     }, []);
-    return html`<${Page} view=${view} open=${window.demo?.open} />`;
+    return html`<${Page} view=${view} open=${window.initialPanel ?? window.demo?.open} />`;
   };
   const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
   render(html`<${Root} first=${first} />`, document.body);
