@@ -4,8 +4,9 @@
 
 use std::{
     env, fs,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use objc2_foundation::NSBundle;
@@ -27,7 +28,8 @@ pub fn rename() -> bool {
     }
     if fs::rename(&bundle, &new).is_ok() {
         let mut program = Command::new(new.join("Contents/MacOS/GucciBot"));
-        program.args(env::args_os().skip(1));
+        // On its own, so it doesn't end with a terminal it was started from.
+        program.args(env::args_os().skip(1)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         if opens_at_login {
             program.env(AT_LOGIN, "1");
         }
