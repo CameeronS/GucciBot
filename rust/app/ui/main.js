@@ -11,6 +11,7 @@ import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
 import { Rounds } from "./rounds.js";
 import { Settings } from "./settings.js";
+import { Notion } from "./notion.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -129,6 +130,7 @@ function Main({ view: now, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
+      <${Notion} bot=${bot} />
       ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
       <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)}>

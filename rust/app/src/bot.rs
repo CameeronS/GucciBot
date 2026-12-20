@@ -91,6 +91,7 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
 pub enum Change {
+    Notion(crate::notion::Proposal),
     /// What the screens should show from now on.
     View(Box<View>),
     /// How loud the microphone is, from 0 to 1, about ten times a second while it's open. None once it's closed.

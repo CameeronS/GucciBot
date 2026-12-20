@@ -12,11 +12,13 @@ mod journal;
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
 mod login;
 mod menus;
+mod notion;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
 mod usage;
+mod vault;
 mod view;
 mod voice;
 mod windows;
@@ -156,6 +158,10 @@ fn react(app: &AppHandle, change: Change) {
             follow_recording(&to, view.is_recording());
         }
         Change::Level(level) => _ = to.emit("level", level),
+        Change::Notion(proposal) => {
+            to.state::<notion::Pending>().offer(proposal.clone());
+            _ = to.emit_to("main", "notion-request", proposal);
+        }
         Change::Heard => play_heard(),
         Change::Open(address) => open_link(address),
         Change::Front => windows::show_main(&to, None),
@@ -270,6 +276,7 @@ fn main() {
         .register_uri_scheme_protocol("t3bot", |context, request| {
             pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
         })
+        .manage(notion::Pending::default())
         .invoke_handler(tauri::generate_handler![
             view,
             act,
@@ -287,6 +294,9 @@ fn main() {
             show_logs,
             open_microphone_settings,
             show_microphone_modes,
+            notion::notion_status,
+            notion::notion_connect,
+            notion::notion_decide,
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
