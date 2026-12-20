@@ -1,0 +1,6 @@
+interface:
+  display_name: "Verify GucciBot"
+  short_description: "Drive GucciBot's real UI and core to prove user-facing behavior with evidence"
+  default_prompt: "Use $verify-guccibot to verify GucciBot's UI behavior and capture proof artifacts."
+policy:
+  allow_implicit_invocation: true
