@@ -90,6 +90,27 @@ async fn an_unclear_slash_request_gets_one_reply_and_can_be_retried() {
 }
 
 #[tokio::test]
+async fn an_unreadable_connection_stops_before_planning_and_retry_still_needs_approval() {
+    let (world, server, store) = connected().await;
+    let connection = store.read().unwrap();
+    store.write(b"unreadable-test-credential").unwrap();
+    let before = world.view().lines.len();
+    let view = world.say("/notion try create a page that says test").await;
+    assert_eq!(view.lines.len() - before, 2);
+    assert!(last(&view).contains("secure storage"));
+    assert!(last(&view).contains("/notion retry"));
+    assert!(!last(&view).contains("unreadable-test-credential"));
+    assert!(!world.folder.path().join("question").exists());
+    assert!(view.notion.is_none());
+
+    store.write(&connection).unwrap();
+    plan(&world, json!({"tool":"createPage","title":"Test","text":"test"}), "Done.");
+    let card = world.say("/notion retry").await.notion.unwrap();
+    assert_eq!(world.say("/notion retry").await.notion.unwrap().id, card.id);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
 async fn a_failed_reader_does_not_blame_the_request_or_show_private_errors() {
     let (world, server, _) = connected().await;
     write(
