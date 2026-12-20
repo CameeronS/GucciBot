@@ -306,3 +306,82 @@ async fn a_page_cannot_make_the_reader_issue_orders() {
     assert!(world.sent_to("w").is_empty());
     assert!(!world.last_sent().contains(planted));
 }
+
+const CREATE: &str = "/notion Create the Trip page with Pack boots.";
+
+async fn without_claude(runner: crate::view::Runner) -> (World, TestServer) {
+    use crate::view::Runner;
+    let (mut world, server, _) = connected().await;
+    write(world.folder.path().join("claude"), "#!/bin/sh\necho unexpected >> \"$0.log\"\nexit 1\n");
+    direct::install_gemini(&world);
+    let provider = json!({"instanceId":"codex","enabled":true,"installed":true,"status":"ready","models":[{"slug":"gpt-6.1-sol"}]});
+    write(world.folder.path().join("t3home/caches/codex.json"), provider.to_string());
+    write(world.folder.path().join("notion.plan"), r#"{\"action\":{\"tool\":\"createPage\",\"title\":\"Trip\",\"text\":\"Pack boots.\"}}"#);
+    world.open();
+    world.wait("started", View::can_submit).await;
+    if runner != Runner::T3Code {
+        direct::run_with(&world, runner).await;
+    }
+    let id = match runner {
+        Runner::Antigravity => "antigravity/gemini-4-neon-low",
+        Runner::T3Code => "codex/gpt-6.1-sol",
+        _ => return (world, server),
+    };
+    world.act(Act::ChooseModel { id: id.into() });
+    world.wait("selected model", |v| v.roster.current().model.as_deref() == Some(id)).await;
+    (world, server)
+}
+
+#[tokio::test]
+async fn the_selected_model_plans_one_approved_write_without_claude() {
+    use crate::view::Runner;
+    for (runner, log, model) in [
+        (Runner::Codex, "codex.said", "gpt-6.3-astra"),
+        (Runner::Antigravity, "agy.said", "gemini-4-neon-low"),
+        (Runner::T3Code, "codex.said", "gpt-6.1-sol"),
+    ] {
+        let (world, server) = without_claude(runner).await;
+        let view = world.say(CREATE).await;
+        assert!(view.notion.is_some(), "{runner:?}: {}", last(&view));
+        assert!(server.requests().is_empty());
+        let id = view.notion.unwrap().id;
+        world.act(Act::DecideNotion { id, approve: true });
+        world.wait("confirmed", |v| last(v) == "Notion accepted the page creation request.").await;
+        assert_eq!(server.requests().len(), 1);
+        assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], "Pack boots.");
+        let sent = world.read(log);
+        assert!(sent.contains(model) && sent.contains("Pack boots."), "{sent}");
+        assert!(!sent.contains("leak-123") && !sent.contains("fake-token"));
+        assert!(world.sent_to("main").is_empty());
+        assert!(world.read("claude.log").is_empty());
+        if runner != Runner::Antigravity {
+            let start = sent.lines().find(|line| line.contains("thread/start") && line.contains(model)).unwrap();
+            assert!(start.contains(r#""ephemeral":true"#) && !start.contains("dynamicTools"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn switching_t3_providers_invalidates_an_approval() {
+    let (world, server) = without_claude(crate::view::Runner::T3Code).await;
+    let id = world.say(CREATE).await.notion.unwrap().id;
+    let model = "claudeAgent/claude-sonnet-5-5";
+    world.act(Act::ChooseModel { id: model.into() });
+    world.wait("other provider", |v| v.roster.current().model.as_deref() == Some(model)).await;
+    world.act(Act::DecideNotion { id, approve: true });
+    world.wait("stale", |v| last(v).contains("changed")).await;
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_tool_request_or_malformed_plan_fails_without_exposing_provider_output() {
+    let (world, server) = without_claude(crate::view::Runner::Antigravity).await;
+    for ask in ["/notion verify approval", "/notion wait indefinitely", CREATE] {
+        write(world.folder.path().join("notion.plan"), "private-error-123");
+        let view = world.say(ask).await;
+        assert!(view.notion.is_none() && view.agents.approvals.is_empty());
+        assert!(last(&view).contains("Antigravity") && last(&view).contains("/notion retry"), "{}", last(&view));
+        assert!(!last(&view).contains("private-error-123"));
+        assert!(server.requests().is_empty());
+    }
+}

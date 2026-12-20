@@ -6,6 +6,7 @@ say() {
 }
 finish() { say "$1"; reply '{"stopReason":"end_turn"}'; }
 while IFS= read -r line; do
+    printf '%s\n' "$line" >> agy.said
     case "$line" in
         *'"outcome":"cancelled"'*) echo cancelled > agy.withdrawn; continue ;;
         *'"method":"session/cancel"'*) reply '{"stopReason":"cancelled"}'; continue ;;
@@ -20,6 +21,7 @@ while IFS= read -r line; do
         *'"session/set_model"'*'"gemini-4-neon-medium"'*) reply '{}' ;;
         *'"session/set_model"'*'"gemini-4-neon-low"'*) low=yes; reply '{}' ;;
         *'"session/prompt"'*'Which model'*) finish "$low" ;;
+        *'"session/prompt"'*'Pack boots'*) finish "$(cat notion.plan)" ;;
         *'"session/prompt"'*'verify approval'*)
             echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"p","params":{"sessionId":"gem","toolCall":{"name":"run_command","title":"Run echo","rawInput":{"CommandLine":"echo approval"}},"options":[{"optionId":"forever","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}' ;;
         *'"session/prompt"'*'wait indefinitely'*)
