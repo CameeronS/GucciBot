@@ -300,6 +300,10 @@ fn main() {
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
+            vault::vault_names,
+            vault::save_secret,
+            vault::forget_secret,
+            vault::answer_secret,
             usage::usage,
             update::update_state,
             update::install_update
@@ -321,6 +325,7 @@ fn main() {
             journal::heed_quitting();
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = elevenlabs::start(app);
+            app.manage(vault::BotVault::system());
             let bot =
                 Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs, notice);
             let view = bot.view();

@@ -7,6 +7,7 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use crate::{
     rules::Change,
     speech_text::{is_newline, trim},
+    vault::SecretName,
 };
 
 /// A thread on this computer, or on a linked machine when `environment` is set.
@@ -52,6 +53,9 @@ pub enum Order {
     /// `(rule add TEXT)`, `(rule edit N: TEXT)`, `(rule remove N)`, `(rule on N)` or `(rule off N)`: change this bot's
     /// rules, once the user says yes to the app. See `rules::Proposal`.
     Rule(Change<usize>),
+    /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
+    /// that can't be one leaves the line as it is.
+    Secret { name: SecretName, why: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -67,6 +71,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|icon (?<icon>https:\S+|[^()\n]+)|new bot (?<bot>[^():\n]+)(?::(?<its_job>[^()\n]*))?",
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
+        r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
         r")\)\s*",
     ))
@@ -172,6 +177,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::Delete(name)
     } else if let Some(name) = trimmed("read") {
         Order::Read(name)
+    } else if let Some(name) = trimmed("secret") {
+        Order::Secret { name: SecretName::parse(&name)?, why: trimmed("why").unwrap_or_default() }
     } else if let Some(text) = trimmed("rule") {
         Order::Rule(Change::Add { text })
     } else if let Some(text) = trimmed("its_text") {

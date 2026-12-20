@@ -3,7 +3,7 @@ use std::sync::Weak;
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
 
-use super::{Tool, Tools, threads::Direct};
+use super::{Tool, Tools, secrets, threads::Direct};
 use crate::{Error, Result};
 
 const OUT_OF_REACH: &str = "T3Bot can't reach T3 Code right now, so you can't see or start threads. Tell the user to open \
@@ -16,34 +16,31 @@ const USUAL: [&str; 6] =
 const ANY: &str = "t3_code";
 
 /// T3 Code's own tools, for a bot that runs outside it. Calls go over T3Bot's connection, so the bot's agent never
-/// gets the key to it.
+/// gets the key to it. With a Vault there's `run_with_secrets` too, which T3Bot answers itself.
 pub(super) struct T3Tools {
     pub direct: Weak<Direct>,
     /// As T3 Code listed them. Empty when it never could.
     pub listed: Vec<Value>,
+    /// The conversation they're for.
+    pub thread: String,
+    pub has_vault: bool,
 }
 
 impl Tools for T3Tools {
     fn list(&self) -> Vec<Tool> {
-        if self.listed.is_empty() {
-            // An agent may keep the tools a conversation began with, so this one has to do once T3 Code is back.
-            let spec = json!({
-                "name": ANY,
-                "description": "Uses one of T3 Code's tools, which couldn't be listed when this conversation began. Without \
-                    a tool, it tells which there are now and what they take.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"tool": {"type": "string"}, "arguments": {"type": "object"}},
-                },
-            });
-            return vec![Tool { spec, is_usual: true }];
+        let mut tools = self.t3_code();
+        if self.has_vault {
+            tools.push(secrets::tool());
         }
-        let is_usual = |spec: &Value| USUAL.iter().any(|name| spec["name"] == *name);
-        self.listed.iter().map(|spec| Tool { spec: spec.clone(), is_usual: is_usual(spec) }).collect()
+        tools
     }
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
+            if name == secrets::TOOL && self.has_vault {
+                let direct = self.direct.upgrade().ok_or_else(|| Error::new("T3Bot is quitting."))?;
+                return direct.run_with_secrets(&self.thread, arguments).await;
+            }
             let connection = self.direct.upgrade().and_then(|direct| direct.t3().connection);
             let connection = connection.ok_or_else(|| Error::new(OUT_OF_REACH))?;
             match (name, arguments["tool"].as_str()) {
@@ -59,5 +56,25 @@ impl Tools for T3Tools {
             }
         }
         .boxed()
+    }
+}
+
+impl T3Tools {
+    fn t3_code(&self) -> Vec<Tool> {
+        if self.listed.is_empty() {
+            // An agent may keep the tools a conversation began with, so this one has to do once T3 Code is back.
+            let spec = json!({
+                "name": ANY,
+                "description": "Uses one of T3 Code's tools, which couldn't be listed when this conversation began. Without \
+                    a tool, it tells which there are now and what they take.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"tool": {"type": "string"}, "arguments": {"type": "object"}},
+                },
+            });
+            return vec![Tool { spec, is_usual: true }];
+        }
+        let is_usual = |spec: &Value| USUAL.iter().any(|name| spec["name"] == *name);
+        self.listed.iter().map(|spec| Tool { spec: spec.clone(), is_usual: is_usual(spec) }).collect()
     }
 }

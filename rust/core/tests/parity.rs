@@ -70,6 +70,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Delete(name) => json!({"delete": name}),
             Order::Read(name) => json!({"read": name}),
             Order::Rule(change) => json!({"rule": change}),
+            Order::Secret { name, why } => json!({"secret": name, "why": why}),
         })
         .collect();
     json!({"speech": reply.speech, "orders": orders, "passingOn": reply.is_passing_on})

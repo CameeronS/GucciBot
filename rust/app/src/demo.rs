@@ -10,7 +10,7 @@ use t3bot_core::{
 
 #[cfg(feature = "direct")]
 use crate::view::{Agents, Approval, Runner};
-use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, Theme, View};
+use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 use t3bot_core::brain::Kind;
 
 /// One screen to draw. The name is the one `T3Bot --snapshot` gives the same picture.
@@ -25,6 +25,8 @@ pub struct Shot {
     open: Option<&'static str>,
     /// The last sounds from the microphone.
     levels: Vec<f32>,
+    /// The names in the Vault, which only Settings asks for.
+    vault: [&'static str; 3],
     pub view: View,
 }
 
@@ -255,7 +257,8 @@ pub fn shots() -> Vec<Shot> {
         view.theme = if light { Theme::Light } else { Theme::Dark };
         let hears = matches!(view.phase, Phase::Listening | Phase::Dictating) && !view.is_muted;
         let levels = if hears { LEVELS.to_vec() } else { vec![0.; LEVELS.len()] };
-        shots.push(Shot { name, page, width, height, light, open, levels, view });
+        let vault = ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_TEST_KEY"];
+        shots.push(Shot { name, page, width, height, light, open, levels, vault, view });
     };
     shot("standby", "bar", BAR, false, None, ready(vec![], &[]));
     shot("call", "bar", BAR, false, None, call(&[]));
@@ -347,6 +350,21 @@ pub fn shots() -> Vec<Shot> {
     shot("rules-proposal", "main", USUAL, true, None, proposing());
     shot("rules-proposal-dark", "main", USUAL, false, None, proposing());
     shot("rules-proposal-panel", "main", SMALL, false, Some("rules"), proposing());
+    // Potato needs a token, and the user types it into the card.
+    let secret = || {
+        let lines = vec![
+            line(true, "Open a pull request for the fix."),
+            line(false, "I need a GitHub token for that. Enter it below, and I’ll never see it."),
+        ];
+        let mut view = potato(rules(), lines);
+        let (bot, name) = (view.roster.current().id.clone(), t3bot_core::vault::SecretName::parse("GITHUB_TOKEN").unwrap());
+        view.secret = Some(SecretAsked { bot, name, why: "To open the pull request on GitHub.".into() });
+        view
+    };
+    shot("secret", "main", USUAL, true, None, secret());
+    shot("secret-dark", "main", SMALL, false, None, secret());
+    shot("vault", "main", USUAL, false, Some("vault"), chat());
+    shot("vault-light", "main", USUAL, true, Some("vault"), chat());
     #[cfg(feature = "direct")]
     {
         use t3bot_core::permissions::{Computer, allowance_for, describe};
@@ -373,7 +391,7 @@ pub fn shots() -> Vec<Shot> {
             input: input.into(),
             about: about.map(Into::into),
             note: None,
-            always: describe(&allowance_for(tool, &serde_json::json!({"command": input}))),
+            always: Some(describe(&allowance_for(tool, &serde_json::json!({"command": input})))),
         };
         let short = vec![ask(1, "T3Bot", "Bash", "ls ~/Downloads", Some("List the files in Downloads"))];
         // Hidden characters among them, which the card writes out.
@@ -420,6 +438,19 @@ pub fn shots() -> Vec<Shot> {
         };
         let mut asked = direct(potato(rules(), talk()), Some("Claude Code 2.1.352"), None, vec![ruled]);
         asked.agents.computer = Computer::AlwaysAllow;
+        // A command with a secret from the Vault, which can only be allowed once.
+        let input =
+            "command: gh pr create --fill\nfolder: /Users/you/Code/app\nsecrets: [\"GITHUB_TOKEN\"]\ntimeout_seconds: 120";
+        let about = "T3Bot runs this with these secrets from the Vault. The bot never sees their values.";
+        let secret = Approval { always: None, ..ask(1, "Potato", "secrets from the Vault", input, Some(about)) };
+        shot(
+            "approval-secrets",
+            "main",
+            USUAL,
+            true,
+            None,
+            direct(potato(rules(), talk()), Some("Claude Code 2.1.352"), None, vec![secret]),
+        );
         shot("approval-rule", "main", USUAL, true, None, asked.clone());
         shot("approval-rule-dark", "main", SMALL, false, None, asked);
         // Each kind of rule: to remember, to ask first, and to allow automatically, with what the user chose Always

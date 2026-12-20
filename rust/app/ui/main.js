@@ -13,6 +13,7 @@ import { Rounds } from "./rounds.js";
 import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
 import { Tagged } from "./tags.js";
+import { SecretCard } from "./vault.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
@@ -36,7 +37,7 @@ function Main({ view: now, open }) {
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
-  const [settings, setSettings] = useState(open === "settings" || open === "profile");
+  const [settings, setSettings] = useState(["settings", "profile", "vault"].includes(open));
   // Profile actions always address the bot on the call, even when browsing another chat.
   const shown = settings ? now : view;
   const showSettings = () => setSettings(true);
@@ -146,6 +147,7 @@ function Main({ view: now, open }) {
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
+          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
               <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>

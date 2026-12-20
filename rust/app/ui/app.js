@@ -85,6 +85,12 @@ export function saveElevenLabs(settings) {
   return settings ? tauri.core.invoke("set_elevenlabs", settings) : tauri.core.invoke("forget_elevenlabs");
 }
 
+/** The Vault never gives a value back, and a value only goes from a password field straight to Rust. */
+export const vaultNames = async () => tauri ? tauri.core.invoke("vault_names") : window.demo?.vault ?? [];
+export const saveSecret = (name, value) => tauri ? tauri.core.invoke("save_secret", { name, value }) : Promise.reject("There’s no Vault in demos.");
+export const forgetSecret = (name) => tauri ? tauri.core.invoke("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
+/** Save securely with the value, or Cancel with null, on a bot's card. */
+export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
 const pendingNotionChanges = new Map();
 export async function notionStatus(bot) {
   if (!tauri) return "off";

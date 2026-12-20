@@ -18,6 +18,7 @@ mod ordering;
 mod permissions;
 mod rounds;
 mod rules;
+mod secrets;
 mod senses;
 mod settings;
 mod shortcut;
@@ -59,6 +60,7 @@ use t3bot_core::{
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
     sync::{Conversation, Ledger},
+    vault::{Secret, SecretName},
     voices,
     watcher::{News, Watcher},
 };
@@ -158,6 +160,8 @@ struct Setup {
     second: Duration,
     /// How often to look at the other computers while nothing changes here.
     sync_every: Duration,
+    /// Where the secrets for bots are kept.
+    vault: crate::vault::BotVault,
 }
 
 /// Has the system tell the app about these keys from now on and no others, and returns whether it will.
@@ -213,6 +217,7 @@ impl Bot {
             hotkey,
             second: Duration::from_secs(1),
             sync_every: sync::EVERY,
+            vault: crate::vault::BotVault::system(),
         };
         #[cfg(target_os = "macos")]
         Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
@@ -335,6 +340,15 @@ impl Bot {
 
     pub fn choose_icon(&self, bot: String, file: PathBuf) {
         self.run(move |bots| bots.choose_icon(bot, file));
+    }
+
+    /// Save securely, with the value, or Cancel on a bot's card for a secret. Says why when it couldn't be saved.
+    pub fn answer_secret(
+        &self, bot: String, name: SecretName, value: Option<Secret>,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, answered) = oneshot::channel();
+        self.run(move |bots| bots.answer_secret(&bot, &name, value, done));
+        async { answered.await.unwrap_or_else(|_| Err("T3Bot is quitting.".into())) }
     }
 
     /// A picture in a message or a draft, and its type.
