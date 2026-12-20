@@ -26,7 +26,7 @@ use guccibot_core::{
     orders::ThreadRef,
     permissions::Screened,
     provider::{NewThread, Provider},
-    rounds::Threads,
+    rounds::{RoundAccess, Threads},
     vault::{Secret, SecretName},
 };
 use serde_json::{Value, json};
@@ -135,7 +135,10 @@ impl Gate for Screen {
             assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
             if let Some(title) = request.input["thread"].as_str() {
                 assert_eq!(request.input["error"], "Usage limit reached. Try again later.");
-                assert_eq!(errand, Some(Errand { instruction: Some("Check it"), is_granted: true }));
+                assert_eq!(
+                    errand,
+                    Some(Errand { instruction: Some("Check it"), is_granted: true, access: Some(&RoundAccess::default()) })
+                );
                 return if title == "Guarded" { Screened::Ask(Some("Your rule".into())) } else { Screened::Allow };
             }
             match request.input["command"].as_str().unwrap_or_default() {
@@ -190,12 +193,17 @@ impl Setup {
     }
 
     fn round(&self, threads: Threads) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
+        self.with_access(threads, RoundAccess::default())
+    }
+
+    fn with_access(&self, threads: Threads, access: RoundAccess) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
         let (direct, folder) = (self.direct.clone(), self.project.clone());
         async move {
             let new = NewThread { folder: &folder, title: "Max", model: &model("opus"), message: "Check it" };
             use guccibot_core::rounds::{Round, Source};
             let mut round = Round::new("Max", Source::Task("Check it".into()), 1, 0).unwrap();
             round.threads = threads;
+            round.access = access;
             timeout(PATIENCE, direct.run_task(new, &round, Arc::new(|_| {}))).await.unwrap()
         }
         .boxed()
@@ -636,10 +644,10 @@ async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
     let mut setup = Setup::usual();
     setup.direct.use_connection(Some(server.connection()));
     let (_, program) = setup.busy().await;
-    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue"]);
+    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue", "run_command"]);
     let tools = program.opening.tools.as_ref().unwrap();
     let listed: Vec<_> = tools.list().into_iter().map(|tool| (tool.is_usual, tool.spec["_meta"].clone())).collect();
-    assert_eq!(listed, [(true, Value::Null), (false, json!({"kept": true}))]);
+    assert_eq!(listed, [(true, Value::Null), (false, json!({"kept": true})), (true, Value::Null)]);
 
     let arguments = json!({"projectId": "web", "title": "Fix it", "message": "Please"});
     let result = tools.call("t3_thread_launch", arguments.clone()).await.unwrap();
@@ -657,7 +665,7 @@ async fn a_bot_gets_the_tools_once_t3_code_is_there() {
     let server = t3_code_with_tools(is_open.clone()).await;
     let mut setup = Setup::usual();
     let (started, mut program) = setup.busy().await;
-    assert_eq!(names(&program), ["t3_code"]);
+    assert_eq!(names(&program), ["t3_code", "run_command"]);
     program.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty), "nothing to look for without a connection");
@@ -737,7 +745,7 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
     let mut setup = Setup::usual();
     let (_, program) = setup.busy().await;
     let tools = program.opening.tools.as_ref().unwrap();
-    assert_eq!(names(&program), ["t3_code"]);
+    assert_eq!(names(&program), ["t3_code", "run_command"]);
     let error = tools.call("t3_code", json!({})).await.unwrap_err();
     assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
 
@@ -989,7 +997,7 @@ async fn what_an_older_version_passed_on_is_not_told_again() {
 }
 
 #[tokio::test]
-async fn a_task_shares_neither_history_nor_tools_with_chat() {
+async fn a_task_has_its_own_history_and_no_chat_or_t3_tools() {
     let mut setup = Setup::usual();
     let (chat, mut normal) = setup.busy().await;
     normal.text("m1", "Chat only");
@@ -1002,7 +1010,8 @@ async fn a_task_shares_neither_history_nor_tools_with_chat() {
     assert_eq!(task.opening.folder, setup.project);
     assert!(setup.direct.working_folders().is_empty());
     assert_eq!(task.opening.model, model("opus"));
-    assert!(!task.opening.is_resuming && task.opening.tools.is_none());
+    assert!(!task.opening.is_resuming);
+    assert_eq!(names(&task), ["run_command"]);
     assert_eq!(task.next().await, say("Check it"));
     task.text("a", "One");
     task.text("a", " piece.");
@@ -1193,6 +1202,98 @@ fn run_with_secrets(program: &Program, arguments: Value) -> JoinHandle<Result<Va
 async fn called(call: JoinHandle<Result<Value>>) -> Result<String> {
     let result = timeout(Duration::from_secs(60), call).await.expect("the call to end").unwrap()?;
     Ok(result["content"][0]["text"].as_str().unwrap().into())
+}
+
+fn run_command(program: &Program, arguments: Value) -> JoinHandle<Result<Value>> {
+    let tools = program.opening.tools.clone().unwrap();
+    tokio::spawn(async move { tools.call("run_command", arguments).await })
+}
+
+#[tokio::test]
+async fn a_command_without_vault_or_t3_code_still_needs_permission() {
+    let mut setup = Setup::usual();
+    let (chat, program) = setup.busy().await;
+    let command = "echo allowed > marker";
+    let args = json!({"command": command});
+    for invalid in [json!({}), json!({"command":command, "secrets":["TOKEN"]}), json!({"command":command, "folder":"."})] {
+        assert!(called(run_command(&program, invalid)).await.is_err());
+    }
+    let call = run_command(&program, args.clone());
+    let open = asked(&setup.direct).await;
+    assert_eq!(open.request.tool, "Command");
+    assert_eq!(open.request.input["folder"], json!(setup.project));
+    assert_eq!(open.request.input["command"], command);
+    assert!(!setup.project.join("marker").exists());
+    setup.direct.respond(&chat.thread_id, &open.request.id, Reply::Deny("No.".into())).unwrap();
+    assert_eq!(called(call).await, Err(Error::new("No.")));
+    setup.direct.use_gate(Arc::new(Says(Screened::Deny("Blocked".into()))));
+    assert_eq!(called(run_command(&program, args.clone())).await, Err(Error::new("Blocked")));
+    assert!(!setup.project.join("marker").exists());
+    setup.direct.use_gate(Arc::new(Says(Screened::Allow)));
+    assert!(called(run_command(&program, args)).await.unwrap().starts_with("Exit code 0."));
+    assert!(setup.project.join("marker").exists());
+}
+
+struct RoundGate(RoundAccess);
+
+impl Gate for RoundGate {
+    fn screen<'a>(
+        &'a self, _: &'a Path, request: &'a Request, _: Arc<dyn Agent>, errand: Option<Errand<'a>>,
+    ) -> BoxFuture<'a, Screened> {
+        assert_eq!(errand, Some(Errand { instruction: Some("Check it"), is_granted: false, access: Some(&self.0) }));
+        let decision = match request.tool.as_str() {
+            "Command" => Screened::Ask(None),
+            "Bash" => Screened::Allow,
+            other => panic!("unexpected tool {other}"),
+        };
+        async move { decision }.boxed()
+    }
+}
+
+#[tokio::test]
+async fn a_round_screens_native_and_managed_actions_and_runs_in_its_selected_folder() {
+    let mut setup = Setup::usual();
+    let root = setup.folder.path();
+    let access = RoundAccess { folder: Some(root.display().to_string()), ..RoundAccess::default() };
+    setup.direct.use_gate(Arc::new(RoundGate(access.clone())));
+    let result = tokio::spawn(setup.with_access(Threads::None, access));
+    let mut task = setup.program().await;
+    assert_eq!(task.next().await, say("Check it"));
+    task.says(Happening::Asks(Request { input: json!({"command":"echo hello"}), ..approval("a") }));
+    assert_eq!(task.next().await, Command::Reply { request: "a".into(), reply: Reply::Allow });
+    let call = run_command(&task, json!({"command":"echo hello > marker"}));
+    let open = asked(&setup.direct).await;
+    assert!(open.is_round);
+    assert_eq!(open.request.input["folder"], json!(setup.folder.path()));
+    setup.direct.respond(&open.thread, &open.request.id, Reply::Allow).unwrap();
+    assert!(called(call).await.unwrap().starts_with("Exit code 0."));
+    assert!(setup.folder.path().join("marker").exists());
+    task.text("a", "Done");
+    task.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap(), Ok("Done".into()));
+}
+
+#[tokio::test]
+async fn a_denied_command_ends_the_round_without_running() {
+    let mut setup = Setup::usual();
+    setup.direct.use_gate(Arc::new(Says(Screened::Deny("Blocked".into()))));
+    let (task, result) = round(&mut setup, Threads::None).await;
+    let call = run_command(&task, json!({"command":"echo hello > marker"}));
+    assert_eq!(result.await.unwrap(), Err(TaskError::Failed("Blocked".into())));
+    assert!(called(call).await.is_err());
+    assert!(setup.direct.waiting().is_empty());
+    assert!(!setup.project.join("marker").exists());
+}
+
+#[tokio::test]
+async fn a_managed_round_command_times_out_without_an_answer() {
+    let mut setup = Setup::new(Limits { answer: Duration::from_millis(100), ..Limits::default() });
+    let (task, result) = round(&mut setup, Threads::None).await;
+    let call = run_command(&task, json!({"command":"echo hello > marker"}));
+    assert_eq!(result.await.unwrap(), Err(TaskError::Approval("Command (nobody answered within the hour)".into())));
+    assert!(called(call).await.is_err());
+    assert!(setup.direct.waiting().is_empty());
+    assert!(!setup.project.join("marker").exists());
 }
 
 /// The request the user sees, once they see one.
@@ -1452,7 +1553,7 @@ async fn a_round_has_only_the_threads_access_the_user_gave_it() {
         (Threads::Continue, &["t3_thread_list", "t3_thread_read", "orchestrator_capabilities", "continue_thread"]),
     ] {
         let (program, result) = round(&mut setup, threads).await;
-        assert_eq!(names(&program), tools);
+        assert_eq!(names(&program), [tools, &["run_command"]].concat());
         let kit = program.opening.tools.as_ref().unwrap();
         assert!(kit.list().iter().all(|tool| tool.spec["inputSchema"]["properties"]["environmentId"].is_null()));
         assert_eq!(

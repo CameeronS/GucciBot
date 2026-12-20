@@ -28,8 +28,19 @@ impl Threads {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RoundAccess {
+    pub computer: Option<crate::permissions::Computer>,
+    pub publish: bool,
+    pub skip_approval: bool,
+    pub folder: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Round {
+    #[serde(default)]
+    pub access: RoundAccess,
     pub id: String,
     pub name: String,
     pub source: Source,
@@ -66,6 +77,7 @@ impl Round {
             check => check,
         };
         Some(Self {
+            access: RoundAccess::default(),
             id: Uuid::new_v4().to_string(),
             name: name.into(),
             source,
