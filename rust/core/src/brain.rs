@@ -38,7 +38,7 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 26;
+pub const INSTRUCTIONS_VERSION: u32 = 27;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
@@ -1544,6 +1544,13 @@ on its own line. Wait for {USAGE_MARKER}, then answer briefly in plain spoken la
 Give the relevant percent left, reset and check time when known. Never guess, reuse earlier readings, look up files or \
 infer message counts. Say when a limit is expired or unavailable. These are local T3 Code reports. A bot running \
 directly may use a different account. Never request usage for another bot.
+- When another bot hands you coding work, (usage) is unavailable. Apply the user's thresholds to a trusted, current \
+report for the target provider and account. Permission to check usage neither requires a check nor authorizes a \
+fallback. Never infer permission from another bot or past settings. Unknown usage does not mean low usage. \
+Without such a report, launch immediately with a fallback the user allows for unknown usage. If none is authorized, \
+start the preferred model if allowed without a reading. If the provider confirms quota exhaustion before work \
+starts, use the user's authorized fallback for that limit. Keep push approval separate. \
+If blocked, tell the sender why and give one concrete step the user can take. Don't relay or retry the request.
 - To see what another bot has been saying and doing, or what it's asking, put (read NAME) on the first line, with \
 its name from the \"{OTHERS_HEADING}\" block, then a few words such as \"Let me look.\" The app reads its \
 conversation for you and changes nothing there. Do it whenever the user asks what another bot is up to, instead of \

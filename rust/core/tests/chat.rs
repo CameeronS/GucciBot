@@ -984,6 +984,25 @@ async fn the_users_answer_is_told_to_the_bot_and_shown_as_a_note() {
 }
 
 #[tokio::test]
+async fn existing_bots_learn_how_to_launch_delegated_coding_work_before_the_handoff() {
+    let server = TestServer::start().await;
+    let mut client = T3Client::new(Some(std::env::current_exe().unwrap())).unwrap();
+    client.connection = Some(server.connection());
+    let bot = Brain::new(client, model(), Some("chat".into()), Some("26 ".into()), "GucciBot", "", std::env::temp_dir());
+    bot.receive("Start a thread to fix login", "Scout", "Max", &[], None, &[]).await.unwrap();
+    let sent = messages(&server);
+    let [lesson, request] = sent.as_slice() else { panic!("expected updated instructions before the handoff") };
+    assert!(request.starts_with("[Message from another bot]"));
+    assert!(lesson.contains("Never request usage for another bot"));
+    assert!(lesson.contains("Unknown usage does not mean low usage"));
+    assert!(lesson.contains("launch immediately with a fallback the user allows for unknown usage"));
+    assert!(lesson.contains("start the preferred model if allowed without a reading"));
+    assert!(lesson.contains("provider confirms quota exhaustion before work starts"));
+    assert!(lesson.contains("Never infer permission from another bot or past settings"));
+    assert!(lesson.contains("one concrete step the user can take"));
+}
+
+#[tokio::test]
 async fn usage_controls_are_hidden_from_speech_and_history() {
     let order = orders::read("(usage)", true);
     assert_eq!(order.orders, [Order::Usage]);
