@@ -186,8 +186,10 @@ pub enum Event {
     SteerQueued(String),
     /// It may have arrived. Don't send it again automatically.
     SteerFailed(String, String),
-    /// The current run has started writing a reply, before there's a full sentence to show.
-    Typing,
+    Following(ThreadRef, String),
+    Question(Option<Question>),
+    Preview(String),
+    Activity(Vec<crate::activity::Step>),
     Sentence(String),
     /// It is writing down a message for a thread, so there will be nothing to say for a moment.
     PassingOn,
@@ -236,6 +238,7 @@ impl Input {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "name", rename_all = "camelCase")]
 pub enum Kind {
+    Activity(Vec<crate::activity::Step>),
     User,
     Reply,
     Sent(String),
@@ -1104,10 +1107,17 @@ impl Brain {
         &self, started: Started, mut steers: Option<&mut UnboundedReceiver<Steer>>, on_event: &mut (impl FnMut(Event) + Send),
     ) -> Result<Outcome> {
         let thread = self.at(&started.thread_id);
+        let acknowledged = started.run_id.is_some();
         let mut run = started.run_id;
         let mut live = LiveReply::default();
+        if steers.is_some()
+            && let Some(id) = &run
+        {
+            on_event(Event::Following(thread.clone(), id.clone()));
+        }
         let mut earlier: Option<Outcome> = None;
         let mut next = None;
+        let mut pending = None;
         let (mut can_steer, mut has_asked) = (false, false);
         // Stays true when this fails or is dropped, so the next message knows the reply wasn't finished.
         self.state().is_answering = true;
@@ -1119,7 +1129,7 @@ impl Brain {
             }
             // Read again after the user chose Steer. A question or the end of the run may have beaten them to it.
             let steer = steers.as_deref_mut().and_then(|inbox| inbox.try_recv().ok());
-            let Snapshot { thread: now, mut messages, runs } = match client.show(&thread, 40).await {
+            let Snapshot { thread: now, mut messages, runs, activity } = match client.show_with_activity(&thread, 40).await {
                 // The message did arrive, so asking again would send it twice. Read the rest the slower way.
                 Err(Error::SignedOut) => {
                     self.state().is_signed_out = true;
@@ -1138,7 +1148,8 @@ impl Brain {
             let can = client.can();
             let is_waiting = now.pending_request_count.unwrap_or(0) > 0;
             let is_current = now.latest_run_id == run;
-            let available = steers.is_some()
+            let available = acknowledged
+                && steers.is_some()
                 && is_current
                 && run.is_some()
                 && now.status == "running"
@@ -1161,9 +1172,26 @@ impl Brain {
                 on_event(Event::Asking);
             }
             has_asked = is_waiting;
-            // A question keeps the turn running, so it ends there too, or it would be followed for ever. The app can't
-            // tell when it's answered in T3 Code.
-            let is_asking = is_waiting && !can.asks_here;
+            let question = if acknowledged
+                && steers.is_some()
+                && is_current
+                && is_waiting
+                && !can.asks_here
+                && now.pending_request_count == Some(1)
+                && now.status == "running"
+            {
+                client.questions(&thread).await.ok().and_then(|mut requests| {
+                    let one = requests.pop()?;
+                    (requests.is_empty() && one.asked.len() == 1 && !one.asked[0].multi_select).then_some(one)
+                })
+            } else {
+                None
+            };
+            if pending != question {
+                pending = question;
+                on_event(Event::Question(pending.clone()));
+            }
+            let is_asking = is_waiting && !can.asks_here && pending.is_none();
             let previous = runs.iter().find(|it| Some(&it.run_id) == run.as_ref());
             let mut ending = if is_current {
                 let is_over = ["completed", "failed", "interrupted", "cancelled", "waiting"].contains(&now.status.as_str());
@@ -1194,6 +1222,14 @@ impl Brain {
                     None => {}
                 }
             }
+            let steps = activity.into_iter().filter(|step| Some(&step.run) == run.as_ref());
+            let mut changed = crate::activity::merge(&mut live.steps, steps);
+            if let Some(ending @ (Ending::Stopped | Ending::Finished)) = ending {
+                changed |= crate::activity::finish(&mut live.steps, ending == Ending::Stopped);
+            }
+            if changed {
+                on_event(Event::Activity(live.steps.clone()));
+            }
             let reply = live.read(&messages, &run, ending.is_some(), on_event);
             self.state().last_active = Timestamp::now();
             if ending.is_some() {
@@ -1209,6 +1245,7 @@ impl Brain {
                 }
                 if let Some(id) = next.take() {
                     earlier = Some(outcome);
+                    on_event(Event::Following(thread.clone(), id.clone()));
                     run = Some(id);
                     live = LiveReply::default();
                     continue;
@@ -1246,6 +1283,8 @@ impl Brain {
                         }
                         let mut rows = earlier.as_ref().map(|previous| previous.display.clone()).unwrap_or_default();
                         rows.extend(live.display());
+                        live.sent.clone_from(&reply.speech);
+                        live.preview.clear();
                         on_event(Event::Steered(id, rows, input));
                     }
                     Err(error) => {
@@ -1259,7 +1298,7 @@ impl Brain {
             }
             // The t3 command takes a third of a second per check, which is pause enough.
             let is_long = Timestamp::now().duration_since(began) > SignedDuration::from_secs(15);
-            let pause = if is_long {
+            let pause = if is_long || pending.is_some() {
                 1000
             } else if can.is_quick {
                 80
@@ -1274,6 +1313,9 @@ impl Brain {
 /// Each run has its own sentence stream and order boundaries. The next run's snapshot may omit this one's messages.
 #[derive(Default)]
 struct LiveReply {
+    steps: Vec<crate::activity::Step>,
+    preview: String,
+    sent: String,
     feed: SentenceFeed,
     messages: Vec<Message>,
     text: String,
@@ -1285,7 +1327,6 @@ impl LiveReply {
     fn read(
         &mut self, messages: &[Message], run: &Option<String>, ended: bool, on_event: &mut impl FnMut(Event),
     ) -> orders::Reply {
-        let before = self.text.len();
         let written = messages.iter().filter(|message| message.role == "assistant" && &message.run_id == run);
         if written.clone().next().is_some() {
             self.messages = written.cloned().collect();
@@ -1293,14 +1334,10 @@ impl LiveReply {
         }
         let reply = orders::read(&self.text, ended);
         let sentences = self.feed.feed(&reply.speech, ended);
-        if !ended
-            && run.is_some()
-            && self.text.len() > before
-            && sentences.is_empty()
-            && !reply.is_passing_on
-            && !reply.speech.trim().is_empty()
-        {
-            on_event(Event::Typing);
+        let text = reply.speech.strip_prefix(&self.sent).unwrap_or(&reply.speech).trim();
+        if !ended && run.is_some() && text != self.preview && !text.starts_with(NOT_FOR_ME) {
+            self.preview = text.into();
+            on_event(Event::Preview(self.preview.clone()));
         }
         sentences.into_iter().for_each(|sentence| on_event(Event::Sentence(sentence)));
         if reply.is_passing_on && !self.passing_on {
@@ -1720,10 +1757,11 @@ fn conversation(mut messages: Vec<Message>, images: impl FnMut(&str) -> Vec<Chat
 
 /// What a bot is doing and said lately, for another one.
 fn told(doing: &str, lines: &[Line]) -> String {
-    let lines: Vec<_> = lines.iter().filter(|line| !matches!(line.kind, Kind::Moved(_) | Kind::Found)).collect();
+    let lines: Vec<_> =
+        lines.iter().filter(|line| !matches!(line.kind, Kind::Moved(_) | Kind::Found | Kind::Activity(_))).collect();
     let recent = lines[lines.len().saturating_sub(READABLE)..].iter().map(|line| {
         let who = match &line.kind {
-            Kind::Note | Kind::Moved(_) => "",
+            Kind::Note | Kind::Moved(_) | Kind::Activity(_) => "",
             Kind::User => "User: ",
             Kind::Reply | Kind::News(_) | Kind::Found => "It: ",
             Kind::Sent(to) | Kind::SentThread(to) => {

@@ -25,6 +25,7 @@ pub struct HistoryCursor {
     thread: Option<ThreadRef>,
     before: Option<Before>,
     unread: Vec<Message>,
+    activity: Vec<crate::activity::Step>,
     other_ends: HashMap<String, usize>,
     next_speaker: (String, Option<String>),
 }
@@ -67,11 +68,14 @@ impl Brain {
             messages: cursor.map(|cursor| cursor.unread.clone()).unwrap_or_default(),
         });
 
+        let mut activity = cursor.map(|c| c.activity.clone()).unwrap_or_default();
         let mut read = cursor.is_none();
         let (mut turns, mut bytes) = (Vec::new(), 0);
         loop {
             if read && let Some(thread) = &thread {
-                let page = self.client().read(thread, READ, before).await.map_err(|error| self.seen_afar(error))?;
+                let page = self.client().read_with_activity(thread, READ, before).await.map_err(|error| self.seen_afar(error))?;
+                let newer = std::mem::take(&mut activity);
+                crate::activity::merge(&mut activity, page.snapshot.activity.into_iter().chain(newer));
                 let Snapshot { thread: now, mut messages, .. } = page.snapshot;
                 if self.thread().as_ref() != Some(thread) {
                     return Err(Error::new("This conversation has changed."));
@@ -87,14 +91,34 @@ impl Brain {
             for (index, start) in order.into_iter().rev() {
                 let part = &mut parts[index];
                 let messages = part.messages[start..].to_vec();
+                let mut steps = vec![];
+                if index == own {
+                    for run in messages.iter().filter_map(|m| m.run_id.as_ref()) {
+                        steps.extend(activity.extract_if(.., |step| &step.run == run));
+                    }
+                }
                 let mut lines = if index == own { self.display(messages) } else { conversation(messages, |_| vec![]) };
                 let size = lines.iter().map(|line| line.text.len()).sum::<usize>();
                 if !lines.is_empty() && !turns.is_empty() && (turns.len() == PAGE_TURNS || bytes + size > PAGE_BYTES) {
+                    activity.extend(steps);
                     break;
                 }
                 part.messages.truncate(start);
                 if lines.is_empty() {
                     continue;
+                }
+                if !steps.is_empty() {
+                    let at = usize::from(matches!(lines[0].kind, Kind::User | Kind::News(_)));
+                    lines.insert(
+                        at,
+                        Line {
+                            created_at: lines[0].created_at.clone(),
+                            kind: Kind::Activity(steps),
+                            text: String::new(),
+                            input: Input::Spoken,
+                            image_count: 0,
+                        },
+                    );
                 }
                 bytes += size;
                 let (runner, at) = std::mem::replace(&mut next, (part.runner.clone(), lines[0].created_at.clone()));
@@ -123,7 +147,7 @@ impl Brain {
             .map(|part| (part.thread, part.first + part.messages.len()))
             .collect();
         let more = before.is_some() || !other_ends.is_empty() || has_user(&unread);
-        let earlier = more.then_some(HistoryCursor { thread, before, unread, other_ends, next_speaker: next });
+        let earlier = more.then_some(HistoryCursor { thread, before, unread, activity, other_ends, next_speaker: next });
         Ok(HistoryPage { lines: turns.into_iter().rev().flatten().collect(), earlier })
     }
 }

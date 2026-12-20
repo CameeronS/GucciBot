@@ -170,6 +170,12 @@ pub enum Happening {
         message: String,
         piece: String,
     },
+    /// A local identifier, fixed tool category and status for the chat timeline.
+    Activity {
+        id: uuid::Uuid,
+        tool: crate::activity::Tool,
+        status: crate::activity::Status,
+    },
     /// It waits for the user, or the gate. Nothing it asks is ever allowed by itself.
     Asks(Request),
     /// The agent no longer waits for the request with this id.
@@ -209,3 +215,22 @@ pub enum Reply {
 
 /// What the agent hears when nobody is left to answer it.
 pub const DECLINED: &str = "The user declined this.";
+
+/// Provider call IDs stay here for the turn. Some tools arrive twice (streamed and whole),
+/// or only on completion. Claude results carry only the ID.
+#[derive(Default)]
+struct Calls(std::collections::HashMap<String, (uuid::Uuid, crate::activity::Tool, crate::activity::Status)>);
+
+impl Calls {
+    fn update(&mut self, key: &Value, tool: Option<crate::activity::Tool>, status: crate::activity::Status) -> Option<Happening> {
+        use crate::activity::Status;
+        let key = key.as_str().filter(|key| !key.is_empty())?;
+        let (id, tool) = match self.0.get(key) {
+            Some(&(id, tool, Status::Running)) if status != Status::Running => (id, tool),
+            Some(_) => return None,
+            None => (uuid::Uuid::new_v4(), tool?),
+        };
+        self.0.insert(key.into(), (id, tool, status));
+        Some(Happening::Activity { id, tool, status })
+    }
+}

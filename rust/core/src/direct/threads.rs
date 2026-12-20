@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    activity::Step,
     brain::{Counter, lesson_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
@@ -267,6 +268,8 @@ struct Delivered {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<Step>,
     #[serde(skip)]
     is_leftover: bool,
     id: String,
@@ -434,8 +437,15 @@ impl Thread {
                 position: None,
             })
             .collect();
+        let mut visible: HashSet<_> = all[start..end].iter().map(|message| &message.run).collect();
+        if before.is_none()
+            && let Some(run) = runs.last()
+        {
+            visible.insert(&run.id);
+        }
+        let activity = runs.iter().filter(|run| visible.contains(&run.id)).flat_map(|run| run.activity.iter().cloned()).collect();
         let runs = runs.iter().rev().take(10).map(|run| client::Run { run_id: run.id.clone(), status: run.status.clone() });
-        let snapshot = Snapshot { thread, messages, runs: runs.collect() };
+        let snapshot = Snapshot { thread, messages, activity, runs: runs.collect() };
         MessagePage { snapshot, earlier: (start > 0).then_some(Before::Saved(start)) }
     }
 }
@@ -817,7 +827,7 @@ impl Direct {
         let earlier = user_words(&text).and_then(|_| Self::earlier(state, id));
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
-        thread.saved.runs.push(Run { id: run.clone(), status: QUEUED.into(), is_leftover: false });
+        thread.saved.runs.push(Run { activity: vec![], id: run.clone(), status: QUEUED.into(), is_leftover: false });
         let mut prompt = String::new();
         if thread.saved.pending.is_some() {
             thread.program = Program::Closed;
@@ -1045,6 +1055,13 @@ impl Direct {
                     None => self.began_by_itself(&mut state, id),
                 }
                 state.changed(id);
+            }
+            Happening::Activity { id: call, tool, status } => {
+                let Some(run) = thread.active() else { return };
+                let step = Step { run: run.id.clone(), id: call.to_string(), tool, status };
+                if crate::activity::merge(&mut run.activity, [step]) {
+                    state.changed(id);
+                }
             }
             Happening::Text { message, piece } => {
                 if thread.active().is_none() {
@@ -1322,7 +1339,7 @@ impl Direct {
         let since = state.next();
         let thread = state.threads.get_mut(id).unwrap();
         let is_leftover = std::mem::take(&mut thread.awaits_leftover);
-        thread.saved.runs.push(Run { id: Uuid::new_v4().to_string(), status: RUNNING.into(), is_leftover });
+        thread.saved.runs.push(Run { activity: vec![], id: Uuid::new_v4().to_string(), status: RUNNING.into(), is_leftover });
         thread.since = since;
         thread.touch();
         state.changed(id);
@@ -1634,6 +1651,7 @@ fn stop_runs(thread: &mut Thread) {
 fn end(thread: &mut Thread, status: &str, problem: Option<String>) {
     let Some(run) = thread.active() else { return };
     run.status = status.into();
+    crate::activity::finish(&mut run.activity, status == INTERRUPTED);
     let run = run.id.clone();
     if let Some(problem) = problem.filter(|problem| !problem.trim().is_empty()) {
         let messages = &mut thread.saved.messages;
