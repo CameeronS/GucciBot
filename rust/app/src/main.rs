@@ -35,6 +35,7 @@ use std::{
     thread,
 };
 
+use guccibot_core::question::Picked;
 use rfd::AsyncFileDialog;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
@@ -129,6 +130,13 @@ async fn pick_gmail_client(window: WebviewWindow) {
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
+}
+
+/// Send or Cancel on the card for a bot's question. Cancel picks nothing.
+#[tauri::command]
+async fn answer_question(window: WebviewWindow, bot: String, picked: Option<Picked>) -> Result<(), String> {
+    let bots = window.try_state::<Bot>().ok_or("GucciBot isn't ready yet.")?;
+    bots.answer_question(bot, picked).await
 }
 
 #[tauri::command]
@@ -327,6 +335,7 @@ fn main() {
             #[cfg(feature = "direct")]
             pick_gmail_client,
             paste_image,
+            answer_question,
             open_link,
             copy,
             report,

@@ -22,6 +22,7 @@ pub mod pending;
 pub mod permissions;
 pub mod place;
 pub mod provider;
+pub mod question;
 pub mod replies;
 pub mod roster;
 pub mod rounds;

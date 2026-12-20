@@ -20,6 +20,7 @@ mod notion;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
+mod question;
 mod rounds;
 mod rules;
 mod secrets;
@@ -61,6 +62,7 @@ use guccibot_core::{
     pending::Pending,
     place::{self, COMPUTER},
     provider::Provider,
+    question::Picked,
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
@@ -271,6 +273,7 @@ impl Bot {
             view.agents.computer = saved.computer.unwrap_or_default();
         }
         view.replies = saved.replies.unwrap_or_default();
+        view.question = saved.question.filter(|asking| view.roster.get(&asking.bot).is_some());
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
             if let Ok(icon) = std::fs::read(setup.icon(&bot.id)) {
@@ -379,6 +382,15 @@ impl Bot {
     ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let (done, answered) = oneshot::channel();
         self.run(move |bots| bots.answer_secret(&bot, &name, value, done));
+        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
+    }
+
+    /// Send, with what the user picked, or Cancel on a bot's card for a question. Says why when it wasn't taken.
+    pub fn answer_question(
+        &self, bot: String, picked: Option<Picked>,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, answered) = oneshot::channel();
+        self.run(move |bots| _ = done.send(bots.answer_question(&bot, picked)));
         async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
@@ -571,6 +583,11 @@ impl State {
 
     fn current(&self) -> &str {
         &self.view.roster.current().id
+    }
+
+    /// Whether the bot the user talks to has a question open, so their next words are its answer.
+    fn is_asking(&self) -> bool {
+        self.view.question.as_ref().is_some_and(|asking| asking.bot == self.current())
     }
 
     fn connection(&self) -> Option<T3Connection> {
@@ -1028,6 +1045,7 @@ impl Bots {
                 shortcut: Some(state.shortcut.clone()),
                 watches: state.watches.clone(),
                 news: Some(state.news.waiting().to_vec()),
+                question: state.view.question.clone(),
                 replies: Some(state.view.replies.clone()),
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),

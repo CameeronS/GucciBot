@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::{
+    question::Question,
     rules::Change,
     speech_text::{is_newline, trim},
     vault::SecretName,
@@ -71,6 +72,9 @@ pub enum Order {
     /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
     /// that can't be one leaves the line as it is.
     Secret { name: SecretName, why: String },
+    /// `(ask QUESTION | OPTION | OPTION)` or `(ask several: …)`: ask the user to pick, on a card that only they can
+    /// answer. A question that can't be one leaves the line as it is.
+    Ask(Question),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,7 +94,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
         r"|(?<notion>notion):?",
         r"|save skill (?<skill>[^()\n]+)",
-        r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
+        r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?|ask (?<ask>[^()\n]+)",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
         r")\)\s*",
     ))
@@ -241,6 +245,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
         Order::SaveSkill { name, body: String::new() }
     } else if let Some(name) = trimmed("secret") {
         Order::Secret { name: SecretName::parse(&name)?, why: trimmed("why").unwrap_or_default() }
+    } else if let Some(body) = part("ask") {
+        Order::Ask(Question::parse(body)?)
     } else if let Some(text) = trimmed("rule") {
         Order::Rule(Change::Add { text })
     } else if let Some(text) = trimmed("its_text") {

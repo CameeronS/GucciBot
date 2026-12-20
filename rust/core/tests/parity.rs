@@ -77,6 +77,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Email { to, subject, body } => json!({"email": to, "subject": subject, "body": body}),
             Order::SaveSkill { name, body } => json!({"skill": name, "body": body}),
             Order::Secret { name, why } => json!({"secret": name, "why": why}),
+            Order::Ask(question) => json!({"ask": question}),
         })
         .collect();
     json!({"speech": reply.speech, "orders": orders, "passingOn": reply.is_passing_on})

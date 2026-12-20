@@ -196,6 +196,7 @@ impl Bots {
             state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
+            state.view.question = None;
             state.answers.remove_all(|_| true);
             for bot in state.view.roster.bots() {
                 // What still arrives from the old conversation isn't for the new one.

@@ -214,7 +214,7 @@ impl Bots {
                     Heard::Usage => continue,
                     Heard::Answer => format!("{} answered: “{}”", answer.from, answer.text),
                     Heard::Conversation => format!("{}’s conversation: “{}”", answer.from, answer.text),
-                    Heard::Vault => answer.text.clone(),
+                    Heard::Vault | Heard::Question => answer.text.clone(),
                 };
                 state.last_line += 1;
                 lines.push(Line {
@@ -366,6 +366,7 @@ impl Bots {
                 state.view.roster.drop_empty_team(bot.group.as_deref());
             }
             state.view.glance.take_if(|glance| glance.bot == id);
+            state.view.question.take_if(|asking| asking.bot == id);
             state.view.replies.remove(id);
             state.skills.forget(id);
             state.view.read(id);
@@ -464,12 +465,14 @@ impl Bots {
             state.pages.remove(&id);
             self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
+            state.view.question.take_if(|asking| asking.bot == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             #[cfg(feature = "direct")]
             state.forget_mail_talk(&id);
             id
         };
+        self.save();
         self.start_turn(async move |this| {
             let bots = this.clone();
             let start = async move {

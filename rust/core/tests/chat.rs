@@ -15,6 +15,7 @@ use guccibot_core::{
     client::{Message, T3Client},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
+    question::Question,
     roster::{Profile, Team},
     rules::{self, Author, Rule},
     vault::SecretName,
@@ -916,6 +917,42 @@ fn a_bot_asks_for_a_secret_by_its_name_with_a_line() {
     let wrong = orders::read("(secret github token: for git)", true);
     assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(secret github token: for git)"));
     assert!(brain::instructions("").contains("(secret NAME: why)"));
+}
+
+#[test]
+fn a_bot_asks_the_user_to_pick_with_a_line() {
+    let asked = orders::read(
+        "Which one?
+(ask Which database? | Postgres | SQLite)
+Or tell me another.",
+        true,
+    );
+    let question = Question { text: "Which database?".into(), options: vec!["Postgres".into(), "SQLite".into()], several: false };
+    assert_eq!(asked.orders, [Order::Ask(question)]);
+    assert_eq!(
+        asked.speech,
+        "Which one?
+Or tell me another."
+    );
+    let several = orders::read("(ask several: Which toppings? | Cheese | Ham | Olives)", true);
+    assert!(matches!(&several.orders[..], [Order::Ask(Question { several: true, options, .. })] if options.len() == 3));
+    let wrong = orders::read("(ask Which database? | Postgres)", true);
+    assert_eq!((wrong.orders, wrong.speech.as_str()), (vec![], "(ask Which database? | Postgres)"));
+    assert!(orders::read("(ask Which database? | Postg", false).orders.is_empty());
+    let told = brain::instructions("");
+    assert!(told.contains("\n(ask QUESTION | OPTION | OPTION)\n") && told.contains("(ask several: QUESTION"));
+}
+
+#[tokio::test]
+async fn the_users_answer_is_told_to_the_bot_and_shown_as_a_note() {
+    let server = TestServer::start().await;
+    let answer = "The user answered your question “Which database?”: SQLite.";
+    bot(&server).hear(answer, "GucciBot", Heard::Question, |_| ()).await.unwrap();
+    let told = messages(&server).pop().unwrap();
+    assert_eq!(told, format!("[The user's answer]\n{answer}"));
+    let lines = brain::lines(&[message("user", "r", &told), message("assistant", "r", "Thanks.")], |_| vec![]);
+    assert_eq!(texts(&lines), [answer, "Thanks."]);
+    assert_eq!(lines[0].kind, Kind::Note);
 }
 
 #[tokio::test]

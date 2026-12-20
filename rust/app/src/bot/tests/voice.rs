@@ -1144,6 +1144,23 @@ async fn no_answer_to_the_question_is_a_no() {
     assert!(world.last_sent().contains("The user didn't answer."));
 }
 
+#[tokio::test]
+async fn a_spoken_choice_answers_the_question_read_aloud() {
+    let world = World::start(|_, message| {
+        done(if message.starts_with("Ask me") { "(ask Which color? | Blue | Green)" } else { "Okay." })
+    })
+    .await;
+    world.call().await;
+    world.tell("Ask me").await;
+    world.pretend.quiet(4).await;
+    world.until("both options", || world.pretend.heard().join(" ").contains("Blue. 2, Green")).await;
+    world.see("listening", is_listening).await;
+    world.tell("The second one.").await;
+    world.hears("Okay.").await;
+    assert!(world.last_sent().contains("Which color?”: Green"));
+    assert!(world.now().await.question.is_none());
+}
+
 // MARK: Rules by voice
 
 #[tokio::test]

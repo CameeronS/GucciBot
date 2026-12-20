@@ -223,6 +223,17 @@ A bot on Claude Code or Codex may also have the user's **Always allow** entries 
 them under Allow automatically, to switch off or remove. They aren't sent to the bot, can't be edited or moved, and
 don't change the numbers of the other rules.
 
+## Questions
+
+A bot that needs the user to choose writes `(ask QUESTION | OPTION | OPTION)`, or `(ask several: …)` when they may pick
+more than one. Its chat shows a card with the options, numbered for the keys 1 to 9, and a box for the user's own
+words, and a call reads it out. The user's next typed or spoken words answer it too: a number, "the second one" or an
+option itself picks that option, and anything else reaches the bot as their own words. The bot hears the answer, or
+that they cancelled, in a message headed "The user's answer", and the chat keeps a short note. One question is open
+at a time across all bots, and it's saved with the settings until it's answered. A bot can't ask while it answers
+another bot, and a Round's report never opens the card. `core/src/question.rs` has the question and how words are
+understood, and `app/src/bot/question.rs` the card.
+
 ## The Vault
 
 Bots get secrets such as API keys, tokens and passwords without ever seeing them. Instead of asking in the chat, a bot

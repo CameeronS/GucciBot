@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 use crate::swift::Saved;
-use crate::view::{Alerts, Attention, Pause, Theme};
+use crate::view::{Alerts, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
 #[derive(Debug, Default, Serialize)]
@@ -33,6 +33,8 @@ pub struct Settings {
     pub watches: Option<Value>,
     /// What those threads did that their bots haven't been told yet.
     pub news: Option<Vec<News>>,
+    /// The question a bot asked that the user hasn't answered yet.
+    pub question: Option<Asking>,
     /// How much each bot has been writing, by bot.
     pub replies: Option<BTreeMap<String, Replies>>,
     /// The last threads bots started, and which bot each is labelled with in T3 Code.
@@ -78,6 +80,7 @@ impl Settings {
             shortcut: take(&mut saved, "shortcut", &mut is_whole),
             watches: take(&mut saved, "watches", &mut is_whole),
             news: take(&mut saved, "news", &mut is_whole),
+            question: take(&mut saved, "question", &mut is_whole),
             replies: take(&mut saved, "replies", &mut is_whole),
             labels: take(&mut saved, "labels", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
@@ -163,6 +166,7 @@ impl Settings {
             shortcut: json(saved, "hotkey").and_then(|keys: Hotkey| super::shortcut::from_carbon(keys.key_code, keys.modifiers)),
             watches: json(saved, "watches"),
             news: None,
+            question: None,
             replies: None,
             labels: None,
             group: saved.text("group"),
@@ -232,6 +236,24 @@ mod tests {
         fs::write(&file, r#"{"speed": 9, "pause": "long"}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.speed, saved.pause), (None, Some(Pause::Long)));
+    }
+
+    #[test]
+    fn an_open_question_survives_a_restart_and_a_broken_one_is_left_out() {
+        use guccibot_core::question::Question;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        assert_eq!(Settings::load(&file).question, None);
+        let question = Question::parse("several: Which toppings? | Cheese | Ham").unwrap();
+        let asking = Asking { bot: "first".into(), question };
+        Settings { question: Some(asking.clone()), ..Settings::default() }.save(&file).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let shape = serde_json::json!({"bot": "first", "text": "Which toppings?", "options": ["Cheese", "Ham"], "several": true});
+        assert_eq!(saved["question"], shape);
+        assert_eq!(Settings::load(&file).question, Some(asking));
+        fs::write(&file, r#"{"question": {"bot": "first"}, "speaksUp": false}"#).unwrap();
+        let saved = Settings::load(&file);
+        assert_eq!((saved.question, saved.speaks_up), (None, Some(false)));
     }
 
     #[test]
