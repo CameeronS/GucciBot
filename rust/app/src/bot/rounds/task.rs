@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{Bots, Round, now};
-use crate::bot::{Bot, RoundSkill, elsewhere};
+use crate::bot::{Bot, RoundSkill, State, elsewhere};
 use crate::view::Attention;
 
 pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code or Codex in Settings to run tasks.";
@@ -23,13 +23,25 @@ impl Bot {
     }
 }
 
-impl Bots {
-    pub(super) fn task_runner(&self) -> Option<&'static str> {
+impl State {
+    fn task_runner(&self) -> Option<&'static str> {
         #[cfg(feature = "direct")]
-        if self.now().is_direct() {
-            return Some(self.now().view.agents.runner.name());
+        if self.is_direct() {
+            return Some(self.view.agents.runner.name());
         }
         None
+    }
+}
+
+impl Bots {
+    pub(super) fn task_runner(&self) -> Option<&'static str> {
+        self.now().task_runner()
+    }
+
+    /// The instructions of the skill a message runs. A path, or a command no skill has, is only text.
+    pub(in crate::bot) fn typed_skill(&self, state: &State, text: &str) -> Option<String> {
+        let runner = state.task_runner().filter(|_| text.starts_with('/'))?;
+        skill_instructions(text, &self.setup.home, runner).ok().filter(|skill| !skill.is_empty())
     }
 
     pub(super) fn run_task(self: &Rc<Self>, id: &str, round: Round, previous: Option<i64>) {
@@ -155,7 +167,6 @@ impl Bots {
     }
 }
 
-#[cfg(feature = "direct")]
 fn skill_instructions(task: &str, home: &Path, runner: &str) -> Result<String, String> {
     let lower = task.trim().to_lowercase();
     let name = if let Some(slash) = lower.strip_prefix('/') {

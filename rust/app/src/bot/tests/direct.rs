@@ -927,6 +927,82 @@ async fn round_skills_skip_unusable_files_and_refresh_on_request() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_skill_typed_in_the_chat_reaches_the_bot_and_only_the_command_is_shown() {
+    let mut world = world().await;
+    write(world.folder.path().join("home/.claude/skills/check/SKILL.md"), "Claude instructions.");
+    run_with(&world, Runner::Claude).await;
+    let view = world.say("/check dry-run").await;
+    assert_eq!(texts(&view), ["/check dry-run", "Claude here."]);
+    let said = world.read("claude.said");
+    let sent = said.lines().find(|line| line.contains("/check dry-run")).unwrap();
+    // The space keeps Claude Code from taking a name it has itself for its own command.
+    assert!(sent.contains(r#"" /check dry-run\n\n[Typed message]"#) && sent.contains("Claude instructions."), "{sent}");
+
+    world.act(Act::ChooseComputer { computer: Computer::AlwaysAllow });
+    judge(&world, "allow", None, None);
+    world.submit("/check and touch a file");
+    world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    let question = world.read("claude.question");
+    assert!(question.contains("/check and touch a file") && !question.contains("Claude instructions."), "{question}");
+
+    world.open();
+    let view = world.wait("the next start", View::can_submit).await;
+    assert_eq!(texts(&view)[..3], ["/check dry-run", "Claude here.", "/check and touch a file"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_and_steered_skills_reach_the_bot_too() {
+    for (runner, log, answer) in [(Runner::Claude, "claude.said", "Claude here."), (Runner::Codex, "codex.said", "Codex here.")] {
+        let world = world().await;
+        world.answer(|_, _| running(""));
+        write(world.folder.path().join("home/.agents/skills/check/SKILL.md"), "Shared instructions.");
+        run_with(&world, runner).await;
+        world.submit("Pick a color");
+        world.wait("the suggestion", |view| view.can_steer && last(view) == "How about red?").await;
+        world.submit("/check later");
+        world.wait("the queue", |view| view.draft.queued.len() == 1).await;
+        world.act(Act::Type { bot: "first".into(), text: "/check Ask Dashboard for blue".into() });
+        world.act(Act::Steer { bot: "first".into(), id: None });
+
+        let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
+        assert!(
+            ["/check Ask Dashboard for blue", "/check later"].iter().all(|it| texts(&view).contains(it)),
+            "{:?}",
+            texts(&view)
+        );
+        let said = world.read(log);
+        for words in ["/check Ask Dashboard for blue", "/check later"] {
+            let sent = said.lines().find(|line| line.contains(&format!(r#"" {words}\n\n[Typed message]"#)));
+            assert!(sent.is_some_and(|line| line.contains("Shared instructions.")), "{said}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_text_with_a_slash_goes_as_typed() {
+    let world = world().await;
+    write(world.folder.path().join("home/.claude/skills/check/SKILL.md"), "Claude instructions.");
+    run_with(&world, Runner::Claude).await;
+    world.say("/nope").await;
+    world.say("/Users/me/x is broken").await;
+    world.wait("Dashboard", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;
+    world.act(Act::TalkTo { thread: Some(ThreadRef { id: "dash".into(), environment: None }) });
+    let view = world.say("/check for the thread").await;
+    assert_eq!(view.problem, None);
+    let said = world.read("claude.said");
+    for text in ["/nope", "/Users/me/x is broken", "/check for the thread"] {
+        assert!(said.contains(&format!(r#""{text}\n\n[Typed message]"#)), "{said}");
+    }
+    assert!(!said.contains("Claude instructions."), "{said}");
+
+    world.act(Act::TalkTo { thread: None });
+    run_with(&world, Runner::T3Code).await;
+    world.say("/check in T3 Code").await;
+    let sent = world.last_sent();
+    assert!(sent.starts_with("/check in T3 Code\n\n[Typed message]") && !sent.contains("Claude instructions."), "{sent}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_round_runs_the_installed_skill_with_current_rules_outside_chat() {
     let mut world = world().await;
     run_with(&world, Runner::Claude).await;
