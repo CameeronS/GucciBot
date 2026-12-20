@@ -87,7 +87,7 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"turn/start"'*'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
     *'"method":"turn/start"'*'Ask Dashboard for blue'*) answers 'Blue it is.\\n(tell dash)\\nUse blue.' | sed '1d' ;;
-    *'"method":"turn/start"'*'Pack boots'*) answers "$(cat notion.plan)" ;;
+    *'"method":"turn/start"'*'Choose one Notion action'*) answers "$(cat notion.plan)" ;;
     *'"method":"turn/start"'*) answers 'Codex here.' ;;
     *'"decision":"decline"'*) sed '1,/"decision"/d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"account/read"'*) cat codex.status; echo ;;
