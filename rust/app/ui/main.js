@@ -1,6 +1,6 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, installUpdate, onNewBot, openWindow, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
+import { act, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
@@ -10,6 +10,7 @@ import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, 
 import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
 import { Rounds } from "./rounds.js";
+import { Settings } from "./settings.js";
 import { Tagged } from "./tags.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -32,14 +33,30 @@ function Main({ view: now, open }) {
   const [compact, setCompact] = useState(narrow.matches);
   const [appearance, setAppearance] = useState(() => open === "newBot" ? nextAppearance(view.bots) : null);
   const isMaking = appearance != null;
-  const make = () => setAppearance((current) => current ?? nextAppearance(view.bots));
-  const cancel = () => setAppearance(null);
   const [leaving, setLeaving] = useState(null);
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : open === "rules" ? "rules" : null);
-  const active = isMaking ? null : panel;
+  const [settings, setSettings] = useState(open === "settings" || open === "profile");
+  // Profile actions always address the bot on the call, even when browsing another chat.
+  const shown = settings ? now : view;
+  const showSettings = () => setSettings(true);
+  const active = settings ? "settings" : isMaking ? null : panel;
   const closePanel = () => {
+    if (settings) {
+      // Profile fields save on blur, including when Escape closes Settings.
+      document.activeElement.blur();
+      setSettings(false);
+      return;
+    }
     document.querySelector(".rules-button.open")?.focus();
     setPanel(null);
+  };
+  const make = () => {
+    if (settings) closePanel();
+    setAppearance((current) => current ?? nextAppearance(view.bots));
+  };
+  const cancel = () => {
+    if (settings) closePanel();
+    setAppearance(null);
   };
   const update = useUpdate();
   const showsSidebar = !compact && sidebar;
@@ -59,20 +76,24 @@ function Main({ view: now, open }) {
   useEffect(() => void showSidebar(showsSidebar), [showsSidebar]);
 
   const fromMenu = useRef();
-  fromMenu.current = () => view.isUsable && make();
+  fromMenu.current = (name) => {
+    if (name === "settings") showSettings();
+    if (name === "newBot" && view.isUsable) make();
+    if (name === "chat" && settings) closePanel();
+  };
   useEffect(() => {
-    const stop = onNewBot(() => fromMenu.current());
+    const stop = onMenu((name) => fromMenu.current(name));
     return () => stop?.then((it) => it());
   }, []);
 
   useLayoutEffect(() => {
-    if (!isMaking) document.querySelector(".writing textarea")?.focus({ preventScroll: true });
-  }, [isMaking]);
+    if (!active && !isMaking) document.querySelector(".writing textarea")?.focus({ preventScroll: true });
+  }, [isMaking, settings]);
 
   useLayoutEffect(() => {
     const press = (event) => {
       if (document.querySelector("dialog") || event.isComposing) return;
-      if (isMaking && event.key === "Escape") {
+      if (!settings && isMaking && event.key === "Escape") {
         event.preventDefault();
         cancel();
         return;
@@ -85,9 +106,10 @@ function Main({ view: now, open }) {
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "n" && event.shiftKey) view.isUsable && make();
+      else if (settings) return;
       else if (!isMaking && key === "n") view.isUsable && !caller && act("newConversation");
       else if (!isMaking && key === "o") canAttach && pickImages();
-      else if (key === ",") openWindow("settings");
+      else if (key === ",") showSettings();
       else if (key === "s" && isMac && event.ctrlKey) toggleSidebar();
       else return;
       event.preventDefault();
@@ -102,9 +124,9 @@ function Main({ view: now, open }) {
   </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
-      <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${appearance} alert=${showsSidebar ? null : othersAlert(view)}
-          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : setPanel(name)}>
+      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onCancel=${cancel} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
+          onMake=${make} onCancel=${cancel} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)}>
         ${!showsSidebar && updateButton}
       </${Header}>
       <main>
@@ -113,7 +135,7 @@ function Main({ view: now, open }) {
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
-              <button class="link" onClick=${() => openWindow("settings")}>Settings</button>
+              <button class="link" onClick=${showSettings}>Settings</button>
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
@@ -125,11 +147,15 @@ function Main({ view: now, open }) {
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} open=${open} />`}
+            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${settings} onSettings=${showSettings} open=${open} />`}
         </div>
-        ${isMaking && html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`}
-        ${active === "rules" && html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`}
-        ${active === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open} onClose=${closePanel} />`}
+        <div hidden=${settings}>
+          ${isMaking ? html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`
+            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} onClose=${closePanel} />`
+            : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
+                suspended=${settings} onSettings=${showSettings} onClose=${closePanel} />`}
+        </div>
+        ${settings && html`<${Settings} view=${now} open=${open} speech=${speech} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
     </div>`;
@@ -167,14 +193,15 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       <div class="call" data-tauri-drag-region>
         ${!compact && showsLevel && html`<${SoundLevel} bot=${caller ?? bot} title=${view.status} />`}
         ${!view.isHandsFree && phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
-            : view.isDictating && appearance && html`<${DictationControls} view=${view} size=${30} />`}
+            : view.isDictating && (appearance || panel === "settings") && html`<${DictationControls} view=${view} size=${30} />`}
       </div>
       ${children}
-      ${appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
+      ${panel === "settings" ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
+        : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
         <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
         <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
-        <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => openWindow("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
+        <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onCancel} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
     </header>`;
@@ -320,6 +347,6 @@ function Line({ line, previous, pause, bot, bots }) {
 }
 
 // Clicking a button leaves the cursor in the message, and closing a menu brings it back there.
-addEventListener("mousedown", (event) => event.target.closest("button") && event.preventDefault());
+addEventListener("mousedown", (event) => !document.querySelector(".settings") && event.target.closest("button") && event.preventDefault());
 
 start(Main);

@@ -55,7 +55,7 @@ async fn round_skills(app: AppHandle) -> Vec<bot::RoundSkill> {
 
 #[tauri::command]
 fn open_window(app: AppHandle, what: &str) {
-    if what == "settings" { windows::settings(&app) } else { windows::chat(&app) }
+    windows::show_main(&app, Some(if what == "settings" { "settings" } else { "chat" }))
 }
 
 #[tauri::command]
@@ -158,7 +158,7 @@ fn react(app: &AppHandle, change: Change) {
         Change::Level(level) => _ = to.emit("level", level),
         Change::Heard => play_heard(),
         Change::Open(address) => open_link(address),
-        Change::Front => windows::chat(&to),
+        Change::Front => windows::show_main(&to, None),
         Change::Alert => windows::flash(&to),
         #[cfg(feature = "direct")]
         Change::Quit => to.exit(0),
@@ -318,14 +318,14 @@ fn main() {
             update::start(app);
             menus::show(app, &view, false)?;
             windows::make_bar(app)?;
-            Ok(windows::open_chat(app)?)
+            Ok(windows::open_main(app, None)?)
         })
         .build(tauri::generate_context!())
         .unwrap();
     app.run(move |_app, event| match event {
         // A click on the Dock icon.
         #[cfg(target_os = "macos")]
-        tauri::RunEvent::Reopen { .. } => windows::chat(_app),
+        tauri::RunEvent::Reopen { .. } => windows::show_main(_app, None),
         tauri::RunEvent::Exit if is_real => journal::end(),
         _ => {}
     });
@@ -341,8 +341,7 @@ fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error
     windows::make_bar(app)?;
     match page["page"].as_str() {
         Some("bar") => windows::show_bar(app),
-        Some("settings") => windows::settings(app),
-        _ => windows::open_chat(app)?,
+        _ => windows::open_main(app, None)?,
     }
     windows::show_icon(app, &shot.view);
     windows::follow_call(app, shot.view.is_hands_free);
