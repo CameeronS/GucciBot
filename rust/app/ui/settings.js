@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
+import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
 import { Appearance, Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
@@ -216,6 +216,61 @@ function ElevenLabs({ status, ready }) {
     </${Dialog}>`}`;
 }
 
+const notionModes = { selected: "Selected pages", whole: "Whole Notion" };
+
+function Notion({ bot }) {
+  const [status, setStatus] = useState(null), [mode, setMode] = useState("selected");
+  const [busy, setBusy] = useState(true), [error, setError] = useState("");
+  const token = useRef();
+  const update = async (next) => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = next ? notionConnect(bot.id, next, token.current?.value.trim() || null) : notionStatus(bot.id);
+      if (token.current) token.current.value = "";
+      setStatus(await result);
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Couldn’t update Notion access.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => { update(); }, [bot.id]);
+  const submit = (event) => {
+    event.preventDefault();
+    if (!busy) update(mode);
+  };
+  const connected = status && status !== "off";
+  return html`
+    <h5>Notion for ${bot.name}</h5>
+    <section>
+      <div class="row provider">
+        <span aria-live="polite">${connected ? notionModes[status] : status === "off" ? "Off" : busy ? "Checking access…" : "Access unknown"}</span>
+        ${connected && html`<button class="link" disabled=${busy} onClick=${() => update("off")}>${busy ? "Disconnecting…" : "Disconnect"}</button>`}
+        ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
+      </div>
+      ${connected && html`<p class="row about">Type “/notion find …” in chat. You approve each request. Results appear separately and aren’t sent back to the model.</p>`}
+      <p class="row about">This connection isn’t a sandbox. Commands, T3 threads, external agents and other bots can independently access or relay data, including through shared history.</p>
+      ${status === "off" && html`
+        <${Choice} label="Connect to" value=${mode} shown=${notionModes[mode]} disabled=${busy}
+          onChange=${(value) => { setError(""); setMode(value); }}>
+          ${Object.entries(notionModes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+        </${Choice}>
+        <form class="credentials" autocomplete="off" onSubmit=${submit}>
+          ${mode === "selected" ? html`
+            <p>Create a read-only internal integration in Notion. Share only the pages this bot should read. Access includes all their subpages.</p>
+            <label class="entry">Integration token
+              <input ref=${token} type="password" autocomplete="off" spellcheck="false" required disabled=${busy}
+                placeholder="Paste your Notion token" />
+            </label>` : html`
+            <p>Sign in with Notion via OAuth. This bot can request anything you can access in the workspace, including Notion Calendar where available.</p>`}
+          <p>You approve each Notion request for this bot.</p>
+          <div><button class="primary" disabled=${busy}>${busy ? "Connecting…" : mode === "selected" ? "Connect" : "Sign in with Notion"}</button></div>
+        </form>`}
+      ${error && html`<p class="provider-error" role="alert">${error}</p>`}
+    </section>`;
+}
+
 /** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
 const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} to other bots`].filter(Boolean).join(", ") || "None";
 
@@ -271,6 +326,7 @@ function Profile({ view, bot, speech }) {
       </${Choice}>
       ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
     </section>
+    <${Notion} bot=${bot} />
     <h5>Replies</h5>
     <section>
       <${Row} label="Today"><span>${written(bot.replies.today)}</span></${Row}>

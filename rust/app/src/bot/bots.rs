@@ -359,6 +359,10 @@ impl Bots {
         self.save();
         let (this, id) = (self.clone(), id.to_string());
         self.spawn(async move {
+            #[cfg(not(test))]
+            if let Err(error) = crate::notion::forget(&id).await {
+                this.change().view.problem = Some(error);
+            }
             if let Some(old) = old {
                 old.forget_conversation().await;
             }

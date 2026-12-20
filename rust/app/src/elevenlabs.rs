@@ -1,5 +1,7 @@
 //! Device-local speech preferences. Only the system credential store gets the API key.
 
+use crate::vault::{System, Vault};
+
 use std::{
     fs,
     path::PathBuf,
@@ -9,8 +11,6 @@ use std::{
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-
-use crate::vault::{self, Vault};
 
 const STORE: &str = "Couldn't access the ElevenLabs key in secure storage. Check your permissions and try again.";
 const SAVE: &str = "Couldn't save ElevenLabs settings on this computer.";
@@ -84,7 +84,7 @@ pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
     let events = app.clone();
     let service = Arc::new(ElevenLabs {
         file: t3bot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(vault::System { service: "dev.t3bot.app.elevenlabs", account: "api-key", problem: STORE }),
+        vault: Box::new(System { service: "dev.t3bot.app.elevenlabs".into(), account: "api-key", problem: STORE }),
         writes: Mutex::new(()),
         current: Mutex::default(),
         notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),

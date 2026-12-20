@@ -20,7 +20,7 @@ pub struct Safe(Mutex<Option<Vec<u8>>>);
 
 impl Vault for Safe {
     fn read(&self) -> Result<Vec<u8>, &'static str> {
-        self.0.lock().unwrap().clone().ok_or("There's nothing in it.")
+        Ok(self.0.lock().unwrap().clone().unwrap_or_default())
     }
 
     fn write(&self, secret: &[u8]) -> Result<(), &'static str> {
@@ -386,7 +386,7 @@ async fn the_sign_in_is_only_in_the_vault_and_goes_away_with_disconnect() {
     world.act(Act::DisconnectGmail);
     world.wait("disconnected", |view| view.mail.account == GmailAccount::Off && view.mail.cards.is_empty()).await;
     world.until("Google to hear", || google.revoked().len() == 1).await;
-    assert!(world.vault.read().is_err());
+    assert!(world.vault.read().unwrap().is_empty());
     world.say("Write to Anna").await;
     world.until("the bot to hear", || world.last_sent().contains("Gmail isn't connected.")).await;
     assert!(world.view().mail.cards.is_empty());

@@ -28,11 +28,14 @@ use crate::{
     view::{Attention, Card, GmailAccount, Note, Stage, Watched},
 };
 
-pub const VAULT: vault::System = vault::System {
-    service: "dev.t3bot.app.gmail",
-    account: "gmail",
-    problem: "I couldn't reach this computer's password store.",
-};
+/// Where the sign-in is.
+pub fn vault() -> vault::System {
+    vault::System {
+        service: "dev.t3bot.app.gmail".into(),
+        account: "gmail",
+        problem: "I couldn't reach this computer's password store.",
+    }
+}
 
 const NOT_CONNECTED: &str = "Gmail isn't connected. The user can connect it in Settings.";
 const TOO_MANY: &str = "There's too much mail waiting for the user already. They have to go through it first.";
