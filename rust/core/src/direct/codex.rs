@@ -195,7 +195,7 @@ impl Agent for Codex {
                 is_leaving: false,
             };
             tokio::spawn(running.run(orders));
-            Ok(Session { conversation, commands, happenings: happened })
+            Ok(Session { conversation, supports_video: false, commands, happenings: happened })
         }
         .boxed()
     }

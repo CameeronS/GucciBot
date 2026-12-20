@@ -107,7 +107,7 @@ pub fn shots() -> Vec<Shot> {
     let locked = || View { is_locked: true, ..demo(Phase::Listening, talk(), "GucciBot", &[]) };
     let with_draft = |mut view: View, text: &str, images: usize| {
         view.draft.text = text.into();
-        view.draft.images = vec![Picture { id: "sample".into(), name: "Reference.png".into() }; images];
+        view.draft.images = vec![Picture { id: "sample".into(), name: "Reference.png".into(), is_video: false }; images];
         view
     };
     let dictating = || {
@@ -139,7 +139,7 @@ pub fn shots() -> Vec<Shot> {
     ];
     let sent = vec![
         Line {
-            images: vec![Picture { id: "sample".into(), name: "Reference.png".into() }],
+            images: vec![Picture { id: "sample".into(), name: "Reference.png".into(), is_video: false }],
             image_count: 1,
             ..line(true, question)
         },

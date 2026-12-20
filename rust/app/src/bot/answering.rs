@@ -137,6 +137,15 @@ impl Bots {
     fn typed(&self, state: &State, text: &str, pictures: &[Picture], contact: &Option<Contact>) -> Result<Message> {
         let bot = state.view.roster.current();
         if !pictures.is_empty() {
+            if pictures.iter().any(|picture| picture.is_video) {
+                #[cfg(feature = "direct")]
+                let gemini = state.view.agents.runner == crate::view::Runner::Antigravity;
+                #[cfg(not(feature = "direct"))]
+                let gemini = false;
+                if !gemini || contact.is_some() || bot.home.is_some() || text.trim().starts_with("/notion ") {
+                    return Err(Error::new(guccibot_core::chat_image::VIDEO_NEEDS_GEMINI));
+                }
+            }
             if !state.brain.as_ref().is_some_and(|brain| brain.can().images) {
                 return Err(Error::new("Connect to T3 Code in Settings to send images."));
             }
@@ -156,7 +165,7 @@ impl Bots {
             .iter()
             .map(|picture| kept.get(&picture.id).cloned())
             .collect::<Option<_>>()
-            .ok_or_else(|| Error::new("An image is missing. Attach it again before sending."))?;
+            .ok_or_else(|| Error::new("An attachment is missing. Attach it again before sending."))?;
         Ok(Message {
             text: text.trim().into(),
             input: Input::Typed(images),
@@ -294,7 +303,8 @@ impl Bots {
         if self.answer_question_in_words(&message) || self.answer(&message) {
             return;
         }
-        let declined = matches!(self.now().asked, Some(Asked::Round(_) | Asked::Skill(_)))
+        let declined = message.pictures.is_empty()
+            && matches!(self.now().asked, Some(Asked::Round(_) | Asked::Skill(_)))
             && message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
         self.call_off("The user didn't say yes.");
         if declined {

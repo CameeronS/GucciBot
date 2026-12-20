@@ -127,6 +127,18 @@ impl Bots {
             let mut subject = speaker.clone();
             let (mut doomed, mut proposals) = (vec![], vec![]);
             for order in orders {
+                if input.has_video()
+                    && (matches!(order, Order::Send { .. } | Order::Tell(..))
+                        || matches!(&order, Order::Create { job, .. } if !job.is_empty()))
+                {
+                    refuse(
+                        "Forwarding",
+                        "Videos stay in this chat. Send a new message without the video to forward it.",
+                        "couldn’t forward the video",
+                        Some(WHEN_ASKED),
+                    );
+                    continue;
+                }
                 match order {
                     Order::Usage => {
                         if is_chatty("(usage)") {

@@ -371,6 +371,9 @@ impl T3Connection {
         &self, thread: &str, message: &str, environment: Option<&str>, mode: Mode, images: &[ChatImage],
     ) -> Result<Started> {
         if !images.is_empty() {
+            if images.iter().any(ChatImage::is_video) {
+                return Err(Error::new(crate::chat_image::VIDEO_NEEDS_GEMINI));
+            }
             if environment.is_some() {
                 return Err(Error::new(format!("T3 Code can only send images to threads on this {COMPUTER}.")));
             }

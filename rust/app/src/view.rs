@@ -103,11 +103,13 @@ pub enum Alerts {
     Off,
 }
 
-/// A picture the page gets from `guccibot://image/ID`, so it isn't sent along with every change.
+/// Attachment metadata for the page. Pictures load from `guccibot://image/ID` on demand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Picture {
     pub id: String,
     pub name: String,
+    pub is_video: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1273,7 +1275,8 @@ mod tests {
     }
 
     fn line(id: u64, text: &str, images: &[&str]) -> Line {
-        let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
+        let images: Vec<_> =
+            images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into(), is_video: false }).collect();
         let (kind, image_count) = (guccibot_core::brain::Kind::User, images.len());
         Line { created_at: None, id, kind, text: text.into(), images, image_count }
     }

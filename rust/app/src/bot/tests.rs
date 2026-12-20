@@ -832,10 +832,10 @@ async fn pictures_go_along() {
     let pasted = || Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() };
     world.bot().attach(vec![Attachment::File(file), pasted(), Attachment::File(world.folder.path().join("none"))]);
     let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing).await;
-    assert_eq!(view.draft.problem.as_deref(), Some("Choose an image file."));
+    assert_eq!(view.draft.problem.as_deref(), Some("Choose an image, MOV or MP4 file."));
     assert_eq!(view.draft.images.iter().map(|image| image.name.as_str()).collect::<Vec<_>>(), ["from disk.png", "pasted.png"]);
     world.bot().attach((0..7).map(|_| pasted()).collect());
-    world.wait("too many", |view| view.draft.problem.as_deref() == Some("Attach up to 8 images per message.")).await;
+    world.wait("too many", |view| view.draft.problem.as_deref() == Some("Attach up to 8 images or videos per message.")).await;
     world.act(Act::RemoveImage { id: view.draft.images[1].id.clone() });
 
     let view = world.say("Look").await;

@@ -18,6 +18,7 @@ const shapes = {
   brain: { line: 1.7, paths: html`<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>` },
   mail: { line: 1.7, paths: html`<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m3 7 9 6 9-6"/>` },
   play: { line: 1.8, paths: html`<path d="M6.5 4.8q0-1.6 1.5-.7l11 7q1.4.9 0 1.8l-11 7q-1.5.9-1.5-.7Z"/>` },
+  video: { line: 1.6, paths: html`<rect x="2.5" y="6" width="13.5" height="12" rx="3"/><path d="M16 10l5.5-3v10L16 14Z"/>` },
   pause: { line: 2.4, paths: html`<path d="M8 5v14M16 5v14"/>` },
   task: { line: 1.7, paths: html`<path d="M13.5 2 4 14h7l-.5 8L20 10h-7Z"/>` },
   activity: { line: 1.7, paths: html`<path d="M2 12h5l3-9 4 18 3-9h5"/>` },

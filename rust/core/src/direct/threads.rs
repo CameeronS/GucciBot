@@ -32,7 +32,7 @@ use crate::{
     Error, Result,
     brain::{Counter, lesson_for_retry, user_words},
     brain_model::BrainModel,
-    chat_image::ChatImage,
+    chat_image::{self, ChatImage},
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
@@ -221,7 +221,7 @@ struct Thread {
 enum Program {
     Closed,
     Opening,
-    Open { commands: UnboundedSender<Command>, generation: u64, idle_since: Option<Instant> },
+    Open { commands: UnboundedSender<Command>, supports_video: bool, generation: u64, idle_since: Option<Instant> },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -375,6 +375,18 @@ impl Thread {
 
     fn active_id(&mut self) -> Option<String> {
         self.active().map(|run| run.id.clone())
+    }
+
+    fn check_outbox(&mut self, session: Session) -> Result<Session> {
+        let has_video =
+            |command: &Command| matches!(command, Command::Say { images, .. } if images.iter().any(ChatImage::is_video));
+        if session.supports_video || !self.outbox.iter().any(has_video) {
+            return Ok(session);
+        }
+        if let Some(run) = self.active_id() {
+            self.saved.messages.retain(|said| said.run != run);
+        }
+        Err(Error::new(super::antigravity::VIDEO_UNAVAILABLE))
     }
 
     /// Whether its program could be closed without cutting anything off.
@@ -984,10 +996,10 @@ impl Direct {
         }
         let generation = state.next();
         let Some(thread) = state.threads.get_mut(&id) else { return };
-        match opened {
-            Ok(Session { conversation, commands, happenings }) => {
+        match opened.and_then(|session| thread.check_outbox(session)) {
+            Ok(Session { conversation, supports_video, commands, happenings }) => {
                 thread.saved.conversation = (conversation != id).then_some(conversation);
-                thread.program = Program::Open { commands, generation, idle_since: None };
+                thread.program = Program::Open { commands, supports_video, generation, idle_since: None };
                 thread.refusal = None;
                 thread.lacks_tools = lacks_tools;
                 let this = self.clone();
@@ -1482,6 +1494,19 @@ impl Direct {
     /// Makes a run of the message, or keeps it for after the turn, as `mode` says.
     fn accept(&self, id: &str, message: &str, mode: Mode, images: Vec<ChatImage>) -> Result<Started> {
         let (mut state, run) = (self.lock(), Uuid::new_v4().to_string());
+        if images.len() > chat_image::MAX_COUNT {
+            return Err(Error::new(format!("Attach up to {} images or videos per message.", chat_image::MAX_COUNT)));
+        }
+        if images.iter().any(ChatImage::is_video) {
+            let thread = state.thread(id)?;
+            let model = &thread.saved.model;
+            if model.provider != super::antigravity::PROVIDER || !model.slug.starts_with("gemini-") {
+                return Err(Error::new(chat_image::VIDEO_NEEDS_GEMINI));
+            }
+            if matches!(thread.program, Program::Open { supports_video: false, .. }) {
+                return Err(Error::new(super::antigravity::VIDEO_UNAVAILABLE));
+            }
+        }
         let started = |run: String| -> Result<Started> { Ok(Started { thread_id: id.into(), run_id: Some(run) }) };
         let Some(active) = state.thread(id)?.active_id() else {
             self.begin(&mut state, id, run.clone(), message.into(), images);

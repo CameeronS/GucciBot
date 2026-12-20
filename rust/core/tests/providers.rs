@@ -261,7 +261,7 @@ impl Agent for Scripted {
             let (commands, heard) = unbounded_channel();
             let (tell, happenings) = unbounded_channel();
             tokio::spawn(script.converse(heard, tell));
-            Ok(Session { conversation: String::new(), commands, happenings })
+            Ok(Session { conversation: String::new(), commands, happenings, supports_video: false })
         }
         .boxed()
     }

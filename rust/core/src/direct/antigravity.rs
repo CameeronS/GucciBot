@@ -17,9 +17,12 @@ use tokio::{
 };
 
 use super::{Agent, Command, Ending, Found, Happening, Opening, Reply, Request, Session, program::Program};
-use crate::{Error, Result, brain_model::BrainModel, client::find_program, permissions::ANTIGRAVITY_TOOL, place};
+use crate::{
+    Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, permissions::ANTIGRAVITY_TOOL, place,
+};
 
 pub const PROVIDER: &str = "antigravity";
+pub(super) const VIDEO_UNAVAILABLE: &str = "Update Antigravity to send videos, or remove the video.";
 const WAIT: Duration = Duration::from_secs(30);
 
 pub struct Antigravity {
@@ -141,7 +144,9 @@ fn reject(program: &Program, message: &Value) {
     program.send(json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Unsupported request"}}));
 }
 
-async fn connect(agent: &Antigravity, folder: &Path, resume: Option<&str>, servers: Vec<Value>) -> Result<(Program, Value)> {
+async fn connect(
+    agent: &Antigravity, folder: &Path, resume: Option<&str>, servers: Vec<Value>,
+) -> Result<(Program, Value, bool)> {
     let mut program = agent.start(folder)?;
     let init = ask(
         &mut program,
@@ -171,7 +176,7 @@ async fn connect(agent: &Antigravity, folder: &Path, resume: Option<&str>, serve
         let session_id = resume.or_else(|| session["sessionId"].as_str()).ok_or_else(stopped)?;
         ask(&mut program, 0, "session/set_mode", json!({"sessionId": session_id,"modeId":"default"})).await?;
     }
-    Ok((program, session))
+    Ok((program, session, caps["promptCapabilities"]["embeddedContext"] == true))
 }
 
 fn models(session: &Value) -> Vec<BrainModel> {
@@ -211,7 +216,7 @@ impl Agent for Antigravity {
     }
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         Box::pin(bounded(async {
-            let (_program, session) = connect(self, &env::temp_dir(), None, vec![]).await?;
+            let (_program, session, _) = connect(self, &env::temp_dir(), None, vec![]).await?;
             let models = models(&session);
             if models.is_empty() {
                 return Err(Error::new("Antigravity offered no Gemini models."));
@@ -230,7 +235,7 @@ impl Agent for Antigravity {
                 servers.push(server);
             }
             let resume = is_resuming.then_some(conversation.as_str());
-            let (mut program, session) = connect(self, &folder, resume, servers).await?;
+            let (mut program, session, supports_video) = connect(self, &folder, resume, servers).await?;
             let id = resume.or_else(|| session["sessionId"].as_str()).filter(|s| !s.is_empty()).ok_or_else(stopped)?.to_owned();
             select(&mut program, &id, &model).await?;
             let (commands, rx) = unbounded_channel();
@@ -242,11 +247,11 @@ impl Agent for Antigravity {
                 let closed = running.tx.clone();
                 let result = tokio::select! {
                     _=closed.closed()=>return,
-                    result=running.run(rx)=>result,
+                    result=running.run(rx, supports_video)=>result,
                 };
                 _ = running.tx.send(Happening::Gone(result.err().map(|e| e.to_string())));
             });
-            Ok(Session { conversation, commands, happenings })
+            Ok(Session { conversation, supports_video, commands, happenings })
         }))
     }
     fn judge(&self, _question: String, _schema: Value) -> BoxFuture<'_, Result<Value>> {
@@ -261,6 +266,16 @@ struct Running {
     permissions: HashMap<String, Value>,
     tools: Option<std::sync::Arc<dyn super::Tools>>,
     is_task: bool,
+}
+
+fn attachment(image: ChatImage) -> Value {
+    if image.is_video() {
+        let mut uri = url::Url::parse("file:///").unwrap();
+        uri.path_segments_mut().unwrap().push(&image.name);
+        json!({"type":"resource","resource":{"uri":uri.as_str(),"mimeType":image.mime_type,"blob":STANDARD.encode(image.data)}})
+    } else {
+        json!({"type":"image","mimeType":image.mime_type,"data":STANDARD.encode(image.data)})
+    }
 }
 
 fn outcome(options: &Value, allow: bool) -> Value {
@@ -319,7 +334,7 @@ impl Running {
         }
     }
 
-    async fn run(&mut self, mut rx: UnboundedReceiver<Command>) -> Result<()> {
+    async fn run(&mut self, mut rx: UnboundedReceiver<Command>, supports_video: bool) -> Result<()> {
         let mut queued = VecDeque::new();
         let mut turn = 3u64;
         let mut active = false;
@@ -333,12 +348,11 @@ impl Running {
                         continue;
                     }
                     Some(Command::Say { text, images }) => {
+                        if !supports_video && images.iter().any(ChatImage::is_video) {
+                            return Err(Error::new(VIDEO_UNAVAILABLE));
+                        }
                         let mut prompt = vec![json!({"type":"text","text":text})];
-                        prompt.extend(
-                            images.into_iter().map(
-                                |image| json!({"type":"image","mimeType":image.mime_type,"data":STANDARD.encode(image.data)}),
-                            ),
-                        );
+                        prompt.extend(images.into_iter().map(attachment));
                         turn += 1;
                         request(&self.program, turn, "session/prompt", json!({"sessionId":self.id,"prompt":prompt}));
                         active = true;
