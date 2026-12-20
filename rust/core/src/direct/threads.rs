@@ -54,15 +54,17 @@ const LEFTOVER: Duration = Duration::from_secs(2);
 const LISTING: Duration = Duration::from_secs(3);
 
 /// How many programs may be open at once, and how long one may sit idle before it's closed. Each takes about 215 MB.
+/// `answer` is how long a task waits for the user to allow something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub programs: usize,
     pub idle: Duration,
+    pub answer: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { programs: 6, idle: Duration::from_secs(5 * 60) }
+        Self { programs: 6, idle: Duration::from_secs(5 * 60), answer: Duration::from_secs(60 * 60) }
     }
 }
 
@@ -98,6 +100,8 @@ pub struct Waiting {
     pub request: Request,
     /// Why the gate asks, if it says.
     pub note: Option<String>,
+    /// Whether a round asks, and not a chat.
+    pub is_round: bool,
 }
 
 impl Waiting {
@@ -115,7 +119,7 @@ struct Open {
     note: Option<String>,
 }
 
-/// A task stops at the first request left for a person.
+/// Why a task has no report. `Approval` has what needed the user's OK and why it didn't get one.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TaskError {
     Approval(String),
@@ -338,9 +342,6 @@ impl Thread {
     }
 
     fn task_result(&self) -> Option<TaskResult> {
-        if let Some(open) = self.requests.first() {
-            return Some(Err(TaskError::Approval(approval(&open.request.tool, open.note.as_deref()))));
-        }
         if let Some(error) = &self.refusal {
             return Some(Err(TaskError::Failed(error.to_string())));
         }
@@ -350,7 +351,7 @@ impl Thread {
             COMPLETED if matches!(self.program, Program::Closed) => {
                 Some(Err(TaskError::Failed("The agent stopped with work still in progress.".into())))
             }
-            COMPLETED if self.background == 0 && self.screening.is_empty() => {
+            COMPLETED if self.background == 0 && self.screening.is_empty() && self.requests.is_empty() => {
                 let text: Vec<_> = messages.filter(|said| said.agent_id.is_some()).map(|said| said.text.as_str()).collect();
                 match text.join("\n").trim() {
                     "" => Some(Err(TaskError::Failed("The agent returned no text.".into()))),
@@ -670,12 +671,11 @@ impl Direct {
         let mut all: Vec<_> = state
             .threads
             .values()
-            .filter(|thread| thread.task.is_none())
             .flat_map(|thread| {
                 thread.requests.iter().map(|Open { asked, request, note }| {
                     let (id, folder) = (thread.saved.id.clone(), thread.saved.folder.clone());
                     let (title, request, note) = (thread.saved.title.clone(), request.clone(), note.clone());
-                    (*asked, Waiting { thread: id, folder, title, request, note })
+                    (*asked, Waiting { thread: id, folder, title, request, note, is_round: thread.task.is_some() })
                 })
             })
             .collect();
@@ -686,7 +686,7 @@ impl Direct {
     /// An error means it's no longer open.
     pub fn respond(&self, thread: &str, request: &str, reply: Reply) -> Result<()> {
         let mut state = self.lock();
-        let found = state.thread(thread)?;
+        let found = state.threads.get_mut(thread).ok_or_else(|| missing(thread))?;
         let index = found.requests.iter().position(|open| open.request.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
         if let Some(answer) = found.answers.remove(request) {
@@ -1072,7 +1072,7 @@ impl Direct {
                         }));
                     }
                     None => {
-                        thread.requests.push(Open { asked, request, note: None });
+                        self.leave_to_user(thread, Open { asked, request, note: None });
                         state.changed(id);
                     }
                 }
@@ -1138,12 +1138,32 @@ impl Direct {
                 Screened::Deny(message) => _ = commands.send(reply(Reply::Deny(message))),
                 Screened::Ask(note) => {
                     open.note = note;
-                    thread.requests.push(open);
+                    self.leave_to_user(thread, open);
                 }
             }
         }
         state.changed(id);
         self.settle(&mut state, id);
+    }
+
+    /// The user sees the request from now on. A task ends when nobody answers it for too long.
+    fn leave_to_user(&self, thread: &mut Thread, open: Open) {
+        let (asked, id) = (open.asked, thread.saved.id.clone());
+        thread.requests.push(open);
+        if thread.task.is_none() {
+            return;
+        }
+        let (this, patience) = (self.me.clone(), self.limits.answer);
+        tokio::spawn(async move {
+            tokio::time::sleep(patience).await;
+            let Some(this) = this.upgrade() else { return };
+            let mut state = this.lock();
+            let open = state.threads.get(&id).and_then(|thread| thread.requests.iter().find(|open| open.asked == asked));
+            if let Some(open) = open {
+                let error = TaskError::Approval(approval(&open.request.tool, Some("nobody answered within the hour")));
+                this.end_task(&mut state, &id, Err(error));
+            }
+        });
     }
 
     async fn vault_step(&self, id: &str, folder: &Path) -> Result<()> {
@@ -1339,7 +1359,7 @@ impl Direct {
     }
 
     /// Whether the task may go on with something GucciBot does for it, which the user let it do in general. One that may not
-    /// ends here, as with any other request. `what` is how the user knows it.
+    /// ends here, as nothing could answer for it later. `what` is how the user knows it.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
         let (folder, provider, instruction) = {

@@ -172,13 +172,14 @@ impl Bots {
                 }
                 Reply::Allow
             }
-            (Answer::Deny, Some(Waiting { folder, request, .. })) => {
+            // A round's no is for that run only.
+            (Answer::Deny, Some(Waiting { folder, request, is_round: false, .. })) => {
                 if let Some(known) = self.now().policy.lock().unwrap().known(&folder) {
                     known.denied.push(allowance(&request));
                 }
                 Reply::Deny(DENIED.into())
             }
-            (Answer::Deny, None) => Reply::Deny(DENIED.into()),
+            (Answer::Deny, _) => Reply::Deny(DENIED.into()),
             (Answer::Once | Answer::Always, _) => Reply::Allow,
         };
         if let Err(error) = direct.respond(thread, request, reply) {

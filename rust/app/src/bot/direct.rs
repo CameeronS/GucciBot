@@ -3,7 +3,14 @@
 //! Each bot has a conversation with each runner, and only the one in use is in the roster. The settings keep T3 Code's
 //! where they always were, so an older GucciBot finds them. The threads bots work with are the same ones.
 
-use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    mem,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 #[cfg(all(test, unix))]
 use guccibot_core::provider::Provider;
@@ -29,7 +36,7 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use super::{Bots, Change, State, permissions::Screen, secrets::Lender};
-use crate::view::{Activity, Approval, Phase, Runner};
+use crate::view::{Activity, Approval, Attention, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
 const CATCHING_UP: Duration = Duration::from_secs(3);
@@ -279,8 +286,20 @@ impl Bots {
 
     async fn show_approvals(&self, direct: Arc<Direct>) {
         let mut changes = direct.changes();
+        let mut known = HashSet::new();
         loop {
             let waiting = direct.waiting();
+            // Nobody follows a round as a chat's turn is, so this tells the user that it waits.
+            let rounds = waiting.iter().filter(|open| open.is_round);
+            let asked: HashSet<_> =
+                rounds.map(|open| (open.folder.clone(), open.thread.clone(), open.request.id.clone())).collect();
+            let bots = self.now().view.roster.bots().to_vec();
+            for (folder, ..) in asked.difference(&known) {
+                if let Some(bot) = bots.iter().find(|bot| self.setup.folder(&bot.id) == *folder) {
+                    self.notice(&bot.id, Attention::Question);
+                }
+            }
+            known = asked;
             let working = direct.working_folders();
             let activity = self
                 .now()

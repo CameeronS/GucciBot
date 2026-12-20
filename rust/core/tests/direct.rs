@@ -504,7 +504,7 @@ async fn a_conversation_the_agent_no_longer_has_is_missing_for_the_message_that_
 
 #[tokio::test]
 async fn an_idle_program_closes_unless_work_runs_in_the_background() {
-    let mut setup = Setup::new(Limits { programs: 6, idle: Duration::from_millis(50) });
+    let mut setup = Setup::new(Limits { programs: 6, idle: Duration::from_millis(50), ..Limits::default() });
     let (started, mut program) = setup.busy().await;
     program.says(Happening::Background(1));
     program.says(Happening::Finished(Ending::Completed));
@@ -531,7 +531,7 @@ async fn an_idle_program_closes_unless_work_runs_in_the_background() {
 
 #[tokio::test]
 async fn only_so_many_programs_are_open_at_once() {
-    let mut setup = Setup::new(Limits { programs: 2, idle: Duration::from_secs(600) });
+    let mut setup = Setup::new(Limits { programs: 2, idle: Duration::from_secs(600), ..Limits::default() });
     let (first, mut idle) = setup.busy().await;
     idle.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &first.thread_id, |now| now.thread.status == "completed").await;
@@ -1023,7 +1023,7 @@ async fn a_task_shares_neither_history_nor_tools_with_chat() {
 }
 
 #[tokio::test]
-async fn a_task_stops_on_approval_even_if_the_agent_immediately_withdraws_it() {
+async fn a_task_waits_for_the_users_answer_and_goes_on_with_it() {
     let mut setup = Setup::usual();
     let (chat, mut normal) = setup.busy().await;
     normal.says(Happening::Asks(approval("a")));
@@ -1031,16 +1031,50 @@ async fn a_task_stops_on_approval_even_if_the_agent_immediately_withdraws_it() {
     let result = tokio::spawn(setup.task());
     let mut task = setup.program().await;
     assert_eq!(task.next().await, say("Check it"));
-    task.text("m", "Unfinished");
     task.says(Happening::Asks(approval("a")));
-    task.says(Happening::Withdrawn("a".into()));
-    task.says(Happening::Finished(Ending::Completed));
-    assert_eq!(result.await.unwrap(), Err(TaskError::Approval("Bash".into())));
-    assert!(setup.direct.respond(&task.opening.conversation, "a", Reply::Allow).is_err());
-    assert_eq!(task.commands.recv().await, None);
-    assert_eq!(setup.direct.waiting().len(), 1);
+    task.says(Happening::Asks(approval("b")));
+    let waiting = timeout(PATIENCE, async {
+        while setup.direct.waiting().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        setup.direct.waiting()
+    });
+    let waiting = waiting.await.unwrap();
+    assert_eq!(waiting.iter().map(|it| it.is_round).collect::<Vec<_>>(), [false, true, true]);
+    assert_eq!((waiting[1].folder.as_path(), waiting[1].title.as_str()), (setup.project.as_path(), "Max"));
+
+    // The chat's has the same id, and is another one.
     setup.direct.respond(&chat.thread_id, "a", Reply::Deny(DECLINED.into())).unwrap();
     assert_eq!(normal.next().await, Command::Reply { request: "a".into(), reply: Reply::Deny(DECLINED.into()) });
+    assert!(task.commands.try_recv().is_err());
+    setup.direct.respond(&task.opening.conversation, "a", Reply::Allow).unwrap();
+    assert_eq!(task.next().await, Command::Reply { request: "a".into(), reply: Reply::Allow });
+    assert!(setup.direct.respond(&task.opening.conversation, "a", Reply::Allow).is_err());
+    task.text("m", "Half done.");
+    task.says(Happening::Finished(Ending::Completed));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!result.is_finished(), "one is still open");
+    task.says(Happening::Withdrawn("b".into()));
+    assert_eq!(result.await.unwrap(), Ok("Half done.".into()));
+}
+
+#[tokio::test]
+async fn a_task_ends_when_nobody_answers_and_takes_its_request_away() {
+    let mut setup = Setup::new(Limits { answer: Duration::from_millis(200), ..Limits::default() });
+    let result = tokio::spawn(setup.task());
+    let task = setup.program().await;
+    task.says(Happening::Asks(approval("a")));
+    asked(&setup.direct).await;
+    setup.direct.respond(&task.opening.conversation, "a", Reply::Allow).unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(!result.is_finished(), "it got its answer");
+    task.says(Happening::Asks(approval("b")));
+    asked(&setup.direct).await;
+    let why = "Bash (nobody answered within the hour)";
+    assert_eq!(result.await.unwrap(), Err(TaskError::Approval(why.into())));
+    assert!(setup.direct.waiting().is_empty());
+    assert!(setup.direct.respond(&task.opening.conversation, "b", Reply::Allow).is_err());
+    assert!(task.happenings.is_closed());
 }
 
 #[tokio::test]
