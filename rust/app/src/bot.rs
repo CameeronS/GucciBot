@@ -517,6 +517,10 @@ struct State {
     /// Listens for as long as a call goes on, alongside every reply.
     call: Option<AbortHandle>,
     interruption: Option<Interruption>,
+    #[cfg(feature = "direct")]
+    writing_notion: bool,
+    #[cfg(feature = "direct")]
+    notion_request: Option<notion::Request>,
     /// When the user last picked whom they talk to.
     last_passed_on: Timestamp,
     last_line: u64,
@@ -579,6 +583,10 @@ impl State {
             turn: None,
             call: None,
             interruption: None,
+            #[cfg(feature = "direct")]
+            writing_notion: false,
+            #[cfg(feature = "direct")]
+            notion_request: None,
             last_passed_on: Timestamp::MIN,
             last_line: 0,
             recalls: 0,
@@ -812,6 +820,8 @@ impl Bots {
     }
 
     fn stop_turn(&self) {
+        #[cfg(feature = "direct")]
+        self.dropped_notion();
         if let Some(turn) = &self.now().turn {
             turn.is_stopped.set(true);
             turn.task.abort();

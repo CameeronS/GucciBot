@@ -22,6 +22,10 @@ pub fn is_cutting_in(text: &str) -> bool {
         && (said.len() >= 3 || said.iter().any(|word| CUTS.contains(&word.as_str())))
 }
 
+pub fn is_nod(text: &str) -> bool {
+    words(text).iter().all(|word| NODS.contains(&word.as_str()))
+}
+
 /// Whether the microphone only heard the bot itself. Echo removal isn't perfect, above all in the
 /// first second or two, so this compares what was heard with what the bot just said.
 pub fn is_echo(heard: &str, spoken: &str) -> bool {

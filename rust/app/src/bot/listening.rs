@@ -700,7 +700,9 @@ impl Bots {
     /// room is quieter, and what leaks through of the bot's own voice is far quieter still. A yes from the TV must
     /// not delete anything either.
     fn is_faint(&self, turns: &TurnDetector, words: &Words) -> bool {
-        let is_busy = words.mouth.is_talking() || self.now().view.phase == Phase::Thinking || self.now().asked.is_some();
+        let is_busy = words.mouth.is_talking()
+            || matches!(self.now().view.phase, Phase::Thinking | Phase::Speaking)
+            || self.now().asked.is_some();
         is_busy && turns.loudness < (words.usual * 0.7).max(0.08)
     }
 
@@ -717,10 +719,19 @@ impl Bots {
         if self.is_faint(turns, so_far) {
             return Ok(String::new());
         }
-        let (heard, mouth) = (make_out(&so_far.ears, turns.turn.clone()).await?, &so_far.mouth);
-        // Once the bot is quiet, a voice is a person, even if they repeat what it just said.
-        let is_itself = turns.voice - so_far.overlap < ENOUGH_VOICE && manners::is_echo(&heard, &mouth.recent_words());
-        let is_ignored = is_itself || mouth.is_talking() && !manners::is_cutting_in(&heard);
+        let mouth = &so_far.mouth;
+        let was_replying = mouth.is_talking() || so_far.overlap > 0.0 || self.now().view.phase == Phase::Speaking;
+        let was_thinking = self.now().view.phase == Phase::Thinking;
+        let heard = make_out(&so_far.ears, turns.turn.clone()).await?;
+        let recent = mouth.recent_words();
+        let is_itself = if turns.voice - so_far.overlap < ENOUGH_VOICE {
+            manners::is_echo(&heard, &recent)
+        } else {
+            was_replying && recent.to_lowercase().contains(&heard.to_lowercase()) && heard.split_whitespace().count() >= 3
+        };
+        let is_ignored = is_itself
+            || (was_replying || mouth.is_talking()) && !manners::is_cutting_in(&heard)
+            || was_thinking && manners::is_nod(&heard);
         Ok(if is_ignored { String::new() } else { heard })
     }
 }

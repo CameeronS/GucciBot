@@ -192,7 +192,7 @@ impl Agent for Codex {
                 turn: Turn::None,
                 said: VecDeque::new(),
                 refused: vec![],
-                streamed: String::new(),
+                streamed: HashMap::new(),
                 is_leaving: false,
             };
             tokio::spawn(running.run(orders));
@@ -322,8 +322,7 @@ struct Running {
     said: VecDeque<(Value, Place)>,
     /// What it wouldn't take during the turn, for after it.
     refused: Vec<Value>,
-    /// The last message that came in pieces.
-    streamed: String,
+    streamed: HashMap<String, String>,
     /// Nobody is left to tell it anything, so it ends after its turn.
     is_leaving: bool,
 }
@@ -440,12 +439,17 @@ impl Running {
         match method {
             "turn/started" => self.began(text(&params["turn"]["id"])),
             "item/agentMessage/delta" => {
-                self.streamed = text(&params["itemId"]);
-                self.say(&params["itemId"], &params["delta"]);
+                let message = text(&params["itemId"]);
+                let piece = text(&params["delta"]);
+                self.streamed.entry(message.clone()).or_default().push_str(&piece);
+                self.tell(Happening::Text { message, piece });
             }
-            // The whole message, if it didn't come in pieces.
-            "item/completed" if item["type"] == "agentMessage" && item["id"] != *self.streamed => {
-                self.say(&item["id"], &item["text"])
+            "item/completed" if item["type"] == "agentMessage" => {
+                let message = text(&item["id"]);
+                let sent = self.streamed.remove(&message).unwrap_or_default();
+                if let Some(rest) = text(&item["text"]).strip_prefix(&sent).filter(|rest| !rest.is_empty()) {
+                    self.tell(Happening::Text { message, piece: rest.into() });
+                }
             }
             "item/started" | "item/completed" => {
                 use crate::activity::{Status, Tool};
@@ -484,6 +488,7 @@ impl Running {
                 self.calls = super::Calls::default();
                 self.turn = Turn::None;
                 self.changes.clear();
+                self.streamed.clear();
                 self.tell(Happening::Finished(ending(&params["turn"])));
                 mem::take(&mut self.refused).into_iter().for_each(|turn| self.start(turn, Place::After));
             }
@@ -516,10 +521,6 @@ impl Running {
         }
         self.turn = Turn::None;
         self.tell(Happening::Finished(Ending::Failed(text(&answer["error"]["message"]))));
-    }
-
-    fn say(&self, message: &Value, piece: &Value) {
-        self.tell(Happening::Text { message: text(message), piece: text(piece) });
     }
 
     fn asked(&mut self, id: &Value, method: &str, params: &Value) {

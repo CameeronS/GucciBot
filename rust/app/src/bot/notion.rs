@@ -6,31 +6,77 @@ use crate::{
 use guccibot_core::brain::Kind;
 use std::rc::Rc;
 
+pub(super) enum Request {
+    Pending(Retry),
+    Dropped(Retry),
+}
+
+#[derive(Clone)]
+pub(super) enum Retry {
+    Voice(String),
+    Order(String),
+}
+
+pub(super) fn wants_change(text: &str) -> bool {
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    words.clone().any(|w| w.eq_ignore_ascii_case("notion"))
+        && words
+            .any(|w| matches!(w.to_ascii_lowercase().as_str(), "create" | "write" | "add" | "make" | "put" | "save" | "update"))
+}
+
 impl Bots {
+    pub(super) fn dropped_notion(&self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(Request::Pending(ask)) = &mut state.notion_request {
+            state.notion_request = Some(Request::Dropped(ask.clone()));
+            let notice = "Notion request stopped before it was sent. Say “retry Notion” or type /notion retry.";
+            state.add_line(Kind::Found, notice, vec![]);
+            self.changed.notify_one();
+        }
+    }
+
     pub(super) async fn ask_notion(self: &Rc<Self>, bot: &str, ask: &str, aloud: bool) {
+        if self.now().writing_notion {
+            self.notion_answer(bot, "Wait for the current Notion change to finish before asking again.", aloud);
+            return;
+        }
+        if self.now().view.notion.is_some() {
+            self.notion_answer(bot, "Approve or cancel the pending Notion change before asking again.", aloud);
+            return;
+        }
+        self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
         self.change().view.phase = Phase::Thinking;
         let run = async {
             let reader = notion::reader(self.setup.claude.clone()).await?;
             let proposal = Proposal::prepare(&self.setup.notion, bot, ask, &reader).await?;
+            self.change().notion_request = None;
             if proposal.is_write() {
                 self.change().view.notion = Some(proposal);
                 self.notice(bot, Attention::Question);
-                return Ok("Review the change in chat and approve it there.".to_owned());
+                return Ok("Review the Notion change in chat.".to_owned());
             }
             proposal.execute(&self.setup.notion, &reader, || self.now().current() == bot).await
         };
         let answer = run.await.unwrap_or_else(|why| why);
+        self.dropped_notion();
         self.notion_answer(bot, &answer, aloud);
     }
 
     pub(super) fn decide_notion(self: &Rc<Self>, id: &str, approve: bool) {
         let bot = self.now().current().to_owned();
         let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id);
-        let Some(proposal) = pending else { return };
+        let Some(mut proposal) = pending else { return };
         if !approve {
-            self.notion_answer(&bot, "Cancelled. Nothing changed in Notion.", false);
+            self.notion_answer(&bot, "Cancelled. I didn't send this change to Notion.", false);
             return;
         }
+        if proposal.check_first {
+            proposal.check_first = false;
+            proposal.id = uuid::Uuid::new_v4().to_string();
+            self.change().view.notion = Some(proposal);
+            return;
+        }
+        self.change().writing_notion = true;
         let this = self.clone();
         self.spawn(async move {
             let run = async {
@@ -38,12 +84,13 @@ impl Bots {
                 proposal.execute(&this.setup.notion, &reader, || this.now().current() == bot).await
             };
             let answer = run.await.unwrap_or_else(|why| why);
+            this.change().writing_notion = false;
             let aloud = this.now().view.phase == Phase::Listening && !this.now().view.is_hearing_speech;
             this.notion_answer(&bot, &answer, aloud);
         });
     }
 
-    fn notion_answer(self: &Rc<Self>, bot: &str, words: &str, aloud: bool) {
+    pub(super) fn notion_answer(self: &Rc<Self>, bot: &str, words: &str, aloud: bool) {
         if self.now().current() != bot {
             return;
         }

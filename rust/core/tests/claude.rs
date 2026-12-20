@@ -456,6 +456,20 @@ async fn something_done_in_the_background_begins_a_turn() {
 }
 
 #[tokio::test]
+async fn completion_supplies_the_missing_end_of_a_streamed_order_once() {
+    let (_fake, mut session) = Fake::bot(&[
+        r#"> {"type":"user"}"#,
+        r#"< {"type":"stream_event","event":{"type":"message_start","message":{"id":"a"}}}"#,
+        r#"< {"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Let me check."}}}"#,
+        r#"< {"type":"assistant","message":{"id":"a","content":[{"type":"text","text":"Let me check.\n(notion) Find Notes"}]}}"#,
+        r#"< {"type":"result","subtype":"success"}"#,
+    ])
+    .await;
+    say(&session, "Find Notes");
+    assert_eq!(turn(&mut session).await, [Happening::Began, message("a", "Let me check.\n(notion) Find Notes"), DONE]);
+}
+
+#[tokio::test]
 async fn an_agent_under_this_one_can_ask_but_is_not_heard() {
     let (_fake, mut session) = Fake::bot(&["under"]).await;
     say(&session, "Send an agent.");

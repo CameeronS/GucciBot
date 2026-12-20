@@ -267,7 +267,10 @@ impl Bots {
             (state.interruption, state.put_through, state.view.problem) = (None, None, None);
             state.view.glance = None;
             #[cfg(feature = "direct")]
-            state.view.notion.take();
+            {
+                state.view.notion.take();
+                state.notion_request = None;
+            }
             state.view.roster.choose(id);
             state.try_news_again(id);
             state.view.read(id);
@@ -469,7 +472,11 @@ impl Bots {
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             #[cfg(feature = "direct")]
-            state.forget_mail_talk(&id);
+            {
+                state.forget_mail_talk(&id);
+                state.view.notion = None;
+                state.notion_request = None;
+            }
             id
         };
         self.save();

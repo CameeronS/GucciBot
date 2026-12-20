@@ -16,6 +16,8 @@ use guccibot_core::{
 };
 use tokio::{sync::mpsc, time::sleep};
 
+#[cfg(feature = "direct")]
+use super::notion::{Request, Retry, wants_change};
 use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
@@ -321,6 +323,8 @@ impl Bots {
         }
         self.start_turn(async move |this| {
             let result = this.converse(&mut message).await;
+            #[cfg(feature = "direct")]
+            this.dropped_notion();
             if let Err(error) = result {
                 let current = this.now().current().to_string();
                 let error = this.explain(&current, error);
@@ -405,20 +409,54 @@ impl Bots {
         let Message { text, input, skill, .. } = message;
         let local = contact.is_none() && speaker.home.is_none() && (message.is_spoken() || message.drafted_for == speaker.id);
         #[cfg(feature = "direct")]
-        if let Some(ask) = text.strip_prefix("/notion ") {
+        let retry = message.is_spoken() && text.trim_end_matches(['.', '!']).eq_ignore_ascii_case("retry notion")
+            || text.trim().eq_ignore_ascii_case("/notion retry");
+        #[cfg(feature = "direct")]
+        let original = if retry || text.starts_with("/notion ") {
             if !local {
                 return Err(Error::new("Ask a local bot directly for Notion access, outside a thread."));
             }
-            if !message.is_spoken() {
+            let request = if retry {
+                match self.change().notion_request.take() {
+                    Some(Request::Dropped(request)) => Some(request),
+                    _ => None,
+                }
+            } else {
+                text.strip_prefix("/notion ").map(|ask| Retry::Order(ask.to_owned()))
+            };
+            if !message.is_spoken() && !matches!(request, Some(Retry::Voice(_))) {
                 let state = &mut *self.change();
                 state.add_line(Kind::User, text, message.pictures.clone());
                 if state.view.draft.pending.take().is_none() {
                     state.view.draft.clear();
                 }
             }
-            self.ask_notion(&speaker.id, ask, aloud).await;
-            return Ok(());
+            match request {
+                Some(Retry::Voice(words)) => Some(words),
+                Some(Retry::Order(ask)) => {
+                    self.ask_notion(&speaker.id, &ask, aloud).await;
+                    return Ok(());
+                }
+                None => {
+                    self.notion_answer(
+                        &speaker.id,
+                        "No stopped Notion request to retry. Check Notion before asking again.",
+                        aloud,
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(feature = "direct")]
+        if local && (retry || message.is_spoken() && wants_change(text)) {
+            self.change().notion_request = Some(Request::Pending(Retry::Voice(original.as_ref().unwrap_or(text).clone())));
         }
+        #[cfg(feature = "direct")]
+        let repeat = original.map(|words| format!("Retry only the Notion part of this request. Return one (notion) order with the full content. Do not repeat other actions.\n{words}"));
+        #[cfg(feature = "direct")]
+        let text = repeat.as_ref().unwrap_or(text);
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
                 Some(overview) => overview.report(PATIENCE).await,
@@ -458,6 +496,8 @@ impl Bots {
         };
         let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
         if outcome.orders.iter().any(|order| matches!(order, Order::Notion(_))) {
+            #[cfg(feature = "direct")]
+            self.change().notion_request.take();
             if self.now().current() != speaker.id {
                 return Ok(());
             }
@@ -476,6 +516,12 @@ impl Bots {
             } else {
                 self.change().view.problem = Some("Ask for one Notion action at a time.".into());
             }
+            return Ok(());
+        }
+        #[cfg(feature = "direct")]
+        self.dropped_notion();
+        #[cfg(feature = "direct")]
+        if retry {
             return Ok(());
         }
         // Bots rarely say (back), so one that answers for itself has the user back. They may have picked another
