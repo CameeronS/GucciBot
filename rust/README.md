@@ -238,11 +238,31 @@ the build log every two hours". Listen to the readback and say "yes" to confirm.
 Type `/` at the start of **Instructions** to browse installed skills. Type to filter by name or
 description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
 You can add details after the command, as in `/free-disk-space report only`, or start with
-`Run the free-disk-space skill`. At each run,
-T3Bot reads the named skill's `SKILL.md` under `~/.claude/skills` or `~/.codex/skills` for the chosen
-runner, then tries `~/.agents/skills`. The file must contain at most 64 KiB of text. The bot gets the
-instructions, its job, and its current rules in a separate session. It has no T3 Code tools. Codex
-still has no shell. Changing runners requires reviewing and saving the task again to use the new runner.
+`Run the free-disk-space skill`. At each run, T3Bot reads the named skill's `SKILL.md` under
+`~/.claude/skills` or `~/.codex/skills` for the chosen runner, then tries `~/.agents/skills`. The file
+must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
+separate session. Codex still has no shell. Changing runners requires reviewing and saving the task again
+to use the new runner.
+
+Choose what a task can do in T3 Code under **T3 Code**. The round card shows your choice.
+
+| Choice | What the round can do |
+| --- | --- |
+| **No access** (default) | Nothing in T3 Code |
+| **Read threads** | List, search and read projects and threads on this computer |
+| **Read threads and continue stopped ones** | The same, and tell a thread that stopped with an error to continue |
+
+To go on when usage runs out, choose the last one, set the round to every 10 minutes, and write "Check my
+Claude threads. If one stopped because usage ran out, continue it on GPT Astra 6.3." By voice, say what
+to do with the threads and listen for the access in the readback.
+
+A round sends only "This thread stopped with an error before it was done. Continue where you left off.",
+and switches the model if your instructions name one. It can't write its own messages, or start, stop,
+archive, settle or delete threads. It leaves archived and settled threads and subagents alone. T3Bot
+keeps a record of what its rounds continued, so no round continues the same stop twice, even after a
+restart. If the continued thread stops again, rounds leave it alone until someone else continues it.
+Saving the round allows these continues. The model check still runs on each one, and a matching Ask first
+rule stops the run and pauses the round.
 
 Scheduling grants no command permissions. The same computer setting, saved permissions, and Ask first
 rules apply. A command that needs approval stops the run and pauses the round. Check what already

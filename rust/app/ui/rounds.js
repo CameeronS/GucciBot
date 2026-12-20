@@ -10,7 +10,7 @@ const threadAccess = {
   read: { name: "Read threads", can: "read my T3 Code threads", short: "Reads threads" },
   continue: {
     name: "Read threads and continue stopped ones",
-    can: "read my T3 Code threads and tell ones that stopped with an error to continue",
+    can: "read my T3 Code threads and continue ones that stopped with an error",
     short: "Reads and continues threads",
   },
 };

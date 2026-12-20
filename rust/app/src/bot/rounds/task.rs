@@ -142,7 +142,7 @@ impl Bots {
         let message = format!(
             "You are {}. Your job: {}\n{rules}\n\nThis is one unattended T3Bot round. Do only the task below. \
              Never bypass approval or delegate work.{threads} If blocked, stop and explain why. Finish with a short \
-             plain-text report of what you did and what changed.\n\n{task}{skill}",
+             plain-text report of what you did and what changed, without links or other Markdown.\n\n{task}{skill}",
             bot.name, bot.job
         );
         let run = direct.run_task(
