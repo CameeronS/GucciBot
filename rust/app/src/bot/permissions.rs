@@ -95,7 +95,9 @@ impl Gate for Screen {
                 }
             };
             let Facts { mut choices, ref rules, ref latest } = facts;
-            choices.allowed |= errand.is_some_and(|errand| errand.is_granted);
+            if errand.is_some_and(|errand| errand.is_granted) && choices.computer == Computer::AskEveryTime {
+                choices.computer = Computer::AlwaysAllow;
+            }
             let mut judgment = None;
             if choices.needs_check() {
                 let written = written(&request.input);

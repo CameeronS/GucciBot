@@ -1095,6 +1095,8 @@ struct Work {
     threads: Mutex<Value>,
     /// How the next send goes wrong: with an answer, or without one.
     failure: Mutex<Option<(u16, Value)>>,
+    /// The round that's stopped while T3 Code switches a model.
+    stops: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl Work {
@@ -1107,7 +1109,7 @@ impl Work {
             "away": {"title": "Old", "status": "failed", "latestRunId": "1", "settled": true},
             "child": {"title": "Child", "status": "failed", "latestRunId": "1", "relationshipToParent": "subagent"},
         });
-        let work = Arc::new(Self { threads: Mutex::new(threads), failure: Mutex::default() });
+        let work = Arc::new(Self { threads: Mutex::new(threads), failure: Mutex::default(), stops: Mutex::default() });
         let answers = work.clone();
         let server = TestServer::scripted(move |request| {
             let (args, mut threads) = (request.args(), answers.threads.lock().unwrap());
@@ -1131,6 +1133,10 @@ impl Work {
                     {"providerInstanceId": "codex", "canRunChildTask": true, "models": [{"id": "gpt-6.3-astra"}]},
                 ]}}),
                 (_, "t3_thread_configure") => {
+                    if let Some(round) = answers.stops.lock().unwrap().take() {
+                        round.abort();
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
                     thread["model"] = args["modelSelection"]["model"].clone();
                     json!({"structuredContent": {"sequence": 1}})
                 }
@@ -1252,20 +1258,37 @@ async fn a_thread_that_may_have_heard_a_round_is_never_told_again() {
     setup.direct.use_gate(Arc::new(Screen { held: Notify::new() }));
     setup.direct.use_connection(Some(server.connection()));
     let (program, _result) = round(&mut setup, Threads::Continue).await;
+    // Whether T3 Code says no or nothing that makes sense, nobody knows whether it arrived.
     let refused = json!({"isError": true, "content": [{"type": "text", "text": "Not now."}]});
-    *work.failure.lock().unwrap() = Some((200, refused));
-    assert!(go_on(&program, "limit").await.is_err());
-    go_on(&program, "limit").await.unwrap();
-    // T3 Code goes quiet, so nobody knows whether this one arrived.
-    *work.failure.lock().unwrap() = Some((200, json!("?")));
-    assert!(go_on(&program, "other").await.is_err());
-    assert!(go_on(&program, "other").await.unwrap_err().to_string().contains("already continued"));
+    for (thread, status, answer) in [("limit", 200, refused), ("other", 200, json!("?")), ("guarded", 503, json!({}))] {
+        work.threads.lock().unwrap()[thread]["title"] = "Write the tests".into();
+        *work.failure.lock().unwrap() = Some((status, answer));
+        assert!(go_on(&program, thread).await.is_err());
+        assert!(go_on(&program, thread).await.unwrap_err().to_string().contains("already continued"));
+    }
     assert_eq!(server.sends().len(), 3);
 
     fs::write(setup.folder.path().join("threads/rounds/continued.json"), "{").unwrap();
     work.set("other", "failed", "9");
     assert!(go_on(&program, "other").await.unwrap_err().to_string().contains("left this one alone"));
     assert_eq!(server.sends().len(), 3);
+}
+
+#[tokio::test]
+async fn a_round_stopped_while_it_switches_the_model_sends_nothing() {
+    let (work, server) = Work::start().await;
+    let mut setup = Setup::usual();
+    setup.direct.use_gate(Arc::new(Screen { held: Notify::new() }));
+    setup.direct.use_connection(Some(server.connection()));
+    let (program, result) = round(&mut setup, Threads::Continue).await;
+    let model = json!({"threadId": "limit", "modelSelection": {"instanceId": "codex", "model": "gpt-6.3-astra"}});
+    *work.stops.lock().unwrap() = Some(result.abort_handle());
+    let error = program.opening.tools.as_ref().unwrap().call("continue_thread", model).await.unwrap_err();
+    assert!(error.to_string().contains("was stopped"), "{error}");
+    assert_eq!((server.calls("t3_thread_configure").len(), server.sends().len()), (1, 0));
+    // It heard nothing, so the next round may continue it.
+    let (program, _result) = round(&mut setup, Threads::Continue).await;
+    go_on(&program, "limit").await.unwrap();
 }
 
 #[tokio::test]

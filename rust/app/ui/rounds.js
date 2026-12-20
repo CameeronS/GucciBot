@@ -11,7 +11,7 @@ const threadAccess = {
   continue: {
     name: "Read threads and continue stopped ones",
     can: "read my T3 Code threads and continue ones that stopped with an error",
-    short: "Reads and continues threads",
+    short: "Continues threads",
   },
 };
 const taskRunners = { claude: "Claude Code", codex: "Codex" };
@@ -148,7 +148,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
           <label class="round-field">T3 Code<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
             ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
-          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.</small>`}` : html`
+          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex."}</small>`}` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>

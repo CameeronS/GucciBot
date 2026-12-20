@@ -25,6 +25,11 @@ const CONTINUE: &str = "continue_thread";
 /// The only words a round can send.
 const MESSAGE: &str = "This thread stopped with an error before it was done. Continue where you left off.";
 
+/// What the check hears about it.
+const ABOUT: &str = "Tells a thread in T3 Code that stopped with an error to go on. When the user set up this round, they \
+    allowed this for the threads its task is about. Allow it if the task covers this thread and this model. Ask if it \
+    doesn't, or a rule wants that.";
+
 pub(super) struct RoundTools {
     pub direct: Weak<Direct>,
     /// The task's id in `Direct`.
@@ -108,8 +113,10 @@ struct Model {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Thread {
+    project_id: Option<String>,
     status: String,
     title: Option<String>,
+    model: Option<String>,
     latest_run_id: Option<String>,
     #[serde(default)]
     archived: bool,
@@ -118,19 +125,40 @@ struct Thread {
     relationship_to_parent: Option<String>,
 }
 
-/// The thread's title and the turn that stopped, or why it isn't one to continue.
-async fn stopped(connection: &T3Connection, thread: &str) -> Result<(String, String)> {
+struct Stopped {
+    title: String,
+    /// The turn that stopped.
+    run: String,
+    project: Option<String>,
+    model: Option<String>,
+    last_words: Option<String>,
+}
+
+/// The thread as it stopped, or why it isn't one to continue.
+async fn stopped(connection: &T3Connection, thread: &str) -> Result<Stopped> {
     #[derive(Deserialize)]
     struct Read {
         thread: Thread,
+        items: Vec<Item>,
     }
-    let Read { thread } = connection.call("t3_thread_read", json!({"threadId": thread, "limit": 1, "runLimit": 1})).await?;
+    #[derive(Deserialize)]
+    struct Item {
+        text: Option<String>,
+    }
+    let arguments = json!({"threadId": thread, "limit": 1, "runLimit": 1, "maxCharsPerItem": 300});
+    let Read { thread, items } = connection.call("t3_thread_read", arguments).await?;
     let title = thread.title.unwrap_or_else(|| "Untitled".into());
     let refuse = |why: &str| Err(Error::new(format!("“{title}” wasn't continued: {why}")));
     match thread.latest_run_id {
         _ if thread.archived || thread.settled => refuse("the user put it away."),
         _ if thread.relationship_to_parent.as_deref() == Some("subagent") => refuse("it belongs to another thread."),
-        Some(run) if thread.status == "failed" => Ok((title, run)),
+        Some(run) if thread.status == "failed" => Ok(Stopped {
+            title,
+            run,
+            project: thread.project_id,
+            model: thread.model,
+            last_words: items.into_iter().filter_map(|item| item.text).next_back(),
+        }),
         _ => refuse(&format!("it didn't stop with an error. Its status is {}.", thread.status)),
     }
 }
@@ -163,30 +191,45 @@ async fn check_model(connection: &T3Connection, wanted: &Model) -> Result<()> {
     }
 }
 
+/// The project as the user's rules may name it.
+async fn project_title(connection: &T3Connection, project: Option<&str>) -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct Project {
+        title: String,
+    }
+    let Some(project) = project else { return Ok(None) };
+    let Project { title } = connection.call("t3_project_read", json!({"projectId": project})).await?;
+    Ok(Some(title))
+}
+
 async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str, wanted: Wanted) -> Result<String> {
     let Wanted { thread_id: id, model_selection: model } = wanted;
-    let (title, run) = stopped(connection, &id).await?;
+    let Stopped { title, run, project, model: before, last_words } = stopped(connection, &id).await?;
     let continued = &direct.continued;
     continued.check(&id, &run)?;
     if let Some(model) = &model {
         check_model(connection, model).await?;
     }
-    let input = json!({"thread": title, "message": MESSAGE, "modelSelection": model});
-    let request = Request {
-        id: task.into(),
-        tool: "Continue a T3 Code thread".into(),
-        input,
-        about: Some("It stopped with an error.".into()),
-    };
+    let input = json!({
+        "thread": title,
+        "project": project_title(connection, project.as_deref()).await?,
+        "lastWords": last_words,
+        "message": MESSAGE,
+        "stoppedWithModel": before,
+        "continueWithModel": model.as_ref().map(|model| &model.model).or(before.as_ref()),
+    });
+    let request = Request { id: task.into(), tool: "Continue a T3 Code thread".into(), input, about: Some(ABOUT.into()) };
     direct.permit(task, &format!("Continuing “{title}”"), request).await?;
     // The user may have taken it up during the check.
-    if stopped(connection, &id).await?.1 != run {
+    if stopped(connection, &id).await?.run != run {
         return Err(Error::new(format!("“{title}” wasn't continued: it went on and stopped again just now.")));
     }
+    direct.still_runs(task)?;
     continued.claim(&id, &run)?;
     if let Some(model) = &model {
         let arguments = json!({"threadId": id, "modelSelection": model});
-        if let Err(error) = connection.call::<IgnoredAny>("t3_thread_configure", arguments).await {
+        let configured = connection.call::<IgnoredAny>("t3_thread_configure", arguments).await;
+        if let Err(error) = configured.and_then(|_| direct.still_runs(task)) {
             continued.release(&id);
             return Err(error);
         }
@@ -194,19 +237,11 @@ async fn continue_thread(direct: &Direct, connection: &T3Connection, task: &str,
     let arguments = json!({
         "threadId": id, "message": MESSAGE, "mode": "queue", "clientRequestId": format!("t3bot-round:{run}"),
     });
-    match connection.call::<Started>("t3_thread_send", arguments).await {
-        Ok(started) => {
-            continued.started(&id, started.run_id);
-            let with = model.map(|model| format!(" with {}", model.model)).unwrap_or_default();
-            Ok(format!("Continued “{title}”{with}. It works on its own now."))
-        }
-        // It may have arrived, so it's never sent again.
-        Err(error @ Error::NoAnswer(_)) => Err(error),
-        Err(error) => {
-            continued.release(&id);
-            Err(error)
-        }
-    }
+    // Whatever goes wrong here, it may have arrived, so it's never sent again.
+    let started: Started = connection.call("t3_thread_send", arguments).await?;
+    continued.started(&id, started.run_id);
+    let with = model.map(|model| format!(" with {}", model.model)).unwrap_or_default();
+    Ok(format!("Continued “{title}”{with}. It works on its own now."))
 }
 
 /// The threads rounds continued. All rounds share it and it's on disk, so no stop is continued twice, not by another
@@ -221,7 +256,7 @@ pub(super) struct Continued {
 struct Once {
     /// The turn that stopped.
     stopped: String,
-    /// The turn that went on with it, or none when T3 Code never said which.
+    /// The turn that went on with it. Without it nobody can tell a new stop from the old one, so the thread is left alone.
     started: Option<String>,
 }
 
@@ -292,7 +327,7 @@ impl Continued {
 }
 
 fn twice() -> Error {
-    Error::new("A round already continued this thread, and nobody has gone on with it since. Leave it to the user.")
+    Error::new("A round already continued this thread. Leave it to the user.")
 }
 
 fn unsure() -> Error {

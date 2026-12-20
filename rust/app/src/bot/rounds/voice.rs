@@ -129,10 +129,12 @@ impl Command {
 
 /// What the instructions need from T3 Code. The readback says it, so the user's yes covers it.
 fn threads_for(task: &str) -> Threads {
-    let lower = task.to_lowercase();
-    if !lower.contains("thread") && !lower.contains("t3 code") {
+    let lower = task.to_lowercase().replace('’', "'");
+    let words = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').collect::<Vec<_>>().join(" ");
+    let has = |any: &[&str]| any.iter().any(|it| format!(" {words} ").contains(&format!(" {it} ")));
+    if !has(&["thread", "threads", "t3 code"]) {
         Threads::None
-    } else if ["continue", "resume", "go on"].iter().any(|word| lower.contains(word)) {
+    } else if has(&["continue", "resume", "restart", "go on"]) && !has(&["don't", "do not", "never", "without"]) {
         Threads::Continue
     } else {
         Threads::Read
@@ -143,7 +145,9 @@ fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interva
     let access = match threads {
         Threads::None => "",
         Threads::Read => "It can read your T3 Code threads. ",
-        Threads::Continue => "It can read your T3 Code threads and tell ones that stopped with an error to continue. ",
+        Threads::Continue => {
+            "It can read your T3 Code threads and continue ones that stopped with an error, also on another model. "
+        }
     };
     let limit = if runner == "Codex" { "Codex can’t run shell commands in T3Bot. " } else { "" };
     format!(
@@ -327,11 +331,13 @@ mod tests {
         let mut bot = Profile::new("Janitor", "Harper");
         for (task, threads, says) in [
             ("summarize the build log", Threads::None, None),
+            ("profile the multithreaded build", Threads::None, None),
             ("summarize my Claude threads", Threads::Read, Some("It can read your T3 Code threads. ")),
+            ("report stopped threads but don’t continue any", Threads::Read, Some("It can read your T3 Code threads. ")),
             (
                 "check my Claude threads and continue any that ran out of usage on GPT Astra 6.3",
                 Threads::Continue,
-                Some("read your T3 Code threads and tell ones that stopped with an error to continue"),
+                Some("read your T3 Code threads and continue ones that stopped with an error, also on another model"),
             ),
         ] {
             let request = format!("Add round Watch to {task} every ten minutes");
@@ -345,7 +351,7 @@ mod tests {
         bot.rounds.push(round);
         for request in ["Change round Watch to every hour", "Run Watch now", "Resume Watch"] {
             let (question, _) = interpret(&bot, request, Some("Claude Code")).unwrap();
-            assert!(question.contains("tell ones that stopped with an error to continue"), "{question}");
+            assert!(question.contains("continue ones that stopped with an error"), "{question}");
         }
     }
 

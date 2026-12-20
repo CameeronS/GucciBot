@@ -252,17 +252,22 @@ Choose what a task can do in T3 Code under **T3 Code**. The round card shows you
 | **Read threads** | List, search and read projects and threads on this computer |
 | **Read threads and continue stopped ones** | The same, and tell a thread that stopped with an error to continue |
 
-To go on when usage runs out, choose the last one, set the round to every 10 minutes, and write "Check my
-Claude threads. If one stopped because usage ran out, continue it on GPT Astra 6.3." By voice, say what
-to do with the threads and listen for the access in the readback.
+To go on when Claude's usage runs out, choose **Codex** under **Run bots with**, as a round on Claude
+Code stops with it. Choose the last option, set the round to every 10 minutes, and write "Check my Claude
+threads. If one stopped because usage ran out, continue it on GPT Astra 6.3." By voice, say what to do
+with the threads and listen for the access in the readback.
 
 A round sends only "This thread stopped with an error before it was done. Continue where you left off.",
 and switches the model if your instructions name one. It can't write its own messages, or start, stop,
-archive, settle or delete threads. It leaves archived and settled threads and subagents alone. T3Bot
-keeps a record of what its rounds continued, so no round continues the same stop twice, even after a
-restart. If the continued thread stops again, rounds leave it alone until someone else continues it.
-Saving the round allows these continues. The model check still runs on each one, and a matching Ask first
-rule stops the run and pauses the round.
+archive, settle or delete threads. It leaves archived and settled threads and subagents alone.
+
+T3Bot keeps a record of what its rounds continued, so no round continues the same stop twice, even after
+a restart. If the continued thread stops again, rounds leave it alone until someone else continues it. If
+T3 Code didn't confirm that the message arrived, rounds leave the thread alone for good.
+
+Saving the round allows it to continue threads without asking each time. The check still looks at each
+one. The run stops and the round pauses if the task doesn't cover the thread or the model, or an Ask
+first rule matches.
 
 Scheduling grants no command permissions. The same computer setting, saved permissions, and Ask first
 rules apply. A command that needs approval stops the run and pauses the round. Check what already

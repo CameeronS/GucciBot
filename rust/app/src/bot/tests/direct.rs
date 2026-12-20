@@ -1083,7 +1083,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> t3bot_core::round
     world.threads.start("stopped", "Write the tests", None);
     {
         let work = &mut world.threads.started.lock().unwrap()[0];
-        (work["status"], work["latestRunId"]) = ("failed".into(), "run 1".into());
+        (work["status"], work["latestRunId"], work["projectId"]) = ("failed".into(), "run 1".into(), "pay".into());
     }
     judge(world, "allow", None, None);
     world.act(Act::SaveRound {
@@ -1113,7 +1113,9 @@ async fn a_round_continues_a_stopped_thread_once_with_the_access_the_user_confir
     assert!(!done.paused);
     assert_eq!(world.sent_to("stopped").len(), 1);
     let check = world.read("claude.question");
-    assert!(check.contains("Continue a T3 Code thread") && check.contains("Write the tests"), "{check}");
+    for part in ["Continue a T3 Code thread", "Write the tests", "Payments", "Please go on with the stopped thread"] {
+        assert!(check.contains(part), "{check}");
+    }
     world.open();
     world.wait("the next start", View::can_submit).await;
     run_again(&world, &round.id, "already continued").await;
@@ -1135,6 +1137,15 @@ async fn an_ask_first_rule_or_never_allow_stops_a_round_from_continuing_a_thread
         assert!(world.sent_to("stopped").is_empty());
         assert!(world.view().agents.approvals.is_empty());
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_the_task_does_not_cover_stops_the_round() {
+    let world = world().await;
+    let round = round_for_threads(&world, Threads::Continue).await;
+    judge(&world, "ask", None, None);
+    assert!(run_again(&world, &round.id, "needs approval").await.paused);
+    assert!(world.sent_to("stopped").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

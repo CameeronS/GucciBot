@@ -1145,6 +1145,11 @@ impl Direct {
         Err(stopped())
     }
 
+    /// Fails once the round is over, as what it asked for may take a while.
+    pub(super) fn still_runs(&self, id: &str) -> Result<()> {
+        if self.lock().threads.contains_key(id) { Ok(()) } else { Err(Error::new("This round was stopped.")) }
+    }
+
     fn end_task(&self, state: &mut State, id: &str, result: TaskResult) {
         let task = state.remove_task(id).unwrap();
         self.open_programs(state);
