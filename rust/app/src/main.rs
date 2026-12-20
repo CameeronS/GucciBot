@@ -17,6 +17,7 @@ mod pictures;
 mod swift;
 mod update;
 mod usage;
+mod vault;
 mod view;
 mod voice;
 mod windows;

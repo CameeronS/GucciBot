@@ -1,7 +1,5 @@
 //! Device-local speech preferences. Only the system credential store gets the API key.
 
-mod vault;
-
 use std::{
     fs,
     path::PathBuf,
@@ -12,6 +10,8 @@ use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::vault::{self, Item};
+
 const STORE: &str = "Couldn't access the ElevenLabs key in secure storage. Check your permissions and try again.";
 const SAVE: &str = "Couldn't save ElevenLabs settings on this computer.";
 const KEY: &str = "Enter a valid ElevenLabs API key.";
@@ -21,6 +21,23 @@ trait Vault: Send + Sync {
     fn read(&self) -> Result<Vec<u8>, &'static str>;
     fn write(&self, key: &[u8]) -> Result<(), &'static str>;
     fn delete(&self) -> Result<(), &'static str>;
+}
+
+/// The system's store, where the key always was.
+struct System;
+
+impl Vault for System {
+    fn read(&self) -> Result<Vec<u8>, &'static str> {
+        vault::read(&Item::elevenlabs()).ok().flatten().ok_or(STORE)
+    }
+
+    fn write(&self, key: &[u8]) -> Result<(), &'static str> {
+        vault::write(&Item::elevenlabs(), key).map_err(|_| STORE)
+    }
+
+    fn delete(&self) -> Result<(), &'static str> {
+        vault::delete(&Item::elevenlabs()).map_err(|_| STORE)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,7 +107,7 @@ pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
     let events = app.clone();
     let service = Arc::new(ElevenLabs {
         file: t3bot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(vault::System),
+        vault: Box::new(System),
         writes: Mutex::new(()),
         current: Mutex::default(),
         notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),
