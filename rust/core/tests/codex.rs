@@ -479,6 +479,25 @@ async fn problems_are_told_in_codexs_words() {
 }
 
 #[tokio::test]
+async fn completion_supplies_the_missing_end_of_a_streamed_order_once() {
+    let intro = "I'll write it in Notion.";
+    let end = "\n(notion) Create a page with 30 thread names and poteto-mode skills.";
+    let parts = [
+        begins("turn"),
+        codex_says("item/agentMessage/delta", json!({"threadId": CONVERSATION, "itemId":"a","delta":intro})),
+        codex_says(
+            "item/completed",
+            json!({"threadId": CONVERSATION,
+            "item":{"type":"agentMessage","id":"a","text":format!("{intro}{end}")}}),
+        ),
+        ends("completed", Value::Null),
+    ];
+    let (_fake, mut session) = Fake::bot(&parts.each_ref().map(String::as_str)).await;
+    say(&session, "Create the Notion page");
+    assert_eq!(turn(&mut session).await, [Happening::Began, message("a", &format!("{intro}{end}")), DONE]);
+}
+
+#[tokio::test]
 async fn what_agents_under_it_say_is_left_out() {
     let delta = |thread: &str, item: &str| {
         codex_says("item/agentMessage/delta", json!({"threadId": thread, "itemId": item, "delta": item}))

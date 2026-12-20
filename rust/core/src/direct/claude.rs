@@ -265,9 +265,8 @@ struct Running {
     /// What waits for the user, by request, with the input it came with.
     open: HashMap<String, Value>,
     is_in_turn: bool,
-    /// The message being written, and whether any of its text came.
     message: String,
-    is_streamed: bool,
+    streamed: String,
 }
 
 impl Running {
@@ -283,7 +282,7 @@ impl Running {
             open: HashMap::new(),
             is_in_turn: false,
             message: String::new(),
-            is_streamed: false,
+            streamed: String::new(),
         };
         let servers = if running.tools.is_some() { json!([SERVER]) } else { json!([]) };
         let hooks = if running.conversation.is_empty() {
@@ -376,10 +375,16 @@ impl Running {
             // The whole message, for what wasn't streamed, such as an error the program writes itself.
             "assistant" => {
                 let id = text(&said["message"]["id"]);
-                if self.is_streamed && id == self.message {
+                let blocks = said["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text");
+                if id == self.message && !self.streamed.is_empty() {
+                    let whole: String = blocks.map(|block| text(&block["text"])).collect();
+                    if let Some(rest) = whole.strip_prefix(&self.streamed).filter(|rest| !rest.is_empty()) {
+                        self.streamed.push_str(rest);
+                        self.say(&id, rest.into());
+                    }
                     return;
                 }
-                for block in said["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text") {
+                for block in blocks {
                     self.say(&id, text(&block["text"]));
                 }
             }
@@ -404,10 +409,12 @@ impl Running {
 
     fn stream(&mut self, event: &Value) {
         if event["type"] == "message_start" {
-            (self.message, self.is_streamed) = (text(&event["message"]["id"]), false);
+            self.message = text(&event["message"]["id"]);
+            self.streamed.clear();
         } else if event["delta"]["type"] == "text_delta" {
-            self.is_streamed = true;
-            self.say(&self.message.clone(), text(&event["delta"]["text"]));
+            let piece = text(&event["delta"]["text"]);
+            self.streamed.push_str(&piece);
+            self.say(&self.message.clone(), piece);
         }
     }
 
