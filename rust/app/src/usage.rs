@@ -1,7 +1,7 @@
 use std::{fs, io, path::Path};
 
 use guccibot_core::place;
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,8 +26,88 @@ struct Window {
 
 #[tauri::command]
 pub async fn usage() -> Result<Vec<Provider>, &'static str> {
+    reports(&place::t3_home()).await
+}
+
+async fn reports(home: &Path) -> Result<Vec<Provider>, &'static str> {
     const ERROR: &str = "Couldn’t read T3 Code usage.";
-    tauri::async_runtime::spawn_blocking(|| read(&place::t3_home().join("caches"))).await.map_err(|_| ERROR)?.map_err(|_| ERROR)
+    let folder = home.join("caches");
+    tokio::task::spawn_blocking(move || read(&folder)).await.map_err(|_| ERROR)?.map_err(|_| ERROR)
+}
+
+pub struct Snapshot {
+    pub text: String,
+    pub low: Vec<String>,
+}
+
+pub async fn snapshot(home: &Path) -> Snapshot {
+    match reports(home).await {
+        Ok(reports) => summarize(&reports, Timestamp::now()),
+        Err(message) => Snapshot { text: message.into(), low: vec![] },
+    }
+}
+
+fn percentages(used: f64) -> (String, String) {
+    if used > 0.0 && used < 0.1 {
+        ("less than 0.1%".into(), "over 99.9%".into())
+    } else if used > 99.9 && used < 100.0 {
+        ("over 99.9%".into(), "less than 0.1%".into())
+    } else {
+        let tenths = (used * 10.0).round();
+        (format!("{}%", tenths / 10.0), format!("{}%", (1000.0 - tenths) / 10.0))
+    }
+}
+
+fn summarize(reports: &[Provider], now: Timestamp) -> Snapshot {
+    let zone = TimeZone::system();
+    let local = |time: Timestamp| time.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string();
+    let mut lines = vec![];
+    let mut low = vec![];
+    for (id, name) in [("claudeAgent", "Claude"), ("codex", "Codex")] {
+        let Some(report) = reports.iter().find(|p| p.instance_id == id) else {
+            lines.push(format!("{name} usage unavailable."));
+            continue;
+        };
+        let checked =
+            report.checked_at.map_or_else(|| "check time unavailable".into(), |t| format!("checked {} local time", local(t)));
+        lines.push(format!("{name}, {checked}."));
+        if let Some(note) = report.note {
+            lines.push(note.into());
+        }
+        for window in &report.windows {
+            let label = match window.label.trim().to_ascii_lowercase().as_str() {
+                "session" | "5h" | "5 hours" | "5-hour" => "Session",
+                "weekly" | "7d" | "7 days" | "7-day" => "Weekly",
+                "daily" => "Daily",
+                "monthly" => "Monthly",
+                "fable" | "weekly (fable)" => "Fable",
+                "sonnet" | "weekly (sonnet)" => "Sonnet",
+                "opus" | "weekly (opus)" => "Opus",
+                _ => "Other limit",
+            };
+            let reset = match window.resets_at {
+                Some(t) if t <= now => {
+                    lines.push(format!("{label} expired {}.", local(t)));
+                    continue;
+                }
+                Some(t) => format!("resets {}", local(t)),
+                None => "reset time unavailable".into(),
+            };
+            let duration = window.window_duration_mins.unwrap_or_default();
+            let span = match duration {
+                0 => String::new(),
+                n if n % 1440 == 0 => format!(" ({} days)", n / 1440),
+                n if n % 60 == 0 => format!(" ({} hours)", n / 60),
+                n => format!(" ({n} minutes)"),
+            };
+            let (used, left) = percentages(window.used_percent);
+            lines.push(format!("{label}{span}, {used} used, {left} left, {reset}."));
+            if window.used_percent >= 90.0 {
+                low.push(format!("{name}/{label}/{duration}"));
+            }
+        }
+    }
+    Snapshot { text: lines.join("\n"), low }
 }
 
 fn read(folder: &Path) -> io::Result<Vec<Provider>> {
@@ -95,6 +175,48 @@ fn provider(bytes: &[u8]) -> Option<Provider> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bot_usage_only_reports_known_providers_and_safe_fields_for_current_limits() {
+        let report = provider(
+            br#"{
+            "instanceId":"claudeAgent","displayName":"private","enabled":true,
+            "usageLimits":{"checkedAt":"2026-03-04T08:30:00Z","credentialFingerprint":"private","windows":[
+                {"label":"Weekly","usedPercent":94,"resetsAt":"2026-03-04T09:00:00Z"},
+                {"label":"Session","usedPercent":90,"windowDurationMins":300,"resetsAt":"2026-03-04T10:00:00Z"},
+                {"label":"private","usedPercent":0.01},
+                {"label":"Weekly (Sonnet)","usedPercent":99.9},
+                {"label":"Fable","usedPercent":99.99},
+                {"label":"Broken","usedPercent":101}
+            ]}
+        }"#,
+        )
+        .unwrap();
+        let custom = provider(
+            br#"{
+            "instanceId":"private","displayName":"Codex","enabled":true,
+            "usageLimits":{"checkedAt":"2026-03-04T08:30:00Z","windows":[{"label":"Session","usedPercent":97}]}
+        }"#,
+        )
+        .unwrap();
+        let snapshot = summarize(&[report, custom], "2026-03-04T09:00:00Z".parse().unwrap());
+        for expected in [
+            "Claude, checked",
+            "Weekly expired",
+            "Session (5 hours), 90% used, 10% left, resets",
+            "Other limit, less than 0.1% used, over 99.9% left, reset time unavailable",
+            "Sonnet, 99.9% used, 0.1% left",
+            "Fable, over 99.9% used, less than 0.1% left",
+            "Some limits",
+            "Codex usage unavailable",
+        ] {
+            assert!(snapshot.text.contains(expected), "{}", snapshot.text);
+        }
+        for hidden in ["94%", "97%", "private", "claudeAgent", "Broken"] {
+            assert!(!snapshot.text.contains(hidden));
+        }
+        assert_eq!(snapshot.low, ["Claude/Session/300", "Claude/Sonnet/0", "Claude/Fable/0"]);
+    }
 
     #[test]
     fn only_enabled_providers_and_public_usage_fields_reach_the_window() {

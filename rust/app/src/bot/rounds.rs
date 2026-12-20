@@ -118,6 +118,7 @@ impl Bots {
                     drop(state);
                     return self.run_task(id, round, previous);
                 }
+                Source::Usage => Vec::new(),
                 _ if previous.is_some() && state.provider().is_none() => return,
                 Source::Activity => bot.thread.iter().map(|id| ThreadRef { id: id.clone(), environment: None }).collect(),
                 Source::PullRequests => state
@@ -143,6 +144,10 @@ impl Bots {
         let id = id.to_owned();
         self.spawn(async move {
             let check = async {
+                if round.source == Source::Usage {
+                    let report = crate::usage::snapshot(&this.setup.t3_home).await;
+                    return Ok((report.text, report.low, false));
+                }
                 if round.source == Source::PullRequests {
                     let connection = this.now().connection().ok_or("Connect to T3 Code in Settings.")?;
                     return guccibot_core::rounds_pr::check(&connection, &threads).await;
@@ -195,12 +200,19 @@ impl Bots {
                 }
             });
             let Some((round, announce)) = completed else { return };
-            this.record_round(&id, &round, failed);
+            if round.source != Source::Usage || previous.is_none() || announce {
+                this.record_round(&id, &round, failed);
+            }
             if announce {
                 this.notice(&id, Attention::Finished);
                 let mut state = this.change();
                 if state.current() == id && state.view.speaks_up && state.view.is_hands_free {
-                    state.round_speech.push((id, round.id, format!("{}: {}", round.name, round.result)));
+                    let speech = if round.source == Source::Usage && !failed {
+                        "A plan limit has 10 percent or less left. Check Rounds for details.".into()
+                    } else {
+                        format!("{}: {}", round.name, round.result)
+                    };
+                    state.round_speech.push((id, round.id, speech));
                 }
             }
         });

@@ -128,6 +128,21 @@ impl Bots {
             let (mut doomed, mut proposals) = (vec![], vec![]);
             for order in orders {
                 match order {
+                    Order::Usage => {
+                        if is_chatty("(usage)") {
+                            continue;
+                        }
+                        this.change().exchanges += 1;
+                        let report = crate::usage::snapshot(&this.setup.t3_home).await;
+                        if this.restarts_of(&speaker) == before {
+                            this.change().answers.add(Answer {
+                                to: speaker.clone(),
+                                from: "GucciBot".into(),
+                                text: report.text,
+                                heard: Heard::Usage,
+                            });
+                        }
+                    }
                     Order::Back => {
                         if is_still_here() {
                             this.change().view.contact = None;
@@ -528,6 +543,7 @@ impl Bots {
                     }
                     Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
+                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}
                 }

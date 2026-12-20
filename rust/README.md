@@ -265,6 +265,13 @@ What it doesn't do:
 `core/src/vault.rs` has the names, values and hiding, `core/src/direct/secrets.rs` the tool, `app/src/vault.rs` the
 store and `app/src/bot/secrets.rs` the card.
 
+## Plan usage
+
+Ask a bot “How much Codex usage do I have left?” or “When does Claude reset?” by voice or in chat.
+The bot reads the last report T3 Code saved on this computer, the same one you see in **Usage**.
+Check the report time. Asking again reads the file again, without contacting the provider.
+Bots running directly may use a different account.
+
 ## Rounds
 
 Open **Rounds** in a bot's chat header. Set the interval between one minute and seven days. Rounds run
@@ -352,6 +359,8 @@ After sleep or a restart, each overdue check runs once. Three consecutive failur
 
 - **Recent activity** checks the latest turn in the bot's conversation, including turns started outside GucciBot.
 - **Watched threads** checks the threads this bot is still waiting for.
+- **Plan usage** alerts you when a Claude or Codex window has 10% or less left. Select **Add Round →
+  Read-only check → Plan usage** and choose how often to check.
 - **Pull requests** reads GitHub PR links from the bot's working threads through the direct T3 Code connection.
   Open PRs need GitHub CLI signed in on this computer. Older watches and thread labels without a bot ID
   are left out because another bot can take the same name.
