@@ -160,6 +160,26 @@ fn bots_are_deleted_by_name() {
 }
 
 #[test]
+fn notion_is_asked_for_with_what_comes_after_the_line() {
+    let notion = |ask: &str| Order::Notion(ask.into());
+    assert_eq!(
+        read(
+            "Let me check.\n(notion)\nAdd a page called Trip (draft) that says:\n\nPack socks.\n(notion) What's on today?",
+            true
+        ),
+        Reply {
+            speech: "Let me check.".into(),
+            orders: vec![notion("Add a page called Trip (draft) that says:\n\nPack socks."), notion("What's on today?")],
+            is_passing_on: true,
+        }
+    );
+    assert_eq!(read("Let me check.\n(notion)\nSecret", false).speech, "Let me check.");
+    for words in ["(notion is where that is)", "It's in (notion)"] {
+        assert_eq!((read(words, true).speech.as_str(), read(words, true).orders.len()), (words, 0));
+    }
+}
+
+#[test]
 fn mail_is_asked_for_and_written_with_what_comes_after_the_line() {
     let mail = |search: &str, ask: &str| Order::Mail { search: search.into(), ask: ask.into() };
     let email = |to: &[&str], subject: &str, body: &str| Order::Email {
