@@ -12,8 +12,17 @@ use guccibot_core::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Bots, Earlier, Line, Setup, State};
+use super::{Bots, Earlier, Line, Setup, State, write_whole};
 use crate::view::View;
+
+const MAX_UNSEEN_REPORTS: usize = 10;
+const MAX_UNSEEN_BYTES: usize = 12_000;
+
+#[derive(Serialize, Deserialize)]
+struct Seen {
+    thread: String,
+    offset: u64,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Report {
@@ -41,8 +50,68 @@ impl Setup {
         self.support.join("rounds").join(format!("{id}.jsonl"))
     }
 
+    fn seen(&self, id: &str) -> PathBuf {
+        self.support.join("rounds").join(format!("{id}.seen"))
+    }
+
     pub(in crate::bot) fn forget_reports(&self, id: &str) {
         _ = fs::remove_file(self.reports(id));
+        _ = fs::remove_file(self.seen(id));
+    }
+
+    pub(in crate::bot) fn unseen_reports(&self, id: &str, thread: Option<&str>) -> (Vec<String>, u64) {
+        let Ok(mut file) = File::open(self.reports(id)) else { return (vec![], 0) };
+        let Ok(meta) = file.metadata() else { return (vec![], 0) };
+        let file_len = meta.len();
+        if file_len == 0 {
+            return (vec![], 0);
+        }
+        let seen = fs::read(self.seen(id)).ok().and_then(|data| serde_json::from_slice::<Seen>(&data).ok());
+        let (start, skip_first) = match seen {
+            Some(seen) if thread.is_some_and(|t| t == seen.thread) && seen.offset <= file_len => {
+                if seen.offset == file_len {
+                    return (vec![], 0);
+                }
+                (seen.offset, false)
+            }
+            _ => {
+                let start = file_len.saturating_sub(PAGE_BYTES as u64);
+                (start, start > 0)
+            }
+        };
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return (vec![], 0);
+        }
+        let mut data = vec![0; (file_len - start) as usize];
+        if file.read_exact(&mut data).is_err() {
+            return (vec![], 0);
+        }
+        let mut rows = data.split_inclusive(|&byte| byte == b'\n');
+        if skip_first {
+            rows.next();
+        }
+        let mut picked = vec![];
+        let mut bytes = 0usize;
+        for row in rows.rev() {
+            let Ok(report) = serde_json::from_slice::<Report>(row) else { continue };
+            let formatted = format!("- {} | {}\n{}", report.at, report.name, report.text);
+            let next_bytes = bytes + formatted.len() + if picked.is_empty() { 0 } else { 2 };
+            if !picked.is_empty() && (picked.len() == MAX_UNSEEN_REPORTS || next_bytes > MAX_UNSEEN_BYTES) {
+                break;
+            }
+            bytes = next_bytes;
+            picked.push(formatted);
+        }
+        picked.reverse();
+        (picked, file_len)
+    }
+
+    pub(in crate::bot) fn mark_reports_seen(&self, id: &str, thread: &str, offset: u64) {
+        if let Ok(data) = serde_json::to_vec(&Seen { thread: thread.into(), offset })
+            && let Err(error) = write_whole(&self.seen(id), &data)
+        {
+            log::warn!("Couldn’t save seen round reports: {error}");
+        }
     }
 
     fn append_report(&self, id: &str, report: &Report) -> io::Result<()> {

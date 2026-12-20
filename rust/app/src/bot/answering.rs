@@ -457,6 +457,8 @@ impl Bots {
         let repeat = original.map(|words| format!("Retry only the Notion part of this request. Return one (notion) order with the full content. Do not repeat other actions.\n{words}"));
         #[cfg(feature = "direct")]
         let text = repeat.as_ref().unwrap_or(text);
+        let (rounds, rounds_offset) =
+            self.setup.unseen_reports(&speaker.id, brain.thread().as_ref().map(|t| t.id.as_str()));
         let ask = async |events: mpsc::UnboundedSender<Event>| {
             let report = match &overview {
                 Some(overview) => overview.report(PATIENCE).await,
@@ -473,6 +475,7 @@ impl Bots {
                 skill: skill.as_deref(),
                 undelivered: &undelivered,
                 waiting: &waiting,
+                rounds: &rounds,
                 interruption,
             };
             let informed = Context { overview: report.as_ref(), ..context.clone() };
@@ -495,6 +498,11 @@ impl Bots {
             }
         };
         let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
+        if rounds_offset > 0
+            && let Some(thread) = brain.thread()
+        {
+            self.setup.mark_reports_seen(&speaker.id, &thread.id, rounds_offset);
+        }
         if outcome.orders.iter().any(|order| matches!(order, Order::Notion(_))) {
             #[cfg(feature = "direct")]
             self.change().notion_request.take();
