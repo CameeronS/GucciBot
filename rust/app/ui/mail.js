@@ -78,33 +78,43 @@ const titles = { ready: "Send this email?", sending: "Sending…", sent: "Email 
 
 /** Exactly what Send sends. Nothing but that button does. */
 function Draft({ id, note, isReady, onClose }) {
-  const { to, subject, body, stage } = note, written = useRef(), [isLong, setLong] = useState(false), [isRead, setRead] = useState(false);
+  const { to, subject, body, stage } = note, place = useRef(), [isSeen, setSeen] = useState(false);
   const canSend = stage.is === "ready" || stage.is === "failed";
-  const look = () => {
-    const { scrollHeight, scrollTop, clientHeight } = written.current;
-    setLong(scrollHeight > clientHeight);
-    if (scrollHeight - scrollTop - clientHeight < 4) setRead(true);
-  };
+  // Nobody can send what hasn't been on the screen: each recipient, the subject and the end of the message.
   useLayoutEffect(() => {
+    const cards = place.current.parentElement, left = new Set(place.current.querySelectorAll(".envelope [data-part], .end"));
+    const look = () => {
+      for (const part of left) {
+        const { bottom } = part.getBoundingClientRect();
+        const isIn = (box) => bottom > box.top && bottom <= box.bottom + 1;
+        if (isIn(cards.getBoundingClientRect()) && isIn(part.parentElement.getBoundingClientRect())) left.delete(part);
+      }
+      setSeen(!left.size);
+    };
     const watcher = new ResizeObserver(look);
-    watcher.observe(written.current);
-    return () => watcher.disconnect();
+    [cards, place.current].forEach((it) => watcher.observe(it));
+    // Scrolling doesn't bubble.
+    cards.addEventListener("scroll", look, true);
+    return () => {
+      watcher.disconnect();
+      cards.removeEventListener("scroll", look, true);
+    };
   }, []);
   // The second click of a double-click was meant for what was here before, such as a dialog that closed.
   const send = (event) => event.detail < 2 && act("sendMail", { id });
-  return html`<section class="approval" aria-label=${titles[stage.is]}>
+  return html`<section class="approval" ref=${place} aria-label=${titles[stage.is]}>
     <${Head} title=${titles[stage.is]} onClose=${!canSend && stage.is !== "sending" && onClose} />
     ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
     ${stage.is === "unsure" && html`<p class="trouble" role="alert">Google didn’t confirm it. Look in Sent in Gmail before you send it again.</p>`}
     <dl class="envelope">
-      <dt>To</dt><dd class="people selectable">${to.map((it) => html`<div key=${it}><${Shown} text=${it} /></div>`)}</dd>
-      <dt>Subject</dt><dd class="selectable">${subject ? html`<${Shown} text=${subject} />` : html`<i>No subject</i>`}</dd>
+      <dt>To</dt><dd class="people selectable">${to.map((it) => html`<div key=${it} data-part><${Shown} text=${it} /></div>`)}</dd>
+      <dt>Subject</dt><dd class="selectable" data-part>${subject ? html`<${Shown} text=${subject} />` : html`<i>No subject</i>`}</dd>
     </dl>
-    <pre class="input selectable" ref=${written} onScroll=${look} tabindex="0" role="group" aria-label="Message"><${Shown} text=${body} /></pre>
+    <pre class="input selectable" tabindex="0" role="group" aria-label="Message"><${Shown} text=${body} /><span class="end" /></pre>
     ${canSend && html`<div class="answers">
-      ${isLong && !isRead && html`<small>Read to the end to send it</small>`}
+      ${!isSeen && html`<small>Scroll through all of it to send</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${onClose}>Discard</button>
-      <button type="button" class="push large default" disabled=${!isReady || !isRead} onClick=${send}>${stage.is === "failed" ? "Try again" : "Send"}</button>
+      <button type="button" class="push large default" disabled=${!isReady || !isSeen} onClick=${send}>${stage.is === "failed" ? "Try again" : "Send"}</button>
     </div>`}
   </section>`;
 }

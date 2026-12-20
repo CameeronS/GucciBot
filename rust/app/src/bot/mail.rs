@@ -276,8 +276,9 @@ impl Bots {
             this.use_gmail(account);
             {
                 let mailbox = &mut this.change().mailbox;
-                // What came while it wasn't connected isn't news.
                 (mailbox.saved.is_connected, mailbox.saved.checked) = (true, now());
+                // What came while it wasn't connected isn't news.
+                mailbox.saved.watches.iter_mut().for_each(|watch| watch.since = Timestamp::now().as_millisecond());
             }
             this.save();
             Ok::<_, String>(())
@@ -313,12 +314,11 @@ impl Bots {
     }
 
     pub(super) fn disconnect_gmail(self: &Rc<Self>) {
-        let account = {
+        let (account, was_connected) = {
             let state = &mut *self.change();
             state.forget_mail();
             state.view.mail.account = GmailAccount::Off;
-            state.mailbox.saved.is_connected = false;
-            state.mailbox.account.take()
+            (state.mailbox.account.take(), std::mem::take(&mut state.mailbox.saved.is_connected))
         };
         self.save();
         let (this, vault) = (self.clone(), self.setup.vault.clone());
@@ -326,10 +326,13 @@ impl Bots {
             if let Err(why) = elsewhere(move || vault.delete()).await {
                 this.change().view.problem = Some(why.into());
             }
-            // A sign-in Google forgot already needs no word.
-            if let Some(account) = account
-                && let Err(Trouble::Unreachable | Trouble::NoAnswer) = account.revoke().await
-            {
+            let is_still_allowed = match account {
+                // A sign-in Google forgot already needs no word.
+                Some(account) => matches!(account.revoke().await, Err(Trouble::Unreachable | Trouble::NoAnswer)),
+                // It couldn't be read from the vault.
+                None => was_connected,
+            };
+            if is_still_allowed {
                 let why =
                     "Gmail is disconnected here, but Google couldn't be told. Remove the access in your Google account too.";
                 this.change().view.problem = Some(why.into());

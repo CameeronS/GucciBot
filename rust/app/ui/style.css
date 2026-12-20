@@ -399,8 +399,6 @@ div.try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .letters time { color: var(--quiet); }
 .mail details .letters { margin-top: 8px; }
 .envelope { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
-/* Whom it goes to never scrolls away while there's a Send button. */
-.envelope:has(~ .answers) { position: sticky; top: 0; z-index: 1; padding-block: 4px; background: var(--card); }
 .envelope .people { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .envelope dt { color: var(--quiet); }
 .row.account > span:first-child { margin-right: auto; }

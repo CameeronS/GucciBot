@@ -123,8 +123,13 @@ impl Claude {
                     return Err(Error::new("Claude Code gave the reader tools, so T3Bot stopped it. Try updating T3Bot."));
                 }
             } else if said["type"] == "result" {
+                if !is_harmless {
+                    return Err(unfamiliar());
+                }
+                if let Ending::Failed(why) = ending(&said) {
+                    return Err(Error::new(why));
+                }
                 return match said["structured_output"].take() {
-                    _ if !is_harmless => Err(unfamiliar()),
                     Value::Null => Err(Error::new("Claude Code gave no answer.")),
                     answer => Ok(answer),
                 };
