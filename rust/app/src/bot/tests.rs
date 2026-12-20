@@ -8,6 +8,8 @@ mod labels;
 #[cfg(feature = "direct")]
 mod mail;
 mod news;
+#[cfg(feature = "direct")]
+mod notion;
 mod opening;
 mod pretend;
 mod queue;
@@ -280,6 +282,8 @@ struct World {
     second: Duration,
     sync_every: Duration,
     #[cfg(feature = "direct")]
+    notion: crate::notion::Place,
+    #[cfg(feature = "direct")]
     google: crate::gmail::Google,
     #[cfg(feature = "direct")]
     gmail: Arc<mail::Safe>,
@@ -358,6 +362,8 @@ impl World {
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
+            notion: crate::notion::Place::fixture(),
+            #[cfg(feature = "direct")]
             google: crate::gmail::Google::real(),
             #[cfg(feature = "direct")]
             gmail: Arc::default(),
@@ -405,6 +411,8 @@ impl World {
             claude: Some(folder("claude")),
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
+            #[cfg(feature = "direct")]
+            notion: self.notion.clone(),
             #[cfg(feature = "direct")]
             google: self.google.clone(),
             #[cfg(feature = "direct")]
@@ -1324,34 +1332,4 @@ fn the_bots_live_where_the_swift_app_kept_them() {
     // Or under the app's old name, on a Mac that ran it.
     assert!(!cfg!(target_os = "macos") || support.parent().unwrap().ends_with(Path::new("Library/Application Support")));
     assert!(guccibot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
-}
-
-#[tokio::test]
-async fn only_a_direct_notion_request_can_offer_an_action() {
-    let mut world = World::new(|_, _| done(r#"{"tool":"notion-search","args":{"query":"Notes"}}"#)).await;
-    let id = guccibot_core::roster::Profile::new("One", "").id;
-    let file = world.folder.path().join("support/settings.json");
-    let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    settings["bots"]["bots"][0]["id"] = json!(id);
-    settings["bots"]["currentId"] = json!(id);
-    write(file.clone(), settings.to_string());
-    let token = uuid::Uuid::new_v4().to_string();
-    crate::notion::connect_fixture(&id, token.clone());
-    world.open();
-    world.say("Check this reply").await;
-    let offered = || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Notion(_)));
-    assert!(!offered());
-    world.act(Act::TalkTo { thread: Some(ThreadRef { id: "dash".into(), environment: None }) });
-    world.wait("thread contact", |v| v.contact.is_some()).await;
-    world.submit("/notion find Notes");
-    world.wait("refused in a thread", |v| v.problem.as_deref().is_some_and(|p| p.contains("outside a thread"))).await;
-    assert!(!offered());
-    world.act(Act::TalkTo { thread: None });
-    world.wait("direct chat", |v| v.contact.is_none()).await;
-    world.say("/notion find Notes").await;
-    crate::notion::forget(&id).await.unwrap();
-    world.until("Notion approval", offered).await;
-    assert!(world.last_sent().contains("notion-search"));
-    assert!(!world.last_sent().contains(&token));
-    assert!(!fs::read_to_string(file).unwrap().contains(&token));
 }
