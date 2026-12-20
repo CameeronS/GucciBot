@@ -44,6 +44,7 @@ use tokio::{
 /// How the first words to a bot begin, which are the app's.
 const TEACHING: &str = "You are GucciBot, a voice assistant that runs tests.";
 const PATIENCE: Duration = Duration::from_secs(5);
+const SHELL_WAIT: Duration = Duration::from_secs(60);
 
 fn model(slug: &str) -> BrainModel {
     BrainModel {
@@ -193,10 +194,12 @@ impl Setup {
     }
 
     fn round(&self, threads: Threads) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
-        self.with_access(threads, RoundAccess::default())
+        self.with_access(threads, RoundAccess::default(), PATIENCE)
     }
 
-    fn with_access(&self, threads: Threads, access: RoundAccess) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
+    fn with_access(
+        &self, threads: Threads, access: RoundAccess, limit: Duration,
+    ) -> BoxFuture<'static, std::result::Result<String, TaskError>> {
         let (direct, folder) = (self.direct.clone(), self.project.clone());
         async move {
             let new = NewThread { folder: &folder, title: "Max", model: &model("opus"), message: "Check it" };
@@ -204,7 +207,7 @@ impl Setup {
             let mut round = Round::new("Max", Source::Task("Check it".into()), 1, 0).unwrap();
             round.threads = threads;
             round.access = access;
-            timeout(PATIENCE, direct.run_task(new, &round, Arc::new(|_| {}))).await.unwrap()
+            timeout(limit, direct.run_task(new, &round, Arc::new(|_| {}))).await.unwrap()
         }
         .boxed()
     }
@@ -1200,7 +1203,7 @@ fn run_with_secrets(program: &Program, arguments: Value) -> JoinHandle<Result<Va
 }
 
 async fn called(call: JoinHandle<Result<Value>>) -> Result<String> {
-    let result = timeout(Duration::from_secs(60), call).await.expect("the call to end").unwrap()?;
+    let result = timeout(SHELL_WAIT, call).await.expect("the call to end").unwrap()?;
     Ok(result["content"][0]["text"].as_str().unwrap().into())
 }
 
@@ -1256,7 +1259,7 @@ async fn a_round_screens_native_and_managed_actions_and_runs_in_its_selected_fol
     let root = setup.folder.path();
     let access = RoundAccess { folder: Some(root.display().to_string()), ..RoundAccess::default() };
     setup.direct.use_gate(Arc::new(RoundGate(access.clone())));
-    let result = tokio::spawn(setup.with_access(Threads::None, access));
+    let result = tokio::spawn(setup.with_access(Threads::None, access, SHELL_WAIT + PATIENCE));
     let mut task = setup.program().await;
     assert_eq!(task.next().await, say("Check it"));
     task.says(Happening::Asks(Request { input: json!({"command":"echo hello"}), ..approval("a") }));

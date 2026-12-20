@@ -1330,6 +1330,16 @@ async fn restarting_mid_task_reports_the_interruption_once_without_running_it_ag
     world.act(Act::RunRound { id: "first".into(), round: task.id });
     world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
     for _ in 0..2 {
+        // Dropping the handle closes the inbox asynchronously. A restart needs the old settings writer gone.
+        let previous = std::sync::Arc::downgrade(&world.bot().shown);
+        world.bot = None;
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while previous.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the previous bot to close");
         world.open();
         let view = world.wait("restored", View::can_submit).await;
         assert!(view.roster.current().rounds[0].paused);
