@@ -7,9 +7,19 @@
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Var OldOpensAtLogin
+Var OldHasMenuShortcut
+Var OldHasDesktopShortcut
 
 !macro NSIS_HOOK_PREINSTALL
   ReadRegStr $OldOpensAtLogin HKCU "${RUN_KEY}" "${OLD_PRODUCTNAME}"
+  StrCpy $OldHasMenuShortcut 0
+  StrCpy $OldHasDesktopShortcut 0
+  ${If} ${FileExists} "$SMPROGRAMS\${OLD_PRODUCTNAME}.lnk"
+    StrCpy $OldHasMenuShortcut 1
+  ${EndIf}
+  ${If} ${FileExists} "$DESKTOP\${OLD_PRODUCTNAME}.lnk"
+    StrCpy $OldHasDesktopShortcut 1
+  ${EndIf}
   ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_PRODUCTNAME}" "UninstallString"
   ${If} $R0 != ""
     ; It's saved in quotes.
@@ -30,6 +40,18 @@ Var OldOpensAtLogin
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; An update makes no shortcuts, as it expects the app's own to be there. The old app's went with it, so make the
+  ; new app's in their place.
+  ${If} $UpdateMode = 1
+    StrCpy $UpdateMode 0
+    ${If} $OldHasMenuShortcut = 1
+      Call CreateOrUpdateStartMenuShortcut
+    ${EndIf}
+    ${If} $OldHasDesktopShortcut = 1
+      Call CreateOrUpdateDesktopShortcut
+    ${EndIf}
+    StrCpy $UpdateMode 1
+  ${EndIf}
   ${If} $OldOpensAtLogin != ""
     WriteRegStr HKCU "${RUN_KEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe"'
   ${EndIf}
