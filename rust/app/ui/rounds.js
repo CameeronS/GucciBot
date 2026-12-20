@@ -1,6 +1,6 @@
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
-import { Dialog, Notice } from "./parts.js";
+import { Dialog, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
 import { SkillInput } from "./skill-input.js";
 
@@ -14,7 +14,6 @@ const threadAccess = {
     short: "Continues threads",
   },
 };
-const taskRunners = { claude: "Claude Code", codex: "Codex" };
 const unavailableBuild = "Tasks require a version of T3Bot that supports local Claude Code or Codex.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const units = { minute: 1, hour: 60, day: 1440 };

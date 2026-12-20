@@ -118,12 +118,10 @@ export function useTags({ field, bots, isOff, first }) {
   };
 }
 
-function TagMenu({ rows, at, onSelect, onInsert }) {
-  const place = useRef();
-  // Rows that only scroll past a resting pointer aren't chosen by it.
-  const hover = (event, i) => i !== at && (event.movementX || event.movementY) && onSelect(i);
-  // It opens upwards, over the conversation, and scrolls when there's little room.
+/** Says in `--room` how much there is above the box that the menu in `place` opens from. */
+export function useRoom(place) {
   useLayoutEffect(() => {
+    if (!place.current) return;
     const fit = () => {
       const room = place.current.parentElement.getBoundingClientRect().top - place.current.closest("main").getBoundingClientRect().top;
       place.current.style.setProperty("--room", `${room}px`);
@@ -132,6 +130,14 @@ function TagMenu({ rows, at, onSelect, onInsert }) {
     addEventListener("resize", fit);
     return () => removeEventListener("resize", fit);
   });
+}
+
+function TagMenu({ rows, at, onSelect, onInsert }) {
+  const place = useRef();
+  // Rows that only scroll past a resting pointer aren't chosen by it.
+  const hover = (event, i) => i !== at && (event.movementX || event.movementY) && onSelect(i);
+  // It opens upwards, over the conversation, and scrolls when there's little room.
+  useRoom(place);
   useLayoutEffect(() => place.current.children[at].scrollIntoView({ block: "nearest" }), [at, rows.length]);
   return html`<div class="tags" id="tags" role="listbox" aria-label="Bots" ref=${place}>
     ${rows.map((bot, i) => html`<button key=${bot.id} id=${`tag-${bot.id}`} type="button" role="option" tabindex="-1" aria-selected=${i === at}

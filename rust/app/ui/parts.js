@@ -8,6 +8,8 @@ export const isMac = navigator.platform.startsWith("Mac");
 
 /** Whether the bots themselves run outside T3 Code. */
 export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code";
+/** The runners that can run tasks and skills. */
+export const taskRunners = { claude: "Claude Code", codex: "Codex" };
 const root = document.documentElement.classList;
 root.add(isMac ? "mac" : "windows");
 
