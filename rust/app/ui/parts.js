@@ -10,6 +10,31 @@ export const isMac = navigator.platform.startsWith("Mac");
 export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code";
 /** The runners that can run tasks and skills. */
 export const taskRunners = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const computers = {
+  fullAccess: ["Full access", "Runs managed commands without asking, subject to Ask first rules and publishing restrictions."],
+  alwaysAllow: ["Auto", "A model lets routine commands through and asks about the rest. It can make mistakes."],
+  autoAcceptEdits: ["Auto-accept edits", "Allows recognized file edits automatically. Other commands need approval unless a rule allows them."],
+  askEveryTime: ["Supervised", "Shows the command and asks first unless an Always allow or Allow automatically rule applies."],
+  neverAllow: ["Read-only", "Blocks managed commands and file changes."],
+};
+
+export const computerName = (mode) => computers[mode][0];
+
+export function ComputerChoice({ label, agents, computer, inherit, onChange }) {
+  const mode = computer ?? inherit?.mode;
+  const fallback = inherit && `Use ${inherit.from} (${computerName(inherit.mode)})`;
+  return html`
+    <${Choice} label=${label} value=${computer ?? ""} shown=${computer ? computerName(computer) : fallback}
+      onChange=${(value) => onChange(value || null)}>
+      ${inherit && html`<option value="">${fallback}</option>`}
+      ${Object.keys(computers).map((id) => html`<option value=${id}>${computerName(id)}</option>`)}
+    </${Choice}>
+    <p class="computer-help">${computers[mode][1]}
+      ${agents.runner === "antigravity" && " Antigravity controls its own tools. Requests it sends to GucciBot still need approval and Read-only blocks them."}
+      ${agents.runner === "t3Code" && " This applies to local runners. T3 Code handles its own permissions."}
+    </p>`;
+}
+
 const root = document.documentElement.classList;
 root.add(isMac ? "mac" : "windows");
 

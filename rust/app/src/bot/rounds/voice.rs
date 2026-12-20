@@ -35,7 +35,7 @@ impl Bots {
         match &proposal.command {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
-                let consent = self.task_runner().map(|runner| (runner, *threads, None));
+                let consent = self.task_runner().map(|runner| (runner, *threads, None, Default::default()));
                 self.save_round(id, key, name, source.clone(), *minutes, consent)
             }
             Command::Switch(r, paused) => self.switch_round(id, &r.id, *paused),
@@ -86,6 +86,11 @@ impl Bots {
             && !matches!(command, Some(Command::Switch(_, true)))
         {
             return Some(("Open Rounds to manage a task that uses the Vault.".into(), None));
+        }
+        if command.as_ref().and_then(Command::previous).is_some_and(|r| r.access != Default::default())
+            && !matches!(command, Some(Command::Switch(_, true) | Command::Remove(_)))
+        {
+            return Some(("Open Rounds to review this task’s custom permissions before changing or running it.".into(), None));
         }
         let proposal = command.map(|command| Proposal {
             speaker: roster.current().id.clone(),
@@ -160,7 +165,7 @@ fn task_question(name: &str, task: &str, threads: Threads, runner: &str, interva
         "It always asks before publishing."
     };
     let limit = match runner {
-        "Codex" => "Codex can’t run shell commands in GucciBot. ",
+        "Codex" => "Codex can run shell commands through GucciBot. ",
         "Antigravity" => "Antigravity permission requests need your approval each time. ",
         _ => "",
     };
@@ -417,7 +422,7 @@ mod tests {
                 "needs approval",
                 "waits up to an hour",
                 "always asks before publishing",
-                "can’t run shell commands",
+                "can run shell commands through GucciBot",
             ] {
                 assert!(question.contains(part), "{question}");
             }

@@ -1293,9 +1293,14 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, threads, minutes, consent, vault } => {
-                self.save_round(&id, round, &name, source, minutes, consent.as_deref().map(|runner| (runner, threads, vault)))
-            }
+            Act::SaveRound { id, round, name, source, threads, minutes, consent, vault, access } => self.save_round(
+                &id,
+                round,
+                &name,
+                source,
+                minutes,
+                consent.as_deref().map(|runner| (runner, threads, vault, access)),
+            ),
             Act::RunRound { id, round } => self.run_round(&id, &round),
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),
             Act::SwitchRound { id, round, paused } => self.switch_round(&id, &round, paused),
@@ -1389,6 +1394,8 @@ impl Bots {
             Act::CheckAgents => self.act(Act::TryAgain),
             #[cfg(feature = "direct")]
             Act::Decide { thread, request, answer } => self.decide(&thread, &request, answer),
+            #[cfg(feature = "direct")]
+            Act::ChooseBotComputer { id, computer } => self.edit(&id, |bot| bot.computer = computer),
             #[cfg(feature = "direct")]
             Act::ChooseComputer { computer } => {
                 self.change().view.agents.computer = computer;

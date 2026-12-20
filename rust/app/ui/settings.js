@@ -3,7 +3,7 @@ import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickIco
 import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
-import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
+import { Choice, ComputerChoice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
 import { SkillConnections } from "./skill-connections.js";
 import { VaultSettings } from "./vault.js";
 
@@ -11,12 +11,6 @@ const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short", normal: "Normal", long: "Long" };
 const themes = { system: "System", light: "Light", dark: "Dark" };
 const runners = { t3Code: "T3 Code", ...taskRunners, antigravity: "Gemini (Antigravity)" };
-/** What bots may do on this computer without asking, and what that means. The check is a model's, so never a promise. */
-const computers = {
-  askEveryTime: ["Ask every time", "Bots show you the exact command and ask first unless an Always allow or Allow automatically rule applies."],
-  alwaysAllow: ["Always allow", "A quick model check lets routine commands through and asks about the rest. Ask first rules still ask. It’s a judgment, not a guarantee."],
-  neverAllow: ["Never allow", "Bots can’t run commands or change files on this computer."],
-};
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
@@ -135,14 +129,8 @@ const General = ({ view, version, speech }) => html`
           </${Choice}>
           ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
           ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
-          <${Choice} label="Commands and actions" value=${view.agents.computer} shown=${computers[view.agents.computer][0]}
-            onChange=${(computer) => act("chooseComputer", { computer })}>
-            ${Object.entries(computers).map(([id, [name]]) => html`<option value=${id}>${name}</option>`)}
-          </${Choice}>
-          <div class="row about">${view.agents.runner === "antigravity"
-            ? "Antigravity uses its own permissions. GucciBot asks once per request it receives, or denies it if you choose Never allow."
-            : computers[view.agents.computer][1]}</div>
-          ${!isDirect(view) && html`<div class="row about">This applies to local runners. T3 Code handles its own permissions.</div>`}
+          <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
+            onChange=${(computer) => act("chooseComputer", { computer })} />
         </section>`}
       <section>
         <${Heading} icon="plug" />
@@ -181,7 +169,7 @@ const Direct = ({ agents }) => html`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
       : html`<span class="looking" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
-  <div class="row about">${agents.runner === "antigravity" && "Gemini runs through Antigravity ACP. "}Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " With Codex, bots can’t run commands\u00a0themselves."}</div>`;
+  <div class="row about">${agents.runner === "antigravity" && "Gemini runs through Antigravity ACP. "}Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " Codex runs commands through GucciBot."}</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {

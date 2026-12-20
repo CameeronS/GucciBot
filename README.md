@@ -91,11 +91,13 @@ under **Settings → General → Run bots with**. Open **Rounds → Add Round �
 "Janitor, run the free-disk-space skill every hour" and confirm the readback.
 
 GucciBot must be running and the computer awake. Tasks skip missed runs. When a command needs
-approval, the Round waits up to an hour for your click. Publishing always needs your OK.
+approval, the Round waits up to an hour for your click unless you choose to stop instead.
+For a trusted task, choose **Full access** under **Task permissions**. This can run arbitrary scripts
+as your user. Recognized publishing commands require a separate opt-in for that Round.
 Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
 For an authenticated feed, open **Settings → Vault**, save the key and approve an exact HTTPS destination for
-this bot. Choose it in the Round. You can revoke it in the same place. Shell commands still ask every time.
+this bot. Choose it in the Round. You can revoke it in the same place. Commands that use Vault secrets still ask every time.
 See [Skills and routines](rust/README.md#skills-and-routines) to schedule a bot's own skill or enable a private skill.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 
@@ -176,12 +178,11 @@ straight on the Claude Code or Codex on this computer instead.
 - When a command needs your OK, review the exact request and click **Deny** or **Allow once**.
   In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
   When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.
-  With Codex, bots can't run shell commands themselves.
-- **Settings → General → Computer** decides what bots may do on this computer: **Ask every time** (the default),
-  **Always allow** or **Never allow**. With Always allow, a quick model check lets routine commands through and asks
-  you about the rest. It's a judgment, not a guarantee. An Allow automatically rule lets what it covers through even
-  with Ask every time, and an Ask first rule like "Ask before deleting files" always makes the bot ask you first.
-  Publishing still requires **Allow once**. See [Give a bot rules](#give-a-bot-rules).
+  Codex runs scripts through GucciBot's managed command tool.
+- **Settings → General → Commands and actions** sets the default for local bots. Choose **Supervised**
+  to review requests, **Auto** for model checks, **Auto-accept edits** for file edits, **Full access**
+  for unattended commands, or **Read-only** to block command and edit requests. You can override
+  the default in a bot's **Rules** and override both settings in a task Round. See [Permissions](rust/README.md#local-permissions).
 - Bots on Claude Code or Codex don't sync between your computers.
 - Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet.

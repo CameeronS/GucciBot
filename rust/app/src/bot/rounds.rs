@@ -9,7 +9,7 @@ use super::Bots;
 use crate::view::{Attention, Phase};
 use guccibot_core::{
     orders::ThreadRef,
-    rounds::{Round, Source, Threads},
+    rounds::{Round, RoundAccess, Source, Threads},
     vault::Grant,
     watcher::Watch,
 };
@@ -27,7 +27,7 @@ impl Bots {
 
     pub(super) fn save_round(
         &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32,
-        consent: Option<(&str, Threads, Option<Grant>)>,
+        consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
         if !self.owns(id) {
             return;
@@ -37,10 +37,20 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some((runner, threads, vault)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner)) else {
+            let Some((runner, threads, vault, access)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
+            else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;
             };
+            if access
+                .folder
+                .as_ref()
+                .is_some_and(|path| !std::path::Path::new(path).is_absolute() || path.contains(char::is_control))
+            {
+                self.change().view.problem = Some("Choose an absolute path for the command folder.".into());
+                return;
+            }
+            new.access = access;
             new.runner = Some(runner.to_owned());
             new.threads = threads;
             new.vault = vault;

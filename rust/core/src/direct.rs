@@ -99,6 +99,7 @@ pub trait Skills: Send + Sync {
 /// The unattended task a request comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Errand<'a> {
+    pub access: Option<&'a crate::rounds::RoundAccess>,
     pub instruction: Option<&'a str>,
     /// Whether the user let the task do this when they set it up. Their rules still count.
     pub is_granted: bool,

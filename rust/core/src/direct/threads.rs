@@ -152,14 +152,13 @@ impl Drop for TaskGuard<'_> {
     }
 }
 
-/// One `run_with_secrets`. Once it's done or given up on, its request and command go with it.
-struct Lending<'a> {
+struct ManagedCallGuard<'a> {
     direct: &'a Direct,
     thread: String,
     request: String,
 }
 
-impl Drop for Lending<'_> {
+impl Drop for ManagedCallGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.direct.lock();
         let Some(thread) = state.threads.get_mut(&self.thread) else { return };
@@ -201,9 +200,7 @@ struct Thread {
     requests: Vec<Open>,
     /// The ids of the requests the gate is still deciding about. The user doesn't see them yet.
     screening: HashSet<String>,
-    /// What each `run_with_secrets` waits for the user to answer, by its request.
     answers: HashMap<String, oneshot::Sender<Reply>>,
-    /// The commands `run_with_secrets` runs, which end with the turn.
     runs: HashMap<String, AbortHandle>,
     background: usize,
     is_stopping: bool,
@@ -376,6 +373,12 @@ impl Thread {
         self.saved.runs.last_mut().filter(|run| [QUEUED, RUNNING].contains(&run.status.as_str()))
     }
 
+    fn accepts_tool(&self, turn: &str) -> bool {
+        !self.is_stopping
+            && matches!(self.program, Program::Open { .. })
+            && self.saved.runs.last().is_some_and(|run| run.id == turn && [QUEUED, RUNNING].contains(&run.status.as_str()))
+    }
+
     fn active_id(&mut self) -> Option<String> {
         self.active().map(|run| run.id.clone())
     }
@@ -503,7 +506,9 @@ impl State {
     }
 
     fn remove_task(&mut self, id: &str) -> Option<Task> {
-        let task = self.threads.remove(id)?.task?;
+        let mut thread = self.threads.remove(id)?;
+        stop_runs(&mut thread);
+        let task = thread.task?;
         self.is_changed = true;
         if let Some(worker) = &task.worker {
             worker.abort();
@@ -584,7 +589,9 @@ impl Direct {
         thread.saved.model.provider == super::codex::PROVIDER
             && thread.saved.has_begun
             && thread.saved.messages.first().is_some_and(|first| {
-                first.role == "user" && lesson_for_retry(&first.text).is_some_and(|lesson| !lesson.contains(USE_SKILL))
+                first.role == "user"
+                    && lesson_for_retry(&first.text)
+                        .is_some_and(|lesson| !lesson.contains(USE_SKILL) || !lesson.contains(secrets::COMMAND))
             })
     }
 
@@ -947,10 +954,9 @@ impl Direct {
         };
         let direct = self.me.clone();
         let (tools, lacks_tools): (Option<Arc<dyn Tools>>, bool) = match threads {
-            Some(Threads::None) => (None, false),
             Some(threads) => {
-                let listed = self.listed().await;
-                let lacks_tools = listed.is_empty();
+                let listed = if threads == Threads::None { vec![] } else { self.listed().await };
+                let lacks_tools = threads != Threads::None && listed.is_empty();
                 (Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed })), lacks_tools)
             }
             None => {
@@ -1086,10 +1092,13 @@ impl Direct {
                     Some((gate, agent)) => {
                         thread.screening.insert(request.id.clone());
                         let (this, id, folder) = (self.me.upgrade().unwrap(), id.to_string(), thread.saved.folder.clone());
-                        let task = thread.task.as_ref().map(|task| task.instruction.clone());
+                        let task = thread.task.as_ref().map(|task| (task.instruction.clone(), task.round.access.clone()));
                         state.keep(tokio::spawn(async move {
-                            let errand =
-                                task.as_deref().map(|instruction| Errand { instruction: Some(instruction), is_granted: false });
+                            let errand = task.as_ref().map(|(instruction, access)| Errand {
+                                instruction: Some(instruction),
+                                is_granted: false,
+                                access: Some(access),
+                            });
                             let screened = gate.screen(&folder, &request, agent, errand).await;
                             this.screened(&id, generation, Open { asked, request, note: None }, screened);
                         }));
@@ -1230,6 +1239,18 @@ impl Direct {
         Ok(said(&found.map_err(Error::new)?))
     }
 
+    pub(super) async fn run_command(&self, id: &str, arguments: Value) -> Result<Value> {
+        let run = {
+            let state = self.lock();
+            let thread = state.threads.get(id).ok_or_else(|| missing(id))?;
+            let folder = thread.task.as_ref().and_then(|task| task.round.access.folder.as_deref());
+            secrets::Run::plain(&arguments, folder.map(Path::new).unwrap_or(&thread.saved.folder))?
+        };
+        let pending = ManagedCallGuard { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
+        let turn = self.ask(id, run.request(pending.request.clone()), false).await?;
+        self.execute(&pending, &turn, run.carry_out(vec![])).await
+    }
+
     /// A bot's `run_with_secrets`. What it returns is what the bot gets back.
     pub(super) async fn run_with_secrets(&self, id: &str, arguments: Value) -> Result<Value> {
         let secrets = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no Vault here."))?;
@@ -1251,19 +1272,17 @@ impl Direct {
                 .into_iter()
                 .find(|grant| grant.id == destination)
                 .ok_or_else(|| Error::new("Ask the user to approve this destination in Settings → Vault."))?;
-            let lending = Lending { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
-            let request = secrets::destination(&grant, lending.request.clone());
-            if let Reply::Deny(why) = self.ask(id, request, true).await? {
-                return Err(Error::new(why));
-            }
+            let pending = ManagedCallGuard { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
+            let request = secrets::destination(&grant, pending.request.clone());
+            let turn = self.ask(id, request, true).await?;
             let running = {
                 let mut state = self.lock();
                 let thread = state.thread(id)?;
-                if thread.is_stopping || !matches!(thread.program, Program::Open { .. }) {
+                if !thread.accepts_tool(&turn) {
                     return Err(Error::new("The turn stopped."));
                 }
                 let running = tokio::spawn(secrets.fetch(folder, grant));
-                thread.runs.insert(lending.request.clone(), running.abort_handle());
+                thread.runs.insert(pending.request.clone(), running.abort_handle());
                 running
             };
             let output = running.await.map_err(|_| Error::new("The request stopped."))??;
@@ -1276,45 +1295,64 @@ impl Direct {
         }
         let wanted: Vec<_> = run.secrets().iter().map(|name| name.as_str()).collect();
         let wanted = wanted.join(", ");
-        let lending = Lending { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
+        let pending = ManagedCallGuard { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
         log::info!("A bot asks to run a command with {wanted} from the Vault");
-        if let Reply::Deny(why) = self.ask(id, run.request(lending.request.clone()), false).await? {
-            return Err(Error::new(why));
-        }
+        let turn = self.ask(id, run.request(pending.request.clone()), false).await?;
         let names = run.secrets().to_vec();
         let lent = from_vault(&secrets, &folder, move |secrets, folder| secrets.lend(folder, &names)).await?;
         log::info!("A bot runs a command with {wanted} from the Vault");
-        let running = tokio::spawn(run.carry_out(lent));
-        {
+        self.execute(&pending, &turn, run.carry_out(lent)).await
+    }
+
+    async fn execute(
+        &self, pending: &ManagedCallGuard<'_>, turn: &str, command: impl Future<Output = String> + Send + 'static,
+    ) -> Result<Value> {
+        let running = {
             let mut state = self.lock();
-            let thread = state.thread(id)?;
-            // The turn may have stopped since the user's answer.
-            if thread.is_stopping || !matches!(thread.program, Program::Open { .. }) {
-                running.abort();
+            let thread = state.threads.get_mut(&pending.thread).ok_or_else(|| missing(&pending.thread))?;
+            if !thread.accepts_tool(turn) {
+                return Err(Error::new("The turn stopped."));
             }
-            thread.runs.insert(lending.request.clone(), running.abort_handle());
-        }
+            let running = tokio::spawn(command);
+            thread.runs.insert(pending.request.clone(), running.abort_handle());
+            running
+        };
         let output = running.await.map_err(|_| Error::new("The command was stopped with the turn."))?;
         Ok(said(&output))
     }
 
-    async fn ask(&self, id: &str, request: Request, granted: bool) -> Result<Reply> {
-        let (gate, agent, folder) = {
-            let state = self.state.lock().unwrap();
-            let thread = state.threads.get(id).ok_or_else(|| missing(id))?;
+    async fn ask(&self, id: &str, request: Request, granted: bool) -> Result<String> {
+        let (gate, agent, folder, task, turn) = {
+            let mut state = self.lock();
+            let thread = state.threads.get_mut(id).ok_or_else(|| missing(id))?;
+            let turn = thread.active_id().ok_or_else(|| Error::new("The turn stopped."))?;
             let agent = self.agents.lock().unwrap().get(thread.saved.model.provider.as_str()).cloned();
-            (self.gate.lock().unwrap().clone(), agent, thread.saved.folder.clone())
+            let task = thread.task.as_ref().map(|task| (task.instruction.clone(), task.round.access.clone()));
+            (self.gate.lock().unwrap().clone(), agent, thread.saved.folder.clone(), task, turn)
         };
         let screened = match gate.zip(agent) {
             Some((gate, agent)) => {
-                let access = granted.then_some(Errand { instruction: None, is_granted: true });
-                gate.screen(&folder, &request, agent, access).await
+                let errand = match &task {
+                    Some((instruction, access)) => {
+                        Some(Errand { instruction: Some(instruction), is_granted: granted, access: Some(access) })
+                    }
+                    None => granted.then_some(Errand { instruction: None, is_granted: true, access: None }),
+                };
+                gate.screen(&folder, &request, agent, errand).await
             }
             None => Screened::Ask(None),
         };
         let note = match screened {
-            Screened::Deny(why) => return Ok(Reply::Deny(why)),
-            Screened::Allow if granted => return Ok(Reply::Allow),
+            Screened::Deny(why) => {
+                if task.is_some() {
+                    let mut state = self.lock();
+                    if state.threads.contains_key(id) {
+                        self.end_task(&mut state, id, Err(TaskError::Failed(why.clone())));
+                    }
+                }
+                return Err(Error::new(why));
+            }
+            Screened::Allow if granted || request.tool == "Command" => return Ok(turn),
             Screened::Allow => None,
             Screened::Ask(note) => note,
         };
@@ -1322,16 +1360,19 @@ impl Direct {
         {
             let mut state = self.lock();
             let asked = state.next();
-            let thread = state.thread(id)?;
-            if !matches!(thread.program, Program::Open { .. }) {
+            let thread = state.threads.get_mut(id).ok_or_else(|| missing(id))?;
+            if !thread.accepts_tool(&turn) {
                 return Err(Error::new("The agent stopped."));
             }
             thread.answers.insert(request.id.clone(), answer);
-            thread.requests.push(Open { asked, request, note });
+            self.leave_to_user(thread, Open { asked, request, note });
             state.changed(id);
             self.settle(&mut state, id);
         }
-        answered.await.map_err(|_| Error::new(DECLINED))
+        match answered.await.map_err(|_| Error::new(DECLINED))? {
+            Reply::Allow => Ok(turn),
+            Reply::Deny(why) => Err(Error::new(why)),
+        }
     }
 
     /// Something in the background is done, or the agent took up a message after its turn.
@@ -1398,17 +1439,22 @@ impl Direct {
     /// Checks the particular action against the general access granted to the round.
     pub(super) async fn permit(&self, id: &str, what: &str, request: Request) -> Result<()> {
         let stopped = || Error::new("This round was stopped.");
-        let (folder, provider, instruction) = {
+        let (folder, provider, instruction, access) = {
             let state = self.lock();
             let thread = state.threads.get(id).ok_or_else(stopped)?;
             let task = thread.task.as_ref().ok_or_else(stopped)?;
-            (thread.saved.folder.clone(), thread.saved.model.provider.clone(), task.instruction.clone())
+            (
+                thread.saved.folder.clone(),
+                thread.saved.model.provider.clone(),
+                task.instruction.clone(),
+                task.round.access.clone(),
+            )
         };
         let gate = self.gate.lock().unwrap().clone();
         let agent = self.agents.lock().unwrap().get(provider.as_str()).cloned();
         let screened = match gate.zip(agent) {
             Some((gate, agent)) => {
-                let errand = Errand { instruction: Some(&instruction), is_granted: true };
+                let errand = Errand { instruction: Some(&instruction), is_granted: true, access: Some(&access) };
                 gate.screen(&folder, &request, agent, Some(errand)).await
             }
             None => Screened::Ask(None),
@@ -1416,7 +1462,7 @@ impl Direct {
         let screened = match screened {
             Screened::Ask(_) if provider == super::antigravity::PROVIDER => {
                 let key = Uuid::new_v4().to_string();
-                let _pending = Lending { direct: self, thread: id.into(), request: key.clone() };
+                let _pending = ManagedCallGuard { direct: self, thread: id.into(), request: key.clone() };
                 let (answer, answered) = oneshot::channel();
                 {
                     let mut state = self.lock();
@@ -1667,7 +1713,6 @@ impl Provider for Direct {
     }
 }
 
-/// Ends what `run_with_secrets` runs in the thread, and takes back what it asks.
 fn stop_runs(thread: &mut Thread) {
     let asked: Vec<_> = thread.answers.drain().map(|(request, _)| request).collect();
     thread.requests.retain(|open| !asked.contains(&open.request.id));

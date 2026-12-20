@@ -1,10 +1,11 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, vaultGrants } from "./app.js";
-import { Dialog, Notice, taskRunners } from "./parts.js";
+import { ComputerChoice, computerName, Dialog, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
 
+const defaultAccess = { computer: null, publish: false, skipApproval: false, folder: null };
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
 const threadAccess = {
   none: { name: "No access" },
@@ -48,7 +49,7 @@ export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClos
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
       busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} id=${id} round=${selected} agents=${view.agents}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} inherited=${bot.computer ?? view.agents?.computer} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -65,7 +66,8 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
-        <span>${task ? ["Unattended task", round.runner, threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
+        <span>${task ? ["Unattended task", round.runner, round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
+        round.access?.publish && "Publishing allowed", round.access?.skipApproval && "Stops if approval is needed", threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
       ${!away && html`<div class="round-tools">
         <button class="run-now" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
@@ -93,13 +95,14 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
   </article>`;
 }
 
-function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, onClose }) {
+function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings, onVault, onClose }) {
   const runner = taskRunners[agents?.runner];
   const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
   const [isTask, setIsTask] = useState(!!round?.source.task);
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
+  const [access, setAccess] = useState(round?.access ?? defaultAccess);
   const [threads, setThreads] = useState(round?.threads ?? "none");
   const [useVault, setUseVault] = useState(!!round?.vault);
   const [destination, setDestination] = useState(round?.vault ?? null);
@@ -124,8 +127,11 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
   const validInterval = Number.isInteger(Number(amount)) && minutes >= 1 && minutes <= 10080;
   const selected = available?.find((grant) => grant.id === destination?.id && grant.name === destination.name
     && grant.url === destination.url && grant.auth === destination.auth);
+  const folder = access.folder?.trim() || null;
+  const validFolder = !folder || (navigator.platform.startsWith("Win")
+    ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder) : folder.startsWith("/"));
   const valid = !busy && length > 0 && length <= 60 && validInterval
-    && (!isTask || (taskLength > 0 && taskLength <= 4000 && runner && consent === runner && (!useVault || selected)));
+    && (!isTask || (validFolder && taskLength > 0 && taskLength <= 4000 && runner && consent === runner && (!useVault || selected)));
   const hint = length > 60 ? "Use up to 60 characters for the name."
     : isTask && taskLength > 4000 ? "Use up to 4,000 characters for the instructions."
     : !validInterval ? "Choose a whole number from one minute to seven days."
@@ -136,6 +142,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
+      access: isTask ? { ...access, folder } : defaultAccess,
       vault: isTask && useVault ? selected : null, consent: isTask ? consent : null });
     onClose();
   };
@@ -147,6 +154,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
     setConsent(null);
     set(value);
   };
+  const updateAccess = (patch) => change(setAccess)({ ...access, ...patch });
   const field = (set) => (event) => change(set)(event.target.value);
   const cancel = removing ? () => setRemoving(false) : onClose;
   return html`<${Dialog} label=${title} onClose=${cancel}>
@@ -161,6 +169,20 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
           <${SkillInput} value=${task} runner=${runner} onChange=${change(setTask)} />
         </div>
+          ${agents && html`<div class="task-access">
+            <${ComputerChoice} label="Task permissions" agents=${agents} computer=${access.computer}
+              inherit=${{ from: "bot", mode: inherited }} onChange=${(computer) => updateAccess({ computer })} />
+            <label class="round-field">Starting folder (optional)
+              <input value=${access.folder ?? ""} placeholder="Absolute path" onInput=${(event) => updateAccess({ folder: event.target.value })} />
+            </label>
+            ${!validFolder && html`<small class="round-error" role="alert">Enter an absolute path.</small>`}
+            <small>Managed commands start here and can still access other folders.</small>
+            <label class="round-consent"><input type="checkbox" checked=${access.publish}
+              onChange=${(event) => updateAccess({ publish: event.target.checked })} />Allow recognized publishing commands without approval</label>
+            <small>Read-only and Ask first rules still apply. GucciBot may miss some publishing commands.</small>
+            <label class="round-consent"><input type="checkbox" checked=${access.skipApproval}
+              onChange=${(event) => updateAccess({ skipApproval: event.target.checked })} />Stop the run if approval is needed</label>
+          </div>`}
           <div class="round-vault">
             <label class="round-consent"><input type="checkbox" checked=${useVault}
               onChange=${(event) => change(setUseVault)(event.target.checked)} />Use an approved Vault destination</label>
@@ -198,7 +220,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, 
         ${isTask && html`<div class="round-warning" id="task-warning">
           <${Icon} name="warning" size=${12} />
           <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. Saving grants no command permissions. If a command needs your OK, the round waits up to an hour. ${runner === "Antigravity" ? "Check Antigravity’s own permissions before scheduling." : "It always asks before publishing."} Errors pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
+            Each run counts toward your usage. ${!access.skipApproval && "If a command needs your OK, the round waits up to an hour. "}Errors pause the round. Missed runs are skipped.
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"

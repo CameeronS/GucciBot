@@ -1,6 +1,5 @@
-//! `run_with_secrets`: a command GucciBot runs itself for a bot, with secrets from the Vault in its environment. The bot
-//! only names them: the command refers to each by its name, and what it says comes back with every value hidden. The
-//! user is asked before every run.
+//! GucciBot runs `run_command` and `run_with_secrets` through the same shell. Only the latter can borrow named
+//! secrets from the Vault. The user approves every command with secrets and the bot receives redacted output.
 
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +19,26 @@ use crate::{
     Error, Result,
     vault::{Secret, SecretName, redact},
 };
+
+pub(super) const COMMAND: &str = "run_command";
+
+pub(super) fn command_tool() -> Tool {
+    let spec = json!({
+        "name": COMMAND,
+        "description": format!("Run a command on this computer in {SHELL} through GucciBot's permission checks. No Vault secrets. Returns the exit code and output."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "folder": {"type": "string", "description": "Absolute working directory. Defaults to the round folder or your own folder."},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": LONGEST_WAIT, "description": "120 if left out."},
+            },
+            "required": ["command"],
+            "additionalProperties": false,
+        },
+    });
+    Tool { spec, is_usual: true }
+}
 
 /// What a bot calls it.
 pub(super) const TOOL: &str = "run_with_secrets";
@@ -86,6 +105,21 @@ pub(super) struct Run {
 }
 
 impl Run {
+    pub fn plain(arguments: &Value, folder: &Path) -> Result<Self> {
+        let Some(command) = arguments["command"].as_str().filter(|s| !s.trim().is_empty()) else {
+            return Err(Error::new("Give run_command a command."));
+        };
+        if arguments
+            .as_object()
+            .is_none_or(|fields| fields.keys().any(|key| !matches!(key.as_str(), "command" | "folder" | "timeout_seconds")))
+            || arguments.get("folder").is_some_and(|v| !v.is_string())
+            || arguments.get("timeout_seconds").is_some_and(|v| !v.is_u64())
+        {
+            return Err(Error::new("Use only command, an optional absolute folder and an optional timeout_seconds."));
+        }
+        Self::new(arguments, folder, command.to_owned(), vec![])
+    }
+
     /// The bot's call, or none when it has no command and asks what's in the Vault. `folder` is the bot's own.
     pub fn read(arguments: &Value, folder: &Path) -> Result<Option<Self>> {
         let command = match &arguments["command"] {
@@ -104,15 +138,19 @@ impl Run {
             }
         }
         if secrets.is_empty() {
-            return Err(Error::new("Name the secrets the command uses in secrets. For other commands, use your own tools."));
+            return Err(Error::new("Name the secrets the command uses in secrets. For other commands, use run_command."));
         }
+        Self::new(arguments, folder, command, secrets).map(Some)
+    }
+
+    fn new(arguments: &Value, folder: &Path, command: String, secrets: Vec<SecretName>) -> Result<Self> {
         let folder = match arguments["folder"].as_str() {
             None => folder.into(),
             Some(given) if Path::new(given).is_absolute() => given.into(),
             Some(given) => return Err(Error::new(format!("{given} isn't an absolute path."))),
         };
         let wait = arguments["timeout_seconds"].as_u64().unwrap_or(USUAL_WAIT).clamp(1, LONGEST_WAIT);
-        Ok(Some(Self { command, secrets, folder, wait }))
+        Ok(Self { command, secrets, folder, wait })
     }
 
     pub fn secrets(&self) -> &[SecretName] {
@@ -122,6 +160,14 @@ impl Run {
     /// What the user is asked about, with everything it would do.
     pub fn request(&self, id: String) -> Request {
         let Self { command, secrets, folder, wait } = self;
+        if secrets.is_empty() {
+            return Request {
+                id,
+                tool: "Command".into(),
+                input: json!({"command": command, "folder": folder, "timeout_seconds": wait}),
+                about: Some("GucciBot runs this command on this computer.".into()),
+            };
+        }
         Request {
             id,
             tool: RUN_WITH_SECRETS.into(),
@@ -133,6 +179,28 @@ impl Run {
     /// Runs it to its end, or until it takes too long. Dropping it ends the command.
     pub async fn carry_out(self, lent: Vec<(SecretName, Secret)>) -> String {
         let mut command = shell(&self.command);
+        if self.secrets.is_empty() {
+            command.env_clear();
+            for key in [
+                "HOME",
+                "USER",
+                "LANG",
+                "TMPDIR",
+                "TEMP",
+                "TMP",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "SystemRoot",
+                "ComSpec",
+                "PATHEXT",
+                "ProgramFiles",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+        }
         command.current_dir(&self.folder).env("PATH", search_path().await);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         // Only here, under their names. The command line only refers to them.

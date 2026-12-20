@@ -145,6 +145,20 @@ impl State {
         if !reports.lines.is_empty() {
             let dated = |line: Line| (line.created_at.clone(), line);
             *lines = in_order(vec![lines.drain(..).map(dated).collect(), reports.lines.iter().cloned().map(dated).collect()]);
+            view.round_history = reports
+                .lines
+                .iter()
+                .rev()
+                .take(20)
+                .filter_map(|line| {
+                    let Kind::News(task) = &line.kind else { return None };
+                    Some(crate::view::RoundReport {
+                        when: line.created_at.clone()?,
+                        task: task.clone(),
+                        result: line.text.clone(),
+                    })
+                })
+                .collect();
         }
     }
 }

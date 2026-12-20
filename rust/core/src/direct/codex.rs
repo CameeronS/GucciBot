@@ -41,7 +41,7 @@ const NESTED: &[&str] = &[
     "CODEX_TOOL_CALL_ID",
 ];
 /// What a bot does without. Codex runs the commands that the user's rules allow without asking, and can't be told to
-/// leave those rules out, so there's no shell. The rest would hand a bot the user's connected apps, screen and pictures.
+/// leave those rules out, so its own shell is disabled. The rest would hand a bot the user's connected apps, screen and pictures.
 /// A Codex that doesn't know one of these says so and ends, rather than leave it on.
 const LEFT_OUT: &[&str] = &[
     "apps",
@@ -164,7 +164,7 @@ impl Agent for Codex {
                 thread["dynamicTools"] = json!([{
                     "type": "namespace",
                     "name": GROUP,
-                    "description": "T3 Code, where the user's projects and threads are.",
+                    "description": "GucciBot tools, including run_command for shell commands under the user's permissions.",
                     "tools": tools,
                 }]);
             }

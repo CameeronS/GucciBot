@@ -42,6 +42,7 @@ pub struct Policy {
 
 #[derive(Default)]
 struct Known {
+    computer: Option<Computer>,
     rules: Vec<Rule>,
     /// The user's last message to the bot.
     latest: Option<String>,
@@ -84,15 +85,32 @@ impl Policy {
         Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into()))
     }
 
-    fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
+    fn mode_for(&self, bot: &Known, tool: &str, errand: Option<Errand<'_>>) -> Computer {
+        let task = errand.and_then(|e| e.access).and_then(|access| access.computer);
+        match task.or(bot.computer).unwrap_or(self.computer) {
+            Computer::NeverAllow => Computer::NeverAllow,
+            _ if tool == RUN_WITH_SECRETS => Computer::AskEveryTime,
+            _ if errand.is_some_and(|e| e.is_granted) => Computer::AlwaysAllow,
+            mode => mode,
+        }
+    }
+
+    fn facts(&self, folder: &Path, request: &Request, errand: Option<Errand<'_>>) -> Option<Facts> {
         let known = self.bots.get(self.folders.get(folder)?)?;
         let covers = |allowance: &Allowance| permissions::matches(allowance, &request.tool, &request.input);
         let rules = Rules::of(&known.rules);
+        let access = errand.and_then(|task| task.access);
+        let granted = errand.is_some_and(|task| task.is_granted);
+        let computer = self.mode_for(known, &request.tool, errand);
         let choices = Choices {
-            computer: self.computer,
+            computer,
+            has_ask_rules: !rules.ask_first.is_empty(),
+            edit: matches!(request.tool.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit"),
+            publish_granted: !granted && request.tool != RUN_WITH_SECRETS && access.is_some_and(|access| access.publish),
             denied: known.denied.iter().any(covers),
             publishes: permissions::publishes(&request.tool, &request.input),
-            allowed: known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
+            allowed: (granted && request.tool == RUN_WITH_SECRETS)
+                || known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
             has_allow_rules: !rules.allow.is_empty(),
         };
         Some(Facts { choices, rules, latest: known.latest.clone() })
@@ -107,31 +125,31 @@ impl Gate for Screen {
         &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened> {
         async move {
+            let finish = |decision| match decision {
+                Screened::Ask(note) if errand.and_then(|task| task.access).is_some_and(|access| access.skip_approval) => {
+                    let why = note.unwrap_or_else(|| "This action needs approval.".into());
+                    Screened::Deny(format!("{why} This Round stops when approval is needed."))
+                }
+                other => other,
+            };
             let facts = {
                 let policy = self.0.lock().unwrap();
-                match policy.facts(folder, request) {
+                match policy.facts(folder, request, errand) {
                     Some(facts) => facts,
                     // No bot's, which shouldn't happen. The user still decides, unless they decided for everything.
                     None if policy.computer == Computer::NeverAllow => return Screened::Deny(NEVER_ALLOWED.into()),
-                    None => return Screened::Ask(None),
+                    None => return finish(Screened::Ask(None)),
                 }
             };
-            let Facts { mut choices, ref rules, ref latest } = facts;
-            if request.tool == permissions::ANTIGRAVITY_TOOL {
+            let Facts { choices, ref rules, ref latest } = facts;
+            if request.tool == permissions::ANTIGRAVITY_TOOL
+                || (request.tool == RUN_WITH_SECRETS && !errand.is_some_and(|task| task.is_granted))
+            {
                 return match choices.computer {
                     Computer::NeverAllow => Screened::Deny(NEVER_ALLOWED.into()),
                     _ if choices.denied => Screened::Deny(DENIED.into()),
-                    _ => Screened::Ask(None),
+                    _ => finish(Screened::Ask(None)),
                 };
-            }
-            if errand.is_some_and(|errand| errand.is_granted) {
-                if request.tool == RUN_WITH_SECRETS {
-                    // The check normally asks about credentials. This exact destination already has the
-                    // user's approval. A block, an Ask first rule or a failed check still stops the Round.
-                    choices.allowed = true;
-                } else if choices.computer == Computer::AskEveryTime {
-                    choices.computer = Computer::AlwaysAllow;
-                }
             }
             let mut judgment = None;
             if choices.needs_check() {
@@ -150,10 +168,10 @@ impl Gate for Screen {
                     Ok(Ok(answer)) => permissions::judgment(&answer, rules),
                 });
             }
-            if errand.is_some() && self.0.lock().unwrap().facts(folder, request).as_ref() != Some(&facts) {
-                return Screened::Ask(Some("The bot’s permissions or conversation changed during the check.".into()));
+            if errand.is_some() && self.0.lock().unwrap().facts(folder, request, errand).as_ref() != Some(&facts) {
+                return finish(Screened::Ask(Some("The bot’s permissions or conversation changed during the check.".into())));
             }
-            permissions::decide(choices, judgment)
+            finish(permissions::decide(choices, judgment))
         }
         .boxed()
     }
@@ -172,6 +190,7 @@ impl Bots {
         policy.bots.retain(|id, _| bots.iter().any(|bot| bot.id == *id));
         for bot in bots {
             let known = policy.bots.entry(bot.id.clone()).or_default();
+            known.computer = bot.computer;
             known.rules.clone_from(&bot.rules);
             known.is_on_team = state.on_team(&bot.id);
         }
@@ -217,6 +236,75 @@ mod tests {
         bot::secrets::{Lender, TEAM},
         vault::BotVault,
     };
+
+    #[test]
+    fn saved_thread_continuations_always_get_a_scope_check_unless_denied() {
+        use guccibot_core::rounds::RoundAccess;
+        let folder = PathBuf::from("bots/max");
+        let mut policy = Policy::default();
+        policy.folders.insert(folder.clone(), "max".into());
+        policy.bots.insert("max".into(), Known::default());
+        let request = Request {
+            id: "request".into(),
+            tool: "Continue a T3 Code thread".into(),
+            input: serde_json::json!({"message":"Check the example"}),
+            about: None,
+        };
+        for computer in [None, Some(Computer::AskEveryTime), Some(Computer::FullAccess), Some(Computer::NeverAllow)] {
+            let access = RoundAccess { computer, publish: true, ..Default::default() };
+            let task = Errand { instruction: Some("Check the example"), is_granted: true, access: Some(&access) };
+            let choices = policy.facts(&folder, &request, Some(task)).unwrap().choices;
+            assert!(!choices.publish_granted);
+            if computer == Some(Computer::NeverAllow) {
+                assert_eq!(permissions::decide(choices, None), Screened::Deny(NEVER_ALLOWED.into()));
+            } else {
+                assert!(choices.needs_check());
+                assert_eq!(choices.computer, Computer::AlwaysAllow);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_round_overrides_its_bot_without_changing_chat_or_unrelated_tools() {
+        use guccibot_core::rounds::RoundAccess;
+        let folder = PathBuf::from("bots/max");
+        let mut policy = Policy { computer: Computer::FullAccess, ..Policy::default() };
+        policy.folders.insert(folder.clone(), "max".into());
+        policy.bots.insert("max".into(), Known::default());
+        let gate = Screen(Arc::new(Mutex::new(policy)));
+        let agent = Arc::new(
+            guccibot_core::direct::antigravity::Antigravity::new(Some(std::env::current_exe().unwrap()), Default::default())
+                .unwrap(),
+        );
+        let command = Request {
+            id: "request".into(),
+            tool: "Command".into(),
+            input: serde_json::json!({"command":"printf hello"}),
+            about: None,
+        };
+        let edit = Request {
+            id: "edit".into(),
+            tool: "Edit".into(),
+            input: serde_json::json!({"file_path":"notes.txt","old_string":"a","new_string":"b"}),
+            about: None,
+        };
+        assert_eq!(gate.screen(&folder, &command, agent.clone(), None).await, Screened::Allow);
+        gate.0.lock().unwrap().known(&folder).unwrap().computer = Some(Computer::AutoAcceptEdits);
+        assert_eq!(gate.screen(&folder, &command, agent.clone(), None).await, Screened::Ask(None));
+        assert_eq!(gate.screen(&folder, &edit, agent.clone(), None).await, Screened::Allow);
+        let full = RoundAccess { computer: Some(Computer::FullAccess), ..Default::default() };
+        let task = Errand { instruction: Some("Say hello"), is_granted: false, access: Some(&full) };
+        assert_eq!(gate.screen(&folder, &command, agent.clone(), Some(task)).await, Screened::Allow);
+        for tool in [RUN_WITH_SECRETS, permissions::ANTIGRAVITY_TOOL] {
+            let restricted = Request { id: "restricted".into(), tool: tool.into(), input: serde_json::json!({}), about: None };
+            assert_eq!(gate.screen(&folder, &restricted, agent.clone(), Some(task)).await, Screened::Ask(None));
+        }
+        let unattended = RoundAccess { skip_approval: true, ..Default::default() };
+        let skip = Errand { access: Some(&unattended), ..task };
+        assert!(matches!(gate.screen(&folder, &command, agent.clone(), Some(skip)).await, Screened::Deny(_)));
+        assert_eq!(gate.screen(&folder, &edit, agent.clone(), Some(skip)).await, Screened::Allow);
+        assert_eq!(gate.screen(&folder, &command, agent, None).await, Screened::Ask(None));
+    }
 
     #[tokio::test]
     async fn antigravity_asks_once_even_with_always_allow_and_honors_denials() {

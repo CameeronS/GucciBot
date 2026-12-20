@@ -26,6 +26,7 @@ async fn usage_round_records_local_limits_without_asking_a_bot() {
     );
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -48,6 +49,7 @@ async fn paused_round_checks_status_without_sending_anything_and_survives_restar
     let mut world = World::start(|_, _| done("hello")).await;
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -103,6 +105,7 @@ async fn read_linked_pr_state_without_waking_the_working_thread() {
         })
     });
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -136,6 +139,7 @@ async fn only_this_bots_watched_threads_are_reported() {
         bots.state.borrow_mut().watches = Some(json!([watch("mine", "first"), watch("other", "w")]));
     });
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,
@@ -160,6 +164,7 @@ async fn every_background_run_stays_in_the_owners_chat_even_after_removing_the_r
     world.act(switch("w"));
     let other = world.wait("Waffle", |v| v.can_submit() && name(v) == "Waffle").await;
     world.act(Act::SaveRound {
+        access: Default::default(),
         vault: None,
         id: "first".into(),
         round: None,

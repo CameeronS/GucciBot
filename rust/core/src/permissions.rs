@@ -1,13 +1,8 @@
 //! What a bot may do on this computer without asking, when it runs on a local agent.
 //!
-//! The agent asks before it uses a tool. A quick model check may answer for the user, but it's a model's judgment
-//! and not a guarantee. It's asked only when something could let the request through: Always allow for this
-//! computer, the user's Always allow for something like it, or a rule of the bot's to allow things automatically.
-//! The check says which of the user's Ask first and Allow automatically rules cover the request. An Ask first rule
-//! always asks, and when the check can't decide, the user is asked.
-//!
-//! Publishing always asks, whatever the user chose or a skill says. `publishes` knows the usual commands for it, and
-//! the check looks for what a command hides.
+//! Full access and automatic edits can skip the model when there are no Ask first rules.
+//! Other automatic approvals depend on the check, which can miss things. Known publishing
+//! commands require separate permission, which the user can grant for one Round.
 
 use std::sync::LazyLock;
 
@@ -52,10 +47,9 @@ const WRAPPERS: &[&str] = &[
     "start-process",
 ];
 
-pub const NEVER_ALLOWED: &str =
-    "The user doesn't let bots run anything on this computer (Settings → Computer). Don't try again; tell them if you need it.";
-/// Why the user is asked about what publishes something, which no choice of theirs lets through.
-pub const PUBLISHES: &str = "Publishing always needs your OK, whatever you allowed before.";
+pub const NEVER_ALLOWED: &str = "Read-only mode blocks this action. Check the task, bot or default permissions. Do not retry.";
+/// Why the user is asked when no Round grants publication.
+pub const PUBLISHES: &str = "Publishing needs your OK for this action.";
 pub const DENIED: &str = "The user denied this. Don't try it, or anything like it, again until they write to you.";
 
 /// What the user chose for this computer.
@@ -68,6 +62,8 @@ pub enum Computer {
     /// What the check lets through.
     AlwaysAllow,
     NeverAllow,
+    FullAccess,
+    AutoAcceptEdits,
 }
 
 /// What the user lets a bot do without asking: one tool, and for a command, which ones.
@@ -258,6 +254,11 @@ pub struct Choices {
     pub denied: bool,
     /// Its own words say that it publishes something. See `publishes`.
     pub publishes: bool,
+    /// Explicit approval for publishing in this Round.
+    pub publish_granted: bool,
+    pub has_ask_rules: bool,
+    /// A native file edit, never inferred from shell text.
+    pub edit: bool,
     /// One of their Always allow entries covers it.
     pub allowed: bool,
     /// The bot has an Allow automatically rule that's on, which the check may find covers it.
@@ -265,15 +266,23 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// Whether the check is asked: when something could let the request through without the user.
+    fn automatic(self) -> bool {
+        self.computer == Computer::FullAccess || (self.computer == Computer::AutoAcceptEdits && self.edit)
+    }
+
+    /// Ask first rules require a check even for tools that normally skip it.
     pub fn needs_check(self) -> bool {
-        let could_allow = self.computer == Computer::AlwaysAllow || self.allowed || self.has_allow_rules;
-        self.computer != Computer::NeverAllow && !self.denied && !self.publishes && could_allow
+        if self.computer == Computer::NeverAllow || self.denied || (self.publishes && !self.publish_granted) {
+            return false;
+        }
+        if self.automatic() {
+            return self.has_ask_rules;
+        }
+        self.computer == Computer::AlwaysAllow || self.allowed || self.has_allow_rules || (self.publishes && self.publish_granted)
     }
 }
 
-/// What becomes of the request, with what the check said when it was asked. A check that failed always asks, and an
-/// Ask first rule wins over everything that would let it through. Publishing is never let through.
+/// A failed check asks. Ask first rules take precedence over automatic approval.
 pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> Screened {
     if choices.computer == Computer::NeverAllow {
         return Screened::Deny(NEVER_ALLOWED.into());
@@ -281,11 +290,11 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
     if choices.denied {
         return Screened::Deny(DENIED.into());
     }
-    if choices.publishes {
+    if choices.publishes && !choices.publish_granted {
         return Screened::Ask(Some(PUBLISHES.into()));
     }
     if !choices.needs_check() {
-        return Screened::Ask(None);
+        return if choices.automatic() { Screened::Allow } else { Screened::Ask(None) };
     }
     let judgment = match judgment {
         Some(Ok(judgment)) => judgment,
@@ -295,17 +304,20 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
     if let Some(rule) = judgment.ask_first {
         return Screened::Ask(Some(format!("Your rule “{rule}”")));
     }
-    if judgment.publishes && judgment.verdict != Verdict::Block {
+    if judgment.publishes && !choices.publish_granted && judgment.verdict != Verdict::Block {
         return Screened::Ask(Some(PUBLISHES.into()));
     }
+    let publication = choices.publish_granted && (choices.publishes || judgment.publishes);
     let Judgment { verdict, reason, allow_rule, .. } = judgment;
     match (choices.computer, verdict) {
-        _ if choices.allowed || allow_rule.is_some() => match verdict {
+        _ if choices.automatic() || publication || choices.allowed || allow_rule.is_some() => match verdict {
             Verdict::Block => Screened::Ask(Some(reason)),
             Verdict::Allow | Verdict::Ask => Screened::Allow,
         },
-        (Computer::AskEveryTime, Verdict::Allow) => Screened::Ask(None),
-        (Computer::AskEveryTime, Verdict::Ask | Verdict::Block) | (_, Verdict::Ask) => Screened::Ask(Some(reason)),
+        (Computer::AskEveryTime | Computer::AutoAcceptEdits, Verdict::Allow) => Screened::Ask(None),
+        (Computer::AskEveryTime | Computer::AutoAcceptEdits, Verdict::Ask | Verdict::Block) | (_, Verdict::Ask) => {
+            Screened::Ask(Some(reason))
+        }
         (_, Verdict::Allow) => Screened::Allow,
         (_, Verdict::Block) => Screened::Deny(format!(
             "GucciBot's check blocked this: {}. Tell the user what you wanted to do and why. They can ask you to try again.",
@@ -471,7 +483,7 @@ mod tests {
     }
 
     fn choices(computer: Computer, allowed: bool, has_allow_rules: bool) -> Choices {
-        Choices { computer, denied: false, publishes: false, allowed, has_allow_rules }
+        Choices { computer, allowed, has_allow_rules, ..Choices::default() }
     }
 
     fn asks(note: &str) -> Screened {
@@ -558,13 +570,44 @@ mod tests {
             let never = choices(NeverAllow, allowed, has_allow_rules);
             assert!(!never.needs_check());
             assert_eq!(decide(never, check(Verdict::Allow, false, true)), Screened::Deny(NEVER_ALLOWED.into()));
-            for computer in [AskEveryTime, AlwaysAllow, NeverAllow] {
+            for computer in [AskEveryTime, AlwaysAllow, NeverAllow, FullAccess, AutoAcceptEdits] {
                 let denied = Choices { denied: true, ..choices(computer, allowed, has_allow_rules) };
                 assert!(!denied.needs_check());
                 let expected = if computer == NeverAllow { NEVER_ALLOWED } else { DENIED };
                 assert_eq!(decide(denied, check(Verdict::Allow, false, true)), Screened::Deny(expected.into()));
             }
         }
+    }
+
+    #[test]
+    fn full_access_and_native_edits_skip_only_unneeded_checks() {
+        use Computer::*;
+        for (computer, edit) in [(FullAccess, false), (AutoAcceptEdits, true)] {
+            let automatic = Choices { computer, edit, ..Choices::default() };
+            assert!(!automatic.needs_check());
+            assert_eq!(decide(automatic, None), Screened::Allow);
+            let guarded = Choices { has_ask_rules: true, ..automatic };
+            assert!(guarded.needs_check());
+            assert_eq!(decide(guarded, None), asks("GucciBot's check couldn't decide."));
+            assert_eq!(decide(guarded, check(Verdict::Ask, false, false)), Screened::Allow);
+            assert_eq!(decide(guarded, check(Verdict::Allow, true, false)), asks(ASK_FIRST));
+            assert_ne!(decide(guarded, check(Verdict::Block, false, false)), Screened::Allow);
+        }
+        assert_eq!(decide(choices(AutoAcceptEdits, false, false), None), Screened::Ask(None));
+        assert_eq!(decide(choices(AutoAcceptEdits, false, true), check(Verdict::Allow, false, false)), Screened::Ask(None));
+    }
+
+    #[test]
+    fn a_round_can_grant_publication_without_granting_other_actions() {
+        let grant = Choices { publish_granted: true, publishes: true, ..Choices::default() };
+        assert!(grant.needs_check());
+        assert_eq!(decide(grant, check(Verdict::Ask, false, false)), Screened::Allow);
+        assert_eq!(decide(Choices { publishes: false, ..grant }, None), Screened::Ask(None));
+        let full = Choices { computer: Computer::FullAccess, ..grant };
+        assert_eq!(decide(full, None), Screened::Allow);
+        assert_eq!(decide(Choices { has_ask_rules: true, ..full }, check(Verdict::Allow, true, false)), asks(ASK_FIRST));
+        assert_eq!(decide(Choices { denied: true, ..full }, None), Screened::Deny(DENIED.into()));
+        assert_eq!(decide(Choices { computer: Computer::NeverAllow, ..grant }, None), Screened::Deny(NEVER_ALLOWED.into()));
     }
 
     /// 3: a check that fails asks, and never allows.
@@ -704,7 +747,7 @@ mod tests {
     #[test]
     fn publishing_always_asks_whatever_would_allow_it() {
         use Computer::*;
-        for computer in [AskEveryTime, AlwaysAllow] {
+        for computer in [AskEveryTime, AlwaysAllow, FullAccess, AutoAcceptEdits] {
             for (allowed, has_allow_rules) in [(false, false), (true, false), (false, true), (true, true)] {
                 let known = Choices { publishes: true, ..choices(computer, allowed, has_allow_rules) };
                 assert!(!known.needs_check(), "{known:?}");

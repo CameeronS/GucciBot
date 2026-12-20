@@ -18,7 +18,7 @@ const ANY: &str = "t3_code";
 pub(super) const USE_SKILL: &str = "use_skill";
 
 /// T3 Code's own tools, for a bot that runs outside it. Calls go over GucciBot's connection, so the bot's agent never
-/// gets the key to it. GucciBot answers `use_skill` and, with a Vault, `run_with_secrets` itself.
+/// gets the key to it.
 pub(super) struct T3Tools {
     pub direct: Weak<Direct>,
     /// As T3 Code listed them. Empty when it never could.
@@ -32,6 +32,7 @@ pub(super) struct T3Tools {
 impl Tools for T3Tools {
     fn list(&self) -> Vec<Tool> {
         let mut tools = self.t3_code();
+        tools.push(secrets::command_tool());
         if self.has_skills {
             tools.push(skill_tool());
         }
@@ -44,6 +45,9 @@ impl Tools for T3Tools {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
             let direct = || self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is quitting."));
+            if name == secrets::COMMAND {
+                return direct()?.run_command(&self.thread, arguments).await;
+            }
             if name == USE_SKILL && self.has_skills {
                 return direct()?.use_skill(&self.thread, &arguments).await;
             }

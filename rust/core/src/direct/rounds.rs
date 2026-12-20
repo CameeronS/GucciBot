@@ -15,7 +15,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
-use super::{Request, Tool, Tools, threads::Direct};
+use super::{Request, Tool, Tools, secrets, threads::Direct};
 use crate::{Error, Result, client::Started, connection::T3Connection, handoff::write_whole, rounds::Threads};
 
 const READ: [&str; 4] = ["t3_project_list", "t3_thread_list", "t3_thread_read", "t3_thread_search"];
@@ -40,7 +40,7 @@ pub(super) struct RoundTools {
 
 impl RoundTools {
     fn reads(&self, name: &str) -> bool {
-        READ.contains(&name) || name == MODELS && self.threads == Threads::Continue
+        self.threads != Threads::None && READ.contains(&name) || name == MODELS && self.threads == Threads::Continue
     }
 }
 
@@ -72,12 +72,15 @@ impl Tools for RoundTools {
                 },
             }));
         }
-        all.into_iter().map(|spec| Tool { spec, is_usual: true }).collect()
+        all.into_iter().map(|spec| Tool { spec, is_usual: true }).chain([secrets::command_tool()]).collect()
     }
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
             let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is closing."))?;
+            if name == secrets::COMMAND {
+                return direct.run_command(&self.task, arguments).await;
+            }
             let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
             if name == CONTINUE && self.threads == Threads::Continue {
                 let wanted = Wanted::deserialize(arguments).map_err(|_| Error::new("Give the thread's `threadId`."))?;

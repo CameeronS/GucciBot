@@ -5,7 +5,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Dialog, Shown } from "./parts.js";
+import { ComputerChoice, Dialog, Shown } from "./parts.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
@@ -44,7 +44,7 @@ const kinds = [
   {
     kind: "allowAutomatically",
     title: "Allow automatically",
-    says: (name) => `${name} does matching actions without asking, unless an Ask first rule matches. Publishing always needs your OK. A quick model decides what matches, so it’s a judgment, not a guarantee.`,
+    says: (name) => `${name} does matching actions without asking, unless an Ask first rule matches. Publishing needs separate approval. A quick model decides what matches, so it’s a judgment, not a guarantee.`,
   },
 ];
 
@@ -83,12 +83,20 @@ export function Rules({ view, bot, open, suspended, onClose }) {
       <button class="tool" aria-label="Close Rules" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
     ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
+    ${view.agents && !bot.away && html`<div class="bot-access">
+      <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${bot.computer}
+        inherit=${{ from: "default", mode: view.agents.computer }}
+        onChange=${(computer) => act("chooseBotComputer", { id: bot.id, computer })} />
+    </div>`}
     ${remember}
     <form class="add-rule" onSubmit=${add}>
       <input ref=${field} value=${text} placeholder="Add a rule" aria-label="New rule" maxlength="500" onInput=${(event) => setText(event.target.value)} />
       <button class="push large default" disabled=${!text.trim()}>Add</button>
     </form>
     ${others}
+    ${!!view.roundHistory?.length && html`<h3>Round history</h3>
+      <ul aria-label="Round history">${view.roundHistory.map(({ when, task, result }) => html`
+        <li><div class="selectable"><small><time datetime=${when}>${new Date(when).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time></small><strong class="rule-text">${task}</strong><span class="rule-text">${result}</span></div></li>`)}</ul>`}
     <p class="copied" role="status">${copied}</p>
     ${copying && html`<${CopyRules} suspended=${suspended} view=${view} bot=${bot} first=${copying} onCopied=${setCopied} onClose=${() => setCopying(null)} />`}
   </section>`;
