@@ -7,8 +7,21 @@ const { shapes, colors } = faces;
 export const faceColor = (bot) => colors[bot.color % colors.length].fill;
 const shapeOf = (bot) => (bot.shape ?? bot.color) % shapes.length;
 
+/** One light for every active face and picker preview in the window. */
+export const FaceLight = () => html`
+  <svg width="0" height="0" aria-hidden="true">
+    <defs>
+      <radialGradient id="face-light" cx="30%" cy="24%" r="80%">
+        <stop stop-color="white" stop-opacity=".28" />
+        <stop offset=".46" stop-color="white" stop-opacity="0" />
+        <stop offset=".54" stop-color="#22164d" stop-opacity="0" />
+        <stop offset="1" stop-color="#22164d" stop-opacity=".21" />
+      </radialGradient>
+    </defs>
+  </svg>`;
+
 /** Only the face that's listening needs to follow the microphone. */
-export function Face({ bot, size, mood = "awake", still = false, live = false }) {
+export function Face({ bot, size, mood = "awake", still = false, live = false, lit = false }) {
   const place = useRef(), shape = shapes[shapeOf(bot)];
   const moves = !still && !window.demo;
   useEffect(() => {
@@ -28,8 +41,9 @@ export function Face({ bot, size, mood = "awake", still = false, live = false })
     ${bot.icon != null ? html`<img src=${iconAddress(bot)} alt="" />` : html`
       <svg viewBox="0 0 100 100" fill="white">
         <path d=${shape.body} fill="var(--color)" />
+        ${lit && html`<path d=${shape.body} fill="url(#face-light)" />`}
         <path d=${shape.shade} fill="#22164d" opacity=".12" />
-        <path d=${shape.shine} opacity=".33" />
+        <path class="shine" d=${shape.shine} opacity=".33" />
         <g transform=${`translate(0 ${shape.y})`}>
           <g class="expression">
             <path class="eyes" d=${faces.eyes} />
@@ -44,12 +58,12 @@ export function Face({ bot, size, mood = "awake", still = false, live = false })
 
 /** Large preview with a few glints that follow the bot's color. */
 export const Portrait = ({ bot, size, ...more }) => html`
-  <div class="portrait" style=${{ "--color": faceColor(bot) }} aria-hidden="true">
+  <div key=${`${shapeOf(bot)}-${bot.color}`} class="portrait" style=${{ "--color": faceColor(bot) }} aria-hidden="true">
     ${bot.icon == null && html`<svg viewBox="0 0 180 100" fill="currentColor">
       <path d="M25 25Q26 34 35 35Q26 36 25 45Q24 36 15 35Q24 34 25 25M150 54Q151 60 157 61Q151 62 150 68Q149 62 143 61Q149 60 150 54" />
       <circle cx="37" cy="65" r="2.6" opacity=".5" /><circle cx="141" cy="27" r="3" opacity=".48" />
     </svg>`}
-    <${Face} key=${shapeOf(bot)} bot=${bot} size=${size} ...${more} />
+    <${Face} bot=${bot} size=${size} ...${more} />
   </div>`;
 
 // Stored positions stay stable even when we arrange the swatches and icons differently.
@@ -75,7 +89,7 @@ export function Appearance({ bot, onChange }) {
     <div class="shapes" role="radiogroup" aria-label="Bot icon" style=${{ "--color": faceColor(bot) }}>
       ${icons.map((i) => html`<label key=${i} title=${shapes[i].name}>
         <input type="radio" name="shape" aria-label=${shapes[i].name} checked=${shape === i} onChange=${() => onChange({ color, shape: i })} />
-        <span><${Face} bot=${{ shape: i, color }} size=${25} still /></span>
+        <span><${Face} bot=${{ shape: i, color }} size=${25} still lit /></span>
       </label>`)}
     </div>
   </div>`;

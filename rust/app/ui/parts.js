@@ -18,6 +18,10 @@ const showFront = () => root.toggle("front", document.hasFocus());
 for (const event of ["focus", "blur"]) addEventListener(event, showFront);
 showFront();
 
+const showVisibility = () => root.toggle("background", document.hidden);
+document.addEventListener("visibilitychange", showVisibility);
+showVisibility();
+
 // The browser's own menu has nothing for an app, except where there's text to copy or paste.
 addEventListener("contextmenu", (event) => {
   if (!event.target.closest("input, textarea") && !String(getSelection())) event.preventDefault();

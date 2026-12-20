@@ -23,7 +23,7 @@ const browser = [
 ].find((path) => path && existsSync(path));
 
 /** Runs in the page: does `steps` one after another, each once its selector is there, and writes down what it saw. */
-function drive(steps) {
+function drive(steps, activity) {
   const wait = (selector) => new Promise((done, fail) => {
     const started = Date.now();
     const look = () => document.querySelector(selector) ? done(document.querySelector(selector))
@@ -32,6 +32,13 @@ function drive(steps) {
   });
   const settle = () => new Promise((done) => setTimeout(done, 100));
   (async () => {
+    if (activity) {
+      await wait("nav .bot");
+      return [...document.querySelectorAll("nav .bot")].map((row) => ({
+        label: row.querySelector("small")?.innerText ?? "",
+        moving: row.querySelector(".face").getAnimations({ subtree: true }).length > 0,
+      }));
+    }
     for (const selector of steps) {
       (await wait(selector)).click();
       await settle();
@@ -63,12 +70,14 @@ before(async () => {
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://here");
     if (url.pathname === "/test.html") {
-      const { open, steps } = JSON.parse(url.searchParams.get("case"));
+      const { open, steps, activity } = JSON.parse(url.searchParams.get("case"));
+      const bots = activity ? activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state })) : view.bots;
+      const demo = { view: { ...view, bots, current: activity ? bots[0].id : view.current }, open };
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify({ view, open })}</script>
+        <script>window.demo = ${JSON.stringify(demo)}</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
-        <script type="module">(${drive})(${JSON.stringify(steps)})</script>`);
+        <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
     const file = join(ui, url.pathname);
     if (!file.startsWith(ui) || !existsSync(file)) return response.writeHead(404).end();
@@ -81,12 +90,13 @@ before(async () => {
 after(() => server.close());
 
 /** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
-async function run({ open = null, steps, width = 900 }) {
-  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps }))}`;
+async function run({ open = null, steps, width = 900, activity, reduced = false }) {
+  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, activity }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
     "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width},700`,
+    ...(reduced ? ["--force-prefers-reduced-motion"] : []),
     "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   const found = /<output id="result">(.*?)<\/output>/s.exec(stdout);
@@ -100,6 +110,15 @@ const other = "nav button.bot:not([aria-current])";
 const chat = { shown: [], chat: true };
 // Only skipped away from CI, where a missing browser fails instead.
 const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
+
+test("idle bots stay still and reduced motion keeps every activity label", { skip }, async () => {
+  const activity = [null, "working", "typing", "round", "waiting", "speaking"];
+  for (const reduced of [false, true]) {
+    const rows = await run({ activity, reduced });
+    assert.deepEqual(rows.map((row) => row.label), ["", "Working", "Typing", "Running Round", "Needs you", "Speaking"]);
+    assert.deepEqual(rows.map((row) => row.moving), activity.map((state) => !!state && !reduced));
+  }
+});
 
 test("the sidebar shows the picked bot's chat over Rules", { skip }, async () => {
   assert.deepEqual(await run({ open: "rules", steps: [other] }), chat);
