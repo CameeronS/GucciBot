@@ -4,6 +4,7 @@ import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
 import { Choice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice } from "./parts.js";
+import { SkillConnections } from "./skill-connections.js";
 import { VaultSettings } from "./vault.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
@@ -30,14 +31,14 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 const groups = {
   mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", mail: "Gmail", palette: "App",
-  robot: "Identity", brain: "Brain & voice", chat: "Replies", key: "Notion",
+  robot: "Identity", brain: "Brain & voice", chat: "Replies", apps: "Connect apps", key: "Notion",
 };
 
 const Heading = ({ icon, suffix = "" }) => html`
   <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}${suffix}</h3>`;
 
 function JumpTo({ page, view }) {
-  const links = page === "bot" ? ["robot", "brain", "chat", "key"]
+  const links = page === "bot" ? ["robot", "brain", "chat", "apps", "key"]
     : ["mic", "voice", "bell", view.agents && "monitor", "plug", view.mail && "mail", "palette"];
   const jump = (event) => {
     const select = event.currentTarget;
@@ -73,7 +74,8 @@ export function Settings({ view, open, speech, onClose }) {
       </div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
       <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
-        : page === "vault" ? html`<${VaultSettings} />` : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
+        : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
+        : html`<${Profile} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }
 
@@ -383,6 +385,7 @@ function Profile({ view, bot, speech }) {
           ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
         </section>
         <${Replies} bot=${bot} />
+        <${SkillConnections} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <${Notion} bot=${bot} />
       </div>
     </div>

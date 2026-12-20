@@ -1,7 +1,8 @@
-import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act } from "./app.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
+import { act, vaultGrants } from "./app.js";
 import { Dialog, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
+import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
 
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests" };
@@ -25,7 +26,7 @@ function cadence(minutes) {
   return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
 }
 
-export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
+export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClose }) {
   const { id, rounds = [], away } = bot;
   const running = (round) => view.runningRounds?.includes(round.id);
   const close = useRef();
@@ -47,7 +48,7 @@ export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
       busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} id=${id} round=${selected} agents=${view.agents}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -64,7 +65,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
-        <span>${task ? ["Unattended task", round.runner, threadAccess[round.threads]?.short].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
+        <span>${task ? ["Unattended task", round.runner, threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
       ${!away && html`<div class="round-tools">
         <button class="run-now" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
@@ -78,6 +79,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       </div>`}
     </div>
     ${task && html`<p class="selectable round-task">${task}</p>`}
+    ${round.vault && html`<${Destination} grant=${round.vault} />`}
     <div class="round-schedule">
       <${Icon} name="rounds" size=${10} /><strong>${cadence(round.minutes)}</strong>
       <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
@@ -91,7 +93,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
   </article>`;
 }
 
-function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }) {
+function RoundDialog({ id, round, agents, busy, suspended, onSettings, onVault, onClose }) {
   const runner = taskRunners[agents?.runner];
   const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
@@ -99,6 +101,19 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
   const [threads, setThreads] = useState(round?.threads ?? "none");
+  const [useVault, setUseVault] = useState(!!round?.vault);
+  const [destination, setDestination] = useState(round?.vault ?? null);
+  const [available, setAvailable] = useState(null);
+  const [vaultError, setVaultError] = useState("");
+  useEffect(() => {
+    if (!useVault || !isTask || suspended) { setAvailable(null); return; }
+    let active = true;
+    setAvailable(null);
+    setVaultError("");
+    vaultGrants(id).then((items) => { if (active) setAvailable(items); },
+      () => { if (active) setVaultError("Couldn’t open the Vault."); });
+    return () => { active = false; };
+  }, [id, useVault, isTask, suspended]);
   const [consent, setConsent] = useState(null);
   const [unit, setUnit] = useState(unitOf(round?.minutes ?? 60));
   const [amount, setAmount] = useState(String((round?.minutes ?? 60) / units[unit]));
@@ -107,8 +122,10 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
   const length = Array.from(name.trim()).length;
   const taskLength = Array.from(task.trim()).length;
   const validInterval = Number.isInteger(Number(amount)) && minutes >= 1 && minutes <= 10080;
+  const selected = available?.find((grant) => grant.id === destination?.id && grant.name === destination.name
+    && grant.url === destination.url && grant.auth === destination.auth);
   const valid = !busy && length > 0 && length <= 60 && validInterval
-    && (!isTask || (taskLength > 0 && taskLength <= 4000 && runner && consent === runner));
+    && (!isTask || (taskLength > 0 && taskLength <= 4000 && runner && consent === runner && (!useVault || selected)));
   const hint = length > 60 ? "Use up to 60 characters for the name."
     : isTask && taskLength > 4000 ? "Use up to 4,000 characters for the instructions."
     : !validInterval ? "Choose a whole number from one minute to seven days."
@@ -119,7 +136,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
-      consent: isTask ? consent : null });
+      vault: isTask && useVault ? selected : null, consent: isTask ? consent : null });
     onClose();
   };
   const remove = () => {
@@ -144,6 +161,23 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
           <${SkillInput} value=${task} runner=${runner} onChange=${change(setTask)} />
         </div>
+          <div class="round-vault">
+            <label class="round-consent"><input type="checkbox" checked=${useVault}
+              onChange=${(event) => change(setUseVault)(event.target.checked)} />Use an approved Vault destination</label>
+            ${useVault && html`<div class="round-field">
+              ${vaultError ? html`<small role="alert">${vaultError}</small>` : available === null ? html`<small>Opening Vault…</small>`
+                : html`
+                  ${destination && !selected && html`<small class="round-error" role="alert">This destination is no longer approved.</small>`}
+                  ${available.length === 0 && html`<small>Approve a destination for this bot in Settings → Vault first.</small>`}
+                  ${available.map((grant) => html`<label class="round-consent" key=${grant.id}>
+                    <input type="radio" name="destination" checked=${grant === selected} onChange=${() => change(setDestination)(grant)} />
+                    <${Destination} grant=${grant} />
+                  </label>`)}
+                  ${selected && html`<small>Before each run, the bot gets the response from this exact URL. Redirects are blocked.</small>`}
+                `}
+              ${onVault && html`<button type="button" class="link" onClick=${() => { setConsent(null); onVault(); }}>Manage destinations in Vault</button>`}
+            </div>`}
+          </div>
           <label class="round-field">T3 Code<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
             ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
@@ -163,11 +197,11 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         ${isTask && html`<div class="round-warning" id="task-warning">
           <${Icon} name="warning" size=${12} />
           <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run shell commands in GucciBot."}
+            Each run counts toward your usage. Saving grants no command permissions. Errors or approval requests stop the run and pause the round. Missed runs are skipped.${runner === "Codex" && " Codex can’t run its own shell commands in GucciBot."}
           </div>
         </div>
         ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"
-          onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.</span></label>`
+          onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.${useVault && selected && ` Use ${selected.name} for the selected GET request on each run.`}</span></label>`
           : html`<p class="round-consent" role="status">
             ${agents ? "Choose Claude Code or Codex under “Run bots with” to run tasks locally." : unavailableBuild}
             ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}

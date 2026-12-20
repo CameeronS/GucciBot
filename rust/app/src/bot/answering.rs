@@ -48,6 +48,7 @@ impl Message {
 pub(super) enum Asked {
     Deletion(Deletion),
     Rules(Proposal),
+    Skill(super::skills::Proposal),
     Round(super::rounds::Proposal),
 }
 
@@ -55,6 +56,7 @@ impl Asked {
     /// The bot that was asked to do it.
     pub fn speaker(&self) -> &str {
         match self {
+            Self::Skill(p) => &p.speaker,
             Self::Round(p) => &p.speaker,
             Self::Deletion(deletion) => &deletion.speaker,
             Self::Rules(proposal) => &proposal.speaker,
@@ -64,6 +66,7 @@ impl Asked {
     /// `rules` are the speaker's, here and below.
     fn question(&self, rules: &[Rule]) -> Vec<String> {
         match self {
+            Self::Skill(p) => vec![p.question()],
             Self::Round(p) => vec![p.question.clone()],
             Self::Deletion(deletion) => deletion.question().to_vec(),
             Self::Rules(proposal) => proposal.question(rules),
@@ -72,7 +75,7 @@ impl Asked {
 
     fn answer(&self, text: &str) -> deletion::Answer {
         match self {
-            Self::Round(_) => match text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str() {
+            Self::Skill(_) | Self::Round(_) => match text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str() {
                 "yes" | "yes please" | "yes, please" | "confirm" => deletion::Answer::Yes,
                 _ => deletion::Answer::Other,
             },
@@ -84,6 +87,7 @@ impl Asked {
     /// What it would have done, as in "Deleting Waffle".
     fn what(&self, rules: &[Rule]) -> String {
         match self {
+            Self::Skill(p) => format!("Saving /{}", p.name),
             Self::Round(p) => p.question.clone(),
             Self::Deletion(deletion) => format!("Deleting {}", deletion.names()),
             Self::Rules(proposal) => rules::doing(&proposal.change, rules),
@@ -93,7 +97,7 @@ impl Asked {
     /// What the app says to a yes, or to an answer that isn't clear.
     fn reply(&self, is_yes: bool) -> String {
         match (self, is_yes) {
-            (Self::Round(_), _) => "Okay.".into(),
+            (Self::Skill(_) | Self::Round(_), _) => "Okay.".into(),
             (Self::Deletion(deletion), true) => format!("Okay, deleting {}.", deletion.names()),
             (Self::Deletion(deletion), false) => format!("Please say yes if I should delete {}.", deletion.names()),
             (Self::Rules(proposal), true) => format!("Okay, {} that rule.", rules::verb(&proposal.change).0),
@@ -159,7 +163,7 @@ impl Bots {
             drafted_for: bot.id.clone(),
             contact: contact.clone(),
             skill: if contact.is_none() && !text.trim().starts_with("/notion ") {
-                self.typed_skill(state, text.trim())
+                self.chat_skill(state, text.trim())?
             } else {
                 None
             },
@@ -286,7 +290,7 @@ impl Bots {
         if self.answer(&message) {
             return;
         }
-        let declined = matches!(self.now().asked, Some(Asked::Round(_)))
+        let declined = matches!(self.now().asked, Some(Asked::Round(_) | Asked::Skill(_)))
             && message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
         self.call_off("The user didn't say yes.");
         if declined {
@@ -381,6 +385,9 @@ impl Bots {
                 }
             }
             let contact = if message.is_spoken() { state.view.contact.clone() } else { message.contact.clone() };
+            if contact.is_none() && (message.is_spoken() || speaker.id != message.drafted_for) {
+                message.skill = self.chat_skill(state, &message.text)?;
+            }
             let overview = state.overview.clone();
             (brain, speaker, voice, others, team, waiting, contact, overview, failed, interruption)
         };
@@ -744,7 +751,10 @@ impl Bots {
         state.view.proposed = match &asked {
             Some(Asked::Rules(proposal)) => {
                 let rules = state.view.roster.get(&proposal.speaker).map_or(&[][..], |bot| &bot.rules);
-                Some(Proposed { bot: proposal.speaker.clone(), question: proposal.question(rules).join(" ") })
+                Some(Proposed { bot: proposal.speaker.clone(), question: proposal.question(rules).join(" "), skill: None })
+            }
+            Some(Asked::Skill(p)) => {
+                Some(Proposed { bot: p.speaker.clone(), question: p.question(), skill: Some(p.body.clone()) })
             }
             _ => None,
         };
@@ -809,6 +819,18 @@ impl Bots {
     /// Does what the user said yes to.
     fn grant(self: &Rc<Self>, asked: &Asked) {
         match asked {
+            Asked::Skill(proposal) => {
+                if let Err(why) = self.save_skill(proposal) {
+                    self.report(asked, &why);
+                    self.change().view.problem = Some(why);
+                } else {
+                    self.change().add_line(
+                        Kind::Reply,
+                        &format!("Saved /{}. Type / in chat or a Round to use it.", proposal.name),
+                        vec![],
+                    );
+                }
+            }
             Asked::Round(p) => self.confirm_round(p),
             Asked::Deletion(deletion) => deletion.bots.iter().for_each(|bot| self.delete(&bot.id)),
             Asked::Rules(proposal) => {
@@ -859,13 +881,15 @@ impl Bots {
 
     /// Approve or Decline on the card in the window, which only the user can click.
     pub(super) fn answer_proposal(self: &Rc<Self>, is_yes: bool) {
-        let Some(asked @ Asked::Rules(_)) = self.now().asked.clone() else { return };
+        let Some(asked @ (Asked::Rules(_) | Asked::Skill(_))) = self.now().asked.clone() else { return };
         self.set_asked(None);
         if is_yes {
             self.change().add_line(Kind::Reply, &asked.reply(true), vec![]);
             self.grant(&asked);
         } else {
-            self.change().add_line(Kind::Reply, "Okay, I'll leave my rules as they are.", vec![]);
+            let reply =
+                if matches!(asked, Asked::Skill(_)) { "Okay, no changes." } else { "Okay, I'll leave my rules as they are." };
+            self.change().add_line(Kind::Reply, reply, vec![]);
             self.report(&asked, "The user said no.");
         }
         self.speak_up_when_quiet();

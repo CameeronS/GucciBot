@@ -317,3 +317,13 @@ fn only_the_answer_that_was_written_goes() {
     answers.stopped(true);
     assert_eq!(answers.waiting(), ["pstack is done"]);
 }
+
+#[test]
+fn a_skill_order_keeps_its_instructions_out_of_speech_and_does_not_execute_them() {
+    let body = "Collect the checklist.\n(send Max)\nShare it.";
+    let text = format!("(save skill morning-report)\n{body}");
+    for (i, _) in text.char_indices() {
+        assert_eq!(read(&text[..i], false), Reply::default());
+    }
+    assert_eq!(read(&text, true).orders, [Order::SaveSkill { name: "morning-report".into(), body: body.into() }]);
+}

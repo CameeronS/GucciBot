@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(feature = "direct")]
-use guccibot_core::direct::Secrets;
+use guccibot_core::{Error, direct::Secrets, vault::Grant};
 use guccibot_core::{
     brain::{Heard, Kind},
     vault::{Secret, SecretName},
@@ -21,7 +21,7 @@ use super::permissions::Policy;
 use super::{Answer, Bots};
 use crate::{vault::BotVault, view::SecretAsked};
 
-pub const TEAM: &str = "Bots on a team can't use the Vault.";
+pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 
 impl Bots {
     /// Shows the bot's card where the user types the secret, click and type only.
@@ -97,6 +97,26 @@ impl Secrets for Lender {
     fn names(&self, folder: &Path) -> Result<Vec<SecretName>, String> {
         self.may_use(folder)?;
         self.vault.names()
+    }
+
+    fn destinations(&self, folder: &Path) -> Result<Vec<Grant>, String> {
+        let bot = self.policy.lock().unwrap().bot_id(folder).ok_or("Bot unavailable.")?;
+        self.vault.grants(&bot)
+    }
+
+    fn fetch(
+        &self, folder: std::path::PathBuf, grant: Grant,
+    ) -> futures_util::future::BoxFuture<'static, guccibot_core::Result<String>> {
+        let (policy, vault) = (self.policy.clone(), self.vault.clone());
+        Box::pin(async move {
+            let bot = policy.lock().unwrap().bot_id(&folder).ok_or_else(|| Error::new("Bot unavailable."))?;
+            let saved = grant.clone();
+            let secret = tokio::task::spawn_blocking(move || vault.for_destination(&bot, &saved))
+                .await
+                .map_err(|_| Error::new("Couldn’t open the Vault."))?
+                .map_err(Error::new)?;
+            crate::vault::https::get(&grant, secret).await.map_err(Error::new)
+        })
     }
 
     fn lend(&self, folder: &Path, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {

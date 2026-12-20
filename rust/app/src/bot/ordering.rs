@@ -166,16 +166,28 @@ impl Bots {
                         let line = rules::written(&change);
                         let number = rules::number(&change);
                         match change.find(&this.rules_of(&speaker)) {
-                            Some(change) => proposals.push((line, change)),
+                            Some(change) => {
+                                let Some(speaker_name) = this.now().view.roster.get(&speaker).map(|bot| bot.name.clone()) else {
+                                    return;
+                                };
+                                proposals.push((line, Asked::Rules(Proposal { speaker: speaker.clone(), speaker_name, change })));
+                            }
                             None => {
                                 let reason = format!("There's no rule {}.", number.unwrap_or_default());
                                 refuse(&line, &reason, "couldn't find that rule", None);
                             }
                         }
                     }
+                    Order::SaveSkill { name, body } => {
+                        let line = format!("(save skill {name})");
+                        match this.propose_skill(speaker.clone(), name, body) {
+                            Ok(proposal) => proposals.push((line, Asked::Skill(proposal))),
+                            Err(why) => refuse(&line, &why, "couldn't save that skill", Some(WHEN_ASKED)),
+                        }
+                    }
                     Order::Secret { name, why } => {
                         let line = format!("(secret {name})");
-                        if this.now().view.roster.team_of(&speaker).is_some() {
+                        if this.now().on_team(&speaker) {
                             refuse(&line, secrets::TEAM, "can't use the Vault on a team", Some(WHEN_ASKED));
                             continue;
                         }
@@ -353,9 +365,7 @@ impl Bots {
                 );
                 tell_bot(why, true);
             }
-            let asked = if let Some((line, change)) = first {
-                let Some(speaker_name) = this.now().view.roster.get(&speaker).map(|bot| bot.name.clone()) else { return };
-                let asked = Asked::Rules(Proposal { speaker: speaker.clone(), speaker_name, change });
+            let asked = if let Some((line, asked)) = first {
                 // The rule was removed in the window meanwhile.
                 if this.question(&asked).is_empty() {
                     return refuse(&line, "That rule is gone now.", "couldn't find that rule", None);
@@ -516,6 +526,7 @@ impl Bots {
                             Err(why) => format!("It couldn't prepare an email. {why}"),
                         })
                     }
+                    Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
                     // Carried out above. The user isn't talking to a thread through this bot.
                     Order::Watch(_) | Order::Name(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_) | Order::Back => {}

@@ -43,6 +43,12 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.name === "vault-grant") {
+      return {
+        review: document.querySelector(".grant-review h3")?.textContent,
+        approved: window.demo.grants.map(({ url }) => url),
+      };
+    }
     const settings = document.querySelector(".settings");
     if (settings) {
       const tabs = [...settings.querySelectorAll('[aria-label="Settings"] label')];
@@ -71,11 +77,14 @@ before(async () => {
     const url = new URL(request.url, "http://here");
     if (url.pathname === "/test.html") {
       const { open, steps, activity } = JSON.parse(url.searchParams.get("case"));
-      const bots = activity ? activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state })) : view.bots;
-      const demo = { view: { ...view, bots, current: activity ? bots[0].id : view.current }, open };
+      const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (activity) {
+        const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
+        demo.view = { ...view, bots, current: bots[0].id };
+      }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify(demo)}</script>
+        <script>window.demo = ${JSON.stringify({ view, open, ...demo })}</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -154,3 +163,13 @@ for (const width of [400, 640, 1180]) {
     }
   });
 }
+
+test("reviewing a Vault destination grants nothing until confirmed and the user can revoke it", { skip }, async () => {
+  const steps = [".vault form .primary"];
+  const inspect = () => run({ open: "vault", steps, width: 400 });
+  assert.deepEqual(await inspect(), { review: "Always allow Potato?", approved: [] });
+  steps.push(".grant-review .primary");
+  assert.deepEqual(await inspect(), { approved: ["https://api.github.com/repos/example/mobile/issues"] });
+  steps.push(".vault .destination + button");
+  assert.deepEqual(await inspect(), { approved: [] });
+});

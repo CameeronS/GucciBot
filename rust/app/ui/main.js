@@ -38,16 +38,17 @@ function Main({ view: now, open }) {
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
-  const [settings, setSettings] = useState(["settings", "profile", "vault"].includes(open));
+  const [settingsPage, setSettings] = useState(["settings", "profile", "vault"].includes(open) ? open : null);
+  const settings = settingsPage !== null;
   // Profile actions always address the bot on the call, even when browsing another chat.
   const shown = settings ? now : view;
-  const showSettings = () => setSettings(true);
+  const showSettings = () => setSettings("settings");
   const active = settings ? "settings" : isMaking ? null : panel;
   const closePanel = () => {
     if (settings) {
       // Profile fields save on blur, including when Escape closes Settings.
       document.activeElement.blur();
-      setSettings(false);
+      setSettings(null);
       return;
     }
     document.querySelector(".rules-button.open")?.focus();
@@ -114,7 +115,6 @@ function Main({ view: now, open }) {
       const key = event.key.toLowerCase();
       if (key === "n" && event.shiftKey) view.isUsable && make();
       else if (settings) return;
-      else if (!isMaking && key === "n") view.isUsable && !caller && act("newConversation");
       else if (!isMaking && key === "o") canAttach && pickImages();
       else if (key === ",") showSettings();
       else if (key === "s" && isMac && event.ctrlKey) toggleSidebar();
@@ -159,9 +159,9 @@ function Main({ view: now, open }) {
           ${isMaking ? html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`
             : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} open=${open} suspended=${settings} onClose=${closePanel} />`
             : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
-                suspended=${settings} onSettings=${showSettings} onClose=${closePanel} />`}
+                suspended=${settings} onSettings=${showSettings} onVault=${!caller && (() => setSettings("vault"))} onClose=${closePanel} />`}
         </div>
-        ${settings && html`<${Settings} view=${now} open=${open} speech=${speech} onClose=${closePanel} />`}
+        ${settings && html`<${Settings} view=${now} open=${settingsPage} speech=${speech} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
     </div>`;
@@ -232,7 +232,6 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
         : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
         <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
-        <button class="tool compose" aria-label="New Conversation" title="New Conversation" disabled=${!view.isUsable || caller} onClick=${() => act("newConversation")}><${Icon} name="compose" size=${17} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onSwitch} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
@@ -364,7 +363,8 @@ function Line({ line, previous, pause, bot, bots }) {
   return html`<div class=${"line " + style + (same ? " same" : "")} aria-label=${mine ? "You" : note ? "Note" : bot.name}>
     ${note ? html`<${Icon} name="note" size=${13} />` : !mine && !same && html`<${Face} bot=${bot} size=${29} still />`}
     <div class=${sent ? "message sent" : "message"}>
-      ${note && name && html`<strong>${name}</strong>`}
+      ${note && name && html`<strong>${name}</strong>
+        ${Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time>`}`}
       ${images}
       ${sent && html`<button class="recipient" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>
         <${Icon} name=${open ? "down" : "chevron"} size=${14} />Sent to ${name}
@@ -374,7 +374,7 @@ function Line({ line, previous, pause, bot, bots }) {
         ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>` : html`<${Markdown} text=${line.text} />`}
       <//>`}
       <div class="message-tools">
-        ${Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`}
+        ${!(note && name) && Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`}
         ${line.text && html`<${Copy} text=${line.text} />`}
       </div>
     </div>

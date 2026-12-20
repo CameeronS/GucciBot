@@ -59,6 +59,8 @@ pub enum Order {
     /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
     /// click in the app sends it.
     Email { to: Vec<String>, subject: String, body: String },
+    /// `(save skill NAME)`: the rest of the reply is a workflow the user can approve.
+    SaveSkill { name: String, body: String },
     /// `(secret NAME: why)`: ask the user for a secret, which goes to the Vault without the bot seeing it. A name
     /// that can't be one leaves the line as it is.
     Secret { name: SecretName, why: String },
@@ -78,6 +80,7 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
         r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
+        r"|save skill (?<skill>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?",
         r"|rule (?:add (?<rule>[^()\n]+)|edit (?<edit>[0-9]+):(?<its_text>[^()\n]+)|(?<change>remove|delete|on|off) (?<number>[0-9]+))",
         r")\)\s*",
@@ -103,6 +106,12 @@ pub fn read(text: &str, is_final: bool) -> Reply {
         if let Some((order, rest)) = order(trim_spaces(line)) {
             said = rest;
             match order {
+                Order::SaveSkill { name, .. } => {
+                    if is_final {
+                        reply.orders.push(Order::SaveSkill { name, body: message(said, &lines[next..]) });
+                    }
+                    break;
+                }
                 Order::Tell(thread, _) => {
                     reply.is_passing_on = true;
                     if is_final {
@@ -214,6 +223,8 @@ fn order(line: &str) -> Option<(Order, &str)> {
     } else if let Some(to) = trimmed("email") {
         let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
         Order::Email { to, subject: String::new(), body: String::new() }
+    } else if let Some(name) = trimmed("skill") {
+        Order::SaveSkill { name, body: String::new() }
     } else if let Some(name) = trimmed("secret") {
         Order::Secret { name: SecretName::parse(&name)?, why: trimmed("why").unwrap_or_default() }
     } else if let Some(text) = trimmed("rule") {

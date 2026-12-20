@@ -60,6 +60,16 @@ async fn round_skills(app: AppHandle) -> Vec<bot::RoundSkill> {
 }
 
 #[tauri::command]
+async fn skill_connections(app: AppHandle, bot: String) -> Result<bot::Connections, String> {
+    app.state::<Bot>().skill_connections(bot).await
+}
+
+#[tauri::command]
+async fn set_skill(app: AppHandle, bot: String, name: String, on: bool) -> Result<(), String> {
+    app.state::<Bot>().set_skill(bot, name, on).await
+}
+
+#[tauri::command]
 fn open_window(app: AppHandle, what: &str) {
     windows::show_main(&app, Some(if what == "settings" { "settings" } else { "chat" }))
 }
@@ -302,6 +312,8 @@ fn main() {
             view,
             act,
             round_skills,
+            skill_connections,
+            set_skill,
             open_window,
             open_bar_menu,
             close_bar,
@@ -324,6 +336,9 @@ fn main() {
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
             vault::vault_names,
+            vault::vault_grants,
+            vault::grant_destination,
+            vault::revoke_destination,
             vault::save_secret,
             vault::forget_secret,
             vault::answer_secret,

@@ -241,14 +241,20 @@ async fn a_task_has_no_web_or_mcp_permissions_and_cannot_relay_calls() {
 
 #[tokio::test]
 async fn dropping_a_task_during_the_handshake_ends_its_program() {
-    use guccibot_core::{client::T3Client, direct::threads::Direct, provider::NewThread, rounds::Threads};
+    use guccibot_core::{
+        client::T3Client,
+        direct::threads::Direct,
+        provider::NewThread,
+        rounds::{Round, Source},
+    };
 
     let fake = Fake::new(&["! exec sleep 60"]);
     let t3 = T3Client::new(Some(env::current_exe().unwrap())).unwrap();
     let direct = Direct::new(Arc::new(fake.claude.clone()), t3, fake.folder.path());
     let model = model("claude-sonnet-5-5", None);
     let new = NewThread { folder: fake.folder.path(), title: "Max", model: &model, message: "Check it" };
-    let mut task = Box::pin(direct.run_task(new, "Check it", Threads::None, Arc::new(|_| {})));
+    let round = Round::new("Max", Source::Task("Check it".into()), 1, 0).unwrap();
+    let mut task = Box::pin(direct.run_task(new, &round, Arc::new(|_| {})));
     let started = async {
         while !fake.folder.path().join("pid").exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;

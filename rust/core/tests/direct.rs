@@ -135,7 +135,7 @@ impl Gate for Screen {
             assert!(folder.ends_with("app"), "the bot's own folder: {folder:?}");
             if let Some(title) = request.input["thread"].as_str() {
                 assert_eq!(request.input["error"], "Usage limit reached. Try again later.");
-                assert_eq!(errand, Some(Errand { instruction: "Check it", is_granted: true }));
+                assert_eq!(errand, Some(Errand { instruction: Some("Check it"), is_granted: true }));
                 return if title == "Guarded" { Screened::Ask(Some("Your rule".into())) } else { Screened::Allow };
             }
             match request.input["command"].as_str().unwrap_or_default() {
@@ -193,7 +193,10 @@ impl Setup {
         let (direct, folder) = (self.direct.clone(), self.project.clone());
         async move {
             let new = NewThread { folder: &folder, title: "Max", model: &model("opus"), message: "Check it" };
-            timeout(PATIENCE, direct.run_task(new, "Check it", threads, Arc::new(|_| {}))).await.unwrap()
+            use guccibot_core::rounds::{Round, Source};
+            let mut round = Round::new("Max", Source::Task("Check it".into()), 1, 0).unwrap();
+            round.threads = threads;
+            timeout(PATIENCE, direct.run_task(new, &round, Arc::new(|_| {}))).await.unwrap()
         }
         .boxed()
     }

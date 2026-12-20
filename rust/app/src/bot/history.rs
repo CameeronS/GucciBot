@@ -1,3 +1,5 @@
+mod reports;
+
 use std::{fs, path::PathBuf, rc::Rc};
 
 use guccibot_core::{
@@ -15,6 +17,7 @@ pub(super) struct Pages {
     read: Rc<()>,
     earlier: Option<(Rc<HistoryCursor>, Earlier)>,
     prepended: usize,
+    reports: Option<reports::Reports>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,7 +87,8 @@ impl State {
     }
 
     pub(super) fn earlier(&self) -> Option<Earlier> {
-        self.pages.get(&self.view.shown().id)?.earlier.as_ref().map(|(_, status)| *status)
+        let pages = self.pages.get(&self.view.shown().id)?;
+        pages.earlier.as_ref().map(|(_, status)| *status).or_else(|| pages.reports.as_ref()?.earlier())
     }
 }
 
@@ -157,6 +161,9 @@ impl Bots {
             let state = &mut *self.change();
             if state.view.shown().id != id {
                 return;
+            }
+            if let Some(reports) = state.pages.get_mut(&id).and_then(|pages| pages.reports.as_mut()) {
+                reports.load_earlier(&self.setup, &id, &mut state.last_line);
             }
             let Some(brain) = state.brains.get(&id).cloned() else { return };
             let Some((cursor, status)) = state.pages.get_mut(&id).and_then(|pages| pages.earlier.as_mut()) else { return };

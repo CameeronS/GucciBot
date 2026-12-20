@@ -115,6 +115,7 @@ impl State {
     }
 
     /// The bot started over. What waits for the user's click stays.
+    #[cfg(all(test, unix))]
     pub(super) fn forget_mail_talk(&mut self, bot: &str) {
         self.mailbox.latest.remove(bot);
         self.remove_cards(|card| card.bot == bot && !matches!(card.note, Note::Draft { .. }));

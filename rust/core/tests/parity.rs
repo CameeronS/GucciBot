@@ -72,6 +72,7 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Rule(change) => json!({"rule": change}),
             Order::Mail { search, ask } => json!({"mail": search, "ask": ask}),
             Order::Email { to, subject, body } => json!({"email": to, "subject": subject, "body": body}),
+            Order::SaveSkill { name, body } => json!({"skill": name, "body": body}),
             Order::Secret { name, why } => json!({"secret": name, "why": why}),
         })
         .collect();

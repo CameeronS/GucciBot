@@ -29,7 +29,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
 
   const tags = useTags({ field, bots: view.bots.filter((it) => it.id !== bot.id), isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
-  const skills = useSkills({ field, runner: contact || draft.isSending || isDictating ? null : taskRunners[view.agents?.runner] });
+  const skills = useSkills({ field, runner: contact || draft.isSending || isDictating ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
   const menus = { ...skills.field, ...(!skills.menu && tags.field), onBlur: () => { tags.field.onBlur(); skills.close(); } };
 
   // The user's own typing is in the field already, so only what the app changed goes in.
