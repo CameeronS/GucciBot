@@ -73,6 +73,9 @@ reopen GucciBot when you want to use voice.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
   Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
+- **Answer a bot's question** on the card above the message box when it asks you to choose. Click an option or press
+  its number, write your own answer, or just type or say it. A bot asks one question at a time, and the card stays
+  until you answer, even after a restart.
 
 Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. **General** has the
 voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the

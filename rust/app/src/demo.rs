@@ -3,12 +3,13 @@
 use guccibot_core::{
     orders::ThreadRef,
     overview::Contact,
+    question::Question,
     roster::{Profile, Roster},
     rules::{Author, Rule},
 };
 use serde::Serialize;
 
-use crate::view::{Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
+use crate::view::{Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 #[cfg(feature = "direct")]
 use crate::{
     gmail::Heading,
@@ -404,6 +405,32 @@ pub fn shots() -> Vec<Shot> {
     };
     shot("secret", "main", USUAL, true, None, secret());
     shot("secret-dark", "main", SMALL, false, None, secret());
+    // Potato needs a choice, and the user picks on the card or answers in words.
+    let storage = || vec![line(true, "Set up storage for the notes app."), line(false, "Happy to. Which should it use?")];
+    let asking = |text: &str, lines| {
+        let mut view = potato(rules(), lines);
+        let bot = view.roster.current().id.clone();
+        view.question = Some(Asking { bot, question: Question::parse(text).unwrap() });
+        view
+    };
+    shot(
+        "question",
+        "main",
+        USUAL,
+        true,
+        None,
+        asking("Which database should the app use? | Postgres | SQLite | Keep JSON files", storage()),
+    );
+    let checks = vec![line(true, "Get the release ready."), line(false, "Sure. I’ll run the checks you pick before I tag it.")];
+    let several = "several: Which checks should run before the release? | Unit tests | Lint | Screenshots | Load test";
+    shot("question-several-dark", "main", SMALL, false, None, asking(several, checks));
+    let mut answered = storage();
+    answered.extend([
+        line(true, "2"),
+        Line { kind: Kind::Note, ..line(false, "Answered: SQLite") },
+        line(false, "SQLite it is. I’ll add it with a first migration for the notes table."),
+    ]);
+    shot("question-answered", "main", USUAL, true, None, potato(rules(), answered));
     shot("vault-grant", "main", (820, 940), true, Some("vault"), chat());
     shot("vault", "main", (820, 800), false, Some("vault"), chat());
     shot("vault-light", "main", USUAL, true, Some("vault"), chat());
