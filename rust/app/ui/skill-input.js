@@ -1,5 +1,6 @@
-import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./preact.js";
 import { roundSkills } from "./app.js";
+import { rankSkills } from "./skill-search.js";
 import { useRoom } from "./tags.js";
 
 function leadingCommand(value) {
@@ -17,25 +18,42 @@ function commandAt({ value, selectionStart, selectionEnd }) {
   return { from, to, query: value.slice(from + 1, selectionStart).toLowerCase() };
 }
 
-function matches(skills, query) {
-  const start = [], inside = [], about = [];
-  for (const skill of skills) {
-    const name = skill.name.toLowerCase();
-    if (name.startsWith(query)) start.push(skill);
-    else if (name.includes(query)) inside.push(skill);
-    else if (skill.description.toLowerCase().includes(query)) about.push(skill);
-  }
-  return [...start, ...inside, ...about];
+const loading = { skills: [], message: "Loading skills…" };
+
+function useSkillList(runner, lookup) {
+  const [list, setList] = useState(loading);
+  useLayoutEffect(() => {
+    if (!lookup || !runner) {
+      setList(loading);
+      return;
+    }
+    let active = true, timer;
+    const refresh = async () => {
+      try {
+        const skills = await roundSkills();
+        if (active) setList({ runner, skills, message: skills.length ? null : "No skills enabled. Check Connect apps in Bot Profile." });
+      } catch {
+        if (active) setList({ runner, skills: [], message: `Couldn’t load skills for ${runner}.` });
+      }
+      if (active) timer = setTimeout(refresh, 1000);
+    };
+    if (lookup === "menu") setList(loading);
+    refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [runner, lookup]);
+  return list.runner === runner ? list : loading;
 }
 
 /** The menu of skills that opens while the user types a "/" at the start of `field`, unless there's no `runner`. It
  * works like `useTags`, and also needs a `close` when the app changes the text. */
 export function useSkills({ field, runner, chat }) {
   const menu = useRef();
-  const [command, setCommand] = useState(null), [at, choose] = useState(0);
-  const [list, setList] = useState({ skills: [] });
+  const [command, setCommand] = useState(null), [chosen, choose] = useState(null);
   const draftCommand = runner && chat && leadingCommand(chat.text);
-  const lookup = !!runner && (!!command || !!draftCommand);
+  const list = useSkillList(runner, command ? "menu" : draftCommand?.name ? "chip" : null);
   const name = draftCommand?.name.toLowerCase();
   const recognized = draftCommand && ((chat.local && draftCommand.name === "notion") || list.skills.some((skill) => skill.name === name));
   const [editing, setEditing] = useState(false);
@@ -47,25 +65,18 @@ export function useSkills({ field, runner, chat }) {
     document.addEventListener("selectionchange", move);
     return () => document.removeEventListener("selectionchange", move);
   }, [recognized, draftCommand?.from, draftCommand?.to]);
-  const rows = runner && command ? matches(list.skills, command.query) : [];
-  const open = !!runner && !!command && !(recognized && command.query === name && rows.every((skill) => skill.name === name));
+  const query = command?.query;
+  const rows = useMemo(() => query == null ? [] : rankSkills(list.skills, query), [list.skills, query]);
+  const at = Math.max(0, rows.findIndex(({ skill }) => skill.name === chosen));
+  const selected = rows[at]?.skill.name;
+  useLayoutEffect(() => choose(selected), [selected, command]);
+  const open = !!runner && !!command && !(recognized && command.query === name && rows.every(({ skill }) => skill.name === name));
   const close = () => setCommand(null);
   const read = () => {
     setCommand(runner ? commandAt(field.current) : null);
-    choose(0);
+    choose(null);
   };
   useEffect(() => void (!runner && close()), [runner]);
-  useLayoutEffect(() => {
-    if (!lookup) return;
-    let active = true;
-    choose(0);
-    setList({ skills: [], message: "Loading skills…" });
-    roundSkills().then(
-      (skills) => active && setList({ skills, message: skills.length ? null : `No skills enabled. Check Connect apps in Bot Profile.` }),
-      () => active && setList({ skills: [], message: `Couldn’t load skills for ${runner}.` }),
-    );
-    return () => { active = false; };
-  }, [lookup, runner]);
   useRoom(menu);
   useLayoutEffect(() => {
     if (open && rows.length) menu.current.children[at].scrollIntoView({ block: "nearest" });
@@ -85,9 +96,11 @@ export function useSkills({ field, runner, chat }) {
     if (!open || shiftKey || metaKey || ctrlKey || altKey || event.isComposing || event.keyCode === 229) return false;
     const step = { ArrowDown: 1, ArrowUp: -1 }[key];
     if (key === "Escape") close();
-    else if (rows.length && step) choose((at + step + rows.length) % rows.length);
-    else if (rows.length && (key === "Enter" || (key === "Tab" && chat))) insert(rows[at]);
-    else return false;
+    else if (rows.length && step) choose(rows[(at + step + rows.length) % rows.length].skill.name);
+    else if (key === "Enter" || key === "Tab") {
+      if (rows.length) insert(rows[at].skill);
+      else if (list !== loading) return false;
+    } else return false;
     event.preventDefault();
     event.stopPropagation();
     return true;
@@ -106,9 +119,9 @@ export function useSkills({ field, runner, chat }) {
     },
     menu: open && html`<div class="skill-menu" ref=${menu} id="skills" role="listbox" aria-label="Skills"
         onMouseDown=${(event) => event.preventDefault()}>
-      ${rows.length ? rows.map((skill, i) => html`<button key=${skill.name} title=${skill.description} type="button" role="option" tabindex="-1"
+      ${rows.length ? rows.map(({ skill }, i) => html`<button key=${skill.name} title=${skill.description} type="button" role="option" tabindex="-1"
           id=${`skill-${i}`} aria-selected=${i === at} onClick=${() => insert(skill)}
-          onPointerMove=${(event) => (event.movementX || event.movementY) && choose(i)}>
+          onPointerMove=${(event) => (event.movementX || event.movementY) && choose(skill.name)}>
         <strong>/${skill.name}</strong><span>${skill.description}</span>
       </button>`) : html`<div class="skill-empty" role="status">${list.message ?? "No matching skills."}</div>`}
     </div>`,
