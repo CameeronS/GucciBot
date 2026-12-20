@@ -116,14 +116,18 @@ impl BotVault {
         names.iter().map(lend).collect()
     }
 
+    fn destination_service(&self) -> String {
+        format!("{}.destinations", self.service)
+    }
+
     fn destination(&self, id: &str) -> Item {
-        let service = format!("{}.destinations", self.service);
+        let service = self.destination_service();
         Item { target: format!("{service}/{id}"), service, account: id.into() }
     }
 
     fn all(&self) -> Result<Vec<(String, Grant)>, String> {
         let mut grants = vec![];
-        for id in store::accounts(&self.destination("").service)? {
+        for id in store::accounts(&self.destination_service())? {
             if let Some(data) = store::read(&self.destination(&id))? {
                 grants.push(serde_json::from_slice(&data).map_err(|_| FAILED)?);
             }
