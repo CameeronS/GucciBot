@@ -60,6 +60,7 @@ use t3bot_core::{
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
     sync::{Conversation, Ledger},
+    vault::{Secret, SecretName},
     voices,
     watcher::{News, Watcher},
 };
@@ -338,6 +339,15 @@ impl Bot {
 
     pub fn choose_icon(&self, bot: String, file: PathBuf) {
         self.run(move |bots| bots.choose_icon(bot, file));
+    }
+
+    /// Save securely, with the value, or Cancel on a bot's card for a secret. Says why when it couldn't be saved.
+    pub fn answer_secret(
+        &self, bot: String, name: SecretName, value: Option<Secret>,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, answered) = oneshot::channel();
+        self.run(move |bots| bots.answer_secret(&bot, &name, value, done));
+        async { answered.await.unwrap_or_else(|_| Err("T3Bot is quitting.".into())) }
     }
 
     /// A picture in a message or a draft, and its type.

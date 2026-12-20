@@ -3,6 +3,9 @@
 //! a page a value.
 
 use t3bot_core::vault::{Secret, SecretName};
+use tauri::{Manager, WebviewWindow};
+
+use crate::bot::Bot;
 
 const FAILED: &str = "Couldn't reach secure storage. Check your permissions and try again.";
 /// The most Credential Manager keeps in one item.
@@ -85,6 +88,56 @@ impl Vault {
 }
 
 pub use store::{delete, read, write};
+
+/// The Vault for Settings, which demos don't have.
+fn settings_vault(window: &WebviewWindow) -> Result<Vault, String> {
+    if window.label() != "main" {
+        return Err("Open Settings to change the Vault.".into());
+    }
+    window.try_state::<Vault>().map(|vault| vault.inner().clone()).ok_or_else(|| "There's no Vault in demos.".into())
+}
+
+/// Away from the window, as the system may ask the user something first.
+async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| FAILED.to_string())?
+}
+
+#[tauri::command]
+pub async fn vault_names(window: WebviewWindow) -> Result<Vec<SecretName>, String> {
+    let vault = settings_vault(&window)?;
+    away(move || vault.names()).await
+}
+
+/// Adds a secret or replaces one, and returns what's there now. No command gives a value back.
+#[tauri::command]
+pub async fn save_secret(window: WebviewWindow, name: SecretName, value: String) -> Result<Vec<SecretName>, String> {
+    let (vault, value) = (settings_vault(&window)?, Secret::new(value));
+    away(move || {
+        vault.save(&name, &value)?;
+        log::info!("Saved the secret {name} in the Vault");
+        vault.names()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn forget_secret(window: WebviewWindow, name: SecretName) -> Result<Vec<SecretName>, String> {
+    let vault = settings_vault(&window)?;
+    away(move || {
+        vault.forget(&name)?;
+        log::info!("Forgot the secret {name}");
+        vault.names()
+    })
+    .await
+}
+
+/// Save securely or Cancel on the card in a bot's chat. Cancel has no value.
+#[tauri::command]
+pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName, value: Option<String>) -> Result<(), String> {
+    let bots = window.try_state::<Bot>().ok_or("T3Bot isn't ready yet.")?;
+    let answered = bots.answer_secret(bot, name, value.map(Secret::new));
+    answered.await
+}
 
 #[cfg(target_os = "macos")]
 mod store {

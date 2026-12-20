@@ -12,6 +12,7 @@ import { Proposal, Rules, RulesButton } from "./rules.js";
 import { Rounds } from "./rounds.js";
 import { Settings } from "./settings.js";
 import { Tagged } from "./tags.js";
+import { SecretCard } from "./vault.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
 
@@ -139,6 +140,7 @@ function Main({ view: now, open }) {
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
+          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
           ${isBroken && isDirect(view) ? html`<div class="try">
               <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>

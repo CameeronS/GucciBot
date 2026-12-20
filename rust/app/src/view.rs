@@ -16,6 +16,7 @@ use t3bot_core::{
     roster::{Appearance, Profile, Roster},
     rules::{Kind as RuleKind, Rule},
     speed::Speed,
+    vault::SecretName,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -171,6 +172,14 @@ pub struct Proposed {
     pub question: String,
 }
 
+/// A secret a bot asked for, while its card waits for the user to type it. The value never comes here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SecretAsked {
+    pub bot: String,
+    pub name: SecretName,
+    pub why: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
@@ -304,6 +313,7 @@ pub struct View {
     /// How many replies each bot wrote, by bot.
     pub replies: BTreeMap<String, Replies>,
     pub proposed: Option<Proposed>,
+    pub secret: Option<SecretAsked>,
     /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
     pub is_looking: bool,
 }
@@ -381,6 +391,7 @@ impl View {
             alerts: Alerts::default(),
             replies: BTreeMap::new(),
             proposed: None,
+            secret: None,
             is_looking: false,
         }
     }
@@ -615,7 +626,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 43 } else { 42 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 44 } else { 43 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -660,6 +671,7 @@ impl Serialize for View {
         view.serialize_field("agents", &self.agents)?;
         view.serialize_field("alerts", &self.alerts)?;
         view.serialize_field("proposed", &self.proposed)?;
+        view.serialize_field("secret", &self.secret)?;
         view.end()
     }
 }
