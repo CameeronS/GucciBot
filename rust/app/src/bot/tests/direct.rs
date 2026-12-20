@@ -1380,7 +1380,7 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
     let token = SecretName::parse("TOKEN").unwrap();
     world.vault.save(&token, &Secret::new(FAKE.into())).unwrap();
     let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
-    judge(world, "allow", None, None);
+    judge(world, "ask", None, None);
     world.act(Act::SaveRound {
         id: "first".into(),
         round: None,
@@ -1467,6 +1467,11 @@ async fn a_vault_grant_cannot_move_or_change_and_never_allow_wins() {
     let mut changed = grant.clone();
     changed.url.push_str("?extra=true");
     assert!(world.vault.for_destination("first", &changed).is_err());
+    world.act(Act::AddRule { id: "first".into(), text: "Ask before using a secret".into() });
+    judge(&world, "allow", Some(1), None);
+    assert!(run_again(&world, &round.id, "Ask before using a secret").await.paused);
+    judge(&world, "block", None, None);
+    assert!(run_again(&world, &round.id, "It only makes an empty file.").await.paused);
     world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
     assert!(run_again(&world, &round.id, "Settings → Computer").await.paused);
     let mut settings = saved(&world);

@@ -105,8 +105,14 @@ impl Gate for Screen {
                 }
             };
             let Facts { mut choices, ref rules, ref latest } = facts;
-            if errand.is_some_and(|errand| errand.is_granted) && choices.computer == Computer::AskEveryTime {
-                choices.computer = Computer::AlwaysAllow;
+            if errand.is_some_and(|errand| errand.is_granted) {
+                if request.tool == RUN_WITH_SECRETS {
+                    // The check normally asks about credentials. This exact destination already has the
+                    // user's approval. A block, an Ask first rule or a failed check still stops the Round.
+                    choices.allowed = true;
+                } else if choices.computer == Computer::AskEveryTime {
+                    choices.computer = Computer::AlwaysAllow;
+                }
             }
             let mut judgment = None;
             if choices.needs_check() {
