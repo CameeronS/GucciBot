@@ -399,6 +399,7 @@ pub struct View {
     /// The thread the user's words go to, or none when they're talking to the bot itself.
     pub contact: Option<Contact>,
     pub contacts: Vec<Contact>,
+    pub local_projects: Vec<String>,
     /// The ones to choose from. Older models are left out, unless one is in use.
     pub models: Vec<Model>,
     pub model: String,
@@ -494,6 +495,7 @@ impl View {
             draft: Draft::default(),
             contact: None,
             contacts: vec![],
+            local_projects: vec![],
             models: vec![],
             model: String::new(),
             voices: vec![],
@@ -804,7 +806,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 50 } else { 47 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 51 } else { 48 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -826,6 +828,7 @@ impl Serialize for View {
         view.serialize_field("current", &self.roster.current().id)?;
         view.serialize_field("draft", &self.draft)?;
         view.serialize_field("contact", &self.contact.as_ref().map(Person::from))?;
+        view.serialize_field("localProjects", &self.local_projects)?;
         view.serialize_field("contacts", &self.contacts.iter().map(Person::from).collect::<Vec<_>>())?;
         view.serialize_field("models", &self.models)?;
         view.serialize_field("model", &self.model)?;

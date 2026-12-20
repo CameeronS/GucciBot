@@ -22,7 +22,8 @@ const units = { minute: 1, hour: 60, day: 1440 };
 const unitOf = (minutes) => minutes % 1440 === 0 ? "day" : minutes % 60 === 0 ? "hour" : "minute";
 const plural = (unit, count) => count === 1 ? unit : `${unit}s`;
 
-function cadence(minutes) {
+function cadence({ minutes, weekday }) {
+  if (weekday) return `Every ${weekday} at 9:00 AM`;
   const unit = unitOf(minutes), count = minutes / units[unit];
   return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
 }
@@ -83,7 +84,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
     ${task && html`<p class="selectable round-task">${task}</p>`}
     ${round.vault && html`<${Destination} grant=${round.vault} />`}
     <div class="round-schedule">
-      <${Icon} name="rounds" size=${10} /><strong>${cadence(round.minutes)}</strong>
+      <${Icon} name="rounds" size=${10} /><strong>${cadence(round)}</strong>
       <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
     </div>
     ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
@@ -117,7 +118,7 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
       () => { if (active) setVaultError("Couldn’t open the Vault."); });
     return () => { active = false; };
   }, [id, useVault, isTask, suspended]);
-  const [consent, setConsent] = useState(null);
+  const mode = access.computer ?? inherited;
   const [unit, setUnit] = useState(unitOf(round?.minutes ?? 60));
   const [amount, setAmount] = useState(String((round?.minutes ?? 60) / units[unit]));
   if (suspended) return null;
@@ -131,11 +132,12 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
   const validFolder = !folder || (navigator.platform.startsWith("Win")
     ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder) : folder.startsWith("/"));
   const valid = !busy && length > 0 && length <= 60 && validInterval
-    && (!isTask || (validFolder && taskLength > 0 && taskLength <= 4000 && runner && consent === runner && (!useVault || selected)));
+    && (!isTask || (validFolder && taskLength > 0 && taskLength <= 4000 && runner && (!useVault || selected)));
   const hint = length > 60 ? "Use up to 60 characters for the name."
     : isTask && taskLength > 4000 ? "Use up to 4,000 characters for the instructions."
     : !validInterval ? "Choose a whole number from one minute to seven days."
-    : isTask && minutes < 1440 ? `Up to ${Math.ceil(1440 / minutes).toLocaleString()} runs per day` : "";
+    : isTask && round?.weekday && minutes === round.minutes ? `${round.weekday} at 9:00 AM`
+    : isTask && minutes < 1440 ? `Up to ${Math.ceil(1440 / minutes).toLocaleString()} runs/day` : "";
   const title = removing ? "Delete Round?" : round ? "Edit Round" : "Add Round";
   const save = (event) => {
     event.preventDefault();
@@ -143,88 +145,96 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
       access: isTask ? { ...access, folder } : defaultAccess,
-      vault: isTask && useVault ? selected : null, consent: isTask ? consent : null });
+      vault: isTask && useVault ? selected : null, consent: isTask ? runner : null });
     onClose();
   };
   const remove = () => {
     act("removeRound", { id, round: round.id });
     onClose();
   };
-  const change = (set) => (value) => {
-    setConsent(null);
-    set(value);
-  };
-  const updateAccess = (patch) => change(setAccess)({ ...access, ...patch });
-  const field = (set) => (event) => change(set)(event.target.value);
+  const updateAccess = (patch) => setAccess({ ...access, ...patch });
+  const field = (set) => (event) => set(event.target.value);
   const cancel = removing ? () => setRemoving(false) : onClose;
   return html`<${Dialog} label=${title} onClose=${cancel}>
-    <form class="round-editor" onSubmit=${save}>
+    <form class="round-editor" onSubmit=${isTask ? (event) => event.preventDefault() : save}>
       <h3>${title}</h3>
       ${removing ? html`<p>“${round.name}” will stop running. This can’t be undone.</p>` : html`
         <div class="tabs" role="radiogroup" aria-label="Round type">
-          <label><input type="radio" name="type" checked=${!isTask} onChange=${() => change(setIsTask)(false)} /><span><${Icon} name="activity" size=${10} />Read-only check</span></label>
-          <label><input type="radio" name="type" checked=${isTask} onChange=${() => change(setIsTask)(true)} /><span><${Icon} name="task" size=${10} />Task or skill</span></label>
+          <label><input type="radio" name="type" checked=${!isTask} onChange=${() => setIsTask(false)} /><span><${Icon} name="activity" size=${10} />Read-only check</span></label>
+          <label><input type="radio" name="type" checked=${isTask} onChange=${() => setIsTask(true)} /><span><${Icon} name="task" size=${10} />Task or skill</span></label>
         </div>
-        <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Disk space" : "Morning check"} onInput=${field(setName)} required /></label>
+        <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Morning briefing" : "Morning check"} onInput=${field(setName)} required /></label>
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
-          <${SkillInput} value=${task} runner=${runner} onChange=${change(setTask)} />
-        </div>
-          ${agents && html`<div class="task-access">
-            <${ComputerChoice} label="Task permissions" agents=${agents} computer=${access.computer}
-              inherit=${{ from: "bot", mode: inherited }} onChange=${(computer) => updateAccess({ computer })} />
-            <label class="round-field">Starting folder (optional)
-              <input value=${access.folder ?? ""} placeholder="Absolute path" onInput=${(event) => updateAccess({ folder: event.target.value })} />
-            </label>
-            ${!validFolder && html`<small class="round-error" role="alert">Enter an absolute path.</small>`}
-            <small>Managed commands start here and can still access other folders.</small>
-            <label class="round-consent"><input type="checkbox" checked=${access.publish}
-              onChange=${(event) => updateAccess({ publish: event.target.checked })} />Allow recognized publishing commands without approval</label>
-            <small>Read-only and Ask first rules still apply. GucciBot may miss some publishing commands.</small>
-            <label class="round-consent"><input type="checkbox" checked=${access.skipApproval}
-              onChange=${(event) => updateAccess({ skipApproval: event.target.checked })} />Stop the run if approval is needed</label>
-          </div>`}
-          <div class="round-vault">
-            <label class="round-consent"><input type="checkbox" checked=${useVault}
-              onChange=${(event) => change(setUseVault)(event.target.checked)} />Use an approved Vault destination</label>
-            ${useVault && html`<div class="round-field">
-              ${vaultError ? html`<small role="alert">${vaultError}</small>` : available === null ? html`<small>Opening Vault…</small>`
-                : html`
-                  ${destination && !selected && html`<small class="round-error" role="alert">This destination is no longer approved.</small>`}
-                  ${available.length === 0 && html`<small>Approve a destination for this bot in Settings → Vault first.</small>`}
-                  ${available.map((grant) => html`<label class="round-consent" key=${grant.id}>
-                    <input type="radio" name="destination" checked=${grant === selected} onChange=${() => change(setDestination)(grant)} />
-                    <${Destination} grant=${grant} />
-                  </label>`)}
-                  ${selected && html`<small>Before each run, the bot gets the response from this exact URL. Redirects are blocked.</small>`}
-                `}
-              ${onVault && html`<button type="button" class="link" onClick=${() => { setConsent(null); onVault(); }}>Manage destinations in Vault</button>`}
-            </div>`}
-          </div>
-          <label class="round-field">T3 Code<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
-            ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
-          </select><${Icon} name="down" size=${10} /></span></label>
-          ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex or Antigravity."}</small>`}` : html`
+          <${SkillInput} value=${task} runner=${runner} onChange=${setTask} />
+        </div>` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
           </select><${Icon} name="down" size=${10} /></span></label>
           ${check === "usage" && html`<small>Alerts you when a Claude or Codex limit has 10% or less left. Uses the latest report T3 Code saved on this computer.</small>`}
           ${check === "pullRequests" && html`<small>Checks GitHub PRs linked to threads this bot started. Requires a direct T3 Code connection and signed-in GitHub CLI.</small>`}`}
         <div class="round-interval">
-          <label for="round-count">Every</label>
+          <label for="round-count">Repeat every</label>
           <input id="round-count" type="number" value=${amount} min="1" max=${10080 / units[unit]} required onInput=${field(setAmount)} />
           <span class="round-choice"><select aria-label="Interval unit" value=${unit} onChange=${field(setUnit)}>
             ${Object.keys(units).map((u) => html`<option value=${u}>${plural(u, Number(amount))}</option>`)}
           </select><${Icon} name="down" size=${10} /></span>
           <small role="status">${hint}</small>
         </div>
-        ${isTask && html`<div class="round-warning" id="task-warning">
-          <${Icon} name="warning" size=${12} />
-          <div><strong>Tasks can change or delete files unattended.</strong>
-            Each run counts toward your usage. ${!access.skipApproval && "If a command needs your OK, the round waits up to an hour. "}Errors pause the round. Missed runs are skipped.
+        ${isTask && html`<details class="round-advanced">
+          <summary><${Icon} name="sliders" size=${12} />Advanced settings<${Icon} name="down" size=${10} /></summary>
+          <div class="round-options">
+            ${agents && html`<div class="task-access">
+              <${ComputerChoice} label="Task permissions" agents=${agents} computer=${access.computer}
+                inherit=${{ from: "bot", mode: inherited }} onChange=${(computer) => updateAccess({ computer })} />
+              <label class="round-field">Starting folder (optional)
+                <input value=${access.folder ?? ""} placeholder="Absolute path" onInput=${(event) => updateAccess({ folder: event.target.value })} />
+              </label>
+              ${!validFolder && html`<small class="round-error" role="alert">Enter an absolute path.</small>`}
+              <small>Managed commands start here and can still access other folders.</small>
+              <label class="round-consent"><input type="checkbox" checked=${access.publish}
+                onChange=${(event) => updateAccess({ publish: event.target.checked })} />Allow publishing without approval</label>
+              <small>Applies to recognized commands. Read-only and Ask first rules still apply.</small>
+              <label class="round-consent"><input type="checkbox" checked=${access.skipApproval}
+                onChange=${(event) => updateAccess({ skipApproval: event.target.checked })} />Stop if approval is needed</label>
+              <small>Otherwise, the run waits up to an hour for you.</small>
+            </div>`}
+            <div class="round-vault">
+              <label class="round-consent"><input type="checkbox" checked=${useVault}
+                onChange=${(event) => setUseVault(event.target.checked)} />Fetch data from Vault</label>
+              ${useVault && html`<div class="round-field">
+                ${vaultError ? html`<small role="alert">${vaultError}</small>` : available === null ? html`<small>Opening Vault…</small>`
+                  : html`
+                    ${destination && !selected && html`<small class="round-error" role="alert">This destination is no longer approved.</small>`}
+                    ${available.length === 0 && html`<small>Approve a destination for this bot in Settings → Vault first.</small>`}
+                    ${available.map((grant) => html`<label class="round-consent" key=${grant.id}>
+                      <input type="radio" name="destination" checked=${grant === selected} onChange=${() => setDestination(grant)} />
+                      <${Destination} grant=${grant} />
+                    </label>`)}
+                    ${selected && html`<small>Before each run, the bot gets the response from this exact URL. Redirects are blocked.</small>`}
+                  `}
+                ${onVault && html`<button type="button" class="link" onClick=${onVault}>Manage destinations in Vault</button>`}
+              </div>`}
+            </div>
+            <label class="round-field">T3 Code threads<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
+              ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
+            </select><${Icon} name="down" size=${10} /></span></label>
+            ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex or Antigravity."}</small>`}
           </div>
-        </div>
-        ${runner ? html`<label class="round-consent"><input type="checkbox" required checked=${consent === runner} aria-describedby="task-warning"
-          onChange=${(event) => setConsent(event.target.checked ? runner : null)} /><span>Allow unattended runs with local ${runner}${threadAccess[threads].can && ` that can ${threadAccess[threads].can}`}.${useVault && selected && ` Use ${selected.name} for the selected GET request on each run.`}</span></label>`
+        </details>
+        ${!validFolder && html`<small class="round-error advanced-error" role="alert">Check the starting folder in Advanced settings.</small>`}
+        ${useVault && vaultError && html`<small class="round-error advanced-error" role="alert">${vaultError}</small>`}
+        ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">Select a Vault destination in Advanced settings.</small>`}
+        ${runner ? html`<div class="round-summary" id="round-summary">
+          <div>Runs automatically with <strong>${runner}</strong> · ${computerName(mode)}${!access.computer && " (from bot)"}</div>
+          ${mode === "fullAccess" && html`<strong class="round-risk">Commands can change or delete files without asking.</strong>`}
+          ${mode === "autoAcceptEdits" && html`<strong class="round-risk">File edits can run without approval.</strong>`}
+          ${mode === "alwaysAllow" && html`<strong class="round-risk">A model can approve commands that change or delete files.</strong>`}
+          ${access.publish && mode !== "neverAllow" && html`<strong class="round-risk">Publishing can run without approval.</strong>`}
+          ${threads !== "none" && html`<div>Can ${threadAccess[threads].can}.</div>`}
+          ${selected && useVault && html`<div>Fetches ${selected.name} from Vault before each run.</div>`}
+          ${folder && html`<div>Starts in ${folder}</div>`}
+          ${access.skipApproval && html`<div>Stops if approval is needed.</div>`}
+        </div>`
           : html`<p class="round-consent" role="status">
             ${agents ? "Choose Claude Code, Codex or Gemini (Antigravity) under “Run bots with” to run tasks locally." : unavailableBuild}
             ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}
@@ -234,7 +244,8 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
         ${round && !removing && html`<button type="button" class="remove-round" disabled=${busy} onClick=${() => setRemoving(true)}>Delete Round</button>`}
         <button type="button" class="push" onClick=${cancel}>Cancel</button>
         ${removing ? html`<button type="button" class="push danger" disabled=${busy} onClick=${remove}>Delete Round</button>`
-          : html`<button class="push default" disabled=${!valid}>${round ? "Save Changes" : "Add Round"}</button>`}
+          : html`<button type=${isTask ? "button" : "submit"} onClick=${isTask ? save : null} aria-describedby=${isTask && runner ? "round-summary" : null}
+              class="push default" disabled=${!valid}>${round ? "Save Changes" : isTask ? "Schedule Round" : "Add Round"}</button>`}
       </div>
     </form>
   </${Dialog}>`;

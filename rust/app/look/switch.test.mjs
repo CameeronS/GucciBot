@@ -41,6 +41,16 @@ function drive(steps, activity) {
       const press = (key) => !field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
       const selected = () => document.getElementById(field.getAttribute("aria-activedescendant"))?.querySelector("strong").textContent;
       const options = () => [...document.querySelectorAll("#skills strong")].map((row) => row.textContent);
+      if (steps[0] === "weekly") {
+        type("Every Sunday, run /pot");
+        await wait('#skills [aria-selected="true"]');
+        press("Tab");
+        type("on ");
+        type("@");
+        const project = await wait('[aria-label="Projects"] [aria-selected="true"]');
+        press("Enter");
+        return { project: project.innerText, text: field.value, sent: actions.includes("submit") };
+      }
       if (steps[0] === "rank") {
         window.demo.skills = ["catz", "c-a-t", "ctat", "xycat", "a-cat", "caty", "cat"].map((name) => ({ name, description: "" }));
         window.demo.skills.push({ name: "literal", description: "Cat" }, { name: "unrelated", description: "Check a task" });
@@ -122,13 +132,28 @@ function drive(steps, activity) {
         await choose(select, "");
         return { actions: actions.filter((a) => a.name === "chooseBotComputer"), history: document.querySelector('[aria-label="Round history"]').innerText };
       }
+      if (window.demo.open === "roundAdd") {
+        (await wait(".round-editor .tabs label:last-child")).click();
+        await settle();
+        for (const [selector, value] of [[".round-field input", "Find news"], ["#round-task", "/nyhetskollen"]]) {
+          const field = await wait(selector);
+          field.value = value;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          await settle();
+        }
+        const button = document.querySelector(".round-actions .default");
+        button.click();
+        const saved = actions.find((a) => a.name === "saveRound")?.data;
+        return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, access: saved?.access };
+      }
+      const advanced = await wait(".round-advanced summary");
       const mode = await wait(".task-access select");
-      const initial = mode.value;
-      const consent = await wait(".round-consent input[required]");
-      consent.click();
+      const cadence = document.querySelector(".round-interval small").innerText;
+      const collapsed = !document.querySelector("dialog").innerText.includes("Starting folder");
+      advanced.click();
       await settle();
+      const initial = mode.value;
       await choose(mode, "autoAcceptEdits");
-      const reset = !consent.checked;
       const folder = document.querySelector(".task-access input");
       folder.value = navigator.platform.startsWith("Win") ? "C:/work" : "/work";
       folder.dispatchEvent(new Event("input", { bubbles: true }));
@@ -137,12 +162,13 @@ function drive(steps, activity) {
         box.click();
         await settle();
       }
-      consent.click();
+      advanced.click();
       await settle();
       const sheet = document.querySelector("dialog");
       const overflow = sheet.scrollWidth > sheet.clientWidth;
       document.querySelector(".round-actions .default").click();
-      return { initial, reset, overflow, access: actions.find((a) => a.name === "saveRound")?.data.access };
+      const saved = actions.find((a) => a.name === "saveRound")?.data;
+      return { initial, cadence, collapsed, overflow, consent: saved?.consent, access: saved?.access };
     }
     if (activity) {
       await wait("nav .bot");
@@ -181,7 +207,7 @@ function drive(steps, activity) {
       return document.querySelector("#settings-apps").parentElement.innerText;
     }
     if (window.demo.open === "roundAdd") {
-      return (await wait(".round-consent input[required]")).parentElement.innerText;
+      return (await wait(".round-editor")).innerText;
     }
     const settings = document.querySelector(".settings");
     if (settings) {
@@ -215,6 +241,7 @@ before(async () => {
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
       if (open === "skills") {
         demo.name = "skills";
+        demo.view = { ...view, localProjects: ["GucciBot", "My project"] };
         demo.open = null;
         demo.skills = [{ name: "poteto-mode", description: "Review a change" }];
       }
@@ -226,7 +253,7 @@ before(async () => {
         demo.view.roundHistory = [{ when: "2026-03-26T14:00:00Z", task: "Check disk", result: "Space available" }];
         const bot = demo.view.bots.find((bot) => bot.id === view.current);
         bot.rounds = [{ id: "sample", name: "Check disk", source: { task: "Check disk space" }, runner: "Codex",
-          next: 10000, minutes: 60, access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
+          next: 10000, minutes: 10080, weekday: "Sunday", access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
       }
       if (open?.live) {
         demo.name = "live";
@@ -289,6 +316,12 @@ const other = "nav button.bot:not([aria-current])";
 const chat = { shown: [], chat: true };
 // Only skipped away from CI, where a missing browser fails instead.
 const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
+
+test("weekly requests complete the skill and project without submitting", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["weekly"] }), {
+    project: "GucciBot", text: "Every Sunday, run /poteto-mode on @GucciBot ", sent: false,
+  });
+});
 
 test("Tab completes a chat skill and typed commands show the same chip", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: [] }), {
@@ -398,13 +431,15 @@ test("the chat animates the selected bot's custom icon and keeps the sidebar sep
   assert.equal(seen.chatAnimationsOutsideRow, 0);
 });
 
-test("Gemini appears in Settings and asks for Antigravity consent on scheduled tasks", { skip }, async () => {
+test("Gemini appears in Settings and names Antigravity on scheduled tasks", { skip }, async () => {
   const runner = "antigravity";
   const settings = await run({ open: "settings", runner, steps: [], width: 400 });
   assert.equal(settings.runner, "Gemini (Antigravity)");
   assert.equal(settings.overflow, false);
-  const consent = await run({ open: "roundAdd", runner, steps: ['.round-editor [aria-label="Round type"] label:last-child'] });
-  assert.match(consent, /Allow unattended runs with local Antigravity/);
+  const editor = await run({ open: "roundAdd", runner, steps: ['.round-editor [aria-label="Round type"] label:last-child'] });
+  assert.match(editor, /Runs automatically with Antigravity/);
+  assert.match(editor, /Schedule Round/);
+  assert.doesNotMatch(editor, /Starting folder/);
 });
 
 test("Rules shows Round reports and can set or clear a bot override", { skip }, async () => {
@@ -413,9 +448,16 @@ test("Rules shows Round reports and can set or clear a bot override", { skip }, 
   assert.deepEqual(actions, ["alwaysAllow", null].map((computer) => ({ name: "chooseBotComputer", data: { id: view.current, computer } })));
 });
 
-test("editing Round permissions resets consent and saves task access", { skip }, async () => {
+test("Schedule Round confirms the runner and inherits bot permissions without opening Advanced", { skip }, async () => {
+  assert.deepEqual(await run({ open: { permissions: "roundAdd" } }), {
+    label: "Schedule Round", task: "/nyhetskollen", consent: "Codex",
+    access: { computer: null, folder: null, publish: false, skipApproval: false },
+  });
+});
+
+test("editing Round permissions preserves access when advanced settings close", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundEdit" }, width: 400 }), {
-    initial: "neverAllow", reset: true, overflow: false,
+    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, consent: "Codex",
     access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true },
   });
 });

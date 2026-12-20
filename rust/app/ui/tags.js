@@ -113,7 +113,8 @@ export function useTags({ field, bots, isOff, first }) {
     // Takes a space that's there already along, so the caret ends up after it.
     input.setSelectionRange(tag.from, tag.to + (next === " " ? 1 : 0));
     // Typed in, so Undo takes it back.
-    document.execCommand("insertText", false, `@${bot.name}${next === "\n" ? "" : " "}`);
+    const name = bot.project && /\s/.test(bot.name) ? `"${bot.name}"` : bot.name;
+    document.execCommand("insertText", false, `@${name}${next === "\n" ? "" : " "}`);
     // Last, since "@Scout " could still become "@Scout Two".
     close();
   };
@@ -159,10 +160,10 @@ function TagMenu({ rows, at, onSelect, onInsert }) {
   // It opens upwards, over the conversation, and scrolls when there's little room.
   useRoom(place);
   useLayoutEffect(() => place.current.children[at].scrollIntoView({ block: "nearest" }), [at, rows.length]);
-  return html`<div class="tags" id="tags" role="listbox" aria-label="Bots" ref=${place}>
+  return html`<div class="tags" id="tags" role="listbox" aria-label=${rows[0].project ? "Projects" : "Bots"} ref=${place}>
     ${rows.map((bot, i) => html`<button key=${bot.id} id=${`tag-${bot.id}`} type="button" role="option" tabindex="-1" aria-selected=${i === at}
         onPointerMove=${(event) => hover(event, i)} onClick=${() => onInsert(bot)}>
-      <${Face} bot=${bot} size=${20} still /><span>${bot.name}</span>${bot.job && html`<small>${bot.job}</small>`}
+      ${bot.project ? html`<${Icon} name="folder" size=${13} />` : html`<${Face} bot=${bot} size=${20} still />`}<span>${bot.name}</span>${bot.job && html`<small>${bot.job}</small>`}
     </button>`)}
   </div>`;
 }

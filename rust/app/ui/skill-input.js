@@ -3,6 +3,13 @@ import { roundSkills } from "./app.js";
 import { rankSkills } from "./skill-search.js";
 import { useRoom } from "./tags.js";
 
+const weeklyRun = /^\s*every\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+run\s+/i;
+
+export function projectMention(text) {
+  const prefix = weeklyRun.exec(text);
+  return !!prefix && /^\/[\w-]+\s+on\s+@[^@\n]*$/i.test(text.slice(prefix[0].length));
+}
+
 function leadingCommand(value) {
   const found = /^\s*\/[\w-]*(?=\s|$)/.exec(value);
   if (!found) return null;
@@ -11,9 +18,10 @@ function leadingCommand(value) {
 }
 
 function commandAt({ value, selectionStart, selectionEnd }) {
-  const command = leadingCommand(value);
+  const offset = weeklyRun.exec(value)?.[0].length ?? 0;
+  const command = leadingCommand(value.slice(offset));
   if (!command || selectionStart !== selectionEnd) return null;
-  const { from, to } = command;
+  const from = command.from + offset, to = command.to + offset;
   if (selectionStart <= from || selectionStart > to) return null;
   return { from, to, query: value.slice(from + 1, selectionStart).toLowerCase() };
 }

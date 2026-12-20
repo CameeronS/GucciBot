@@ -28,6 +28,32 @@ struct Project {
     favicon_path: Option<String>,
 }
 
+/// Resolve a project on this computer without opening a thread. Check all pages before choosing a folder.
+pub async fn project_folder(connection: &T3Connection, name: &str) -> Result<String> {
+    let mut folder = None;
+    let mut cursor = Some(0);
+    while let Some(from) = cursor {
+        let page: Projects = connection.call("t3_project_list", json!({"limit": 100, "cursor": from})).await?;
+        for project in page.projects {
+            let path = Path::new(&project.workspace_root);
+            let title = project.title.as_deref().or_else(|| path.file_name()?.to_str());
+            if place::is_own(&project.workspace_root) || !title.is_some_and(|t| t.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            if folder.as_ref().is_some_and(|other| other != &project.workspace_root) {
+                return Err(crate::Error::new(format!(
+                    "More than one local project is named @{name}. Give them distinct titles in T3 Code."
+                )));
+            }
+            folder = Some(project.workspace_root);
+        }
+        cursor = page.next_cursor.filter(|next| *next > from);
+    }
+    folder.ok_or_else(|| {
+        crate::Error::new(format!("I couldn’t find @{name} on this computer. Use the project title from T3 Code."))
+    })
+}
+
 #[derive(Deserialize)]
 struct Made {
     id: String,

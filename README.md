@@ -92,9 +92,9 @@ under **Settings → General → Run bots with**. Open **Rounds → Add Round �
 
 GucciBot must be running and the computer awake. Tasks skip missed runs. When a command needs
 approval, the Round waits up to an hour for your click unless you choose to stop instead.
-For a trusted task, choose **Full access** under **Task permissions**. This can run arbitrary scripts
+For a trusted task, choose **Full access** under **Advanced settings → Task permissions**. This can run arbitrary scripts
 as your user. Recognized publishing commands require a separate opt-in for that Round.
-Under **T3 Code**, let the task read your threads, or also continue ones that stopped because
+Under **Advanced settings → T3 Code threads**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
 For an authenticated feed, open **Settings → Vault**, save the key and approve an exact HTTPS destination for
 this bot. Choose it in the Round. You can revoke it in the same place. Commands that use Vault secrets still ask every time.

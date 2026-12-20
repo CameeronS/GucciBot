@@ -248,6 +248,20 @@ impl Overview {
         Ok((threads, projects.map(|found| found.projects)))
     }
 
+    pub fn local_project_names(&self) -> Vec<String> {
+        let known = self.known.lock().unwrap();
+        let Some(local) = known.states.get(&known.machines[0].name) else { return vec![] };
+        let mut names: Vec<_> = local
+            .projects
+            .iter()
+            .filter(|p| !p.is_own() && p.workspace_root.is_some() && !p.title.is_empty() && !p.title.contains(['@', '"', '\n']))
+            .map(|p| p.title.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub fn contacts(&self) -> Vec<Contact> {
         let known = self.known.lock().unwrap();
         let mut all = vec![];
