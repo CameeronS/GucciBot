@@ -1,0 +1,107 @@
+// Picking a bot in the sidebar or the bot menu shows its chat, whatever was open over the last one.
+// Runs the real pages in a headless Chrome or Edge, as in `look.sh` but without the app: `node --test app/look/switch.test.mjs`.
+// Set CHROME to the browser's path if it isn't found.
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const ui = fileURLToPath(new URL("../ui/", import.meta.url));
+const view = JSON.parse(readFileSync(new URL("two-bots.json", import.meta.url)));
+const types = { ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
+
+const browser = [
+  process.env.CHROME,
+  "/usr/bin/google-chrome",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+].find((path) => path && existsSync(path));
+
+/** Runs in the page: does `steps` one after another, each once its selector is there, and writes down what it saw. */
+function drive(steps) {
+  const wait = (selector) => new Promise((done, fail) => {
+    const started = Date.now();
+    const look = () => document.querySelector(selector) ? done(document.querySelector(selector))
+      : Date.now() - started > 2000 ? fail(new Error(`No ${selector}`)) : setTimeout(look, 20);
+    look();
+  });
+  const settle = () => new Promise((done) => setTimeout(done, 100));
+  (async () => {
+    for (const selector of steps) {
+      (await wait(selector)).click();
+      await settle();
+    }
+    const shown = ["section.rules", "section.rounds", ".settings", ".bot-menu"].filter((it) => document.querySelector(it));
+    return { shown, chat: !document.querySelector(".conversation").inert };
+  })().then((result) => result, (error) => ({ error: error.message }))
+    .then((result) => document.body.append(Object.assign(document.createElement("output"), { id: "result", textContent: JSON.stringify(result) })));
+}
+
+let server, address;
+before(async () => {
+  server = createServer((request, response) => {
+    const url = new URL(request.url, "http://here");
+    if (url.pathname === "/test.html") {
+      const { open, steps } = JSON.parse(url.searchParams.get("case"));
+      response.setHeader("content-type", "text/html");
+      return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
+        <script>window.demo = ${JSON.stringify({ view, open })}</script>
+        <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
+        <script type="module">(${drive})(${JSON.stringify(steps)})</script>`);
+    }
+    const file = join(ui, url.pathname);
+    if (!file.startsWith(ui) || !existsSync(file)) return response.writeHead(404).end();
+    response.setHeader("content-type", types[extname(file)] ?? "application/octet-stream");
+    response.end(readFileSync(file));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  address = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+/** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
+async function run({ open = null, steps, width = 900 }) {
+  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps }))}`;
+  // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
+  const profile = mkdtempSync(join(tmpdir(), "t3bot-pages-"));
+  const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
+    "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width},700`,
+    "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  const found = /<output id="result">(.*?)<\/output>/s.exec(stdout);
+  assert.ok(found, `The page didn't finish:\n${stderr}`);
+  const result = JSON.parse(found[1]);
+  assert.equal(result.error, undefined);
+  return result;
+}
+
+const other = "nav button.bot:not([aria-current])";
+const chat = { shown: [], chat: true };
+// Only skipped away from CI, where a missing browser fails instead.
+const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
+
+test("the sidebar shows the picked bot's chat over Rules", { skip }, async () => {
+  assert.deepEqual(await run({ open: "rules", steps: [other] }), chat);
+});
+
+test("the sidebar shows the picked bot's chat over Rounds", { skip }, async () => {
+  assert.deepEqual(await run({ open: "rounds", steps: [other] }), chat);
+});
+
+test("the sidebar shows the picked bot's chat over Settings opened from Rules", { skip }, async () => {
+  assert.deepEqual(await run({ open: "rules", steps: ['nav button[aria-label="Settings"]', other] }), chat);
+});
+
+test("the bot menu of a narrow window shows the picked bot's chat over Rules", { skip }, async () => {
+  assert.deepEqual(await run({ open: "rules", steps: ["button.picker", ".bot-menu button:not([aria-current]):not(.new)"], width: 500 }), chat);
+});
+
+test("Rules and Rounds still open from their buttons", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rules"]'] }), { shown: ["section.rules"], chat: false });
+  assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rounds"]'] }), { shown: ["section.rounds"], chat: false });
+});

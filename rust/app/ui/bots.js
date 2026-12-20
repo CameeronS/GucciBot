@@ -82,7 +82,7 @@ function GroupName({ group, onClose }) {
     onKeyDown=${press} onBlur=${keep} onContextMenu=${(event) => event.stopPropagation()} />`;
 }
 
-export function Sidebar({ view, creating, settings, onSettings, onMake, onCancel, onDelete, children }) {
+export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch, onDelete, children }) {
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
   const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
@@ -104,7 +104,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onCancel
   const click = (event, bot) => {
     if (choose(event, bot.id)) return;
     clear();
-    if (creating || settings) onCancel();
+    onSwitch();
     act("switchTo", { id: bot.id });
   };
 

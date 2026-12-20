@@ -29,6 +29,7 @@ cargo test -p t3bot real_ears -- --ignored --nocapture # a call with the real ea
 cargo build --release -p t3bot                         # a small program, without the demos
 ./app/bundle.sh /tmp                                   # T3Bot.app, which can use the microphone (Mac)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
+node --test app/look/switch.test.mjs                   # the pages in Chrome or Edge: switching bots shows their chat
 ```
 
 The demos are in `app/src/demo.rs`. `--demo settings` opens Settings in the main window and `--demo call` opens the call bar.
