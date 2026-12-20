@@ -41,7 +41,6 @@ struct Known {
     latest: Option<String>,
     /// What the user denied it since.
     denied: Vec<Allowance>,
-    /// Bots on a team can't use the Vault.
     is_on_team: bool,
 }
 
@@ -68,6 +67,10 @@ impl Policy {
     /// Whether the bot in this folder is on a team now, or none when no bot is there.
     pub(super) fn is_on_team(&self, folder: &Path) -> Option<bool> {
         Some(self.bots.get(self.folders.get(folder)?)?.is_on_team)
+    }
+
+    pub(super) fn bot_id(&self, folder: &Path) -> Option<String> {
+        self.folders.get(folder).cloned()
     }
 
     fn facts(&self, folder: &Path, request: &Request) -> Option<Facts> {
@@ -108,7 +111,7 @@ impl Gate for Screen {
             let mut judgment = None;
             if choices.needs_check() {
                 let written = written(&request.input);
-                let instruction = errand.map(|errand| errand.instruction);
+                let instruction = errand.and_then(|errand| errand.instruction);
                 let question = permissions::question(
                     &request.tool,
                     request.about.as_deref(),
@@ -143,7 +146,7 @@ impl Bots {
         for bot in bots {
             let known = policy.bots.entry(bot.id.clone()).or_default();
             known.rules.clone_from(&bot.rules);
-            known.is_on_team = state.view.roster.team_of(&bot.id).is_some();
+            known.is_on_team = state.on_team(&bot.id);
         }
     }
 

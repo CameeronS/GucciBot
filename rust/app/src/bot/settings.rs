@@ -15,6 +15,7 @@ use crate::view::{Alerts, Attention, Pause, Theme};
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub bots: Option<Roster>,
+    pub skills: Option<super::skills::Library>,
     pub pause: Option<Pause>,
     /// How fast bots talk that have no speed of their own.
     pub speed: Option<Speed>,
@@ -65,6 +66,7 @@ impl Settings {
         let mut saved = saved.unwrap_or_default();
         let mut settings = Self {
             bots: take(&mut saved, "bots", &mut is_whole),
+            skills: take(&mut saved, "skills", &mut is_whole),
             pause: take(&mut saved, "pause", &mut is_whole),
             speed: take(&mut saved, "speed", &mut is_whole),
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
@@ -149,6 +151,7 @@ impl Settings {
         let seconds = saved.number("replyPause");
         Self {
             bots: Some(json(saved, "bots").unwrap_or_else(first)),
+            skills: None,
             pause: pauses.into_iter().find(|(known, _)| Some(*known) == seconds).map(|(_, pause)| pause),
             speed: None,
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),

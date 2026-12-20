@@ -1,7 +1,7 @@
 // The Vault: secrets such as API keys and passwords that bots use without seeing them. A value only goes from a
 // password field here straight to the system's store, and nothing ever shows it again.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { answerSecret, forgetSecret, saveSecret, vaultNames } from "./app.js";
+import { answerSecret, forgetSecret, grantDestination, revokeDestination, saveSecret, vaultGrants, vaultNames } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, isMac, Shown } from "./parts.js";
 
@@ -37,7 +37,7 @@ export function SecretCard({ asked, bot }) {
     ${asked.why && html`<p><${Shown} text=${asked.why} /></p>`}
     <input ref=${field} type="password" aria-label=${asked.name} autocomplete="off" spellcheck="false" disabled=${busy}
       placeholder=${`Type or paste ${asked.name}`} onInput=${(event) => setHasValue(!!event.target.value)} />
-    <small>It’s kept in ${store}. ${bot.name} never sees it, and each use asks you first.</small>
+    <small>It’s kept in ${store}. ${bot.name} never sees the value. Shell commands that use it always ask first. You can allow specific destinations in Settings → Vault.</small>
     ${error && html`<small class="trouble" role="alert">${error}</small>`}
     <div class="answers">
       <button type="button" class="push large" disabled=${busy} onClick=${() => answer(null)}>Cancel</button>
@@ -47,9 +47,24 @@ export function SecretCard({ asked, bot }) {
 }
 
 /** Settings → Vault. Names only: a value can be replaced or forgotten, never shown. */
-export function VaultSettings() {
+export function VaultSettings({ bot, team }) {
+  const [grants, setGrants] = useState(null), [grantError, setGrantError] = useState("");
+  const [adding, setAdding] = useState(window.demo?.name === "vault-grant");
   const [names, setNames] = useState(null), [editing, setEditing] = useState(null), [forgetting, setForgetting] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const disabled = busy || editing !== null || adding;
+  const destinations = async (work) => {
+    setBusy(true);
+    setGrantError("");
+    try {
+      setGrants(await (work ? work() : vaultGrants(bot.id)));
+      if (work) setAdding(false);
+    } catch (reason) {
+      setGrantError(problem(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
   const change = async (work) => {
     setBusy(true);
     setError("");
@@ -59,52 +74,83 @@ export function VaultSettings() {
     } catch (reason) {
       setError(problem(reason));
     } finally {
+      // Replacing or forgetting a secret revokes its destinations for every bot.
+      if (!bot.away) {
+        setGrants(null);
+        await destinations();
+      }
       setBusy(false);
     }
   };
-  useEffect(() => { change(vaultNames); }, []);
+  useEffect(() => { change(vaultNames); }, [bot.away]);
   const edit = (name) => {
     setError("");
     setEditing(name);
   };
   const form = (name) => html`<${SecretForm} key=${name ?? "new"} name=${name} busy=${busy} error=${error} onCancel=${() => edit(null)}
     onSave=${(name, value) => change(() => saveSecret(name, value))} />`;
-  const add = html`<button class="primary" disabled=${busy || editing !== null} onClick=${() => edit("")}>
+  const add = html`<button class="primary" disabled=${disabled} onClick=${() => edit("")}>
     <${Icon} name="plus" size=${13} line=${2} />Add secret
   </button>`;
   return html`
-    <section class="vault">
-      <div class="vault-head">
-        <h3><${Icon} name="lock" size=${13} />Secrets${names?.length > 0 && html`<span>${names.length}</span>`}</h3>
-        ${names?.length > 0 && editing !== "" && add}
-      </div>
-      ${names === null && !error && html`<div class="row" role="status">Loading secrets…</div>`}
-      ${error && editing === null && html`<div class="provider-error" role="alert">
-        <span>${error}</span><button class="link" onClick=${() => change(vaultNames)}>Reload</button>
-      </div>`}
-      ${editing === "" ? form(null) : names?.length === 0 && html`
-        <div class="vault-empty">
-          <${Icon} name="key" size=${25} />
-          <h4>No secrets yet</h4>
-          <p>Add an API key or password for bots to use without seeing its value.</p>
-          ${add}
+    <div class="settings-column">
+      <section class="vault">
+        <div class="vault-head">
+          <h3><${Icon} name="lock" size=${13} />Secrets${names?.length > 0 && html`<span>${names.length}</span>`}</h3>
+          ${names?.length > 0 && editing !== "" && add}
+        </div>
+        ${names === null && !error && html`<div class="row" role="status">Loading secrets…</div>`}
+        ${error && editing === null && html`<div class="provider-error" role="alert">
+          <span>${error}</span><button class="link" disabled=${disabled} onClick=${() => change(vaultNames)}>Reload</button>
         </div>`}
-      ${names?.map((name) => editing === name ? form(name) : html`<div class="row" key=${name} role="group" aria-label=${name}>
-        <${Icon} name="key" size=${12} /><code>${name}</code>
-        <button class="link" disabled=${busy || editing !== null} onClick=${() => edit(name)}>Replace</button>
-        <button class="link danger" disabled=${busy || editing !== null} onClick=${() => setForgetting(name)}>Forget…</button>
-      </div>`)}
-    </section>
+        ${editing === "" ? form(null) : names?.length === 0 && html`
+          <div class="vault-empty">
+            <${Icon} name="key" size=${25} />
+            <h4>No secrets yet</h4>
+            <p>Add an API key or password for bots to use without seeing its value.</p>
+            ${add}
+          </div>`}
+        ${names?.map((name) => editing === name ? form(name) : html`<div class="row" key=${name} role="group" aria-label=${name}>
+          <${Icon} name="key" size=${12} /><code>${name}</code>
+          <button class="link" disabled=${disabled} onClick=${() => edit(name)}>Replace</button>
+          <button class="link danger" disabled=${disabled} onClick=${() => setForgetting(name)}>Forget…</button>
+        </div>`)}
+      </section>
+      <section class="vault">
+        <div class="vault-head">
+          <h3><${Icon} name="plug" size=${13} />Always allowed for ${bot.name}</h3>
+          ${!bot.away && !adding && names?.length > 0 && html`<button class="primary" disabled=${busy || editing !== null || !grants}
+            onClick=${() => { setGrantError(""); setAdding(true); }}><${Icon} name="plus" size=${13} line=${2} />Add destination</button>`}
+        </div>
+        ${bot.away ? html`<p class="row about">Manage destinations on ${bot.name}’s home computer.</p>` : html`
+          <p class="row about">${names?.length === 0 ? "Add a secret first." : "In chat and Rounds, this bot can send the listed secrets to their exact URLs without asking. Only GET is allowed. Redirects are blocked."}</p>
+          ${adding && names?.length > 0 && html`<${GrantForm} bot=${bot} team=${team} names=${names} busy=${busy} error=${grantError}
+            onCancel=${() => { setAdding(false); setGrantError(""); }}
+            onGrant=${({ name, url, auth }) => destinations(() => grantDestination(bot.id, name, url, auth))} />`}
+          ${!adding && grantError && html`<div class="provider-error" role="alert">
+            <span>${grantError}</span><button class="link" disabled=${disabled} onClick=${() => destinations()}>Reload</button>
+          </div>`}
+          ${grants?.map((grant) => html`<div class="row" key=${grant.id}>
+            <${Destination} grant=${grant} />
+            <button class="link danger" disabled=${disabled}
+              onClick=${() => destinations(() => revokeDestination(bot.id, grant.id))}>Revoke</button>
+          </div>`)}
+          ${grants?.length === 0 && !adding && html`<p class="row about">No destinations approved.</p>`}
+        `}
+      </section>
+    </div>
     <div class="vault-info">
       <h4>Stored in ${store}</h4>
-      <p>You can replace or forget secrets on this ${isMac ? "Mac" : "computer"}. You can’t view a value once you save it.</p>
-      <h4>You approve each use</h4>
-      <p>Bots on this computer that run with Claude Code or Codex can request a secret. Bots on a team can’t use secrets.</p>
+      <p>You can’t view a value once you save it. Replacing or forgetting a secret revokes its destinations for all bots.</p>
+      <h4>Shell commands that use secrets</h4>
+      <p>Chat asks for approval every time. Rounds can only use approved destinations.</p>
+      <h4>Using the Vault in chat</h4>
+      <p>Use local Claude Code or Codex. Private bots can request secrets. Team bots can use approved destinations but can’t browse the Vault.</p>
     </div>
     ${forgetting && html`<${Dialog} label=${`Forget ${forgetting}?`} role="alertdialog" onClose=${() => setForgetting(null)}>
       <div class="alert">
         <h4>Forget ${forgetting}?</h4>
-        <p>Bots can’t use it any more. To use it again, you’ll have to enter it again.</p>
+        <p>This revokes all destinations using it. To use it again, you’ll have to enter it again.</p>
         <button class="push large danger" onClick=${() => { const name = forgetting; setForgetting(null); change(() => forgetSecret(name)); }}>Forget</button>
         <button class="push large" autofocus onClick=${() => setForgetting(null)}>Cancel</button>
       </div>
@@ -126,6 +172,7 @@ function SecretForm({ name, busy, error, onSave, onCancel }) {
         placeholder="Such as GITHUB_TOKEN" aria-invalid=${isWrong} onInput=${(event) => setNewName(event.target.value.toUpperCase())} />
     </label>`}
     ${isWrong && html`<p role="alert">Start with a letter. Use up to 64 capital letters, digits or underscores.</p>`}
+    ${name && html`<p>Replacing this secret revokes its destinations for all bots.</p>`}
     <label class="entry">${name == null ? "Value" : `New value for ${name}`}
       <input ref=${value} type="password" autocomplete="off" spellcheck="false" disabled=${busy}
         onInput=${(event) => setHasValue(!!event.target.value)} />
@@ -135,5 +182,70 @@ function SecretForm({ name, busy, error, onSave, onCancel }) {
       <button type="button" class="link" disabled=${busy} onClick=${onCancel}>Cancel</button>
       <button class="primary" disabled=${busy || !hasValue || !isName(newName)}>${busy ? "Saving…" : "Save securely"}</button>
     </div>
+  </form>`;
+}
+
+const headers = { bearer: "Authorization: Bearer", apiKey: "X-API-Key" };
+
+export function Destination({ grant }) {
+  return html`<span class="destination">
+    <span><code>${grant.name}</code> · ${headers[grant.auth]}</span>
+    <span dir="ltr">GET ${grant.url}</span>
+  </span>`;
+}
+
+function urlProblem(url) {
+  if (url.length > 2048) return "Use up to 2,048 characters for the URL.";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || !parsed.hostname.includes(".") || /^[\d.]+$/.test(parsed.hostname)
+      || parsed.hostname.startsWith("[") || parsed.username || parsed.password || url.includes("#")) {
+      return "Use HTTPS with a domain name and no credentials or fragment.";
+    }
+    if (parsed.port || parsed.href !== url) return "Use a lowercase domain, a path (or /) and no port.";
+  } catch {
+    return "Enter the full HTTPS URL.";
+  }
+}
+
+function GrantForm({ bot, team, names, busy, error, onCancel, onGrant }) {
+  const [name, setName] = useState(names[0]), [auth, setAuth] = useState("bearer");
+  const [url, setUrl] = useState(window.demo?.name === "vault-grant" ? "https://api.github.com/repos/example/mobile/issues" : "");
+  const [review, setReview] = useState(null);
+  const issue = urlProblem(url);
+  const submit = (event) => {
+    event.preventDefault();
+    if (!busy && !issue) setReview({ name, auth, url });
+  };
+  return html`<form class="credentials" autocomplete="off" onSubmit=${submit}>
+    <label class="entry">Secret<select aria-label="Secret" value=${name} disabled=${busy} onChange=${(event) => setName(event.target.value)}>
+      ${names.map((item) => html`<option value=${item}>${item}</option>`)}
+    </select></label>
+    <label class="entry">Header<select aria-label="Header" value=${auth} disabled=${busy} onChange=${(event) => setAuth(event.target.value)}>
+      ${Object.entries(headers).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
+    </select></label>
+    <label class="entry">Exact HTTPS URL
+      <input value=${url} required spellcheck="false" autocapitalize="off" disabled=${busy} placeholder="https://api.example.com/releases"
+        dir="ltr" onInput=${(event) => setUrl(event.target.value)} />
+    </label>
+    ${url && issue && html`<p role="alert">${issue}</p>`}
+    <p>Use a trusted destination. It will receive the secret in the header. Never put secrets in the URL.</p>
+    ${error && html`<div class="provider-error" role="alert">${error}</div>`}
+    <div>
+      <button type="button" class="link" disabled=${busy} onClick=${onCancel}>Cancel</button>
+      <button class="primary" disabled=${busy || !!issue}>Review access</button>
+    </div>
+    ${review && html`<${Dialog} label="Always allow this destination?" role="alertdialog" onClose=${() => setReview(null)}>
+      <div class="grant-review">
+        <h3>Always allow ${bot.name}?</h3>
+        <${Destination} grant=${review} />
+        <p>Only approve a destination you trust. It will receive this secret on every request. Redirects are blocked.</p>
+        <p>${bot.name} can repeat this exact request in chat and Rounds without asking until you revoke access.${team && " The response may be shared with the team."}</p>
+        <div>
+          <button type="button" class="push" autofocus onClick=${() => setReview(null)}>Cancel</button>
+          <button type="button" class="primary" onClick=${() => { setReview(null); onGrant(review); }}>Always allow</button>
+        </div>
+      </div>
+    </${Dialog}>`}
   </form>`;
 }

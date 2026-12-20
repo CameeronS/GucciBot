@@ -35,7 +35,7 @@ impl Bots {
         match &proposal.command {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
-                let consent = self.task_runner().map(|runner| (runner, *threads));
+                let consent = self.task_runner().map(|runner| (runner, *threads, None));
                 self.save_round(id, key, name, source.clone(), *minutes, consent)
             }
             Command::Switch(r, paused) => self.switch_round(id, &r.id, *paused),
@@ -81,6 +81,11 @@ impl Bots {
             && state.view.running_rounds.contains(&old.id)
         {
             return Some(("Wait for this run to finish, then ask again.".into(), None));
+        }
+        if command.as_ref().and_then(Command::previous).is_some_and(|r| r.vault.is_some())
+            && !matches!(command, Some(Command::Switch(_, true)))
+        {
+            return Some(("Open Rounds to manage a task that uses the Vault.".into(), None));
         }
         let proposal = command.map(|command| Proposal {
             speaker: roster.current().id.clone(),

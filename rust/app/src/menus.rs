@@ -189,7 +189,6 @@ pub fn choose(app: &AppHandle, id: &str) {
         }
         "microphone" => crate::open_microphone_settings(),
         "newBot" => windows::show_main(app, bot.view().is_usable().then_some("newBot")),
-        "newConversation" if bot.view().is_usable() => bot.act(Act::NewConversation),
         "startCall" => {
             bot.act(Act::StartCall);
             windows::call_started(app);
@@ -238,12 +237,8 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     #[cfg(not(feature = "direct"))]
     let guccibot = guccibot.quit_with_text("Quit GucciBot");
     let guccibot = guccibot.build()?;
-    let file = SubmenuBuilder::new(app, "File")
-        .item(&item("newConversation", "New Conversation", "Cmd+N")?)
-        .item(&item("newBot", "New Bot…", "Cmd+Shift+N")?)
-        .separator()
-        .close_window()
-        .build()?;
+    let file =
+        SubmenuBuilder::new(app, "File").item(&item("newBot", "New Bot…", "Cmd+Shift+N")?).separator().close_window().build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().fullscreen().build()?;
     Menu::with_items(app, &[&guccibot, &file, &edit, &window])

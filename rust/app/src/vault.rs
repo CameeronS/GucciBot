@@ -2,10 +2,15 @@
 //! ElevenLabs key and the Vault. Items stay on this computer, and only their names can be listed. Nothing here gives
 //! a page a value.
 
-use guccibot_core::vault::{Secret, SecretName};
+pub(crate) mod https;
+
+use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
+use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
 
 use crate::bot::Bot;
+
+static GRANTS: Mutex<()> = Mutex::new(());
 
 const FAILED: &str = "Couldn't reach secure storage. Check your permissions and try again.";
 /// The most Credential Manager keeps in one item.
@@ -92,6 +97,8 @@ impl BotVault {
         if cfg!(windows) && value.len() > MOST {
             return Err(format!("Windows keeps at most {MOST} bytes in one secret."));
         }
+        let _lock = GRANTS.lock().unwrap();
+        self.remove_matching(|_, grant| grant.name == *name)?;
         Ok(store::write(&self.item(name), value)?)
     }
 
@@ -109,7 +116,82 @@ impl BotVault {
         names.iter().map(lend).collect()
     }
 
+    fn destination(&self, id: &str) -> Item {
+        let service = format!("{}.destinations", self.service);
+        Item { target: format!("{service}/{id}"), service, account: id.into() }
+    }
+
+    fn all(&self) -> Result<Vec<(String, Grant)>, String> {
+        let mut grants = vec![];
+        for id in store::accounts(&self.destination("").service)? {
+            if let Some(data) = store::read(&self.destination(&id))? {
+                grants.push(serde_json::from_slice(&data).map_err(|_| FAILED)?);
+            }
+        }
+        Ok(grants)
+    }
+
+    fn remove_matching(&self, matches: impl Fn(&str, &Grant) -> bool) -> Result<(), String> {
+        for (owner, grant) in self.all()? {
+            if matches(&owner, &grant) {
+                store::delete(&self.destination(&grant.id))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn forget_bot(&self, bot: &str) {
+        let _lock = GRANTS.lock().unwrap();
+        if self.remove_matching(|owner, _| owner == bot).is_err() {
+            log::warn!("Could not revoke a deleted bot’s Vault access.");
+        }
+    }
+
+    pub fn grants(&self, bot: &str) -> Result<Vec<Grant>, String> {
+        let _lock = GRANTS.lock().unwrap();
+        Ok(self.all()?.into_iter().filter(|(owner, _)| owner == bot).map(|(_, grant)| grant).collect())
+    }
+
+    pub fn grant(&self, bot: &str, name: SecretName, url: String, auth: Auth) -> Result<Grant, String> {
+        https::validate(&url)?;
+        let _lock = GRANTS.lock().unwrap();
+        if !self.names()?.contains(&name) {
+            return Err("Choose a saved secret.".into());
+        }
+        for (owner, grant) in self.all()? {
+            if owner == bot && grant.name == name && grant.url == url && grant.auth == auth {
+                return Ok(grant);
+            }
+        }
+        let grant = Grant { id: uuid::Uuid::new_v4().to_string(), name, url, auth };
+        let bytes = serde_json::to_vec(&(bot, &grant)).map_err(|_| FAILED)?;
+        if bytes.len() > MOST {
+            return Err("Use a shorter URL.".into());
+        }
+        store::write(&self.destination(&grant.id), &bytes)?;
+        Ok(grant)
+    }
+
+    pub fn revoke(&self, bot: &str, id: &str) -> Result<(), String> {
+        let _lock = GRANTS.lock().unwrap();
+        self.remove_matching(|owner, grant| owner == bot && grant.id == id)
+    }
+
+    #[cfg(feature = "direct")]
+    pub fn for_destination(&self, bot: &str, grant: &Grant) -> Result<Secret, String> {
+        let _lock = GRANTS.lock().unwrap();
+        let denied = "This destination isn’t approved for this bot. Review access in Settings → Vault.";
+        let data = store::read(&self.destination(&grant.id))?.ok_or(denied)?;
+        let (owner, saved): (String, Grant) = serde_json::from_slice(&data).map_err(|_| denied)?;
+        if owner != bot || saved != *grant {
+            return Err(denied.into());
+        }
+        Ok(self.lend(std::slice::from_ref(&grant.name))?.remove(0).1)
+    }
+
     pub fn forget(&self, name: &SecretName) -> Result<(), String> {
+        let _lock = GRANTS.lock().unwrap();
+        self.remove_matching(|_, grant| grant.name == *name)?;
         Ok(store::delete(&self.item(name))?)
     }
 }
@@ -131,6 +213,44 @@ async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send
 pub async fn vault_names(window: WebviewWindow) -> Result<Vec<SecretName>, String> {
     let vault = settings_vault(&window)?;
     away(move || vault.names()).await
+}
+
+fn selected(window: &WebviewWindow, bot: &str) -> Result<BotVault, String> {
+    let vault = settings_vault(window)?;
+    let view = window.state::<Bot>().view();
+    let current = view.roster.current();
+    if current.id != bot || current.home.is_some() {
+        return Err("Open the bot on its home computer.".into());
+    }
+    Ok(vault)
+}
+
+#[tauri::command]
+pub async fn vault_grants(window: WebviewWindow, bot: String) -> Result<Vec<Grant>, String> {
+    let vault = selected(&window, &bot)?;
+    away(move || vault.grants(&bot)).await
+}
+
+#[tauri::command]
+pub async fn grant_destination(
+    window: WebviewWindow, bot: String, name: SecretName, url: String, auth: Auth,
+) -> Result<Vec<Grant>, String> {
+    let vault = selected(&window, &bot)?;
+    away(move || {
+        vault.grant(&bot, name, url, auth)?;
+        vault.grants(&bot)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn revoke_destination(window: WebviewWindow, bot: String, id: String) -> Result<Vec<Grant>, String> {
+    let vault = selected(&window, &bot)?;
+    away(move || {
+        vault.revoke(&bot, &id)?;
+        vault.grants(&bot)
+    })
+    .await
 }
 
 /// Adds a secret or replaces one, and returns what's there now. No command gives a value back.

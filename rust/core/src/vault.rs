@@ -1,9 +1,25 @@
 //! The Vault: secrets such as API keys and passwords that bots use without seeing them. The app keeps them in the
-//! system's credential store. A bot only ever knows their names, and the user is asked before each use.
+//! system's credential store. A bot only ever knows their names, and shell commands ask before each use.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Auth {
+    Bearer,
+    ApiKey,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub id: String,
+    pub name: SecretName,
+    pub url: String,
+    pub auth: Auth,
+}
 
 /// What a secret is called, as an environment variable would be: "GITHUB_TOKEN". It's the only way a name comes in.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

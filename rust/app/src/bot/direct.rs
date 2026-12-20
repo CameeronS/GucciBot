@@ -5,6 +5,8 @@
 
 use std::{collections::BTreeMap, mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
+#[cfg(test)]
+use guccibot_core::provider::Provider;
 use guccibot_core::{
     Error, Result,
     brain_model::BrainModel,
@@ -19,7 +21,6 @@ use guccibot_core::{
     handoff::{self, Kept, Past},
     orders::ThreadRef,
     permissions::{allowance_for, describe},
-    provider::Provider,
     roster::{Profile, Roster},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -91,6 +92,7 @@ impl Parked {
     }
 
     /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
+    #[cfg(test)]
     fn forget(&mut self, bot: &str) {
         let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
         for other in others.filter(|other| other.home.is_none()) {
@@ -230,6 +232,7 @@ impl Bots {
     }
 
     /// The bot starts over, so nothing of its other conversations belongs in the next.
+    #[cfg(test)]
     pub(super) fn start_over(self: &Rc<Self>, bot: &str) {
         let (old, client) = {
             let state = &mut *self.state.borrow_mut();

@@ -36,6 +36,8 @@ pub struct Round {
     pub runner: Option<String>,
     #[serde(default, skip_serializing_if = "Threads::is_none")]
     pub threads: Threads,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<crate::vault::Grant>,
     pub minutes: u32,
     pub next: i64,
     pub paused: bool,
@@ -68,6 +70,7 @@ impl Round {
             source,
             runner: None,
             threads: Threads::None,
+            vault: None,
             minutes,
             next: now + i64::from(minutes) * 60000,
             paused: false,

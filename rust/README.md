@@ -117,17 +117,16 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   can't be told to ignore them. It also starts no agents of its own and opens no pictures on the disk. Editing a file
   still asks. Codex keeps the tools a conversation began with, so one that began without T3 Code gets a single tool
   that passes calls on.
-- Type `/` at the start of a chat message to pick an installed skill, as in [Rounds](#tasks-and-skills). GucciBot sends
-  the skill's `SKILL.md` along with the message, and the chat shows only what the user typed. A message to a thread, or
-  one that starts with a path or a name no skill has, goes as it is. With T3 Code as the runner there's no menu.
+- Type `/` at the start of a chat message to pick a skill available to that bot. GucciBot sends the instructions
+  with your message. The chat shows only what you typed. Messages to threads, paths, and unknown commands
+  go through unchanged. See [Skills and routines](#skills-and-routines).
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
   takes about 215 MB, and a Codex under 100.
 - With the user's next message after a switch, the bot hears what was said in its other conversations since it last did,
   up to 64 KB of it. In T3 Code that's at the end of the message, where its own chat shows it too. What T3 Code's part
   says is copied to `chats` in the app's folder, so it's there without T3 Code.
-- **New Conversation** archives all of a bot's conversations, apart from one in T3 Code on another computer. That one
-  stays, and the others no longer hear what was said in it before.
+- Each bot has one chat. Changing runners keeps what you said before. For a separate chat, make another bot.
 - The same bots on every computer needs T3 Code's route.
 
 `core/src/direct.rs` says what an agent is. `direct/claude.rs` and `direct/codex.rs` run the two there are, `direct/threads.rs`
@@ -205,13 +204,13 @@ stays through an edit. Older GucciBots ignore it.
 
 The bot hears its rules that aren't Always allow entries, all kinds and the ones that are off, each with its number,
 with the first message it acts on in a conversation, and again only when they change (`Brain::use_rules`). When the
-last one goes, it hears that once. A message that didn't arrive counts as unheard. A new conversation, a switch of
-runner and a restart of the app start again with the rules.
+last one goes, it hears that once. A message that didn't arrive counts as unheard. Switching runners or restarting the
+app starts again with the rules.
 
 For rules saved by an earlier version, nothing is removed and nothing saved changes. They're no longer added to every
 message, and each falls into a kind by its words, which the panel shows and the user can change. A Remember rule
 reaches the bot when it changes and at the start of each conversation, so an agent that condenses a very long
-conversation could lose one, and a new conversation brings it back. Starting threads in T3 Code isn't checked, and
+conversation could lose one, and restarting the app brings it back. Starting threads in T3 Code isn't checked, and
 changes to Rounds still need the user's own yes.
 
 The user can also ask the bot, by voice or typing. It only proposes the change with a `(rule …)` line, and the app asks
@@ -239,21 +238,28 @@ again: no command gives one back.
   Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
   chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
   with its exit code. It stops after 120 seconds, or up to 600 if the bot asks, and when the turn stops.
-- Every run asks the user, with the command, the secrets and the folder, and only **Deny** and **Allow once**. The
-  gate sees it first: what it would deny, such as with Never allow, stays denied, and what it would let through is
-  asked about all the same.
-- A bot on a team has no Vault, as it is when it asks. Rounds tasks have no tools, so they have none either. On T3
-  Code's route a bot can't use it, as GucciBot doesn't run its agent, and its instructions say so. A Codex conversation
-  keeps the tools it began with, so one from before needs **New Conversation**.
+- Shell commands always need **Allow once** in a private bot's chat. No saved rule can automate them.
+- To automate a read, open the bot on its home computer and choose **Settings → Vault → Add destination**.
+  Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
+  any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
+  Choose **Review access**, check the bot, secret, header and address, then choose **Always allow**.
+- That bot can now repeat this exact GET in chat and Rounds. The app builds the request itself, ignores proxy
+  settings and refuses redirects. Other addresses, headers and bots need separate approval. **Revoke** stops
+  future uses. Replacing or forgetting the secret revokes its destinations for all bots.
+- A team bot can use only its approved destinations. It can't browse other secrets, request a secret card or
+  run a command with a Vault secret. Team members may learn what the service returned. Only approve a service
+  you trust with the credential and a response you're comfortable sharing with the bot and its provider.
+- The T3 Code runner has no Vault tools. GucciBot starts a fresh Codex session for older tool lists, keeping
+  the bot's chat history.
 - Each secret is an item of its own: service `dev.t3bot.app.vault` and the name as account in the Keychain, and a
-  generic credential `dev.t3bot.app.vault/NAME` kept on this computer in Credential Manager. Neither syncs. No file,
-  `settings.json` or sync has a list of them: the names come from the store. The ElevenLabs key stays where it was.
+  generic credential `dev.t3bot.app.vault/NAME` in Credential Manager. Destination approvals live in separate
+  records in the same system store. Neither secrets nor approvals sync.
 - The log may say a secret was asked for, saved or used, by its name.
 
 What it doesn't do:
 
 - Fill in a password on a web page, as GucciBot has no browser it controls. It keeps no cards or contact details either.
-- Hide a value the command changes first, such as into base64. That's why every run asks.
+- Hide a value a command or service transforms, such as into base64. The app redacts literal echoes.
 - Keep the value from other programs that run as the user, which can read the store, as with the ElevenLabs key.
 
 `core/src/vault.rs` has the names, values and hiding, `core/src/direct/secrets.rs` the tool, `app/src/vault.rs` the
@@ -276,10 +282,32 @@ Select **Add Round → Task or skill**, enter the instructions, and review the w
 say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
 the build log every two hours". Listen to the readback and say "yes" to confirm.
 
-Type `/` at the start of **Instructions** to browse installed skills. Type to filter by name or
+For an authenticated task, select an approved **Vault** destination in the Round. GucciBot fetches it
+before starting the task and passes the redacted response to the bot. A changed or revoked destination,
+a redirect or a request that needs further approval pauses the Round.
+
+### Skills and routines
+
+To keep a workflow on one bot, save it while that bot is on a team.
+
+1. Open that bot’s chat. Describe the workflow and say “Save this as your morning-report skill.”
+2. Review the instructions and select **Approve**. Only this bot can use `/morning-report`, even if it leaves the team.
+3. In the same bot’s **Rounds**, select **Add Round → Task or skill**. Enter `/morning-report` in **Instructions**
+   and choose how often the routine should run.
+
+A bot outside a team saves workflows in **Private skills**, a library shared by all your bots on this computer.
+Only the bot that saved a workflow starts with access. To give another bot access, select it and open
+**Settings → Bot Profile**. Under **Connect apps**, select the connected count. Turn on the workflow under
+**Private skills**. Turning it off blocks future runs for that bot. A Round that tries to use it pauses.
+
+GucciBot keeps saved workflows and access settings in its local settings file. Leave secrets out of workflows.
+Claude Code and Codex also offer installed skills. These start enabled for bots outside teams. For a bot on
+a team, turn them on individually under **Private skills**.
+
+Type `/` at the start of **Instructions** to browse the bot’s skills. Type to filter by name or
 description, then click a skill or use the arrow keys and Enter. Escape dismisses the menu.
 You can add details after the command, as in `/free-disk-space report only`, or start with
-`Run the free-disk-space skill`. At each run, GucciBot reads the named skill's `SKILL.md` under
+`Run the free-disk-space skill`. For an installed skill, GucciBot reads `SKILL.md` at each run under
 `~/.claude/skills` or `~/.codex/skills` for the chosen runner, then tries `~/.agents/skills`. The file
 must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
 separate session. Codex still has no shell. Changing runners requires reviewing and saving the task again
@@ -314,7 +342,7 @@ Scheduling grants no command permissions. The same computer setting, saved permi
 rules apply. A command that needs approval stops the run and pauses the round. Check what already
 changed before trying again in chat. Nothing waits for a later "yes".
 
-**Rounds** shows the latest report or the reason a run stopped. Tasks skip missed times after sleep or
+The bot posts each result or failure in its chat. **Rounds** also shows the latest report. Tasks skip missed times after sleep or
 a restart. Each bot runs one task at a time. A round skips times that pass during its run. A failure,
 an interruption, or a ten-minute timeout pauses the task.
 
@@ -387,7 +415,7 @@ After a bot has moved, it stays in the list when its home can't be reached and s
 which isn't reachable right now"), and typed words stay in the draft: a thread of its own here would split the
 conversation again. When its thread was archived on the home, it's left closed: the bot says so ("Overlord's
 conversation on Mac was closed. I'll pick up the new one in a moment."), keeps the draft and looks again soon for the
-new one. Starting a new conversation, choosing its brain, and pictures only work on its home, as T3 Code doesn't take
+new one. Choosing its brain and sending pictures only work on its home, as T3 Code doesn't take
 pictures to another machine. Deleting a bot archives its thread and project on its home; the other computers only let
 it go.
 

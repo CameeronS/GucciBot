@@ -73,6 +73,14 @@ pub trait Secrets: Send + Sync {
     /// The names the bot in this folder may use, or why it may use none. It may wait for the system.
     fn names(&self, folder: &Path) -> std::result::Result<Vec<SecretName>, String>;
 
+    fn destinations(&self, _folder: &Path) -> std::result::Result<Vec<crate::vault::Grant>, String> {
+        Ok(vec![])
+    }
+
+    fn fetch(&self, _folder: PathBuf, _grant: crate::vault::Grant) -> BoxFuture<'static, Result<String>> {
+        Box::pin(async { Err(crate::Error::new("This Vault has no approved destinations.")) })
+    }
+
     /// The values for one run the user allowed, or why there are none.
     fn lend(&self, folder: &Path, names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String>;
 }
@@ -80,7 +88,7 @@ pub trait Secrets: Send + Sync {
 /// The unattended task a request comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Errand<'a> {
-    pub instruction: &'a str,
+    pub instruction: Option<&'a str>,
     /// Whether the user let the task do this when they set it up. Their rules still count.
     pub is_granted: bool,
 }

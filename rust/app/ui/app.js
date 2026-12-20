@@ -17,6 +17,13 @@ export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const roundSkills = async () => tauri ? ask("round_skills") : window.demo?.skills ?? [];
+export const skillConnections = async (bot) => tauri ? ask("skill_connections", { bot })
+  : window.demo?.connections ?? { private: [], owned: [], enabled: [] };
+export const setSkill = async (bot, name, on) => {
+  if (tauri) return ask("set_skill", { bot, name, on });
+  const list = window.demo.connections;
+  list.enabled = on ? [...list.enabled, name] : list.enabled.filter((it) => it !== name);
+};
 export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? [];
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
@@ -91,6 +98,20 @@ export function saveElevenLabs(settings) {
 export const vaultNames = async () => tauri ? tauri.core.invoke("vault_names") : window.demo?.vault ?? [];
 export const saveSecret = (name, value) => tauri ? tauri.core.invoke("save_secret", { name, value }) : Promise.reject("There’s no Vault in demos.");
 export const forgetSecret = (name) => tauri ? tauri.core.invoke("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
+export const vaultGrants = async (bot) => {
+  if (tauri) return ask("vault_grants", { bot });
+  if (bot !== window.demo.view.current) return [];
+  return window.demo.grants ??= window.demo.vault?.includes("GITHUB_TOKEN")
+    ? [{ id: "news", name: "GITHUB_TOKEN", url: "https://api.github.com/repos/example/mobile/releases/latest", auth: "bearer" }] : [];
+};
+export const grantDestination = async (bot, name, url, auth) => {
+  if (tauri) return ask("grant_destination", { bot, name, url, auth });
+  return window.demo.grants = [...await vaultGrants(bot), { id: crypto.randomUUID(), name, url, auth }];
+};
+export const revokeDestination = async (bot, id) => {
+  if (tauri) return ask("revoke_destination", { bot, id });
+  return window.demo.grants = (await vaultGrants(bot)).filter((grant) => grant.id !== id);
+};
 /** Save securely with the value, or Cancel with null, on a bot's card. */
 export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
 const pendingNotionChanges = new Map();

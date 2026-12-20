@@ -41,7 +41,7 @@ export function useSkills({ field, runner }) {
     choose(0);
     setList({ skills: [], message: "Loading skills…" });
     roundSkills().then(
-      (skills) => active && setList({ skills, message: skills.length ? null : `No skills installed for ${runner}.` }),
+      (skills) => active && setList({ skills, message: skills.length ? null : `No skills enabled. Check Connect apps in Bot Profile.` }),
       () => active && setList({ skills: [], message: `Couldn’t load skills for ${runner}.` }),
     );
     return () => { active = false; };

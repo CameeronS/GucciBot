@@ -42,11 +42,13 @@ pub(super) fn tool() -> Tool {
              you never see. Each secret you name is set in the command's environment under its name, so write \
              {REFERENCE} where the command needs it, never its value. It runs in {SHELL}, and the user is asked every \
              time. What it says comes back with each value replaced by [secret NAME]. Without a command, it lists the \
-             names in the Vault."
+             names in the Vault. Instead, pass only destination with the value list to see your approved HTTPS GETs, \
+             or only destination with one listed id to fetch it. These never run shell commands."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "destination": {"type":"string", "description":"Only this field. Use list or one exact approved id."},
                 "command": {"type": "string", "description": format!("The command, with {REFERENCE} for each secret.")},
                 "secrets": {"type": "array", "items": {"type": "string"}, "description": "The names of the secrets it uses."},
                 "folder": {"type": "string", "description": "An absolute path to run it in. Your own folder if left out."},
@@ -55,6 +57,15 @@ pub(super) fn tool() -> Tool {
         },
     });
     Tool { spec, is_usual: true }
+}
+
+pub(super) fn destination(grant: &crate::vault::Grant, id: String) -> Request {
+    Request {
+        id,
+        tool: RUN_WITH_SECRETS.into(),
+        input: json!({"method":"GET", "url": grant.url, "auth": grant.auth, "secrets":[grant.name]}),
+        about: Some("Fetch exactly this HTTPS destination with the user's saved approval. No redirects or shell.".into()),
+    }
 }
 
 /// What the bot hears when it asks what's there.

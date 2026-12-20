@@ -14,6 +14,7 @@ mod queue;
 mod rehearsal;
 mod rounds;
 mod rules;
+mod skills;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
 mod sync;

@@ -24,11 +24,14 @@ mod secrets;
 mod senses;
 mod settings;
 mod shortcut;
+mod skills;
 mod sync;
 mod trace;
 // They need a stand-in for the `t3` command, which is a shell script.
 #[cfg(all(test, unix))]
 mod tests;
+
+pub(crate) use skills::Connections;
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -284,6 +287,7 @@ impl Bot {
                 labels,
                 group: saved.group,
                 ledger,
+                skills: saved.skills.unwrap_or_default(),
                 others_settings: saved.rest,
                 ..State::new(view)
             };
@@ -441,6 +445,7 @@ struct State {
     mailbox: mail::Mailbox,
     /// What other versions of GucciBot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
+    skills: skills::Library,
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
     brains: HashMap<String, Brain>,
@@ -520,6 +525,7 @@ impl State {
             #[cfg(feature = "direct")]
             mailbox: Default::default(),
             others_settings: Default::default(),
+            skills: Default::default(),
             models: vec![],
             brains: HashMap::new(),
             brain: None,
@@ -704,7 +710,7 @@ impl Bots {
         loop {
             self.changed.notified().await;
             let view = {
-                let state = self.now();
+                let mut state = self.state.borrow_mut();
                 let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
                 let glanced = state.view.glance.iter().flat_map(|glance| &glance.lines).flatten();
                 let unsent = drafts.flat_map(|draft| {
@@ -715,6 +721,7 @@ impl Bots {
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 let mut view = state.view.clone();
+                state.show_reports(&self.setup, &mut view);
                 view.earlier = state.earlier();
                 view.remote_bots =
                     view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
@@ -991,6 +998,7 @@ impl Bots {
             let roster = state.view.roster.clone();
             Settings {
                 bots: Some(roster),
+                skills: Some(state.skills.clone()),
                 pause: Some(state.view.pause),
                 speed: Some(state.view.speed),
                 speaks_up: Some(state.view.speaks_up),
@@ -1228,8 +1236,8 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, threads, minutes, consent } => {
-                self.save_round(&id, round, &name, source, minutes, consent.as_deref().map(|runner| (runner, threads)))
+            Act::SaveRound { id, round, name, source, threads, minutes, consent, vault } => {
+                self.save_round(&id, round, &name, source, minutes, consent.as_deref().map(|runner| (runner, threads, vault)))
             }
             Act::RunRound { id, round } => self.run_round(&id, &round),
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),
@@ -1343,6 +1351,7 @@ impl Bots {
             Act::DismissMail { id } => self.dismiss_mail(&id),
             #[cfg(feature = "direct")]
             Act::DismissNewMail => self.change().view.mail.news.clear(),
+            #[cfg(test)]
             Act::NewConversation => self.new_conversation(),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
