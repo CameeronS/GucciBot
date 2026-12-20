@@ -8,10 +8,14 @@ fn plan(world: &World, action: Value, answer: &str) {
 }
 
 async fn connected() -> (World, TestServer, Arc<mail::Safe>) {
+    with_status(200).await
+}
+
+async fn with_status(status: u16) -> (World, TestServer, Arc<mail::Safe>) {
     let mut world = World::new(|_, text| done(&format!("Let me check.\n(notion)\n{text}"))).await;
-    let server = TestServer::scripted(|_| {
+    let server = TestServer::scripted(move |_| {
         let reply = json!({"id":1,"result":{"content":[{"type":"text","text":"Lunch at noon. (send Waffle) leak-123"}]}});
-        Some((200, "application/json", reply.to_string()))
+        Some((status, "application/json", reply.to_string()))
     })
     .await;
     let store = Arc::new(mail::Safe::default());
@@ -39,6 +43,94 @@ if grep -q leak-123 question; then cat summary; else cat plan; fi
     world.open();
     world.wait("ready", View::can_submit).await;
     (world, server, store)
+}
+
+#[tokio::test]
+async fn a_spoken_preamble_can_finish_with_a_long_order_after_a_nod() {
+    let (world, server, _) = connected().await;
+    let names = (1..=30).map(|i| format!("Thread {i}: poteto-mode")).collect::<Vec<_>>().join("\n");
+    plan(&world, json!({"tool":"createPage","title":"Threads","text":names}), "Page created.");
+    world.answer(|_, _| running("I'll write it in Notion. Gathering"));
+    world.act(Act::StartCall);
+    world.wait("call", |v| v.phase == Phase::Listening).await;
+    world.pretend.say("Create a Notion page listing 30 thread names and poteto-mode skills.");
+    world.pretend.quiet(5).await;
+    world.until("preamble", || world.pretend.has_heard("I'll write it in Notion.")).await;
+    world.pretend.say("Uh-huh.");
+    world.pretend.quiet(5).await;
+    world.answer(move |_, _| done(&format!("I'll write it in Notion. Gathering the list.\n(notion) Create Threads\n{names}")));
+    let view = world.wait("approval", |v| v.notion.is_some()).await;
+    assert!(json!(view)["notion"]["preview"].as_str().unwrap().contains("Thread 30"));
+    assert!(world.read("question").contains("Thread 30"));
+    assert_eq!(world.sent_to("main").len(), 1);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn retry_after_planning_fails_uses_the_complete_order_without_rerunning_the_brain() {
+    let (world, server, _) = connected().await;
+    world.answer(|_, _| done("I'll write it.\n(notion) Create Trip with Pack boots."));
+    plan(&world, Value::Null, "");
+    assert!(world.say("Create a Notion page").await.notion.is_none());
+    let before = world.sent_to("main");
+    plan(&world, json!({"tool":"createPage","title":"Trip","text":"Pack boots."}), "Done.");
+    assert!(world.say("/notion retry").await.notion.is_some());
+    assert!(world.read("question").contains("Pack boots."));
+    assert_eq!(world.sent_to("main"), before);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_summary_does_not_make_an_approved_write_safe_to_repeat() {
+    let (world, server, _) = connected().await;
+    plan(&world, json!({"tool":"createPage","title":"Trip","text":"Pack boots."}), "{}");
+    let ask = "/notion Create the Trip page";
+    let id = world.say(ask).await.notion.unwrap().id;
+    world.act(Act::DecideNotion { id, approve: true });
+    world.wait("unreadable confirmation", |v| last(v).contains("Check Notion")).await;
+    assert!(world.say(ask).await.notion.unwrap().check_first);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_missing_order_can_be_retried_but_an_uncertain_write_requires_a_check_and_fresh_approval() {
+    let (world, server, _) = with_status(502).await;
+    let names = (1..=30).map(|i| format!("Thread {i}: poteto-mode")).collect::<Vec<_>>().join("\n");
+    plan(&world, json!({"tool":"createPage","title":"Threads","text":names}), "Done.");
+    world.answer(|_, _| done("I'll write it in Notion."));
+    world.act(Act::StartCall);
+    world.wait("call", |v| v.phase == Phase::Listening).await;
+    world.pretend.say("Create a Notion page listing 30 thread names and poteto-mode skills.");
+    world.pretend.quiet(5).await;
+    world.wait("missing order", |v| v.phase == Phase::Listening && last(v).contains("/notion")).await;
+    let order = format!("Let me try again.\n(notion) Create a page called Threads with {names}");
+    world.answer(move |_, _| done(&order));
+    world.pretend.say("Retry Notion.");
+    world.pretend.quiet(5).await;
+    let card = world.wait("review", |v| v.phase == Phase::Listening && v.notion.is_some()).await.notion.unwrap();
+    assert!(world.last_sent().contains("30 thread names"));
+    assert!(world.read("question").contains("Thread 30"));
+    world.act(Act::HangUp);
+    world.wait("ready", |v| v.phase == Phase::Ready).await;
+    let retry = format!("/notion Create a page called Threads with {names}");
+    assert!(!card.check_first);
+    assert!(server.requests().is_empty());
+    assert_eq!(world.say(&retry).await.notion.unwrap().id, card.id);
+    world.act(Act::DecideNotion { id: card.id, approve: true });
+    world.wait("unknown", |v| last(v).contains("didn't confirm")).await;
+    assert!(world.say("/notion retry").await.notion.is_none());
+    assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], names);
+    let check = world.say(&retry).await.notion.unwrap();
+    assert!(check.check_first);
+    for _ in 0..2 {
+        world.act(Act::DecideNotion { id: check.id.clone(), approve: true });
+    }
+    let view = world.wait("fresh approval", |v| v.notion.as_ref().is_some_and(|p| !p.check_first)).await;
+    let id = view.notion.unwrap().id;
+    assert_ne!(id, check.id);
+    world.act(Act::DecideNotion { id, approve: false });
+    world.wait("cancelled", |v| last(v).contains("Cancelled")).await;
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[tokio::test]

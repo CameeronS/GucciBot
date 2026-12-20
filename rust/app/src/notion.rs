@@ -30,6 +30,8 @@ enum Credential {
 struct Connection {
     id: String,
     credential: Credential,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unconfirmed: Option<String>,
 }
 
 impl Connection {
@@ -100,7 +102,7 @@ pub async fn notion_connect(
     if load(&store)?.is_some() {
         return Err("Disconnect Notion first.".into());
     }
-    let connection = Connection { id: Uuid::new_v4().to_string(), credential };
+    let connection = Connection { id: Uuid::new_v4().to_string(), credential, unconfirmed: None };
     connection.save(&store)?;
     Ok(connection.mode())
 }
@@ -155,6 +157,9 @@ pub struct Proposal {
     pub id: String,
     pub bot: String,
     preview: String,
+    pub check_first: bool,
+    #[serde(skip)]
+    unconfirmed: Option<String>,
     #[serde(skip)]
     connection: String,
     #[serde(skip)]
@@ -178,6 +183,8 @@ impl Proposal {
             id: Uuid::new_v4().to_string(),
             bot: bot.into(),
             connection: connection.id,
+            check_first: action.is_write() && connection.unconfirmed.is_some(),
+            unconfirmed: connection.unconfirmed,
             ask: ask.into(),
             preview: if action.is_write() { action.preview() } else { String::new() },
             action,
@@ -205,11 +212,33 @@ impl Proposal {
                 Credential::Selected(token) => token,
                 Credential::Whole(session) => &session.access_token,
             };
-            api::call(place, connection.mode() == "whole", token, &self.action)
-                .await
-                .map_err(|error| error.words(self.is_write()))?
+            if self.is_write() {
+                if self.check_first || self.unconfirmed != connection.unconfirmed {
+                    return Err("Check Notion for the previous change before asking again.".into());
+                }
+                connection.unconfirmed = Some(self.id.clone());
+                connection.save(&*store)?;
+            }
+            api::call(place, connection.mode() == "whole", token, &self.action).await
         };
-        reader::answer(claude, &self.ask, &self.action, result).await
+        let answer = match result {
+            Ok(reply @ api::Answer::Gave(_)) => Ok(reader::answer(claude, &self.ask, &self.action, reply).await?),
+            Ok(refusal) => reader::answer(claude, &self.ask, &self.action, refusal).await,
+            Err(api::Trouble::NoAnswer) => return Err(api::Trouble::NoAnswer.words(self.is_write()).into()),
+            Err(error) => Err(error.words(self.is_write()).into()),
+        };
+        if self.is_write() && current() {
+            let _guard = CREDENTIAL_CHANGES.lock().await;
+            let store = place.store(&self.bot)?;
+            if let Some(mut connection) = load(&*store)?
+                && connection.id == self.connection
+                && connection.unconfirmed.as_ref() == Some(&self.id)
+            {
+                connection.unconfirmed = None;
+                connection.save(&*store).map_err(|_| "Check Notion before asking again. I couldn't save the result.")?;
+            }
+        }
+        answer
     }
 }
 
