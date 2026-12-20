@@ -107,18 +107,24 @@ export function notionConnect(bot, mode, token) {
   return change;
 }
 
-/** The downloaded update waiting to be put in place, as `{ version, isInstalling }`, or null. */
+/** The updater is absent in development builds. */
 export function useUpdate() {
   const [update, setUpdate] = useState(null);
   useEffect(() => {
     if (!tauri) return;
-    const stop = tauri.event.listen("update", (event) => setUpdate(event.payload));
-    tauri.core.invoke("update_state").then(setUpdate);
+    let changed = false;
+    const stop = tauri.event.listen("update", ({ payload }) => {
+      changed = true;
+      setUpdate(payload);
+    });
+    stop.then(() => ask("update_state")).then((saved) => {
+      if (!changed) setUpdate(saved);
+    });
     return () => stop.then((it) => it());
   }, []);
   return update;
 }
-/** Restarts into the downloaded update. */
+export const checkUpdate = () => ask("check_update");
 export const installUpdate = () => ask("install_update");
 
 // What goes wrong here ends up in the journal, up to a point: a page can fail at every redraw.

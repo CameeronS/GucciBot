@@ -20,7 +20,7 @@ use tauri::{
 
 use crate::{
     bot::{Attachment, Bot},
-    journal, menus,
+    journal, menus, update,
     view::{self, Act, Icon, Phase, View},
 };
 
@@ -246,7 +246,10 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 hide_bar(app)
             }
         }
-        ("main", WindowEvent::Focused(true)) => chat_is_back(app),
+        ("main", WindowEvent::Focused(true)) => {
+            update::recheck(app);
+            chat_is_back(app)
+        }
         #[cfg(windows)]
         ("main", WindowEvent::Resized(_)) if window.is_minimized().unwrap_or(false) && !IS_CLOSED.load(Relaxed) => show_bar(app),
         ("main", WindowEvent::DragDrop(files)) => match files {

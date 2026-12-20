@@ -1,6 +1,9 @@
 //! Finds a newer GucciBot on GitHub and downloads it in the background, so updating only has to swap it in and restart.
 
-use std::{mem, sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use reqwest::{
     Client,
@@ -10,81 +13,93 @@ use reqwest::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::Notify;
 
 use crate::journal;
 
-/// How often to look while GucciBot is open, so a new release shows up within minutes rather than at the next launch.
 const TIMING: Timing =
-    Timing { every: Duration::from_secs(10 * 60), offline: Duration::from_secs(60), most: Duration::from_secs(4 * 60 * 60) };
+    Timing { every: Duration::from_secs(60), offline: Duration::from_secs(5), most: Duration::from_secs(5 * 60) };
 
 #[derive(Clone, Copy)]
 struct Timing {
     /// Between looks that worked.
     every: Duration,
-    /// Between asking the computer whether it's back online, which costs no network.
+    /// Between asking the computer whether it's back online. Also spaces out checks on repeated focus changes.
     offline: Duration,
-    /// The longest that failures in a row, or the feed asking to wait, put off the next look.
+    /// The longest that failures in a row put off the next look. The feed can ask for longer.
     most: Duration,
 }
 
 const UPDATING: &str = "to start the update the user installed";
 
-enum Stage {
-    Looking,
-    Ready { update: Box<Update>, bytes: Vec<u8> },
-    Installing { version: String },
-}
-
-/// What the page sees, also as the "update" event: nothing, or this.
 #[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Shown {
-    version: String,
-    is_installing: bool,
+#[serde(tag = "stage", rename_all = "camelCase")]
+pub enum Stage {
+    Idle,
+    Checking,
+    Current,
+    Downloading {
+        version: String,
+        percent: Option<u64>,
+    },
+    Failed {
+        download: bool,
+        error: String,
+    },
+    Ready {
+        version: String,
+        #[serde(skip)]
+        package: Arc<(Update, Vec<u8>)>,
+        error: Option<String>,
+    },
+    Installing {
+        version: String,
+    },
 }
 
-pub struct Updates(Mutex<Stage>);
+struct Updates {
+    stage: Mutex<Stage>,
+    recheck: Arc<Notify>,
+}
 
 impl Updates {
-    fn shown(&self) -> Option<Shown> {
-        match &*self.0.lock().unwrap() {
-            Stage::Looking => None,
-            Stage::Ready { update, .. } => Some(Shown { version: update.version.clone(), is_installing: false }),
-            Stage::Installing { version } => Some(Shown { version: version.clone(), is_installing: true }),
-        }
-    }
-
-    fn set(&self, app: &AppHandle, stage: Stage) {
-        *self.0.lock().unwrap() = stage;
-        _ = app.emit("update", self.shown());
-    }
-
-    /// Whether this version is worth downloading: it isn't the one already waiting, and nothing is being installed.
-    fn wants(&self, version: &str) -> bool {
-        match &*self.0.lock().unwrap() {
-            Stage::Looking => true,
-            Stage::Ready { update, .. } => update.version != version,
-            Stage::Installing { .. } => false,
-        }
-    }
-
-    /// Shows a downloaded update, unless another is being installed meanwhile. Says whether it's shown.
-    fn offer(&self, app: &AppHandle, update: Update, bytes: Vec<u8>) -> bool {
-        {
-            let mut stage = self.0.lock().unwrap();
-            if let Stage::Installing { .. } = *stage {
-                return false;
-            }
-            *stage = Stage::Ready { update: update.into(), bytes };
-        }
-        _ = app.emit("update", self.shown());
+    fn change(&self, app: &AppHandle, next: impl FnOnce(&Stage) -> Option<Stage>) -> bool {
+        let mut stage = self.stage.lock().unwrap();
+        let Some(new) = next(&stage) else { return false };
+        *stage = new;
+        _ = app.emit("update", &*stage);
         true
+    }
+
+    fn checked(&self, app: &AppHandle, error: Option<String>) {
+        self.change(app, |stage| match (stage, error) {
+            (Stage::Ready { .. } | Stage::Installing { .. }, _) => None,
+            (_, Some(error)) => Some(Stage::Failed { download: matches!(stage, Stage::Downloading { .. }), error }),
+            (Stage::Checking | Stage::Failed { .. }, None) => Some(Stage::Current),
+            _ => None,
+        });
+    }
+}
+
+pub fn recheck(app: &AppHandle) {
+    if let Some(updates) = app.try_state::<Updates>() {
+        updates.recheck.notify_one();
+    }
+}
+
+#[tauri::command]
+pub fn check_update(app: AppHandle) {
+    let Some(updates) = app.try_state::<Updates>() else { return };
+    if updates.change(&app, |stage| match stage {
+        Stage::Idle | Stage::Current | Stage::Failed { .. } => Some(Stage::Checking),
+        _ => None,
+    }) {
+        updates.recheck.notify_one();
     }
 }
 
 /// Keeps looking for a newer release while the app is open. Builds for development never look.
 pub fn start(app: &AppHandle) {
-    app.manage(Updates(Mutex::new(Stage::Looking)));
     if cfg!(debug_assertions) {
         return;
     }
@@ -92,44 +107,68 @@ pub fn start(app: &AppHandle) {
     let Some(url) = config.and_then(|it| it["endpoints"][0].as_str()) else {
         return log::warn!("GucciBot has nowhere to look for updates");
     };
+    let recheck = Arc::new(Notify::new());
+    app.manage(Updates { stage: Mutex::new(Stage::Idle), recheck: recheck.clone() });
     let (feed, app) = (Feed::new(url), app.clone());
-    tauri::async_runtime::spawn(watch(feed, TIMING, is_online, move || download(app.clone())));
+    tauri::async_runtime::spawn(async move {
+        watch(feed, TIMING, recheck, is_online, |url| download(&app, url), |error| app.state::<Updates>().checked(&app, error))
+            .await
+    });
 }
 
-/// Downloads the newest release, unless the app is already that one or has it waiting.
-async fn download(app: AppHandle) -> Result<(), String> {
+async fn download(app: &AppHandle, manifest: Option<tauri::Url>) -> Result<(), String> {
     let updates = app.state::<Updates>();
-    let found = async {
-        // Without these a connection that dies quietly halfway would keep the app from ever looking again.
-        let timeouts = |client: reqwest::ClientBuilder| {
-            client.connect_timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(60))
-        };
-        let closing = app.clone();
-        // Only Windows needs this: its installer ends the app without any of the usual events.
-        let end = move || {
-            journal::closing(UPDATING);
-            journal::end();
-            closing.cleanup_before_exit();
-        };
-        let updater = app.updater_builder().configure_client(timeouts).on_before_exit(end);
-        let Some(update) = updater.build()?.check().await? else {
-            return Ok(None);
-        };
-        if !updates.wants(&update.version) {
-            return Ok(None);
-        }
-        let bytes = update.download(|_, _| {}, || {}).await?;
-        Ok::<_, tauri_plugin_updater::Error>(Some((update, bytes)))
+    let timeouts =
+        |client: reqwest::ClientBuilder| client.connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(30));
+    let closing = app.clone();
+    // Only Windows needs this: its installer ends the app without any of the usual events.
+    let end = move || {
+        journal::closing(UPDATING);
+        journal::end();
+        closing.cleanup_before_exit();
     };
-    let Some((update, bytes)) = found.await.map_err(|error| error.to_string())? else { return Ok(()) };
-    log::info!("GucciBot {} is downloaded and ready to install", update.version);
-    if updates.offer(&app, update, bytes) { Ok(()) } else { Err("another update is being installed".into()) }
+    let check = async {
+        let mut updater = app.updater_builder().configure_client(timeouts).on_before_exit(end);
+        if let Some(url) = manifest {
+            updater = updater.endpoints(vec![url])?;
+        }
+        updater.build()?.check().await
+    };
+    let Some(update) = check.await.map_err(|error| error.to_string())? else { return Ok(()) };
+    let version = update.version.clone();
+    let progress = |percent| Stage::Downloading { version: version.clone(), percent };
+    if !updates.change(app, |stage| match stage {
+        Stage::Installing { .. } => None,
+        Stage::Ready { version: ready, .. } if ready == &version => None,
+        _ => Some(progress(None)),
+    }) {
+        return Ok(());
+    }
+    let (mut received, mut last) = (0u64, None);
+    let chunk = |size, total: Option<u64>| {
+        received += size as u64;
+        let percent = (received * 100).checked_div(total.unwrap_or_default());
+        if percent != last {
+            last = percent;
+            updates.change(app, |_| Some(progress(percent)));
+        }
+    };
+    let bytes = update.download(chunk, || {}).await.map_err(|error| error.to_string())?;
+    log::info!("GucciBot {version} is downloaded and ready to install");
+    updates.change(app, |_| Some(Stage::Ready { version, package: Arc::new((update, bytes)), error: None }));
+    Ok(())
 }
 
 /// Where the updater reads which release is the latest.
 struct Feed {
     client: Client,
     url: String,
+}
+
+struct Release {
+    key: Option<String>,
+    /// Fetch the exact version the feed pointed at, even if another release appears in the meantime.
+    manifest: Option<url::Url>,
 }
 
 /// A look that didn't work.
@@ -149,56 +188,90 @@ impl Feed {
     /// Which release is the latest, without downloading it. GitHub answers the "latest" link with a redirect to that
     /// release's own file, so where it points changes only with a new release. A feed that answers straight away is
     /// told apart by its ETag. None when the feed gives no way to tell.
-    async fn latest(&self) -> Result<Option<String>, Missed> {
+    async fn latest(&self) -> Result<Release, Missed> {
         let sent = self.client.get(&self.url).send().await;
         let response = sent.map_err(|error| Missed::Unreachable(error.to_string()))?;
         let header = |name| response.headers().get(name).and_then(|it| it.to_str().ok()).map(String::from);
         let status = response.status();
         if status.is_redirection() {
-            return Ok(header(LOCATION));
+            let key = header(LOCATION);
+            let manifest = key.as_ref().and_then(|it| response.url().join(it).ok());
+            return Ok(Release { key, manifest });
         }
         if status.is_success() {
-            return Ok(header(ETAG));
+            return Ok(Release { key: header(ETAG), manifest: None });
         }
-        let retry_after = header(RETRY_AFTER).and_then(|it| it.parse().ok()).map(Duration::from_secs);
+        let retry_after = header(RETRY_AFTER).and_then(|it| {
+            if let Ok(seconds) = it.parse() {
+                return Some(Duration::from_secs(seconds));
+            }
+            let date = std::time::SystemTime::try_from(jiff::fmt::rfc2822::parse(&it).ok()?).ok()?;
+            date.duration_since(std::time::SystemTime::now()).ok()
+        });
         Err(Missed::Failed { why: format!("the feed answered {status}"), retry_after })
     }
 }
 
-/// Looks at the feed whenever the computer is online, and has `download` fetch each release it hasn't fetched
-/// before. One look at a time, `every` apart. A failure doubles the wait each time in a row, and the feed can ask for
-/// longer, both up to `most`. While offline it waits without looking, and looks once it's back. A feed it can't reach
-/// is tried again after `every`, so a network that comes back without the computer noticing isn't left waiting.
+impl Timing {
+    /// Focus, Retry and waking from sleep can shorten the wait, except for time the feed asked for.
+    async fn wait(self, mut delay: Duration, retry_after: Duration, recheck: &Notify) {
+        let clock = std::time::SystemTime::now();
+        let started = tokio::time::Instant::now();
+        let mut elapsed = Duration::ZERO;
+        while elapsed < delay.max(retry_after) {
+            // Some computers pause timers while asleep. A long gap between ticks means we may have just woken.
+            let step = (delay.max(retry_after) - elapsed).min(self.offline);
+            let requested = tokio::time::timeout(step, recheck.notified()).await.is_ok();
+            let now = started.elapsed().max(clock.elapsed().unwrap_or_default());
+            if requested || now.saturating_sub(elapsed) > self.offline * 2 {
+                delay = delay.min(self.offline);
+            }
+            elapsed = now;
+        }
+    }
+}
+
 async fn watch<F: Future<Output = Result<(), String>>>(
-    feed: Feed, timing: Timing, is_online: impl Fn() -> bool, mut download: impl FnMut() -> F,
+    feed: Feed, timing: Timing, recheck: Arc<Notify>, is_online: impl Fn() -> bool,
+    mut download: impl FnMut(Option<url::Url>) -> F, outcome: impl Fn(Option<String>),
 ) {
     let (mut downloaded, mut failures) = (None, 0u32);
     loop {
+        let mut report = true;
         while !is_online() {
-            tokio::time::sleep(timing.offline).await;
+            if report {
+                outcome(Some("You're offline. Updates will resume when you reconnect.".into()));
+            }
+            report = tokio::time::timeout(timing.offline, recheck.notified()).await.is_ok();
         }
         let looked = match feed.latest().await {
-            Ok(latest) if latest.is_some() && latest == downloaded => Ok(()),
-            Ok(latest) => download().await.map(|()| downloaded = latest).map_err(|why| Missed::Failed { why, retry_after: None }),
+            Ok(latest) if latest.key.is_some() && latest.key == downloaded => Ok(()),
+            Ok(latest) => download(latest.manifest)
+                .await
+                .map(|()| downloaded = latest.key)
+                .map_err(|why| Missed::Failed { why, retry_after: None }),
             Err(missed) => Err(missed),
         };
-        let wait = match looked {
+        let (delay, retry_after) = match looked {
             Ok(()) => {
+                outcome(None);
                 failures = 0;
-                timing.every
+                (timing.every, Duration::ZERO)
             }
             Err(Missed::Unreachable(why)) => {
                 log::warn!("GucciBot couldn't reach GitHub to look for an update: {why}");
-                timing.every
+                outcome(Some(why));
+                (timing.offline, Duration::ZERO)
             }
             Err(Missed::Failed { why, retry_after }) => {
                 log::warn!("GucciBot couldn't look for an update: {why}");
+                outcome(Some(why));
                 failures += 1;
                 let backoff = timing.every.saturating_mul(1 << (failures - 1).min(16));
-                backoff.max(retry_after.unwrap_or_default()).min(timing.most)
+                (backoff.min(timing.most), retry_after.unwrap_or_default())
             }
         };
-        tokio::time::sleep(wait).await;
+        timing.wait(delay, retry_after, &recheck).await;
     }
 }
 
@@ -206,7 +279,7 @@ async fn watch<F: Future<Output = Result<(), String>>>(
 /// internet when it merely can't reach Microsoft's test page, as behind some company firewalls.
 #[cfg(windows)]
 fn is_online() -> bool {
-    use std::sync::OnceLock;
+    use std::{mem, sync::OnceLock};
 
     use windows_sys::{
         Win32::{
@@ -243,43 +316,36 @@ fn is_online() -> bool {
 }
 
 #[tauri::command]
-pub fn update_state(app: AppHandle) -> Option<Shown> {
-    app.try_state::<Updates>()?.shown()
+pub fn update_state(app: AppHandle) -> Option<Stage> {
+    Some(app.try_state::<Updates>()?.stage.lock().unwrap().clone())
 }
 
-/// Puts the downloaded update in place and restarts. On Windows the installer restarts the app instead.
+/// On Windows the installer restarts the app instead.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) {
-    let updates = app.state::<Updates>();
-    let (update, bytes) = {
-        let mut stage = updates.0.lock().unwrap();
-        match mem::replace(&mut *stage, Stage::Looking) {
-            Stage::Ready { update, bytes } => {
-                *stage = Stage::Installing { version: update.version.clone() };
-                (update, bytes)
-            }
-            other => {
-                *stage = other;
-                return;
-            }
-        }
+    let Some(updates) = app.try_state::<Updates>() else { return };
+    let (version, package) = {
+        let mut stage = updates.stage.lock().unwrap();
+        let Stage::Ready { version, package, .. } = &*stage else { return };
+        let ready = (version.clone(), package.clone());
+        *stage = Stage::Installing { version: version.clone() };
+        _ = app.emit("update", &*stage);
+        ready
     };
-    _ = app.emit("update", updates.shown());
-    log::info!("Installing GucciBot {}", update.version);
-    if let Err(error) = update.install(&bytes) {
+    log::info!("Installing GucciBot {version}");
+    let (update, bytes) = &*package;
+    if let Err(error) = update.install(bytes) {
         log::warn!("GucciBot couldn't update: {error}");
-        return updates.set(&app, Stage::Ready { update, bytes });
+        updates.change(&app, |_| Some(Stage::Ready { version, package, error: Some(error.to_string()) }));
+        return;
     }
     journal::closing(UPDATING);
-    app.restart()
+    app.request_restart()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::SeqCst},
-    };
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
     use axum::{
         Router,
@@ -293,7 +359,7 @@ mod tests {
     use super::*;
 
     const FAST: Timing =
-        Timing { every: Duration::from_millis(40), offline: Duration::from_millis(40), most: Duration::from_secs(5) };
+        Timing { every: Duration::from_millis(40), offline: Duration::from_millis(40), most: Duration::from_millis(200) };
 
     /// A made-up GitHub: its "latest" link redirects to the newest release's file, unless it's told to refuse.
     #[derive(Default)]
@@ -318,7 +384,7 @@ mod tests {
         if let Some(refusal) = releases.refusal.lock().unwrap().take() {
             return refusal;
         }
-        let to = format!("/CameeronS/t3bot/releases/download/v{}/latest.json", releases.latest.lock().unwrap());
+        let to = format!("/releases/download/v{}/latest.json", releases.latest.lock().unwrap());
         (StatusCode::FOUND, [(header::LOCATION, to)]).into_response()
     }
 
@@ -326,6 +392,8 @@ mod tests {
         releases: Arc<Releases>,
         /// The latest release each time the app downloaded, as the updater would have found it.
         downloads: Arc<Mutex<Vec<String>>>,
+        recheck: Arc<Notify>,
+        error: Arc<Mutex<Option<String>>>,
         online: Arc<AtomicBool>,
         watching: JoinHandle<()>,
     }
@@ -338,6 +406,10 @@ mod tests {
 
     /// The app, open with `version` the latest release. `fails` downloads go wrong first.
     async fn open(version: &str, fails: usize) -> Running {
+        open_with(version, fails, FAST).await
+    }
+
+    async fn open_with(version: &str, fails: usize, timing: Timing) -> Running {
         let releases = Arc::new(Releases::default());
         releases.publish(version);
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -350,9 +422,10 @@ mod tests {
         let (seen, is_online, fails) = (releases.clone(), online.clone(), Arc::new(Mutex::new(fails)));
         let download = {
             let downloads = downloads.clone();
-            move || {
+            move |manifest: Option<url::Url>| {
                 let (latest, downloads, fails) = (seen.latest.lock().unwrap().clone(), downloads.clone(), fails.clone());
                 async move {
+                    assert_eq!(manifest.unwrap().path(), format!("/releases/download/v{latest}/latest.json"));
                     let mut fails = fails.lock().unwrap();
                     if *fails > 0 {
                         *fails -= 1;
@@ -363,8 +436,18 @@ mod tests {
                 }
             }
         };
-        let watching = tokio::spawn(watch(Feed::new(&url), FAST, move || is_online.load(SeqCst), download));
-        Running { releases, downloads, online, watching }
+        let recheck = Arc::new(Notify::new());
+        let error = Arc::new(Mutex::new(None));
+        let shown = error.clone();
+        let watching = tokio::spawn(watch(
+            Feed::new(&url),
+            timing,
+            recheck.clone(),
+            move || is_online.load(SeqCst),
+            download,
+            move |why| *shown.lock().unwrap() = why,
+        ));
+        Running { releases, downloads, online, recheck, error, watching }
     }
 
     impl Running {
@@ -407,7 +490,34 @@ mod tests {
     #[tokio::test]
     async fn a_download_that_fails_is_tried_again() {
         let app = open("0.5.3", 2).await;
+        app.until("a reported failure", |app| app.error.lock().unwrap().is_some()).await;
         app.until("the download working on the third try", |app| app.downloads() == ["0.5.3"]).await;
+        assert!(app.error.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn returning_to_the_app_checks_early_but_repeated_focus_changes_share_a_check() {
+        let app = open_with("0.5.2", 0, Timing { every: Duration::from_secs(60), ..FAST }).await;
+        app.until("the first look", |app| !app.downloads().is_empty()).await;
+        app.releases.publish("0.5.3");
+        for _ in 0..10 {
+            app.recheck.notify_one();
+        }
+        app.until("finding the new release on focus", |app| app.downloads() == ["0.5.2", "0.5.3"]).await;
+        tokio::time::sleep(FAST.offline * 3).await;
+        let looks = app.releases.looks();
+        assert_eq!(looks.len(), 2);
+        assert!(looks[1] - looks[0] >= FAST.offline);
+    }
+
+    #[tokio::test]
+    async fn waking_checks_early_even_without_a_focus_change() {
+        let app = open_with("0.5.2", 0, Timing { every: Duration::from_secs(60), ..FAST }).await;
+        app.until("the first look", |app| !app.downloads().is_empty()).await;
+        app.releases.publish("0.5.3");
+        // Stop this test's entire runtime, as if the computer went to sleep between checks.
+        std::thread::sleep(FAST.offline * 3);
+        app.until("finding the new release on wake", |app| app.downloads() == ["0.5.2", "0.5.3"]).await;
     }
 
     #[tokio::test]
@@ -441,9 +551,19 @@ mod tests {
                 drop(connection);
             }
         });
-        let watching = tokio::spawn(watch(Feed::new(&url), FAST, || true, || async { Ok(()) }));
+        let reported = Arc::new(AtomicBool::new(false));
+        let seen = reported.clone();
+        let watching = tokio::spawn(watch(
+            Feed::new(&url),
+            FAST,
+            Arc::new(Notify::new()),
+            || true,
+            |_| async { Ok(()) },
+            move |why| seen.store(why.is_some(), SeqCst),
+        ));
         tokio::time::sleep(FAST.every * 8).await;
         watching.abort();
+        assert!(reported.load(SeqCst));
         let tries = tries.lock().unwrap().clone();
         assert!(tries.len() >= 5, "only {} tries", tries.len());
         assert!(tries.windows(2).all(|it| it[1] - it[0] < FAST.every * 2), "{tries:?}");
@@ -457,18 +577,21 @@ mod tests {
         busy.insert(header::RETRY_AFTER, "1".parse().unwrap());
         *app.releases.refusal.lock().unwrap() = Some((StatusCode::TOO_MANY_REQUESTS, busy).into_response());
 
-        app.until("the refused look", |app| app.releases.refusal.lock().unwrap().is_none()).await;
+        app.until("the refused look", |app| app.error.lock().unwrap().is_some()).await;
         let refused = *app.releases.looks().last().unwrap();
+        app.recheck.notify_one();
         app.until("a look after the wait", |app| app.releases.looks().last() != Some(&refused)).await;
         assert!(*app.releases.looks().last().unwrap() - refused >= Duration::from_secs(1));
+        app.until("the error clearing", |app| app.error.lock().unwrap().is_none()).await;
     }
 
     #[tokio::test]
     async fn looks_only_while_online() {
-        let app = open("0.5.2", 0).await;
+        let app = open_with("0.5.2", 0, Timing { every: Duration::from_secs(60), ..FAST }).await;
         app.until("the first look", |app| !app.downloads().is_empty()).await;
         app.online.store(false, SeqCst);
-        tokio::time::sleep(FAST.every * 2).await;
+        app.recheck.notify_one();
+        app.until("the offline message", |app| app.error.lock().unwrap().is_some()).await;
         let looked = app.releases.looks().len();
 
         app.releases.publish("0.5.3");
@@ -477,5 +600,6 @@ mod tests {
 
         app.online.store(true, SeqCst);
         app.until("finding 0.5.3 once back online", |app| app.downloads() == ["0.5.2", "0.5.3"]).await;
+        assert!(app.error.lock().unwrap().is_none());
     }
 }

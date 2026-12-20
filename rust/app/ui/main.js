@@ -1,6 +1,6 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
+import { act, checkUpdate, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait } from "./face.js";
@@ -66,7 +66,6 @@ function Main({ view: now, open }) {
     cancel();
     setPanel(null);
   };
-  const update = useUpdate();
   const showsSidebar = !compact && sidebar;
   const toggleSidebar = () => {
     if (compact) return document.querySelector(".toggle").click();
@@ -126,18 +125,13 @@ function Main({ view: now, open }) {
     return () => removeEventListener("keydown", press);
   });
 
-  const updateLabel = update && `Restart to update to ${update.version}`;
-  const updateButton = update && html`<button class="start update" aria-label=${updateLabel} title=${updateLabel} disabled=${update.isInstalling} onClick=${installUpdate}>
-    ${compact ? html`<${Icon} name="up" size=${14} />` : update.isInstalling ? "Updating…" : "Update"}
-  </button>`;
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
       <${Notion} bot=${bot} />
-      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}>${updateButton}</${Sidebar}>`}
+      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
-          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)}>
-        ${!showsSidebar && updateButton}
-      </${Header}>
+          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)} />
+      ${!showsSidebar && html`<${UpdateButton} />`}
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
           <div class="chat"><${Messages} view=${view} /></div>
@@ -172,9 +166,36 @@ function Main({ view: now, open }) {
     </div>`;
 }
 
+function UpdateButton({ sidebar }) {
+  const update = useUpdate();
+  if (!update) return null;
+  const { stage, version, percent, error } = update;
+  const ready = stage === "ready";
+  const quiet = stage === "idle" || stage === "current";
+  if (!sidebar && quiet) return null;
+  const busy = ["checking", "downloading", "installing"].includes(stage);
+  const label = {
+    idle: "Check for updates",
+    current: "Up to date",
+    checking: "Checking…",
+    downloading: percent == null ? "Downloading…" : `Downloading ${percent}%`,
+    ready: error ? "Retry install" : "Update & restart",
+    installing: "Installing…",
+    failed: "Retry update",
+  }[stage];
+  const problem = ready ? "Install failed" : update.download ? "Download failed" : "Update check failed";
+  const title = error || (quiet ? "Check for updates" : version ? `${label} · ${version}` : label);
+  return html`<div class="update" role="status">
+    ${error && html`<span title=${error}>${problem}</span>`}
+    <button class=${quiet ? "link" : "start"} title=${title} disabled=${busy} onClick=${ready ? installUpdate : checkUpdate}>
+      ${label}
+    </button>
+  </div>`;
+}
+
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, panel, onPanel, children }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, panel, onPanel }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
@@ -206,7 +227,6 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
         ${!view.isHandsFree && phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
             : view.isDictating && (appearance || panel === "settings") && html`<${DictationControls} view=${view} size=${30} />`}
       </div>
-      ${children}
       ${panel === "settings" ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
         : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
