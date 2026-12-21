@@ -151,6 +151,9 @@ pub struct Conversation {
     /// What the thread was last told about how to behave, so the others don't tell it again. See `brain::lesson`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taught: Option<String>,
+    /// What the thread was last told about its rules. See `brain::ToldRules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_rules: Option<String>,
 }
 
 /// Another of the user's computers, as T3 Code here reaches it.
@@ -242,6 +245,7 @@ pub enum Step {
         bot: String,
         thread: ThreadRef,
         taught: Option<String>,
+        told_rules: Option<String>,
     },
     /// Its home is this computer after all, so it starts a conversation of its own here.
     Return(String),
@@ -581,8 +585,9 @@ impl Ledger {
     pub fn conversations(&self, roster: &Roster) -> BTreeMap<String, Conversation> {
         let is_ours = |bot: &&Profile| bot.home.is_none() && self.card(&bot.id).is_none_or(|card| card.is_alive());
         let ours = roster.bots().iter().filter(is_ours).filter(|bot| self.home(&bot.id).is_none());
-        let threads = ours.filter_map(|bot| Some((bot.id.clone(), bot.thread.clone()?, bot.taught.clone())));
-        threads.map(|(bot, thread, taught)| (bot, Conversation { thread, taught })).collect()
+        let threads =
+            ours.filter_map(|bot| Some((bot.id.clone(), bot.thread.clone()?, bot.taught.clone(), bot.told_rules.clone())));
+        threads.map(|(bot, thread, taught, told_rules)| (bot, Conversation { thread, taught, told_rules })).collect()
     }
 
     /// Two computers may each have made a bot with the same name. Then the younger one gets a number, the same
@@ -674,7 +679,12 @@ impl Ledger {
         let environment = self.machines.get(machine)?.environment.clone();
         let thread = ThreadRef { id: conversation.thread.clone(), environment: Some(environment) };
         let is_there = now == (Some(thread.id.clone()), thread.environment.clone());
-        (!is_there).then(|| Step::Move { bot: id.into(), thread, taught: conversation.taught.clone() })
+        (!is_there).then(|| Step::Move {
+            bot: id.into(),
+            thread,
+            taught: conversation.taught.clone(),
+            told_rules: conversation.told_rules.clone(),
+        })
     }
 
     /// What this computer tells the others. The app adds the pictures and the threads.

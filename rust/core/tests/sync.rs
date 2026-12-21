@@ -132,16 +132,17 @@ impl Computer {
                     self.pictures.remove(bot);
                     self.ledger.worn.remove(bot);
                 }
-                Step::Move { bot, thread, taught } => {
+                Step::Move { bot, thread, taught, told_rules } => {
                     if bot == "first" {
                         self.ledger.give_up_first();
                     }
                     let here = self.roster.get_mut(bot).unwrap();
-                    (here.thread, here.home, here.taught) = (Some(thread.id.clone()), thread.environment.clone(), taught.clone());
+                    (here.thread, here.home, here.taught, here.told_rules) =
+                        (Some(thread.id.clone()), thread.environment.clone(), taught.clone(), told_rules.clone());
                 }
                 Step::Return(bot) => {
                     let here = self.roster.get_mut(bot).unwrap();
-                    (here.thread, here.home, here.taught) = (None, None, None);
+                    (here.thread, here.home, here.taught, here.told_rules) = (None, None, None, None);
                 }
             }
         }
@@ -473,11 +474,17 @@ fn a_bot_lives_on_the_computer_that_made_it_and_the_others_talk_to_it_there() {
     // Nowhere to talk to them until their home has a thread.
     assert_eq!((talks_in(&pc, &amy), talks_in(&mac, &bugsy)), ((None, None), (None, None)));
 
-    mac.edit(&amy, |bot| (bot.thread, bot.taught) = (Some("amy-on-mac".into()), Some("12 Plans meals".into())));
+    mac.edit(&amy, |bot| {
+        (bot.thread, bot.taught, bot.told_rules) =
+            (Some("amy-on-mac".into()), Some("12 Plans meals".into()), Some("1. Be brief".into()));
+    });
     pc.edit(&bugsy, |bot| bot.thread = Some("bugsy-on-pc".into()));
     let steps = pc.hear(&mac);
     let thread = ThreadRef { id: "amy-on-mac".into(), environment: Some("mac in T3 Code".into()) };
-    assert_eq!(steps, [Step::Move { bot: amy.clone(), thread, taught: Some("12 Plans meals".into()) }]);
+    assert_eq!(
+        steps,
+        [Step::Move { bot: amy.clone(), thread, taught: Some("12 Plans meals".into()), told_rules: Some("1. Be brief".into()) }]
+    );
     meet(&mut mac, &mut pc);
     assert_eq!(talks_in(&pc, &amy), on("mac in T3 Code", "amy-on-mac"));
     assert_eq!(talks_in(&mac, &bugsy), on("pc in T3 Code", "bugsy-on-pc"));
@@ -490,7 +497,11 @@ fn a_bot_lives_on_the_computer_that_made_it_and_the_others_talk_to_it_there() {
     mac.edit(&amy, |bot| bot.thread = Some("amy-again".into()));
     pc.hear(&mac);
     assert_eq!(talks_in(&pc, &amy), on("mac in T3 Code", "amy-again"));
-    let expected = Conversation { thread: "amy-again".into(), taught: Some("12 Plans meals".into()) };
+    let expected = Conversation {
+        thread: "amy-again".into(),
+        taught: Some("12 Plans meals".into()),
+        told_rules: Some("1. Be brief".into()),
+    };
     assert_eq!(pc.ledger.homes["mac"].get(&amy), Some(&expected));
 }
 
@@ -578,7 +589,7 @@ fn a_computer_set_up_again_counts_only_under_its_new_name() {
     mac_again.upgrade("2026-12-18T05:00:00.000Z");
     let steps = pc.hear(&mac_again);
     let thread = ThreadRef { id: "overlord-again".into(), environment: Some(mac.t3_code.clone()) };
-    assert!(steps.contains(&Step::Move { bot: "first".into(), thread, taught: None }), "{steps:?}");
+    assert!(steps.contains(&Step::Move { bot: "first".into(), thread, taught: None, told_rules: None }), "{steps:?}");
     assert!(!pc.ledger.claims.contains_key(MAC) && !pc.ledger.homes.contains_key(MAC) && !pc.ledger.machines.contains_key(MAC));
     // Its first bot is untouched, so nobody claims it, and each computer keeps its own again.
     let (mac, mut pc) = both();

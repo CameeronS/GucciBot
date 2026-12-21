@@ -326,11 +326,11 @@ impl Bots {
                     .view
                     .roster
                     .get(id)
-                    .is_some_and(|b| same_rules_except_allowances(&b.rules) && b.rounds.contains(round))
+                    .is_some_and(|b| b.job == bot.job && same_rules_except_allowances(&b.rules) && b.rounds.contains(round))
             {
                 return Ok(TaskReport::new(
                     Outcome::Cancelled,
-                    "Stopped because the bot, its skill access or its rules changed. Check what changed before resuming.",
+                    "Stopped because the bot, its job or description, its skill access, or its rules changed. Check what changed before resuming.",
                 ));
             }
             tokio::select! {

@@ -1233,7 +1233,9 @@ impl Bots {
             };
             // The bot may have moved to its home computer's thread meanwhile, and this is the brain from before.
             if this.now().brains.get(&id).is_some_and(|known| known.is_same(&brain)) {
-                this.edit(&id, |bot| (bot.thread, bot.taught) = (Some(thread), brain.taught()));
+                this.edit(&id, |bot| {
+                    (bot.thread, bot.taught, bot.told_rules) = (Some(thread), brain.taught(), brain.told_rules());
+                });
                 this.shelve(&id);
                 return Ok(());
             }
@@ -1349,18 +1351,34 @@ impl Bots {
             Act::RemoveRound { id, round } => self.remove_round(&id, &round),
             Act::SwitchRound { id, round, paused } => self.switch_round(&id, &round, paused),
             Act::AddRule { id, text } => {
-                if let Some(text) = rules::typed(&text) {
-                    self.change_rules(&id, &RuleChange::Add { text }, Author::User);
+                if let Some(text) = rules::typed(&text)
+                    && self.change_rules(&id, &RuleChange::Add { text }, Author::User)
+                {
+                    self.tell_rules(&id);
                 }
             }
             Act::EditRule { id, rule, text } => {
-                if let Some(text) = rules::typed(&text) {
-                    self.change_rules(&id, &RuleChange::Edit { rule, text }, Author::User);
+                if let Some(text) = rules::typed(&text)
+                    && self.change_rules(&id, &RuleChange::Edit { rule, text }, Author::User)
+                {
+                    self.tell_rules(&id);
                 }
             }
-            Act::RemoveRule { id, rule } => self.change_rules(&id, &RuleChange::Remove { rule }, Author::User),
-            Act::SwitchRule { id, rule, is_on } => self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User),
-            Act::SetRuleKind { id, rule, kind } => self.change_rules(&id, &RuleChange::Kind { rule, kind }, Author::User),
+            Act::RemoveRule { id, rule } => {
+                if self.change_rules(&id, &RuleChange::Remove { rule }, Author::User) {
+                    self.tell_rules(&id);
+                }
+            }
+            Act::SwitchRule { id, rule, is_on } => {
+                if self.change_rules(&id, &RuleChange::Switch { rule, is_on }, Author::User) {
+                    self.tell_rules(&id);
+                }
+            }
+            Act::SetRuleKind { id, rule, kind } => {
+                if self.change_rules(&id, &RuleChange::Kind { rule, kind }, Author::User) {
+                    self.tell_rules(&id);
+                }
+            }
             Act::CopyRules { id, rules, to } => self.copy_rules(&id, &rules, &to),
             Act::AnswerProposal { yes } => self.answer_proposal(yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),

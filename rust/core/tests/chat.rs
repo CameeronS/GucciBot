@@ -783,7 +783,7 @@ fn rule(text: &str) -> Rule {
     Rule { id: text.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
 }
 
-const NO_RULES: &str = "\n\n[Your rules]\nThe user took all your rules away, so there are none now.";
+const NO_RULES: &str = "\n\n[Your rules]\nThe user took all your rules away, so there are none now. Stop following any earlier rules from this conversation.";
 
 #[tokio::test]
 async fn the_rules_go_with_the_first_message_the_bot_acts_on_and_not_again_unchanged() {
@@ -921,11 +921,82 @@ async fn a_new_conversation_hears_the_rules_again_and_of_none_to_take_away() {
     bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
     bot.forget_conversation().await;
     bot.ask("Three", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    assert_eq!(messages(&server).last().unwrap(), &format!("Three\n\n[Your rules]\n{}", rules::block(&rules).unwrap()));
+    // Rules are delivered with client.start on a new conversation, not repeated on the first user message.
+    assert_eq!(messages(&server).last().unwrap(), "Three");
+    assert_eq!(bot.told_rules(), rules::block(&rules));
     bot.forget_conversation().await;
+    assert_eq!(bot.told_rules(), None);
     bot.use_rules(&[]);
     bot.ask("Four", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
     assert_eq!(messages(&server).last().unwrap(), "Four");
+    assert_eq!(bot.told_rules(), Some(String::new()));
+}
+
+#[tokio::test]
+async fn clearing_a_job_sends_an_explicit_notice_to_drop_the_old_description() {
+    let server = TestServer::start().await;
+    let mut client = T3Client::new(Some(std::env::current_exe().unwrap())).unwrap();
+    client.connection = Some(server.connection());
+    let bot = Brain::new(
+        client,
+        model(),
+        Some("chat".into()),
+        Some(brain::lesson("Plan dinner")),
+        "GucciBot",
+        "Plan dinner",
+        std::env::temp_dir(),
+    );
+    bot.change_job("", false);
+    bot.ask("Who are you?", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    let sent = messages(&server);
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].starts_with("Your instructions changed.\n\n"), "{}", sent[0]);
+    assert!(sent[0].contains("[Your job]\nThe user cleared your job"), "{}", sent[0]);
+    assert!(sent[0].contains("Drop any earlier job or persona from this conversation."), "{}", sent[0]);
+    assert!(sent[0].ends_with("\n\nReply now with only: Ready."), "{}", sent[0]);
+    assert_eq!(sent[1], "Who are you?");
+    assert_eq!(bot.taught(), Some(brain::lesson("")));
+}
+
+#[tokio::test]
+async fn removing_all_rules_after_restart_still_sends_no_rules_when_told_rules_was_persisted() {
+    let server = TestServer::start().await;
+    let first = bot(&server);
+    let rules = [rule("Never push to main")];
+    first.use_rules(&rules);
+    first.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    let persisted = first.told_rules();
+    assert_eq!(persisted, rules::block(&rules));
+
+    // Simulate a restart: a fresh Brain restored with persisted told_rules and empty current rules.
+    let restarted = bot(&server).with_told_rules(persisted);
+    restarted.use_rules(&[]);
+    restarted.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), &format!("Two{NO_RULES}"));
+    assert_eq!(restarted.told_rules(), Some(String::new()));
+
+    // Another restart after NO_RULES was already delivered should not repeat it.
+    let third = bot(&server).with_told_rules(restarted.told_rules());
+    third.use_rules(&[]);
+    third.ask("Three", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
+    assert_eq!(messages(&server).last().unwrap(), "Three");
+}
+
+#[tokio::test]
+async fn sync_rules_notifies_the_thread_immediately_and_hides_the_system_message() {
+    let server = TestServer::start().await;
+    let bot = bot(&server);
+    assert!(!bot.sync_rules().await.unwrap());
+    let rules = [rule("Be brief")];
+    assert!(bot.use_rules(&rules));
+    assert!(!bot.use_rules(&rules));
+    assert!(bot.sync_rules().await.unwrap());
+    assert!(!bot.sync_rules().await.unwrap());
+    let sent = messages(&server);
+    let block = rules::block(&rules).unwrap();
+    assert_eq!(sent, [format!("Your rules changed.\n\n[Your rules]\n{block}\n\nReply now with only: Ready.")]);
+    assert_eq!(bot.told_rules(), Some(block));
+    assert_eq!(bot.history().await.unwrap(), []);
 }
 
 #[test]

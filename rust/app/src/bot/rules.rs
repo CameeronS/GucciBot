@@ -1,41 +1,102 @@
 //! A bot's rules. The user changes them in the bot's window, or says yes when the bot proposes a change.
 
-use guccibot_core::rules::{self, Author, Change, Rule};
+use std::rc::Rc;
+
+use guccibot_core::{
+    Error, Result,
+    brain::Brain,
+    rules::{self, Author, Change, Rule},
+};
 use jiff::Timestamp;
 
 use super::Bots;
+use crate::view::Phase;
 
 impl Bots {
-    /// Changes a bot's rules, and has its brain follow them from the next message on.
-    pub(super) fn change_rules(&self, id: &str, change: &Change<String>, by: Author) {
+    /// Changes a bot's rules, and returns whether the rules visible to its brain changed.
+    pub(super) fn change_rules(&self, id: &str, change: &Change<String>, by: Author) -> bool {
         let now = Timestamp::now().as_millisecond();
-        self.edit_rules(id, |rules| rules::apply(rules, change, by, now));
+        self.edit_rules(id, |rules| rules::apply(rules, change, by, now))
     }
 
-    /// Copies the picked ones of a bot's rules to other bots.
-    pub(super) fn copy_rules(&self, id: &str, picked: &[String], to: &[String]) {
+    /// Copies the picked ones of a bot's rules to other bots, telling the open current bot immediately if affected.
+    pub(super) fn copy_rules(self: &Rc<Self>, id: &str, picked: &[String], to: &[String]) {
         let now = Timestamp::now().as_millisecond();
         let mut copied = self.rules_of(id);
         copied.retain(|rule| picked.contains(&rule.id));
         for other in to.iter().filter(|other| *other != id) {
-            self.edit_rules(other, |rules| rules::copy(rules, &copied, now));
+            if self.edit_rules(other, |rules| rules::copy(rules, &copied, now)) {
+                self.tell_rules(other);
+            }
         }
     }
 
-    /// `change` returns whether it changed anything.
-    fn edit_rules(&self, id: &str, change: impl FnOnce(&mut Vec<Rule>) -> bool) {
+    /// `change` returns whether it changed anything. Returns whether the visible rules block changed.
+    fn edit_rules(&self, id: &str, change: impl FnOnce(&mut Vec<Rule>) -> bool) -> bool {
         let mut is_changed = false;
         self.edit(id, |bot| is_changed = change(&mut bot.rules));
-        if is_changed {
-            self.follow_rules(id);
-        }
+        if is_changed { self.follow_rules(id) } else { false }
     }
 
     /// Has the bot's brain, once it has one, follow the rules the bot has now.
-    pub(super) fn follow_rules(&self, id: &str) {
+    /// Returns whether the rules visible to the bot changed.
+    pub(super) fn follow_rules(&self, id: &str) -> bool {
         let state = self.now();
         if let Some((brain, bot)) = state.brains.get(id).zip(state.view.roster.get(id)) {
-            brain.use_rules(&bot.rules);
+            brain.use_rules(&bot.rules)
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn rules_target(&self, id: &str) -> Option<Brain> {
+        let state = self.now();
+        if id != state.current() || !state.view.is_open() {
+            return None;
+        }
+        let bot = state.view.roster.get(id)?;
+        let brain = state.brain.clone()?;
+        if bot.thread.is_none() && brain.thread().is_none() {
+            return None;
+        }
+        Some(brain)
+    }
+
+    pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
+        let Some(brain) = self.rules_target(id) else { return };
+        self.interrupt();
+        self.change().view.phase = Phase::Thinking;
+        let id = id.to_string();
+        self.start_turn(async move |this| {
+            this.sync_rules_now(&id, &brain).await?;
+            this.settle();
+            Ok(())
+        });
+    }
+
+    pub(super) async fn sync_rules_now(self: &Rc<Self>, id: &str, brain: &Brain) -> Result<()> {
+        let (this, id, brain) = (self.clone(), id.to_string(), brain.clone());
+        self.see_through(async move {
+            if this.now().view.roster.get(&id).is_none() {
+                return Ok(());
+            }
+            let result = match brain.sync_rules().await {
+                Err(Error::SignedOut) => {
+                    this.sign_out();
+                    brain.sync_rules().await
+                }
+                result => result,
+            };
+            this.remember_told_rules(&id, &brain);
+            result.map(drop)
+        })
+        .await
+    }
+
+    pub(super) fn remember_told_rules(&self, id: &str, brain: &Brain) {
+        if self.now().brains.get(id).is_some_and(|known| known.is_same(brain)) {
+            let told = brain.told_rules();
+            self.edit(id, |bot| bot.told_rules = told);
         }
     }
 

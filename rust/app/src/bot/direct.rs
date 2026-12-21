@@ -86,6 +86,7 @@ pub struct Parked {
 struct Conversation {
     thread: Option<String>,
     taught: Option<String>,
+    told_rules: Option<String>,
     model: Option<String>,
     home: Option<String>,
     placed: Option<String>,
@@ -114,10 +115,13 @@ impl Parked {
         self.conversations.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
         let leaving = self.conversations.entry(old).or_default();
         for id in ids {
-            let Some(Profile { thread, taught, model, home, placed, shown, .. }) = roster.get_mut(&id) else { continue };
+            let Some(Profile { thread, taught, told_rules, model, home, placed, shown, .. }) = roster.get_mut(&id) else {
+                continue;
+            };
             let mut other = arriving.remove(&id).unwrap_or_default();
             mem::swap(&mut other.thread, thread);
             mem::swap(&mut other.taught, taught);
+            mem::swap(&mut other.told_rules, told_rules);
             mem::swap(&mut other.model, model);
             mem::swap(&mut other.home, home);
             mem::swap(&mut other.placed, placed);

@@ -506,7 +506,9 @@ impl Bots {
         let others: Vec<_> = roster.bots().iter().filter(|bot| bot.id != receiver.id).collect();
         let team = roster.team_of(&receiver.id);
         let receive = || other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images());
-        let mut outcome = self.one_at_a_time(&receiver.id, receive).await?;
+        let received = self.one_at_a_time(&receiver.id, receive).await;
+        self.remember_told_rules(&receiver.id, &other);
+        let mut outcome = received?;
         let (mut said, mut wanted, mut held_back) = (vec![], vec![], vec![]);
         let asking: Vec<_> = above.iter().chain([sender]).cloned().collect();
         let ending = loop {
@@ -599,7 +601,9 @@ impl Bots {
                 }
                 other.hear_bots(&answers, &sender.name).await
             };
-            match self.one_at_a_time(&receiver.id, hear).await {
+            let heard = self.one_at_a_time(&receiver.id, hear).await;
+            self.remember_told_rules(&receiver.id, &other);
+            match heard {
                 Ok(next) => outcome = next,
                 Err(_) => {
                     said.extend(answers.iter().map(|(bot, answer)| format!("It had asked {bot}, which answered: {answer}")));
