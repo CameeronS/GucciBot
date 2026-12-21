@@ -120,12 +120,15 @@ impl TaskReport {
             if let Some(value) = line.strip_prefix("GUCCIBOT_CHECKPOINT:") {
                 let value = value.trim();
                 if index == 0
-                    && outcome == Outcome::Partial
+                    && matches!(outcome, Outcome::Partial | Outcome::Blocked)
                     && !value.is_empty()
                     && value.chars().count() <= 500
                     && !value.contains(char::is_control)
                 {
-                    checkpoint = Some(value.to_owned());
+                    // A blocked run can describe progress, but must never supply a resume point.
+                    if outcome == Outcome::Partial {
+                        checkpoint = Some(value.to_owned());
+                    }
                 } else {
                     invalid = true;
                 }
