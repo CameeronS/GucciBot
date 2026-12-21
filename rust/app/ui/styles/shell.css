@@ -1,0 +1,140 @@
+/* The header and the sidebar */
+
+.window { --nav: 0px; --bot-panel-width: min(100vw - var(--nav), 480px); height: 100%; display: flex; flex-direction: column; padding-left: var(--nav); background: var(--page); }
+.window.split { --bot-panel-width: min(clamp(410px, 34vw, 480px), 100vw - var(--nav) - 400px); }
+.with-sidebar { --nav: min(var(--sidebar, 178px), max(140px, 100vw - 400px)); }
+nav { position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 9px 10px; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); z-index: 1; }
+.nav-title { flex: none; display: flex; align-items: center; height: 50px; padding-left: 9px; font-size: 14px; font-weight: 600; }
+.mac .nav-title { color: transparent; }
+nav .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0; }
+nav .bot, .new { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 9px; border-radius: 9px; line-height: 18px; color: var(--side-text); font-weight: 500; }
+nav .bot + .bot { margin-top: 3px; }
+nav .bot { position: relative; }
+nav .identity { flex: 1; min-width: 0; container-type: inline-size; }
+nav .bot .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+nav :is([data-activity], .identity:has(.bot-tag, input)) .name { display: block; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
+.bot-tag { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 500; line-height: 14px; color: var(--quiet); }
+nav [data-activity] .identity:has(~ .unread) .name { padding-right: 14px; }
+nav [data-activity] .unread { position: absolute; top: 10px; right: 9px; }
+nav .team [data-activity] .unread { right: 6px; }
+nav [data-activity].team-armed .unread { top: 5px; }
+.bot-activity { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; font-weight: 500; line-height: 14px; color: var(--tool); }
+.bot-activity > span { overflow: hidden; text-overflow: ellipsis; }
+[data-activity="working"] .bot-activity > span { white-space: normal; overflow-wrap: anywhere; }
+.bot-activity svg { flex: none; width: 12px; height: 12px; color: var(--accent); }
+[data-activity="waiting"] .bot-activity { color: light-dark(#995000, var(--question)); }
+[data-activity="waiting"] .bot-activity svg { color: inherit; }
+@container (width < 98px) { .bot-activity span span { display: none; } }
+@container (width < 72px) {
+  .bot-activity { font-size: 10px; gap: 3px; }
+  .bot-activity svg { width: 10px; }
+}
+@container (width < 62px) { .bot-activity svg { display: none; } }
+nav .bot:focus-visible { outline-offset: -2px; }
+.making { flex: none; display: flex; align-items: center; margin-bottom: 4px; }
+nav .new { width: auto; min-width: 0; flex: 1; padding-right: 0; white-space: nowrap; font-weight: 600; }
+/* In the narrowest sidebar it moves out of the way of the words. */
+.making .tool { width: 24px; margin-right: min(0px, var(--nav) - 146px); }
+nav .new .icon { width: 30px; }
+.preferences { flex: none; display: flex; gap: 6px; padding: 8px 0 2px 6px; }
+.preferences .tool { width: 36px; height: 36px; }
+nav button:disabled { opacity: 0.52; }
+nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .disclosure:hover { background: var(--hover); }
+nav .bot[aria-current], nav .new[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600; }
+nav button:active:enabled, .tool:active:enabled { opacity: .7; }
+/* Groups, and teams in a box of their own. A bot's face is in the same place in all of them. */
+nav section { margin-top: 8px; border-radius: 12px; }
+nav .team { padding: 0 3px 3px; background: var(--hover); }
+nav .team .bot { padding-inline: 6px; }
+nav .team .heading { padding-left: 1px; }
+.heading { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 9px 0 4px; font-size: 12px; color: var(--quiet); }
+.heading button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; }
+.heading [aria-expanded="true"] .icon { transform: rotate(90deg); }
+.heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.heading > .icon { margin: 0 1px; opacity: .8; }
+.heading.current strong { color: var(--accent); }
+.heading input, nav .identity input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--primary); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+nav .identity input { display: block; width: calc(100% + 8px); font-size: 12px; font-weight: 500; }
+nav section p { padding: 3px 9px 8px 27px; font-size: 12px; color: var(--quiet); }
+/* Bots picked to move together. */
+.chosen-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; margin-bottom: 4px; padding: 0 2px 0 9px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--selected); }
+.chosen-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chosen-bar .tool { width: 24px; height: 24px; border-radius: 6px; color: inherit; }
+nav .bot.chosen { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.tick { position: absolute; left: 28px; top: 23px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; color: var(--page); background: var(--accent); box-shadow: 0 0 0 2px var(--side); }
+/* Dragging bots. */
+nav .list .bot.lifted { opacity: .4; }
+nav .drop-before::before, nav .drop-after::after { content: ""; position: absolute; z-index: 1; left: 1px; right: 4px; height: 6px; pointer-events: none; background: radial-gradient(circle at 3px, var(--accent) 2.5px, transparent 3px), linear-gradient(var(--accent) 0 0) 0 50% / 100% 2px no-repeat; }
+nav .drop-before::before { top: -4.5px; }
+nav .drop-after::after { bottom: -4.5px; }
+nav section.drop-into { background: color-mix(in srgb, var(--accent) 9%, transparent); outline: 2px solid var(--primary); outline-offset: -2px; }
+nav section p.drop-here { color: var(--accent); border-radius: 9px; outline: 1.5px dashed var(--primary); outline-offset: -3px; }
+nav .list .bot.team-arming { background-image: linear-gradient(var(--ring) 0 0); background-repeat: no-repeat; background-size: 0 100%; animation: arming var(--hold) linear forwards; }
+@keyframes arming { to { background-size: 100% 100%; } }
+nav .list .bot.team-armed { background: var(--selected); color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
+nav .team-armed > .icon { margin-left: auto; }
+nav .leaving { padding-bottom: 44px; }
+.take-out { position: relative; flex: none; display: grid; align-items: center; height: 38px; margin-top: -38px; padding: 0 10px; border: 1.5px dashed var(--quiet); border-radius: 10px; font-size: 12px; text-align: center; color: var(--side-text); background: var(--side); }
+.take-out span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav .take-out.target { border-color: var(--primary); background: var(--selected); }
+.dragged { position: fixed; z-index: 3; left: calc(var(--x) + 12px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 6px 12px 6px 7px; border-radius: 11px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.25)), 0 6px 18px rgb(0 0 0 / 0.25); }
+.dragged .faces { flex: none; display: flex; }
+.dragged .faces > .face + .face { margin-left: -18px; z-index: -1; }
+.dragged .faces > .face:nth-child(3) { z-index: -2; }
+.dragged > span:last-child { min-width: 0; display: grid; }
+.dragged strong, .dragged small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dragged strong { font-weight: 600; }
+.dragged small { font-size: 11px; line-height: 14px; color: var(--accent); }
+/* What a bot has for the user that they haven't seen. */
+.unread { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent); }
+.unread[data-kind="finished"] { background: var(--finished); }
+.unread[data-kind="question"] { background: var(--question); }
+.toggle .unread { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 2px var(--page); }
+.edge { position: absolute; inset: 50px -1px 0 auto; width: 5px; cursor: col-resize; }
+.edge:hover { border-right: 2px solid var(--ring); }
+
+header { position: relative; flex: none; height: 50px; display: flex; align-items: center; padding: 0 12px 0 128px; gap: 6px; z-index: 2; }
+.window > header { border-bottom: 1px solid var(--line); }
+.with-sidebar > header { padding-left: 17px; }
+.tool { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--tool); }
+.tool:disabled { opacity: 0.45; }
+.toggle { position: fixed; left: 90px; top: 10px; }
+.with-sidebar .toggle { left: calc(var(--nav) - 42px); }
+.with-sidebar .gear { display: none; }
+.bot-settings[aria-expanded=true] { color: var(--accent); background: var(--selected); }
+.creation-title, .picker { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--title); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.creation-title > .face { pointer-events: none; }
+.cancel { color: var(--quiet); font-weight: 500; padding: 7px 10px; border-radius: 7px; }
+.picker { margin-left: -6px; padding: 4px 6px; border-radius: 9px; max-width: 320px; }
+.picker > .icon { margin-left: -4px; color: var(--quiet); }
+.who { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.who strong { max-width: 100%; display: flex; font: 600 14px/18px system-ui; }
+.who small { max-width: 100%; display: flex; font: 11px/13px system-ui; color: var(--quiet); }
+.who:has(small) strong { font-size: 13px; }
+.call { display: flex; flex: 1; min-width: max-content; justify-content: flex-end; align-items: center; gap: 9px; }
+.call > .level { width: 60px; height: 22px; }
+.pair { display: flex; gap: 5px; }
+.compact .picker { gap: 4px; }
+.compact .who.fixed { width: 51px; }
+.compact .who .level { width: 100%; height: 11px; }
+.start { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 30px; padding: 0 10px; border-radius: 9px; justify-content: center; font: 600 12px/30px system-ui; white-space: nowrap; background: var(--selected); color: var(--accent); }
+.start:hover { filter: brightness(.96); }
+.start:active { opacity: .7; }
+.start:disabled { opacity: .5; }
+.update { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+nav .update { flex-direction: column; align-items: stretch; gap: 4px; text-align: center; }
+.update > span { color: var(--danger); }
+.update .start, .update .start:hover:enabled { color: white; background: var(--primary); padding: 0 6px; }
+.update .start:disabled { opacity: 1; background: var(--selected); color: var(--accent); }
+
+.round { flex: none; display: grid; place-items: center; border-radius: 50%; color: light-dark(rgb(31 31 31 / 0.87), rgb(255 255 255 / 0.87)); background: light-dark(rgb(31 31 31 / 0.06), rgb(255 255 255 / 0.06)); }
+.round:hover { background: light-dark(rgb(31 31 31 / 0.13), rgb(255 255 255 / 0.13)); }
+.round.prominent { color: var(--on-strong); background: var(--strong); }
+.round.red { color: #fff; background: #e82e3d; }
+.round.green { color: #fff; background: #21b563; }
+.round.red:hover, .round.green:hover { filter: brightness(1.08); }
+.round:active { opacity: 0.6; }
+.round:disabled { opacity: 0.4; filter: none; }
+/* What's off only for a moment, such as while a chat opens, doesn't blink. */
+.round:disabled, .tool:disabled, nav button:disabled { transition: opacity .15s .3s; }
+.round:disabled:not(.prominent, .red, .green) { background: light-dark(rgb(31 31 31 / 0.06), rgb(255 255 255 / 0.06)); }

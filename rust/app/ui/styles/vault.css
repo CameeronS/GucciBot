@@ -1,0 +1,37 @@
+.settings .vault { padding-inline: 20px; }
+.vault-head { display: flex; align-items: center; padding-block: 16px; gap: 10px; flex-wrap: wrap; }
+.vault h3 { padding: 0; }
+.vault h3 span { background: var(--panel); color: var(--quiet); padding: 0 7px; border-radius: 8px; font-size: 12px; }
+.vault-head .primary { margin-left: auto; }
+.vault .entry select { padding: 7px; background: var(--box); color: var(--text); border: 1px solid var(--card-edge); border-radius: 9px; font-size: 13px; font-weight: 400; }
+.vault .entry { min-width: 0; }
+.vault .primary { font-size: 12px; min-height: 32px; padding-inline: 10px; }
+.vault .row, .vault .credentials { border-top: 1px solid var(--rule); }
+.vault .row { min-height: 59px; }
+.settings .vault-secret { flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding-block: 14px 9px; }
+.vault-name, .vault-linked { min-width: 0; max-width: 100%; }
+.vault-name > div, .vault-linked .connected { display: flex; align-items: center; gap: 12px; }
+.vault-linked { text-align: right; margin-left: auto; }
+.vault-linked .connected { gap: 4px; font-weight: 600; }
+.vault-secret .primary { max-width: 100%; white-space: normal; margin: 0 0 5px auto; }
+.vault-hint { font-size: 12px; color: var(--quiet); border-top: 1px solid var(--rule); padding: 12px 0; line-height: 18px; }
+.vault code { flex: 1; font-size: 13px; font-weight: 550; line-height: 19px; }
+.vault .link { min-height: 30px; flex: none; }
+.vault .link.danger { margin: 0; }
+.vault .credentials { max-width: 600px; margin-inline: auto; }
+.destination { display: block; min-width: 0; font-size: 12px; line-height: 17px; font-weight: 400; overflow-wrap: anywhere; }
+.destination [dir] { display: block; margin-top: 2px; color: var(--quiet); font: 13px/18px system-ui; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.round-card .destination { margin-top: 12px; }
+.grant-review { width: min(390px, calc(100vw - 32px)); padding: 20px; display: grid; gap: 15px; }
+.grant-review h3 { padding: 0; }
+.grant-review .destination { background: var(--box); padding: 12px; border-radius: 8px; }
+.grant-review p { font-size: 13px; line-height: 19px; color: var(--text); }
+.grant-review div { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.vault-empty { text-align: center; padding: 14px 0 44px; }
+.vault-empty > .icon { margin-inline: auto; color: var(--accent); }
+.vault-empty h4 { font-size: 17px; font-weight: 600; margin-top: 16px; }
+.vault-empty p, .vault-info p { line-height: 20px; color: var(--quiet); }
+.vault-empty p { max-width: 320px; margin: 9px auto 16px; }
+.vault-info { margin: 20px; max-width: 58ch; }
+.vault-info h4 { margin: 14px 0 4px; font-weight: 600; }
+.settings .alert h4 { overflow-wrap: anywhere; max-width: 100%; }

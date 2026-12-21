@@ -1,0 +1,11 @@
+/* Our own buttons on Windows, where there's no system title bar */
+
+.windows .window > header { padding-right: 0; }
+.windows .window:not(.with-sidebar) > header { padding-left: 52px; }
+.windows .window:not(.with-sidebar) .toggle { left: 12px; }
+.windows .compact > header { gap: 3px; }
+.windows .compact .window-buttons { margin-left: 0; }
+.window-buttons { flex: none; display: flex; align-self: flex-start; margin-left: 5px; }
+.window-buttons button { width: 36px; height: 32px; display: grid; place-items: center; color: var(--title); }
+.window-buttons button:hover { background: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08)); }
+.window-buttons .close:hover { background: #c42b1c; color: #fff; }

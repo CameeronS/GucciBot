@@ -1,0 +1,61 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#20232a, #f1f2f5);
+  --quiet: light-dark(#686f7b, #a4a9b5);
+  --strong: light-dark(#1d2027, #f7f8fa);
+  --on-strong: light-dark(#fff, #16181d);
+  --page: light-dark(#fff, #1b1d22);
+  --side: light-dark(#f6f7f9, #15171b);
+  --tool: light-dark(#59606c, #b9bec9);
+  --title: var(--text);
+  --side-text: light-dark(#383e49, #dee0e6);
+  --selected: light-dark(#e2edff, #233654);
+  --hover: light-dark(#111d3610, #e1eaff12);
+  --line: light-dark(#e6e8ed, #34373f);
+  --box: light-dark(#fff, #25282f);
+  --panel: light-dark(#f6f7f9, #1b1d22);
+  --card: light-dark(#fff, #25282f);
+  --card-edge: light-dark(#e1e4e9, #393d46);
+  --rule: light-dark(#ebedf1, #363943);
+  --popover: light-dark(#fff, #292c33);
+  --accent: light-dark(#1f70e5, #82b4ff);
+  --primary: light-dark(#2076ec, #246ede);
+  --ring: light-dark(#2678ef66, #88bbff8c);
+  --danger: light-dark(#c33442, #ff818b);
+  --finished: light-dark(#23a15a, #4cd180);
+  --question: light-dark(#e07a00, #ffad42);
+  --on: var(--primary);
+  --push: light-dark(#fff, #383c45);
+  --default: var(--primary);
+  --default-text: #fff;
+  --large: var(--primary);
+  font: 13px/16px system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+  accent-color: var(--primary);
+}
+:root:not(.front) {
+  --title: var(--quiet);
+  --tool: light-dark(#858b95, #9097a4);
+}
+.windows {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+h1, h2, h3, h4, h5, h6, p { margin: 0; font: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; margin: 0; cursor: default; }
+button { padding: 0; border: 0; background: none; text-align: inherit; }
+img { -webkit-user-drag: none; }
+fieldset { all: unset; display: block; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; }
+textarea:focus-visible, input:not([type]):focus-visible, .transcript:focus-visible, dialog:focus-visible { outline: none; }
+.selectable, .transcript p, code, .notice span { -webkit-user-select: text; user-select: text; cursor: text; }
+
+.icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.icon .fill { fill: currentColor; stroke: none; }
+.icon .mark { stroke: var(--mark, var(--page)); }
