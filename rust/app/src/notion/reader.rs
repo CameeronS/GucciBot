@@ -14,6 +14,8 @@ const PLAN: &str = "Choose one Notion action for the user's ask. When whole is f
     Use page links or IDs from the request. Search by title if looking for a page by name. \
     Propose a change only when explicitly requested. A new page without under is private. \
     For createPage, if the user gives only the body, derive a short title from it and keep the body verbatim in text. \
+    If the request includes Recent chat context and the user refers to earlier messages (such as \"this\", \"what I sent\", or \"above\"), \
+    use that content verbatim in text and preserve its Markdown formatting. \
     Dates are YYYY-MM-DD, ranges inclusive. Event times are local YYYY-MM-DDTHH:MM without a zone, or dates for all day. \
     Omitting end means 30 minutes or one day. Omit calendar for the main calendar. Use [] for no guests on creation. \
     For changes include only requested fields, guests replaces the entire list.";
