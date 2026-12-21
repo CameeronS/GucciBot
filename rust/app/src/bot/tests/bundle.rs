@@ -203,3 +203,44 @@ async fn fleet_bridge_lists_reads_without_allowances_and_creates_quietly() {
     assert!(created.rounds.iter().all(|round| round.paused));
     assert_eq!(world.view().roster.current().id, initial_id, "create_bot must not switch away from the calling bot");
 }
+
+#[cfg(feature = "direct")]
+#[tokio::test]
+async fn fleet_bridge_reads_chat_and_stops_bot() {
+    use guccibot_core::direct::Fleet;
+
+    let world = World::start(|_, _| done("Okay.")).await;
+    let current_name = world.view().roster.current().name.clone();
+    world.say("Hello from chat").await;
+    world.say(&"z".repeat(1200)).await;
+
+    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().jobs.downgrade());
+
+    let chat = bridge.read_bot_chat(current_name.clone(), 2).await.unwrap();
+    assert_eq!(chat.name, current_name);
+    assert_eq!(chat.lines.len(), 2);
+    assert_eq!(chat.lines[0].role, "user");
+    assert_eq!(chat.lines[0].text.chars().count(), 1000);
+    assert!(chat.lines[0].text.ends_with('…'));
+    assert_eq!(chat.lines[1].role, "bot");
+    assert_eq!(chat.lines[1].text, "Okay.");
+
+    let full_chat = bridge.read_bot_chat(current_name.clone(), 10).await.unwrap();
+    assert!(full_chat.lines.len() >= 4);
+    assert!(full_chat.lines.iter().any(|line| line.role == "user" && line.text == "Hello from chat"));
+
+    let created = bridge.create_bot(sample_bundle("Bot Builder", "draft-bundle")).await.unwrap();
+    let empty_chat = bridge.read_bot_chat(created.id.clone(), 10).await.unwrap();
+    assert_eq!(empty_chat.name, "Bot Builder");
+    assert!(empty_chat.lines.is_empty());
+
+    let stopped_inactive = bridge.stop_bot("Bot Builder".into()).await.unwrap();
+    assert_eq!(stopped_inactive.id, created.id);
+    assert!(!stopped_inactive.stopped);
+    assert_eq!(stopped_inactive.detail, "That bot has no active conversation.");
+
+    let stopped_current = bridge.stop_bot(current_name.clone()).await.unwrap();
+    assert_eq!(stopped_current.name, current_name);
+    assert!(stopped_current.stopped);
+    assert_eq!(stopped_current.detail, "Stopped active turn.");
+}
