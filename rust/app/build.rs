@@ -1,4 +1,8 @@
-use std::{env, path::Path, process::Command};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
@@ -12,12 +16,16 @@ fn main() {
     tauri_build::build()
 }
 
-/// The Swift part, always optimized. It's big, so all builds in a target folder share one.
+/// The Swift part, always optimized. It's big, so all builds in a target folder share one,
+/// or multiple worktrees can share one via `GUCCIBOT_SWIFT_CACHE`.
 fn build_ears() {
     println!("cargo:rerun-if-changed=mac");
-    let out = env::var("OUT_DIR").unwrap();
-    let build = Path::new(&out).ancestors().find(|it| it.ends_with("build")).unwrap();
-    let folder = build.ancestors().nth(2).unwrap().join("swift");
+    println!("cargo:rerun-if-env-changed=GUCCIBOT_SWIFT_CACHE");
+    let folder = env::var_os("GUCCIBOT_SWIFT_CACHE").filter(|it| !it.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
+        let out = env::var("OUT_DIR").unwrap();
+        let build = Path::new(&out).ancestors().find(|it| it.ends_with("build")).unwrap();
+        build.ancestors().nth(2).unwrap().join("swift")
+    });
     let swift = |more: &[&str]| {
         let mut swift = Command::new("swift");
         swift

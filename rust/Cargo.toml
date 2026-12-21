@@ -17,11 +17,10 @@ opt-level = 3
 [profile.release.package.xn]
 opt-level = 3
 
-# Half the disk space, which adds up when several checkouts build at once. Crashes still say which line of ours.
+# Smaller debug info so disk stays reasonable; incremental stays on for fast local rebuilds (CI sets CARGO_INCREMENTAL=0).
 # To step through code in a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 debug = "line-tables-only"
-incremental = false
 
 [profile.dev.package."*"]
 debug = false
