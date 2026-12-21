@@ -87,7 +87,7 @@ export function Mirror({ field, text, bots, skill, readOnly, projectNames }) {
   parts.push(plainText(text.slice(start) + (text.endsWith("\n") ? " " : "")));
   const label = skill?.name.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   return html`<div class="mirror" ref=${place}>${skill && plainText(text.slice(0, skill.from))}${skill && html`<span class="skill-chip" ref=${chip}>
-    <${Icon} name="cube" size=${9} />${plainText(label)}${remove(skill.from, skill.to, "/" + skill.name)}
+    <${Icon} name="cube" size=${10} />${plainText(label)}${remove(skill.from, skill.to, "/" + skill.name)}
   </span>`}${parts}</div>`;
 }
 
@@ -127,7 +127,7 @@ export function useTags({ field, bots, groups = [], botId, projects, isOff, firs
       if (![bot.name, detail, team].some((value) => value && plain(value).includes(query))) continue;
       matches.push({
         key: projects ? bot.name : bot.id, name: bot.name, group, detail, status: activity[bot.activity],
-        icon: projects ? html`<${Icon} name="folder" size=${16} />` : html`<${Face} bot=${bot} size=${24} still />`,
+        icon: projects ? html`<${Icon} name="folder" size=${16} />` : html`<${Face} bot=${bot} size=${28} still />`,
       });
     }
   }

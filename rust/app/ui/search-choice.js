@@ -33,14 +33,12 @@ export function SearchChoice({ label, value, items, onChange, placeholder, disab
     <ui-combobox-trigger>
       <button class="choice" type="button" id=${id} aria-label=${label} title=${shown} disabled=${disabled}>
         <span class=${!selected && placeholder ? "choice-placeholder" : null}>${shown}</span>
-        <i><${Icon} name="updown" size=${9.5} /></i>
+        <i><${Icon} name="updown" size=${10} /></i>
       </button>
     </ui-combobox-trigger>
     <ui-combobox-content hidden anchor=${"#" + id} side-offset="5" onKeyDown=${press}>
       <label class="choice-search">
-        <svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" stroke-width="1.8">
-          <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-        </svg>
+        <${Icon} name="search" size=${12} />
         <ui-combobox-input>
           <input type="search" autofocus autocomplete="off" spellcheck="false" aria-label=${"Search " + label}
             placeholder="Search…" />
@@ -52,7 +50,7 @@ export function SearchChoice({ label, value, items, onChange, placeholder, disab
           <ui-combobox-item key=${item.value} value=${item.value} label=${item.label} keywords=${item.detail}>
             <span>${item.label}</span>
             ${item.detail && html`<span class="choice-detail" title=${item.detail}>${item.detail}</span>`}
-            <ui-combobox-item-indicator><${Icon} name="check" size=${13} /></ui-combobox-item-indicator>
+            <ui-combobox-item-indicator><${Icon} name="check" size=${12} /></ui-combobox-item-indicator>
           </ui-combobox-item>`)}
       </ui-combobox-list>
     </ui-combobox-content>

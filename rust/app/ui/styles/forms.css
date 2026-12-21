@@ -1,0 +1,66 @@
+/* Shared form controls */
+
+.row { position: relative; min-height: 42px; margin: 0 14px; padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.computer-help, .rules p.computer-help { color: var(--quiet); font: 400 12px/17px var(--font); }
+.settings .computer-help { padding-bottom: 12px; }
+.bot-access .row { margin: 0; min-height: 0; padding: 0; flex-wrap: wrap; font: 600 13px/18px var(--font); }
+.bot-access .choice { font-weight: 400; }
+.bot-access .computer-help { margin-top: 5px; }
+.row + .row { border-top: 1px solid var(--rule); }
+.row > span:first-child { flex: none; }
+.row.about, .row.about > span { flex: 1; font-size: 12px; line-height: 18px; color: var(--quiet); }
+.row.tall { align-items: flex-start; padding: 11px 0 11.5px; }
+.row input:not([type]), .row textarea { flex: 1; min-width: 0; padding: 0; border: 0; background: none; resize: none; text-align: right; cursor: text; -webkit-user-select: text; user-select: text; color: var(--text); scrollbar-width: none; }
+.settings .row:has(input:not([type]):focus, textarea:focus) > span { color: var(--accent); }
+.row ::placeholder { color: var(--quiet); opacity: 1; }
+.choice { position: relative; min-width: 0; display: flex; align-items: center; gap: 4px; margin-right: 2px; color: var(--text); }
+.choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice i { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 5px; color: var(--quiet); }
+.choice select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+.choice:has(select:disabled) { opacity: .5; }
+.choice:focus-within:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+
+/* Buttons. `.push` is the everyday one, `.default` and `.primary` the one the user most likely wants. */
+.push {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: var(--r-s);
+  font-weight: 500; line-height: 1; white-space: nowrap; color: var(--text); background: var(--push);
+  box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.push:hover:enabled { background: light-dark(#f6f6f7, #323339); }
+.push.default { background: var(--default); color: var(--default-text); box-shadow: var(--lift-1), inset 0 1px 0 light-dark(rgb(255 255 255 / .16), transparent); }
+.push.default:hover:enabled { background: color-mix(in oklab, var(--default) 88%, var(--page)); }
+.push.large { height: 32px; padding: 0 14px; border-radius: 9px; }
+.push.danger { color: var(--danger); }
+.push.danger:hover:enabled { background: color-mix(in oklab, var(--danger) 9%, var(--push)); }
+.push:disabled, .push.default:disabled { background: var(--hover); color: var(--quiet); box-shadow: none; opacity: .65; }
+.primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; border-radius: 10px; padding: 0 15px;
+  font-weight: 550; background: var(--primary); color: var(--on-primary); box-shadow: var(--lift-1), inset 0 1px 0 light-dark(rgb(255 255 255 / .16), transparent);
+}
+.primary .icon { margin-right: -3px; }
+.primary:hover:enabled { background: color-mix(in oklab, var(--primary) 88%, var(--page)); }
+.primary:disabled { background: var(--hover); color: var(--quiet); box-shadow: none; opacity: .7; }
+.link { font-size: 12px; font-weight: 550; color: var(--accent); padding: 3px 1px; border-radius: 4px; }
+.link:enabled:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.link:disabled { opacity: .55; }
+.link.danger { margin-right: auto; color: var(--danger); }
+
+/* A labelled field */
+.entry { display: flex; flex-direction: column; gap: 7px; width: 100%; color: var(--side-text); font-size: 12px; font-weight: 550; }
+.entry input, .entry textarea {
+  padding: 9px 12px; background: var(--box); color: var(--text); font-size: 14px; font-weight: 400; line-height: 20px; cursor: text;
+  border: 1px solid var(--field-edge); border-radius: 10px; width: 100%; resize: none; -webkit-user-select: text; user-select: text;
+  transition: border-color var(--fast), box-shadow var(--fast);
+}
+.entry input::placeholder, .entry textarea::placeholder { color: var(--quiet); }
+.entry :is(input, textarea):focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+.entry input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 14%, transparent); }
+
+/* One of a few, side by side */
+.tabs { position: relative; align-self: center; flex: none; width: 240px; padding: 3px; height: 34px; margin-top: 4px; display: flex; border-radius: 10px; background: var(--hover); }
+.tabs label { flex: 1; display: grid; z-index: 1; }
+.tabs input { position: absolute; opacity: 0; pointer-events: none; }
+.tabs span { display: grid; place-items: center; border-radius: 7px; font-weight: 500; color: var(--quiet); transition: color var(--fast); }
+.tabs :checked + span { color: var(--text); }
+.tabs:not(:has(> .glide)) :checked + span { background: var(--push); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.tabs :focus-visible + span { outline: 2px solid var(--ring); }

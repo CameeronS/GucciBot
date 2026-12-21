@@ -1,0 +1,112 @@
+.rules-button { position: relative; flex: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px 0 8px; border-radius: 9px; font: 500 13px/32px var(--font); white-space: nowrap; color: var(--tool); }
+.rules-button:hover { background: var(--hover); color: var(--text); }
+.rules-button.open { background: var(--selected); color: var(--accent); }
+.rules-button .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font: 550 11px/18px var(--font); font-variant-numeric: tabular-nums; text-align: center; color: var(--tool); background: var(--hover); }
+.rules-button.open .count { color: #fff; background: var(--fill); }
+.compact .rules-button { width: 32px; padding: 0; justify-content: center; }
+.compact .rules-button .count { position: absolute; top: 1px; right: -1px; min-width: 15px; height: 15px; padding: 0 4px; font-size: 9.5px; line-height: 15px; color: #fff; background: var(--fill); box-shadow: 0 0 0 2px var(--page); }
+@media (prefers-reduced-motion: no-preference) { .rules-button .count { animation: count var(--mid) var(--out); } }
+/* Where the bot's name would have to make room for it. */
+@media (max-width: 600px) { .rules-button .label { display: none; } }
+@media (max-width: 760px) { .with-sidebar .rules-button .label { display: none; } }
+
+/* The page of a panel. Rounds is laid out the same. */
+.rules, .rounds { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 22px; padding: 20px 16px 24px; overflow-y: auto; scrollbar-width: thin; }
+.settings > :is(.rules, .rounds), [data-page="rules"] > .rounds, [data-page="rounds"] > .rules { display: none; }
+.rules > *, .rounds > * { flex: none; width: min(100%, 600px); margin-inline: auto; }
+:is(.rules-head, .rounds-heading) h2 { font: 600 17px/22px var(--font); letter-spacing: -.02em; color: var(--strong); }
+.rules-head p, .rounds-about { margin-top: 3px; font-size: 12.5px; line-height: 18px; color: var(--quiet); text-wrap: pretty; }
+
+.rules .bot-access { padding: 12px 14px 13px; border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+
+.rule-group h3 { display: flex; align-items: center; gap: 7px; font: 600 13px/18px var(--font); letter-spacing: -.005em; }
+.rule-group h3 .icon { color: var(--tool); }
+.rule-group .says { margin-top: 2px; font-size: 12px; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.rules ul { position: relative; margin: 10px 0 0; padding: 0; list-style: none; border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.rule { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 11px 14px 10px; }
+.rules li + li::before { content: ""; position: absolute; inset: 0 14px auto; height: 1px; background: var(--rule); }
+.rule > [role="switch"] { grid-row: 1 / 3; margin-top: -1px; }
+.rule-text { min-width: 0; font-size: 13.5px; line-height: 20px; overflow-wrap: anywhere; white-space: pre-wrap; border-radius: 5px; color: var(--text); }
+.rule.off .rule-text { color: var(--quiet); }
+/* The field sits exactly over the text it changes, so nothing moves when it opens. */
+textarea.rule-text {
+  display: block; width: calc(100% + 16px); margin: -4px -8px; padding: 4px 8px; border: 0; resize: none; overflow-y: auto; scrollbar-width: none;
+  border-radius: 7px; background: var(--box); box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in oklab, var(--bot) 18%, transparent);
+  cursor: text; -webkit-user-select: text; user-select: text;
+}
+.rule-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; min-height: 18px; }
+.rule-meta small { font-size: 11.5px; line-height: 16px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+textarea + .rule-meta { margin-top: 5px; }
+.rule-meta kbd { display: inline-block; height: 16px; margin-right: 5px; padding: 0 4px; border-radius: 4px; font: 500 11px/15px var(--font); }
+.rule-meta kbd ~ kbd { margin-left: 10px; }
+.rules .choice.kind { margin: 0; gap: 2px; font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--tool); }
+.rules .choice.kind:hover { color: var(--text); }
+.rules .choice.kind i { width: 12px; height: 12px; }
+
+/* Over the end of the last line, so the text has the whole width while nobody points at it. */
+.row-tools { position: absolute; right: 9px; bottom: 6px; display: flex; padding-left: 28px; background: linear-gradient(to right, transparent, var(--card) 24px); }
+.row-tools .tool { width: 26px; height: 26px; border-radius: 7px; }
+.row-tools .remove-rule:hover:enabled { color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, transparent); }
+@media (hover: hover) { .rule:not(:hover, :focus-within) .row-tools { opacity: 0; } }
+@media (hover: none) {
+  .rule { padding-bottom: 36px; }
+}
+
+.past-round { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 14px 11px; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.past-round time { grid-area: 1 / 2; font-size: 11.5px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.past-round strong { grid-area: 1 / 1; font-weight: 550; color: var(--text); }
+.past-round span { grid-column: 1 / -1; color: var(--side-text); white-space: pre-wrap; }
+
+/* One field with its button inside. */
+.add-rule { position: relative; display: flex; align-items: center; gap: 10px; min-height: 42px; margin-top: -10px; padding: 0 6px 0 14px; border-radius: var(--r-m); background: var(--box); box-shadow: 0 0 0 1px var(--field-edge), var(--lift-1); }
+.add-rule > .icon { color: var(--quiet); }
+.add-rule input { flex: 1; min-width: 0; padding: 10px 0; border: 0; background: none; font-size: 13.5px; line-height: 20px; color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+.add-rule input::placeholder { color: var(--quiet); opacity: 1; }
+.add-rule .push { height: 30px; padding: 0 13px; }
+.add-rule:has(input:focus) { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in oklab, var(--bot) 18%, transparent); }
+.add-rule:has(input:focus) > .icon { color: var(--accent); }
+
+.rules .empty { display: flex; align-items: center; gap: 14px; margin-top: 10px; padding: 14px; border-radius: var(--r-m); color: var(--side-text); background: var(--hover); }
+.rules .empty p { font-size: 12.5px; line-height: 18px; text-wrap: balance; }
+.empty-mark { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--accent); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-2); }
+.rules > .approval { margin: 0 auto; }
+
+/* Where the copies went, over the bottom of the list. */
+.rules > .copied { position: sticky; bottom: -8px; z-index: 1; display: grid; justify-items: center; margin-block: auto 0; pointer-events: none; }
+.rules > .copied:empty { margin-top: -22px; }
+.rules > .copied span { display: flex; align-items: center; gap: 7px; padding: 8px 14px 8px 11px; border-radius: 10px; font-size: 12.5px; font-weight: 500; line-height: 17px; background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3); }
+.rules > .copied .icon { color: var(--finished); }
+
+/* Each list scrolls on its own, so the bots and the buttons are there with any number of rules. */
+.copy-rules { width: min(440px, calc(100vw - 16px)); max-height: calc(100vh - 16px); display: flex; flex-direction: column; padding: 18px 20px 16px; }
+.copy-rules > * { flex: none; }
+.copy-rules h3 { font: 600 16px/22px var(--font); letter-spacing: -.015em; color: var(--strong); }
+.copy-rules h4 { margin-top: 14px; font-size: 12px; font-weight: 550; color: var(--side-text); }
+.copy-rules ul { margin-top: 8px; overflow-y: auto; scrollbar-width: thin; }
+.copy-rules ul:not(.to) { flex: 0 1 auto; min-height: 60px; margin-top: 12px; }
+.copy-rules ul.to { max-height: 34vh; }
+.copy-rules li { position: relative; }
+.copy-rules label { display: flex; align-items: flex-start; gap: 11px; padding: 10px 14px; }
+.copy-rules .to label { align-items: center; padding-block: 8px; }
+.copy-rules li:first-child label { border-radius: var(--r-m) var(--r-m) 0 0; }
+.copy-rules li:last-child label { border-radius: 0 0 var(--r-m) var(--r-m); }
+.copy-rules li:only-child label { border-radius: var(--r-m); }
+.copy-rules label:hover:not(:has(:disabled)) { background: var(--hover); }
+.copy-rules ul:not(.to) input { margin-top: 1px; }
+.copy-rules label > span:not(.face) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy-rules .to label > span:not(.face) { font-weight: 500; }
+.copy-rules .rule-text { display: block; font-size: 13px; line-height: 19px; }
+.copy-rules small { font-size: 11.5px; line-height: 16px; color: var(--quiet); }
+.copy-rules .to label:has(:disabled) { color: var(--quiet); }
+.copy-rules .round-actions { margin-top: 16px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .new-row { animation: rise var(--mid) var(--out); }
+  .rule-text, .rules .choice.kind, .row-tools, .copy-rules label { transition: color var(--mid), opacity var(--fast), background-color var(--fast); }
+  .add-rule { transition: box-shadow var(--fast); }
+  .add-rule:has(input:not(:placeholder-shown)) > .icon { rotate: 90deg; }
+  .add-rule > .icon { transition: rotate var(--slow) var(--spring), color var(--fast); }
+  .rules .empty { animation: fade var(--mid) var(--out); }
+  .rules > .copied span { animation: rise var(--mid) var(--out); }
+  .rules > .copied .icon { animation: bloom var(--slow) var(--bounce); }
+}

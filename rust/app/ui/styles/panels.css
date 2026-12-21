@@ -1,0 +1,121 @@
+/* App settings and the panel of a bot: their frame, head and tabs, and the form that every section uses. */
+
+.preferences .tool[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
+.conversation[inert]:has(~ .panel-backdrop) { visibility: visible; }
+.panel-backdrop { position: absolute; inset: 0; background: light-dark(rgb(15 16 20 / .2), rgb(0 0 0 / .5)); }
+.bot-panel, .app-settings {
+  position: absolute; inset: 0; display: flex; flex-direction: column; container-type: inline-size;
+  background: var(--panel); --mark: var(--quiet);
+}
+.bot-panel { left: auto; width: var(--bot-panel-width); }
+.split .bot-panel { position: relative; flex: none; box-shadow: -1px 0 var(--line); }
+.panel-backdrop + .bot-panel { box-shadow: -1px 0 var(--line), var(--lift-3); }
+:is(.bot-panel, .app-settings) > :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
+
+/* The head and tabs */
+
+.settings-head, .preferences-page, .settings > .notice { width: min(100% - 32px, 640px); margin-inline: auto; }
+.settings-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 0 10px; }
+.settings-head h2 { flex: 1; min-width: 0; outline: none; font: 600 18px/32px var(--font); letter-spacing: -.02em; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-head .search-choice { flex: none; }
+.settings-head > .tool { margin-right: -8px; }
+.settings-tabs { position: relative; display: flex; width: 100%; gap: 2px; margin-top: 2px; padding: 3px; border-radius: 10px; background: var(--hover); }
+.settings-tabs label, .segments label { position: relative; display: grid; }
+.settings-tabs input, .segments input { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; }
+.settings-tabs span, .segments span { display: flex; justify-content: center; align-items: center; white-space: nowrap; color: var(--quiet); font-weight: 500; }
+.settings-tabs label { flex: 1 0 auto; z-index: 1; }
+.settings-tabs > .glide { border-radius: 7px; }
+.settings-tabs span { gap: 6px; height: 28px; padding: 0 6px; border-radius: 7px; font-size: 12.5px; }
+.settings-tabs :checked + span { color: var(--text); }
+.settings-tabs :checked + span .icon { color: var(--accent); }
+.settings-tabs label:hover :not(:checked) + span, .segments label:hover :enabled:not(:checked) + span { color: var(--text); }
+.settings-tabs :focus-visible + span, .segments :focus-visible + span { outline: 2px solid var(--ring); }
+.call-scope { width: 100%; font-size: 12px; line-height: 17px; color: var(--quiet); overflow-wrap: anywhere; }
+.settings > .notice { margin-block: 2px 8px; --mark: var(--panel); }
+
+/* What scrolls fades out under the head. */
+.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.settings .scroll::before {
+  content: ""; position: sticky; z-index: 2; top: 0; display: block; height: 14px; margin-bottom: -14px; pointer-events: none;
+  background: linear-gradient(var(--panel), transparent);
+}
+.preferences-page { padding: 14px 0 32px; }
+
+/* Where there's room, the sections are also in a list next to them. */
+.section-list { display: none; }
+@container (min-width: 760px) {
+  .app-settings :is(.settings-head, .preferences-page, .notice) { width: min(100% - 64px, 872px); }
+  .app-settings .settings-head { padding-top: 24px; }
+  .app-settings .settings-head h2 { font-size: 22px; }
+  .app-settings .settings-head .search-choice { display: none; }
+  .app-settings .preferences-page { display: grid; grid-template-columns: 184px minmax(0, 640px); justify-content: space-between; column-gap: 32px; }
+  .section-list { position: sticky; top: 14px; align-self: start; display: grid; gap: 2px; margin: -6px 0 0 -10px; }
+}
+.section-list button { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: var(--r-s); font-weight: 500; color: var(--tool); }
+.section-list button:hover { color: var(--text); }
+.section-list button:not([aria-current]):hover { background: var(--hover); }
+.section-list [aria-current] { color: var(--strong); }
+.section-list [aria-current] .icon { color: var(--accent); }
+
+/* Sections: a title, and a card with a row for each setting */
+
+.settings-column { display: grid; align-content: start; gap: 26px; grid-template-columns: minmax(0, 1fr); }
+.settings h3 { scroll-margin-top: 16px; width: fit-content; border-radius: 4px; outline-offset: 4px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; letter-spacing: -.01em; font-weight: 600; color: var(--strong); }
+.settings h3 > .icon { color: var(--accent); }
+.settings-column h3:has(+ :is(.settings-card, section)) { margin: 0 2px 9px; }
+.settings-card, .mail-settings > section, .settings .vault {
+  border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); padding: 0 16px; overflow-wrap: anywhere;
+}
+.settings-card:not(.row), .mail-settings > section { display: flow-root; }
+.settings .row { margin: 0; min-height: 48px; padding-block: 9px; font-weight: 500; line-height: 18px; gap: 16px; }
+.settings .row > span:first-child { flex: 1 1 auto; min-width: 0; }
+.settings .row small { display: block; margin-top: 2px; }
+.settings .row > .tool { margin-right: -9px; }
+.settings :is(.row.about, .row small, .computer-help) { font-size: 12px; line-height: 17px; font-weight: 400; color: var(--quiet); text-wrap: pretty; }
+/* What a row needs to say more about follows it without a line. */
+.settings :is(.row.about, .computer-help) { min-height: 0; border-top: 0; padding: 0 0 13px; margin-top: -4px; }
+.settings-card > .row.about:first-child { margin-top: 0; padding-block: 13px; }
+.settings .row[role="alert"] { color: var(--danger); }
+.settings .value { font-weight: 400; color: var(--quiet); text-align: right; font-variant-numeric: tabular-nums; }
+
+.settings .choice {
+  min-height: 28px; max-width: 62%; margin: 0; padding: 0 6px 0 11px; gap: 8px; justify-content: space-between;
+  border-radius: var(--r-s); background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.settings .choice:hover:not(:has(:disabled)) { background: light-dark(#f6f6f7, #323339); }
+
+/* A field with its label above it */
+.settings form.row:has(> input:not([type])) { flex-wrap: wrap; gap: 7px 8px; }
+.settings form.row > span:first-child { width: 100%; }
+.settings label.row:has(> input:not([type])), .settings .row.tall { flex-direction: column; align-items: stretch; gap: 7px; padding: 11px 0 13px; }
+.settings label.row:has(> input:not([type])) + .row.tall { border: 0; padding-top: 0; }
+.settings label.row > input:not([type]), .settings textarea { flex: none; width: 100%; }
+.settings .row input:not([type]), .settings textarea {
+  text-align: left; padding: 7px 11px; font-weight: 400; line-height: 20px;
+  background: var(--box); border: 1px solid var(--field-edge); border-radius: 9px; scrollbar-width: thin;
+}
+.settings textarea { min-height: 76px; }
+.settings .row :is(input:not([type]), textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+
+.settings .credentials { margin: 0; padding: 12px 0 16px; }
+.settings .credentials > div, .settings .provider-error { flex-wrap: wrap; gap: 10px; }
+.settings .provider-error { background: color-mix(in oklab, var(--danger) 8%, transparent); margin: 4px 0 14px; padding: 10px 12px; border-radius: 9px; }
+.settings .provider-error > span { flex: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bot-panel { animation: panel-in var(--mid) var(--out); }
+  .split .bot-panel { animation-name: panel-beside; }
+  .app-settings, .panel-backdrop { animation: fade var(--mid) var(--out); }
+  .settings .scroll > .preferences-page { animation: page-in .3s var(--out); }
+  .settings-tabs span, .section-list button { transition: color var(--fast), background-color var(--fast); }
+  .settings-tabs :checked + span .icon, .settings h3:focus > .icon { animation: icon-pop .32s var(--out); }
+  .settings .choice { transition: background-color var(--fast); }
+  .settings .row :is(input:not([type]), textarea) { transition: border-color var(--fast), box-shadow var(--fast); }
+  @keyframes panel-in { from { opacity: 0; translate: 32px 0; } }
+  @keyframes panel-beside { from { opacity: 0; translate: 12px 0; } }
+  @keyframes page-in { from { opacity: 0; translate: 0 6px; } }
+}
+@media (forced-colors: active) {
+  .settings-tabs :checked + span { outline: 2px solid Highlight; }
+  .section-list [aria-current] { text-decoration: underline; }
+}

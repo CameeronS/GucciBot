@@ -1,9 +1,9 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, botNotes, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
-import { Appearance, Portrait } from "./face.js";
+import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
-import { Choice, ComputerChoice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
+import { Choice, ComputerChoice, Dialog, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, taskRunners } from "./parts.js";
 import { SkillConnections } from "./skill-connections.js";
 import { SearchChoice } from "./search-choice.js";
 import { VaultSettings } from "./vault.js";
@@ -43,53 +43,115 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 const groups = {
   mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", environments: "Environments", mail: "Gmail", palette: "App",
-  robot: "Identity", compose: "Notebook", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills", key: "Notion",
+  robot: "Identity", book: "Notebook", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills", key: "Notion",
 };
 
 const Heading = ({ icon, suffix = "" }) => html`
   <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}${suffix}</h3>`;
 
-function JumpTo({ page, view }) {
-  const links = page === "profile" ? ["apps", "robot", "compose", "brain", "chat", "folder", "key"]
-    : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"];
+const Section = ({ icon, suffix, children, ...more }) => html`
+  <section ...${more}>
+    <${Heading} icon=${icon} suffix=${suffix} />
+    <div class="settings-card">${children}</div>
+  </section>`;
+
+const sectionsOf = (page, view) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "key"]
+  : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"].filter(Boolean);
+
+/** The section that's in view in `pane`, and a way to go to another one. */
+function useSections(pane, sections) {
+  const [current, setCurrent] = useState(sections[0]), picked = useRef(false);
+  useLayoutEffect(() => {
+    const box = pane.current;
+    if (!box) return;
+    const look = () => {
+      if (picked.current) return;
+      const { top } = box.getBoundingClientRect(), most = box.scrollHeight - box.clientHeight, reach = Math.min(most, box.clientHeight);
+      // The last sections can't get to the top, so near the end the line that counts moves down to them.
+      const line = 48 + (box.clientHeight - 48) * (reach > 0 ? Math.max(0, (box.scrollTop - most + reach) / reach) : 0);
+      setCurrent(sections.findLast((id) => document.getElementById(`settings-${id}`)?.getBoundingClientRect().top - top <= line) ?? sections[0]);
+    };
+    // A section the user picked stays the current one until they scroll themselves.
+    const release = () => { picked.current = false; };
+    const byHand = ["wheel", "touchmove", "pointerdown", "keydown"];
+    look();
+    box.addEventListener("scroll", look, { passive: true });
+    for (const event of byHand) box.addEventListener(event, release, { passive: true });
+    return () => {
+      box.removeEventListener("scroll", look);
+      for (const event of byHand) box.removeEventListener(event, release);
+    };
+  }, [sections.join()]);
   const jump = (id) => {
     const target = document.getElementById(`settings-${id}`);
+    picked.current = true;
+    setCurrent(id);
     target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: "start" });
+    target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
-  return html`<${SearchChoice} label="Jump to section" placeholder="Jump to" value="" onChange=${jump}
-    items=${links.filter(Boolean).map((value) => ({ value, label: groups[value] }))} />`;
+  return [current, jump];
+}
+
+const JumpTo = ({ sections, onJump }) => html`
+  <${SearchChoice} label="Jump to section" placeholder="Jump to" value="" onChange=${onJump}
+    items=${sections.map((value) => ({ value, label: groups[value] }))} />`;
+
+/** The same as a list, where there's room for it next to the sections. */
+const SectionList = ({ sections, current, onJump }) => html`
+  <div class="section-list" role="navigation" aria-label="Jump to section">
+    ${sections.map((id) => html`
+      <button key=${id} type="button" aria-current=${current === id ? "true" : null} onClick=${() => onJump(id)}><${Icon} name=${id} size=${13} />${groups[id]}</button>`)}
+    <${Glide} to="[aria-current]" />
+  </div>`;
+
+/** Copies `text` and says so for a moment. */
+function CopyButton({ text }) {
+  const [copied, setCopied] = useState(false), timer = useRef();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = () => {
+    copy(text);
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1600);
+  };
+  return html`<button type="button" class="push copies" data-copied=${copied ? "" : null} onClick=${press}>
+    <${Icon} key=${copied} name=${copied ? "check" : "copy"} size=${11} /><span aria-live="polite">${copied ? "Copied" : "Copy"}</span>
+  </button>`;
 }
 
 export function Settings({ view, chat, bot, page, setPage, suspended, onCover, speech, open, onClose }) {
-  const version = useVersion(), heading = useRef();
+  const version = useVersion(), heading = useRef(), pane = useRef();
   const [rule, setRule] = useState("");
   const app = page === "settings";
   const settings = page !== "rules" && page !== "rounds";
   const activeBot = chat.caller || bot;
   const team = view.groups.some((group) => group.id === activeBot.group && group.isTeam);
   const target = settings ? activeBot : bot;
+  const sections = sectionsOf(page, view), [current, jump] = useSections(pane, app ? sections : []);
   const close = settings ? "Close Settings" : page === "rules" ? "Close Rules" : "Close Rounds";
   useLayoutEffect(() => {
     if (page !== "rules" && !document.activeElement.closest(".settings-tabs, dialog")) heading.current.focus({ preventScroll: true });
   }, [page]);
   const tab = (id, name, icon) => html`
-    <label><input type="radio" name="page" value=${id} checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${16} />${name}</span></label>`;
+    <label><input type="radio" name="page" value=${id} checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${12} />${name}</span></label>`;
   return html`
     <aside id=${app ? "app-settings" : "bot-panel"} class=${app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
       aria-label=${app ? "App settings" : "Bot settings"} data-page=${page}>
       <div class="settings-head">
         <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
-        ${(app || page === "profile") && html`<${JumpTo} key=${page} page=${page} view=${view} />`}
+        ${(app || page === "profile") && html`<${JumpTo} key=${page} sections=${sections} onJump=${jump} />`}
         <button class="tool" aria-label=${close} title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
         ${!app && html`<div class="settings-tabs" role="radiogroup" aria-label="Settings">
           ${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
           ${tab("rules", "Rules", "rules")}${tab("rounds", "Rounds", "rounds")}
+          <${Glide} to=":checked + span" />
         </div>`}
         ${!app && chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
       </div>
       ${settings && view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      ${settings && html`<div class="scroll" key=${page}><div class="preferences-page">${app ? html`<${General} view=${view} version=${version} speech=${speech} />`
+      ${settings && html`<div class="scroll" key=${page} ref=${pane}><div class="preferences-page">${app ? html`
+          <${SectionList} sections=${sections} current=${current} onJump=${jump} />
+          <${General} view=${view} version=${version} speech=${speech} />`
         : page === "vault" ? html`<${VaultSettings} key=${activeBot.id} bot=${activeBot} agents=${view.agents} team=${team} />`
         : html`<${Profile} onClose=${onClose} key=${activeBot.id} view=${view} bot=${activeBot} speech=${speech} />`}</div></div>`}
       ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}
@@ -111,81 +173,92 @@ const Segments = ({ label, options, value, onChange }) => html`
     <div class="segments" role="radiogroup" aria-label=${label}>
       ${Object.entries(options).map(([id, name]) => html`
         <label><input type="radio" name=${label} value=${id} checked=${value === id} onChange=${() => onChange(id)} /><span>${name}</span></label>`)}
+      <${Glide} to=":checked + span" />
     </div>
   </${Row}>`;
 
 const General = ({ view, version, speech }) => html`
-  <div class="settings-columns">
-    <div class="settings-column">
-      <section>
-        <${Heading} icon="mic" />
-        ${view.hasMicrophone ? html`
-          <${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
-            <${Recorder} keys=${view.shortcut} />
-          </${Row}>
-          <${Switch} label="Keep microphone ready" help="Your microphone stays in use so you can speak right away."
-            isOn=${view.keepsReady} onChange=${(on) => act("keepReady", { on })} />` : html`
-          <${Row} label="Microphone off" help=${microphoneHelp}>
-            <button class="push" title=${microphoneHelp} onClick=${openMicrophoneSettings}><${Icon} name="micOff" size=${12} />Microphone Settings…</button>
-          </${Row}>`}
-        <${Segments} label="Reply after" options=${pauses} value=${view.pause} onChange=${(pause) => act("choosePause", { pause })} />
-        ${isMac && view.isHandsFree && !view.isMuted && html`
-          <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
-      </section>
-      <section>
-        <${Heading} icon="voice" />
-        <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
-        <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
-      </section>
-      <section>
-        <${Heading} icon="bell" />
-        <${Switch} label="Announce thread updates in calls" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
-        <${Segments} label="Bot alerts" options=${alerts} value=${view.alerts} onChange=${(alerts) => act("chooseAlerts", { alerts })} />
-      </section>
-    </div>
-    <div class="settings-column">
-      ${view.agents && html`
-        <section>
-          <${Heading} icon="monitor" />
-          <${Choice} label="Run bots with" value=${view.agents.runner} shown=${runners[view.agents.runner]}
-            disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
-            ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
-          </${Choice}>
-          ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
-          ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
-          <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
-            onChange=${(computer) => act("chooseComputer", { computer })} />
-        </section>`}
-      <section>
-        <${Heading} icon="plug" />
-        <${Row} label="T3 Code direct connection">${view.isConnected
-          ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
-          : html`<button class="push" disabled=${!view.isUsable || view.isConnecting} onClick=${() => act("connect")}>${view.isConnecting ? "Waiting…" : "Connect…"}</button>`}</${Row}>
-        ${view.isConnecting ? html`
-          <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
-          <div class="row"><code>${codeCommand}</code><button class="push" onClick=${() => copy(codeCommand)}>Copy</button></div>`
-          : !view.isConnected && html`<div class="row about">${isDirect(view)
-            ? "Connect so your bots can see and start\u00a0threads."
-            : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
-      </section>
-      <${Environments} view=${view} />
-      ${view.mail && html`<${Gmail} mail=${view.mail}><${Heading} icon="mail" /></${Gmail}>`}
-      <${AppPreferences} view=${view} version=${version} />
-    </div>
+  <div class="settings-column">
+    <${Section} icon="mic">
+      ${view.hasMicrophone ? html`
+        <${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
+          <${Recorder} keys=${view.shortcut} />
+        </${Row}>
+        <${Switch} label="Keep microphone ready" help="Your microphone stays in use so you can speak right away."
+          isOn=${view.keepsReady} onChange=${(on) => act("keepReady", { on })} />` : html`
+        <${Row} label="Microphone off" help=${microphoneHelp}>
+          <button class="push" title=${microphoneHelp} onClick=${openMicrophoneSettings}><${Icon} name="micOff" size=${12} />Microphone Settings…</button>
+        </${Row}>`}
+      <${Segments} label="Reply after" options=${pauses} value=${view.pause} onChange=${(pause) => act("choosePause", { pause })} />
+      ${isMac && view.isHandsFree && !view.isMuted && html`
+        <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
+    </${Section}>
+    <${Section} icon="voice">
+      <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
+      <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
+    </${Section}>
+    <${Section} icon="bell">
+      <${Switch} label="Announce thread updates in calls" isOn=${view.speaksUp} onChange=${(on) => act("speakUp", { on })} />
+      <${Segments} label="Bot alerts" options=${alerts} value=${view.alerts} onChange=${(alerts) => act("chooseAlerts", { alerts })} />
+    </${Section}>
+    ${view.agents && html`
+      <${Section} icon="monitor">
+        <${Choice} label="Run bots with" value=${view.agents.runner} shown=${runners[view.agents.runner]}
+          disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
+          ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+        </${Choice}>
+        ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
+        ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
+        <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
+          onChange=${(computer) => act("chooseComputer", { computer })} />
+      </${Section}>`}
+    <${Section} icon="plug">
+      <${Row} label="T3 Code direct connection">${view.isConnected
+        ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
+        : html`<button class="push" disabled=${!view.isUsable || view.isConnecting} onClick=${() => act("connect")}>${view.isConnecting ? "Waiting…" : "Connect…"}</button>`}</${Row}>
+      ${view.isConnecting ? html`
+        <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
+        <div class="row command"><code class="selectable">${codeCommand}</code><${CopyButton} text=${codeCommand} /></div>`
+        : !view.isConnected && html`<div class="row about">${isDirect(view)
+          ? "Connect so your bots can see and start\u00a0threads."
+          : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
+    </${Section}>
+    <${Environments} view=${view} />
+    ${view.mail && html`<div class="mail-settings"><${Heading} icon="mail" /><${Gmail} mail=${view.mail} /></div>`}
+    <${AppPreferences} view=${view} version=${version} />
   </div>`;
 
-const AppPreferences = ({ view, version }) => html`<div>
-  <${Heading} icon="palette" />
-  <section>
+const ownIcon = (color) => `app-icons/${isMac ? "mac" : "windows"}-${color}.webp`;
+
+/** GucciBot's icon in the Dock or taskbar: its own in one of the colors, or the current bot. */
+function AppIcon({ icon, bot, onChange }) {
+  const color = icon.color;
+  useEffect(() => spectrum.forEach((i) => { new Image().src = ownIcon(i); }), []);
+  return html`<div class="row tall app-icon">
+    <span><span>App icon<small>${isMac ? "In the Dock" : "On the taskbar"} while GucciBot is\u00a0open.</small></span>
+      <span key=${color ?? "bot"} class="app-icon-now" aria-hidden="true">
+        ${icon === "bot" ? html`<${Face} bot=${bot} size=${48} still />` : html`<img src=${ownIcon(color)} alt="" decoding="sync" draggable=${false} />`}
+      </span></span>
+    <${Swatches} label="App icon" name="app-icon" color=${color} onPick=${(color) => onChange({ color })}>
+      <label title="Current bot" style=${{ "--color": faceColor(bot) }}>
+        <input type="radio" name="app-icon" aria-label="Current bot" checked=${icon === "bot"} onChange=${() => onChange("bot")} />
+        <span><${Face} bot=${bot} size=${22} still /></span>
+      </label>
+    </${Swatches}>
+  </div>`;
+}
+
+const AppPreferences = ({ view, version }) => html`
+  <${Section} icon="palette">
     ${view.canLaunchAtLogin && html`<${Switch} label="Launch GucciBot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
     <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
-    ${version && html`<${Row} label="GucciBot version"><span class="selectable">${version}</span></${Row}>`}
+    <${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />
+    ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}</span></${Row}>`}
     <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
-  </section>
-</div>`;
+  </${Section}>`;
 
 /** Linked machines, pairing code generation, and direct URL linking. */
 function Environments({ view }) {
@@ -225,34 +298,29 @@ function Environments({ view }) {
     }
     reset();
   };
+  const machine = (icon, isOnline, children) => html`
+    <span class="env-icon" data-online=${isOnline ? "" : null} aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>
+    <div class="env-meta">${children}</div>`;
   return html`
-    <section class="environments">
-      <${Heading} icon="environments" />
+    <${Section} icon="environments" class="environments">
       <div class="row env-row">
-        <div class="env-main">
-          <span class="env-dot online" aria-hidden="true" />
-          <span class="env-name">This machine</span>
-        </div>
-        <span class="env-pill online">Online</span>
+        ${machine("laptop", true, html`<span class="env-name">This machine</span>`)}
+        <span class="connected">Online</span>
       </div>
       ${environments.map((env) => html`
         <div class="row env-row" key=${env.id}>
-          <div class="env-main">
-            <span class=${`env-dot ${env.online ? "online" : "offline"}`} aria-hidden="true" />
-            <div class="env-meta">
-              <div class="env-title">
-                <span class="env-name">${env.name}</span>
-                ${env.online
-                  ? env.latencyMs != null && html`<span class="env-pill latency">${env.latencyMs} ms</span>`
-                  : html`<span class="env-pill offline">Offline</span>`}
-              </div>
-              ${(env.runners ?? []).length > 0 && html`
-                <div class="env-runners">${env.runners.map((runner) => html`<span class="env-runner" key=${runner}>${runners[runner] ?? runner}</span>`)}</div>`}
+          ${machine("monitor", env.online, html`
+            <div class="env-title">
+              <span class="env-name">${env.name}</span>
+              ${env.online
+                ? env.latencyMs != null && html`<span class="env-state online">${env.latencyMs} ms</span>`
+                : html`<span class="env-state">Offline</span>`}
             </div>
-          </div>
+            ${(env.runners ?? []).length > 0 && html`
+              <small class="env-runners">${env.runners.map((runner) => html`<span key=${runner}>${runners[runner] ?? runner}</span>`)}</small>`}`)}
           <button class="link danger" onClick=${() => act("unlinkEnvironment", { id: env.id })}>Unlink</button>
         </div>`)}
-      <form class="row env-connect-row" autocomplete="off" onSubmit=${saveConnectUrl}>
+      <form class="row env-connect" autocomplete="off" onSubmit=${saveConnectUrl}>
         <label class="entry">Connect server
           <input name="connectUrl" value=${connectUrl} autocomplete="off" spellcheck="false"
             placeholder="https://guccibot-connect.your-subdomain.workers.dev"
@@ -261,18 +329,18 @@ function Environments({ view }) {
         <button class="push" disabled=${!connectDirty}>Save</button>
       </form>
       <div class="row env-actions">
-        <button class="push" onClick=${() => act("createPairingCode")}>Pair this machine</button>
-        <button class="push" onClick=${() => setLinking(!linking)}>${linking ? "Cancel" : "Link machine"}</button>
+        <button class="push" onClick=${() => act("createPairingCode")}><${Icon} name="key" size=${11} />Pair this machine</button>
+        <button class="push" onClick=${() => setLinking(!linking)}>${!linking && html`<${Icon} name="link" size=${11} />`}${linking ? "Cancel" : "Link machine"}</button>
       </div>
       ${pairing && html`
         <div class="env-pair-card" role="status">
           <div class="env-pair-info">
-            <span class="env-pair-label">Pairing code</span>
+            <span>Pairing code</span>
             <code class="env-pair-code selectable">${pairing.code}</code>
             <small>${expiryLabel}</small>
           </div>
           <div class="env-pair-buttons">
-            <button class="push" onClick=${() => copy(pairing.code)}>Copy</button>
+            <${CopyButton} key=${pairing.code} text=${pairing.code} />
             <button class="link" onClick=${() => act("dismissPairingCode")}>Dismiss</button>
           </div>
         </div>`}
@@ -281,21 +349,22 @@ function Environments({ view }) {
           <div class="segments" role="radiogroup" aria-label="Link method">
             <label><input type="radio" name="link-mode" value="code" checked=${mode === "code"} onChange=${() => setMode("code")} /><span>Pairing code</span></label>
             <label><input type="radio" name="link-mode" value="direct" checked=${mode === "direct"} onChange=${() => setMode("direct")} /><span>Direct URL</span></label>
+            <${Glide} to=":checked + span" />
           </div>
           ${mode === "code" ? html`
-            <label class="entry">Pairing code
-              <input name="code" value=${code} autocomplete="off" spellcheck="false" required placeholder="Paste 6-digit pairing code"
+            <label class="entry" key="code">Pairing code
+              <input name="code" class="env-code-input" value=${code} autocomplete="off" spellcheck="false" required placeholder="Paste 6-digit pairing code"
                 onInput=${(event) => setCode(event.target.value)} />
             </label>` : html`
-            <label class="entry">Machine name
+            <label class="entry" key="name">Machine name
               <input name="name" value=${name} autocomplete="off" placeholder="e.g. Mac Studio"
                 onInput=${(event) => setName(event.target.value)} />
             </label>
-            <label class="entry">URL
+            <label class="entry" key="url">URL
               <input name="url" value=${url} autocomplete="off" spellcheck="false" required placeholder="http://127.0.0.1:4242"
                 onInput=${(event) => setUrl(event.target.value)} />
             </label>
-            <label class="entry">Shared secret
+            <label class="entry" key="secret">Shared secret
               <input name="secret" type="password" value=${secret} autocomplete="off" spellcheck="false" required placeholder="Shared secret"
                 onInput=${(event) => setSecret(event.target.value)} />
             </label>`}
@@ -304,7 +373,7 @@ function Environments({ view }) {
             <button class="primary" disabled=${mode === "code" ? !code.trim() : (!url.trim() || !secret.trim())}>Link machine</button>
           </div>
         </form>`}
-    </section>`;
+    </${Section}>`;
 }
 
 /** The agent that was found, or why there's none. */
@@ -313,7 +382,7 @@ const Direct = ({ agents }) => html`
     <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
-      : html`<span class="looking" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
+      : html`<span class="value" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
   <div class="row about">${agents.runner === "antigravity" && "Gemini runs through Antigravity ACP. "}Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " Codex runs commands through GucciBot."}</div>`;
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
@@ -436,10 +505,10 @@ function Notion({ bot }) {
   };
   const connected = status && status !== "off";
   return html`
-    <section>
-      <${Heading} icon="key" suffix=${` for ${bot.name}`} />
+    <${Section} icon="key" suffix=${` for ${bot.name}`}>
       <div class="row provider">
-        <span aria-live="polite">${connected ? notionModes[status] : status === "off" ? "Off" : busy ? "Checking access…" : "Access unknown"}</span>
+        <span>Access</span>
+        <span class=${connected ? "connected" : "value"} aria-live="polite">${connected && html`<${Icon} name="done" size=${13} />`}${connected ? notionModes[status] : status === "off" ? "Off" : busy ? "Checking access…" : "Access unknown"}</span>
         ${connected && html`<button class="link" disabled=${busy} onClick=${() => update("off")}>${busy ? "Disconnecting…" : "Disconnect"}</button>`}
         ${!status && !busy && html`<button class="link" onClick=${() => update()}>Retry</button>`}
       </div>
@@ -473,7 +542,7 @@ function Notion({ bot }) {
           <button class="push large" autofocus onClick=${() => setForgetting(false)}>Cancel</button>
         </div>
       </${Dialog}>`}
-    </section>`;
+    </${Section}>`;
 }
 
 /** How many replies a bot wrote, such as "12 to you, 5 to other bots". */
@@ -506,78 +575,72 @@ function Profile({ view, bot, speech, onClose }) {
   const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
   const homeShown = !bot.home ? "This machine" : (homeEnv?.name ?? bot.home);
   return html`<fieldset disabled=${!view.isUsable}>
-    <div class="settings-columns">
-      <div class="settings-column">
-        <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
-        <section>
-          <${Heading} icon="robot" />
-          <div class="row profile">
-            <${Portrait} bot=${bot} size=${88} still lit />
-            ${bot.icon == null ? html`
-              <${Appearance} bot=${bot} onChange=${(appearance) => act("chooseAppearance", { id: bot.id, appearance })} />`
-              : html`<button class="push" onClick=${() => act("useOriginalIcon")}>Use a built-in icon</button>`}
+    <div class="settings-column">
+      <${Section} icon="robot">
+        <div class="row profile">
+          <${Portrait} bot=${bot} size=${88} still lit />
+          ${bot.icon == null ? html`
+            <${Appearance} bot=${bot} onChange=${(appearance) => act("chooseAppearance", { id: bot.id, appearance })} />`
+            : html`<button class="push" onClick=${() => act("useOriginalIcon")}>Use a built-in icon</button>`}
+        </div>
+        <div class="row"><span>${bot.icon == null ? "Custom image" : "Custom image in use"}</span>
+          <button class="push" onClick=${() => pickIcon(bot.id)}><${Icon} name="photo" size=${11} />${bot.icon == null ? "Upload image…" : "Change image…"}</button>
+        </div>
+        <${Field} label="Name" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${onEnter(rename)} />
+        <${Field} label="What it does" value=${job} onInput=${setJob} lines=${10} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
+        <${Row} label="Bot bundle">
+          <div class="bundle-export">
+            ${bundleCopied && html`<small class="connected" role="status"><${Icon} name="check" size=${11} />Copied bundle JSON</small>`}
+            <button type="button" class="push" onClick=${exportBundle}>Export bundle</button>
           </div>
-          <div class="row photo"><span>${bot.icon == null ? "Custom image" : "Custom image in use"}</span>
-            <button class="link" onClick=${() => pickIcon(bot.id)}>${bot.icon == null ? "Upload image…" : "Change image…"}</button>
-          </div>
-          <${Field} label="Name" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${onEnter(rename)} />
-          <${Field} label="What it does" value=${job} onInput=${setJob} lines=${10} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
-          <${Row} label="Bot bundle">
-            <div class="bundle-export">
-              ${bundleCopied && html`<small role="status">Copied bundle JSON</small>`}
-              <button type="button" class="push" onClick=${exportBundle}>Export bundle</button>
-            </div>
-          </${Row}>
-        </section>
-        <${Notebook} bot=${bot} />
-      </div>
-      <div class="settings-column">
-        <section>
-          <${Heading} icon="brain" />
-          ${view.models.length === 0 ? html`<${Row} label="Brain"><span class="looking">No models available</span></${Row}>` : html`
-            <${Row} label="Brain">
-              <${SearchChoice} label="Brain" value=${view.model} onChange=${(id) => act("chooseModel", { id })}
-                items=${view.models.map(({ id, name, provider }) => ({ value: id, label: name, detail: provider }))} />
-            </${Row}>`}
-          ${view.models.length > 0 && html`<${Choice} label="Reasoning" value=${bot.reasoning ?? ""}
-            shown=${({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra High" })[bot.reasoning] ?? "Default"}
-            onChange=${(reasoning) => act("chooseReasoning", { reasoning: reasoning || null })}>
-            <option value="">Default</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="xhigh">Extra High</option>
-          </${Choice}>`}
-          ${view.voices.length === 0 ? html`<${Row} label="Local voice"><span class="looking">No voices available</span></${Row}>` : html`
-            <${Row} label=${voiceLabel}>
-              <${SearchChoice} label=${voiceLabel} value=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}
-                items=${view.voices.map((name) => ({ value: name, label: name }))} />
-            </${Row}>`}
-          <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
-          <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
-            onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
-            <option value="">This machine</option>
-            ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
-            ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
-          </${Choice}>
-          ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
-        </section>
-        <${Replies} bot=${bot} />
-        <section>
-          <${Heading} icon="folder" />
-          <div class="row">
-            <span>Attached folders</span>
-            <button class="push" disabled=${(bot.folders ?? []).length >= 32} onClick=${() => pickBotFolder(bot.id)}>Add folder…</button>
-          </div>
-          ${(bot.folders ?? []).length === 0
-            ? html`<p class="row about">Attach repo or project folders so this bot can work in them under Workspace-only access.</p>`
-            : html`<div class="bot-folders">${bot.folders.map((folder) => html`<div class="row bot-folder" key=${folder}>
-                <span class="bot-folder-path" title=${folder}>${folder}</span>
-                <button class="link" onClick=${() => act("removeBotFolder", { id: bot.id, folder })}>Remove</button>
-              </div>`)}</div>`}
-        </section>
-        <${Notion} bot=${bot} />
-      </div>
+        </${Row}>
+      </${Section}>
+      <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
+      <${Notebook} key=${`notes ${bot.id}`} bot=${bot} />
+      <${Section} icon="brain">
+        ${view.models.length === 0 ? html`<${Row} label="Brain"><span class="value">No models available</span></${Row}>` : html`
+          <${Row} label="Brain">
+            <${SearchChoice} label="Brain" value=${view.model} onChange=${(id) => act("chooseModel", { id })}
+              items=${view.models.map(({ id, name, provider }) => ({ value: id, label: name, detail: provider }))} />
+          </${Row}>`}
+        ${view.models.length > 0 && html`<${Choice} label="Reasoning" value=${bot.reasoning ?? ""}
+          shown=${({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra High" })[bot.reasoning] ?? "Default"}
+          onChange=${(reasoning) => act("chooseReasoning", { reasoning: reasoning || null })}>
+          <option value="">Default</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="xhigh">Extra High</option>
+        </${Choice}>`}
+        ${view.voices.length === 0 ? html`<${Row} label="Local voice"><span class="value">No voices available</span></${Row}>` : html`
+          <${Row} label=${voiceLabel}>
+            <${SearchChoice} label=${voiceLabel} value=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}
+              items=${view.voices.map((name) => ({ value: name, label: name }))} />
+          </${Row}>`}
+        <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
+        <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
+          onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
+          <option value="">This machine</option>
+          ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
+          ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
+        </${Choice}>
+        ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
+      </${Section}>
+      <${Replies} bot=${bot} />
+      <${Section} icon="folder">
+        <div class="row">
+          <span>Attached folders</span>
+          <button class="push" disabled=${(bot.folders ?? []).length >= 32} onClick=${() => pickBotFolder(bot.id)}><${Icon} name="plus" size=${11} />Add folder…</button>
+        </div>
+        ${(bot.folders ?? []).length === 0
+          ? html`<p class="row about">Attach repo or project folders so this bot can work in them under Workspace-only access.</p>`
+          : bot.folders.map((folder) => html`<div class="row bot-folder" key=${folder}>
+              <${Icon} name="folder" size=${12} />
+              <span class="bot-folder-path" title=${folder}><${Middle} text=${folder} /></span>
+              <button class="link" onClick=${() => act("removeBotFolder", { id: bot.id, folder })}>Remove</button>
+            </div>`)}
+      </${Section}>
+      <${Notion} bot=${bot} />
     </div>
   </fieldset>`;
 }
@@ -611,8 +674,7 @@ function Notebook({ bot }) {
     }
   };
   return html`
-    <section>
-      <${Heading} icon="compose" />
+    <${Section} icon="book">
       ${error && html`<div class="row trouble" role="alert"><span>${error}</span><button type="button" class="link" onClick=${refresh}>Retry</button></div>`}
       ${notes === null && busy && html`<p class="row about" role="status">Loading notes…</p>`}
       ${notes?.length === 0 && !error && html`<p class="row about">No notes yet. ${bot.name} can keep durable notes here across chats and rounds.</p>`}
@@ -622,20 +684,18 @@ function Notebook({ bot }) {
             ${note.topic && html`<strong class="bot-note-topic">${note.topic}</strong>`}
             <span class="bot-note-text">${note.text}</span>
           </div>
-          <button type="button" class="link" disabled=${busy} onClick=${() => remove(note)}>Delete</button>
+          <button type="button" class="tool" aria-label=${`Delete note: ${note.topic || note.text}`} title="Delete" disabled=${busy} onClick=${() => remove(note)}><${Icon} name="trash" size=${12} /></button>
         </div>`)}
       </div>`}
-    </section>`;
+    </${Section}>`;
 }
 
 const Replies = ({ bot }) => html`
-    <section>
-      <${Heading} icon="chat" />
-      <${Row} label="Today"><span>${written(bot.replies.today)}</span></${Row}>
-      <${Row} label="Last 30 days"><span>${written(bot.replies.month)}</span></${Row}>
-      <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what GucciBot asked for on this computer is counted.</p>
-    </section>
-`;
+  <${Section} icon="chat">
+    <${Row} label="Today"><span class="value">${written(bot.replies.today)}</span></${Row}>
+    <${Row} label="Last 30 days"><span class="value">${written(bot.replies.month)}</span></${Row}>
+    <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what GucciBot asked for on this computer is counted.</p>
+  </${Section}>`;
 
 /** Shows the hotkey. Click it, then press the new one. Escape or clicking again keeps the old one. */
 function Recorder({ keys }) {
@@ -674,7 +734,7 @@ function Recorder({ keys }) {
       finish();
     };
   }, [isRecording]);
-  return html`<button class="recorder" ref=${button} title=${`Click, then press a key with ${isMac ? "⌃, ⌥ or ⌘" : "Ctrl, Alt or Win"}`}
+  return html`<button class="recorder" data-recording=${isRecording ? "" : null} ref=${button} title=${`Click, then press a key with ${isMac ? "⌃, ⌥ or ⌘" : "Ctrl, Alt or Win"}`}
     aria-label=${isRecording ? "Press the new hotkey" : `Hotkey, ${keys.join(" ")}. Click to change.`} onClick=${() => setRecording(true)}>
     ${isRecording ? "Press keys…" : html`<${HotkeyLabel} keys=${keys} />`}
   </button>`;

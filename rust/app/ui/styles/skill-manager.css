@@ -1,0 +1,35 @@
+dialog.sheet.skill-manager[open] {
+  --gutter: 16px;
+  display: flex; flex-direction: column; width: 540px; max-height: min(560px, 94vh);
+  border-radius: var(--r-l); background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3);
+}
+.skill-title, .skill-tools, .skill-connection, .skill-filter { flex: none; display: flex; align-items: center; }
+.skill-title { gap: 8px; padding: 12px 10px 0 var(--gutter); }
+.skill-title strong { margin-right: auto; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.skill-title .link { margin-right: 4px; }
+.skill-tools { flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px var(--gutter); }
+.skill-filter { gap: 10px; padding: 10px var(--gutter); border-block: 1px solid var(--line); color: var(--quiet); }
+.skill-filter:focus-within > .icon { color: var(--accent); }
+.skill-filter input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; line-height: 20px; cursor: text; -webkit-user-select: text; user-select: text; }
+.skill-filter input::placeholder { color: var(--quiet); text-overflow: ellipsis; }
+.skill-filter .link { flex: none; margin: -4px -8px -4px 0; padding: 4px 8px; border-radius: 6px; }
+.skill-manager > .row.trouble { padding-inline: var(--gutter); }
+.skill-results { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 90px; padding: 5px 7px 9px; }
+.skill-results h4 { padding: 9px 10px 4px; font-size: 11px; font-weight: 600; color: var(--quiet); }
+.skill-results p { margin: 2px 10px 8px; color: var(--quiet); font-size: 12px; line-height: 18px; }
+.skill-results > [role="status"] { padding: 28px 0 20px; text-align: center; font-size: 13px; }
+.skill-results .skill-help { display: flex; gap: 9px; margin: 4px 4px 8px; padding: 10px 12px; background: var(--hover); border-radius: 9px; color: var(--side-text); }
+.skill-help .icon { margin-top: 1.5px; color: var(--accent); }
+.skill-connection { gap: 12px; padding: 7px 10px; border-radius: 9px; }
+.skill-connection:hover { background: var(--hover); }
+/* In the bot's color while it can use the skill */
+.skill-tile { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--tool); background: var(--hover); }
+.skill-connection:has(:checked) .skill-tile { color: var(--accent); background: var(--selected); }
+.skill-copy, .skill-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.skill-copy { flex: 1; font-weight: 500; line-height: 18px; }
+.skill-copy small { display: block; color: var(--quiet); font-weight: 400; font-size: 12px; line-height: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sheet.skill-manager[open] { animation: manager-in var(--mid) var(--out); }
+  .skill-tile { transition: color var(--mid), background-color var(--mid); }
+  @keyframes manager-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
+}

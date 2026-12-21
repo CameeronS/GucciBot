@@ -1,0 +1,190 @@
+/* The frame: a quiet shell with the bots on it, and the open bot on a raised canvas next to them. */
+
+.window {
+  --inset: 0px;
+  --nav: 0px;
+  --bar: 52px;
+  --room: calc(100vw - max(var(--nav), var(--inset)) - var(--inset));
+  --bot-panel-width: min(var(--room), 480px);
+  position: relative; height: 100%; display: flex; flex-direction: column;
+  padding: var(--inset); padding-left: max(var(--nav), var(--inset));
+}
+.mac .window { --inset: 6px; --bar: 48px; }
+.window.split { --bot-panel-width: min(clamp(410px, 34vw, 480px), var(--room) - 380px); }
+.with-sidebar { --nav: min(var(--sidebar, 236px), max(176px, 100vw - 406px)); }
+.window::before {
+  content: ""; position: absolute; inset: var(--inset); left: max(var(--nav), var(--inset)); pointer-events: none;
+  background: var(--page); box-shadow: 0 0 0 1px var(--line), var(--lift-2);
+}
+.mac .window::before { border-radius: 14px; }
+.windows .with-sidebar::before { border-top-left-radius: 12px; }
+
+/* The sidebar */
+
+nav {
+  position: fixed; inset: 0 auto 0 0; width: var(--nav); padding: 0 8px 8px; display: flex; flex-direction: column; z-index: 1;
+  background: radial-gradient(120% 220px at 30% 0, light-dark(color-mix(in oklab, var(--bot) 6%, transparent), color-mix(in oklab, var(--bot) 9%, transparent)), transparent);
+}
+.nav-title { flex: none; display: flex; align-items: center; height: 54px; padding-left: 10px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.mac .nav-title { color: transparent; }
+.finder {
+  flex: none; display: flex; align-items: center; gap: 8px; height: 32px; margin: 2px 2px 8px; padding: 0 7px 0 10px; border-radius: 9px;
+  color: var(--quiet); background: light-dark(rgb(255 255 255 / .7), rgb(255 255 255 / .05)); box-shadow: inset 0 0 0 1px var(--line);
+}
+.finder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finder kbd { height: 18px; line-height: 17px; font-size: 10.5px; color: var(--quiet); background: none; box-shadow: none; }
+.finder:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--card-edge); }
+nav .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 2px; }
+nav .list > .glide { border-radius: 10px; background: light-dark(#fff, rgb(255 255 255 / .09)); box-shadow: 0 0 0 1px var(--line), var(--lift-1); }
+nav .bot, .new { flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 9px; border-radius: 10px; line-height: 18px; color: var(--side-text); font-weight: 500; }
+nav .bot + .bot { margin-top: 2px; }
+nav .bot { position: relative; }
+nav .identity { flex: 1; min-width: 0; container-type: inline-size; }
+nav .bot .name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; line-height: 18px; letter-spacing: -.005em; }
+.bot-tag, .bot-job { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; font-weight: 400; line-height: 15px; color: var(--quiet); }
+.bot-tag { font-weight: 500; }
+nav [data-activity] .identity:has(~ .unread) .name { padding-right: 14px; }
+nav [data-activity] .unread { position: absolute; top: 12px; right: 10px; }
+nav .team [data-activity] .unread { right: 7px; }
+nav [data-activity].team-armed .unread { top: 5px; }
+.bot-activity { display: flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 11.5px; font-weight: 500; line-height: 15px; color: var(--accent); }
+.bot-activity > span { overflow: hidden; text-overflow: ellipsis; }
+.bot-activity svg { flex: none; width: 12px; height: 12px; color: var(--accent); }
+[data-activity="waiting"] .bot-activity { color: var(--question); }
+[data-activity="waiting"] .bot-activity svg { color: inherit; }
+@container (width < 98px) { .bot-activity span span { display: none; } }
+@container (width < 72px) {
+  .bot-activity { font-size: 10px; gap: 3px; }
+  .bot-activity svg { width: 10px; }
+}
+@container (width < 62px) { .bot-activity svg { display: none; } }
+nav .bot:focus-visible { outline-offset: -2px; }
+.making { flex: none; display: flex; align-items: center; margin: 0 2px 4px; }
+.making h2 { flex: 1; min-width: 0; padding-left: 9px; font-size: 11.5px; font-weight: 550; color: var(--quiet); }
+.making .tool { width: 28px; height: 28px; border-radius: 8px; }
+.making .new { flex: none; width: 28px; min-height: 28px; height: 28px; padding: 0; justify-content: center; color: var(--tool); border-radius: 8px; }
+.preferences { position: relative; flex: none; display: flex; gap: 4px; padding: 8px 2px 0; }
+.preferences::before { content: ""; position: absolute; inset: 0 8px auto; height: 1px; background: var(--line); }
+.preferences .tool { width: 34px; height: 34px; }
+.preferences .settings-button { flex: 1; width: auto; display: flex; align-items: center; gap: 10px; padding: 0 10px; font-weight: 500; color: var(--side-text); }
+nav button:disabled { opacity: 0.52; }
+nav button:hover:enabled, .new:hover, .tool:hover:enabled, .picker:hover, .cancel:hover, .disclosure:hover { background: var(--hover); }
+nav .bot[aria-current] { color: var(--strong); font-weight: 600; }
+nav .bot[aria-current]:hover:enabled { background: none; }
+nav .new[aria-current] { background: var(--selected); color: var(--accent); }
+.list:not(:has(> .glide[data-at])) .bot[aria-current] { background: light-dark(#fff, rgb(255 255 255 / .09)); }
+/* Groups, and teams in a box of their own. A bot's face is in the same place in all of them. */
+nav section { margin-top: 10px; border-radius: 13px; }
+nav .team { margin-inline: -1px; padding: 0 3px 3px; box-shadow: inset 0 0 0 1px var(--line); background: light-dark(rgb(15 16 20 / .025), rgb(255 255 255 / .025)); }
+nav .team .bot { padding-inline: 7px; }
+nav .team .heading { padding-left: 1px; }
+.heading { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 9px 0 4px; font-size: 11.5px; color: var(--quiet); }
+.heading button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; }
+.heading [aria-expanded="true"] .icon { transform: rotate(90deg); }
+.heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.heading > .icon { margin: 0 3px; opacity: .8; }
+.heading.current strong { color: var(--accent); }
+.heading input, nav .identity input { flex: 1; min-width: 0; height: 22px; margin-left: -4px; padding: 0 3px; border: 1px solid var(--accent); border-radius: 6px; font-weight: 600; background: var(--box); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
+nav .identity input { display: block; width: calc(100% + 8px); font-size: 12px; font-weight: 500; }
+nav section p { padding: 3px 9px 8px 27px; font-size: 12px; color: var(--quiet); }
+/* Bots picked to move together. */
+.chosen-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; margin: 0 2px 4px; padding: 0 3px 0 10px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--selected); }
+.chosen-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chosen-bar .tool { width: 24px; height: 24px; border-radius: 7px; color: inherit; }
+nav .bot.chosen, nav .bot.chosen[aria-current] { background: color-mix(in oklab, var(--bot) 15%, transparent); }
+.tick { position: absolute; left: 28px; top: 26px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; color: #fff; background: var(--fill); box-shadow: 0 0 0 2px var(--shell); }
+/* Dragging bots. */
+nav .list .bot.lifted { opacity: .4; }
+nav .drop-before::before, nav .drop-after::after { content: ""; position: absolute; z-index: 1; left: 1px; right: 4px; height: 6px; pointer-events: none; background: radial-gradient(circle at 3px, var(--accent) 2.5px, transparent 3px), linear-gradient(var(--accent) 0 0) 0 50% / 100% 2px no-repeat; }
+nav .drop-before::before { top: -4px; }
+nav .drop-after::after { bottom: -4px; }
+nav section.drop-into { background: color-mix(in oklab, var(--bot) 10%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; }
+nav section p.drop-here { color: var(--accent); border-radius: 9px; outline: 1.5px dashed var(--accent); outline-offset: -3px; }
+nav .list .bot.team-arming { background-image: linear-gradient(var(--ring) 0 0); background-repeat: no-repeat; background-size: 0 100%; animation: arming var(--hold) linear forwards; }
+@keyframes arming { to { background-size: 100% 100%; } }
+nav .list .bot.team-armed { background: var(--selected); color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
+nav .team-armed > .icon { margin-left: auto; }
+nav .leaving { padding-bottom: 44px; }
+.take-out { position: relative; flex: none; display: grid; align-items: center; height: 38px; margin-top: -38px; padding: 0 10px; border: 1.5px dashed var(--quiet); border-radius: 10px; font-size: 12px; text-align: center; color: var(--side-text); background: var(--shell); }
+.take-out span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav .take-out.target { border-color: var(--accent); background: var(--selected); }
+.dragged { position: fixed; z-index: 3; left: clamp(6px, var(--x) + 12px, 100vw - 246px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 7px 13px 7px 8px; border-radius: 12px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3); rotate: -1.5deg; }
+.dragged .faces { flex: none; display: flex; }
+.dragged .faces > .face + .face { margin-left: -18px; z-index: -1; }
+.dragged .faces > .face:nth-child(3) { z-index: -2; }
+.dragged > span:last-child { min-width: 0; display: grid; }
+.dragged strong, .dragged small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dragged strong { font-weight: 600; }
+.dragged small { font-size: 11px; line-height: 14px; color: var(--accent); }
+/* What a bot has for the user that they haven't seen. */
+.unread { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--fill); }
+.unread[data-kind="finished"] { background: light-dark(#1fa35f, #4cd180); }
+.unread[data-kind="question"] { background: light-dark(#e88300, #ffb454); }
+.toggle .unread { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 2px var(--page); }
+.edge { position: absolute; inset: 54px -1px 0 auto; width: 5px; cursor: col-resize; }
+
+/* The header */
+
+header { position: relative; flex: none; height: var(--bar); display: flex; align-items: center; padding: 0 10px 0 124px; gap: 4px; z-index: 2; }
+.window > header { box-shadow: 0 1px 0 var(--line); }
+.with-sidebar > header { padding-left: 14px; }
+.tool { position: relative; width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; color: var(--tool); }
+.tool:hover:enabled { color: var(--text); }
+.tool:disabled { opacity: 0.45; }
+.toggle { position: fixed; left: 90px; top: calc(var(--inset, 0px) + (var(--bar) - 32px) / 2); }
+.with-sidebar .toggle { left: calc(var(--nav) - 44px); }
+.with-sidebar .gear { display: none; }
+.bot-settings[aria-expanded=true] { color: var(--accent); background: var(--selected); }
+.creation-title, .picker { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--title); font-size: 14px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.creation-title > .face { pointer-events: none; }
+.cancel { color: var(--tool); font-weight: 500; padding: 7px 12px; border-radius: 9px; }
+.picker { margin-left: -6px; padding: 4px 8px 4px 6px; border-radius: 11px; max-width: 320px; }
+.picker > .icon { margin-left: -3px; color: var(--quiet); }
+.who { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.who strong { max-width: 100%; display: flex; font: 600 14.5px/18px var(--font); }
+.who small { max-width: 100%; display: flex; font: 11.5px/14px var(--font); letter-spacing: 0; color: var(--quiet); }
+.who:has(small) strong { font-size: 13.5px; line-height: 17px; }
+.call { display: flex; flex: 1; min-width: max-content; justify-content: flex-end; align-items: center; gap: 9px; }
+.call > .level { width: 60px; height: 22px; }
+.pair { display: flex; gap: 6px; }
+.compact > header { gap: 2px; }
+.compact .picker { gap: 5px; }
+/* Bot settings has both as tabs, and the name needs the room. */
+@media (max-width: 480px) { header .rules-button { display: none; } }
+.compact .who.fixed { width: 51px; }
+.compact .who .level { width: 100%; height: 11px; }
+.start { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 30px; padding: 0 10px; border-radius: 9px; justify-content: center; font: 550 12px/30px var(--font); white-space: nowrap; background: var(--selected); color: var(--accent); }
+.start:hover { filter: brightness(.97); }
+.start:disabled { opacity: .5; }
+.update { position: relative; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+nav .update { flex-direction: column; align-items: stretch; gap: 4px; margin: 6px 2px 8px; text-align: center; }
+nav .update .link { color: var(--quiet); padding: 5px; }
+.update > span { color: var(--danger); }
+.update .start, .update .start:hover:enabled { color: #fff; background: var(--fill); padding: 0 10px; }
+.update .start:disabled { opacity: 1; background: var(--selected); color: var(--accent); }
+
+.round { flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--tool); background: var(--hover); }
+.round:hover { background: var(--press); color: var(--text); }
+.round.prominent { color: var(--on-strong); background: var(--strong); }
+.round.red { color: #fff; background: #e5323f; }
+.round.green { color: #fff; background: #1aa35a; }
+.round.red:hover, .round.green:hover { filter: brightness(1.08); }
+.round:disabled { opacity: 0.4; filter: none; }
+/* What's off only for a moment, such as while a chat opens, doesn't blink. */
+.round:disabled, .tool:disabled, nav button:disabled { transition: opacity .15s .3s; }
+.round:disabled:not(.prominent, .red, .green) { background: var(--hover); }
+
+main { flex: 1; position: relative; min-height: 0; display: flex; overflow: clip; }
+.mac main { border-radius: 0 0 14px 14px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  nav .bot .face, .finder, .picker > .icon { transition: scale var(--slow) var(--bounce), translate var(--mid) var(--out), box-shadow var(--fast), color var(--fast); }
+  nav .bot:hover:enabled .face { scale: 1.07; }
+  nav .bot:active:enabled .face { scale: .94; }
+  .picker:hover > .icon { translate: 0 1.5px; }
+  .unread { animation: badge var(--slow) var(--bounce); }
+  .bot-tag, .bot-job, .bot-activity, .attention-label { animation: fade var(--mid) var(--out); }
+  .dragged { animation: lift var(--mid) var(--bounce); }
+  @keyframes badge { from { scale: 0; } }
+  @keyframes lift { from { rotate: 0deg; scale: .94; } }
+}

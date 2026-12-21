@@ -29,70 +29,86 @@ use super::settings::write_whole;
 /// What the bot writes to get its own face back.
 pub const ORIGINAL: &str = "original";
 
-/// The same artwork and palette as the web views. `app` is GucciBot's own face, for its icon.
+/// The same artwork as the web views, with positions in percents of the body.
 #[derive(Deserialize)]
 struct Catalog {
-    colors: [Swatch; COLORS],
-    shapes: [Face; SHAPES],
-    #[cfg(debug_assertions)]
-    app: Face,
-    eyes: String,
-    smile: String,
+    shapes: [Features; SHAPES],
 }
 
 #[derive(Deserialize)]
-struct Swatch {
-    fill: String,
+struct Features {
+    eyes: [(f32, f32); 2],
+    radius: f32,
 }
 
-#[derive(Deserialize)]
-struct Face {
-    y: u32,
-    body: String,
-    shade: String,
-    shine: String,
+const CATALOG_JSON: &str = include_str!("../../ui/faces.json");
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| serde_json::from_str(CATALOG_JSON).expect("invalid face catalog"));
+
+/// The bodies that look/faces.mjs made, in the order of the shapes and then of the colors.
+static BODIES: [[&[u8]; COLORS]; SHAPES] = {
+    macro_rules! bodies {
+        ($($shape:literal)*) => { [$(in_colors!($shape, 0 1 2 3 4 5 6 7 8 9 10 11 12)),*] };
+    }
+    macro_rules! in_colors {
+        ($shape:literal, $($color:literal)*) => {
+            [$(include_bytes!(concat!("../../ui/faces/", $shape, "-", $color, ".webp"))),*]
+        };
+    }
+    bodies!(0 1 2 3 4 5 6 7 8 9 10 11)
+};
+
+/// GucciBot's own icon in each of the colors, also from look/faces.mjs. The Mac's has a tile behind it.
+static APP_ICONS: [&[u8]; COLORS] = {
+    #[cfg(windows)]
+    macro_rules! icon {
+        ($color:literal) => {
+            include_bytes!(concat!("../../ui/app-icons/windows-", $color, ".webp"))
+        };
+    }
+    #[cfg(not(windows))]
+    macro_rules! icon {
+        ($color:literal) => {
+            include_bytes!(concat!("../../ui/app-icons/mac-", $color, ".webp"))
+        };
+    }
+    macro_rules! icons {
+        ($($color:literal)*) => { [$(icon!($color)),*] };
+    }
+    icons!(0 1 2 3 4 5 6 7 8 9 10 11 12)
+};
+
+/// A color from a later version of the app gets the first one.
+pub fn app(color: usize) -> &'static [u8] {
+    APP_ICONS.get(color).unwrap_or(&APP_ICONS[0])
 }
 
-static CATALOG: LazyLock<Catalog> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../ui/faces.json")).expect("invalid face catalog"));
+/// As large as the bodies are.
+const FACE_SIDE: u32 = 288;
 
 fn render(Appearance { shape, color }: Appearance) -> Option<Arc<[u8]>> {
-    Some(draw_face(&CATALOG.shapes[shape], &CATALOG.colors[color].fill, 256)?.encode_png().ok()?.into())
-}
-
-fn draw_face(Face { y, body, shade, shine }: &Face, fill: &str, side: u32) -> Option<Pixmap> {
+    let mut face = Picture::open(BODIES[shape][color])?.draw(FACE_SIDE, Fit::Whole)?;
+    let Features { eyes, radius } = &CATALOG.shapes[shape];
+    let eyes = eyes.map(|(x, y)| format!(r##"<use href="#eye" transform="translate({x} {y}) scale({radius})"/>"##)).concat();
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-            <path d="{body}" fill="{fill}"/>
-            <path d="{shade}" fill="#22164d" opacity=".12"/>
-            <path d="{shine}" fill="white" opacity=".33"/>
-            <g transform="translate(0 {y})">
-                <path d="{}" fill="white"/>
-                <path d="{}" fill="none" stroke="white" stroke-width="3.8" stroke-linecap="round"/>
-            </g>
-        </svg>"##,
-        CATALOG.eyes, CATALOG.smile
+            <defs>
+                <radialGradient id="shadow"><stop offset=".72" stop-opacity=".42"/><stop offset="1" stop-opacity="0"/></radialGradient>
+                <radialGradient id="glass" cx=".47" cy=".55" r=".58">
+                    <stop stop-color="#020203"/><stop offset=".62" stop-color="#060506"/><stop offset=".81" stop-color="#121113"/>
+                    <stop offset=".9" stop-color="#030307"/><stop offset="1" stop-color="#565461"/>
+                </radialGradient>
+                <g id="eye">
+                    <circle cy=".08" r="1.28" fill="url(#shadow)"/>
+                    <circle r="1" fill="url(#glass)"/>
+                    <ellipse cx="-.38" cy="-.49" rx=".26" ry=".19" transform="rotate(-38 -.38 -.49)" fill="white"/>
+                </g>
+            </defs>
+            {eyes}
+        </svg>"##
     );
-    Picture::open(svg.as_bytes())?.draw(side, Fit::Whole)
-}
-
-/// Draws GucciBot's own icon into the folder: icon.png for the Mac and icon.ico for Windows. Each size comes from the
-/// drawing itself, so the small ones stay sharp.
-#[cfg(debug_assertions)]
-pub fn make_app_icons(folder: &Path) -> std::io::Result<()> {
-    use image::{
-        ExtendedColorType,
-        codecs::ico::{IcoEncoder, IcoFrame},
-    };
-    let draw = |side| {
-        let drawn = draw_face(&CATALOG.app, &CATALOG.colors[0].fill, side).and_then(|it| it.encode_png().ok());
-        drawn.ok_or_else(|| std::io::Error::other("couldn't draw the icon"))
-    };
-    fs::write(folder.join("icon.png"), draw(512)?)?;
-    let frames = [16, 20, 24, 32, 40, 48, 64, 256]
-        .map(|side| IcoFrame::with_encoded(draw(side)?, side, side, ExtendedColorType::Rgba8).map_err(std::io::Error::other));
-    let frames = frames.into_iter().collect::<std::io::Result<Vec<_>>>()?;
-    IcoEncoder::new(fs::File::create(folder.join("icon.ico"))?).encode_images(&frames).map_err(std::io::Error::other)
+    let eyes = Picture::open(svg.as_bytes())?.draw(FACE_SIDE, Fit::Whole)?;
+    face.draw_pixmap(0, 0, eyes.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    face.encode_png().ok().map(Into::into)
 }
 
 const SIDE: u32 = 1024;
@@ -324,20 +340,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bot_without_a_shape_gets_the_artwork_of_its_color() {
+        let catalog: serde_json::Value = serde_json::from_str(CATALOG_JSON).unwrap();
+        for (color, shape) in guccibot_core::roster::SHAPE_FOR.into_iter().enumerate() {
+            assert_eq!(catalog["colors"][color]["art"], catalog["shapes"][shape]["name"]);
+        }
+        assert_eq!(catalog["colors"].as_array().unwrap().len(), COLORS);
+    }
+
+    #[test]
+    fn the_app_has_its_own_icon_in_every_color() {
+        let marks: std::collections::HashSet<_> = (0..COLORS).map(|color| mark(app(color))).collect();
+        assert_eq!(marks.len(), COLORS);
+        for color in 0..COLORS {
+            let picture = image::load_from_memory(app(color)).unwrap().into_rgba8();
+            assert_eq!(picture.dimensions(), (512, 512));
+            // The glass itself is a little clear in the artwork for Windows.
+            assert!(picture.get_pixel(0, 0)[3] == 0 && picture.get_pixel(256, 256)[3] > 240, "{color}");
+        }
+        assert_eq!(app(COLORS), app(0));
+    }
+
+    #[test]
     fn every_face_has_its_own_png_and_is_reused() {
-        let mut bot = Profile::new("Max", "Alfie");
-        let mut marks = std::collections::HashSet::new();
-        for shape in 0..SHAPES {
-            for color in 0..COLORS {
+        let draw_all = |shape| {
+            let mut bot = Profile::new("Max", "Alfie");
+            (0..COLORS).map(move |color| {
                 bot.choose_appearance(Appearance { shape, color });
                 let png = face(&bot).unwrap();
-                assert!(marks.insert(mark(&png)));
                 assert!(Arc::ptr_eq(&png, &face(&bot).unwrap()));
                 let image = Pixmap::decode_png(&png).unwrap();
                 assert_eq!(image.pixel(0, 0).unwrap().alpha(), 0);
-                assert_eq!(image.pixel(128, 128).unwrap().alpha(), 255);
-            }
-        }
+                assert_eq!(image.pixel(FACE_SIDE / 2, FACE_SIDE / 2).unwrap().alpha(), 255);
+                mark(&png)
+            })
+        };
+        let marks: std::collections::HashSet<_> = std::thread::scope(|scope| {
+            let shapes: Vec<_> = (0..SHAPES).map(|shape| scope.spawn(move || draw_all(shape).collect::<Vec<_>>())).collect();
+            shapes.into_iter().flat_map(|shape| shape.join().unwrap()).collect()
+        });
+        assert_eq!(marks.len(), SHAPES * COLORS);
     }
 
     fn icon(data: &[u8]) -> Pixmap {

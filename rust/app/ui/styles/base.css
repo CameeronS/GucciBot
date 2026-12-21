@@ -1,0 +1,136 @@
+/* The design system: color, type, depth and motion. Everything else is built from these.
+ *
+ * The app itself is neutral. The only color is the bot's own, `--bot`, which face.js sets to the current one.
+ * `--accent` is that color made readable as text and `--fill` makes it readable under white text. */
+
+@font-face { font-family: "Geist"; src: url("../fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("../fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+/* Registered, so it can fade from one bot's color to the next. */
+@property --bot { syntax: "<color>"; inherits: true; initial-value: #3088fa; }
+
+:root {
+  color-scheme: light dark;
+  --font: "Geist", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  /* The bot's color, for text, for fills and as a tint */
+  --accent: light-dark(oklch(from var(--bot) min(l, .5) c h), oklch(from var(--bot) max(l, .78) min(c, .13) h));
+  --fill: oklch(from var(--bot) min(l, .56) c h);
+  --selected: light-dark(color-mix(in oklab, var(--bot) 10%, #fff), color-mix(in oklab, var(--bot) 20%, #17181c));
+  --ring: color-mix(in oklab, var(--bot) 45%, transparent);
+
+  /* Text, from most to least important */
+  --strong: light-dark(#0f1013, #fbfbfc);
+  --text: light-dark(#1b1c21, #ececef);
+  --side-text: light-dark(#3a3c44, #cfd0d6);
+  --tool: light-dark(#565963, #a9abb5);
+  --quiet: light-dark(#656872, #979aa5);
+  --title: var(--text);
+
+  /* Places, from furthest back to closest */
+  --shell: light-dark(color-mix(in oklab, var(--bot) 2%, #f2f2f3), color-mix(in oklab, var(--bot) 3%, #0c0c0e));
+  --page: light-dark(#fff, #16171a);
+  --side: light-dark(#f6f6f7, #1c1d21);
+  --panel: light-dark(#fafafa, #16171a);
+  --card: light-dark(#fff, #1d1e22);
+  --box: light-dark(#fff, #1f2025);
+  --popover: light-dark(#fff, #212227);
+  --hover: light-dark(rgb(15 16 20 / .05), rgb(255 255 255 / .06));
+  --press: light-dark(rgb(15 16 20 / .09), rgb(255 255 255 / .1));
+
+  /* Edges */
+  --line: light-dark(rgb(15 16 20 / .08), rgb(255 255 255 / .07));
+  --rule: light-dark(rgb(15 16 20 / .07), rgb(255 255 255 / .06));
+  --card-edge: light-dark(rgb(15 16 20 / .1), rgb(255 255 255 / .09));
+  --field-edge: light-dark(rgb(15 16 20 / .16), rgb(255 255 255 / .14));
+
+  /* The main button is ink, not a color, so it never competes with the bot */
+  --primary: light-dark(#17181c, #f4f4f6);
+  --on-primary: light-dark(#fff, #131417);
+  --on-strong: light-dark(#fff, #131417);
+  --push: light-dark(#fff, #2a2b31);
+  --default: var(--primary);
+  --default-text: var(--on-primary);
+  --large: var(--primary);
+  --on: var(--fill);
+
+  /* Meaning */
+  --danger: light-dark(#c4283a, #ff8087);
+  --finished: light-dark(#14804a, #4cd180);
+  --question: light-dark(#a05400, #ffb454);
+
+  /* Depth. In the dark an edge of light does more than a shadow. */
+  --lift-1: 0 1px 2px light-dark(rgb(15 16 20 / .06), rgb(0 0 0 / .3));
+  --lift-2: 0 1px 2px light-dark(rgb(15 16 20 / .05), rgb(0 0 0 / .3)), 0 6px 16px -4px light-dark(rgb(15 16 20 / .1), rgb(0 0 0 / .4));
+  --lift-3: 0 2px 6px light-dark(rgb(15 16 20 / .06), rgb(0 0 0 / .35)), 0 18px 48px -8px light-dark(rgb(15 16 20 / .22), rgb(0 0 0 / .65));
+
+  /* Corners: controls, cards, sheets */
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 16px;
+
+  /* Motion. `--out` for what appears, `--spring` for what moves, `--bounce` for small rewards. */
+  --out: cubic-bezier(.2, .8, .2, 1);
+  --spring: linear(0, .109, .333, .565, .758, .894, .978, 1.021, 1.037, 1.037, 1.03, 1.021, 1.013, 1.006, 1.002, 1);
+  --bounce: linear(0, .116, .374, .659, .9, 1.063, 1.145, 1.162, 1.138, 1.094, 1.048, 1.011, .987, .975, .974, .979, .986, .993, .999, 1.003, 1);
+  --fast: .14s;
+  --mid: .24s;
+  --slow: .42s;
+
+  font: 13px/18px var(--font);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  color: var(--text);
+  background: var(--shell);
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+  accent-color: var(--fill);
+  scrollbar-color: var(--field-edge) transparent;
+  transition: --bot .5s var(--out);
+}
+:root:not(.front) { --title: var(--quiet); }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+h1, h2, h3, h4, h5, h6, p { margin: 0; font: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; margin: 0; cursor: default; }
+button { padding: 0; border: 0; background: none; text-align: inherit; }
+img { -webkit-user-drag: none; }
+fieldset { all: unset; display: block; }
+::selection { background: color-mix(in oklab, var(--bot) 28%, transparent); }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+textarea:focus-visible, input:not([type]):focus-visible, .transcript:focus-visible, dialog:focus-visible { outline: none; }
+.selectable, .transcript p, code, .notice span { -webkit-user-select: text; user-select: text; cursor: text; }
+code { font: 12px/16px var(--mono); }
+kbd {
+  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px; font: 500 11px/19px var(--font); text-align: center; color: var(--tool);
+  background: var(--box); border: 1px solid var(--card-edge); box-shadow: 0 1px 0 var(--card-edge);
+}
+
+.icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.icon .fill { fill: currentColor; stroke: none; }
+.icon .solid { fill: currentColor; }
+.icon .mark { stroke: var(--mark, var(--page)); stroke-width: 2.4; }
+
+/* The highlight that slides to what's selected. See `Glide` in parts.js. */
+.glide {
+  position: absolute; z-index: 0; left: 0; top: 0; width: var(--w, 0); height: var(--h, 0); translate: var(--x, 0) var(--y, 0);
+  pointer-events: none; border-radius: var(--r-s); background: var(--push); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.glide:not([data-at]) { visibility: hidden; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .glide[data-moves] { transition: translate var(--slow) var(--spring), width var(--slow) var(--spring), height var(--mid) var(--out); }
+  .push, .primary, .tool, .round, .link, .start, .rules-button, .picker, .cancel, .disclosure {
+    transition: background-color var(--fast), border-color var(--fast), color var(--fast), box-shadow var(--fast), opacity var(--fast), scale var(--mid) var(--spring);
+  }
+  :is(.push, .primary, .tool, .round, .start, .rules-button, .picker):active:enabled { scale: .95; transition-duration: var(--fast), var(--fast), var(--fast), var(--fast), var(--fast), 60ms; }
+  @keyframes rise { from { opacity: 0; translate: 0 8px; } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes bloom { from { opacity: 0; scale: .96; } }
+  @keyframes count { from { translate: 0 -5px; opacity: 0; } }
+}

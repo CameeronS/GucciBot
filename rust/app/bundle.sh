@@ -5,7 +5,7 @@
 # remembers the permission from one build to the next.
 #
 # Usage: bundle.sh [--dev] OUT_FOLDER
-#   --dev  Build with Cargo's debug profile (no LTO, incremental, fast relink) and reuse AppIcon.icns when unchanged.
+#   --dev  Build with Cargo's debug profile (no LTO, incremental, fast relink).
 set -eu
 mode=release
 if [ "${1:-}" = "--dev" ]; then
@@ -38,19 +38,7 @@ set_to CFBundleShortVersionString "$version"
 set_to CFBundleVersion "$version"
 set_to LSMinimumSystemVersion 15.0
 set_to CFBundleIconFile AppIcon
-icns="$app/Contents/Resources/AppIcon.icns"
-if [ "$mode" = "release" ] || [ ! -f "$icns" ] || [ "app/icons/icon.png" -nt "$icns" ]; then
-  icons=$(mktemp -d)/AppIcon.iconset
-  mkdir "$icons"
-  for size in 16 32 128 256 512; do
-    sips -z $size $size app/icons/icon.png --out "$icons/icon_${size}x$size.png" >/dev/null
-  done
-  # Twice as sharp for Retina screens, as far as the 512-pixel icon goes.
-  for size in 16 32 128 256; do
-    sips -z $((size * 2)) $((size * 2)) app/icons/icon.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
-  done
-  iconutil -c icns "$icons" -o "$icns"
-fi
+cp app/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$SIGN_IDENTITY" "$app"
 else

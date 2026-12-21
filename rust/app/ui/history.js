@@ -13,16 +13,17 @@ export function ChatHistory({ bot, view }) {
   const chats = [...(hasChat ? [current] : []), ...(bot.archivedChats ?? [])];
   return html`
     <button class="tool" aria-label="Chat History" aria-haspopup="dialog" title="Chat History"
-      onClick=${(event) => setBy(event.currentTarget)}><${Icon} name="history" size=${13} /></button>
+      onClick=${(event) => setBy(event.currentTarget)}><${Icon} name="history" size=${14} /></button>
     ${by && html`<${Dialog} by=${by} label="Chat History" onClose=${close}>
       <div class="history">
         <h4>${bot.name}</h4>
         <button disabled=${busy || !hasChat} aria-label="New Chat"
           onClick=${() => { close(); act("newChat", { bot: bot.id, thread: bot.thread }); }}>
-          <${Icon} name="compose" size=${14} />
+          <${Icon} name="compose" size=${13} />
           <span>New Chat<small>Start fresh. Ask about a previous chat to look it up.</small></span>
         </button>
         <label>
+          <${Icon} name="threads" size=${13} />
           <span>Agent Starts New Chats<small>When a chat gets long, save notes and start a new one.</small></span>
           <input type="checkbox" role="switch" aria-label="Agent Starts New Chats" checked=${!!bot.autoChats}
             disabled=${!view.isUsable} onChange=${(event) => act("autoChats", { bot: bot.id, on: event.target.checked })} />
@@ -43,7 +44,7 @@ function DeleteHistory({ bot, chats, busy, onClose }) {
   };
   return html`<${Dialog} label="Delete History" role="alertdialog" onClose=${onClose}>
     <div class="alert delete-history">
-      <${Face} bot=${bot} size=${64} still />
+      <${Face} bot=${bot} size=${60} still />
       <h4>Delete chat history for ${bot.name}?</h4>
       ${chats.length > 1 && html`<${Choice} label="Chat" shown=${selected.title} value=${selected.thread}
         onChange=${(id) => select(chats.find((chat) => chat.thread === id))}>

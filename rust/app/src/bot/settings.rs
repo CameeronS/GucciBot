@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 use crate::swift::Saved;
-use crate::view::{Alerts, Asking, Attention, Pause, Theme};
+use crate::view::{Alerts, AppIcon, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
 #[derive(Debug, Default, Serialize)]
@@ -24,6 +24,7 @@ pub struct Settings {
     pub speaks_up: Option<bool>,
     pub shows_in_tray: Option<bool>,
     pub theme: Option<Theme>,
+    pub app_icon: Option<AppIcon>,
     /// Whether the microphone stays open between recordings.
     pub keeps_ready: Option<bool>,
     pub alerts: Option<Alerts>,
@@ -80,6 +81,7 @@ impl Settings {
             speaks_up: take(&mut saved, "speaksUp", &mut is_whole),
             shows_in_tray: take(&mut saved, "showsInTray", &mut is_whole),
             theme: take(&mut saved, "theme", &mut is_whole),
+            app_icon: take(&mut saved, "appIcon", &mut is_whole),
             keeps_ready: take(&mut saved, "keepsReady", &mut is_whole),
             alerts: take(&mut saved, "alerts", &mut is_whole),
             attention: take(&mut saved, "attention", &mut is_whole),
@@ -163,6 +165,7 @@ impl Settings {
         Self {
             bots: Some(json(saved, "bots").unwrap_or_else(first)),
             skills: None,
+            app_icon: None,
             pause: pauses.into_iter().find(|(known, _)| Some(*known) == seconds).map(|(_, pause)| pause),
             speed: None,
             speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),

@@ -1,5 +1,6 @@
 import { html, useEffect, useState } from "./preact.js";
 import { usage } from "./app.js";
+import { Icon } from "./icons.js";
 import { Dialog } from "./parts.js";
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -17,12 +18,15 @@ function duration(minutes) {
   return `${minutes} min`;
 }
 
+/** The bots also hear about a limit from 90% on. */
+const left = (used) => used >= 100 ? "none" : used >= 90 ? "little" : null;
+
 function Limit({ label, usedPercent, windowDurationMins, resetsAt }) {
   const reset = resetsAt && new Date(resetsAt);
   if (reset && reset <= Date.now()) return html`<div class="usage-line">${label}<small>Expired ${time.format(reset)}</small></div>`;
-  return html`<div>
+  return html`<div data-left=${left(usedPercent)}>
     <div class="usage-line">${label}<span title=${`${usedPercent}%`}>${percent(usedPercent)} used</span></div>
-    <div class="usage-track"><div style=${{ width: `${usedPercent}%` }} /></div>
+    <div class="usage-track"><div style=${{ "--used": `${Math.min(100, usedPercent)}%` }} /></div>
     <small>${windowDurationMins > 0 && `${duration(windowDurationMins)} · `}${reset ? `Resets ${time.format(reset)}` : "Reset time unavailable"}</small>
   </div>`;
 }
@@ -50,12 +54,14 @@ export function Usage({ direct, onClose }) {
     : "No reports found. Open T3 Code to check provider usage.";
   return html`<${Dialog} label="Usage" onClose=${onClose} onKeyDown=${(event) => event.stopPropagation()}>
     <div class="usage">
-      <div class="usage-line">
-        <h2>Usage</h2>
-        <button class="push large" disabled=${busy} onClick=${refresh} title="Read the latest reports saved by T3 Code">Refresh</button>
-        <button class="push large default" onClick=${onClose}>Done</button>
+      <div class="usage-head">
+        <div class="usage-line">
+          <h2>Usage</h2>
+          <button class="push" disabled=${busy} onClick=${refresh} title="Read the latest reports saved by T3 Code"><${Icon} name="refresh" size=${10.5} />Refresh</button>
+          <button class="push default" onClick=${onClose}>Done</button>
+        </div>
+        <small>Plan limits saved by T3 Code on this computer. Exact message counts aren’t available.${direct && " Bots running directly may use a different account."}</small>
       </div>
-      <small>Plan limits saved by T3 Code on this computer. Exact message counts aren’t available.${direct && " Bots running directly may use a different account."}</small>
       <div class="usage-list" tabindex="0" aria-live="polite" aria-busy=${busy}>
         ${reports?.length ? reports.map(({ name, instanceId, checkedAt, note, windows }) => html`
           <section key=${instanceId}>
@@ -65,7 +71,7 @@ export function Usage({ direct, onClose }) {
             </div>
             ${note && html`<small>${note}</small>`}
             ${windows.map((limit) => html`<${Limit} ...${limit} />`)}
-          </section>`) : html`<p>${empty}</p>`}
+          </section>`) : html`<p><${Icon} name="usage" size=${18} />${empty}</p>`}
       </div>
     </div>
   </${Dialog}>`;

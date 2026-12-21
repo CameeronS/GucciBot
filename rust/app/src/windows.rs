@@ -21,7 +21,7 @@ use tauri::{
 use crate::{
     bot::{Attachment, Bot},
     journal, menus, update,
-    view::{self, Act, Icon, Phase, View},
+    view::{self, Act, AppIcon, Icon, Phase, View},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -86,9 +86,9 @@ pub fn follow_theme(app: &AppHandle, theme: view::Theme) {
     }
 }
 
-/// The color behind the page, seen before it's drawn and at the edges while resizing.
+/// The color behind the page, `--shell` in base.css, seen before it's drawn and at the edges while resizing.
 fn paint(window: &WebviewWindow, theme: Theme) {
-    let color = if theme == Theme::Dark { Color(30, 30, 30, 255) } else { Color(255, 255, 255, 255) };
+    let color = if theme == Theme::Dark { Color(12, 12, 14, 255) } else { Color(242, 242, 243, 255) };
     _ = window.set_background_color(Some(color));
 }
 
@@ -103,14 +103,14 @@ const LOWEST: f64 = 472.;
 
 /// Makes room for the list of bots next to the conversation.
 pub fn show_sidebar(window: &WebviewWindow, is_shown: bool) {
-    let least = if is_shown { 541. } else { 400. };
+    let least = if is_shown { 582. } else { 400. };
     _ = window.set_min_size(Some(tauri::LogicalSize::new(least, LOWEST)));
 }
 
 pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
-    let window = page(app, "main").title("GucciBot").inner_size(640., 600.).min_inner_size(400., LOWEST);
+    let window = page(app, "main").title("GucciBot").inner_size(1040., 720.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
-    let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
+    let window = window.traffic_light_position(tauri::LogicalPosition::new(20., 29.));
     // A cold open precedes the page's menu listener.
     let window = match panel {
         Some(name) => window.initialization_script(format!("window.initialPanel = {}", json!(name))),
@@ -133,13 +133,17 @@ pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
     Ok(())
 }
 
-static WORN: Mutex<Option<Icon>> = Mutex::new(None);
+/// What the Dock or the taskbar shows, and the bot's own look if it's the bot.
+static WORN: Mutex<Option<(AppIcon, Option<Icon>)>> = Mutex::new(None);
 
-/// The Dock and the taskbar show the current bot while the app is open.
+/// The Dock and the taskbar show the icon the user chose while the app is open.
 pub fn show_icon(app: &AppHandle, view: &View) {
-    let bot = view.roster.current();
-    let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
-    let new = Icon::for_bot(bot, own);
+    let look = || {
+        let bot = view.roster.current();
+        let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
+        Icon::for_bot(bot, own)
+    };
+    let new = (view.app_icon, (view.app_icon == AppIcon::Bot).then(look));
     {
         let mut worn = WORN.lock().unwrap();
         if worn.as_ref() == Some(&new) {
@@ -147,7 +151,7 @@ pub fn show_icon(app: &AppHandle, view: &View) {
         }
         *worn = Some(new);
     }
-    let icon = app.state::<Bot>().app_icon(bot);
+    let icon = app.state::<Bot>().app_icon(view);
     #[cfg(target_os = "macos")]
     unsafe {
         use objc2::{AnyThread, MainThreadMarker};

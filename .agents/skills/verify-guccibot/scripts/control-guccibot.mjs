@@ -479,6 +479,10 @@ function applyAct(state, act) {
       v.status = v.isMuted ? "Muted" : "Listening";
       break;
     }
+    case "chooseAppearance": {
+      Object.assign(v.bots.find((it) => it.id === act.id), act.appearance);
+      break;
+    }
     case "addRule": {
       const b = bot(act.id);
       if (b && act.text?.trim()) {
@@ -656,6 +660,7 @@ function applyAct(state, act) {
     case "chooseSpeed": v.speed = act.speed; break;
     case "chooseAlerts": v.alerts = act.alerts; break;
     case "chooseTheme": v.theme = act.theme; break;
+    case "chooseAppIcon": v.appIcon = act.icon; break;
     case "keepReady": v.keepsReady = !!act.on; break;
     case "speakUp": v.speaksUp = !!act.on; break;
     case "dismissProblem": v.problem = null; break;
@@ -903,6 +908,9 @@ async function runDaemon(flags) {
               result = list;
               break;
             }
+            case "bot_notes":
+              result = [];
+              break;
             case "round_skills": {
               const s = state.skillsByBot[state.view.current] ?? { owned: [], private: [], enabled: [] };
               result = [...s.owned, ...s.private].filter((item) => s.enabled.includes(item.name));

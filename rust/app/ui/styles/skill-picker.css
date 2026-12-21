@@ -1,0 +1,8 @@
+.settings .skill-filter .link:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+
+.settings .skill-connection {
+  overflow-wrap: anywhere;
+}

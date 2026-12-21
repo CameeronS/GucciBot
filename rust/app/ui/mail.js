@@ -3,7 +3,7 @@
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, pickGmailClient } from "./app.js";
 import { Icon } from "./icons.js";
-import { isMac, Shown } from "./parts.js";
+import { isMac, Shown, Spinner } from "./parts.js";
 
 /** How long the buttons stay off after the cards changed or moved, so a click meant for another one can't send an email. */
 const settling = 600;
@@ -19,9 +19,17 @@ export function MailCards({ mail, bot }) {
     // The newest is what they're waiting for, from its start.
     const all = place.current;
     if (!all) return;
-    all.scrollTop = all.lastElementChild.offsetTop - all.firstElementChild.offsetTop;
+    // With a little of the one before it, so it's clear there's more.
+    all.scrollTop = all.lastElementChild.offsetTop - all.firstElementChild.offsetTop - 22;
+    const look = () => {
+      all.toggleAttribute("data-above", all.scrollTop > 1);
+      all.toggleAttribute("data-below", all.scrollTop + all.clientHeight < all.scrollHeight - 1);
+    };
+    look();
+    all.addEventListener("scroll", look);
     let wait;
     const watcher = new ResizeObserver(() => {
+      look();
       setSettled(null);
       clearTimeout(wait);
       wait = setTimeout(() => setSettled(layout), settling);
@@ -31,6 +39,7 @@ export function MailCards({ mail, bot }) {
     watcher.observe(all.parentElement.firstElementChild);
     return () => {
       watcher.disconnect();
+      all.removeEventListener("scroll", look);
       clearTimeout(wait);
     };
   }, [layout]);
@@ -44,8 +53,9 @@ export function MailCards({ mail, bot }) {
   </div>`;
 }
 
-const Head = ({ title, onClose }) => html`<div class="asking" role="status">
-  <strong><${Icon} name="mail" size=${15} /> ${title}</strong>
+const Head = ({ title, icon = "mail", isBusy, onClose }) => html`<div class="asking" role="status">
+  <i class="tile" aria-hidden="true">${isBusy ? html`<${Spinner} size=${16} />` : html`<${Icon} key=${icon} name=${icon} size=${13} />`}</i>
+  <strong>${title}</strong>
   ${onClose && html`<button class="tool" aria-label=${`Close: ${title}`} title="Close" onClick=${onClose}><${Icon} name="cross" size=${11} /></button>`}
 </div>`;
 
@@ -57,24 +67,26 @@ function Card({ card, isReady }) {
   const { id, note } = card, close = () => act("dismissMail", { id });
   if (note.is === "draft") return html`<${Draft} id=${id} note=${note} isReady=${isReady} onClose=${close} />`;
   if (note.is === "looking") return html`<section class="approval" aria-label="Looking in Gmail">
-    <${Head} title="Looking in Gmail…" onClose=${close} />
+    <${Head} title="Looking in Gmail…" isBusy onClose=${close} />
     <p><${Shown} text=${note.search} /></p>
   </section>`;
-  if (note.is === "failed") return html`<section class="approval" aria-label="Gmail">
-    <${Head} title="Couldn’t look in your mail" onClose=${close} />
+  if (note.is === "failed") return html`<section class="approval failed" aria-label="Gmail">
+    <${Head} title="Couldn’t look in your mail" icon="warning" onClose=${close} />
     <p><${Shown} text=${note.why} /></p>
   </section>`;
   return html`<section class="approval" aria-label="From your mail">
     <${Head} title="From your mail" onClose=${close} />
     <p class="answer selectable"><${Shown} text=${note.text} /></p>
     ${note.letters.length > 0 && html`<details>
-      <summary>${note.letters.length === 1 ? "1 email read" : `${note.letters.length} emails read`}</summary>
+      <summary><${Icon} name="chevron" size=${11} />${note.letters.length === 1 ? "1 email read" : `${note.letters.length} emails read`}</summary>
       <${Letters} letters=${note.letters} />
     </details>`}
   </section>`;
 }
 
 const titles = { ready: "Send this email?", sending: "Sending…", sent: "Email sent", unsure: "This email may have been sent", failed: "Email not sent" };
+
+const icons = { sent: "check", unsure: "warning", failed: "warning" };
 
 /** Exactly what Send sends. Nothing but that button does. */
 function Draft({ id, note, isReady, onClose }) {
@@ -103,7 +115,7 @@ function Draft({ id, note, isReady, onClose }) {
   // The second click of a double-click was meant for what was here before, such as a dialog that closed.
   const send = (event) => event.detail < 2 && act("sendMail", { id });
   return html`<section class="approval" data-stage=${stage.is} ref=${place} aria-label=${titles[stage.is]}>
-    <${Head} title=${titles[stage.is]} onClose=${!canSend && stage.is !== "sending" && onClose} />
+    <${Head} title=${titles[stage.is]} icon=${icons[stage.is]} isBusy=${stage.is === "sending"} onClose=${!canSend && stage.is !== "sending" && onClose} />
     ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
     ${stage.is === "unsure" && html`<p class="trouble" role="alert">Google didn’t confirm it. Look in Sent in Gmail before you send it again.</p>`}
     <dl class="envelope">

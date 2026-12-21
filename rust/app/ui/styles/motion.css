@@ -1,0 +1,14 @@
+/* The small move an icon makes when the user reaches for it, the same everywhere. What moves says what the button does. */
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.composer, .menu, .bot-menu, .palette, .compose-suggestions, .compose-guide, .search-choice)
+  :is(button:enabled:hover, button:focus-visible, [data-highlighted], [role="option"][aria-selected="true"])
+  :is(.icon, .face), .latest:hover .icon { animation: icon-pop .32s var(--bounce); }
+  .composer button:enabled:is(:hover, :focus-visible) .icon:is([data-icon="clip"], [data-icon="compose"], [data-icon="edit"]) { animation: icon-tilt .36s var(--out); }
+  .composer button:enabled:is(:hover, :focus-visible) .icon[data-icon="up"] { animation: icon-send .36s var(--out); }
+  .composer button:enabled:is(:hover, :focus-visible) .icon:is([data-icon="voice"], [data-icon="mic"]) { animation: icon-sound .42s ease-in-out; }
+  @keyframes icon-pop { from { scale: .88; } }
+  @keyframes icon-tilt { 40% { rotate: -10deg; } }
+  @keyframes icon-send { 40% { translate: 0 -2.5px; } }
+  @keyframes icon-sound { 30%, 75% { scale: 1 1.14; } 52% { scale: 1 .9; } }
+}

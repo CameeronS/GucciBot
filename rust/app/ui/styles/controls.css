@@ -1,0 +1,77 @@
+/* Switches, segments, sliders, checkboxes and tooltips */
+
+[role="switch"] {
+  appearance: none; flex: none; width: 38px; height: 22px; border-radius: 12px;
+  background: light-dark(#c9cad0, #44464f); box-shadow: inset 0 0 0 1px light-dark(rgb(15 16 20 / .05), rgb(255 255 255 / .05));
+}
+[role="switch"]::before {
+  content: ""; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 9px;
+  background: white; box-shadow: 0 1px 3px rgb(15 16 20 / .28);
+}
+[role="switch"]:checked { background: var(--on); }
+[role="switch"]:checked::before { translate: 16px 0; }
+[role="switch"]:disabled { opacity: .5; }
+[role="switch"]:enabled:hover { box-shadow: 0 0 0 3px var(--hover); }
+/* The knob stretches toward where it's going, as a real one gives under a finger. */
+[role="switch"]:enabled:active::before { width: 22px; }
+[role="switch"]:enabled:checked:active::before { translate: 12px 0; }
+
+input[type="checkbox"]:not([role="switch"]) {
+  appearance: none; flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 5.5px;
+  background: var(--box); border: 1px solid var(--field-edge);
+}
+input[type="checkbox"]:not([role="switch"])::before {
+  content: ""; width: 9px; height: 5px; margin-top: -2px; border: solid white; border-width: 0 0 2px 2px; border-radius: 1px; rotate: -45deg; scale: 0;
+}
+input[type="checkbox"]:not([role="switch"]):checked { background: var(--fill); border-color: transparent; }
+input[type="checkbox"]:not([role="switch"]):checked::before { scale: 1; }
+input[type="checkbox"]:not([role="switch"]):disabled { opacity: .5; }
+
+.segments { position: relative; display: flex; padding: 3px; gap: 2px; font-size: 12px; background: var(--hover); border-radius: 10px; }
+.segments label { z-index: 1; }
+.segments span { height: 26px; padding: 0 10px; border-radius: 7px; }
+.segments input:checked + span { color: var(--text); }
+.segments:not(:has(> .glide)) input:checked + span { background: var(--push); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.segments input:disabled + span { opacity: .5; }
+.segments > .glide { border-radius: 7px; }
+
+.speech-speed { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.speech-speed span { width: 47px; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.speech-speed input {
+  appearance: none; width: 138px; min-width: 54px; height: 24px; border-radius: 6px; background: transparent;
+}
+.speech-speed input::-webkit-slider-runnable-track {
+  height: 5px; border-radius: 4px;
+  background: linear-gradient(to right, var(--fill) var(--progress), var(--press) var(--progress));
+}
+.speech-speed input::-webkit-slider-thumb {
+  appearance: none; width: 17px; height: 17px; margin-top: -6px; border-radius: 50%;
+  background: white; border: 0; box-shadow: 0 0 0 1px rgb(15 16 20 / .1), 0 1px 4px rgb(15 16 20 / .3);
+}
+.speech-speed input:is(:hover, :active)::-webkit-slider-thumb { box-shadow: 0 0 0 1px rgb(15 16 20 / .1), 0 0 0 6px var(--selected); }
+
+.control-tip {
+  position: fixed; inset: auto; margin: 0; z-index: 1000; pointer-events: none;
+  max-width: min(300px, 100vw - 16px); max-height: calc(100vh - 16px); overflow: hidden;
+  padding: 6px 10px; border-radius: var(--r-s); border: 0;
+  color: light-dark(#f4f4f6, #17181c); background: light-dark(#1b1c21, #f1f1f3); box-shadow: var(--lift-2);
+  font: 500 12px/17px var(--font); overflow-wrap: anywhere;
+}
+.control-tip kbd {
+  display: inline-block; vertical-align: middle; margin-left: 8px; height: auto; border: 0; box-shadow: none;
+  font: 500 11px/17px var(--font); color: inherit; opacity: .8; background: light-dark(rgb(255 255 255 / .16), rgb(0 0 0 / .1));
+}
+@media (prefers-reduced-motion: no-preference) {
+  [role="switch"], .segments span { transition: background-color var(--mid), box-shadow var(--fast), color var(--fast); }
+  [role="switch"]::before { transition: translate var(--slow) var(--spring), width var(--fast); }
+  input[type="checkbox"]:not([role="switch"]) { transition: background-color var(--fast), border-color var(--fast); }
+  input[type="checkbox"]:not([role="switch"])::before { transition: scale var(--slow) var(--bounce); }
+  .control-tip { animation: tip .16s var(--out); }
+  @keyframes tip { from { opacity: 0; translate: 0 3px; scale: .97; } }
+}
+@media (forced-colors: active) {
+  [role="switch"], .speech-speed input, input[type="checkbox"]:not([role="switch"]) { appearance: auto; }
+  [role="switch"]::before, input[type="checkbox"]:not([role="switch"])::before { display: none; }
+  .speech-speed input::-webkit-slider-thumb { appearance: auto; margin: 0; }
+  .segments input:checked + span { border: 2px solid Highlight; }
+}

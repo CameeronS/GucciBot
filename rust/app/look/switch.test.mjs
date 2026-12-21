@@ -57,6 +57,34 @@ function drive(steps, activity) {
       await click('button[aria-label="New Chat"]');
       return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
     }
+    if (steps?.[0] === "look") {
+      const seen = async () => {
+        await settle();
+        const bodies = [...document.querySelectorAll(".appearance .shapes img, .stage .portrait img")];
+        while (bodies.some((body) => !body.complete)) await settle();
+        return {
+          bodies: new Set(bodies.filter((body) => body.naturalWidth).map((body) => body.getAttribute("src"))).size,
+          colors: [...new Set(bodies.map((body) => /-(\d+)\.webp$/.exec(body.src)[1]))],
+          portrait: document.querySelector(".stage .portrait img").getAttribute("src"),
+          eyes: document.querySelectorAll(".stage .portrait .eye").length,
+        };
+      };
+      await wait(".stage .portrait");
+      const start = await seen();
+      (await wait('input[aria-label="Lime"]')).click();
+      const lime = await seen();
+      (await wait('input[aria-label="Luna"]')).click();
+      return { start, lime, luna: await seen(), colors: document.querySelectorAll(".swatches input").length };
+    }
+    if (window.demo.name === "app-icon") {
+      const picked = [];
+      console.log = (name, data) => name === "chooseAppIcon" && picked.push(data.icon);
+      const row = await wait(".app-icon"), preview = row.querySelector(".app-icon-now img:first-child");
+      const start = { checked: row.querySelector(":checked").ariaLabel, picture: preview.getAttribute("src") };
+      while (!preview.complete) await settle();
+      for (const name of steps) row.querySelector(`input[aria-label="${name}"]`).click();
+      return { ...start, isThere: preview.naturalWidth > 0, picked };
+    }
     if (steps?.[0] === "search") {
       const actions = [];
       console.log = (name, data) => actions.push({ name, data });
@@ -479,6 +507,18 @@ function drive(steps, activity) {
         thread: row(".incoming:last-child .byline"),
       };
     }
+    if (window.demo.name === "request") {
+      const card = await wait(".approval.permission");
+      await settle();
+      const isShown = (element) => {
+        const { top, bottom } = card.getBoundingClientRect(), it = element.getBoundingClientRect();
+        return it.top >= top && it.bottom <= bottom;
+      };
+      const look = () => ({ command: isShown(card.querySelector(".input")), allow: isShown(card.querySelector(".default")) });
+      const start = look();
+      card.scrollTop = card.scrollHeight;
+      return { start, end: look(), usable: !document.querySelector(".conversation").inert };
+    }
     if (window.demo.name === "running-rounds") {
       const log = await wait('[role="log"]');
       return {
@@ -580,6 +620,9 @@ before(async () => {
           demo.grants.push({ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" });
         }
       }
+      if (open?.appIcon) {
+        Object.assign(demo, { name: "app-icon", open: "settings", view: { ...view, appIcon: open.appIcon } });
+      }
       if (open === "history") {
         demo.name = open;
         demo.view = structuredClone(view);
@@ -652,6 +695,13 @@ before(async () => {
           line(5, "news", view.bots[1].name, "A thread with the same name"),
         ] };
       }
+      if (open?.asks) {
+        demo.name = "request";
+        demo.open = open.panel;
+        demo.view = structuredClone(view);
+        demo.view.agents.approvals = [{ thread: "t", request: "r", title: "Potato", tool: "Bash", input: "rm -rf ~/Documents/old",
+          about: "Clears out what the last run left behind. ".repeat(open.asks), note: null, always: "Run commands that start with “rm”" }];
+      }
       if (open === "running-rounds") {
         const bots = structuredClone(view.bots);
         bots[0].rounds = [{ id: "other", name: "Other bot" }];
@@ -695,7 +745,7 @@ before(async () => {
       }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify({ view, open: open?.live ? null : open, ...demo })}</script>
+        <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks ? null : open, ...demo })}</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -715,7 +765,8 @@ async function run({ open = null, steps, width = 900, activity, runner, reduced 
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
-    "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width},700`,
+    // On Windows the size includes the window's borders.
+    "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width + (process.platform === "win32" ? 16 : 0)},700`,
     ...(reduced ? ["--force-prefers-reduced-motion"] : []),
     "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
@@ -736,6 +787,27 @@ test("profile searches by provider and voice, and Escape discards a pending choi
     { name: "chooseModel", data: { id: "codex/gpt-6.1-terra" } },
     { name: "chooseVoice", data: { name: "Zoey" } },
   ]);
+});
+
+test("a new bot starts as its own artwork, and picking a color or a shape changes the pictures of all of them", { skip }, async () => {
+  // The bots here have a shape and a color of their own already, so it gets the next shape whose color is free.
+  assert.deepEqual(await run({ open: "newBot", steps: ["look"], width: 1040 }), {
+    start: { bodies: 12, colors: ["3"], portrait: "faces/7-3.webp", eyes: 2 },
+    lime: { bodies: 12, colors: ["12"], portrait: "faces/7-12.webp", eyes: 2 },
+    luna: { bodies: 12, colors: ["12"], portrait: "faces/11-12.webp", eyes: 2 },
+    colors: 13,
+  });
+});
+
+test("the app icon takes the color picked in settings, or the look of the current bot", { skip }, async () => {
+  const platform = process.platform === "darwin" ? "mac" : "windows";
+  assert.deepEqual(await run({ open: { appIcon: { color: 0 } }, steps: ["Lime", "Current bot"] }),
+    { checked: "Blue", picture: `app-icons/${platform}-0.webp`, isThere: true, picked: [{ color: 12 }, "bot"] });
+  assert.deepEqual(await run({ open: { appIcon: { color: 6 } }, steps: [] }),
+    { checked: "Coral", picture: `app-icons/${platform}-6.webp`, isThere: true, picked: [] });
+  const { checked, picture } = await run({ open: { appIcon: "bot" }, steps: ["Blue"] });
+  assert.equal(checked, "Current bot");
+  assert.match(picture, /^faces\//);
 });
 
 test("the composer drafts a quoted weekly project request in one undoable edit", { skip }, async () => {
@@ -832,6 +904,16 @@ test("an open slash menu follows skill changes and keeps the highlighted name un
     afterAdd: { rows: ["/potion", "/poteto-mode"], selected: "/poteto-mode" },
     afterRemove: "/potion", command: "/poteto-mode check this", sent: false,
   });
+});
+
+test("a permission can't be given before its command was in view", { skip }, async () => {
+  const { start, end } = await run({ open: { asks: 40 }, steps: [], width: 400 });
+  assert.deepEqual(start, { command: false, allow: false });
+  assert.deepEqual(end, { command: true, allow: true });
+});
+
+test("a bot's panel leaves room to answer next to it at the window's usual size", { skip }, async () => {
+  assert.equal((await run({ open: { asks: 1, panel: "rules" }, steps: [], width: 1040 })).usable, true);
 });
 
 test("idle bots stay still and reduced motion keeps every activity label", { skip }, async () => {

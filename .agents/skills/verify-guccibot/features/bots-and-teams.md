@@ -1,6 +1,6 @@
 # Bots, groups, and teams
 
-Bots, groups, and teams let a user create a new bot (custom or from suggestions), prevent duplicate bot names, organize bots into groups or teams, and delete bots with confirmation.
+Bots, groups, and teams let a user create a new bot (custom or from a template), prevent duplicate bot names, organize bots into groups or teams, and delete bots with confirmation.
 
 ## Sub-features
 
@@ -24,7 +24,7 @@ Preconditions:
 
 - **Open New Bot form.** Click `New Bot`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "New Bot"`. The `New Bot` form appears with `Name` focused and `Create Bot` disabled.
 - **Verify duplicate-name validation.** Type `Potato` into `Name`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --role textbox --name "Name" --value "Potato"`. Alert text `You already have a bot with that name.` appears and `Create Bot` stays disabled.
-- **Create a new bot.** Enter `Scout`, expand `Role & voice`, add a job, and submit. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --role textbox --name "Name" --value "Scout"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Role & voice"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector 'form.setup textarea' --value "Review pull requests"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Create Bot"`. `Scout` appears in the sidebar and becomes the active bot.
+- **Create a new bot.** Enter `Scout`, expand `Role & voice` (only there when the form is narrower than 680px; skip its click at 1040x720), add a job, and submit. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --role textbox --name "Name" --value "Scout"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Role & voice"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector 'form.setup textarea' --value "Review pull requests"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Create Bot"`. `Scout` appears in the sidebar and becomes the active bot.
 - **Capture proof.** Save ARIA, screenshot, and state. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/bots-and-teams/after.aria.txt"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/bots-and-teams/after.png"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/bots-and-teams/state.json"`. `state.json` confirms `currentBot: "Scout"` and the `make` action.
 
 ## Gotchas

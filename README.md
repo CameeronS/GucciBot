@@ -1,3 +1,5 @@
+<img src="rust/app/icons/icon.png" width="128" height="128" alt="GucciBot's icon, a blue glass drop with two eyes">
+
 # GucciBot
 
 Talk to [T3 Code](https://github.com/pingdotgg/t3code) by voice or type in the chat. GucciBot starts
@@ -214,9 +216,11 @@ or return to your bot. If you send a message with images to a thread, the images
 ### Make it yours
 
 Say "call yourself Max, and find a fox for your icon". The brain finds a picture, usually on
-[Iconify](https://iconify.design) or elsewhere on the web, or draws one, and GucciBot wears it in its window and in the Dock
-while it's open. The app in Finder keeps its own name and icon. Say "go back to your old name and face",
-or use settings, to undo it.
+[Iconify](https://iconify.design) or elsewhere on the web, or draws one, and GucciBot wears it in its window.
+Say "go back to your old name and face", or use settings, to undo it.
+
+GucciBot's own icon comes in thirteen colors. Pick one under **App icon** in settings, and the Dock or taskbar shows it
+while GucciBot is open. Choose the current bot there to see its face or picture instead.
 
 Say "use a man's voice", "try a British one" or "sound like the Snow Queen" to change the bot's local voice.
 
@@ -249,7 +253,7 @@ If your bots had rules before this version:
 ### Have more than one
 
 Say "make me a new bot called Max that helps me cook" or choose **New Bot** in the sidebar or the
-menu above the chat. Pick one of eight icons and ten colors, give the bot a name and choose **Create Bot**.
+menu above the chat. Pick one of twelve icons and thirteen colors, give the bot a name and choose **Create Bot**.
 You can start with a suggestion or open **Role & voice** to choose its job and local voice.
 Change its icon or upload an image later in **Bot settings → Bot Profile**.
 

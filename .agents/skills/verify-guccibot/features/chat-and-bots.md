@@ -6,7 +6,7 @@ Chat and bot switching let a user write and send messages to the active bot, swi
 
 - `chat-send` sends a typed message and displays both the user message and bot reply in the transcript.
 - `chat-switch-sidebar` switches to another bot from the wide-window sidebar and shows that bot's chat.
-- `chat-switch-picker` switches to another bot from the header bot picker in a narrow window (`<= 540px`).
+- `chat-switch-picker` switches to another bot from the header bot picker in a narrow window (`<= 581px`).
 - `chat-persistence` preserves the first bot's new messages after switching away and returning.
 - `chat-history` starts a fresh chat, confirms a selected deletion and switches automatic rotation on or off for one bot.
 
@@ -43,6 +43,6 @@ Preconditions:
 
 - Use disposable fixtures only for deletion. The Chromium bridge models selection and counts. Rust tests verify storage, retrieval and automatic rotation.
 
-- The sidebar hides automatically at viewports `<= 540px`; use `button.picker` in compact widths instead of `nav button.bot`.
+- The sidebar hides automatically at viewports `<= 581px`; use `button.picker` in compact widths instead of `nav button.bot`.
 - Pressing `Shift+Enter` inserts a newline rather than submitting; use `Enter` or the `Send Message` button.
 - In the Chromium UI stand-in, bot replies are synthetic acknowledgements from the local IPC bridge; live T3 Code, Claude Code, Codex, or Antigravity model replies require a native run or `cargo test -p guccibot-core`.

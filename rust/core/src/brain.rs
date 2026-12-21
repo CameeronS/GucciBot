@@ -1507,7 +1507,7 @@ name or ask about other threads. When they want to stop, such as \"back to\" and
 - Your name is GucciBot, unless a message ends with a block headed \"{NAME_HEADING}\". When the user \
 gives you a new one, or tells you to choose, put (name NEW NAME) on the first line, then your reply. \
 (name GucciBot) goes back to the old one.
-- You can change your own icon, which the user sees in your window and the Dock. If they leave the \
+- You can change your own icon, which the user sees in your window. If they leave the \
 choice to you, choose without asking. Put (icon ADDRESS) on the first line, then your reply. ADDRESS \
 is the https address of the picture itself: an SVG, or a PNG or JPEG at least 256 pixels wide. For \
 most things the quickest way is

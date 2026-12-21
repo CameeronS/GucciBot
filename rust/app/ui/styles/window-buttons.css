@@ -1,0 +1,22 @@
+/* Our own buttons on Windows, where there's no system title bar. As large as the system's, which are 46 by 32. */
+
+.windows .window > header { padding-right: 0; }
+.windows .window:not(.with-sidebar) > header { padding-left: 52px; }
+.windows .window:not(.with-sidebar) .toggle { left: 12px; }
+.windows .compact > header { gap: 3px; }
+.windows .compact .window-buttons { margin-left: 0; }
+.window-buttons { flex: none; display: flex; align-self: flex-start; margin-left: 6px; }
+.window-buttons button { width: 46px; height: 32px; display: grid; place-items: center; color: var(--title); }
+/* One pixel thick: the icons are drawn 24 wide and shown at 19. */
+.window-buttons .icon { stroke-width: 1.26; stroke-linecap: butt; }
+.window-buttons button:hover { background: var(--hover); }
+.window-buttons button:active { background: var(--press); }
+.window-buttons button:focus-visible { outline-offset: -2px; }
+.window-buttons .close:hover { background: #c42b1c; color: #fff; }
+.window-buttons .close:active { background: color-mix(in srgb, #c42b1c 88%, #000); color: #fff; }
+/* Where the header is tight, the bot's name needs the room more. */
+@media (max-width: 480px), (min-width: 582px) and (max-width: 700px) { .window-buttons button { width: 38px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .window-buttons button { transition: background-color var(--fast), color var(--fast); }
+  .window-buttons button:hover { transition-duration: 0s; }
+}

@@ -1,0 +1,93 @@
+.settings .vault { padding: 0 16px; border: 0; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.vault-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 14px 0 6px; }
+.settings .vault h3 { flex: 1; padding: 0; white-space: nowrap; }
+.vault h3 span { min-width: 20px; padding: 0 6px; border-radius: 10px; font: 550 11px/20px var(--font); letter-spacing: 0; text-align: center; color: var(--tool); background: var(--hover); }
+.vault .primary { min-height: 30px; padding: 0 12px; border-radius: var(--r-s); font-size: 12.5px; }
+.settings .vault .row.about { padding: 0 0 13px; margin: 0; font-size: 12.5px; }
+.vault .row + .row, .vault .credentials, .vault .provider-error + .row { border-top: 1px solid var(--rule); }
+
+/* The one thing to do here is add a secret, so the buttons further in are quiet. */
+.vault-secret .primary, .feeds .vault-head .primary { color: var(--text); background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1); }
+:is(.vault-secret, .feeds .vault-head) .primary:hover:enabled { background: light-dark(#f6f6f7, #323339); }
+:is(.vault-secret, .feeds .vault-head) .primary:disabled { color: var(--quiet); background: var(--hover); box-shadow: none; }
+.vault-secret .primary .icon { margin: 0 0 0 -2px; color: var(--tool); }
+
+.key-tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--tool); background: var(--hover); }
+.linked .key-tile { color: var(--accent); background: var(--selected); }
+.settings .vault-secret { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 64px; padding: 11px 0; }
+.vault-name, .vault-linked { min-width: 0; }
+.vault code { font: 500 13px/19px var(--mono); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.vault-name > div { display: flex; gap: 2px; margin-left: -6px; }
+.vault :is(.vault-name, .vault-linked) .link, .vault .destination + .link { padding: 2px 6px; border-radius: 6px; font-weight: 500; line-height: 17px; color: var(--tool); }
+.vault :is(.vault-name, .vault-linked) .link:enabled:hover, .vault .destination + .link:enabled:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+.vault .link.danger { margin: 0; }
+.vault :is(.vault-name .link.danger, .destination + .link.danger):enabled:hover { color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, transparent); }
+.vault-secret .primary { max-width: 168px; padding-block: 5px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
+.vault-linked { display: grid; justify-items: end; max-width: 190px; }
+.vault-linked .connected { display: flex; align-items: flex-start; gap: 5px; padding: 1px 0; font-size: 12.5px; font-weight: 550; line-height: 17px; color: var(--finished); overflow-wrap: anywhere; }
+.vault-linked .connected .icon { margin-top: 2px; color: inherit; }
+.vault-linked .link { margin-right: -6px; }
+@container (max-width: 380px) {
+  .settings .vault-secret > :is(.primary, .vault-linked) { grid-column: 2; justify-self: start; justify-items: start; max-width: 100%; margin-top: 8px; }
+  .settings .vault-secret > .vault-linked { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+}
+.vault-hint { display: flex; gap: 8px; margin-inline: -16px; padding: 11px 16px 12px; border-top: 1px solid var(--rule); border-radius: 0 0 14px 14px; font-size: 12px; line-height: 17px; color: var(--side-text); background: light-dark(rgb(15 16 20 / .018), rgb(255 255 255 / .018)); }
+.vault-hint .icon { margin-top: 1.5px; color: var(--tool); }
+.vault-loading { color: var(--quiet); }
+
+.vault .credentials { gap: 14px; margin: 0; padding: 14px 0 16px; }
+.vault .credentials p { font-size: 12px; line-height: 17px; text-wrap: pretty; }
+.vault .credentials p[role="alert"] { margin-top: -7px; color: var(--danger); }
+.vault .entry { min-width: 0; font-size: 12.5px; line-height: 17px; }
+.vault .entry :is(input, select) { width: 100%; min-height: 36px; padding: 7px 11px; border: 1px solid var(--field-edge); border-radius: 10px; color: var(--text); background: var(--box); font-size: 13.5px; font-weight: 400; line-height: 20px; }
+.vault .entry input:not([type="password"])[spellcheck="false"] { font-family: var(--mono); font-size: 13px; }
+.vault-choice { position: relative; display: block; }
+.vault .vault-choice select { appearance: none; padding-right: 30px; }
+.vault .vault-choice select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+.vault-choice .icon { position: absolute; right: 10px; top: 12px; pointer-events: none; color: var(--quiet); }
+.vault .credentials .link { padding: 6px 10px; border-radius: var(--r-s); font-size: 12.5px; font-weight: 500; color: var(--tool); }
+.vault .credentials .link:enabled:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+.vault .credentials > div { gap: 6px; }
+
+/* A request the user allowed, on a round, in the list and in the dialog that asks. */
+.destination { display: grid; gap: 5px; min-width: 0; padding: 9px 11px; border-radius: 10px; font-size: 12px; font-weight: 400; line-height: 17px; color: var(--tool); background: var(--hover); overflow-wrap: anywhere; }
+.destination code { font: 500 12px/17px var(--mono); color: var(--text); }
+.secret-header { display: flex; gap: 7px; }
+.secret-header .icon { margin-top: 2px; }
+.destination [dir] { font: 12px/18px var(--mono); color: var(--tool); -webkit-user-select: text; user-select: text; }
+.destination strong { font-weight: 600; color: var(--strong); }
+.destination b { margin-right: 3px; padding: 1.5px 5px; border-radius: 5px; font-size: 11px; font-weight: 600; color: var(--side-text); background: var(--press); }
+.round-card .destination { margin-top: 12px; }
+.settings .feeds .row:has(> .destination) { min-height: 0; padding: 0 0 10px; border-top: 0; }
+.settings .feeds .row:has(> .destination):last-child { padding-bottom: 16px; }
+.settings .feeds .destination { flex: 1; }
+.vault .destination + .link { flex: none; margin-right: -6px; }
+
+.grant-review { width: min(400px, calc(100vw - 24px)); padding: 20px; display: grid; gap: 12px; font-size: 13px; line-height: 19px; color: var(--side-text); }
+.grant-review .key-tile { width: 42px; height: 42px; border-radius: 12px; color: var(--accent); background: var(--selected); }
+.settings .vault .grant-review h3 { font: 600 16px/22px var(--font); letter-spacing: -.015em; white-space: normal; color: var(--strong); }
+.grant-review .destination { padding: 12px 13px; border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge); }
+.settings .vault .grant-review p { font-size: 13px; line-height: 19px; color: var(--side-text); }
+.grant-review > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.settings .grant-review .push { min-height: 32px; padding: 0 14px; border: 0; border-radius: var(--r-s); font-size: 13px; background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1); }
+.vault .grant-review .primary { min-height: 32px; padding: 0 14px; font-size: 13px; }
+
+.vault-empty { display: grid; justify-items: center; padding: 26px 8px 34px; text-align: center; }
+.vault-empty .key-tile { width: 54px; height: 54px; border-radius: 16px; color: var(--accent); background: var(--selected); }
+.vault-empty h4 { margin-top: 14px; font: 600 15px/20px var(--font); letter-spacing: -.01em; }
+.vault-empty p { max-width: 300px; margin: 4px 0 16px; font-size: 12.5px; line-height: 18px; color: var(--quiet); text-wrap: balance; }
+
+.vault-info { display: grid; gap: 14px; max-width: 62ch; padding: 18px 16px 0; }
+.vault-info h4 { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 550; line-height: 18px; color: var(--side-text); }
+.vault-info h4 .icon { color: var(--quiet); }
+.vault-info p { margin: -12px 0 0 21px; font-size: 12px; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.settings .alert h4 { overflow-wrap: anywhere; max-width: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .key-tile { transition: color var(--mid), background-color var(--mid); }
+  .vault-linked .connected .icon { animation: bloom var(--slow) var(--bounce); }
+  .vault-linked, .vault .credentials, .vault-hint { animation: fade var(--mid) var(--out); }
+  .vault-empty > * { animation: rise var(--slow) var(--out); }
+  .vault-empty .key-tile .icon { animation: turn-key .6s var(--spring); }
+  @keyframes turn-key { from { rotate: -70deg; } }
+}

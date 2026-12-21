@@ -224,6 +224,7 @@
   "speaksUp": true,
   "showsInTray": true,
   "theme": "dark",
+  "appIcon": { "color": 0 },
   "agents": {
     "runner": "t3Code",
     "switchBlocked": false,

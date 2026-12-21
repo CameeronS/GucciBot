@@ -4,18 +4,25 @@ import { imageAddress } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog } from "./parts.js";
 
-/** Pictures in a row that scrolls. With `onRemove` they're small and have a button for it. */
+/** Pictures in a row that scrolls. A click shows one large. With `onRemove` they're small and have a button for it. */
 export function Images({ images, onRemove, disabled }) {
   const [shown, setShown] = useState(null);
   const most = onRemove ? 64 : images.length === 1 ? 190 : 100;
   return html`<div class=${`images ${onRemove ? "small" : ""}`} style=${{ "--most": `${most}px` }}>
     ${images.map((image, i) => html`<span key=${`${image.id} ${i}`}>
-      <button class="plain" aria-label=${`Preview ${image.name}`} disabled=${disabled} onClick=${(event) => setShown({ image, by: event.currentTarget })}>
+      <button class="plain" aria-label=${`Preview ${image.name}`} disabled=${disabled} onClick=${() => setShown(image)}>
         <${Thumbnail} image=${image} most=${most} />
       </button>
       ${onRemove && html`<button class="remove" aria-label=${`Remove ${image.name}`} disabled=${disabled} onClick=${() => onRemove(image.id)}><${Icon} name="dismiss" size=${18} /></button>`}
     </span>`)}
-    ${shown && html`<${Dialog} by=${shown.by} label=${shown.image.name} onClose=${() => setShown(null)}><img class="preview" src=${imageAddress(shown.image)} alt=${shown.image.name} /></${Dialog}>`}
+    ${shown && html`<${Dialog} class="sheet lightbox" label=${shown.name} onClose=${() => setShown(null)}
+        onPointerDown=${(event) => event.target === event.currentTarget && setShown(null)}>
+      <figure>
+        <img src=${imageAddress(shown)} alt=${shown.name} />
+        <figcaption><span class="selectable">${shown.name}</span>
+          <button class="tool" aria-label="Close preview" title="Close (Esc)" onClick=${() => setShown(null)}><${Icon} name="cross" size=${13} /></button></figcaption>
+      </figure>
+    </${Dialog}>`}
   </div>`;
 }
 

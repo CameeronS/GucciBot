@@ -32,3 +32,4 @@ Preconditions:
 - The `Rules` button accessible name includes the live count (`Rules, 2 on` → `Rules, 3 on`), so use `--selector 'button.rules-button[aria-controls="rules"]'` if the count varies across seeds.
 - The `Copy to other bots` button is hidden when there is only one bot in the roster.
 - Switching bots while Rules is open must dismiss Rules and show the newly selected bot's chat.
+- At `<= 480px` the header has no `Rules` button. Open it with `--role button --name "Bot settings"`, then `--role radio --name "Rules"`.

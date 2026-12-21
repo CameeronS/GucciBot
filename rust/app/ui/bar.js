@@ -1,23 +1,25 @@
 // The small bar that floats over other apps during a call.
 import { html } from "./preact.js";
 import { act, closeBar, openBarMenu, openWindow, start, thisWindow } from "./app.js";
-import { Face } from "./face.js";
+import { Face, useTint } from "./face.js";
 import { Icon } from "./icons.js";
 import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
 function Bar({ view }) {
   const bot = view.bots.find((it) => it.id === view.current), phase = view.phase.is, name = view.contact?.name ?? bot.name;
+  const hears = (phase === "listening" || phase === "dictating") && !view.isMuted;
+  useTint(bot);
   const isBusy = phase === "thinking" || phase === "speaking";
   useEscape(view.isDictating, () => act("cancelDictation"));
   useEscape(view.isRecording, () => act("cancelRecording"));
   return html`<div class="bar">
-    <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} aria-haspopup="menu" disabled=${!view.isUsable} onClick=${() => openBarMenu("people")}><${Face} bot=${bot} mood=${view.mood} size=${43} live /></button>
+    <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} aria-haspopup="menu" disabled=${!view.isUsable} onClick=${() => openBarMenu("people")}><${Face} bot=${bot} mood=${view.mood} size=${40} live /></button>
     <div class="activity" role="img" aria-label=${view.status} title=${view.problem ?? view.status} onContextMenu=${() => openBarMenu("bar")}>
       <strong><${Middle} text=${name} /></strong>
-      <${SoundLevel} bot=${bot} />
+      ${hears ? html`<${SoundLevel} bot=${bot} />` : html`<small><${Middle} text=${view.status} /></small>`}
     </div>
-    <${Round} size=${40} icon="gear" label="Settings" onClick=${() => openWindow("settings")} />
-    <${Round} size=${40} icon="chat" label="Open Chat" onClick=${() => openWindow("chat")} />
+    <${Round} size=${32} icon="gear" kind="ghost" label="Settings" onClick=${() => openWindow("settings")} />
+    <${Round} size=${32} icon="chat" kind="ghost" label="Open Chat" onClick=${() => openWindow("chat")} />
     ${view.isDictating ? html`<${DictationControls} view=${view} size=${40} />`
       : view.isHandsFree ? html`<${MuteButton} view=${view} size=${40} /><${HangUpButton} size=${40} />`
       : !view.hasMicrophone && phase === "ready" ? html`<${MicrophoneButton} size=${40} />`
@@ -27,7 +29,7 @@ function Bar({ view }) {
           : html`<${Round} size=${40} icon="mic" label="Talk" disabled=${!view.isUsable} onClick=${() => act("talk")} />`}
         ${view.isRecording ? html`<${Round} size=${40} icon="cross" label="Cancel Recording" help="Cancel recording (Esc)" onClick=${() => act("cancelRecording")} />`
           : html`<${Round} size=${40} icon="phone" kind="green" label="Start Hands-free" help="Start a hands-free call" disabled=${!view.isUsable || !view.hasMicrophone} onClick=${() => act("startCall")} />`}`}
-    <button class="plain close" aria-label="Hide Bar" title="Hide until the next time you leave GucciBot" disabled=${view.isDictating || view.isRecording} onClick=${closeBar}><${Icon} name="cross" size=${12} /></button>
+    <button class="plain close" aria-label="Hide Bar" title="Hide until the next time you leave GucciBot" disabled=${view.isDictating || view.isRecording} onClick=${closeBar}><${Icon} name="cross" size=${11} /></button>
   </div>`;
 }
 
