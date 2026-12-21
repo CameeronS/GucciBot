@@ -40,6 +40,7 @@ pub(super) struct RoundTools {
     pub listed: Vec<Value>,
     pub has_vault: bool,
     pub helpers: bool,
+    pub scheduled: bool,
 }
 
 impl RoundTools {
@@ -99,15 +100,17 @@ impl Tools for RoundTools {
                 }
             }
         }));
-        all.push(json!({
-            "name": NO_UPDATE,
-            "description": "Mark this scheduled run as having nothing new to report so it finishes quietly without notifying the user.",
-            "inputSchema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-            }
-        }));
+        if self.scheduled {
+            all.push(json!({
+                "name": NO_UPDATE,
+                "description": "Mark this scheduled run as having nothing new to report so it finishes quietly without notifying the user. Only call this after completing all required checks.",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                }
+            }));
+        }
         all.push(json!({
             "name": REPORT_FAILURE,
             "description": "Record an explicit failure reason so this round ends as failed while keeping your report.",
@@ -135,7 +138,7 @@ impl Tools for RoundTools {
                 let progress = direct.record_progress(&self.task, &arguments)?;
                 return Ok(json!({"content":[{"type":"text","text":progress}]}));
             }
-            if name == NO_UPDATE {
+            if name == NO_UPDATE && self.scheduled {
                 direct.mark_round_quiet(&self.task)?;
                 return Ok(json!({"content":[{"type":"text","text":"Noted. This run will finish quietly."}]}));
             }

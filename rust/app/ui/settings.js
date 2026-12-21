@@ -376,6 +376,15 @@ function Profile({ view, bot, speech, onClose }) {
                 ${view.models.filter((it) => it.provider === provider).map((it) => html`<option value=${it.id}>${it.name}</option>`)}
               </optgroup>`)}
             </${Choice}>`}
+          ${view.models.length > 0 && html`<${Choice} label="Reasoning" value=${bot.reasoning ?? ""}
+            shown=${({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra High" })[bot.reasoning] ?? "Default"}
+            onChange=${(reasoning) => act("chooseReasoning", { reasoning: reasoning || null })}>
+            <option value="">Default</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra High</option>
+          </${Choice}>`}
           ${view.voices.length === 0 ? html`<${Row} label="Local voice"><span class="looking">No voices available</span></${Row}>` : html`
             <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
               ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}

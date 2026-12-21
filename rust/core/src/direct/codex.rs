@@ -154,10 +154,14 @@ impl Agent for Codex {
             } else {
                 START
             };
+            let allows_web = is_task && task_web_search && tools.is_some();
             if is_task {
                 thread["ephemeral"] = true.into();
-                if !task_web_search || tools.is_none() {
+                if !allows_web {
                     thread["config"]["web_search"] = "disabled".into();
+                } else {
+                    thread["sandbox"] = "workspace-write".into();
+                    thread["config"]["sandbox_workspace_write"] = json!({"network_access": true});
                 }
             }
             // A conversation keeps the tools it began with.
@@ -171,12 +175,14 @@ impl Agent for Codex {
                 }]);
             }
             let opened: Opened = ask(&mut program, method, thread).await?;
-            if is_task && (!opened.thread.ephemeral || opened.sandbox["networkAccess"] != false) {
+            if is_task && (!opened.thread.ephemeral || (!allows_web && opened.sandbox["networkAccess"] != false)) {
                 return Err(Error::new("Codex couldn't start a temporary task with network access disabled."));
             }
             // Whoever manages this computer may have decided otherwise.
             let is_asking = opened.approval_policy == "untrusted" && opened.approvals_reviewer == "user";
-            if !is_asking || opened.sandbox["type"] != "readOnly" {
+            let sandbox_ok =
+                opened.sandbox["type"] == "readOnly" || (allows_web && opened.sandbox["type"] == "workspaceWrite");
+            if !is_asking || !sandbox_ok {
                 return Err(Error::new("Codex is set up so that it wouldn't ask you before it does something, so I left it."));
             }
             let conversation = opened.thread.id;
@@ -186,6 +192,8 @@ impl Agent for Codex {
                 program,
                 happenings,
                 conversation: conversation.clone(),
+                folder,
+                allows_web,
                 model,
                 tools,
                 calls: super::Calls::default(),
@@ -313,6 +321,8 @@ struct Running {
     program: Program,
     happenings: UnboundedSender<Happening>,
     conversation: String,
+    folder: PathBuf,
+    allows_web: bool,
     model: BrainModel,
     tools: Option<Arc<dyn Tools>>,
     /// What waits for the user: the ids as Codex wrote them, by how GucciBot does.
@@ -384,6 +394,13 @@ impl Running {
                 let mut turn = json!({"threadId": self.conversation, "input": input, "model": self.model.slug});
                 if let Some((_, effort)) = self.model.fast_option.as_ref().and_then(|option| option.split_once('=')) {
                     turn["effort"] = effort.into();
+                }
+                if self.allows_web {
+                    turn["sandboxPolicy"] = json!({
+                        "type": "workspaceWrite",
+                        "writableRoots": [self.folder],
+                        "networkAccess": true,
+                    });
                 }
                 let place = if matches!(self.turn, Turn::None) { Place::Own } else { Place::Joining };
                 self.start(turn, place);

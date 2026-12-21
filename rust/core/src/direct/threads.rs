@@ -204,6 +204,7 @@ struct Task {
     count: Option<Counter>,
     instruction: String,
     round: Round,
+    scheduled: bool,
     answer: oneshot::Sender<TaskResult>,
     worker: Option<AbortHandle>,
     first_run: usize,
@@ -1029,10 +1030,12 @@ impl Direct {
 
     /// One unattended turn, with neither a saved conversation nor a handoff. Dropping the future ends its program.
     pub async fn run_task(&self, new: NewThread<'_>, round: &Round, count: Counter) -> TaskResult {
-        self.run_traced_task(new, round, count, TaskTrace::default()).await
+        self.run_traced_task(new, round, count, TaskTrace::default(), true).await
     }
 
-    pub async fn run_traced_task(&self, new: NewThread<'_>, round: &Round, count: Counter, trace: TaskTrace) -> TaskResult {
+    pub async fn run_traced_task(
+        &self, new: NewThread<'_>, round: &Round, count: Counter, trace: TaskTrace, scheduled: bool,
+    ) -> TaskResult {
         let (answer, result) = oneshot::channel();
         let Source::Task(instruction) = &round.source else { return Err(TaskError::Failed("Expected a task.".into())) };
         let task = Task {
@@ -1048,6 +1051,7 @@ impl Direct {
             count: Some(count),
             instruction: instruction.clone(),
             round: round.clone(),
+            scheduled,
             answer,
             worker: None,
             first_run: 0,
@@ -1295,13 +1299,14 @@ impl Direct {
                         && task.round.access.folder.is_some(),
                     task.round.access.retries,
                     task.trace.clone(),
+                    task.scheduled,
                 )
             })
         };
         let direct = self.me.clone();
-        let retry = threads.as_ref().map(|(_, _, n, trace)| ((*n).min(2), trace.clone()));
+        let retry = threads.as_ref().map(|(_, _, n, trace, _)| ((*n).min(2), trace.clone()));
         let (tools, lacks_tools): (Option<Arc<dyn Tools>>, bool) = match threads {
-            Some((threads, helpers, _, _)) => {
+            Some((threads, helpers, _, _, scheduled)) => {
                 let listed = if threads == Threads::None { vec![] } else { self.listed().await };
                 let lacks_tools = threads != Threads::None && listed.is_empty();
                 let has_vault = self.secrets.lock().unwrap().is_some();
@@ -1313,6 +1318,7 @@ impl Direct {
                         listed,
                         has_vault,
                         helpers,
+                        scheduled,
                     })),
                     lacks_tools,
                 )

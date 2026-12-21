@@ -1742,6 +1742,7 @@ async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_rep
         &round,
         Arc::new(|_| {}),
         trace.clone(),
+        true,
     );
     let drive = async {
         let mut main = programs.recv().await.unwrap();

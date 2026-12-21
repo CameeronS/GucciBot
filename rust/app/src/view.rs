@@ -761,6 +761,7 @@ struct Bot<'a> {
     voice: &'a str,
     /// None follows everyone's speed.
     speed: Option<Speed>,
+    reasoning: Option<&'a str>,
     #[serde(flatten)]
     appearance: Appearance,
     icon: Option<u64>,
@@ -807,6 +808,7 @@ impl Serialize for View {
                 job: &it.job,
                 voice: &it.voice,
                 speed: it.speed,
+                reasoning: it.reasoning.as_deref(),
                 appearance: it.appearance(),
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
@@ -1069,6 +1071,9 @@ pub enum Act {
     UseOriginalIcon,
     ChooseModel {
         id: String,
+    },
+    ChooseReasoning {
+        reasoning: Option<String>,
     },
     ChooseVoice {
         name: String,

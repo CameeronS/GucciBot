@@ -677,8 +677,20 @@ impl State {
         self.view.model = id;
     }
 
-    fn model_for(&self, bot: &Profile) -> Option<&BrainModel> {
-        BrainModel::preferred(&self.models, bot.model.as_deref())
+    fn model_for(&self, bot: &Profile) -> Option<BrainModel> {
+        let mut model = BrainModel::preferred(&self.models, bot.model.as_deref())?.clone();
+        if let Some(level) = bot.reasoning.as_deref() {
+            let key = match model.provider.as_str() {
+                "codex" => Some("reasoningEffort"),
+                "claudeAgent" => Some("effort"),
+                "antigravity" => Some("thought_level"),
+                _ => None,
+            };
+            if let Some(key) = key {
+                model.fast_option = Some(format!("{key}={level}"));
+            }
+        }
+        Some(model)
     }
 
     /// Has the mouth sound like the current bot from the next sentence on.
@@ -895,7 +907,7 @@ impl Bots {
             (state.models, state.brains) = (models, HashMap::new());
             state.holds.retain(|_, hold| *hold == news::Hold::Telling);
             let current = state.view.roster.current().clone();
-            let Some(model) = state.model_for(&current).map(BrainModel::id) else {
+            let Some(model) = state.model_for(&current).map(|model| model.id()) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
             };
             (current, model)
@@ -1345,6 +1357,7 @@ impl Bots {
             }
             Act::UseOriginalIcon => self.set_icon(None, &current),
             Act::ChooseModel { id } => self.choose_model(id),
+            Act::ChooseReasoning { reasoning } => self.choose_reasoning(reasoning),
             Act::ChooseVoice { name } => self.choose_voice(name),
             Act::PreviewVoice => self.preview_voice(),
             Act::PauseHotkey => self.pause_hotkey(),
@@ -1501,7 +1514,19 @@ impl Bots {
     fn choose_model(self: &Rc<Self>, id: String) {
         let found = {
             let state = self.now();
-            let model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
+            let current = state.view.roster.current().clone();
+            let mut model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
+            if let (Some(model), Some(level)) = (&mut model, current.reasoning.as_deref()) {
+                let key = match model.provider.as_str() {
+                    "codex" => Some("reasoningEffort"),
+                    "claudeAgent" => Some("effort"),
+                    "antigravity" => Some("thought_level"),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    model.fast_option = Some(format!("{key}={level}"));
+                }
+            }
             model.zip(state.brain.clone())
         };
         let Some((model, brain)) = found else { return };
@@ -1527,6 +1552,32 @@ impl Bots {
                 state.choose_model(previous);
             }
             state.view.problem = Some("I couldn't switch brains. If it's busy, try again when it's done.".into());
+        });
+    }
+
+    fn choose_reasoning(self: &Rc<Self>, reasoning: Option<String>) {
+        let reasoning = reasoning
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| matches!(value.as_str(), "low" | "medium" | "high" | "xhigh"));
+        let current = self.now().current().to_string();
+        if let Some(home) = self.away(&current) {
+            let name = self.now().view.roster.current().name.clone();
+            self.change().view.problem =
+                Some(format!("{name} thinks with the brain chosen on {home}, where its conversation is."));
+            return;
+        }
+        self.edit(&current, |bot| bot.reasoning = reasoning.clone());
+        let next = {
+            let state = self.now();
+            let bot = state.view.roster.current();
+            state.model_for(bot).zip(state.brain.clone())
+        };
+        let Some((model, brain)) = next else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            if brain.use_model(model).await.is_ok() {
+                this.change().view.problem = None;
+            }
         });
     }
 }

@@ -13,12 +13,19 @@ pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code, Codex or Gemini (Ant
 const INTERRUPTED: &str = "Interrupted. Check what changed before resuming.";
 
 #[cfg(feature = "direct")]
-fn reporting(round: &Round) -> String {
-    let mut prompt = String::from(
-        "Finish with a concise plain-text report of what you did and what changed. \
-         Call `round_no_update` if there is nothing new to report so this run finishes quietly. \
-         Call `round_report_failure` with a reason if the task failed.",
-    );
+fn reporting(round: &Round, scheduled: bool) -> String {
+    let mut prompt = if scheduled {
+        String::from(
+            "Finish with a concise plain-text report of what you did and what changed. \
+             Only call `round_no_update` after completing all required checks and confirming there is nothing new to report. \
+             Call `round_report_failure` with a reason if the task failed.",
+        )
+    } else {
+        String::from(
+            "Finish with a concise plain-text report of what you did and what changed. \
+             Complete all required checks before finishing. Call `round_report_failure` with a reason if the task failed.",
+        )
+    };
     if let Some(checkpoint) = round.checkpoint() {
         prompt.push_str(&format!(
             "\nPrevious partial progress (verify independently): {}",
@@ -170,7 +177,7 @@ impl Bots {
         let scheduled = previous.is_some();
         self.spawn(async move {
             let trace = TaskTrace::default();
-            let result = this.execute_task(&id, &claim, &trace).await;
+            let result = this.execute_task(&id, &claim, &trace, scheduled).await;
             this.finish_task(&id, &claim, round, trace, scheduled, result);
         });
     }
@@ -235,12 +242,14 @@ impl Bots {
     }
 
     #[cfg(not(feature = "direct"))]
-    async fn execute_task(&self, _: &str, _: &Round, _: &TaskTrace) -> Result<TaskReport, String> {
+    async fn execute_task(&self, _: &str, _: &Round, _: &TaskTrace, _: bool) -> Result<TaskReport, String> {
         Err(CHOOSE_RUNNER.into())
     }
 
     #[cfg(feature = "direct")]
-    async fn execute_task(self: &Rc<Self>, id: &str, round: &Round, trace: &TaskTrace) -> Result<TaskReport, String> {
+    async fn execute_task(
+        self: &Rc<Self>, id: &str, round: &Round, trace: &TaskTrace, scheduled: bool,
+    ) -> Result<TaskReport, String> {
         use guccibot_core::{
             brain::MAIL,
             direct::threads::TaskError,
@@ -292,12 +301,14 @@ impl Bots {
             }
         };
         let mail = if self.has_gmail() { format!(" Put these lines in the report:\n{MAIL}") } else { String::new() };
-        let reporting = reporting(round);
+        let reporting = reporting(round, scheduled);
         let message = format!(
-            "You are {}. Your job: {}\n{rules}\n\nThis is a scheduled GucciBot round. Do only the task below. \
+            "You are {}. Your job: {}\n{rules}\n\nThis is a {} GucciBot round. Do only the task below. \
              Use `run_command` for shell commands, `run_with_secrets` for linked Vault secrets by name (never print secrets), and `request_secret` if you need a secret that is not yet saved or linked. \
              GucciBot handles approvals. {delegation}{threads}{project}{search}{mail}\n\n{task}{steps}\n\n{reporting}",
-            bot.name, bot.job
+            bot.name,
+            bot.job,
+            if scheduled { "scheduled" } else { "manual" }
         );
         let title = format!("{}’s round “{}”", bot.name, round.name);
         let run = direct.run_traced_task(
@@ -305,6 +316,7 @@ impl Bots {
             round,
             self.counter(id),
             trace.clone(),
+            scheduled,
         );
         tokio::pin!(run);
         let same_rules_except_allowances = |now: &[Rule]| {
