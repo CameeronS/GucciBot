@@ -475,32 +475,15 @@ fn a_current_model_is_preferred() {
         is_legacy,
         fast_option: None,
     };
-    let all = [model("a", "old", true), model("a", "new", false), model("claudeAgent", "claude-sonnet-5-5", false)];
+    let sonnets = [model("claudeAgent", "claude-sonnet-5-6", false), model("claudeAgent", "claude-sonnet-5-5", true)];
+    let all = [&[model("a", "old", true), model("a", "new", false)], &sonnets[..]].concat();
     let pick = |models: &[BrainModel], saved| BrainModel::preferred(models, saved).map(BrainModel::id);
     assert_eq!(pick(&all, Some("a/old")).as_deref(), Some("a/old"));
-    assert_eq!(pick(&all, Some("gone")).as_deref(), Some("claudeAgent/claude-sonnet-5-5"));
+    assert_eq!(pick(&all, Some("gone")).as_deref(), Some("claudeAgent/claude-sonnet-5-6"));
+    assert_eq!(pick(&[&all[..2], &sonnets[1..]].concat(), None).as_deref(), Some("claudeAgent/claude-sonnet-5-5"));
     assert_eq!(pick(&all[..2], None).as_deref(), Some("a/new"));
     assert_eq!(pick(&all[..1], None).as_deref(), Some("a/old"));
     assert_eq!(pick(&[], None), None);
-}
-
-#[test]
-fn the_newest_sonnet_is_preferred() {
-    let claude = |slug: &str, is_legacy| BrainModel {
-        provider: "claudeAgent".into(),
-        provider_name: "Claude".into(),
-        slug: slug.into(),
-        name: slug.into(),
-        is_legacy,
-        fast_option: None,
-    };
-    let old = claude("claude-sonnet-5-5", true);
-    let updated = [claude("claude-opus-5-6", false), claude("claude-sonnet-5-6", false), old.clone()];
-    let outdated = [claude("claude-fable-5-2", false), old];
-    let pick = |models: &[BrainModel], saved| BrainModel::preferred(models, saved).unwrap().slug.clone();
-    assert_eq!(pick(&updated, None), "claude-sonnet-5-6");
-    assert_eq!(pick(&updated, Some("claudeAgent/claude-sonnet-5-5")), "claude-sonnet-5-5", "a choice is kept");
-    assert_eq!(pick(&outdated, None), "claude-sonnet-5-5");
 }
 
 #[test]
