@@ -190,3 +190,16 @@ fn parse_rejects_invalid_bundles() {
         assert!(!error.is_empty(), "{label}");
     }
 }
+
+#[test]
+fn example_schema_watcher_bundle_parses_and_converts() {
+    let raw = include_str!("../../../docs/examples/schema-watcher.bot.json");
+    let bundle = BotBundle::parse(raw).unwrap();
+    assert_eq!(bundle.name, "Schema Watcher");
+    assert_eq!(bundle.rules.len(), 3);
+    assert_eq!(bundle.skills.len(), 1);
+    assert_eq!(bundle.skills[0].name, "check-schema");
+    let rounds = bundle.into_rounds(0);
+    assert_eq!(rounds.len(), 1);
+    assert!(rounds[0].paused);
+}
