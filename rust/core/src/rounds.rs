@@ -87,6 +87,8 @@ pub struct Attempt {
     pub outcome: Outcome,
     pub report: String,
     pub steps: Vec<Step>,
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
     pub checkpoint: Option<String>,
 }
 
@@ -96,6 +98,7 @@ pub struct RoundAccess {
     pub mode: RoundMode,
     pub allow_subagents: bool,
     pub resume: bool,
+    pub retries: u8,
     pub computer: Option<crate::permissions::Computer>,
     pub publish: bool,
     pub skip_approval: bool,
@@ -233,7 +236,7 @@ impl Round {
             }
         }
         let report = self.result.chars().take(4000).collect();
-        self.history.insert(0, Attempt { started, finished, outcome, report, steps, checkpoint });
+        self.history.insert(0, Attempt { started, finished, outcome, report, steps, checkpoint, diagnostics: vec![] });
         self.history.truncate(20);
     }
 

@@ -22,6 +22,7 @@ says() { sed -n 's/^< //p'; }
 again() { says < "$RECORDINGS/allowed.ndjson" | grep '"control_request"' | sed 's/request-4/again/'; }
 case "$*" in *--resume*) if [ -f claude.forgot ]; then says < "$RECORDINGS/no_conversation.ndjson"; exit 1; fi ;; esac
 answers() {
+    set -- "$status$1"
     echo '{"type": "system", "subtype": "init"}'
     echo '{"type": "stream_event", "event": {"type": "message_start", "message": {"id": "'$$-$count'"}}, "parent_tool_use_id": null}'
     echo '{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "'"$1"'"}}, "parent_tool_use_id": null}'
@@ -31,10 +32,11 @@ count=0
 while IFS= read -r line; do
     count=$((count + 1))
     printf '%s\n' "$line" >> claude.said
+    case "$line" in *'GUCCIBOT_STATUS:'*) status='GUCCIBOT_STATUS: completed\\n' ;; esac
     case "$line" in
     *'"initialize"'*'"sdkMcpServers"'*|*'"sdkMcpServers"'*'"initialize"'*) says < "$RECORDINGS/hello.ndjson" ;;
     *'"interrupt"'*) sed '1,/"interrupt"/d' "$RECORDINGS/interrupted.ndjson" | says ;;
-    *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says ;;
+    *'"behavior":"allow"'*) sed '1,/"behavior"/d' "$RECORDINGS/allowed.ndjson" | says | sed "s/I ran/${status:+GUCCIBOT_STATUS: completed\\\\n}I ran/" ;;
     *'"behavior":"deny"'*) if [ -f claude.again ]; then rm claude.again; again; else sed '1,/"behavior"/d' "$RECORDINGS/declined.ndjson" | says; fi ;;
     *'go on with the stopped thread'*) echo '{"type":"system","subtype":"init"}'
         echo '{"type":"control_request","request_id":"go-on","request":{"subtype":"mcp_message","server_name":"guccibot","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"continue_thread","arguments":{"threadId":"stopped"}}}}}' ;;
@@ -76,18 +78,19 @@ count=0
 while IFS= read -r line; do
     count=$((count + 1))
     printf '%s\n' "$line" >> codex.said
+    case "$line" in *'GUCCIBOT_STATUS:'*) status='GUCCIBOT_STATUS: completed\\n' ;; esac
     case "$line" in
     *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
         says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
     *'"method":"turn/start"'*'Check news with the linked token'*)
         answers 'Checking.' | head -1
         echo '{"id":78,"method":"item/tool/call","params":{'$thread',"tool":"run_with_secrets","arguments":{"command":"echo $NEWS_BOT_TOKEN","secrets":["NEWS_BOT_TOKEN"]}}}' ;;
-    *'"id":78'*'Exit code 0.'*) answers 'News checked.' | sed '1d' ;;
+    *'"id":78'*'Exit code 0.'*) answers "${status}News checked." | sed '1d' ;;
     *'"id":78'*) answers 'News blocked.' | sed '1d' ;;
     *'"method":"turn/start"'*'Check the command folder'*)
         answers 'Checking.' | head -1
         echo '{"id":77,"method":"item/tool/call","params":{'$thread',"tool":"run_command","arguments":{"command":"pwd"}}}' ;;
-    *'"id":77'*'Exit code 0.'*) answers 'Command succeeded.' | sed '1d' ;;
+    *'"id":77'*'Exit code 0.'*) answers "${status}Command succeeded." | sed '1d' ;;
     *'"id":77'*) answers 'Command blocked.' | sed '1d' ;;
     *'"method":"turn/start"'*'Create the file'*) sed '/"decision"/,$d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"turn/start"'*'Pick a color'*) answers 'How about red?\\n' | sed '$d' ;;
@@ -1673,7 +1676,10 @@ async fn a_full_access_skill_uses_only_its_linked_secret_in_rounds_and_chat() {
     world.vault.save(&name, &Secret::new(FAKE.into())).unwrap();
     world.vault.set_link("first", &name, true).unwrap();
     let task = add_task(&world, "/nyhetskollen").await;
-    run_again(&world, &task.id, "News checked.").await;
+    let done = run_again(&world, &task.id, "News checked.").await;
+    assert!(!done.paused);
+    assert!(!json!(done.history).to_string().contains(FAKE));
+    assert!(done.history[0].diagnostics.iter().any(|d| d == "Vault command exited with code 0"));
     assert_eq!(last(&world.say("/nyhetskollen").await), "News checked.");
     let said = world.read("codex.said");
     assert_eq!(said.matches("[secret NEWS_BOT_TOKEN]").count(), 2);
@@ -2045,6 +2051,10 @@ async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_cha
     let view = world.wait("restored", |v| v.can_submit() && !v.round_history.is_empty()).await;
     assert_eq!(view.roster.current().computer, Some(Computer::NeverAllow));
     assert_eq!(view.roster.current().rounds[0].access, access);
+    let attempt = &view.roster.current().rounds[0].history[0];
+    assert_eq!(attempt.outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(attempt.diagnostics.iter().any(|d| d == "Command exited with code 0"));
+    assert!(!attempt.diagnostics.join(" ").contains(folder.to_str().unwrap()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2071,4 +2081,30 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     assert_eq!(view.lines.iter().filter(|line| line.kind == Kind::News("Round failed · Check".into())).count(), 1);
     assert!(!world.read("codex.said").contains("Exit code 0."));
     assert!(world.views().iter().all(|v| v.agents.approvals.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn verification_preflight_stops_before_starting_an_incompatible_round() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    write(
+        world.folder.path().join("home/.agents/skills/maintain-verification-skill/SKILL.md"),
+        "Use one read-only subagent per feature.",
+    );
+    let task = add_task(&world, "Run /maintain-verification-skill inside GucciBot").await;
+    let blocked = run_again(&world, &task.id, "Project mode").await;
+    assert_eq!(blocked.history[0].outcome, guccibot_core::rounds::Outcome::Blocked);
+    assert!(blocked.paused && blocked.history[0].steps.is_empty());
+    assert_eq!(blocked.failures, 1);
+    assert!(!world.read("codex.said").contains("one read-only subagent per feature"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_without_a_completion_marker_pauses_and_keeps_its_report() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    let task = add_task(&world, "Count the clubs").await;
+    let unverified = run_again(&world, &task.id, "Codex here.").await;
+    assert_eq!(unverified.history[0].outcome, guccibot_core::rounds::Outcome::Unverified);
+    assert!(unverified.paused);
 }

@@ -122,6 +122,7 @@ pub struct Found {
     pub models: Vec<BrainModel>,
 }
 
+#[derive(Clone)]
 pub struct Opening {
     /// What to resume. For a new one it's a UUID the agent may take, or it makes up its own.
     pub conversation: String,

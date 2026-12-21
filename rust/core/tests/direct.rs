@@ -1709,3 +1709,81 @@ async fn activity_survives_reload_and_only_unfinished_calls_stop() {
     assert_eq!(saved.messages.last().unwrap().text, "Still checking.");
     assert_eq!(saved.messages, stopped.messages);
 }
+
+#[tokio::test]
+async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_replays_work() {
+    use guccibot_core::{
+        direct::threads::TaskTrace,
+        rounds::{Round, RoundMode, Source},
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (opened, mut programs) = mpsc::unbounded_channel();
+    let agent = Arc::new(Script { provider: "codex", opened, failures: Mutex::new(vec![Error::NoAnswer("timeout".into())]) });
+    let direct = Direct::new(agent, t3_code(), &folder.path().join("threads"));
+    let mut round = Round::new("Audit", Source::Task("Review this".into()), 1, 0).unwrap();
+    round.access = RoundAccess {
+        mode: RoundMode::Project,
+        folder: Some(folder.path().display().to_string()),
+        allow_subagents: true,
+        retries: 1,
+        ..Default::default()
+    };
+    let trace = TaskTrace::default();
+    let mut runner = model("fixture");
+    runner.provider = "codex".into();
+    let task = direct.run_traced_task(
+        NewThread { folder: folder.path(), title: "Test", model: &runner, message: "Review this" },
+        &round,
+        Arc::new(|_| {}),
+        trace.clone(),
+    );
+    let drive = async {
+        let mut main = programs.recv().await.unwrap();
+        assert_eq!(main.next().await, say("Review this"));
+        assert!(names(&main).contains(&"review_sources".to_string()));
+        let tools = main.opening.tools.as_ref().unwrap();
+        let review = tools.call("review_sources", json!({"questions":["A","B","C"]}));
+        let readers = async {
+            for source in ["A", "B", "C"] {
+                let mut reader = programs.recv().await.unwrap();
+                assert!(reader.opening.is_task && reader.opening.tools.is_none());
+                assert!(matches!(reader.next().await, Command::Say {text, ..} if text.ends_with(source)));
+                if source == "C" {
+                    reader.says(Happening::Finished(Ending::Failed("secret details".into())));
+                    continue;
+                }
+                reader.text("excerpt", source);
+                reader.says(Happening::Finished(Ending::Completed));
+            }
+        };
+        let (answer, _) = tokio::join!(review, readers);
+        let answer = answer.unwrap();
+        assert_eq!(answer["content"][1]["text"], "B");
+        assert_eq!(answer["isError"], true);
+        assert!(answer["content"][2]["text"].as_str().unwrap().contains("incomplete"));
+        assert!(!answer.to_string().contains("secret details"));
+        main.text("progress", "Starting");
+        main.text("final", "GUCCIBOT_STATUS: partial\nOne file remains");
+        main.says(Happening::Finished(Ending::Completed));
+    };
+    let (report, _) = timeout(PATIENCE, async { tokio::join!(task, drive) }).await.unwrap();
+    assert_eq!(report.unwrap(), "GUCCIBOT_STATUS: partial\nOne file remains");
+    let (_, events) = trace.take();
+    assert!(events[0].contains("retry 1 of 1"));
+    assert_eq!(&events[1..], ["Source review requested", "Reviewer 3 did not finish", "Source review failed"]);
+    assert!(programs.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn startup_retries_are_bounded_and_do_not_retry_an_interrupted_turn() {
+    let mut setup = Setup::usual();
+    let access = RoundAccess { retries: 1, ..Default::default() };
+    setup.agent.failures.lock().unwrap().extend([Error::NoAnswer("second".into()), Error::NoAnswer("first".into())]);
+    assert_eq!(setup.with_access(Threads::None, access.clone(), PATIENCE).await, Err(TaskError::Failed("second".into())));
+    let result = tokio::spawn(setup.with_access(Threads::None, access, PATIENCE));
+    let mut agent = setup.program().await;
+    assert_eq!(agent.next().await, say("Check it"));
+    agent.says(Happening::Finished(Ending::Interrupted));
+    assert!(result.await.unwrap().is_err());
+    assert!(setup.programs.try_recv().is_err());
+}

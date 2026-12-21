@@ -60,6 +60,14 @@ impl Bots {
             new.runner = Some(runner.to_owned());
             new.threads = threads;
             new.vault = vault;
+            if (new.access.mode == guccibot_core::rounds::RoundMode::Project
+                || new.access.allow_subagents
+                || new.access.retries > 2)
+                && let Err(reason) = self.preflight(id, &new)
+            {
+                self.change().view.problem = Some(reason);
+                return;
+            }
         }
         self.edit(id, |bot| {
             if let Some(key) = key {

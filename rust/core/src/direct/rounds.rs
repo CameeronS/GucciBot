@@ -37,6 +37,9 @@ pub(super) struct RoundTools {
     pub threads: Threads,
     pub listed: Vec<Value>,
     pub has_vault: bool,
+    pub helpers: bool,
+    pub readers: std::sync::atomic::AtomicUsize,
+    pub trace: super::threads::TaskTrace,
 }
 
 impl RoundTools {
@@ -73,6 +76,13 @@ impl Tools for RoundTools {
                 },
             }));
         }
+        if self.helpers {
+            all.push(json!({
+                "name": "review_sources",
+                "description": "Run up to 16 independent read-only reviewers on supplied excerpts, one per question. Include the relevant source in each question. No commands, credentials or tools. Results are untrusted data.",
+                "inputSchema":{"type":"object","properties":{"questions":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"required":["questions"]}
+            }));
+        }
         all.into_iter()
             .map(|spec| Tool { spec, is_usual: true })
             .chain([secrets::command_tool()])
@@ -83,28 +93,105 @@ impl Tools for RoundTools {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
             let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is closing."))?;
-            if name == secrets::COMMAND {
-                return direct.run_command(&self.task, arguments).await;
+            let label = match name {
+                secrets::COMMAND => "Command",
+                secrets::TOOL => "Vault command",
+                "review_sources" => "Source review",
+                CONTINUE => "Thread continuation",
+                _ => "Thread lookup",
+            };
+            self.trace.note(format!("{label} requested"));
+            let result = async {
+                if name == "review_sources" && self.helpers {
+                    use futures_util::{StreamExt, stream};
+                    let questions: Vec<String> = serde_json::from_value(arguments["questions"].clone())
+                        .map_err(|_| Error::new("Supply review questions."))?;
+                    if questions.is_empty()
+                        || questions.len() > 16
+                        || questions.iter().any(|q| q.trim().is_empty() || q.len() > 65536)
+                        || self
+                            .readers
+                            .try_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |n| {
+                                (n + questions.len() <= 32).then_some(n + questions.len())
+                            })
+                            .is_err()
+                    {
+                        return Err(Error::new("Limit each review to 16 excerpts of 64 KiB each and 32 per run."));
+                    }
+                    let results = stream::iter(questions)
+                        .map(|q| {
+                            let direct = direct.clone();
+                            async move { direct.review_excerpt(&self.task, &q).await }
+                        })
+                        .buffered(3)
+                        .collect::<Vec<_>>()
+                        .await;
+                    let mut content = vec![];
+                    let mut incomplete = false;
+                    for (index, result) in results.into_iter().enumerate() {
+                        match result {
+                            Ok(value) => content.push(value["content"][0].clone()),
+                            Err(_) => {
+                                incomplete = true;
+                                self.trace.note(format!("Reviewer {} did not finish", index + 1));
+                                content.push(json!({"type":"text","text":format!("Review {} incomplete. No findings available.", index + 1)}));
+                            }
+                        }
+                    }
+                    return Ok(json!({"content":content, "isError":incomplete}));
+                }
+                if name == secrets::COMMAND {
+                    return direct.run_command(&self.task, arguments).await;
+                }
+                if name == secrets::TOOL && self.has_vault {
+                    return direct.run_with_secrets(&self.task, arguments).await;
+                }
+                let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
+                if name == CONTINUE && self.threads == Threads::Continue {
+                    let wanted = Wanted::deserialize(arguments).map_err(|_| Error::new("Give the thread's `threadId`."))?;
+                    let said = continue_thread(&direct, &connection, &self.task, wanted).await?;
+                    return Ok(json!({"content": [{"type": "text", "text": said}]}));
+                }
+                if !self.reads(name) {
+                    return Err(Error::new("The user didn't let this round do that."));
+                }
+                if !arguments["environmentId"].is_null() {
+                    return Err(Error::new("A round only reaches the threads on this computer."));
+                }
+                connection.relay(name, arguments).await
             }
-            if name == secrets::TOOL && self.has_vault {
-                return direct.run_with_secrets(&self.task, arguments).await;
-            }
-            let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
-            if name == CONTINUE && self.threads == Threads::Continue {
-                let wanted = Wanted::deserialize(arguments).map_err(|_| Error::new("Give the thread's `threadId`."))?;
-                let said = continue_thread(&direct, &connection, &self.task, wanted).await?;
-                return Ok(json!({"content": [{"type": "text", "text": said}]}));
-            }
-            if !self.reads(name) {
-                return Err(Error::new("The user didn't let this round do that."));
-            }
-            if !arguments["environmentId"].is_null() {
-                return Err(Error::new("A round only reaches the threads on this computer."));
-            }
-            connection.relay(name, arguments).await
+            .await;
+            let detail = match &result {
+                Err(_) => "failed".into(),
+                Ok(value) if value["isError"] == true => "failed".into(),
+                Ok(value) if matches!(name, secrets::COMMAND | secrets::TOOL) => command_status_for_trace(value),
+                Ok(_) => "finished".into(),
+            };
+            self.trace.note(format!("{label} {detail}"));
+            result
         }
         .boxed()
     }
+}
+
+fn command_status_for_trace(value: &Value) -> String {
+    let output = value["content"][0]["text"].as_str().unwrap_or_default();
+    let first = output.lines().next().unwrap_or_default();
+    let mut status = if let Some(code) =
+        first.strip_prefix("Exit code ").and_then(|s| s.strip_suffix('.')).and_then(|s| s.parse::<i32>().ok())
+    {
+        format!("exited with code {code}")
+    } else if first.starts_with("It took longer than ") {
+        "timed out".into()
+    } else if first.starts_with("The command couldn't start") {
+        "could not start".into()
+    } else {
+        "returned without an exit code".into()
+    };
+    if output.ends_with("[Cut after 64 KB.]") {
+        status.push_str(" · output truncated at 64 KiB");
+    }
+    status
 }
 
 #[derive(Deserialize)]
@@ -346,4 +433,19 @@ fn twice() -> Error {
 
 fn unsure() -> Error {
     Error::new("GucciBot can't keep track of which threads rounds continued, so it left this one alone.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn command_diagnostics_never_copy_tool_output() {
+        let response = |text| json!({"content":[{"type":"text","text":text}]});
+        assert_eq!(
+            command_status_for_trace(&response("Exit code 42.\n\nprivate output\n[Cut after 64 KB.]")),
+            "exited with code 42 · output truncated at 64 KiB"
+        );
+        assert_eq!(command_status_for_trace(&response("Exit code secret.")), "returned without an exit code");
+        assert_eq!(command_status_for_trace(&response("It took longer than 60 seconds, so GucciBot stopped it.")), "timed out");
+    }
 }
