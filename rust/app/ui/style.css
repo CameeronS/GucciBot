@@ -413,6 +413,12 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .line p { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .line.mine { align-self: flex-end; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(540px, 100%); min-height: 0; padding: 0 0 0 50px; }
 .line.mine p { margin: 0; padding: 8.5px 15px; border-radius: 17px 17px 5px 17px; background: light-dark(#edf3ff, #253552); color: light-dark(#213558, #e1edff); }
+.line.mine .markdown { padding: 10px 15px; border-radius: 17px 17px 5px 17px; background: light-dark(#edf3ff, #253552); color: light-dark(#213558, #e1edff); }
+.line.mine .markdown p { padding: 0; border-radius: 0; background: none; color: inherit; }
+.line.mine .markdown :not(pre) > code { background: light-dark(rgb(33 53 88 / 0.1), rgb(255 255 255 / 0.12)); }
+.line.mine .markdown .snippet { background: light-dark(rgb(255 255 255 / 0.65), rgb(13 20 34 / 0.65)); border-color: light-dark(rgb(33 53 88 / 0.14), rgb(255 255 255 / 0.14)); }
+.line.mine .markdown blockquote { margin: 0; padding-left: 10px; border-left: 2px solid light-dark(rgb(33 53 88 / 0.3), rgb(225 237 255 / 0.35)); opacity: 0.92; }
+.line.mine .markdown hr { border: 0; border-top: 1px solid light-dark(rgb(33 53 88 / 0.16), rgb(255 255 255 / 0.16)); }
 .line.mine b { font-weight: 600; }
 .tag { color: light-dark(color-mix(in oklab, var(--tag) 45%, currentColor), color-mix(in oklab, var(--tag) 60%, currentColor)); }
 .line.note { min-height: 0; margin-bottom: -0.5px; font-size: 13px; line-height: 19px; color: var(--quiet); }
@@ -472,6 +478,8 @@ kbd { min-width: 21px; height: 21px; padding: 0 5px; border-radius: 5px; font: 5
 .markdown li + li { margin-top: 3px; }
 .markdown :is(h1,h2,h3,h4,h5,h6) { font-weight: 650; font-size: 1.08em; }
 .markdown :is(h1,h2,h3):not(:first-child) { margin-top: 18px; }
+.markdown blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--card-edge); color: var(--quiet); }
+.markdown hr { border: 0; border-top: 1px solid var(--line); }
 .markdown a, .copy:hover { color: var(--accent); }
 .markdown code { font: 0.9em/1.5 ui-monospace, monospace; }
 .markdown :not(pre) > code { background: var(--hover); border-radius: 4px; padding: 1px 4px; }

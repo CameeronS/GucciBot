@@ -74,6 +74,55 @@ impl Bots {
         }
     }
 
+    fn notion_ask_with_context(&self, ask: &str) -> String {
+        const MAX_LINES: usize = 4;
+        const MAX_CHARS: usize = 12_000;
+        let state = self.now();
+        let trimmed_ask = ask.trim();
+        let mut selected: Vec<(&'static str, &str)> = Vec::new();
+        let mut total_chars = 0usize;
+        for line in state.view.lines.iter().rev() {
+            if selected.len() >= MAX_LINES {
+                break;
+            }
+            let text = line.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let role = match line.kind {
+                Kind::User => {
+                    if text.strip_prefix("/notion ").is_some_and(|rest| rest.trim() == trimmed_ask) || text == trimmed_ask {
+                        continue;
+                    }
+                    "User"
+                }
+                Kind::Reply => "Assistant",
+                _ => continue,
+            };
+            if total_chars + text.len() > MAX_CHARS && !selected.is_empty() {
+                break;
+            }
+            total_chars += text.len();
+            selected.push((role, text));
+        }
+        if selected.is_empty() {
+            return ask.to_owned();
+        }
+        selected.reverse();
+        let mut out = String::from("Recent chat context:\n");
+        for (role, text) in selected {
+            out.push('[');
+            out.push_str(role);
+            out.push_str("]:\n");
+            let excerpt: String = text.chars().take(MAX_CHARS).collect();
+            out.push_str(&excerpt);
+            out.push_str("\n\n");
+        }
+        out.push_str("Current Notion request:\n");
+        out.push_str(ask);
+        out
+    }
+
     pub(super) async fn ask_notion(self: &Rc<Self>, bot: &str, ask: &str, aloud: bool) {
         if self.now().writing_notion {
             self.notion_answer(bot, "Wait for the current Notion change to finish before asking again.", aloud);
@@ -85,9 +134,10 @@ impl Bots {
         }
         self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
         self.change().view.phase = Phase::Thinking;
+        let planner_ask = self.notion_ask_with_context(ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;
-            let proposal = Proposal::prepare(&self.setup.notion, bot, ask, &reader).await?;
+            let proposal = Proposal::prepare(&self.setup.notion, bot, &planner_ask, &reader).await?;
             if !self.notion_current(bot, proposal.provider) {
                 return Err(CHANGED.into());
             }

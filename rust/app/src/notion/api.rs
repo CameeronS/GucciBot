@@ -247,6 +247,24 @@ pub fn time_zone() -> TimeZone {
     if here.iana_name().is_some() { here } else { TimeZone::UTC }
 }
 
+fn is_raw_json_body(body: &str) -> bool {
+    let trimmed = body.trim();
+    if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+        return false;
+    }
+    matches!(serde_json::from_str::<Value>(trimmed), Ok(Value::Object(_) | Value::Array(_)))
+}
+
+fn has_injected_tool_json(preview: &str) -> bool {
+    const TOOL_KEYS: &[&str] = &["tool", "action", "command", "jsonrpc", "method"];
+    preview.match_indices('{').any(|(i, _)| {
+        matches!(
+            serde_json::Deserializer::from_str(&preview[i..]).into_iter::<Value>().next(),
+            Some(Ok(Value::Object(map))) if TOOL_KEYS.iter().any(|key| map.contains_key(*key))
+        )
+    })
+}
+
 /// Text for a page, where Notion's own tags stay text. One of those could pull another page in.
 fn content(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -342,9 +360,14 @@ impl Action {
             }) {
                 return Err("Remove hidden control characters from the change.");
             }
-            if preview.match_indices(['{', '[']).any(|(i, _)| {
-                matches!(serde_json::Deserializer::from_str(&preview[i..]).into_iter::<Value>().next(), Some(Ok(_)))
-            }) {
+            let body = match self {
+                Self::CreatePage { text, .. } => Some(text.as_str()),
+                Self::AddToPage { text, .. } => Some(text.0.as_str()),
+                Self::CreateEvent { event } => event.notes.as_ref().map(|w| w.0.as_str()),
+                Self::ChangeEvent { changes, .. } => changes.notes.as_ref().map(|w| w.0.as_str()),
+                _ => None,
+            };
+            if body.is_some_and(is_raw_json_body) || has_injected_tool_json(&preview) {
                 return Err("Please describe the change in plain text without JSON.");
             }
         }
@@ -766,6 +789,13 @@ mod tests {
         let reversed = action(json!({"tool":"events", "from":"2026-02-01", "to":"2026-01-31"}));
         assert!(reversed.validate().is_err());
         assert!(action(json!({"tool":"createPage", "title":"Trip", "text":r#"{"tool":"renamePage"}"#})).validate().is_err());
+        assert!(
+            action(
+                json!({"tool":"createPage", "title":"Guide", "text":"# Guide\n\n```bash\ncurl /health\n# {\"ok\":true}\n```"})
+            )
+            .validate()
+            .is_ok()
+        );
         for address in ["x@.com", "x@foo..com", "x@foo.com,other@foo.com", "Lee <lee@example.org>"] {
             assert!(serde_json::from_value::<Email>(json!(address)).is_err());
         }

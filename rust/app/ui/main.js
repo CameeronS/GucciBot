@@ -12,7 +12,7 @@ import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
 import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
-import { Copy, Markdown } from "./markdown.js";
+import { Copy, hasMarkdown, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
 import { Rounds } from "./rounds.js";
@@ -436,7 +436,7 @@ function Line({ line, previous, pause, bot, bots }) {
         <span>${open ? "Hide message" : line.text}</span>
       </button>`}
       ${sent ? open && html`<${Markdown} text=${line.text} />` : line.text && html`<${Fold} pause=${pause}>
-        ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>`
+        ${mine ? (hasMarkdown(line.text) ? html`<${Markdown} text=${line.text} bots=${bots} />` : html`<p><${Tagged} text=${line.text} bots=${bots} /></p>`)
           : type === "found" || received ? html`<p class="selectable">${text}</p>` : html`<${Markdown} text=${line.text} />`}
       <//>`}
       <div class="message-tools">
