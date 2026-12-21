@@ -13,7 +13,7 @@ use std::{
 
 use futures_util::future::{BoxFuture, FutureExt};
 use guccibot_core::{
-    direct::{Agent, Errand, Gate, RUN_WITH_SECRETS, Reply, Request, threads::Waiting},
+    direct::{Agent, Errand, Gate, RUN_WITH_SECRETS, Reply, Request, WorkspaceAccess, threads::Waiting},
     permissions::{self, Allowance, Choices, Computer, DENIED, NEVER_ALLOWED, Rules, Screened},
     rules::{self, Rule},
 };
@@ -43,6 +43,7 @@ pub struct Policy {
 #[derive(Default)]
 struct Known {
     computer: Option<Computer>,
+    additional_folders: Vec<PathBuf>,
     rules: Vec<Rule>,
     /// The user's last message to the bot.
     latest: Option<String>,
@@ -96,11 +97,27 @@ impl Policy {
         let linked = vault && granted && request.input["command"].is_string();
         let destination = vault && granted && request.input["method"] == "GET";
         let mode = access.and_then(|a| a.computer).or(known.computer).unwrap_or(self.computer);
+        let in_workspace = if mode == Computer::WorkspaceOnly {
+            let mut roots = vec![folder.to_path_buf()];
+            roots.extend(known.additional_folders.iter().cloned());
+            if let Some(round_folder) = access.and_then(|a| a.folder.as_deref()) {
+                roots.push(PathBuf::from(round_folder));
+            }
+            let target = permissions::request_path(&request.tool, &request.input)
+                .map(|path| if path.is_absolute() { path } else { folder.join(path) })
+                .unwrap_or_else(|| folder.to_path_buf());
+            permissions::is_inside_roots(&target, &roots)
+        } else {
+            false
+        };
         let computer = match mode {
             Computer::NeverAllow => Computer::NeverAllow,
             Computer::FullAccess if linked => Computer::FullAccess,
+            Computer::WorkspaceOnly if linked && in_workspace => Computer::FullAccess,
             _ if vault => Computer::AskEveryTime,
             _ if granted => Computer::AlwaysAllow,
+            Computer::WorkspaceOnly if in_workspace => Computer::FullAccess,
+            Computer::WorkspaceOnly => Computer::AskEveryTime,
             mode => mode,
         };
         let choices = Choices {
@@ -124,6 +141,23 @@ impl Policy {
 pub struct Screen(pub Arc<Mutex<Policy>>);
 
 impl Gate for Screen {
+    fn workspace(&self, folder: &Path) -> WorkspaceAccess {
+        let policy = self.0.lock().unwrap();
+        let Some(known) = policy.folders.get(folder).and_then(|id| policy.bots.get(id)) else {
+            return WorkspaceAccess::default();
+        };
+        let mode = known.computer.unwrap_or(policy.computer);
+        match mode {
+            Computer::FullAccess => WorkspaceAccess { full_access: true, writable_roots: vec![] },
+            Computer::WorkspaceOnly => {
+                let mut writable_roots = vec![folder.to_path_buf()];
+                writable_roots.extend(known.additional_folders.iter().cloned());
+                WorkspaceAccess { full_access: false, writable_roots }
+            }
+            _ => WorkspaceAccess::default(),
+        }
+    }
+
     fn screen<'a>(
         &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened> {
@@ -192,6 +226,7 @@ impl Bots {
         for bot in bots {
             let known = policy.bots.entry(bot.id.clone()).or_default();
             known.computer = bot.computer;
+            known.additional_folders = bot.folders.iter().map(PathBuf::from).collect();
             known.rules.clone_from(&bot.rules);
             known.is_on_team = state.on_team(&bot.id);
         }
@@ -356,7 +391,7 @@ mod tests {
         policy.folders.insert(folder.clone(), "max".into());
         policy.bots.insert("max".into(), Known { is_on_team: true, ..Known::default() });
         let vault = BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple()));
-        let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
+        let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault, ask: None };
         let token = [SecretName::parse("TOKEN").unwrap()];
         assert_eq!(lender.names(&folder), Err(TEAM.into()));
         assert_eq!(lender.linked(&folder), Err(TEAM.into()));

@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
+import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
 import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
@@ -376,6 +376,15 @@ function Profile({ view, bot, speech, onClose }) {
                 ${view.models.filter((it) => it.provider === provider).map((it) => html`<option value=${it.id}>${it.name}</option>`)}
               </optgroup>`)}
             </${Choice}>`}
+          ${view.models.length > 0 && html`<${Choice} label="Reasoning" value=${bot.reasoning ?? ""}
+            shown=${({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra High" })[bot.reasoning] ?? "Default"}
+            onChange=${(reasoning) => act("chooseReasoning", { reasoning: reasoning || null })}>
+            <option value="">Default</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra High</option>
+          </${Choice}>`}
           ${view.voices.length === 0 ? html`<${Row} label="Local voice"><span class="looking">No voices available</span></${Row}>` : html`
             <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
               ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}
@@ -388,6 +397,19 @@ function Profile({ view, bot, speech, onClose }) {
           ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
         </section>
         <${Replies} bot=${bot} />
+        <section>
+          <${Heading} icon="folder" />
+          <div class="row">
+            <span>Attached folders</span>
+            <button class="push" disabled=${(bot.folders ?? []).length >= 32} onClick=${() => pickBotFolder(bot.id)}>Add folder…</button>
+          </div>
+          ${(bot.folders ?? []).length === 0
+            ? html`<p class="row about">Attach repo or project folders so this bot can work in them under Workspace-only access.</p>`
+            : html`<div class="bot-folders">${bot.folders.map((folder) => html`<div class="row bot-folder" key=${folder}>
+                <span class="bot-folder-path" title=${folder}>${folder}</span>
+                <button class="link" onClick=${() => act("removeBotFolder", { id: bot.id, folder })}>Remove</button>
+              </div>`)}</div>`}
+        </section>
         <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <${Notion} bot=${bot} />
       </div>

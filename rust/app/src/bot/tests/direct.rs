@@ -82,6 +82,14 @@ while IFS= read -r line; do
     case "$line" in
     *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
         says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
+    *'"method":"turn/start"'*'Quiet check'*)
+        answers 'Checking.' | head -1
+        echo '{"id":87,"method":"item/tool/call","params":{'$thread',"tool":"round_no_update","arguments":{}}}' ;;
+    *'"id":87'*) answers 'Nothing changed.' | sed '1d' ;;
+    *'"method":"turn/start"'*'Failing check'*)
+        answers 'Checking.' | head -1
+        echo '{"id":88,"method":"item/tool/call","params":{'$thread',"tool":"round_report_failure","arguments":{"reason":"Upstream returned 503"}}}' ;;
+    *'"id":88'*) answers 'Checked endpoint; still down.' | sed '1d' ;;
     *'"method":"turn/start"'*'Fixture search outage'*)
         answers 'Checking.' | head -1
         echo '{"method":"item/completed","params":{'$thread',"turnId":"turn","item":{"id":"lookup","type":"dynamicToolCall","status":"completed","success":true}}}'
@@ -942,6 +950,7 @@ async fn conversations_no_bot_points_to_come_back() {
 
 pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds::Round {
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         access: Default::default(),
         vault: None,
         id: "first".into(),
@@ -1140,7 +1149,9 @@ async fn weekly_skill_uses_the_confirmed_local_project_without_starting_a_t3_thr
     assert_eq!(world.view().roster.current().rounds.len(), 1);
     fs::remove_dir(&folder).unwrap();
     world.act(Act::RunRound { id: "first".into(), round: round.id.clone() });
-    let stopped = world.wait("missing project", |v| v.roster.current().rounds[0].paused && v.running_rounds.is_empty()).await;
+    let stopped =
+        world.wait("missing project", |v| v.roster.current().rounds[0].failures == 1 && v.running_rounds.is_empty()).await;
+    assert!(!stopped.roster.current().rounds[0].paused);
     assert!(stopped.roster.current().rounds[0].result.contains("folder is unavailable"));
 }
 
@@ -1420,15 +1431,15 @@ async fn publishing_in_the_chat_asks_every_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_rounds_ten_minutes_stand_still_while_it_waits_for_the_user() {
+async fn a_rounds_thirty_minutes_stand_still_while_it_waits_for_the_user() {
     let mut world = world().await;
-    world.second = Duration::from_millis(5);
+    world.second = Duration::from_millis(2);
     world.open();
     world.wait("the start", View::can_submit).await;
     run_with(&world, Runner::Claude).await;
     let task = add_task(&world, "Please touch a file").await;
     let asked = round_asks(&world, &task.id).await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(world.view().agents.approvals, std::slice::from_ref(&asked));
     decide(&world, &asked, Answer::Once);
     world.wait("the report", |v| v.roster.current().rounds[0].result.contains("I ran")).await;
@@ -1437,7 +1448,7 @@ async fn a_rounds_ten_minutes_stand_still_while_it_waits_for_the_user() {
     world.wait("removed", |v| v.roster.current().rounds.is_empty()).await;
     let task = add_task(&world, "Please dawdle").await;
     world.act(Act::RunRound { id: "first".into(), round: task.id });
-    world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("Stopped after 10 minutes")).await;
+    world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("Stopped after 30 minutes")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1500,7 +1511,7 @@ async fn a_missed_round_skips_to_the_next_slot_and_never_switches_runners() {
     run_with(&world, Runner::Codex).await;
     world.act(Act::RunRound { id: "first".into(), round: task.id });
     let view = world.wait("runner changed", |v| v.roster.current().rounds[0].result.contains("runner changed")).await;
-    assert!(view.roster.current().rounds[0].paused);
+    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
     for file in ["claude.said", "codex.said"] {
         assert!(!world.read(file).contains("A recurring report"));
     }
@@ -1547,7 +1558,7 @@ async fn never_allow_stops_a_round_without_a_check_or_an_approval() {
     let task = add_task(&world, "Please touch a file").await;
     world.act(Act::RunRound { id: "first".into(), round: task.id });
     let view = world.wait("denied", |v| v.roster.current().rounds[0].result.contains("Read-only mode")).await;
-    assert!(view.roster.current().rounds[0].paused);
+    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
     assert!(answered(&world, "allow").is_empty() && view.agents.approvals.is_empty());
     assert!(world.read("claude.question").is_empty());
 }
@@ -1559,6 +1570,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     for consent in [None, Some("Codex".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
+            run_in: Default::default(),
             access: Default::default(),
             vault: None,
             id: "first".into(),
@@ -1574,7 +1586,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     assert_eq!(task.name, "Janitor");
     world.act(Act::RunRound { id: "first".into(), round: task.id });
     let view = world.wait("missing", |v| v.roster.current().rounds[0].result.contains("missing-skill/SKILL.md")).await;
-    assert!(view.roster.current().rounds[0].paused);
+    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
     assert_eq!(view.roster.current().rounds.len(), 1);
     assert!(!world.read("claude.said").contains("missing-skill"));
     assert!(!view.replies.contains_key("first"));
@@ -1661,6 +1673,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
     }
     judge(world, "allow", None, None);
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         access: Default::default(),
         vault: None,
         id: "first".into(),
@@ -1675,8 +1688,12 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
 }
 
 async fn run_again(world: &World, round: &str, result: &str) -> guccibot_core::rounds::Round {
+    let before = world.view().roster.current().rounds[0].history.len();
     world.act(Act::RunRound { id: "first".into(), round: round.into() });
-    let is_it = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].result.contains(result);
+    let is_it = |v: &View| {
+        let current = &v.roster.current().rounds[0];
+        v.running_rounds.is_empty() && current.history.len() > before && current.result.contains(result)
+    };
     world.wait(result, is_it).await.roster.current().rounds[0].clone()
 }
 
@@ -1702,7 +1719,7 @@ async fn a_full_access_skill_uses_only_its_linked_secret_in_rounds_and_chat() {
     assert!(said.lines().any(|line| line.contains("thread/start") && line.contains("run_with_secrets")));
     world.vault.set_link("first", &name, false).unwrap();
     run_again(&world, &task.id, "News blocked.").await;
-    assert!(world.read("codex.said").contains("Link NEWS_BOT_TOKEN"));
+    assert!(world.read("codex.said").contains("NEWS_BOT_TOKEN isn't linked to this bot yet"));
     world.vault.forget(&name).unwrap();
 }
 
@@ -1762,7 +1779,8 @@ async fn an_ask_first_rule_or_never_allow_stops_a_round_from_continuing_a_thread
             world.act(Act::AddRule { id: "first".into(), text: "Ask before continuing threads".into() });
             judge(&world, "allow", Some(1), None);
         }
-        assert!(run_again(&world, &round.id, result).await.paused);
+        let stopped = run_again(&world, &round.id, result).await;
+        assert!(!stopped.paused && stopped.failures == 1);
         assert!(world.sent_to("stopped").is_empty());
         assert!(world.view().agents.approvals.is_empty());
     }
@@ -1773,7 +1791,8 @@ async fn a_thread_the_task_does_not_cover_stops_the_round() {
     let world = world().await;
     let round = round_for_threads(&world, Threads::Continue).await;
     judge(&world, "ask", None, None);
-    assert!(run_again(&world, &round.id, "needs approval").await.paused);
+    let stopped = run_again(&world, &round.id, "needs approval").await;
+    assert!(!stopped.paused && stopped.failures == 1);
     assert!(world.sent_to("stopped").is_empty());
 }
 
@@ -1802,6 +1821,7 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
     let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
     judge(world, "ask", None, None);
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         access: Default::default(),
         id: "first".into(),
         round: None,
@@ -1870,7 +1890,8 @@ async fn scheduled_vault_round_and_chat_use_only_the_approved_feed() {
     world.vault.revoke("first", &grant.id).unwrap();
     fetch(json!({"destination":grant.id}));
     world.say("Get the approved feed").await;
-    assert!(run_again(&world, &round.id, "revoked").await.paused);
+    let stopped = run_again(&world, &round.id, "revoked").await;
+    assert!(!stopped.paused && stopped.failures == 1);
     assert_eq!(requests.load(SeqCst), 2);
     assert!(!LOGGED.lock().unwrap().contains(FAKE));
     for path in files(world.folder.path()) {
@@ -1890,11 +1911,14 @@ async fn a_vault_grant_cannot_move_or_change_and_never_allow_wins() {
     assert!(world.vault.for_destination("first", &changed).is_err());
     world.act(Act::AddRule { id: "first".into(), text: "Ask before using a secret".into() });
     judge(&world, "allow", Some(1), None);
-    assert!(run_again(&world, &round.id, "Ask before using a secret").await.paused);
+    let first = run_again(&world, &round.id, "Ask before using a secret").await;
+    assert!(!first.paused && first.failures == 1);
     judge(&world, "block", None, None);
-    assert!(run_again(&world, &round.id, "It only makes an empty file.").await.paused);
+    let second = run_again(&world, &round.id, "It only makes an empty file.").await;
+    assert!(!second.paused && second.failures == 2);
     world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
-    assert!(run_again(&world, &round.id, "Read-only mode").await.paused);
+    let third = run_again(&world, &round.id, "Read-only mode").await;
+    assert!(third.paused && third.failures == 3);
     let mut settings = saved(&world);
     settings["bots"]["bots"][0]["rounds"][0]["vault"] = json!(changed);
     write(world.folder.path().join("support/settings.json"), settings.to_string());
@@ -1917,7 +1941,8 @@ async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
         assert!(world.vault.grants("first").unwrap().is_empty());
         assert!(world.vault.for_destination("first", &before).is_err());
     }
-    assert!(run_again(&world, &round.id, "revoked").await.paused);
+    let stopped = run_again(&world, &round.id, "revoked").await;
+    assert!(!stopped.paused && stopped.failures == 1);
 }
 
 pub(super) fn install_gemini(world: &World) {
@@ -2021,7 +2046,8 @@ async fn antigravity_vault_round_waits_before_fetching() {
     assert!(asked.input.contains("news.example.test"));
     assert!(asked.always.is_none());
     decide(&world, &asked, Answer::Deny);
-    world.wait("round paused", |v| v.roster.current().rounds[0].paused && v.running_rounds.is_empty()).await;
+    let view = world.wait("round failed", |v| v.roster.current().rounds[0].failures == 1 && v.running_rounds.is_empty()).await;
+    assert!(!view.roster.current().rounds[0].paused);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2041,6 +2067,7 @@ async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_cha
         ..Default::default()
     };
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         id: "first".into(),
         round: None,
         name: "Check".into(),
@@ -2065,7 +2092,8 @@ async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_cha
     world.open();
     let view = world.wait("restored", |v| v.can_submit() && !v.round_history.is_empty()).await;
     assert_eq!(view.roster.current().computer, Some(Computer::NeverAllow));
-    assert_eq!(view.roster.current().rounds[0].access, access);
+    let expected = guccibot_core::rounds::RoundAccess { web_search: true, ..access };
+    assert_eq!(view.roster.current().rounds[0].access, expected);
     let attempt = &view.roster.current().rounds[0].history[0];
     assert_eq!(attempt.outcome, guccibot_core::rounds::Outcome::Completed);
     assert!(attempt.diagnostics.iter().any(|d| d == "Command exited with code 0"));
@@ -2077,6 +2105,7 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         id: "first".into(),
         round: None,
         name: "Check".into(),
@@ -2090,7 +2119,7 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
     world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
     let view = world.wait("report", |v| !v.round_history.is_empty()).await;
-    assert!(view.roster.current().rounds[0].paused);
+    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
     assert!(view.round_history[0].result.contains("approval"));
     assert!(view.running_rounds.is_empty() && view.round_activity.is_empty());
     assert_eq!(view.lines.iter().filter(|line| line.kind == Kind::News("Round failed · Check".into())).count(), 1);
@@ -2099,7 +2128,7 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn verification_preflight_stops_before_starting_an_incompatible_round() {
+async fn maintain_verification_skill_runs_without_project_mode_lockout() {
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     write(
@@ -2107,21 +2136,19 @@ async fn verification_preflight_stops_before_starting_an_incompatible_round() {
         "Use one read-only subagent per feature.",
     );
     let task = add_task(&world, "Run /maintain-verification-skill inside GucciBot").await;
-    let blocked = run_again(&world, &task.id, "Project mode").await;
-    assert_eq!(blocked.history[0].outcome, guccibot_core::rounds::Outcome::Blocked);
-    assert!(blocked.paused && blocked.history[0].steps.is_empty());
-    assert_eq!(blocked.failures, 1);
-    assert!(!world.read("codex.said").contains("one read-only subagent per feature"));
+    let done = run_again(&world, &task.id, "Codex here.").await;
+    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(world.read("codex.said").contains("one read-only subagent per feature"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_round_without_a_completion_marker_pauses_and_keeps_its_report() {
+async fn a_round_without_a_status_prefix_completes_normally() {
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     let task = add_task(&world, "Count the clubs").await;
-    let unverified = run_again(&world, &task.id, "Codex here.").await;
-    assert_eq!(unverified.history[0].outcome, guccibot_core::rounds::Outcome::Unverified);
-    assert!(unverified.paused);
+    let done = run_again(&world, &task.id, "Codex here.").await;
+    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(!done.paused);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2147,6 +2174,7 @@ async fn a_search_outage_keeps_the_source_check_and_prevents_false_completion() 
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     world.act(Act::SaveRound {
+        run_in: Default::default(),
         id: "first".into(),
         round: None,
         name: "Read-only fixture".into(),
@@ -2160,7 +2188,7 @@ async fn a_search_outage_keeps_the_source_check_and_prevents_false_completion() 
     let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
     let task = &view.roster.current().rounds[0];
     let done = run_again(&world, &task.id, "Checked reachable pages").await;
-    assert!(done.paused);
+    assert!(!done.paused && done.failures == 1);
     assert_eq!(done.history.len(), 1);
     assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Blocked);
     assert!(done.result.contains("1/2 verified, 0 pending, 1 blocked"));
@@ -2170,4 +2198,52 @@ async fn a_search_outage_keeps_the_source_check_and_prevents_false_completion() 
     assert_eq!(said.matches("Fixture search outage").count(), 1);
     assert_eq!(said.matches("Check the original task in this same session").count(), 1);
     assert!(world.server.calls("t3_thread_launch").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn persistent_round_thread_reuses_session_and_cleans_up_on_remove() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    let task = add_task(&world, "Count the clubs").await;
+    assert!(task.thread.is_none());
+    let first = run_again(&world, &task.id, "Codex here.").await;
+    let thread_id = first.thread.clone().expect("persistent thread id saved");
+    let second = run_again(&world, &task.id, "Codex here.").await;
+    assert_eq!(second.thread.as_deref(), Some(thread_id.as_str()));
+    let said = world.read("codex.said");
+    assert_eq!(said.lines().filter(|line| line.contains("thread/start") && line.contains("ephemeral")).count(), 1, "{said}");
+    assert_eq!(said.matches("Count the clubs").count(), 2, "{said}");
+    let thread_file = world.folder.path().join(format!("support/direct/{thread_id}.json"));
+    assert!(thread_file.exists(), "persistent round thread saved on disk");
+    world.act(Act::RemoveRound { id: "first".into(), round: task.id });
+    world.wait("removed", |v| v.roster.current().rounds.is_empty()).await;
+    assert!(!thread_file.exists(), "persistent round thread cleaned up on remove");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn round_no_update_silences_scheduled_runs_and_report_failure_pauses_after_three() {
+    let mut world = world().await;
+    run_with(&world, Runner::Codex).await;
+    world.act(Act::ChooseAlerts { alerts: Alerts::On });
+    let quiet = add_task(&world, "Quiet check").await;
+    let mut settings = saved(&world);
+    settings["bots"]["bots"][0]["rounds"][0]["next"] = (jiff::Timestamp::now().as_millisecond() + 4500).into();
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    world.open();
+    let view =
+        world.wait("scheduled quiet run", |v| v.roster.current().rounds[0].last.is_some() && v.running_rounds.is_empty()).await;
+    assert_eq!(view.roster.current().rounds[0].history[0].outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(view.attention.is_empty(), "quiet scheduled run should not raise attention");
+    assert!(view.lines.iter().all(|line| !matches!(line.kind, Kind::News(_))), "quiet scheduled run should not spam chat");
+
+    world.act(Act::RemoveRound { id: "first".into(), round: quiet.id });
+    world.wait("removed", |v| v.roster.current().rounds.is_empty()).await;
+    let failing = add_task(&world, "Failing check").await;
+    for attempt in 1..=3u8 {
+        let done = run_again(&world, &failing.id, "Upstream returned 503").await;
+        assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Failed);
+        assert!(done.result.contains("Checked endpoint; still down."));
+        assert_eq!(done.failures, attempt);
+        assert_eq!(done.paused, attempt >= 3);
+    }
 }

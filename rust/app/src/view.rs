@@ -570,6 +570,17 @@ impl View {
         activity
     }
 
+    fn is_waiting(&self, bot: &Profile) -> bool {
+        if self.activity_of(bot) == Some(Activity::Waiting) {
+            return true;
+        }
+        #[cfg(feature = "direct")]
+        if self.agents.approvals.iter().any(|approval| approval.title == bot.name) {
+            return true;
+        }
+        false
+    }
+
     /// Puts a bot's conversation in the window, unless the user has moved on to another one.
     pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
         match &mut self.glance {
@@ -743,6 +754,7 @@ pub struct RoundReport {
 #[derive(Serialize)]
 struct Bot<'a> {
     computer: Option<guccibot_core::permissions::Computer>,
+    folders: &'a [String],
     id: &'a str,
     name: &'a str,
     tag: &'a Tag,
@@ -750,6 +762,7 @@ struct Bot<'a> {
     voice: &'a str,
     /// None follows everyone's speed.
     speed: Option<Speed>,
+    reasoning: Option<&'a str>,
     #[serde(flatten)]
     appearance: Appearance,
     icon: Option<u64>,
@@ -796,6 +809,7 @@ impl Serialize for View {
                 job: &it.job,
                 voice: &it.voice,
                 speed: it.speed,
+                reasoning: it.reasoning.as_deref(),
                 appearance: it.appearance(),
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
@@ -803,12 +817,14 @@ impl Serialize for View {
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 computer: it.computer,
+                folders: &it.folders,
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 52 } else { 49 })?;
+        let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -826,6 +842,7 @@ impl Serialize for View {
         view.serialize_field("roundHistory", &self.round_history)?;
         view.serialize_field("runningRounds", &self.running_rounds)?;
         view.serialize_field("roundActivity", &self.round_activity)?;
+        view.serialize_field("waiting", &waiting)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("groups", self.roster.groups())?;
         view.serialize_field("current", &self.roster.current().id)?;
@@ -881,6 +898,8 @@ pub enum Act {
     SaveRound {
         #[serde(default)]
         access: guccibot_core::rounds::RoundAccess,
+        #[serde(default, rename = "runIn", alias = "run_in")]
+        run_in: guccibot_core::rounds::RunPlace,
         id: String,
         round: Option<String>,
         name: String,
@@ -1053,6 +1072,17 @@ pub enum Act {
     UseOriginalIcon,
     ChooseModel {
         id: String,
+    },
+    ChooseReasoning {
+        reasoning: Option<String>,
+    },
+    AddBotFolder {
+        id: String,
+        folder: String,
+    },
+    RemoveBotFolder {
+        id: String,
+        folder: String,
     },
     ChooseVoice {
         name: String,
@@ -1452,5 +1482,32 @@ mod tests {
         assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseAlerts { alerts: Alerts::Quiet });
         assert_eq!(serde_json::from_value::<Act>(json!({"do":"look", "on":true})).unwrap(), Act::Look { on: true });
         assert_eq!(json!(three().3)["alerts"], "on");
+    }
+
+    #[test]
+    fn waiting_lists_bots_with_pending_prompts() {
+        let (max, chef, _, mut view) = three();
+        assert_eq!(json!(view)["waiting"], json!([]));
+        view.secret =
+            Some(SecretAsked { bot: chef.clone(), name: SecretName::parse("API_KEY").unwrap(), why: "Needed for round".into() });
+        assert_eq!(json!(view)["waiting"], json!([chef]));
+        view.activity.insert(max.clone(), Activity::Waiting);
+        assert_eq!(json!(view)["waiting"], json!([max, chef]));
+        #[cfg(feature = "direct")]
+        {
+            view.secret = None;
+            view.activity.clear();
+            view.agents.approvals.push(Approval {
+                thread: "t1".into(),
+                title: "Chef".into(),
+                request: "r1".into(),
+                tool: "Bash".into(),
+                input: "echo hi".into(),
+                about: None,
+                note: None,
+                always: None,
+            });
+            assert_eq!(json!(view)["waiting"], json!([chef]));
+        }
     }
 }

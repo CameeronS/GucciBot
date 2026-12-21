@@ -70,6 +70,7 @@ async fn live_gemini() {
             tools: Some(tools.clone()),
             is_task: false,
             task_web_search: false,
+            workspace: Default::default(),
         })
     };
     let mut first = open(None).await.unwrap();
