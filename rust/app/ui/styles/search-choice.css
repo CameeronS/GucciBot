@@ -1,29 +1,26 @@
+/* A choice with a search field, drawn like the command palette. */
 .search-choice { display: block; min-width: 0; max-width: 100%; }
 .settings .search-choice { max-width: 62%; }
 .search-choice button.choice {
-  width: 100%; max-width: 100%; min-height: 32px; margin: 0; padding: 5px 7px 5px 10px;
-  justify-content: space-between; gap: 10px; color: var(--text); background: var(--box);
-  border: 1px solid var(--card-edge); border-radius: 8px;
+  width: 100%; max-width: 100%; min-height: 28px; margin: 0; padding: 0 6px 0 11px; justify-content: space-between; gap: 8px;
+  font-weight: 500; color: var(--text); background: var(--push); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);
 }
-.search-choice .choice i { background: none; color: var(--quiet); }
-.search-choice .choice:enabled:hover { border-color: var(--ring); }
-.search-choice .choice[aria-expanded=true] { border-color: var(--accent); }
-.search-choice .choice:focus-visible {
-  outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring);
-}
+.search-choice button.choice:is(:enabled:hover, [aria-expanded=true]) { background: light-dark(#f6f6f7, #323339); }
+.search-choice .choice[aria-expanded=true] { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+.search-choice .choice:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .search-choice .choice:disabled { opacity: .55; }
-.choice-placeholder { color: var(--quiet); }
+.choice-placeholder { color: var(--side-text); }
 
 ui-combobox-content {
-  width: max(310px, var(--anchor-width)); max-width: calc(100vw - 16px);
-  max-height: min(320px, var(--available-height)); overflow: hidden;
-  background: var(--popover); color: var(--text); border-radius: 13px; padding: 0; border: 0;
-  box-shadow: 0 0 0 1px var(--card-edge), 0 8px 26px #0003;
-  font-size: 13px; font-weight: 400; line-height: 18px;
+  width: max(300px, var(--anchor-width)); max-width: calc(100vw - 16px);
+  max-height: min(340px, var(--available-height)); overflow: hidden;
+  background: var(--popover); color: var(--text); border-radius: var(--r-m); padding: 0; border: 0;
+  box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3);
+  font-size: 13px; font-weight: 400; line-height: 18px; text-align: left;
 }
 ui-combobox-content:not([hidden]) { display: flex; flex-direction: column; }
 .choice-search {
-  display: flex; align-items: center; flex: none; gap: 8px; padding: 11px 14px;
+  display: flex; align-items: center; flex: none; gap: 9px; padding: 10px 13px;
   color: var(--quiet); border-bottom: 1px solid var(--line); cursor: text;
 }
 .choice-search:focus-within .icon { color: var(--accent); }
@@ -32,17 +29,28 @@ ui-combobox-content:not([hidden]) { display: flex; flex-direction: column; }
   border: 0; outline: none; box-shadow: none; cursor: text; -webkit-user-select: text; user-select: text;
 }
 .choice-search input::placeholder { color: var(--quiet); }
+.choice-search input::-webkit-search-cancel-button { display: none; }
 ui-combobox-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 5px; }
 ui-combobox-item:not([hidden]) {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  gap: 2px 8px; padding: 8px 10px; scroll-margin: 5px; border-radius: 8px;
+  gap: 1px 12px; min-height: 32px; padding: 6px 9px; scroll-margin: 5px; border-radius: 7px;
   font-weight: 500; overflow-wrap: anywhere;
 }
 .choice-detail {
   grid-column: 1; color: var(--quiet); font-size: 12px; line-height: 16px; font-weight: 400;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-ui-combobox-empty:not(:empty) { padding: 18px 12px 10px; text-align: center; color: var(--quiet); }
+ui-combobox-empty:not(:empty) { padding: 22px 12px 14px; text-align: center; color: var(--quiet); }
 ui-combobox-item[data-highlighted] { background: var(--selected); }
 ui-combobox-item[data-highlighted] .choice-detail { color: var(--side-text); }
 ui-combobox-item-indicator { grid-area: 1 / 2; color: var(--accent); }
+/* With details the mark is for the whole row. */
+ui-combobox-item:has(.choice-detail) ui-combobox-item-indicator { grid-row: 1 / 3; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .search-choice button.choice { transition: background-color var(--fast), box-shadow var(--fast); }
+  ui-combobox-content[data-open] { transform-origin: var(--transform-origin); animation: choice-in .16s var(--out); }
+  @keyframes choice-in { from { opacity: 0; scale: .96; translate: 0 -4px; } }
+  ui-combobox-content[data-open][data-side="top"] { animation-name: choice-up; }
+  @keyframes choice-up { from { opacity: 0; scale: .96; translate: 0 4px; } }
+}

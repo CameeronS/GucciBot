@@ -1,93 +1,120 @@
+/* App settings and the panel of a bot: their frame, head and tabs, and the form that every section uses. */
+
 .preferences .tool[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .conversation[inert]:has(~ .panel-backdrop) { visibility: visible; }
-.panel-backdrop { position: absolute; inset: 0; background: light-dark(#101d3438, #05070c88); }
+.panel-backdrop { position: absolute; inset: 0; background: light-dark(rgb(15 16 20 / .2), rgb(0 0 0 / .5)); }
 .bot-panel, .app-settings {
   position: absolute; inset: 0; display: flex; flex-direction: column; container-type: inline-size;
   background: var(--panel); --mark: var(--quiet);
 }
 .bot-panel { left: auto; width: var(--bot-panel-width); }
-.split .bot-panel { position: relative; flex: none; border-left: 1px solid var(--line); }
-.panel-backdrop + .bot-panel { box-shadow: -1px 0 var(--line), -10px 0 36px #07112824; }
+.split .bot-panel { position: relative; flex: none; box-shadow: -1px 0 var(--line); }
+.panel-backdrop + .bot-panel { box-shadow: -1px 0 var(--line), var(--lift-3); }
 :is(.bot-panel, .app-settings) > :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
-.call-scope { font-size: 12px; color: var(--quiet); padding-top: 6px; overflow-wrap: anywhere; }
-.settings-head, .preferences-page, .settings > .notice { width: min(100% - 32px, 680px); margin-inline: auto; }
-.settings-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; padding-top: 12px; gap: 10px; }
-.settings-head .tool { width: 32px; height: 32px; }
-.settings-head h2 { flex: 1; min-width: 0; outline: none; font: 650 18px/30px var(--font); letter-spacing: -.35px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The head and tabs */
+
+.settings-head, .preferences-page, .settings > .notice { width: min(100% - 32px, 640px); margin-inline: auto; }
+.settings-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 0 10px; }
+.settings-head h2 { flex: 1; min-width: 0; outline: none; font: 600 18px/32px var(--font); letter-spacing: -.02em; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-head .search-choice { flex: none; }
-.settings-head .search-choice button.choice { max-width: none; }
-.settings-tabs { position: relative; display: flex; width: 100%; justify-content: space-between; gap: 2px; padding: 3px; border-radius: 12px; background: var(--hover); }
+.settings-head > .tool { margin-right: -8px; }
+.settings-tabs { position: relative; display: flex; width: 100%; gap: 2px; margin-top: 2px; padding: 3px; border-radius: 10px; background: var(--hover); }
 .settings-tabs label, .segments label { position: relative; display: grid; }
 .settings-tabs input, .segments input { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; }
-.settings-tabs span, .segments span { display: flex; justify-content: center; align-items: center; white-space: nowrap; color: var(--quiet); font-weight: 550; }
+.settings-tabs span, .segments span { display: flex; justify-content: center; align-items: center; white-space: nowrap; color: var(--quiet); font-weight: 500; }
 .settings-tabs label { flex: 1 0 auto; z-index: 1; }
-.settings-tabs > .glide { border-radius: 9px; }
-.settings-tabs span { flex-direction: column; gap: 3px; padding: 6px 4px; border-radius: 9px; font-size: 12px; line-height: 16px; }
-.settings-tabs .icon { width: 20px; height: 20px; }
-.settings-tabs :checked + span { color: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .bot-panel { animation: panel-enter 160ms ease-out; }
-  .settings-tabs span { transition: color .15s, background-color .15s; }
-  .settings-tabs label:is(:hover, :focus-within) .icon, .bot-settings:hover .icon { animation: icon-pop 260ms ease-out; }
-}
-@keyframes panel-enter { from { opacity: 0; translate: 12px 0; } }
-@media (forced-colors: active) { .settings-tabs :checked + span { outline: 2px solid Highlight; } }
+.settings-tabs > .glide { border-radius: 7px; }
+.settings-tabs span { gap: 6px; height: 28px; padding: 0 6px; border-radius: 7px; font-size: 12.5px; }
+.settings-tabs :checked + span { color: var(--text); }
+.settings-tabs :checked + span .icon { color: var(--accent); }
 .settings-tabs label:hover :not(:checked) + span, .segments label:hover :enabled:not(:checked) + span { color: var(--text); }
-.settings-tabs :focus-visible + span, .segments :focus-visible + span { outline: 3px solid var(--ring); }
-.settings > .notice { margin-top: 12px; --mark: var(--panel); }
-.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 16px 0 28px; }
-.settings-columns, .settings-column { display: grid; align-content: start; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-@container (min-width: 860px) {
-  .app-settings :is(.settings-head, .preferences-page, .notice) { width: min(100% - 56px, 1080px); }
-  .app-settings .settings-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.settings-tabs :focus-visible + span, .segments :focus-visible + span { outline: 2px solid var(--ring); }
+.call-scope { width: 100%; font-size: 12px; line-height: 17px; color: var(--quiet); overflow-wrap: anywhere; }
+.settings > .notice { margin-block: 2px 8px; --mark: var(--panel); }
+
+/* What scrolls fades out under the head. */
+.settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.settings .scroll::before {
+  content: ""; position: sticky; z-index: 2; top: 0; display: block; height: 14px; margin-bottom: -14px; pointer-events: none;
+  background: linear-gradient(var(--panel), transparent);
 }
-.settings-column > *, .settings .vault { border-radius: 13px; background: var(--card); border: 1px solid var(--card-edge); padding: 0 16px 3px; box-shadow: 0 1px 2px #17294b06; overflow-wrap: anywhere; }
-.settings h3 { scroll-margin-top: 12px; border-radius: 6px; display: flex; align-items: center; gap: 9px; font-size: 15px; line-height: 20px; letter-spacing: -.2px; font-weight: 650; padding: 14px 0 5px; }
-.settings h3 > .icon { width: 28px; height: 28px; padding: 4px; border-radius: 8px; color: var(--accent); background: var(--selected); }
-.settings-column > :nth-child(2) h3 > .icon { color: light-dark(#7053c7, #c0aaff); background: light-dark(#f0ebff, #403458); }
-.settings-column > :nth-child(3) h3 > .icon { color: light-dark(#087968, #76dac9); background: light-dark(#dcf6ef, #1d433f); }
-.settings .row { margin: 0; min-height: 46px; padding-block: 9px; font-weight: 500; line-height: 19px; gap: 12px; }
-.settings .row > span:first-child { flex-shrink: 1; }
-.settings .row:has(small) { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
-.settings .row:has(small) > span { display: contents; }
-.settings .row small { grid-area: 2 / 1 / 3 / 3; }
-.settings .row:has(small) > :last-child { grid-area: 1 / 2; justify-self: end; }
-.settings .row.about, .settings .row small { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--quiet); text-wrap: pretty; }
-.settings .row.about { min-height: 0; border-top: 0; padding: 0 0 12px; margin-top: -3px; }
+.preferences-page { padding: 14px 0 32px; }
+
+/* Where there's room, the sections are also in a list next to them. */
+.section-list { display: none; }
+@container (min-width: 760px) {
+  .app-settings :is(.settings-head, .preferences-page, .notice) { width: min(100% - 64px, 872px); }
+  .app-settings .settings-head { padding-top: 24px; }
+  .app-settings .settings-head h2 { font-size: 22px; }
+  .app-settings .settings-head .search-choice { display: none; }
+  .app-settings .preferences-page { display: grid; grid-template-columns: 184px minmax(0, 640px); justify-content: space-between; column-gap: 32px; }
+  .section-list { position: sticky; top: 14px; align-self: start; display: grid; gap: 2px; margin: -6px 0 0 -10px; }
+}
+.section-list button { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: var(--r-s); font-weight: 500; color: var(--tool); }
+.section-list button:hover { color: var(--text); }
+.section-list button:not([aria-current]):hover { background: var(--hover); }
+.section-list [aria-current] { color: var(--strong); }
+.section-list [aria-current] .icon { color: var(--accent); }
+
+/* Sections: a title, and a card with a row for each setting */
+
+.settings-column { display: grid; align-content: start; gap: 26px; grid-template-columns: minmax(0, 1fr); }
+.settings h3 { scroll-margin-top: 16px; width: fit-content; border-radius: 4px; outline-offset: 4px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; letter-spacing: -.01em; font-weight: 600; color: var(--strong); }
+.settings h3 > .icon { color: var(--accent); }
+.settings-column h3:has(+ :is(.settings-card, section)) { margin: 0 2px 9px; }
+.settings-card, .mail-settings > section, .settings .vault {
+  border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); padding: 0 16px; overflow-wrap: anywhere;
+}
+.settings-card:not(.row), .mail-settings > section { display: flow-root; }
+.settings .row { margin: 0; min-height: 48px; padding-block: 9px; font-weight: 500; line-height: 18px; gap: 16px; }
+.settings .row > span:first-child { flex: 1 1 auto; min-width: 0; }
+.settings .row small { display: block; margin-top: 2px; }
+.settings .row > .tool { margin-right: -9px; }
+.settings :is(.row.about, .row small, .computer-help) { font-size: 12px; line-height: 17px; font-weight: 400; color: var(--quiet); text-wrap: pretty; }
+/* What a row needs to say more about follows it without a line. */
+.settings :is(.row.about, .computer-help) { min-height: 0; border-top: 0; padding: 0 0 13px; margin-top: -4px; }
 .settings .row[role="alert"] { color: var(--danger); }
-.settings .choice, .settings .push:not(.large) {
-  margin: 0; min-height: 30px; border-radius: 7px; background: var(--box); box-shadow: 0 1px 2px #17294b0a;
-  border: 1px solid var(--card-edge); font-size: 12px; font-weight: 500; color: var(--text); padding: 4px 10px;
+.settings .value { font-weight: 400; color: var(--quiet); text-align: right; font-variant-numeric: tabular-nums; }
+
+.settings .choice {
+  min-height: 28px; max-width: 62%; margin: 0; padding: 0 6px 0 11px; gap: 8px; justify-content: space-between;
+  border-radius: var(--r-s); background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);
 }
-.settings .choice { max-width: 62%; gap: 10px; justify-content: space-between; padding-right: 6px; }
-.settings .choice i { background: none; color: var(--quiet); }
-.settings .choice:hover, .settings .push:enabled:hover, .settings .recorder:hover { border-color: var(--ring); }
-.settings .recorder { max-width: 220px; padding: 3px; border: 1px solid transparent; color: var(--side-text); }
-.settings .keys { flex-wrap: wrap; justify-content: end; }
-.settings kbd { background: var(--panel); border: 1px solid var(--card-edge); box-shadow: 0 1px var(--card-edge); height: 24px; min-width: 24px; }
-.settings .profile { flex-direction: column; gap: 22px; padding-block: 20px; --portrait-gap: 0; }
-.settings-column > section:has(> #settings-apps) { display: grid; grid-template-columns: 1fr auto; align-items: center; padding-block: 4px; }
-.settings #settings-apps { padding: 0; }
-.settings #settings-apps + .row { border: 0; }
-.settings #settings-apps + .row > span:first-child { display: none; }
-.settings #settings-apps ~ .trouble { grid-column: 1 / -1; }
-.profile .appearance { min-width: 0; max-width: 332px; gap: 10px; }
-.profile .shapes label > span { width: min(100%, 34px); height: 32px; }
-.settings form.row:has(> input:not([type])) { flex-wrap: wrap; }
+.settings .choice:hover:not(:has(:disabled)) { background: light-dark(#f6f6f7, #323339); }
+
+/* A field with its label above it */
+.settings form.row:has(> input:not([type])) { flex-wrap: wrap; gap: 7px 8px; }
 .settings form.row > span:first-child { width: 100%; }
-.settings label.row:has(> input:not([type])), .settings .row.tall { flex-direction: column; align-items: stretch; gap: 6px; border: 0; padding: 5px 0 14px; }
-.settings label.row input:not([type]), .settings textarea { flex: none; width: 100%; }
+.settings label.row:has(> input:not([type])), .settings .row.tall { flex-direction: column; align-items: stretch; gap: 7px; padding: 11px 0 13px; }
+.settings label.row:has(> input:not([type])) + .row.tall { border: 0; padding-top: 0; }
+.settings label.row > input:not([type]), .settings textarea { flex: none; width: 100%; }
 .settings .row input:not([type]), .settings textarea {
-  text-align: left; padding: 8px 10px; font-weight: 400; line-height: 20px;
-  background: var(--panel); border: 1px solid var(--card-edge); border-radius: 8px; scrollbar-width: thin;
+  text-align: left; padding: 7px 11px; font-weight: 400; line-height: 20px;
+  background: var(--box); border: 1px solid var(--field-edge); border-radius: 9px; scrollbar-width: thin;
 }
-.settings textarea { min-height: 94px; }
-.settings .row :is(input:not([type]), textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
-.settings .account { flex-wrap: wrap; }
-.settings .account .connected { min-width: 0; }
+.settings textarea { min-height: 76px; }
+.settings .row :is(input:not([type]), textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+
 .settings .credentials { margin: 0; padding: 12px 0 16px; }
 .settings .credentials > div, .settings .provider-error { flex-wrap: wrap; gap: 10px; }
-.settings .provider-error { background: color-mix(in srgb, var(--danger) 8%, transparent); margin: 8px 0; padding: 10px; border-radius: 8px; }
+.settings .provider-error { background: color-mix(in oklab, var(--danger) 8%, transparent); margin: 4px 0 14px; padding: 10px 12px; border-radius: 9px; }
 .settings .provider-error > span { flex: 1; }
-.settings .playback-note { margin-inline: 0; }
-.settings .connected { color: light-dark(#08744d, #6bdaa8); font-size: 12px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bot-panel { animation: panel-in var(--mid) var(--out); }
+  .split .bot-panel { animation-name: panel-beside; }
+  .app-settings, .panel-backdrop { animation: fade var(--mid) var(--out); }
+  .settings .scroll > .preferences-page { animation: page-in .3s var(--out); }
+  .settings-tabs span, .section-list button { transition: color var(--fast), background-color var(--fast); }
+  .settings-tabs :checked + span .icon, .settings h3:focus > .icon { animation: icon-pop .32s var(--out); }
+  .settings .choice { transition: background-color var(--fast); }
+  .settings .row :is(input:not([type]), textarea) { transition: border-color var(--fast), box-shadow var(--fast); }
+  @keyframes panel-in { from { opacity: 0; translate: 32px 0; } }
+  @keyframes panel-beside { from { opacity: 0; translate: 12px 0; } }
+  @keyframes page-in { from { opacity: 0; translate: 0 6px; } }
+}
+@media (forced-colors: active) {
+  .settings-tabs :checked + span { outline: 2px solid Highlight; }
+  .section-list [aria-current] { text-decoration: underline; }
+}

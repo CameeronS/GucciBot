@@ -27,13 +27,13 @@ export function SkillConnections({ bot, runner, team, onClose }) {
   const warning = error && html`<div class="row trouble" role="alert"><span>${error}</span><button class="link" onClick=${() => refresh()}>Retry</button></div>`;
   return html`
     <section>
-      <h3 id="settings-apps" tabindex="-1"><${Icon} name="task" size=${13} />Skills</h3>
-      <div class="row">
+      <h3 id="settings-apps" tabindex="-1"><${Icon} name="skills" size=${13} />Skills</h3>
+      <div class="row settings-card">
         <span>Skills for ${bot.name}</span>
         ${list && html`<button class="push" aria-haspopup="dialog" disabled=${busy} onClick=${() => { show(true); refresh(); }}>
-          ${list.enabled.length} connected <${Icon} name="chevron" size=${12} />
+          ${list.enabled.length} connected<${Icon} name="chevron" size=${11} />
         </button>`}
-        ${!list && busy && html`<span role="status">Loading skills…</span>`}
+        ${!list && busy && html`<span class="value" role="status">Loading skills…</span>`}
       </div>
       ${!open && warning}
       ${open && html`<${Manager} bot=${bot} list=${list} busy=${busy} refresh=${refresh} warning=${warning} close=${() => show(false)} />`}
@@ -63,7 +63,7 @@ function Manager({ bot, list, busy, refresh, warning, close }) {
       <div class="skill-title">
         <strong>Skills</strong>
         <button class="link" disabled=${busy} onClick=${() => refresh("import")}>Import SKILL.md…</button>
-        <button aria-label="Close Skills" onClick=${close}><${Icon} name="close" size=${17} /></button>
+        <button class="tool" aria-label="Close Skills" onClick=${close}><${Icon} name="cross" size=${13} /></button>
       </div>
       ${!empty && html`<div class="skill-tools">
         <div class="segments" role="radiogroup" aria-label="Filter skills">
@@ -71,9 +71,10 @@ function Manager({ bot, list, busy, refresh, warning, close }) {
             <label><input type="radio" name="skill-scope" checked=${scope === item} onChange=${() => setScope(item)} /><span>${item}</span></label>`)}
           <${Glide} to=":checked + span" />
         </div>
-        <button class="skill-create" aria-expanded=${creating} onClick=${() => setCreating(!creating)}>How to create</button>
+        <button class="push" aria-expanded=${creating} onClick=${() => setCreating(!creating)}>How to create</button>
       </div>
-      <div class="row skill-filter">
+      <div class="skill-filter">
+        <${Icon} name="search" size=${13} />
         <input ref=${search} aria-label="Search skills" placeholder="Search skills by name or description" value=${filter}
           onInput=${(event) => setFilter(event.target.value)} />
         ${filter && html`<button class="link" onClick=${() => { setFilter(""); search.current.focus(); }}>Clear</button>`}
@@ -83,7 +84,7 @@ function Manager({ bot, list, busy, refresh, warning, close }) {
         ${(owned.length || empty) ? html`
           <h4>Only ${bot.name}</h4>
         ` : null}
-        ${(creating || empty) && html`<p class="skill-help">Ask ${bot.name} in chat to save a workflow as a skill. Review the instructions and choose Approve. Type / in chat or a Round to run it.</p>`}
+        ${(creating || empty) && html`<p class="skill-help"><${Icon} name="info" size=${12} /><span>Ask ${bot.name} in chat to save a workflow as a skill. Review the instructions and choose Approve. Type / in chat or a Round to run it.</span></p>`}
         ${owned.map(({ skill }) => row(skill, true))}
         ${(shared.length || (empty && scope === "All")) ? html`
           <h4>Private skills · Switches apply only to ${bot.name}</h4>
