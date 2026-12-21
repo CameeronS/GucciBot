@@ -20,6 +20,9 @@ pub(super) const LIST_BOTS: &str = "list_bots";
 pub(super) const READ_BOT: &str = "read_bot";
 pub(super) const LIST_MODELS: &str = "list_models";
 pub(super) const CREATE_BOT: &str = "create_bot";
+pub(super) const SAVE_NOTE: &str = "save_note";
+pub(super) const FIND_NOTES: &str = "find_notes";
+pub(super) const REMOVE_NOTE: &str = "remove_note";
 
 /// T3 Code's own tools, for a bot that runs outside it. Calls go over GucciBot's connection, so the bot's agent never
 /// gets the key to it.
@@ -38,6 +41,7 @@ impl Tools for T3Tools {
     fn list(&self) -> Vec<Tool> {
         let mut tools = self.t3_code();
         tools.push(secrets::command_tool());
+        tools.extend(note_tools());
         if self.has_skills {
             tools.push(skill_tool());
         }
@@ -57,6 +61,12 @@ impl Tools for T3Tools {
             let direct = || self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is quitting."));
             if name == secrets::COMMAND {
                 return direct()?.run_command(&self.thread, arguments).await;
+            }
+            match name {
+                SAVE_NOTE => return direct()?.note_save(&self.thread, &arguments),
+                FIND_NOTES => return direct()?.note_find(&self.thread, &arguments),
+                REMOVE_NOTE => return direct()?.note_remove(&self.thread, &arguments),
+                _ => {}
             }
             if name == USE_SKILL && self.has_skills {
                 return direct()?.use_skill(&self.thread, &arguments).await;
@@ -106,6 +116,50 @@ fn skill_tool() -> Tool {
         },
     });
     Tool { spec, is_usual: true }
+}
+
+pub(super) fn note_tools() -> Vec<Tool> {
+    let save_note = json!({
+        "name": SAVE_NOTE,
+        "description": "Saves a durable note to this bot's Notebook. If `topic` matches an existing note (case-insensitively), updates that note in place; otherwise appends a new note.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Note body (non-empty, up to 4096 bytes)."},
+                "topic": {"type": "string", "description": "Optional topic (up to 80 chars). Upserts by topic when given."},
+                "labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional labels (up to 10, each up to 80 chars).",
+                },
+            },
+            "required": ["text"],
+        },
+    });
+    let find_notes = json!({
+        "name": FIND_NOTES,
+        "description": "Searches this bot's Notebook, returning newest notes first.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Optional substring match against topic, text, or labels."},
+                "label": {"type": "string", "description": "Optional case-insensitive exact label filter."},
+                "limit": {"type": "integer", "description": "Optional max results (default 20, max 50)."},
+            },
+        },
+    });
+    let remove_note = json!({
+        "name": REMOVE_NOTE,
+        "description": "Removes a note from this bot's Notebook by id or topic.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "note": {"type": "string", "description": "The note's id or topic."},
+            },
+            "required": ["note"],
+        },
+    });
+    [save_note, find_notes, remove_note].into_iter().map(|spec| Tool { spec, is_usual: true }).collect()
 }
 
 pub(super) fn fleet_read_tools() -> Vec<Tool> {

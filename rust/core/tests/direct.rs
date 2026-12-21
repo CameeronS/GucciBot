@@ -647,10 +647,20 @@ async fn a_bot_has_the_tools_of_t3_code_as_they_are() {
     let mut setup = Setup::usual();
     setup.direct.use_connection(Some(server.connection()));
     let (_, program) = setup.busy().await;
-    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue", "run_command"]);
+    assert_eq!(names(&program), ["t3_thread_launch", "t3_queue", "run_command", "save_note", "find_notes", "remove_note"]);
     let tools = program.opening.tools.as_ref().unwrap();
     let listed: Vec<_> = tools.list().into_iter().map(|tool| (tool.is_usual, tool.spec["_meta"].clone())).collect();
-    assert_eq!(listed, [(true, Value::Null), (false, json!({"kept": true})), (true, Value::Null)]);
+    assert_eq!(
+        listed,
+        [
+            (true, Value::Null),
+            (false, json!({"kept": true})),
+            (true, Value::Null),
+            (true, Value::Null),
+            (true, Value::Null),
+            (true, Value::Null),
+        ]
+    );
 
     let arguments = json!({"projectId": "web", "title": "Fix it", "message": "Please"});
     let result = tools.call("t3_thread_launch", arguments.clone()).await.unwrap();
@@ -668,7 +678,7 @@ async fn a_bot_gets_the_tools_once_t3_code_is_there() {
     let server = t3_code_with_tools(is_open.clone()).await;
     let mut setup = Setup::usual();
     let (started, mut program) = setup.busy().await;
-    assert_eq!(names(&program), ["t3_code", "run_command"]);
+    assert_eq!(names(&program), ["t3_code", "run_command", "save_note", "find_notes", "remove_note"]);
     program.says(Happening::Finished(Ending::Completed));
     until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
     assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty), "nothing to look for without a connection");
@@ -748,7 +758,7 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
     let mut setup = Setup::usual();
     let (_, program) = setup.busy().await;
     let tools = program.opening.tools.as_ref().unwrap();
-    assert_eq!(names(&program), ["t3_code", "run_command"]);
+    assert_eq!(names(&program), ["t3_code", "run_command", "save_note", "find_notes", "remove_note"]);
     let error = tools.call("t3_code", json!({})).await.unwrap_err();
     assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
 
@@ -1073,7 +1083,10 @@ async fn a_task_has_its_own_history_and_no_chat_or_t3_tools() {
     assert!(setup.direct.working_folders().is_empty());
     assert_eq!(task.opening.model, model("opus"));
     assert!(!task.opening.is_resuming);
-    assert_eq!(names(&task), ["round_progress", "round_no_update", "round_report_failure", "run_command"]);
+    assert_eq!(
+        names(&task),
+        ["round_progress", "round_no_update", "round_report_failure", "save_note", "find_notes", "remove_note", "run_command"]
+    );
     assert_eq!(task.next().await, say("Check it"));
     task.text("a", "One");
     task.text("a", " piece.");
@@ -1619,7 +1632,19 @@ async fn a_round_has_only_the_threads_access_the_user_gave_it() {
         let (program, result) = round(&mut setup, threads).await;
         assert_eq!(
             names(&program),
-            [tools, &["round_progress", "round_no_update", "round_report_failure", "run_command"]].concat()
+            [
+                tools,
+                &[
+                    "round_progress",
+                    "round_no_update",
+                    "round_report_failure",
+                    "save_note",
+                    "find_notes",
+                    "remove_note",
+                    "run_command",
+                ],
+            ]
+            .concat()
         );
         let kit = program.opening.tools.as_ref().unwrap();
         assert!(kit.list().iter().all(|tool| tool.spec["inputSchema"]["properties"]["environmentId"].is_null()));
@@ -2259,4 +2284,80 @@ async fn round_tools_expose_only_read_only_fleet_tools_without_t3_connection() {
     agent.text("done", "Checked fleet.");
     agent.says(Happening::Finished(Ending::Completed));
     assert_eq!(result.await.unwrap(), Ok("Checked fleet.".into()));
+}
+
+#[tokio::test]
+async fn note_tools_persist_in_thread_folder_for_chat_without_t3_connection() {
+    let mut setup = Setup::usual();
+    let (_, program) = setup.busy().await;
+    let listed = names(&program);
+    for tool in ["save_note", "find_notes", "remove_note"] {
+        assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
+    }
+    let tools = program.opening.tools.as_ref().unwrap();
+    let saved_text = tools
+        .call("save_note", json!({"topic": "Deploy", "text": "Wait for green CI.", "labels": ["ops", "Ops"]}))
+        .await
+        .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved: guccibot_core::notes::Note = serde_json::from_str(&saved_text).unwrap();
+    assert_eq!(saved.topic.as_deref(), Some("Deploy"));
+    assert_eq!(saved.labels, vec!["ops"]);
+    assert!(setup.project.join("notes.json").exists());
+
+    let found_text = tools.call("find_notes", json!({"query": "green", "label": "OPS"})).await.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let found: Vec<guccibot_core::notes::Note> = serde_json::from_str(&found_text).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, saved.id);
+
+    let removed_text =
+        tools.call("remove_note", json!({"note": "deploy"})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let removed: Value = serde_json::from_str(&removed_text).unwrap();
+    assert_eq!(removed["removed"], true);
+
+    let empty_text = tools.call("find_notes", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let empty: Vec<guccibot_core::notes::Note> = serde_json::from_str(&empty_text).unwrap();
+    assert!(empty.is_empty());
+}
+
+#[tokio::test]
+async fn note_tools_persist_in_thread_folder_for_round_without_t3_connection() {
+    let mut setup = Setup::usual();
+    let (agent, result) = round(&mut setup, Threads::None).await;
+    let listed = names(&agent);
+    for tool in ["save_note", "find_notes", "remove_note"] {
+        assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
+    }
+    let kit = agent.opening.tools.clone().unwrap();
+    let saved_text = kit
+        .call("save_note", json!({"topic": "Audit", "text": "All endpoints healthy.", "labels": ["health"]}))
+        .await
+        .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved: guccibot_core::notes::Note = serde_json::from_str(&saved_text).unwrap();
+    assert!(setup.project.join("notes.json").exists());
+
+    let found_text = kit.call("find_notes", json!({"label": "health", "limit": 5})).await.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let found: Vec<guccibot_core::notes::Note> = serde_json::from_str(&found_text).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, saved.id);
+
+    let removed_text =
+        kit.call("remove_note", json!({"note": saved.id})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let removed: Value = serde_json::from_str(&removed_text).unwrap();
+    assert_eq!(removed["removed"], true);
+
+    agent.text("done", "Updated notebook.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap(), Ok("Updated notebook.".into()));
 }

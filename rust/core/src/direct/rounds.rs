@@ -127,6 +127,7 @@ impl Tools for RoundTools {
         all.into_iter()
             .map(|spec| Tool { spec, is_usual: true })
             .chain(self.has_fleet.then(tools::fleet_read_tools).into_iter().flatten())
+            .chain(tools::note_tools())
             .chain([secrets::command_tool()])
             .chain(self.has_vault.then(secrets::round_tool))
             .chain(self.has_vault.then(secrets::request_secret_tool))
@@ -161,6 +162,7 @@ impl Tools for RoundTools {
                 secrets::TOOL => "Vault command",
                 secrets::REQUEST_SECRET => "Vault secret request",
                 tools::LIST_BOTS | tools::READ_BOT | tools::LIST_MODELS => "Fleet lookup",
+                tools::SAVE_NOTE | tools::FIND_NOTES | tools::REMOVE_NOTE => "Notebook",
                 "review_sources" => "Source review",
                 CONTINUE => "Thread continuation",
                 _ => "Thread lookup",
@@ -174,6 +176,12 @@ impl Tools for RoundTools {
                         tools::LIST_MODELS => return direct.fleet_list_models().await,
                         _ => {}
                     }
+                }
+                match name {
+                    tools::SAVE_NOTE => return direct.note_save(&self.task, &arguments),
+                    tools::FIND_NOTES => return direct.note_find(&self.task, &arguments),
+                    tools::REMOVE_NOTE => return direct.note_remove(&self.task, &arguments),
+                    _ => {}
                 }
                 if name == "review_sources" && self.helpers {
                     use futures_util::{StreamExt, stream};
