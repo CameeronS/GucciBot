@@ -41,7 +41,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     mem,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
     thread,

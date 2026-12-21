@@ -102,6 +102,7 @@ async fn standalone(agent: &dyn Agent, model: &BrainModel, text: String) -> Opti
         tools: None,
         is_task: true,
         task_web_search: false,
+        workspace: Default::default(),
     };
     let mut session = agent.open(opening).await.ok()?;
     session.commands.send(Command::Say { text, images: vec![] }).ok()?;
