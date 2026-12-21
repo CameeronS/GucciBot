@@ -67,7 +67,7 @@ function RunHistory({ history, failures }) {
           <strong class=${["failed", "blocked"].includes(outcome) ? "round-error" : ""}>${outcome}</strong>
           <time>${runTime.format(started)}</time> – <time>${runTime.format(finished)}</time>
         </summary>
-        ${diagnostics?.map((message) => html`<p class="selectable round-error">${message}</p>`)}
+        ${diagnostics?.map((message) => html`<p class="selectable">${message}</p>`)}
         ${report && html`<p class="selectable">${report}</p>`}
         ${checkpoint && html`<p class="selectable"><strong>Checkpoint</strong> · ${checkpoint}</p>`}
         ${!!steps?.length && html`<${Activity} steps=${steps} />`}
@@ -109,7 +109,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
     </div>
     ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
-    ${task && round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
+    ${round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
       : round.last != null && !(task && busy) && html`<div class="round-result">
       <div>Last run <time>${timestamp.format(round.last)}</time>
         ${round.failures > 0 && html`<span class="round-error">Failed runs: ${round.failures}</span>`}</div>
@@ -193,7 +193,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
         </div>
         <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Morning briefing" : "Morning check"} onInput=${field(setName)} required /></label>
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
-          <${SkillInput} value=${task} runner=${runner} onChange=${setTask} />
+          <${SkillInput} value=${task} project=${project} runner=${runner} onChange=${setTask} />
         </div>` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
@@ -225,7 +225,8 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
               ${!validFolder && html`<small class="round-error" role="alert">Enter an absolute path.</small>`}
               <small>Use an existing folder on this computer. Managed commands start here and can still access other folders.</small>
               ${project && html`<label class="round-consent"><input type="checkbox" checked=${access.allowSubagents}
-                onChange=${(event) => updateAccess({ allowSubagents: event.target.checked })} />Allow read-only subagents</label>`}
+                onChange=${(event) => updateAccess({ allowSubagents: event.target.checked })} />Allow read-only subagents</label>
+              ${project && html`<small>Project mode reads matching local skills at run time. Use a trusted folder. Reviewers receive excerpts only and use your provider plan.</small>`}`}
               <label class="round-consent"><input type="checkbox" checked=${access.resume}
                 onChange=${(event) => updateAccess({ resume: event.target.checked })} />Resume from the last partial checkpoint on the next run</label>
               <label class="round-field">Startup retries<span class="round-choice">

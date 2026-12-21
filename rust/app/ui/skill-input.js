@@ -138,8 +138,8 @@ export function useSkills({ field, runner, chat, taskSkill }) {
   };
 }
 
-export function SkillInput({ value, onChange, runner }) {
-  const taskSkill = leadingCommand(value.replace(weeklyRun, ""))?.name.toLowerCase();
+export function SkillInput({ value, onChange, runner, project }) {
+  const taskSkill = /^\s*(?:(?:run|use)\s+)?[/$](?:pstack:)?([\w-]+)(?=\s|$|[.,:;!?])/i.exec(value.replace(weeklyRun, ""))?.[1].toLowerCase();
   const field = useRef(), skills = useSkills({ field, runner, taskSkill });
   return html`<div class="skill-input">
     <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
@@ -147,5 +147,5 @@ export function SkillInput({ value, onChange, runner }) {
       onInput=${(event) => { onChange(event.target.value); skills.onInput(); }} onKeyDown=${skills.onKeyDown} ...${skills.field} />
     ${skills.menu}
   </div>
-  ${skills.missing && html`<small class="round-error" role="status">${skills.missing}</small>`}`;
+  ${skills.missing && html`<small class="round-error" role="status">${skills.missing} ${project && "Project skills are checked in the starting folder when you save."}</small>`}`;
 }
