@@ -57,6 +57,7 @@ use guccibot_core::{
     chat_image::ChatImage,
     client::T3Client,
     connection::T3Connection,
+    environments::Environment,
     label::{self, Label},
     orders::ThreadRef,
     overview::{Contact, Overview},
@@ -287,6 +288,9 @@ impl Bot {
             }
         }
 
+        let environments = saved.environments.unwrap_or_default();
+        view.environments = environments.iter().map(Environment::summary).collect();
+        view.connect_url = saved.connect_url.clone();
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
         let bot = Self { shown: Arc::new(Shown::new(view.clone(), icons)), jobs };
         let (shown, later) = (bot.shown.clone(), bot.jobs.downgrade());
@@ -300,6 +304,8 @@ impl Bot {
                 labels,
                 group: saved.group,
                 ledger,
+                environments,
+                connect_url: saved.connect_url,
                 skills: saved.skills.unwrap_or_default(),
                 others_settings: saved.rest,
                 ..State::new(view)
@@ -504,11 +510,19 @@ struct State {
     hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
     /// What the bots are on all the user's computers, as far as this one knows.
     ledger: Ledger,
+    /// Linked environments for cross-machine sync and remote execution.
+    environments: Vec<Environment>,
+    /// Optional Connect directory URL for pairing.
+    connect_url: Option<String>,
+    /// Active SSE event listeners keyed by environment id.
+    env_listeners: HashMap<String, AbortHandle>,
     keeps_in_sync: bool,
     /// The copies of icons the other computers get, by picture.
     small_pictures: HashMap<String, Vec<u8>>,
-    /// What the other computers were last told, to tell it only once.
+    /// What the other computers were last told via T3 Code, to tell it only once.
     told: Option<String>,
+    /// What linked environments were last told, to tell it only once.
+    told_remote: Option<String>,
     /// The threads of the bots this computer is home to, as last seen, so the others hear when one changes.
     conversations: BTreeMap<String, Conversation>,
     undelivered: Vec<Undelivered>,
@@ -578,9 +592,13 @@ impl State {
             exchanges: 0,
             hearing: HashMap::new(),
             ledger: Ledger::default(),
+            environments: vec![],
+            connect_url: None,
+            env_listeners: HashMap::new(),
             keeps_in_sync: false,
             small_pictures: HashMap::new(),
             told: None,
+            told_remote: None,
             conversations: BTreeMap::new(),
             undelivered: vec![],
             restarts: HashMap::new(),
@@ -1084,6 +1102,8 @@ impl Bots {
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),
                 sync: Some(state.ledger.clone()),
+                environments: Some(state.environments.clone()),
+                connect_url: state.connect_url.clone(),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
                 #[cfg(feature = "direct")]
@@ -1413,6 +1433,12 @@ impl Bots {
                 self.save();
             }
             Act::Connect => self.connect(),
+            Act::CreatePairingCode => self.create_pairing_code(),
+            Act::DismissPairingCode => self.change().view.pairing = None,
+            Act::LinkEnvironment { name, url, secret, code } => self.link_environment(name, url, secret, code),
+            Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
+            Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
+            Act::SetConnectUrl { url } => self.set_connect_url(url),
             #[cfg(feature = "direct")]
             Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]

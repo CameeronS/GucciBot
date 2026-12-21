@@ -15,6 +15,7 @@ const shapes = {
   bell: { line: 1.7, paths: html`<path d="M5.5 10a6.5 6.5 0 0 1 13 0c0 5 2 5 2 7H3.5c0-2 2-2 2-7ZM10 20q2 2 4 0"/>` },
   monitor: { line: 1.7, paths: html`<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3.5m-4 0h8M7 9l2 2-2 2m5 0h4"/>` },
   plug: { line: 1.8, paths: html`<path d="M9 3v5m6-5v5M5 8h14M6 8v3a6 6 0 0 0 12 0V8m-6 9v4"/>` },
+  environments: { line: 1.7, paths: html`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>` },
   palette: { line: 1.8, paths: html`<circle cx="12" cy="12" r="9"/><path class="fill" d="M12 3a9 9 0 0 0 0 18Z"/>` },
   key: { line: 1.8, paths: html`<path d="M10 10a5.8 5.8 0 1 1 4 4l-3 3H8v3H3v-3Z"/><circle class="fill" cx="16.5" cy="7.5" r="1.25"/>` },
   brain: { line: 1.7, paths: html`<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>` },

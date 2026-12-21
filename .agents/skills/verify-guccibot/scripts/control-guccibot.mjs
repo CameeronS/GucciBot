@@ -596,6 +596,50 @@ function applyAct(state, act) {
       if (v.agents) v.agents.computer = act.computer;
       break;
     }
+    case "setConnectUrl": {
+      const normalized = String(act.url || "").trim().replace(/\/+$/, "");
+      v.connectUrl = normalized || null;
+      break;
+    }
+    case "createPairingCode": {
+      v.pairing = { code: "VERIFY", expiresAt: Math.floor(Date.now() / 1000) + 300 };
+      v.problem = null;
+      break;
+    }
+    case "dismissPairingCode": {
+      v.pairing = null;
+      break;
+    }
+    case "linkEnvironment": {
+      v.environments ??= [];
+      const code = String(act.code || "").trim();
+      const id = `env-${v.environments.length + 1}`;
+      const name = String(act.name || "").trim() || (code ? `Paired (${code})` : "Linked machine");
+      const url = String(act.url || "").trim() || `https://${id}.trycloudflare.com`;
+      v.environments.push({
+        id,
+        name,
+        url,
+        runners: ["claude", "codex"],
+        online: true,
+        lastSeen: Math.floor(Date.now() / 1000),
+        latencyMs: 18,
+      });
+      v.problem = null;
+      break;
+    }
+    case "unlinkEnvironment": {
+      v.environments = (v.environments || []).filter((e) => e.id !== act.id);
+      for (const b of v.bots) {
+        if (b.home === act.id) b.home = null;
+      }
+      break;
+    }
+    case "setBotHome": {
+      const b = bot(act.bot);
+      if (b) b.home = act.environment || null;
+      break;
+    }
     case "choosePause": v.pause = act.pause; break;
     case "chooseSpeed": v.speed = act.speed; break;
     case "chooseAlerts": v.alerts = act.alerts; break;
@@ -1676,6 +1720,9 @@ async function cmdState(flags) {
     historyByBot: Object.fromEntries(state.view.bots.map((b) => [b.id, { thread: b.thread, autoChats: b.autoChats, archivedChats: b.archivedChats }])),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
     roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes, runIn: r.runIn ?? "chat" }))])),
+    connectUrl: state.view.connectUrl ?? null,
+    environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs })),
+    homeByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.home ?? null])),
     secretNames: Object.keys(state.secrets).sort(),
     grantsByBot: state.grantsByBot,
     linksByBot: state.linksByBot,

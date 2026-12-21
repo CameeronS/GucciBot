@@ -10,6 +10,7 @@ use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
+    environments::{EnvironmentSummary, PairCode},
     orders::ThreadRef,
     overview::Contact,
     question::Question,
@@ -429,6 +430,12 @@ pub struct View {
     pub running_rounds: std::collections::HashSet<String>,
     pub round_activity: BTreeMap<String, Vec<guccibot_core::activity::Step>>,
     pub remote_bots: Vec<String>,
+    /// Linked environments, with secrets omitted.
+    pub environments: Vec<EnvironmentSummary>,
+    /// Active pairing code shown while pairing this machine.
+    pub pairing: Option<PairCode>,
+    /// Optional Connect directory Worker URL for 6-character pairing.
+    pub connect_url: Option<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
@@ -518,6 +525,9 @@ impl View {
             speed: Speed::NORMAL,
             launch_at_login: false,
             remote_bots: vec![],
+            environments: vec![],
+            pairing: None,
+            connect_url: None,
             round_history: Vec::new(),
             running_rounds: Default::default(),
             round_activity: BTreeMap::new(),
@@ -776,6 +786,7 @@ struct Bot<'a> {
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
     rounds: &'a [guccibot_core::rounds::Round],
+    home: Option<&'a str>,
     away: bool,
     /// Each with its kind, also when that goes by its words.
     rules: Vec<Rule>,
@@ -827,12 +838,13 @@ impl Serialize for View {
                 computer: it.computer,
                 folders: &it.folders,
                 rounds: &it.rounds,
+                home: it.home.as_deref(),
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 56 } else { 53 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -889,6 +901,9 @@ impl Serialize for View {
         view.serialize_field("secret", &self.secret)?;
         view.serialize_field("providerQuestion", &self.provider_question)?;
         view.serialize_field("question", &self.question)?;
+        view.serialize_field("environments", &self.environments)?;
+        view.serialize_field("pairing", &self.pairing)?;
+        view.serialize_field("connectUrl", &self.connect_url)?;
         view.end()
     }
 }
@@ -1135,6 +1150,29 @@ pub enum Act {
         on: bool,
     },
     Connect,
+    CreatePairingCode,
+    DismissPairingCode,
+    LinkEnvironment {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        url: String,
+        #[serde(default)]
+        secret: String,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    UnlinkEnvironment {
+        id: String,
+    },
+    SetBotHome {
+        bot: String,
+        environment: Option<String>,
+    },
+    SetConnectUrl {
+        #[serde(default)]
+        url: Option<String>,
+    },
     #[cfg(feature = "direct")]
     RunWith {
         runner: Runner,
@@ -1531,5 +1569,52 @@ mod tests {
             });
             assert_eq!(json!(view)["waiting"], json!([chef]));
         }
+    }
+
+    #[test]
+    fn environments_and_bot_home_actions_round_trip() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        assert_eq!(read(json!({"do": "createPairingCode"})), Act::CreatePairingCode);
+        assert_eq!(read(json!({"do": "dismissPairingCode"})), Act::DismissPairingCode);
+        assert_eq!(
+            read(json!({"do": "linkEnvironment", "name": "Studio", "url": "http://127.0.0.1:4242", "secret": "s3cr3t"})),
+            Act::LinkEnvironment {
+                name: "Studio".into(),
+                url: "http://127.0.0.1:4242".into(),
+                secret: "s3cr3t".into(),
+                code: None,
+            }
+        );
+        assert_eq!(
+            read(json!({"do": "linkEnvironment", "code": "482913"})),
+            Act::LinkEnvironment { name: String::new(), url: String::new(), secret: String::new(), code: Some("482913".into()) }
+        );
+        assert_eq!(read(json!({"do": "unlinkEnvironment", "id": "env-1"})), Act::UnlinkEnvironment { id: "env-1".into() });
+        assert_eq!(
+            read(json!({"do": "setBotHome", "bot": "first", "environment": "env-1"})),
+            Act::SetBotHome { bot: "first".into(), environment: Some("env-1".into()) }
+        );
+        assert_eq!(
+            read(json!({"do": "setBotHome", "bot": "first", "environment": null})),
+            Act::SetBotHome { bot: "first".into(), environment: None }
+        );
+
+        let mut view = three().3;
+        view.roster.current_mut().home = Some("env-1".into());
+        view.environments.push(EnvironmentSummary {
+            id: "env-1".into(),
+            name: "Mac Studio".into(),
+            url: "http://127.0.0.1:4242".into(),
+            runners: vec!["claude".into()],
+            online: true,
+            last_seen: 100,
+            latency_ms: Some(12),
+        });
+        view.pairing = Some(PairCode { code: "482913".into(), expires_at: 999 });
+        let shown = json!(view);
+        assert_eq!(shown["bots"][0]["home"], "env-1");
+        assert_eq!(shown["environments"][0]["name"], "Mac Studio");
+        assert_eq!(shown["environments"][0]["latencyMs"], 12);
+        assert_eq!(shown["pairing"]["code"], "482913");
     }
 }
