@@ -69,12 +69,16 @@ jobs:
           workspaces: rust
           cache-on-failure: true
       - name: Import Apple signing certificate
-        if: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' && secrets.APPLE_SIGN_IDENTITY != '' }}
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
         run: |
           set -euo pipefail
+          if [ -z "$APPLE_CERTIFICATE_BASE64" ] || [ -z "$APPLE_SIGN_IDENTITY" ]; then
+            echo "Signing secrets not set; skipping certificate import."
+            exit 0
+          fi
           KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -base64 32)"
           CERT_FILE="$RUNNER_TEMP/cert.p12"
@@ -89,7 +93,9 @@ jobs:
       - name: Build Mac app
         env:
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
-        run: ./scripts/build-app.sh
+        run: |
+          ./scripts/build-app.sh
+          codesign -dv --verbose=2 build/GucciBot.app 2>&1
       - name: Clean up signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
