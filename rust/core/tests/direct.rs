@@ -2114,6 +2114,9 @@ async fn round_request_secret_prompts_and_resumes_in_same_turn() {
 
 struct MockFleet {
     bots: Mutex<Vec<guccibot_core::direct::BotDetail>>,
+    chats: Mutex<Vec<guccibot_core::direct::ChatMessage>>,
+    last_chat_limit: Mutex<Option<usize>>,
+    stopped_bots: Mutex<Vec<String>>,
 }
 
 impl MockFleet {
@@ -2133,6 +2136,17 @@ impl MockFleet {
                 rounds: vec![],
                 last_activity_at: Some(1_700_000_000_000),
             }]),
+            chats: Mutex::new(
+                (1..=3)
+                    .map(|i| guccibot_core::direct::ChatMessage {
+                        role: if i % 2 == 1 { "user" } else { "bot" }.into(),
+                        text: format!("Message {i}"),
+                        created_at: Some(format!("2026-12-21T19:00:0{i}Z")),
+                    })
+                    .collect(),
+            ),
+            last_chat_limit: Mutex::new(None),
+            stopped_bots: Mutex::new(vec![]),
         }
     }
 }
@@ -2172,6 +2186,26 @@ impl guccibot_core::direct::Fleet for MockFleet {
         async move { found.ok_or_else(|| Error::new("No such bot.")) }.boxed()
     }
 
+    fn read_bot_chat(&self, id_or_name: String, limit: usize) -> BoxFuture<'static, Result<guccibot_core::direct::BotChat>> {
+        *self.last_chat_limit.lock().unwrap() = Some(limit);
+        let found = self
+            .bots
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|bot| bot.id == id_or_name || bot.name.eq_ignore_ascii_case(&id_or_name))
+            .map(|bot| (bot.id.clone(), bot.name.clone()));
+        let mut lines = self.chats.lock().unwrap().clone();
+        if lines.len() > limit {
+            lines.drain(..lines.len() - limit);
+        }
+        async move {
+            let (id, name) = found.ok_or_else(|| Error::new("No such bot."))?;
+            Ok(guccibot_core::direct::BotChat { id, name, lines })
+        }
+        .boxed()
+    }
+
     fn list_models(&self) -> BoxFuture<'static, Result<Vec<guccibot_core::direct::ModelSummary>>> {
         async move {
             Ok(vec![guccibot_core::direct::ModelSummary {
@@ -2203,15 +2237,34 @@ impl guccibot_core::direct::Fleet for MockFleet {
         self.bots.lock().unwrap().push(detail.clone());
         async move { Ok(detail) }.boxed()
     }
+
+    fn stop_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<guccibot_core::direct::StopReceipt>> {
+        let found = self
+            .bots
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|bot| bot.id == id_or_name || bot.name.eq_ignore_ascii_case(&id_or_name))
+            .map(|bot| (bot.id.clone(), bot.name.clone()));
+        if let Some((id, _)) = &found {
+            self.stopped_bots.lock().unwrap().push(id.clone());
+        }
+        async move {
+            let (id, name) = found.ok_or_else(|| Error::new("No such bot."))?;
+            Ok(guccibot_core::direct::StopReceipt { id, name, stopped: true, detail: "Stopped active turn.".into() })
+        }
+        .boxed()
+    }
 }
 
 #[tokio::test]
 async fn fleet_tools_work_in_chat_including_create_bot_with_default_version() {
     let mut setup = Setup::usual();
-    setup.direct.use_fleet(Arc::new(MockFleet::new()));
+    let fleet = Arc::new(MockFleet::new());
+    setup.direct.use_fleet(fleet.clone());
     let (_, program) = setup.busy().await;
     let listed = names(&program);
-    for tool in ["list_bots", "read_bot", "list_models", "create_bot"] {
+    for tool in ["list_bots", "read_bot", "read_bot_chat", "list_models", "create_bot", "stop_bot"] {
         assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
     }
     let tools = program.opening.tools.as_ref().unwrap();
@@ -2227,9 +2280,37 @@ async fn fleet_tools_work_in_chat_including_create_bot_with_default_version() {
     assert_eq!(read.id, "egg-1");
     assert_eq!(read.owned_skills, vec!["draft-bundle"]);
 
+    let chat_text =
+        tools.call("read_bot_chat", json!({"bot": "egg-1"})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let chat: guccibot_core::direct::BotChat = serde_json::from_str(&chat_text).unwrap();
+    assert_eq!(chat.id, "egg-1");
+    assert_eq!(chat.name, "Bot Builder");
+    assert_eq!(chat.lines.len(), 3);
+    assert_eq!(*fleet.last_chat_limit.lock().unwrap(), Some(24));
+
+    let clamped_low = tools.call("read_bot_chat", json!({"bot": "egg-1", "limit": 0})).await.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let clamped_low: guccibot_core::direct::BotChat = serde_json::from_str(&clamped_low).unwrap();
+    assert_eq!(clamped_low.lines.len(), 1);
+    assert_eq!(clamped_low.lines[0].text, "Message 3");
+    assert_eq!(*fleet.last_chat_limit.lock().unwrap(), Some(1));
+
+    tools.call("read_bot_chat", json!({"bot": "egg-1", "limit": 999})).await.unwrap();
+    assert_eq!(*fleet.last_chat_limit.lock().unwrap(), Some(50));
+
     let models_text = tools.call("list_models", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
     let models: Vec<guccibot_core::direct::ModelSummary> = serde_json::from_str(&models_text).unwrap();
     assert_eq!(models[0].id, "claude-opus-5-5");
+
+    let stop_text =
+        tools.call("stop_bot", json!({"bot": "bot builder"})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let receipt: guccibot_core::direct::StopReceipt = serde_json::from_str(&stop_text).unwrap();
+    assert_eq!(receipt.id, "egg-1");
+    assert_eq!(receipt.name, "Bot Builder");
+    assert!(receipt.stopped);
+    assert_eq!(*fleet.stopped_bots.lock().unwrap(), vec!["egg-1"]);
 
     let created_text = tools
         .call(
@@ -2257,13 +2338,15 @@ async fn fleet_tools_work_in_chat_including_create_bot_with_default_version() {
 #[tokio::test]
 async fn round_tools_expose_only_read_only_fleet_tools_without_t3_connection() {
     let mut setup = Setup::usual();
-    setup.direct.use_fleet(Arc::new(MockFleet::new()));
+    let fleet = Arc::new(MockFleet::new());
+    setup.direct.use_fleet(fleet.clone());
     let (agent, result) = round(&mut setup, Threads::None).await;
     let listed = names(&agent);
-    for tool in ["list_bots", "read_bot", "list_models"] {
+    for tool in ["list_bots", "read_bot", "read_bot_chat", "list_models"] {
         assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
     }
     assert!(!listed.contains(&"create_bot".into()), "create_bot must never be exposed in rounds: {listed:?}");
+    assert!(!listed.contains(&"stop_bot".into()), "stop_bot must never be exposed in rounds: {listed:?}");
 
     let kit = agent.opening.tools.clone().unwrap();
     let bots_text = kit.call("list_bots", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
@@ -2275,11 +2358,22 @@ async fn round_tools_expose_only_read_only_fleet_tools_without_t3_connection() {
     let read: guccibot_core::direct::BotDetail = serde_json::from_str(&read_text).unwrap();
     assert_eq!(read.name, "Bot Builder");
 
+    let chat_text = kit.call("read_bot_chat", json!({"bot": "egg-1", "limit": 2})).await.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let chat: guccibot_core::direct::BotChat = serde_json::from_str(&chat_text).unwrap();
+    assert_eq!(chat.lines.len(), 2);
+    assert_eq!(chat.lines[0].text, "Message 2");
+    assert_eq!(*fleet.last_chat_limit.lock().unwrap(), Some(2));
+
     let models_text = kit.call("list_models", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
     let models: Vec<guccibot_core::direct::ModelSummary> = serde_json::from_str(&models_text).unwrap();
     assert_eq!(models[0].id, "claude-opus-5-5");
 
     assert!(kit.call("create_bot", json!({"name": "Forbidden"})).await.is_err());
+    assert!(kit.call("stop_bot", json!({"bot": "egg-1"})).await.is_err());
+    assert!(fleet.stopped_bots.lock().unwrap().is_empty());
 
     agent.text("done", "Checked fleet.");
     agent.says(Happening::Finished(Ending::Completed));

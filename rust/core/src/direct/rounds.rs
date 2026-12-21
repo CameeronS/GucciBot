@@ -161,7 +161,7 @@ impl Tools for RoundTools {
                 secrets::COMMAND => "Command",
                 secrets::TOOL => "Vault command",
                 secrets::REQUEST_SECRET => "Vault secret request",
-                tools::LIST_BOTS | tools::READ_BOT | tools::LIST_MODELS => "Fleet lookup",
+                tools::LIST_BOTS | tools::READ_BOT | tools::READ_BOT_CHAT | tools::LIST_MODELS => "Fleet lookup",
                 tools::SAVE_NOTE | tools::FIND_NOTES | tools::REMOVE_NOTE => "Notebook",
                 "review_sources" => "Source review",
                 CONTINUE => "Thread continuation",
@@ -173,6 +173,7 @@ impl Tools for RoundTools {
                     match name {
                         tools::LIST_BOTS => return direct.fleet_list_bots().await,
                         tools::READ_BOT => return direct.fleet_read_bot(&arguments).await,
+                        tools::READ_BOT_CHAT => return direct.fleet_read_bot_chat(&arguments).await,
                         tools::LIST_MODELS => return direct.fleet_list_models().await,
                         _ => {}
                     }

@@ -18,8 +18,10 @@ const ANY: &str = "t3_code";
 pub(super) const USE_SKILL: &str = "use_skill";
 pub(super) const LIST_BOTS: &str = "list_bots";
 pub(super) const READ_BOT: &str = "read_bot";
+pub(super) const READ_BOT_CHAT: &str = "read_bot_chat";
 pub(super) const LIST_MODELS: &str = "list_models";
 pub(super) const CREATE_BOT: &str = "create_bot";
+pub(super) const STOP_BOT: &str = "stop_bot";
 pub(super) const SAVE_NOTE: &str = "save_note";
 pub(super) const FIND_NOTES: &str = "find_notes";
 pub(super) const REMOVE_NOTE: &str = "remove_note";
@@ -52,6 +54,7 @@ impl Tools for T3Tools {
         if self.has_fleet {
             tools.extend(fleet_read_tools());
             tools.push(create_bot_tool());
+            tools.push(stop_bot_tool());
         }
         tools
     }
@@ -81,8 +84,10 @@ impl Tools for T3Tools {
                 match name {
                     LIST_BOTS => return direct()?.fleet_list_bots().await,
                     READ_BOT => return direct()?.fleet_read_bot(&arguments).await,
+                    READ_BOT_CHAT => return direct()?.fleet_read_bot_chat(&arguments).await,
                     LIST_MODELS => return direct()?.fleet_list_models().await,
                     CREATE_BOT => return direct()?.fleet_create_bot(arguments).await,
+                    STOP_BOT => return direct()?.fleet_stop_bot(&arguments).await,
                     _ => {}
                 }
             }
@@ -180,6 +185,18 @@ pub(super) fn fleet_read_tools() -> Vec<Tool> {
             "required": ["bot"],
         },
     });
+    let read_bot_chat = json!({
+        "name": READ_BOT_CHAT,
+        "description": "Reads the latest messages from another local bot's conversation without waking or messaging it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bot": {"type": "string", "description": "The bot's id or name."},
+                "limit": {"type": "integer", "description": "Optional max messages to return (default 24, clamped to 1..=50)."},
+            },
+            "required": ["bot"],
+        },
+    });
     let list_models = json!({
         "name": LIST_MODELS,
         "description": "Lists available models (id, name, provider).",
@@ -188,7 +205,22 @@ pub(super) fn fleet_read_tools() -> Vec<Tool> {
             "properties": {},
         },
     });
-    [list_bots, read_bot, list_models].into_iter().map(|spec| Tool { spec, is_usual: true }).collect()
+    [list_bots, read_bot, read_bot_chat, list_models].into_iter().map(|spec| Tool { spec, is_usual: true }).collect()
+}
+
+fn stop_bot_tool() -> Tool {
+    let spec = json!({
+        "name": STOP_BOT,
+        "description": "Stops another local bot's active turn and returns a structured receipt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bot": {"type": "string", "description": "The bot's id or name."},
+            },
+            "required": ["bot"],
+        },
+    });
+    Tool { spec, is_usual: true }
 }
 
 fn create_bot_tool() -> Tool {
