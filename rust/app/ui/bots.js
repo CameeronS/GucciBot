@@ -4,10 +4,12 @@ import { act } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, Dialog, isDirect, isMac, onArrows } from "./parts.js";
+import { Dialog, isDirect, isMac, onArrows } from "./parts.js";
+import { SearchChoice } from "./search-choice.js";
 import { Usage } from "./usage.js";
 
-const least = 140, most = 230;
+const least = 140, most = 230, defaultWidth = 178;
+const clampWidth = (width) => Math.min(most, Math.max(least, Math.round(width)));
 
 /** What each marker means, from least to most pressing, as Rust orders them. */
 const alerts = { message: "new message", finished: "finished", question: "needs your answer" };
@@ -51,7 +53,21 @@ function useGroups(view, onDelete, onTag) {
   const close = () => setMenu(null);
   return {
     expect, make,
-    menu: (what) => (event) => setMenu({ ...what, by: pointer(event) }),
+    menu: (what) => {
+      const open = (event) => {
+        event.preventDefault();
+        const { clientX: x, clientY: y } = event;
+        const by = x || y ? { left: x, top: y, bottom: y, width: 0 } : event.currentTarget;
+        setMenu({ ...what, by });
+      };
+      return {
+        onContextMenu: open,
+        onKeyDown: (event) => {
+          if (event.target.closest("input")) return;
+          if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") open(event);
+        },
+      };
+    },
     title: (group) => editing === group.id ? html`<${InlineEdit} label="Group name" initial=${group.name}
       onSave=${(name) => tidy(name) && act("renameGroup", { id: group.id, name })} onClose=${() => setEditing(null)} />`
       : html`<strong title=${group.name} onDblClick=${() => setEditing(group.id)}>${group.name}</strong>`,
@@ -95,7 +111,14 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
   const [tagging, setTagging] = useState(null);
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete, setTagging);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("botSidebarWidth")) || 178);
+  const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem("botSidebarWidth")) || defaultWidth));
+  const [viewport, setViewport] = useState(innerWidth);
+  useEffect(() => {
+    const update = () => setViewport(innerWidth);
+    addEventListener("resize", update);
+    return () => removeEventListener("resize", update);
+  }, []);
+  const limit = clampWidth(viewport - 400), actual = Math.min(width, limit);
   const [usageOpen, setUsageOpen] = useState(false);
   const [folded, setFolded] = useState(() => JSON.parse(localStorage.getItem("foldedGroups")) ?? []);
   const { chosen, choose, clear, moving } = useSelection(view, creating, folded);
@@ -104,7 +127,27 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     document.documentElement.style.setProperty("--sidebar", `${width}px`);
     localStorage.setItem("botSidebarWidth", width);
   }, [width]);
-  const resize = (event) => event.target.hasPointerCapture(event.pointerId) && setWidth(Math.min(most, Math.max(least, Math.round(event.clientX))));
+  const resize = (event) => event.currentTarget.hasPointerCapture(event.pointerId) && setWidth(clampWidth(Math.min(limit, event.clientX)));
+  const sizeKey = (event) => {
+    const step = event.shiftKey ? 1 : 10;
+    const next = { ArrowLeft: actual - step, ArrowRight: actual + step, Home: least, End: limit, Enter: defaultWidth }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setWidth(event.key === "Enter" ? defaultWidth : clampWidth(Math.min(limit, next)));
+  };
+  const navigate = (event) => {
+    const id = event.target.dataset.bot;
+    if (!id || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return onArrows(event);
+    event.preventDefault();
+    const bots = moving(id), down = event.key === "ArrowDown";
+    const section = arranged(view).find((part) => part.bots.some((bot) => bot.id === id));
+    const ids = section.bots.map((bot) => bot.id);
+    if (!bots.every((bot) => ids.includes(bot))) return;
+    const neighbor = down ? ids.indexOf(bots.at(-1)) + 1 : ids.indexOf(bots[0]) - 1;
+    if (!ids[neighbor]) return;
+    const before = ids[down ? neighbor + 1 : neighbor] ?? null;
+    act("place", { bots, group: section.group?.id ?? null, before });
+  };
   const fold = (id) => {
     const next = folded.includes(id) ? folded.filter((it) => it !== id) : [...folded, id];
     setFolded(next);
@@ -128,7 +171,8 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     const editing = tagging === bot.id;
     const actions = editing ? {} : {
       disabled: !view.isUsable, onPointerDown: (event) => pick(event, moving(bot.id)),
-      onClick: (event) => click(event, bot), onContextMenu: groups.menu({ bot }),
+      onClick: (event) => click(event, bot), ...groups.menu({ bot, ids: view.groups.length ? moving(bot.id) : [bot.id] }),
+      "aria-keyshortcuts": "Shift+F10 Alt+ArrowUp Alt+ArrowDown",
     };
     return html`<${editing ? "div" : "button"} key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id} data-activity=${bot.activity}
         aria-current=${!creating && bot.id === view.current ? "true" : null} ...${actions}
@@ -140,6 +184,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
         ${editing ? html`<${InlineEdit} label="Bot tag" initial=${bot.tag ?? ""} placeholder="Tag"
           title="Up to 32 characters. Leave blank to remove." onInput=${limitTag} onCompositionEnd=${limitTag}
           onSave=${(tag) => act("setTag", { id: bot.id, tag })} onClose=${() => setTagging(null)} />`
+          : !activity && bot.attention ? html`<small class="attention-label" data-kind=${bot.attention}>${alerts[bot.attention]}</small>`
           : bot.tag && html`<small class="bot-tag" title=${bot.tag}>${bot.tag}</small>`}
         ${activity && html`<small class="bot-activity" aria-hidden=${asking ? "true" : null}>
           <svg viewBox="0 0 14 14" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>
@@ -154,7 +199,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     const isOpen = !folded.includes(group.id), hidesCurrent = !isOpen && !creating && bots.some((bot) => bot.id === view.current);
     const classes = [group.isTeam ? "team" : "group", drop?.into === group.id && "drop-into"];
     return html`<${Group} key=${group.id} group=${group} class=${classes.filter(Boolean).join(" ")}>
-      <div class=${hidesCurrent ? "heading current" : "heading"} onContextMenu=${groups.menu({ group })}>
+      <div class=${hidesCurrent ? "heading current" : "heading"} ...${groups.menu({ group })}>
         <button aria-expanded=${isOpen} aria-label=${group.name} onClick=${() => fold(group.id)}><${Icon} name="chevron" size=${10} /></button>
         ${groups.title(group)}${group.isTeam && html`<${Icon} name="team" size=${10} />`}
         ${!isOpen && html`<${Alert} kind=${pressing(bots)} />`}
@@ -174,7 +219,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
       <span>${chosen.length === 1 ? "1 bot" : `${chosen.length} bots`} selected</span>
       <button class="tool" aria-label="Clear selection" title="Clear selection" onClick=${clear}><${Icon} name="close" size=${14} line=${1.6} /></button>
     </div>`}
-    <div class=${homes.length ? "list leaving" : "list"} ref=${list} onKeyDown=${onArrows}
+    <div class=${homes.length ? "list leaving" : "list"} ref=${list} onKeyDown=${navigate}
       onClick=${(event) => event.target === list.current && clear()}>
       ${arranged(view).map((part) => part.group ? section(part) : part.bots.map(row))}
     </div>
@@ -184,7 +229,11 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
       <button class="tool" aria-label="Settings" title="Settings" aria-pressed=${settings} onClick=${onSettings}><${Icon} name="gear" size=${15} /></button>
       <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${15} /></button>
     </div>
-    <div class="edge" onPointerDown=${(event) => event.target.setPointerCapture(event.pointerId)} onPointerMove=${resize} />
+    <div class="edge" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Sidebar width"
+      aria-valuemin=${least} aria-valuemax=${limit} aria-valuenow=${actual} aria-valuetext=${`${actual} pixels`}
+      title="Drag or use arrow keys to resize. Double-click or press Enter to reset."
+      onPointerDown=${(event) => !event.button && event.currentTarget.setPointerCapture(event.pointerId)}
+      onPointerMove=${resize} onKeyDown=${sizeKey} onDblClick=${() => setWidth(defaultWidth)} />
     ${groups.open}
   </nav>
   ${usageOpen && html`<${Usage} direct=${isDirect(view)} onClose=${() => setUsageOpen(false)} />`}
@@ -200,7 +249,7 @@ function useSelection(view, creating, folded) {
   const clear = () => setPicked({ ids: [], anchor: null });
   useEffect(() => {
     if (!chosen.length) return;
-    const press = (event) => event.key === "Escape" && !event.defaultPrevented && clear();
+    const press = (event) => event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]") && clear();
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
   }, [chosen.length > 0]);
@@ -231,7 +280,7 @@ export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
     const isCurrent = bot.id === view.current;
     return html`<button key=${bot.id} aria-current=${isCurrent ? "true" : null} autofocus=${isCurrent} disabled=${!view.isUsable}
       title=${bot.attention ? titled(bot, bot.name) : null}
-      onClick=${() => (onClose(), onSwitch(), act("switchTo", { id: bot.id }))} onContextMenu=${groups.menu({ bot })}>
+      onClick=${() => (onClose(), onSwitch(), act("switchTo", { id: bot.id }))} ...${groups.menu({ bot })}>
       <${Face} bot=${bot} mood=${isCurrent ? view.mood : "awake"} size=${38} />
       <span><strong>${bot.name}</strong>${bot.job && html`<small>${bot.job}</small>`}</span>
       <${Alert} kind=${bot.attention} />
@@ -239,7 +288,7 @@ export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
     </button>`;
   };
   const section = ({ group, bots }) => html`<${Group} key=${group.id} group=${group}>
-    <div class="heading" onContextMenu=${groups.menu({ group })}>${groups.title(group)}${group.isTeam && html`<${Icon} name="team" size=${10} />`}</div>
+    <div class="heading" tabindex="0" ...${groups.menu({ group })}>${groups.title(group)}${group.isTeam && html`<${Icon} name="team" size=${10} />`}</div>
     ${bots.map(row)}
   </${Group}>`;
   return html`<${Dialog} by=${by} label="Bots" onClose=${onClose}>
@@ -252,34 +301,62 @@ export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
   </${Dialog}>`;
 }
 
-/** Where the mouse is, as a place for a menu to open at. */
-const pointer = ({ clientX: x, clientY: y }) => ({ left: x, top: y, bottom: y, width: 0 });
-
-/** A menu where the mouse is. Each of `rows` is its text and what it does, or nothing when it isn't there now. */
-const Menu = ({ by, label, view, rows, onClose, children }) => html`<${Dialog} by=${by} label=${label} onClose=${onClose}>
-  <div class="menu" role="menu" onKeyDown=${onArrows}>
-    ${rows.filter(Boolean).map(([text, then]) => html`<button role="menuitem" disabled=${!view.isUsable} onClick=${() => (onClose(), then())}><span>${text}</span></button>`)}
-    ${children}
-  </div>
-</${Dialog}>`;
-
-function RowMenu({ bot, by, view, onMake, onTag, onDelete, onClose }) {
-  const home = view.groups.find((group) => group.id === bot.group), move = (group) => act("place", { bots: [bot.id], group, before: null });
-  const rows = [
-    onTag && [bot.tag ? "Edit tag" : "Add tag", () => onTag(bot.id)],
-    ...view.groups.filter((group) => group !== home).map((group) => [`Move to ${group.name}`, () => move(group.id)]),
-    [`New Group with ${bot.name}`, () => onMake(bot.id)],
-    home && [`Take Out of ${home.name}`, () => move(null)],
-  ];
-  return html`<${Menu} by=${by} label=${bot.name} view=${view} rows=${rows} onClose=${onClose}>
-    <div role="group"><button role="menuitem" disabled=${!view.isUsable || view.bots.length < 2} onClick=${() => (onClose(), onDelete(bot))}><span>Delete…</span></button></div>
-  </${Menu}>`;
+/** Keep the group picker in the same footprint on narrow windows. */
+function Menu({ by, label, view, items, destinations = [], onClose }) {
+  const [choosing, setChoosing] = useState(false), returning = useRef(false);
+  const showDestinations = () => {
+    returning.current = true;
+    setChoosing(true);
+  };
+  const close = () => choosing ? setChoosing(false) : onClose();
+  const press = (event) => {
+    const { key, target } = event;
+    if (choosing && (key === "ArrowLeft" || key === "Escape")) close();
+    else if (key === "ArrowRight" && target.hasAttribute("aria-haspopup")) showDestinations();
+    else if (key === "Home" || key === "End") {
+      const buttons = event.currentTarget.querySelectorAll("button:enabled");
+      buttons[key === "Home" ? 0 : buttons.length - 1]?.focus();
+    } else return onArrows(event);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const rows = choosing ? [{ icon: "chevron", text: "Move to", back: true }, ...destinations] : items.filter(Boolean);
+  return html`<${Dialog} key=${String(choosing)} by=${by} label=${label} onClose=${onClose}>
+    <div class="menu bot-actions" role="menu" aria-label=${choosing ? "Move to" : label} onKeyDown=${press}>
+      ${!choosing && html`<h6 title=${label}>${label}</h6>`}
+      ${rows.map(({ icon, text, run, disabled, submenu, danger, back }, index) => html`
+        <button role="menuitem" class=${danger ? "danger" : back ? "back" : ""} title=${text}
+          autofocus=${choosing ? index === 1 : returning.current && submenu} aria-haspopup=${submenu ? "menu" : null}
+          disabled=${!view.isUsable || disabled} onClick=${() => submenu ? showDestinations() : back ? close() : (onClose(), run())}>
+          <${Icon} name=${icon} size=${16} /><span>${text}</span>
+          ${submenu && html`<${Icon} name="chevron" size=${13} />`}
+        </button>`)}
+    </div>
+  </${Dialog}>`;
 }
 
-const GroupMenu = ({ group: { id, name, isTeam }, by, view, onRename, onClose }) => html`<${Menu} by=${by} label=${name} view=${view} onClose=${onClose} rows=${[
-  ["Rename", () => onRename(id)],
-  [isTeam ? "Make This a Group" : "Make This a Team", () => act("setTeam", { id, on: !isTeam })],
-  ["Ungroup", () => act("removeGroup", { id })],
+function RowMenu({ bot, ids = [bot.id], by, view, onMake, onTag, onDelete, onClose }) {
+  const single = ids.length === 1, bots = view.bots.filter((it) => ids.includes(it.id));
+  const homes = homesOf(view, bots);
+  const move = (group) => act("place", { bots: ids, group, before: null });
+  const destinations = view.groups.filter((group) => bots.some((it) => it.group !== group.id)).map((group) => ({
+    icon: group.isTeam ? "team" : "folder", text: group.name, run: () => move(group.id),
+  }));
+  const items = [
+    single && onTag && { icon: "tag", text: bot.tag ? "Edit tag" : "Add tag", run: () => onTag(bot.id) },
+    destinations.length && { icon: "folder", text: "Move to", submenu: true },
+    single && { icon: "newGroup", text: "New Group with " + bot.name, run: () => onMake(bot.id) },
+    homes.length && { icon: "next", text: takeOut(homes), run: () => move(null) },
+    single && { icon: "trash", text: "Delete…", danger: true, disabled: view.bots.length < 2, run: () => onDelete(bot) },
+  ];
+  return html`<${Menu} by=${by} label=${single ? bot.name : ids.length + " bots selected"} view=${view}
+    items=${items} destinations=${destinations} onClose=${onClose} />`;
+}
+
+const GroupMenu = ({ group: { id, name, isTeam }, by, view, onRename, onClose }) => html`<${Menu} by=${by} label=${name} view=${view} onClose=${onClose} items=${[
+  { icon: "compose", text: "Rename", run: () => onRename(id) },
+  { icon: isTeam ? "folder" : "team", text: isTeam ? "Make This a Group" : "Make This a Team", run: () => act("setTeam", { id, on: !isTeam }) },
+  { icon: "ungroup", text: "Ungroup", danger: true, run: () => act("removeGroup", { id }) },
 ]} />`;
 
 export const DeleteBot = ({ bot, onClose }) => html`<${Dialog} label=${`Delete ${bot.name}?`} role="alertdialog" onClose=${onClose}>
@@ -340,6 +417,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const [details, setDetails] = useState(false), [page, setPage] = useState(0);
   const isTaken = taken(view.bots, name);
   const canMake = view.isUsable && tidy(name) && !isTaken;
+  const voiceLabel = speech?.enabled ? "Local voice" : "Voice";
   useLayoutEffect(() => nameField.current.focus({ preventScroll: true }), []);
 
   const make = (event) => {
@@ -374,10 +452,11 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
         <label class="entry">What it does
           <textarea rows="2" placeholder="Help me plan dinner" value=${job} onInput=${(event) => setJob(event.target.value)} />
         </label>
-        <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${voice} shown=${voice || "Pick one for me"} onChange=${setVoice}>
-          <option value="">Pick one for me</option>
-          ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}
-        </${Choice}>
+        <div class="row">
+          <span>${voiceLabel}</span>
+          <${SearchChoice} label=${voiceLabel} value=${voice} onChange=${setVoice}
+            items=${[{ value: "", label: "Pick one for me" }, ...view.voices.map((name) => ({ value: name, label: name }))]} />
+        </div>
         ${speech?.enabled && !speech.problem && html`<p class="about">ElevenLabs is on. This voice is the fallback.</p>`}
       </div>`}
       <div class="actions">

@@ -45,7 +45,7 @@ export function MailCards({ mail, bot }) {
 }
 
 const Head = ({ title, onClose }) => html`<div class="asking" role="status">
-  <strong>${title}</strong>
+  <strong><${Icon} name="mail" size=${15} /> ${title}</strong>
   ${onClose && html`<button class="tool" aria-label=${`Close: ${title}`} title="Close" onClick=${onClose}><${Icon} name="cross" size=${11} /></button>`}
 </div>`;
 
@@ -102,7 +102,7 @@ function Draft({ id, note, isReady, onClose }) {
   }, []);
   // The second click of a double-click was meant for what was here before, such as a dialog that closed.
   const send = (event) => event.detail < 2 && act("sendMail", { id });
-  return html`<section class="approval" ref=${place} aria-label=${titles[stage.is]}>
+  return html`<section class="approval" data-stage=${stage.is} ref=${place} aria-label=${titles[stage.is]}>
     <${Head} title=${titles[stage.is]} onClose=${!canSend && stage.is !== "sending" && onClose} />
     ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
     ${stage.is === "unsure" && html`<p class="trouble" role="alert">Google didn’t confirm it. Look in Sent in Gmail before you send it again.</p>`}

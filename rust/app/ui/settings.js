@@ -5,6 +5,7 @@ import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
 import { Choice, ComputerChoice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
 import { SkillConnections } from "./skill-connections.js";
+import { SearchChoice } from "./search-choice.js";
 import { VaultSettings } from "./vault.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
@@ -14,7 +15,22 @@ const runners = { t3Code: "T3 Code", ...taskRunners, antigravity: "Gemini (Antig
 /** The speeds the app offers, as multiples of a voice's own pace. */
 const speeds = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 const speedName = (speed) => (speed === 1 ? "Normal" : `${speed}×`);
-const speedOptions = () => speeds.map((it) => html`<option value=${it}>${speedName(it)}</option>`);
+
+function SpeechSpeed({ speed, defaultSpeed, onChange }) {
+  const index = speeds.indexOf(speed ?? defaultSpeed);
+  const name = speedName(speeds[index]);
+  return html`<${Row} label="Speech speed">
+    <div class="speech-speed">
+      <input type="range" aria-label="Speech speed" min="0" max=${speeds.length - 1} value=${index}
+        aria-valuetext=${speed == null ? `Default (${name})` : name}
+        style=${{ "--progress": `${100 * index / (speeds.length - 1)}%` }}
+        onInput=${(event) => onChange(speeds[event.target.valueAsNumber])} />
+      <span>${name}</span>
+      ${defaultSpeed != null && html`<button class="push" type="button" disabled=${speed == null}
+        title=${`Use the default speech speed (${speedName(defaultSpeed)})`} onClick=${() => onChange(null)}>Default</button>`}
+    </div>
+  </${Row}>`;
+}
 const alerts = { on: "On", quiet: "Badges only", off: "Off" };
 const speechModels = {
   eleven_flash_v2_5: "Flash v2.5 · Fast",
@@ -32,7 +48,7 @@ const Heading = ({ icon, suffix = "" }) => html`
   <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}${suffix}</h3>`;
 
 function JumpTo({ page, view }) {
-  const links = page === "bot" ? ["robot", "brain", "chat", "apps", "key"]
+  const links = page === "profile" ? ["robot", "brain", "chat", "apps", "key"]
     : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"];
   const jump = (event) => {
     const select = event.currentTarget;
@@ -49,10 +65,9 @@ function JumpTo({ page, view }) {
   </label>`;
 }
 
-export function Settings({ view, open, speech, onClose }) {
+export function Settings({ view, page, setPage, speech, onClose }) {
   const version = useVersion(), heading = useRef();
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
-  const [page, setPage] = useState(open === "profile" ? "bot" : open === "vault" ? "vault" : "general");
   const bot = view.bots.find((it) => it.id === view.current);
   const tab = (id, name, icon) => html`
     <label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${12} />${name}</span></label>`;
@@ -63,11 +78,11 @@ export function Settings({ view, open, speech, onClose }) {
         ${page !== "vault" && html`<${JumpTo} page=${page} view=${view} />`}
         <button class="tool" aria-label="Close Settings" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
         <div class="settings-tabs" role="radiogroup" aria-label="Settings">
-          ${tab("general", "General", "sliders")}${tab("bot", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
+          ${tab("settings", "General", "sliders")}${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
         </div>
       </div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
+      <div class="scroll" key=${page}><div class="preferences-page">${page === "settings" ? html`<${General} view=${view} version=${version} speech=${speech} />`
         : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} agents=${view.agents} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
         : html`<${Profile} onClose=${onClose} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
@@ -108,9 +123,7 @@ const General = ({ view, version, speech }) => html`
       </section>
       <section>
         <${Heading} icon="voice" />
-        <${Choice} label="Speech speed" value=${view.speed} shown=${speedName(view.speed)} onChange=${(speed) => act("chooseSpeed", { speed: Number(speed) })}>
-          ${speedOptions()}
-        </${Choice}>
+        <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
         <${ElevenLabs} status=${speech} ready=${view.phase.is === "ready"} />
       </section>
       <section>
@@ -469,7 +482,7 @@ function Profile({ view, bot, speech, onClose }) {
     event.preventDefault();
     save();
   };
-  const providers = [...new Set(view.models.map((it) => it.provider))];
+  const voiceLabel = speech?.enabled ? "Local voice" : "Voice";
   const environments = view.environments ?? [];
   const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
   const homeShown = !bot.home ? "This machine" : (homeEnv?.name ?? bot.home);
@@ -495,11 +508,10 @@ function Profile({ view, bot, speech, onClose }) {
         <section>
           <${Heading} icon="brain" />
           ${view.models.length === 0 ? html`<${Row} label="Brain"><span class="looking">No models available</span></${Row}>` : html`
-            <${Choice} label="Brain" value=${view.model} shown=${view.models.find((it) => it.id === view.model)?.name} onChange=${(id) => act("chooseModel", { id })}>
-              ${providers.map((provider) => html`<optgroup label=${provider}>
-                ${view.models.filter((it) => it.provider === provider).map((it) => html`<option value=${it.id}>${it.name}</option>`)}
-              </optgroup>`)}
-            </${Choice}>`}
+            <${Row} label="Brain">
+              <${SearchChoice} label="Brain" value=${view.model} onChange=${(id) => act("chooseModel", { id })}
+                items=${view.models.map(({ id, name, provider }) => ({ value: id, label: name, detail: provider }))} />
+            </${Row}>`}
           ${view.models.length > 0 && html`<${Choice} label="Reasoning" value=${bot.reasoning ?? ""}
             shown=${({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra High" })[bot.reasoning] ?? "Default"}
             onChange=${(reasoning) => act("chooseReasoning", { reasoning: reasoning || null })}>
@@ -510,14 +522,11 @@ function Profile({ view, bot, speech, onClose }) {
             <option value="xhigh">Extra High</option>
           </${Choice}>`}
           ${view.voices.length === 0 ? html`<${Row} label="Local voice"><span class="looking">No voices available</span></${Row}>` : html`
-            <${Choice} label=${speech?.enabled ? "Local voice" : "Voice"} value=${bot.voice} shown=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}>
-              ${view.voices.map((it) => html`<option value=${it}>${it}</option>`)}
-            </${Choice}>`}
-          <${Choice} label="Speech speed" value=${bot.speed ?? ""} shown=${bot.speed == null ? `Default (${speedName(view.speed)})` : speedName(bot.speed)}
-            onChange=${(speed) => act("chooseBotSpeed", { speed: speed === "" ? null : Number(speed) })}>
-            <option value="">Default (${speedName(view.speed)})</option>
-            ${speedOptions()}
-          </${Choice}>
+            <${Row} label=${voiceLabel}>
+              <${SearchChoice} label=${voiceLabel} value=${bot.voice} onChange=${(name) => act("chooseVoice", { name })}
+                items=${view.voices.map((name) => ({ value: name, label: name }))} />
+            </${Row}>`}
+          <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
           <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
             onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
             <option value="">This machine</option>

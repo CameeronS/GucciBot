@@ -1,6 +1,6 @@
 // A question with a few options to pick from and a box for the user's own words. Only the user answers it.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { Shown } from "./parts.js";
+import { PromptLabel, Shown } from "./parts.js";
 
 const problem = (reason) => (typeof reason === "string" ? reason : "Couldn’t send the answer.");
 
@@ -70,6 +70,7 @@ export function QuestionCard({ heading, question, onAnswer, onCancel }) {
   }, []);
 
   return html`<form ref=${form} class="approval question" aria-label=${heading} autocomplete="off" onSubmit=${(event) => { event.preventDefault(); send(); }}>
+    <${PromptLabel} icon="chat">Your answer needed<//>
     <div class="asking" role="alert"><span>${heading}</span></div>
     <p class="text"><${Shown} text=${text} /></p>
     <div class="options" role=${several ? "group" : "radiogroup"} aria-label=${text}>
