@@ -55,6 +55,7 @@ impl Fake {
             tools: Some(tools),
             is_task: false,
             task_web_search: false,
+            workspace: Default::default(),
         }
     }
 
@@ -618,6 +619,7 @@ async fn live() {
             tools: Some(tools),
             is_task: false,
             task_web_search: false,
+            workspace: Default::default(),
         }
     };
     let words = |all: &[Happening]| -> String {

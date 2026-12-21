@@ -374,6 +374,12 @@ impl Bot {
         self.run(move |bots| bots.choose_icon(bot, file));
     }
 
+    pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
+        if let Some(path) = folder.to_str().map(str::to_owned) {
+            self.run(move |bots| bots.add_bot_folder(&id, path));
+        }
+    }
+
     /// Signs in to Gmail with the client in this file, which Google gave the user.
     #[cfg(feature = "direct")]
     pub fn connect_gmail(&self, client: PathBuf) {
@@ -1358,6 +1364,8 @@ impl Bots {
             Act::UseOriginalIcon => self.set_icon(None, &current),
             Act::ChooseModel { id } => self.choose_model(id),
             Act::ChooseReasoning { reasoning } => self.choose_reasoning(reasoning),
+            Act::AddBotFolder { id, folder } => self.add_bot_folder(&id, folder),
+            Act::RemoveBotFolder { id, folder } => self.remove_bot_folder(&id, &folder),
             Act::ChooseVoice { name } => self.choose_voice(name),
             Act::PreviewVoice => self.preview_voice(),
             Act::PauseHotkey => self.pause_hotkey(),
@@ -1579,5 +1587,34 @@ impl Bots {
                 this.change().view.problem = None;
             }
         });
+    }
+
+    fn add_bot_folder(&self, id: &str, folder: String) {
+        let trimmed = folder.trim();
+        let path = Path::new(trimmed);
+        if !path.is_absolute() || trimmed.contains(char::is_control) {
+            self.change().view.problem = Some("Choose an absolute folder path.".into());
+            return;
+        }
+        let normalized = path.to_string_lossy().into_owned();
+        let mut limit_reached = false;
+        self.edit(id, |bot| {
+            if bot.folders.contains(&normalized) {
+                return;
+            }
+            if bot.folders.len() >= guccibot_core::roster::MAX_BOT_FOLDERS {
+                limit_reached = true;
+                return;
+            }
+            bot.folders.push(normalized);
+        });
+        if limit_reached {
+            self.change().view.problem =
+                Some(format!("A bot can have at most {} attached folders.", guccibot_core::roster::MAX_BOT_FOLDERS));
+        }
+    }
+
+    fn remove_bot_folder(&self, id: &str, folder: &str) {
+        self.edit(id, |bot| bot.folders.retain(|existing| existing != folder));
     }
 }

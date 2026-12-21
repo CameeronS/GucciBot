@@ -280,6 +280,11 @@ impl Bots {
         let project = round.access.folder.as_deref().map(|path| format!(
             " The working folder for this task is {path:?}. Use it for project files, repository-local skills and Git. run_command and run_with_secrets start there. If asked to open a PR, only do so for necessary, verified changes. Exclude unrelated work, check for an existing PR, and report the PR number."
         )).unwrap_or_default();
+        let attached = if bot.folders.is_empty() {
+            String::new()
+        } else {
+            format!(" Attached repository/project folders you can work in: {}.", bot.folders.join(", "))
+        };
         let search = " Use your web search and web fetch tools (or `run_command`) for authorized public research and direct source verification. Keep private data and secrets out of queries.";
         let delegation = if round.access.allow_subagents {
             "Only delegate source analysis through review_sources. Supply one question with relevant source excerpts per feature. Reviewers have no tools. Keep all commands, live checks and writes in this round."
@@ -305,7 +310,7 @@ impl Bots {
         let message = format!(
             "You are {}. Your job: {}\n{rules}\n\nThis is a {} GucciBot round. Do only the task below. \
              Use `run_command` for shell commands, `run_with_secrets` for linked Vault secrets by name (never print secrets), and `request_secret` if you need a secret that is not yet saved or linked. \
-             GucciBot handles approvals. {delegation}{threads}{project}{search}{mail}\n\n{task}{steps}\n\n{reporting}",
+             GucciBot handles approvals. {delegation}{threads}{project}{attached}{search}{mail}\n\n{task}{steps}\n\n{reporting}",
             bot.name,
             bot.job,
             if scheduled { "scheduled" } else { "manual" }

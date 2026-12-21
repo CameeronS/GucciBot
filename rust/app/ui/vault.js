@@ -153,7 +153,7 @@ export function VaultSettings({ bot, team, agents }) {
         ${links?.length > 0 && !team && !bot.away && html`<p class="vault-hint" role="status">${!local
           ? "Choose a local runner under General → Run bots with to use linked secrets."
           : mode === "neverAllow" ? "Read-only mode blocks commands, including those with linked secrets."
-          : mode === "fullAccess" ? "Ready for chat and Rounds. Ask first rules still apply."
+          : mode === "fullAccess" || mode === "workspaceOnly" ? "Ready for chat and Rounds. Ask first rules still apply."
           : "Commands with linked secrets need approval unless you choose Full access."}</p>`}
       </section>
       ${!bot.away && ((team && names?.length > 0) || !!grants?.length || !!grantError) && html`<section class="vault feeds">

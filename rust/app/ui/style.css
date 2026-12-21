@@ -1139,3 +1139,13 @@ main:has(> .settings) { max-width: none; }
   * { transition: none !important; }
   .spinner svg { animation-duration: 3s; }
 }
+
+.bot-folder-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--soft);
+  max-width: 240px;
+}

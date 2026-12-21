@@ -31,6 +31,9 @@ impl Tag {
     }
 }
 
+/// Maximum number of additional repo/project folders attached to one bot.
+pub const MAX_BOT_FOLDERS: usize = 32;
+
 /// One of the user's bots: who it is, and the T3 Code thread it thinks in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
@@ -79,6 +82,9 @@ pub struct Profile {
     /// Local to this computer. None inherits its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<crate::permissions::Computer>,
+    /// Additional repo/project folders this bot is allowed to work in under Workspace-only access.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<crate::rounds::Round>,
 }
@@ -104,6 +110,7 @@ impl Profile {
             group: None,
             rules: Vec::new(),
             computer: None,
+            folders: Vec::new(),
             rounds: Vec::new(),
         }
     }

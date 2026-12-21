@@ -50,6 +50,7 @@ impl Fake {
             tools: Some(tools),
             is_task: false,
             task_web_search: false,
+            workspace: Default::default(),
         }
     }
 
@@ -557,6 +558,7 @@ async fn live() {
         tools: Some(toolbox()),
         is_task: false,
         task_web_search: false,
+        workspace: Default::default(),
     };
     let missing = codex.open(opening("01a28c8b-7b64-71c3-bb19-33b66dc2852f", true)).await.map(drop).unwrap_err();
     assert!(matches!(missing, Error::MissingThread(_)), "{missing:?}");

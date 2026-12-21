@@ -119,6 +119,13 @@ async fn pick_icon(window: WebviewWindow, bot: String) {
     }
 }
 
+#[tauri::command]
+async fn pick_bot_folder(window: WebviewWindow, bot: String) {
+    if let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose folder").pick_folder().await {
+        window.state::<Bot>().add_bot_folder(bot, folder.into());
+    }
+}
+
 /// Has the user choose the file Google gave them for their own client, and signs in with it.
 #[cfg(feature = "direct")]
 #[tauri::command]
@@ -334,6 +341,7 @@ fn main() {
             show_sidebar,
             pick_images,
             pick_icon,
+            pick_bot_folder,
             #[cfg(feature = "direct")]
             pick_gmail_client,
             paste_image,

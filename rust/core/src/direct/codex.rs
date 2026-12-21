@@ -133,7 +133,7 @@ impl Agent for Codex {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, tools, is_task, task_web_search } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task, task_web_search, workspace } = opening;
             let (mut program, _) = self.greet(folder.clone()).await?;
             // The user's other tools are for their own work. Some could act without asking.
             let Configured { config } = ask(&mut program, "config/read", json!({"cwd": folder})).await?;
@@ -155,14 +155,28 @@ impl Agent for Codex {
                 START
             };
             let allows_web = is_task && task_web_search && tools.is_some();
+            let mut writable_roots: Vec<PathBuf> = Vec::new();
+            let full_access = tools.is_some() && workspace.full_access;
+            if tools.is_some() && (allows_web || !workspace.writable_roots.is_empty()) {
+                writable_roots.push(folder.clone());
+                for root in &workspace.writable_roots {
+                    if !writable_roots.contains(root) {
+                        writable_roots.push(root.clone());
+                    }
+                }
+            }
             if is_task {
                 thread["ephemeral"] = true.into();
                 if !allows_web {
                     thread["config"]["web_search"] = "disabled".into();
-                } else {
-                    thread["sandbox"] = "workspace-write".into();
-                    thread["config"]["sandbox_workspace_write"] = json!({"network_access": true});
                 }
+            }
+            if full_access {
+                thread["sandbox"] = "danger-full-access".into();
+            } else if !writable_roots.is_empty() {
+                thread["sandbox"] = "workspace-write".into();
+                thread["config"]["sandbox_workspace_write"] =
+                    json!({"network_access": true, "writable_roots": writable_roots});
             }
             // A conversation keeps the tools it began with.
             if let (Some(tools), false) = (&tools, is_resuming) {
@@ -175,13 +189,15 @@ impl Agent for Codex {
                 }]);
             }
             let opened: Opened = ask(&mut program, method, thread).await?;
-            if is_task && (!opened.thread.ephemeral || (!allows_web && opened.sandbox["networkAccess"] != false)) {
+            let allows_network = allows_web || full_access || !writable_roots.is_empty();
+            if is_task && (!opened.thread.ephemeral || (!allows_network && opened.sandbox["networkAccess"] != false)) {
                 return Err(Error::new("Codex couldn't start a temporary task with network access disabled."));
             }
             // Whoever manages this computer may have decided otherwise.
             let is_asking = opened.approval_policy == "untrusted" && opened.approvals_reviewer == "user";
-            let sandbox_ok =
-                opened.sandbox["type"] == "readOnly" || (allows_web && opened.sandbox["type"] == "workspaceWrite");
+            let sandbox_ok = opened.sandbox["type"] == "readOnly"
+                || (!writable_roots.is_empty() && opened.sandbox["type"] == "workspaceWrite")
+                || (full_access && opened.sandbox["type"] == "dangerFullAccess");
             if !is_asking || !sandbox_ok {
                 return Err(Error::new("Codex is set up so that it wouldn't ask you before it does something, so I left it."));
             }
@@ -192,8 +208,8 @@ impl Agent for Codex {
                 program,
                 happenings,
                 conversation: conversation.clone(),
-                folder,
-                allows_web,
+                writable_roots,
+                full_access,
                 model,
                 tools,
                 calls: super::Calls::default(),
@@ -321,8 +337,8 @@ struct Running {
     program: Program,
     happenings: UnboundedSender<Happening>,
     conversation: String,
-    folder: PathBuf,
-    allows_web: bool,
+    writable_roots: Vec<PathBuf>,
+    full_access: bool,
     model: BrainModel,
     tools: Option<Arc<dyn Tools>>,
     /// What waits for the user: the ids as Codex wrote them, by how GucciBot does.
@@ -395,10 +411,12 @@ impl Running {
                 if let Some((_, effort)) = self.model.fast_option.as_ref().and_then(|option| option.split_once('=')) {
                     turn["effort"] = effort.into();
                 }
-                if self.allows_web {
+                if self.full_access {
+                    turn["sandboxPolicy"] = json!({"type": "dangerFullAccess"});
+                } else if !self.writable_roots.is_empty() {
                     turn["sandboxPolicy"] = json!({
                         "type": "workspaceWrite",
-                        "writableRoots": [self.folder],
+                        "writableRoots": self.writable_roots,
                         "networkAccess": true,
                     });
                 }

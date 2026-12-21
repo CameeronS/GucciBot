@@ -62,6 +62,15 @@ pub trait Agent: Send + Sync {
     fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>>;
 }
 
+/// Sandbox write boundaries for a bot's provider session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceAccess {
+    /// Bot has Full access (unrestricted sandbox).
+    pub full_access: bool,
+    /// Additional writable roots (besides the bot's own workspace) under Workspace-only access.
+    pub writable_roots: Vec<PathBuf>,
+}
+
 /// Decides what becomes of a request before the user sees it. See `permissions`.
 pub trait Gate: Send + Sync {
     /// `folder` is the thread's, which tells whose it is from its first turn on. `agent` is the one the thread runs
@@ -69,6 +78,11 @@ pub trait Gate: Send + Sync {
     fn screen<'a>(
         &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened>;
+
+    /// Sandbox access for the bot owning `folder`.
+    fn workspace(&self, _folder: &Path) -> WorkspaceAccess {
+        WorkspaceAccess::default()
+    }
 }
 
 /// Result of a bot asking the user for a Vault secret mid-turn.
@@ -155,6 +169,8 @@ pub struct Opening {
     pub is_task: bool,
     /// Whether this unattended task may use native Codex search.
     pub task_web_search: bool,
+    /// Sandbox write boundaries for this session.
+    pub workspace: WorkspaceAccess,
 }
 
 /// What GucciBot itself offers an agent to call, without a server or a port.

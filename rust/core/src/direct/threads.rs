@@ -1342,6 +1342,13 @@ impl Direct {
                 tools,
                 is_task,
                 task_web_search: saved.model.provider == super::codex::PROVIDER && thread.task.is_some(),
+                workspace: self
+                    .gate
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|gate| gate.workspace(&saved.folder))
+                    .unwrap_or_default(),
             }
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
@@ -1643,6 +1650,7 @@ impl Direct {
                     tools: None,
                     is_task: true,
                     task_web_search: false,
+                    workspace: super::WorkspaceAccess::default(),
                 },
                 agent,
             )

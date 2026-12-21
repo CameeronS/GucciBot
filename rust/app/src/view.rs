@@ -754,6 +754,7 @@ pub struct RoundReport {
 #[derive(Serialize)]
 struct Bot<'a> {
     computer: Option<guccibot_core::permissions::Computer>,
+    folders: &'a [String],
     id: &'a str,
     name: &'a str,
     tag: &'a Tag,
@@ -816,6 +817,7 @@ impl Serialize for View {
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 computer: it.computer,
+                folders: &it.folders,
                 rounds: &it.rounds,
                 away: it.home.is_some() || self.remote_bots.contains(&it.id),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
@@ -1074,6 +1076,14 @@ pub enum Act {
     },
     ChooseReasoning {
         reasoning: Option<String>,
+    },
+    AddBotFolder {
+        id: String,
+        folder: String,
+    },
+    RemoveBotFolder {
+        id: String,
+        folder: String,
     },
     ChooseVoice {
         name: String,
