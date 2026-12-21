@@ -18,6 +18,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
@@ -27,7 +28,9 @@ use crate::{
     Result,
     connection::T3Connection,
     orders::ThreadRef,
+    remote::RemoteClient,
     roster::{FIRST_ID, Group, ORIGINAL_NAME, Profile, Roster, Tag, plain},
+    rounds::Round,
     rules::Rule,
     speed::Speed,
 };
@@ -85,6 +88,12 @@ pub struct Card {
     /// All of them together. Missing from computers that had no rules yet.
     #[serde(default)]
     pub rules: Part<Vec<Rule>>,
+    /// Reasoning effort override. Missing from older computers.
+    #[serde(default)]
+    pub reasoning: Part<Option<String>>,
+    /// Scheduled rounds for this bot. Missing from older computers.
+    #[serde(default)]
+    pub rounds: Part<Vec<Round>>,
     pub made: Stamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted: Option<Stamp>,
@@ -106,6 +115,8 @@ impl Card {
             && bot.shape == self.shape.value
             && bot.group == self.group.value
             && bot.rules == self.rules.value
+            && bot.reasoning == self.reasoning.value
+            && bot.rounds == self.rounds.value
     }
 }
 
@@ -290,6 +301,8 @@ impl Ledger {
                     && bot.tag.is_empty()
                     && bot.job.is_empty()
                     && bot.rules.is_empty()
+                    && bot.reasoning.is_none()
+                    && bot.rounds.is_empty()
                     && bot.shape.is_none()
                     && file.is_none();
                 let stamp = if is_first && is_untouched { Stamp { at: -1, by: self.machine.clone() } } else { next(self) };
@@ -309,6 +322,8 @@ impl Ledger {
                     icon: Part::new(picture, &stamp),
                     group: Part::new(bot.group.clone(), &stamp),
                     rules: Part::new(bot.rules.clone(), &stamp),
+                    reasoning: Part::new(bot.reasoning.clone(), &stamp),
+                    rounds: Part::new(bot.rounds.clone(), &stamp),
                     made: stamp,
                     deleted: None,
                 });
@@ -363,6 +378,12 @@ impl Ledger {
             }
             if card.rules.value != bot.rules {
                 card.rules = Part::new(bot.rules.clone(), &stamp);
+            }
+            if card.reasoning.value != bot.reasoning {
+                card.reasoning = Part::new(bot.reasoning.clone(), &stamp);
+            }
+            if card.rounds.value != bot.rounds {
+                card.rounds = Part::new(bot.rounds.clone(), &stamp);
             }
             is_changed = true;
         }
@@ -440,6 +461,8 @@ impl Ledger {
             is_changed |= ours.icon.take_newer(&theirs.icon);
             is_changed |= ours.group.take_newer(&theirs.group);
             is_changed |= ours.rules.take_newer(&theirs.rules);
+            is_changed |= ours.reasoning.take_newer(&theirs.reasoning);
+            is_changed |= ours.rounds.take_newer(&theirs.rounds);
             if is_older(&theirs.made, &ours.made) {
                 ours.made = theirs.made.clone();
                 is_changed = true;
@@ -600,6 +623,8 @@ impl Ledger {
                     (bot.id, bot.job, bot.color) = (card.id.clone(), card.job.value.clone(), card.color.value);
                     (bot.speed, bot.shape, bot.group) = (card.speed.value, card.shape.value, card.group.value.clone());
                     bot.rules = card.rules.value.clone();
+                    bot.reasoning = card.reasoning.value.clone();
+                    bot.rounds = card.rounds.value.clone();
                     steps.push(Step::Add(bot));
                 }
                 (Some(bot), true) if !card.fits(bot) => {
@@ -608,6 +633,7 @@ impl Ledger {
                     (bot.name, bot.job, bot.voice) = (card.name.value.clone(), card.job.value.clone(), card.voice.value.clone());
                     (bot.speed, bot.color, bot.shape) = (card.speed.value, card.color.value, card.shape.value);
                     (bot.group, bot.rules) = (card.group.value.clone(), card.rules.value.clone());
+                    (bot.reasoning, bot.rounds) = (card.reasoning.value.clone(), card.rounds.value.clone());
                     steps.push(Step::Change(bot));
                 }
                 (Some(_), true) => {}
@@ -688,6 +714,8 @@ fn latest(card: &Card) -> i64 {
         &card.icon.stamp,
         &card.group.stamp,
         &card.rules.stamp,
+        &card.reasoning.stamp,
+        &card.rounds.stamp,
         &card.made,
     ];
     parts.into_iter().chain(&card.deleted).map(|stamp| stamp.at).max().unwrap_or_default()
@@ -807,6 +835,86 @@ impl Post {
             cursor = page.next_cursor;
         }
         Ok(all)
+    }
+}
+
+/// How a computer exchanges sync pages with the user's other computers.
+pub trait SyncTransport: Send + Sync {
+    /// Collects sync pages from reachable peers, paired with the [`Machine`] descriptor where each was found.
+    fn gather<'a>(&'a self) -> BoxFuture<'a, Result<Vec<(Machine, Page)>>>;
+
+    /// Publishes this computer's sync [`Page`] to reachable peers.
+    fn publish<'a>(&'a self, page: &'a Page) -> BoxFuture<'a, Result<()>>;
+}
+
+impl SyncTransport for Post {
+    fn gather<'a>(&'a self) -> BoxFuture<'a, Result<Vec<(Machine, Page)>>> {
+        Box::pin(async move {
+            let pages = Post::gather(self).await?;
+            Ok(pages
+                .into_iter()
+                .map(|page| {
+                    let machine =
+                        page.found.clone().unwrap_or_else(|| Machine { environment: page.machine.clone(), label: String::new() });
+                    (machine, page)
+                })
+                .collect())
+        })
+    }
+
+    fn publish<'a>(&'a self, page: &'a Page) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Post::publish(self, page).await })
+    }
+}
+
+/// Sync transport that exchanges pages directly with remote GucciBot environments over JSON-RPC.
+#[derive(Debug, Clone)]
+pub struct RemoteSyncTransport {
+    clients: Vec<RemoteClient>,
+}
+
+impl RemoteSyncTransport {
+    pub fn new(clients: Vec<RemoteClient>) -> Self {
+        Self { clients }
+    }
+
+    pub fn clients(&self) -> &[RemoteClient] {
+        &self.clients
+    }
+}
+
+impl SyncTransport for RemoteSyncTransport {
+    fn gather<'a>(&'a self) -> BoxFuture<'a, Result<Vec<(Machine, Page)>>> {
+        Box::pin(async move {
+            let mut gathered = Vec::new();
+            for client in self.clients.iter().filter(|client| client.environment().online) {
+                let Ok(mut page) = client.sync_get().await else { continue };
+                let env = client.environment();
+                let machine = Machine { environment: env.id.clone(), label: env.name.clone() };
+                page.found = Some(machine.clone());
+                gathered.push((machine, page));
+            }
+            Ok(gathered)
+        })
+    }
+
+    fn publish<'a>(&'a self, page: &'a Page) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut succeeded = 0usize;
+            let mut last_error = None;
+            for client in self.clients.iter().filter(|client| client.environment().online) {
+                match client.sync_push(page).await {
+                    Ok(_) => succeeded += 1,
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if succeeded == 0
+                && let Some(err) = last_error
+            {
+                return Err(err);
+            }
+            Ok(())
+        })
     }
 }
 
