@@ -37,7 +37,7 @@ export function SecretCard({ asked, bot }) {
     ${asked.why && html`<p><${Shown} text=${asked.why} /></p>`}
     <input ref=${field} type="password" aria-label=${asked.name} autocomplete="off" spellcheck="false" disabled=${busy}
       placeholder=${`Type or paste ${asked.name}`} onInput=${(event) => setHasValue(!!event.target.value)} />
-    <small>It’s kept in ${store}. To use it in Rounds, link it to ${bot.name} in Settings → Vault.</small>
+    <small>Saved in the Vault (${store}) and linked to ${bot.name} automatically so it can continue right away — no need to visit Settings → Vault.</small>
     ${error && html`<small class="trouble" role="alert">${error}</small>`}
     <div class="answers">
       <button type="button" class="push large" disabled=${busy} onClick=${() => answer(null)}>Cancel</button>

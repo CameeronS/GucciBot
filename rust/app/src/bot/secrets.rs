@@ -4,12 +4,17 @@
 use std::rc::Rc;
 #[cfg(feature = "direct")]
 use std::{
+    collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 #[cfg(feature = "direct")]
-use guccibot_core::{Error, direct::Secrets, vault::Grant};
+use guccibot_core::{
+    Error,
+    direct::{SecretRequestOutcome, Secrets},
+    vault::Grant,
+};
 use guccibot_core::{
     brain::{Heard, Kind},
     vault::{Secret, SecretName},
@@ -23,11 +28,56 @@ use crate::{vault::BotVault, view::SecretAsked};
 
 pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 
+#[cfg(feature = "direct")]
+pub type AskSecret = Arc<dyn Fn(String, SecretName, String, oneshot::Sender<SecretRequestOutcome>) + Send + Sync>;
+
+#[cfg(feature = "direct")]
+static PENDING_SECRET_WAITERS: LazyLock<Mutex<HashMap<(String, SecretName), Vec<oneshot::Sender<SecretRequestOutcome>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(feature = "direct")]
+fn resolve_secret_waiters(bot: &str, name: &SecretName, outcome: SecretRequestOutcome) -> bool {
+    let waiters = PENDING_SECRET_WAITERS.lock().unwrap().remove(&(bot.to_string(), name.clone()));
+    match waiters {
+        Some(waiters) if !waiters.is_empty() => {
+            for tx in waiters {
+                _ = tx.send(outcome);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 impl Bots {
     /// Shows the bot's card where the user types the secret, click and type only.
     pub(super) fn ask_for_secret(&self, bot: &str, name: SecretName, why: String) {
         log::info!("A bot asks for the secret {name}");
         self.change().view.secret = Some(SecretAsked { bot: bot.into(), name, why });
+    }
+
+    /// Shows the bot's secret card and notifies `reply` when the user saves or cancels.
+    #[cfg(feature = "direct")]
+    pub(super) fn ask_for_secret_and_wait(
+        &self, bot: &str, name: SecretName, why: String, reply: oneshot::Sender<SecretRequestOutcome>,
+    ) {
+        PENDING_SECRET_WAITERS.lock().unwrap().entry((bot.to_string(), name.clone())).or_default().push(reply);
+        self.ask_for_secret(bot, name, why);
+    }
+
+    /// Handle for `Lender` to open the secret card on `Bots`'s thread and await the outcome.
+    #[cfg(feature = "direct")]
+    pub(super) fn secret_asker(&self) -> AskSecret {
+        let later = self.later.clone();
+        Arc::new(move |bot, name, why, reply| {
+            if let Some(jobs) = later.upgrade() {
+                _ = jobs.send(Box::new(move |bots| {
+                    bots.ask_for_secret_and_wait(&bot, name, why, reply);
+                }));
+            } else {
+                _ = reply.send(SecretRequestOutcome::Declined);
+            }
+        })
     }
 
     /// Save securely, with the value, or Cancel on the card. The value goes straight to the system's store, and the
@@ -42,34 +92,55 @@ impl Bots {
         }
         let Some(value) = value else {
             log::info!("The user didn't give the secret {name}");
-            self.close_secret(bot, format!("The user cancelled, so {name} wasn't saved."));
+            #[cfg(feature = "direct")]
+            let had_waiters = resolve_secret_waiters(bot, name, SecretRequestOutcome::Declined);
+            #[cfg(not(feature = "direct"))]
+            let had_waiters = false;
+            self.close_secret(bot, format!("The user cancelled, so {name} wasn't saved."), !had_waiters);
             _ = done.send(Ok(()));
             return;
         };
+        let is_private = !self.now().view.roster.group_of(bot).is_some_and(|group| group.is_team);
         let (this, vault, bot, name) = (self.clone(), self.setup.vault.clone(), bot.to_string(), name.clone());
         self.spawn(async move {
             let saving = name.clone();
-            let saved = tokio::task::spawn_blocking(move || vault.save(&saving, &value)).await;
+            let bot_for_vault = bot.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                if is_private {
+                    vault.save_and_link(&bot_for_vault, &saving, &value)
+                } else {
+                    vault.save(&saving, &value)
+                }
+            })
+            .await;
             let saved = saved.unwrap_or_else(|_| Err("GucciBot couldn't save it.".into()));
             if saved.is_ok() {
                 log::info!("Saved the secret {name} in the Vault");
-                this.close_secret(&bot, format!("Saved {name} securely."));
+                #[cfg(feature = "direct")]
+                let had_waiters = resolve_secret_waiters(&bot, &name, SecretRequestOutcome::Saved);
+                #[cfg(not(feature = "direct"))]
+                let had_waiters = false;
+                this.close_secret(&bot, format!("Saved {name} securely."), !had_waiters);
             }
             _ = done.send(saved);
         });
     }
 
     /// Puts the card away. The chat keeps what became of it, and the bot hears that and nothing more.
-    fn close_secret(self: &Rc<Self>, bot: &str, outcome: String) {
+    fn close_secret(self: &Rc<Self>, bot: &str, outcome: String, notify_bot: bool) {
         {
             let state = &mut *self.change();
             state.view.secret = None;
             if state.current() == bot {
                 state.add_line(Kind::Note, &outcome, vec![]);
             }
-            state.answers.add(Answer { to: bot.into(), from: "GucciBot".into(), text: outcome, heard: Heard::Vault });
+            if notify_bot {
+                state.answers.add(Answer { to: bot.into(), from: "GucciBot".into(), text: outcome, heard: Heard::Vault });
+            }
         }
-        self.speak_up_when_quiet();
+        if notify_bot {
+            self.speak_up_when_quiet();
+        }
     }
 }
 
@@ -79,6 +150,7 @@ impl Bots {
 pub struct Lender {
     pub policy: Arc<Mutex<Policy>>,
     pub vault: BotVault,
+    pub ask: Option<AskSecret>,
 }
 
 #[cfg(feature = "direct")]
@@ -124,7 +196,50 @@ impl Secrets for Lender {
                 .await
                 .map_err(|_| Error::new("Couldn’t open the Vault."))?
                 .map_err(Error::new)?;
-            crate::vault::https::get(&grant, secret).await.map_err(Error::new)
+            crate::vault::https::get(&grant, secret, Some(&folder)).await.map_err(Error::new)
+        })
+    }
+
+    fn request_secret(
+        &self, folder: std::path::PathBuf, name: SecretName, why: String,
+    ) -> futures_util::future::BoxFuture<'static, guccibot_core::Result<SecretRequestOutcome>> {
+        let (policy, vault, ask) = (self.policy.clone(), self.vault.clone(), self.ask.clone());
+        Box::pin(async move {
+            let bot = {
+                let policy = policy.lock().unwrap();
+                match policy.is_on_team(&folder) {
+                    Some(false) => policy.bot_id(&folder).ok_or_else(|| Error::new("Bot unavailable."))?,
+                    Some(true) => return Err(Error::new(TEAM)),
+                    None => return Err(Error::new("Only the user's own bots can use the Vault.")),
+                }
+            };
+            let check_vault = vault.clone();
+            let check_bot = bot.clone();
+            let check_name = name.clone();
+            let ready = tokio::task::spawn_blocking(move || {
+                if check_vault.linked(&check_bot)?.contains(&check_name) {
+                    return Ok(true);
+                }
+                if check_vault.names()?.contains(&check_name) {
+                    check_vault.set_link(&check_bot, &check_name, true)?;
+                    return Ok(true);
+                }
+                Ok::<_, String>(false)
+            })
+            .await
+            .map_err(|_| Error::new("Couldn’t open the Vault."))?
+            .map_err(Error::new)?;
+
+            if ready {
+                return Ok(SecretRequestOutcome::Ready);
+            }
+
+            let Some(ask) = ask else {
+                return Err(Error::new("Cannot prompt for secrets in this context."));
+            };
+            let (tx, rx) = oneshot::channel();
+            ask(bot, name, why, tx);
+            Ok(rx.await.unwrap_or(SecretRequestOutcome::Declined))
         })
     }
 

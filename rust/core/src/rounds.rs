@@ -68,6 +68,14 @@ pub enum RoundMode {
     Project,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RunPlace {
+    #[default]
+    Chat,
+    Thread,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
@@ -83,11 +91,12 @@ pub struct TaskReport {
     pub outcome: Outcome,
     pub text: String,
     pub checkpoint: Option<String>,
+    pub quiet: bool,
 }
 
 impl TaskReport {
     pub fn new(outcome: Outcome, text: impl Into<String>) -> Self {
-        Self { outcome, text: text.into(), checkpoint: None }
+        Self { outcome, text: text.into(), checkpoint: None, quiet: false }
     }
 
     fn explicit_stop(line: &str) -> Option<Outcome> {
@@ -105,6 +114,15 @@ impl TaskReport {
         let text = text.trim();
         let mut lines = text.lines().map(str::trim);
         let status = lines.next().and_then(|line| line.strip_prefix("GUCCIBOT_STATUS:")).map(str::trim);
+        if status.is_none() {
+            if let Some(stop) = text.lines().find_map(Self::explicit_stop) {
+                return Self::new(stop, text);
+            }
+            if text.is_empty() {
+                return Self::new(Outcome::Unverified, format!("Unverified. Check what changed before resuming.\n{text}"));
+            }
+            return Self::new(Outcome::Completed, text);
+        }
         let outcome = match status {
             Some("completed") => Outcome::Completed,
             Some("partial" | "incomplete") => Outcome::Partial,
@@ -141,12 +159,12 @@ impl TaskReport {
         if matches!(outcome, Outcome::Completed | Outcome::Unverified)
             && let Some(stop) = text.lines().find_map(Self::explicit_stop)
         {
-            return Self::new(stop, if status.is_some() { body.as_str() } else { text });
+            return Self::new(stop, body.as_str());
         }
         if invalid || body.trim().is_empty() {
             return Self::new(Outcome::Unverified, format!("Unverified. Check what changed before resuming.\n{text}"));
         }
-        Self { outcome, text: body.trim().into(), checkpoint }
+        Self { outcome, text: body.trim().into(), checkpoint, quiet: false }
     }
 }
 
@@ -202,6 +220,10 @@ pub struct Round {
     pub runs: Vec<String>,
     #[serde(default)]
     pub history: Vec<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(default, rename = "runIn", alias = "run_in")]
+    pub run_in: RunPlace,
 }
 
 impl Round {
@@ -237,6 +259,8 @@ impl Round {
             failures: 0,
             runs: vec![],
             history: vec![],
+            thread: None,
+            run_in: RunPlace::Chat,
         })
     }
 
@@ -278,10 +302,12 @@ impl Round {
 
     pub fn inherit_history(&mut self, old: &mut Self) {
         self.history = std::mem::take(&mut old.history);
-        if self.source != old.source
-            || self.runner != old.runner
-            || self.access.folder != old.access.folder
-            || self.access.mode != old.access.mode
+        let same_session = self.source == old.source
+            && self.runner == old.runner
+            && self.access.folder == old.access.folder
+            && self.access.mode == old.access.mode;
+        self.thread = if same_session { old.thread.take() } else { None };
+        if !same_session
             || self.access.web_search != old.access.web_search
             || self.threads != old.threads
             || self.vault != old.vault
@@ -463,5 +489,43 @@ mod tests {
         assert_eq!(changed.checkpoint(), None);
         edited.record_attempt(3, 4, Outcome::Cancelled, vec![], None);
         assert_eq!(edited.checkpoint(), None);
+    }
+
+    #[test]
+    fn plain_text_reports_complete_and_thread_is_preserved_across_compatible_edits() {
+        let report = TaskReport::parse("Checked 3 items. Everything looks healthy.");
+        assert_eq!(report.outcome, Outcome::Completed);
+        assert_eq!(report.text, "Checked 3 items. Everything looks healthy.");
+        assert!(!report.quiet);
+        assert_eq!(TaskReport::parse("Blocked: missing token").outcome, Outcome::Blocked);
+        assert_eq!(TaskReport::parse("Partial: 1 of 2 done").outcome, Outcome::Partial);
+        assert_eq!(TaskReport::parse("   ").outcome, Outcome::Unverified);
+
+        let mut round = Round::new("Digest", Source::Task("Check inbox".into()), 60, 0).unwrap();
+        round.runner = Some("Codex".into());
+        round.thread = Some("thread-1".into());
+        round.run_in = RunPlace::Thread;
+        let json = serde_json::to_value(&round).unwrap();
+        assert_eq!(json["runIn"], "thread");
+        assert_eq!(json["thread"], "thread-1");
+
+        let mut compatible = round.clone();
+        compatible.minutes = 120;
+        compatible.thread = None;
+        compatible.inherit_history(&mut round.clone());
+        assert_eq!(compatible.thread.as_deref(), Some("thread-1"));
+
+        for mutate in [
+            |r: &mut Round| r.source = Source::Task("Different".into()),
+            |r: &mut Round| r.runner = Some("Claude Code".into()),
+            |r: &mut Round| r.access.folder = Some("/tmp".into()),
+            |r: &mut Round| r.access.mode = RoundMode::Project,
+        ] {
+            let mut changed = round.clone();
+            changed.thread = None;
+            mutate(&mut changed);
+            changed.inherit_history(&mut round.clone());
+            assert_eq!(changed.thread, None);
+        }
     }
 }

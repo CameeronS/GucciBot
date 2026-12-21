@@ -343,12 +343,23 @@ function Transcript({ view, bot, working, rounds }) {
       </button>`}
       ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]?.kind.type} pause=${pause} bot=${bot} bots=${view.bots} />`)}
       ${working && html`<${Working} bot=${bot} label=${view.currentStep || "Working…"} />`}
-      ${rounds.map(({ id, name }) => {
-        const steps = view.roundActivity?.[id] ?? [];
+      ${rounds.map((round) => {
+        const steps = view.roundActivity?.[round.id] ?? [];
         const current = steps.findLast((step) => step.status === "running");
-        const label = `Running round · ${name}` + (current ? ` · ${tools[current.tool]}` : "");
-        return html`<div key=${id}>
-          <${Working} bot=${bot} label=${label} />
+        const needsAttention = bot.activity === "waiting" || view.waiting?.includes(bot.id)
+          || view.secret?.bot === bot.id
+          || view.agents?.approvals?.some((approval) =>
+            approval.title === bot.name || (round.thread && approval.thread === round.thread));
+        const stepLabel = needsAttention ? "Waiting for your response"
+          : current ? tools[current.tool] : "Running…";
+        return html`<div class=${`round-run-card live ${needsAttention ? "needs-attention" : ""}`} key=${round.id} role="status">
+          <div class="round-run-head">
+            <${Icon} name=${round.source?.task ? "task" : "rounds"} size=${12} />
+            <strong>${round.name}</strong>
+            ${round.runIn === "thread" && html`<span class="round-run-meta">Background thread</span>`}
+            <span class=${`round-pill ${needsAttention ? "attention" : "running"}`}>${needsAttention ? "Needs attention" : "Running"}</span>
+          </div>
+          <div class="round-run-step">${stepLabel}</div>
           ${steps.length > 0 && html`<${Activity} steps=${steps} pause=${pause} />`}
         </div>`;
       })}
@@ -373,14 +384,42 @@ function Fold({ children, pause }) {
     ${tall && html`<button class="more" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>${open ? "Show less" : "Show more"}</button>`}`;
 }
 
+function parseRoundNotice(type, name) {
+  if (type !== "news" || !name) return null;
+  if (name.startsWith("Round failed · ")) {
+    return { title: name.slice("Round failed · ".length), status: "failed", label: "Failed" };
+  }
+  if (name.startsWith("Round · ")) {
+    return { title: name.slice("Round · ".length), status: "completed", label: "Completed" };
+  }
+  return null;
+}
+
 function Line({ line, previous, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
   if (type === "activity") return html`<${Activity} steps=${name} pause=${pause} />`;
   if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
-  const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
+  const roundNotice = parseRoundNotice(type, name);
   const time = Date.parse(line.createdAt);
+  if (roundNotice) {
+    return html`<div class="line note round-notice" aria-label=${`Round ${roundNotice.title}, ${roundNotice.label}`}>
+      <div class=${`round-run-card ${roundNotice.status}`}>
+        <div class="round-run-head">
+          <${Icon} name="rounds" size=${12} />
+          <strong>${roundNotice.title}</strong>
+          <span class=${`round-pill ${roundNotice.status}`}>${roundNotice.label}</span>
+          ${Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time>`}
+        </div>
+        ${line.text && html`<div class="round-run-body"><${Fold} pause=${pause}><${Markdown} text=${line.text} /><//></div>`}
+        <div class="message-tools">
+          ${line.text && html`<${Copy} text=${line.text} />`}
+        </div>
+      </div>
+    </div>`;
+  }
+  const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
   const images = line.images.length ? html`<${Images} images=${line.images} />`
     : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
   const style = mine ? "mine" : note ? "note" : "theirs";

@@ -27,9 +27,11 @@ impl Bots {
 
     pub(super) fn save_round(
         &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32,
+        run_in: guccibot_core::rounds::RunPlace,
         consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
-        let Some(new) = Round::new(name, source, minutes, now()) else { return };
+        let Some(mut new) = Round::new(name, source, minutes, now()) else { return };
+        new.run_in = run_in;
         self.store_round(id, key, new, consent);
     }
 
@@ -43,7 +45,8 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some((runner, threads, vault, access)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
+            let Some((runner, threads, vault, mut access)) =
+                consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
             else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;
@@ -56,13 +59,16 @@ impl Bots {
                 self.change().view.problem = Some("Choose an absolute path for the command folder.".into());
                 return;
             }
+            if runner == "Codex" && key.is_none() {
+                access.web_search = true;
+            }
             new.access = access;
             new.runner = Some(runner.to_owned());
             new.threads = threads;
             new.vault = vault;
             if (new.access.mode == guccibot_core::rounds::RoundMode::Project
                 || new.access.allow_subagents
-                || new.access.web_search
+                || (new.access.web_search && new.runner.as_deref() != Some("Codex"))
                 || new.access.retries > 2)
                 && let Err(reason) = self.preflight(id, &new)
             {
@@ -70,6 +76,7 @@ impl Bots {
                 return;
             }
         }
+        let mut orphaned_thread = None;
         self.edit(id, |bot| {
             if let Some(key) = key {
                 if let Some(old) = bot.rounds.iter_mut().find(|r| r.id == key) {
@@ -79,7 +86,11 @@ impl Bots {
                     {
                         new.schedule_weekly(day, now());
                     }
+                    let old_thread = old.thread.clone();
                     new.inherit_history(old);
+                    if new.thread != old_thread {
+                        orphaned_thread = old_thread;
+                    }
                     new.id = key;
                     new.paused = old.paused;
                     *old = new;
@@ -88,6 +99,12 @@ impl Bots {
                 bot.rounds.push(new);
             }
         });
+        #[cfg(feature = "direct")]
+        if let Some(thread) = orphaned_thread
+            && let Some(direct) = self.now().direct.clone()
+        {
+            direct.forget_thread(&thread);
+        }
     }
 
     pub(super) fn switch_round(&self, id: &str, key: &str, paused: bool) {
@@ -102,7 +119,18 @@ impl Bots {
 
     pub(super) fn remove_round(&self, id: &str, key: &str) {
         if self.owns(id) && !self.now().view.running_rounds.contains(key) {
-            self.edit(id, |bot| bot.rounds.retain(|r| r.id != key));
+            let mut removed_thread = None;
+            self.edit(id, |bot| {
+                if let Some(pos) = bot.rounds.iter().position(|r| r.id == key) {
+                    removed_thread = bot.rounds.remove(pos).thread;
+                }
+            });
+            #[cfg(feature = "direct")]
+            if let Some(thread) = removed_thread
+                && let Some(direct) = self.now().direct.clone()
+            {
+                direct.forget_thread(&thread);
+            }
         }
     }
 

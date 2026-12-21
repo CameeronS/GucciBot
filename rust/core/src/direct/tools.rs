@@ -38,6 +38,7 @@ impl Tools for T3Tools {
         }
         if self.has_vault {
             tools.push(secrets::tool());
+            tools.push(secrets::request_secret_tool());
         }
         tools
     }
@@ -53,6 +54,9 @@ impl Tools for T3Tools {
             }
             if name == secrets::TOOL && self.has_vault {
                 return direct()?.run_with_secrets(&self.thread, arguments).await;
+            }
+            if name == secrets::REQUEST_SECRET && self.has_vault {
+                return direct()?.request_secret(&self.thread, arguments).await;
             }
             let connection = self.direct.upgrade().and_then(|direct| direct.t3().connection);
             let connection = connection.ok_or_else(|| Error::new(OUT_OF_REACH))?;

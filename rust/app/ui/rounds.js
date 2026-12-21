@@ -34,6 +34,16 @@ export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClos
   const { id, rounds = [], away } = bot;
   const team = view.groups.some((group) => group.id === bot.group && group.isTeam);
   const running = (round) => view.runningRounds?.includes(round.id);
+  const pendingSecret = view.secret?.bot === bot.id;
+  const approvals = view.agents?.approvals ?? [];
+  const jumpToPrompt = () => {
+    onClose();
+    requestAnimationFrame(() => {
+      const target = document.querySelector(".approval input, .approval button, .approval");
+      target?.scrollIntoView({ block: "nearest" });
+      target?.focus?.({ preventScroll: true });
+    });
+  };
   const close = useRef();
   useLayoutEffect(() => { if (!suspended) close.current.focus({ preventScroll: true }); }, [suspended]);
   const [dialog, show] = useState(() => open === "roundAdd" ? { add: true }
@@ -51,8 +61,16 @@ export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClos
     ${!rounds.length ? !away && html`<div class="rounds-empty">
       <${Icon} name="rounds" size=${21} /><h3>No rounds yet</h3>
       <p>Schedule a read-only check, a task or an installed skill.</p>
-    </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
-      busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
+    </div>` : rounds.map((round) => {
+      const busy = running(round);
+      const pendingApproval = approvals.some((approval) =>
+        approval.title === bot.name || (round.thread && approval.thread === round.thread));
+      const waiting = bot.activity === "waiting" || view.waiting?.includes(bot.id) || pendingSecret || pendingApproval;
+      return html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
+        busy=${busy} needsAttention=${busy && waiting} pendingSecret=${pendingSecret ? view.secret : null}
+        pendingApproval=${pendingApproval} steps=${view.roundActivity?.[round.id] ?? []}
+        id=${id} away=${away} edit=${() => show({ edit: round.id })} onPrompt=${jumpToPrompt} onOpenThread=${onClose} />`;
+    })}
     ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} team=${team} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} inherited=${bot.computer ?? view.agents?.computer} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
@@ -75,19 +93,19 @@ function RunHistory({ history, failures }) {
   </section>`;
 }
 
-function RoundCard({ round, id, agents, busy, away, edit }) {
+function RoundCard({ round, id, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, away, edit, onPrompt, onOpenThread }) {
   const target = { id, round: round.id };
   const task = round.source.task;
   const runner = taskRunners[agents?.runner];
   const unavailable = !!task && !away && (!runner || round.runner !== runner);
   const paused = round.paused && !busy;
   const toggle = paused ? "Resume" : "Pause";
-  return html`<article class="round-card">
+  return html`<article class=${`round-card ${needsAttention ? "needs-attention" : ""}`}>
     <div class="round-top">
       <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
-        <span>${task ? ["Unattended task", round.runner, round.access?.mode === "project" && "Project",
+        <span>${task ? ["Unattended task", round.runner, round.runIn === "thread" && "Background thread", round.access?.mode === "project" && "Project",
         round.access?.webSearch && "Live web search", round.access?.allowSubagents && "Read-only subagents", round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
         round.access?.publish && "Publishing allowed", round.access?.skipApproval && "Stops if approval is needed", threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
@@ -106,8 +124,19 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
     ${round.vault && html`<${Destination} grant=${round.vault} />`}
     <div class="round-schedule">
       <${Icon} name="rounds" size=${10} /><strong>${cadence(round)}</strong>
-      <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
+      ${needsAttention ? html`<span role="status" class="round-pill attention">Needs attention</span>`
+        : busy ? html`<span role="status" class="round-pill running">Running…</span>`
+        : html`<span role="status" class=${paused ? "paused" : ""}>${paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>`}
+      ${round.thread && html`<button type="button" class="link round-thread" title="View round thread activity in chat" onClick=${onOpenThread}>
+        <${Icon} name="chat" size=${11} />Open thread
+      </button>`}
     </div>
+    ${needsAttention && html`<div class="round-attention" role="alert">
+      <${Icon} name="warning" size=${12} />
+      <span>${pendingSecret ? `Waiting for ${pendingSecret.name} in the Vault.` : pendingApproval ? "Waiting for your approval to continue." : "Waiting for your response to continue."}</span>
+      <button type="button" class="push default" onClick=${onPrompt}>${pendingSecret ? "Enter secret" : pendingApproval ? "Review approval" : "Open prompt"}</button>
+    </div>`}
+    ${busy && steps?.length > 0 && html`<${Activity} steps=${steps} />`}
     ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
     ${round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
       : round.last != null && !(task && busy) && html`<div class="round-result">
@@ -126,6 +155,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
   const [access, setAccess] = useState({ ...defaultAccess, ...round?.access });
+  const [runIn, setRunIn] = useState(round?.runIn ?? "chat");
   const [threads, setThreads] = useState(round?.threads ?? "none");
   const [fetchRequest, setUseVault] = useState(!!round?.vault);
   const canFetch = team || !!round?.vault;
@@ -173,6 +203,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
+      runIn: isTask ? runIn : "chat",
       access: isTask ? { ...access, folder, webSearch, allowSubagents: project && access.allowSubagents } : defaultAccess,
       vault: isTask && useVault ? selected : null, consent: isTask ? runner : null });
     onClose();
@@ -209,6 +240,12 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
           </select><${Icon} name="down" size=${10} /></span>
           <small role="status">${hint}</small>
         </div>
+        ${isTask && html`<label class="round-field">Run in<span class="round-choice"><select value=${runIn} onChange=${field(setRunIn)}>
+          <option value="chat">Main chat</option>
+          <option value="thread">Background thread</option>
+        </select><${Icon} name="down" size=${10} /></span>
+          <small>${runIn === "thread" ? "Runs in a persistent background thread to keep the main chat clean." : "Posts updates and runs in this bot’s main chat."}</small>
+        </label>`}
         ${isTask && html`<details class="round-advanced">
           <summary><${Icon} name="sliders" size=${12} />Advanced settings<${Icon} name="down" size=${10} /></summary>
           <div class="round-options">
@@ -287,6 +324,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
           ${access.publish && mode !== "neverAllow" && html`<strong class="round-risk">Publishing can run without approval.</strong>`}
           ${threads !== "none" && html`<div>Can ${threadAccess[threads].can}.</div>`}
           ${selected && useVault && html`<div>Fetches the approved URL using ${selected.name} before each run.</div>`}
+          ${runIn === "thread" && html`<div>Runs in a persistent background thread.</div>`}
           ${folder && html`<div>Starts in ${folder}</div>`}
           ${access.skipApproval && html`<div>Stops if approval is needed.</div>`}
         </div>`

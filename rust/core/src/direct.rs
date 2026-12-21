@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use program::search_path;
-pub use secrets::RUN_WITH_SECRETS;
+pub use secrets::{REQUEST_SECRET, RUN_WITH_SECRETS};
 
 use crate::{
     Result,
@@ -71,6 +71,17 @@ pub trait Gate: Send + Sync {
     ) -> BoxFuture<'a, Screened>;
 }
 
+/// Result of a bot asking the user for a Vault secret mid-turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretRequestOutcome {
+    /// Already saved in the Vault and linked to this bot.
+    Ready,
+    /// Newly saved (and linked) after prompting the user.
+    Saved,
+    /// The user cancelled or declined the prompt.
+    Declined,
+}
+
 /// Lends a bot the user's secrets for one command, which it names and never sees. See `vault`.
 pub trait Secrets: Send + Sync {
     /// The names the bot in this folder may use, or why it may use none. It may wait for the system.
@@ -92,6 +103,13 @@ pub trait Secrets: Send + Sync {
 
     fn fetch(&self, _folder: PathBuf, _grant: crate::vault::Grant) -> BoxFuture<'static, Result<String>> {
         Box::pin(async { Err(crate::Error::new("This Vault has no approved destinations.")) })
+    }
+
+    /// Ask the user to save (and link) a named secret mid-turn, or confirm it is already ready.
+    fn request_secret(
+        &self, _folder: PathBuf, _name: SecretName, _why: String,
+    ) -> BoxFuture<'static, Result<SecretRequestOutcome>> {
+        Box::pin(async { Err(crate::Error::new("This Vault doesn't support requesting secrets.")) })
     }
 
     /// The values for one run the user allowed, or why there are none.

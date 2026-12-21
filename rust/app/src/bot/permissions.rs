@@ -356,7 +356,7 @@ mod tests {
         policy.folders.insert(folder.clone(), "max".into());
         policy.bots.insert("max".into(), Known { is_on_team: true, ..Known::default() });
         let vault = BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple()));
-        let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
+        let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault, ask: None };
         let token = [SecretName::parse("TOKEN").unwrap()];
         assert_eq!(lender.names(&folder), Err(TEAM.into()));
         assert_eq!(lender.linked(&folder), Err(TEAM.into()));

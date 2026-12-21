@@ -107,6 +107,23 @@ impl BotVault {
         Ok(store::write(&self.item(name), value)?)
     }
 
+    /// Adds or replaces the secret and links it to `bot` under the same lock.
+    pub fn save_and_link(&self, bot: &str, name: &SecretName, value: &Secret) -> Result<(), String> {
+        let value = value.reveal().as_bytes();
+        if value.is_empty() {
+            return Err("Enter a value to save.".into());
+        }
+        if cfg!(windows) && value.len() > MOST {
+            return Err(format!("Windows keeps at most {MOST} bytes in one secret."));
+        }
+        let _lock = GRANTS.lock().unwrap();
+        self.remove_links(|_, linked| linked == name)?;
+        self.remove_matching(|_, grant| grant.name == *name)?;
+        store::write(&self.item(name), value)?;
+        store::write(&self.link(bot, name), b"linked")?;
+        Ok(())
+    }
+
     /// The values for one use, or why there are none.
     pub fn lend(&self, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
         let lend = |name: &SecretName| {
@@ -581,6 +598,18 @@ mod tests {
         assert_eq!(vault.names().unwrap(), []);
         vault.forget(&name).unwrap();
         assert!(vault.save(&name, &Secret::new(String::new())).is_err());
+    }
+
+    #[test]
+    fn save_and_link_saves_the_secret_and_links_it_to_the_bot() {
+        let vault = Scratch(BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple())));
+        let (vault, name) = (&vault.0, SecretName::parse("GUCCIBOT_LINK_TOKEN").unwrap());
+        vault.save_and_link("bot-a", &name, &Secret::new("guccibot-fake-secret-1111".into())).unwrap();
+        assert_eq!(vault.names().unwrap(), std::slice::from_ref(&name));
+        assert_eq!(vault.linked("bot-a").unwrap(), std::slice::from_ref(&name));
+        assert_eq!(vault.linked("bot-b").unwrap(), []);
+        assert_eq!(vault.lend(std::slice::from_ref(&name)).unwrap()[0].1.reveal(), "guccibot-fake-secret-1111");
+        assert!(vault.save_and_link("bot-a", &name, &Secret::new(String::new())).is_err());
     }
 
     #[cfg(target_os = "macos")]
