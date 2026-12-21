@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-use guccibot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News};
+use guccibot_core::{
+    environments::Environment, label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News,
+};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -43,6 +45,10 @@ pub struct Settings {
     pub group: Option<String>,
     /// What this computer knows of the bots on all the user's computers.
     pub sync: Option<Ledger>,
+    /// Other computers linked with this GucciBot.
+    pub environments: Option<Vec<Environment>>,
+    /// Optional custom Connect directory URL for pairing.
+    pub connect_url: Option<String>,
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
     /// What bots may do on this computer without asking.
@@ -85,6 +91,8 @@ impl Settings {
             labels: take(&mut saved, "labels", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
             sync: take(&mut saved, "sync", &mut is_whole),
+            environments: take(&mut saved, "environments", &mut is_whole),
+            connect_url: take(&mut saved, "connectUrl", &mut is_whole),
             #[cfg(feature = "direct")]
             direct: take(&mut saved, "direct", &mut is_whole),
             #[cfg(feature = "direct")]
@@ -171,6 +179,8 @@ impl Settings {
             labels: None,
             group: saved.text("group"),
             sync: None,
+            environments: None,
+            connect_url: None,
             #[cfg(feature = "direct")]
             direct: None,
             #[cfg(feature = "direct")]

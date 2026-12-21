@@ -47,3 +47,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Skills and slash picker](./skills.md) covers Bot Profile → Connect apps skill toggles and the `/` slash-command picker in the composer.
 - [Bots, groups, and teams](./bots-and-teams.md) covers creating new bots, duplicate-name validation, groups/teams, and deletion confirmation.
 - [Image attachments](./attachments.md) covers draft thumbnail preview dialogs, image removal, and attachment limits/tips.
+- [Environments and cross-machine sync](./environments.md) covers configuring a Connect server URL, generating pairing codes, linking/unlinking remote machines, and assigning a bot's Home environment.

@@ -162,6 +162,60 @@ function drive(steps, activity) {
       await wait("section.rounds");
       return { closed: !document.querySelector("dialog"), draft: field.value };
     }
+    if (window.demo.name === "environments") {
+      const actions = [];
+      console.log = (name, data) => actions.push({ name, data });
+      const section = await wait("section.environments");
+      const text = section.innerText;
+      const pane = document.querySelector(".settings .scroll");
+      const overflow = pane.scrollWidth > pane.clientWidth;
+      // Trigger pairing code creation and dismissal.
+      const pairBtn = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Pair this machine");
+      pairBtn.click();
+      await settle();
+      const dismissBtn = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Dismiss");
+      dismissBtn.click();
+      await settle();
+      // Unlink first linked machine.
+      const unlinkBtn = section.querySelector(".env-row .link.danger");
+      unlinkBtn.click();
+      await settle();
+      // Open Link machine form and submit pairing code.
+      const linkToggle = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Link machine");
+      linkToggle.click();
+      await settle();
+      const codeInput = await wait('.env-link-form input[name="code"]');
+      codeInput.value = "654321";
+      codeInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      section.querySelector(".env-link-form .primary").click();
+      await settle();
+      // Reopen Link machine form, switch to Direct URL, and submit.
+      [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Link machine").click();
+      await settle();
+      const directRadio = await wait('.env-link-form input[value="direct"]');
+      directRadio.click();
+      await settle();
+      for (const [field, val] of [["name", "Workstation"], ["url", "http://127.0.0.1:4242"], ["secret", "top-secret"]]) {
+        const input = await wait(`.env-link-form input[name="${field}"]`);
+        input.value = val;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await settle();
+      section.querySelector(".env-link-form .primary").click();
+      await settle();
+      // Switch to Bot Profile and change Home environment.
+      document.querySelector('.settings [aria-label="Settings"] label:nth-child(2)').click();
+      const homeSelect = await wait('select[aria-label="Home environment"]');
+      const homeOptions = [...homeSelect.options].map((o) => o.textContent);
+      homeSelect.value = "mac-studio";
+      homeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+      homeSelect.value = "";
+      homeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+      return { text, overflow, homeOptions, actions: actions.filter((a) => a.name !== "show_sidebar") };
+    }
     if (window.demo.name === "skills") {
       const actions = [];
       console.log = (name) => actions.push(name);
@@ -447,6 +501,16 @@ before(async () => {
         const bot = demo.view.bots.find((bot) => bot.id === view.current);
         bot.thread = "current";
         bot.archivedChats = [{ thread: "older", title: "Dashboard review" }];
+      }
+      if (open === "environments") {
+        demo.name = open;
+        demo.open = "settings";
+        demo.view = structuredClone(view);
+        demo.view.environments = [
+          { id: "mac-studio", name: "Mac Studio", url: "http://127.0.0.1:4242", runners: ["claude", "codex"], online: true, lastSeen: 1700000000, latencyMs: 14 },
+          { id: "linux-box", name: "Linux Box", url: "http://10.0.0.5:4242", runners: ["t3Code"], online: false, lastSeen: 1700000000 },
+        ];
+        demo.view.pairing = { code: "482913", expiresAt: 1797685320 };
       }
       if (open === "skills") {
         demo.name = "skills";
@@ -838,5 +902,24 @@ test("chat history confirms the selected conversation and scopes each action to 
     { name: "autoChats", bot: view.current, on: true },
     { name: "deleteHistory", bot: view.current, thread: "older", archived: true },
     { name: "newChat", bot: view.current, thread: "current" },
+  ]);
+});
+
+test("Settings Environments lists linked machines, creates pairing code, links a machine, and sets bot home", { skip }, async () => {
+  const result = await run({ open: "environments", width: 400 });
+  assert.equal(result.overflow, false);
+  assert.match(result.text, /This machine[\s\S]*Online/);
+  assert.match(result.text, /Mac Studio[\s\S]*14 ms[\s\S]*Claude Code[\s\S]*Codex/);
+  assert.match(result.text, /Linux Box[\s\S]*Offline[\s\S]*T3 Code/);
+  assert.match(result.text, /482913/);
+  assert.deepEqual(result.homeOptions, ["This machine", "Mac Studio", "Linux Box (offline)"]);
+  assert.deepEqual(result.actions, [
+    { name: "createPairingCode", data: {} },
+    { name: "dismissPairingCode", data: {} },
+    { name: "unlinkEnvironment", data: { id: "mac-studio" } },
+    { name: "linkEnvironment", data: { name: "", url: "", secret: "", code: "654321" } },
+    { name: "linkEnvironment", data: { name: "Workstation", url: "http://127.0.0.1:4242", secret: "top-secret", code: null } },
+    { name: "setBotHome", data: { bot: view.current, environment: "mac-studio" } },
+    { name: "setBotHome", data: { bot: view.current, environment: null } },
   ]);
 });
