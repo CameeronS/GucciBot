@@ -70,8 +70,9 @@ function position(input, menu) {
   Object.assign(menu.style, {
     width: `${width}px`, left: `${Math.max(left, Math.min(right - width, x - 12))}px`,
     top: up ? "auto" : `${below}px`, bottom: up ? `${innerHeight - y + 8}px` : "auto",
-    maxHeight: `${Math.min(308, room)}px`,
+    maxHeight: `${Math.min(322, room)}px`, transformOrigin: up ? "24px 100%" : "24px 0",
   });
+  menu.style.setProperty("--from", up ? "6px" : "-6px");
 }
 
 function Menu({ field, id, label, rows, at, query, choose, insert, message, hint }) {
@@ -116,7 +117,7 @@ function Menu({ field, id, label, rows, at, query, choose, insert, message, hint
           ${row.status && html`<span class="suggestion-status">${row.status}</span>`}
         </button>`) : html`<div class="suggestion-empty" role="status">${message}</div>`}
     </div>
-    ${rows.length > 0 && html`<div class="suggestion-hint"><span>${hint}</span><span>↑↓ Move · Tab Insert · Esc</span></div>`}
+    ${rows.length > 0 && html`<div class="suggestion-hint"><span>${hint}</span><span class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><b>Move</b><kbd>Tab</kbd><b>Insert</b><kbd>Esc</kbd></span></div>`}
   </div>`;
 }
 

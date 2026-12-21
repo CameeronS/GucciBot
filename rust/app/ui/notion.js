@@ -5,7 +5,7 @@ import { PromptLabel, Shown } from "./parts.js";
 export function Notion({ request }) {
   const decide = (approve) => act("decideNotion", { id: request.id, approve });
   return html`<section class="approval" aria-label="Notion change">
-    <${PromptLabel} icon="compose">Review change<//>
+    <${PromptLabel} icon="edit">Review change<//>
     <div class="asking"><strong>${request.check_first
       ? "A previous change may have gone through. Check Notion first. Cancel if the change is already there."
       : "Allow this change in Notion?"}</strong></div>

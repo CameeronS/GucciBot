@@ -1,6 +1,6 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { roundSkills } from "./app.js";
-import { Choice, Dialog, Round, taskRunners } from "./parts.js";
+import { Choice, Dialog, Glide, Round, taskRunners } from "./parts.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { SearchChoice } from "./search-choice.js";
@@ -84,10 +84,11 @@ function Guide({ view, bot, field, text, close }) {
       <div class="guide-modes" role="group" aria-label="Insert into draft">
         ${[["Mention", "robot"], ["Skill", "cube"], ["Weekly", "rounds"]].map(([item, icon]) => html`
           <button aria-pressed=${mode === item} onClick=${() => setMode(item)}>
-            <${Icon} name=${icon} size=${15} />${item}
+            <${Icon} name=${icon} size=${12} />${item}
           </button>`)}
       </div>
-      <button class="tool" aria-label="Close compose guide" onClick=${close}><${Icon} name="cross" size=${14} /></button>
+      <button class="tool" aria-label="Close compose guide" onClick=${close}><${Icon} name="cross" size=${12} /></button>
+      <${Glide} to='.guide-modes [aria-pressed="true"]' />
     </div>
     ${problem ? html`<p class="guide-message" role="status">${problem}</p>`
       : !weekly ? html`<${Suggestions} key=${mode} bots=${mention} items=${mention ? bots : skills} insert=${insert} />`
@@ -127,10 +128,11 @@ function Suggestions({ bots, items, insert }) {
     <ui-command-list aria-label=${bots ? "Bots" : "Skills"}>
       ${items.map(({ value, label, detail, bot }) => html`
         <ui-command-item key=${value} value=${value} label=${label} keywords=${detail}>
-          ${bot ? html`<${Face} bot=${bot} size=${31} still />` : html`<span class="guide-cube"><${Icon} name="cube" size=${17} /></span>`}
+          ${bot ? html`<${Face} bot=${bot} size=${32} still />` : html`<span class="guide-cube"><${Icon} name="cube" size=${13} /></span>`}
           <span class="guide-label"><strong>${label}</strong>${detail && html`<small>${detail}</small>`}</span>
           <kbd aria-hidden="true">↵</kbd>
         </ui-command-item>`)}
     </ui-command-list>
+    <div class="guide-keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><b>Move</b><kbd>↵</kbd><b>Insert</b><kbd>Esc</kbd><b>Close</b></div>
   </ui-command>`;
 }

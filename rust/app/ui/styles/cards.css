@@ -1,67 +1,141 @@
-/* What a bot asks to do. Everything in it came from an agent, so all of it shows. */
-.approval { flex: none; margin: 0 20px 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; border-radius: 14px; background: var(--card); border: 1px solid var(--card-edge); box-shadow: 0 3px 12px light-dark(#1829460e, #0002); }
-.approval:focus-visible { outline: 3px solid var(--ring); }
-.conversation > .approval { max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
-.conversation > .approval > * { flex-shrink: 0; }
-.approval:has(.prompt-label) {
-  --tone: light-dark(#905000, var(--question));
-  border-color: color-mix(in srgb, var(--tone) 32%, var(--card-edge));
-  background: linear-gradient(color-mix(in srgb, var(--tone) 5%, transparent), transparent 80px), var(--card);
-}
-.approval.question, .approval.proposal { --tone: var(--accent); }
-.prompt-label { color: var(--tone); }
-.approval .asking { font-size: 14px; font-weight: 550; }
-.approval .asking small { padding: 2px 7px; background: var(--hover); border-radius: 9px; }
-.approval .answers { flex-wrap: wrap; }
-.permission .once { color: var(--accent); background: var(--selected); }
-.mail .asking .icon { vertical-align: -3px; color: var(--accent); }
-.mail [data-stage="sent"] .asking .icon { color: light-dark(#137848, var(--finished)); }
-.mail [data-stage="failed"] .asking .icon, .mail [data-stage="unsure"] .asking .icon { color: var(--danger); }
-.asking { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
-.asking strong { font-weight: 600; }
-.approval small, .approval > p { font-size: 12px; line-height: 16px; color: var(--quiet); }
-.approval > p { overflow-wrap: anywhere; white-space: pre-wrap; }
-.approval .input { margin: 0; padding: 8px 10px; max-height: max(64px, 24vh); overflow-y: auto; scrollbar-width: thin; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/16px var(--mono); border-radius: 8px; background: light-dark(#f4f5f8, #1d1f25); border: 1px solid var(--rule); }
-.approval .hidden, .rules .hidden { margin: 0 1px; padding: 0 3px; border-radius: 3px; font-size: 10px; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.answers { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.answers small { margin-right: auto; }
-.answers .push { padding-inline: 14px; }
-.approval > p.note { padding-left: 8px; border-left: 2px solid var(--accent); color: var(--text); }
-.approval .always { margin-top: -3px; text-align: right; overflow-wrap: anywhere; white-space: pre-wrap; }
-.secret input { padding: 8px 10px; background: var(--box); color: var(--text); font-size: 13px; border: 1px solid var(--card-edge); border-radius: 8px; }
-.secret input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot) 12%, transparent); }
-.approval small.trouble { color: var(--danger); }
-.approval.question > p.text { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
-.question .options { display: flex; flex-direction: column; gap: 2px; margin: -2px -6px 0; }
-.question .option { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 18px; cursor: pointer; }
-.question .option:hover { background: var(--hover); }
-.question .option:has(input:checked) { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
-.question .option input { flex: none; width: 15px; height: 15px; margin: 0; }
-.question .choice { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.question .option kbd { flex: none; color: var(--quiet); }
-.question .other { margin: 4px 6px 0; padding: 8px 10px; background: var(--box); color: var(--text); font-size: 13px; border: 1px solid var(--card-edge); border-radius: 8px; }
-.question .other:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot) 12%, transparent); }
+/* What a bot asks of the user, above the message. Everything in it came from an agent, so all of it shows. */
 
-.mail { flex: none; max-height: 55vh; overflow-y: auto; scrollbar-width: thin; }
-.mail .asking { justify-content: space-between; align-items: center; min-height: 20px; }
-.mail .asking .tool { margin: -4px -6px -4px 0; }
-.mail .answer { font-size: 14px; line-height: 20px; color: var(--text); }
-.mail .trouble { color: var(--danger); }
-.mail summary { font-size: 12px; color: var(--quiet); cursor: pointer; }
-.letters, .envelope, .envelope dd { margin: 0; padding: 0; }
-.letters { display: grid; gap: 8px; list-style: none; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-.letters li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; }
-.letters strong { grid-column: 1 / -1; font-weight: 500; }
-.letters time { color: var(--quiet); }
-.mail details .letters { margin-top: 8px; }
-.envelope { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.approval {
+  --tile: 36px;
+  flex: none; margin: 0 20px 10px; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+  border: 1px solid var(--card-edge); border-radius: 18px; background: var(--card); box-shadow: var(--lift-2);
+}
+.approval:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.conversation > .approval { max-height: 62%; overflow-y: auto; scrollbar-width: none; }
+.conversation > .approval > * { flex-shrink: 0; }
+
+/* The head: an icon, what kind of thing it is and what's asked. The icon is as tall as both lines. */
+.approval { --tone: var(--question); }
+.approval:is(.question, .proposal), .mail .approval { --tone: var(--accent); }
+.prompt-label { position: relative; min-height: 16px; padding-left: calc(var(--tile) + 11px); line-height: 16px; color: var(--tone); }
+.prompt-label > .icon, .asking .tile {
+  position: absolute; left: 0; top: 0; width: var(--tile); height: var(--tile); padding: 9px; border-radius: 11px;
+  color: var(--tone); background: color-mix(in oklab, var(--tone) 12%, transparent);
+}
+.asking { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; font-size: 14.5px; line-height: 20px; letter-spacing: -.005em; overflow-wrap: anywhere; }
+.asking > span { min-width: 0; }
+.asking strong { font-weight: 600; }
+.asking small { flex: none; padding: 1px 8px; border-radius: 9px; background: var(--hover); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.prompt-label + .asking { min-height: 18px; margin-top: -10px; padding-left: calc(var(--tile) + 11px); }
+
+.approval small, .approval > p { font-size: 12.5px; line-height: 18px; color: var(--quiet); }
+.approval small { font-size: 12px; line-height: 16px; }
+.approval > p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.approval > .asking + p:not(.note) { margin-top: -9px; padding-left: calc(var(--tile) + 11px); }
+.approval > p.note { display: flex; gap: 8px; padding: 8px 11px; border-radius: 10px; color: var(--text); background: color-mix(in oklab, var(--tone) 9%, transparent); }
+.note .icon { margin-top: 1.5px; color: var(--tone); }
+.note span { min-width: 0; }
+.approval small.trouble { color: var(--danger); }
+
+/* Exactly what runs or gets sent */
+.approval .input {
+  margin: 0; padding: 10px 12px; max-height: max(72px, 24vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field-edge) transparent;
+  white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/19px var(--mono); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; background: light-dark(#f7f7f8, #141518);
+}
+.approval > p.input { font: 13px/19px var(--font); }
+.approval .hidden, .rules .hidden { margin: 0 1px; padding: 1px 4px; border-radius: 4px; font-size: 11px; color: var(--danger); background: color-mix(in oklab, var(--danger) 9%, transparent); }
+
+.answers { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.answers small { margin-right: auto; }
+.answers .push { min-width: 72px; }
+/* Turning it down is on its own side, away from what lets it through. */
+.permission .answers > .deny { margin-right: auto; }
+.permission > small { margin-top: -5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* The answers stay in reach when the card is taller than its place. */
+.conversation > .approval > .answers {
+  position: sticky; z-index: 1; bottom: -14px; margin: -8px -14px -14px; padding: 8px 14px 14px; background: linear-gradient(transparent, var(--card) 8px);
+}
+
+/* A field for the user's own words, or a secret */
+.secret input, .question .other {
+  padding: 8px 12px; font-size: 13.5px; line-height: 20px; color: var(--text); cursor: text; -webkit-user-select: text; user-select: text;
+  border: 1px solid var(--field-edge); border-radius: 10px; background: var(--box);
+}
+:is(.secret input, .question .other)::placeholder { color: var(--quiet); }
+:is(.secret input, .question .other):focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent); }
+
+.proposal > p { color: var(--text); }
+
+.question .asking { font-size: 13px; line-height: 18px; color: var(--quiet); letter-spacing: 0; }
+.approval.question > p.text { margin: -2px 0 0; padding: 0; font-size: 15px; line-height: 21px; font-weight: 600; letter-spacing: -.01em; color: var(--text); }
+.question .options { display: flex; flex-direction: column; gap: 6px; }
+.question .option {
+  display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px 8px 12px; border-radius: 10px; line-height: 19px;
+  box-shadow: inset 0 0 0 1px var(--card-edge); cursor: pointer;
+}
+.question .option:hover { background: var(--hover); }
+.question .option:has(input:checked) { background: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bot) 45%, transparent); }
+.question .option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.question .option input { flex: none; margin: 0; outline: none; }
+.question [type="radio"] { appearance: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--field-edge); background: var(--box); }
+.question [type="radio"]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; scale: 0; }
+.question [type="radio"]:checked { border-color: transparent; background: var(--fill); }
+.question [type="radio"]:checked::before { scale: 1; }
+.question .choice { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.question .choice, .question .choice > span { white-space: normal; }
+.question .option kbd { flex: none; color: var(--quiet); }
+
+/* The user's mail. Fades at the top when there's more above, and has an edge when there's more below. */
+.mail { flex: none; max-height: 62vh; overflow-y: auto; scrollbar-width: none; }
+.mail[data-above] { mask-image: linear-gradient(transparent, #000 18px); }
+.mail[data-below]::after { content: ""; display: block; position: sticky; bottom: 0; height: 1px; margin: -1px 20px 0; background: var(--card-edge); }
+.mail .approval { --tile: 30px; }
+.mail .asking { position: relative; align-items: center; min-height: var(--tile); padding-left: calc(var(--tile) + 11px); }
+.mail .asking .tile { display: grid; place-items: center; padding: 0; border-radius: 9px; }
+.mail .asking .tool { width: 28px; height: 28px; margin: 0 -4px 0 0; }
+.mail [data-stage="sent"] { --tone: var(--finished); }
+.mail :is([data-stage="failed"], [data-stage="unsure"], .failed) { --tone: var(--danger); }
+.mail .asking + p { margin-top: -10px; }
+.mail .answer { font-size: 14px; line-height: 21px; color: var(--text); }
+.approval > p.trouble { color: var(--danger); }
+.mail summary { display: flex; align-items: center; gap: 4px; width: fit-content; margin: -3px 0 -3px -6px; padding: 3px 8px 3px 4px; border-radius: 7px; list-style: none; font-size: 12px; font-weight: 500; color: var(--tool); }
+.mail summary::-webkit-details-marker { display: none; }
+.mail summary:hover { background: var(--hover); color: var(--text); }
+.mail details[open] summary .icon { rotate: 90deg; }
+.letters { margin: 0; padding: 0; }
+.letters { list-style: none; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.letters li { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; padding: 9px 0; }
+.letters li + li { border-top: 1px solid var(--line); }
+.letters li:last-child { padding-bottom: 0; }
+.asking + .letters { margin-top: -6px; }
+.letters li > span { color: var(--tool); font-size: 12px; }
+.letters strong { grid-column: 1 / -1; font-weight: 550; }
+.letters time { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.envelope { margin: 0; display: grid; grid-template-columns: auto 1fr; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; border-block: 1px solid var(--line); }
+.envelope :is(dt, dd) { margin: 0; padding: 5px 0; }
+.envelope dt { padding-right: 14px; color: var(--quiet); }
+.envelope dt ~ dt, .envelope dt ~ dt + dd { border-top: 1px solid var(--line); }
 .envelope .people { display: flex; flex-wrap: wrap; gap: 2px 14px; }
-.envelope dt { color: var(--quiet); }
+.mail .input { font: 13px/19px var(--font); }
+@media (max-height: 620px) {
+  .mail .approval { --tile: 26px; gap: 8px; padding: 11px 12px 12px; }
+  .mail .input { padding: 8px 11px; }
+  .envelope :is(dt, dd) { padding-block: 3px; }
+}
 .row.account > span:first-child { margin-right: auto; }
-.mail .input { font: 13px/18px var(--font); }
 
 .spinner { flex: none; display: grid; place-items: center; }
-.spinner svg { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; animation: spin 0.8s steps(8) infinite; }
+.spinner svg { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; animation: spin .8s steps(8) infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
-.proposal > p { font-size: 13px; line-height: 18px; color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  /* Cards come up from the message. The mail moves as one, since a draft looks at where it is in there. */
+  .conversation > .approval, .mail { animation: card-up var(--slow) var(--out); }
+  .prompt-label > .icon { animation: bloom var(--slow) .08s var(--bounce) backwards; }
+  .question .option, .question [type="radio"] { transition: background-color var(--fast), box-shadow var(--fast), border-color var(--fast); }
+  .question [type="radio"]::before { transition: scale var(--slow) var(--bounce); }
+  .mail summary .icon { transition: rotate var(--mid) var(--spring); }
+  .mail [data-stage="sent"] .tile .icon { animation: icon-pop var(--slow) var(--bounce); }
+  .mail .letters li, .approval .trouble { animation: fade var(--mid) var(--out); }
+  @keyframes card-up { from { opacity: 0; translate: 0 18px; } }
+}
+@media (forced-colors: active) {
+  .question [type="radio"] { appearance: auto; }
+  .question [type="radio"]::before { display: none; }
+}

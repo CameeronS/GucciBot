@@ -4,12 +4,12 @@ import { act, onDropping, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { ComposeGuide } from "./compose-guide.js";
-import { PromptLabel, DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, taskRunners, useEscape } from "./parts.js";
+import { PromptLabel, DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, SoundLevel, Spinner, taskRunners, useEscape } from "./parts.js";
 import { projectMention, useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
-/** Six lines, as many as fit in 112. */
-const most = 108;
+/** Six lines. */
+const most = 132;
 
 export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const { draft, contact } = view, field = useRef();
@@ -25,6 +25,9 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (draft.isSending || draft.queued.length > 0));
+  // Only what the user does moves the buttons, not a draft that was there already.
+  const atFirst = useRef(showsSend);
+  if (atFirst.current !== showsSend) atFirst.current = null;
   const space = isDictating && draft.dictation && text && !/\s$/.test(text) ? " " : "";
   const shown = isDictating ? text + space + draft.dictation : text;
 
@@ -107,16 +110,16 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
     ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
     ${draft.queued.length > 0 && html`<section class="queue" data-paused=${draft.isPaused} aria-label="Queued messages">
       <div><${Icon} name=${draft.isPaused ? "pause" : "chat"} size=${14} /><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
-        ${draft.isPaused && html`<button onClick=${() => act("resumeQueue", { bot: bot.id })}>Resume</button>`}
+        ${draft.isPaused && html`<button class="words" onClick=${() => act("resumeQueue", { bot: bot.id })}>Resume</button>`}
       </div>
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
         <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
-        ${draft.steering === id ? html`<${Spinner} size=${16} label="Sending message" />`
-          : html`${canSteer(images, text) && html`<button onClick=${() => steer(id)}>Send now</button>`}
-            <button disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
+        ${draft.steering === id ? html`<${Spinner} size=${24} label="Sending message" />`
+          : html`${canSteer(images, text) && html`<button class="words" onClick=${() => steer(id)}>Send now</button>`}
+            <button aria-label="Edit" disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
               title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
-              onClick=${() => { act("editQueued", { id }); field.current.focus(); }}>Edit</button>
-            <button onClick=${() => act("removeQueued", { id })}>Remove</button>`}
+              onClick=${() => { act("editQueued", { id }); field.current.focus(); }}><${Icon} name="edit" size=${11} /></button>
+            <button aria-label="Remove" title="Remove" onClick=${() => act("removeQueued", { id })}><${Icon} name="cross" size=${12} /></button>`}
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
@@ -131,14 +134,15 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
-      <div class="controls">
-        ${draft.isImporting ? html`<${Spinner} size=${32} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
+      ${isDropping && canAttach && html`<div class="drop"><${Icon} name="photo" size=${15} />Drop to attach</div>`}
+      <div class=${`controls ${atFirst.current === null ? "moves" : ""}`}>
+        ${draft.isImporting ? html`<${Spinner} size=${34} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
         ${!contact && !settings && !draft.isSending && !isDictating && !view.isDictating && html`<${ComposeGuide}
           key=${JSON.stringify([bot.id, bot.away, view.agents?.runner, draft.revision])}
           view=${view} bot=${bot} field=${field} text=${text} />`}
         <i />
-        ${view.isDictating ? html`<${DictationControls} view=${view} />`
-          : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
+        ${view.isDictating ? html`${view.phase.is === "dictating" && html`<${SoundLevel} bot=${bot} />`}<${DictationControls} view=${view} />`
+          : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
               : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
               : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
@@ -147,7 +151,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
             ${showsSend && (busy ? html`
               ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => steer(null)}>Send now</button>`}
               <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${() => act("submit", { bot: bot.id })}>Queue</button>`
-              : html`<${Round} icon="up" kind=${canSend ? "prominent" : ""} label="Send Message"
+              : html`<${Round} icon="up" kind="send" label="Send Message"
                   help="Send Message (Return)" disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`)}`}
       </div>
     </div>
@@ -188,14 +192,14 @@ function Approval({ approval, more }) {
       ${more > 0 && html`<small>${more} more waiting</small>`}
     </div>
     ${about && html`<p><${Shown} text=${about} /></p>`}
-    ${note && html`<p class="note"><${Shown} text=${note} /></p>`}
+    ${note && html`<p class="note"><${Icon} name="info" size=${12} /><span><${Shown} text=${note} /></span></p>`}
     <pre class="input selectable" ref=${written} tabindex="0" role="group" aria-label="Input"><${Shown} text=${input} /></pre>
+    ${isLong && html`<small>Scroll to read all of it</small>`}
+    ${always && html`<small id=${caption}>Always allow: <${Shown} text=${always} /></small>`}
     <div class="answers">
-      ${isLong && html`<small>Scroll to read all of it</small>`}
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("deny")}>Deny</button>
+      <button type="button" class="push large deny" disabled=${!isReady} onClick=${() => decide("deny")}>Deny</button>
       ${always && html`<button type="button" class="push large" disabled=${!isReady} aria-describedby=${caption} onClick=${() => decide("always")}>Always allow</button>`}
-      <button type="button" class="push large once" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
+      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
     </div>
-    ${always && html`<small class="always" id=${caption}>Always allow: <${Shown} text=${always} /></small>`}
   </section>`;
 }
