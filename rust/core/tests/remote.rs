@@ -319,6 +319,7 @@ async fn connect_client_pairing_heartbeat_list_and_unlink() {
         name: "MacBook".into(),
         tunnel_url: "https://mac.example.test".into(),
         secret_hash: "hash-a".into(),
+        secret: None,
         runners: vec!["claude".into()],
     };
     let pair = client.create_pair(&req).await.unwrap();

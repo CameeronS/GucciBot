@@ -208,10 +208,16 @@ export class DirectoryDO {
       CREATE TABLE IF NOT EXISTS pair_codes (
         code TEXT PRIMARY KEY,
         creator_env_id TEXT NOT NULL,
+        tunnel_secret TEXT,
         expires_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       )
     `);
+    try {
+      this.sql.exec("ALTER TABLE pair_codes ADD COLUMN tunnel_secret TEXT");
+    } catch {
+      // Column already exists.
+    }
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS pairings (
         env_a TEXT NOT NULL,
@@ -353,12 +359,12 @@ export class DirectoryDO {
     const parsed = await this.#parseJsonBody(request);
     if (!parsed.ok) return parsed.response;
 
-    const { environmentId, name, tunnelUrl, secretHash, runners } = parsed.body;
+    const { environmentId, name, tunnelUrl, secretHash, secret, runners } = parsed.body;
     const cleanRunners = sanitizeRunners(runners);
     if (
       !isNonEmptyString(environmentId) ||
       !isNonEmptyString(name) ||
-      !isNonEmptyString(tunnelUrl) ||
+      typeof tunnelUrl !== "string" ||
       !isNonEmptyString(secretHash) ||
       cleanRunners === null
     ) {
@@ -397,10 +403,12 @@ export class DirectoryDO {
       return errorResponse("Failed to allocate pairing code", 500);
     }
 
+    const tunnelSecret = isNonEmptyString(secret) ? secret.trim() : null;
     this.sql.exec(
-      "INSERT INTO pair_codes (code, creator_env_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+      "INSERT INTO pair_codes (code, creator_env_id, tunnel_secret, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
       code,
       environmentId.trim(),
+      tunnelSecret,
       expiresAt,
       nowSec,
     );
@@ -419,7 +427,7 @@ export class DirectoryDO {
       !normalizedCode ||
       !isNonEmptyString(environmentId) ||
       !isNonEmptyString(name) ||
-      !isNonEmptyString(tunnelUrl) ||
+      typeof tunnelUrl !== "string" ||
       !isNonEmptyString(secretHash) ||
       cleanRunners === null
     ) {
@@ -432,7 +440,7 @@ export class DirectoryDO {
     const nowSec = this.#nowSec();
     const rows = this.sql
       .exec(
-        "SELECT code, creator_env_id, expires_at FROM pair_codes WHERE code = ?",
+        "SELECT code, creator_env_id, tunnel_secret, expires_at FROM pair_codes WHERE code = ?",
         normalizedCode,
       )
       .toArray();
@@ -482,7 +490,11 @@ export class DirectoryDO {
       nowSec,
     );
 
-    return jsonResponse({ peer: formatPeer(creatorRow, nowSec) }, 200);
+    const peer = formatPeer(creatorRow, nowSec);
+    if (pairRow.tunnel_secret) {
+      peer.secret = pairRow.tunnel_secret;
+    }
+    return jsonResponse({ peer }, 200);
   }
 
   async #handleHeartbeat(request, url) {

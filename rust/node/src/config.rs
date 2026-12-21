@@ -25,6 +25,8 @@ pub struct NodeIdentity {
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel_url: Option<String>,
     #[serde(default)]
     pub peers: Vec<PeerInfo>,
 }
@@ -39,7 +41,7 @@ impl NodeIdentity {
         let id = Uuid::new_v4().to_string();
         let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(default_node_name);
-        Self { id, name, secret, port: DEFAULT_PORT, connect_url: None, peers: Vec::new() }
+        Self { id, name, secret, port: DEFAULT_PORT, connect_url: None, tunnel_url: None, peers: Vec::new() }
     }
 
     /// Loads `node.json` from `data_dir` if present, otherwise creates and persists a new identity.

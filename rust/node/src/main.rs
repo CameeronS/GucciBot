@@ -250,6 +250,26 @@ async fn run_serve(
     let tunnel = spawn_tunnel(tunnel_mode, bound_port);
     let mut url_rx = tunnel.url_rx();
 
+    let tunnel_tracker = {
+        let data_dir = data_dir.clone();
+        let mut stored_identity = identity.clone();
+        let mut tracker_rx = tunnel.url_rx();
+        tokio::spawn(async move {
+            loop {
+                if let Some(live_url) = tracker_rx.borrow().clone()
+                    && stored_identity.tunnel_url.as_deref() != Some(live_url.as_str())
+                {
+                    println!("  tunnel url:     {live_url}");
+                    stored_identity.tunnel_url = Some(live_url);
+                    let _ = stored_identity.save(&data_dir);
+                }
+                if tracker_rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+    };
+
     let heartbeat_task = identity.connect_url.clone().map(|connect_url| {
         let data_dir = data_dir.clone();
         let identity = identity.clone();
@@ -290,6 +310,7 @@ async fn run_serve(
     wait_for_shutdown_signal().await;
     println!("\nShutting down guccibot-node...");
 
+    tunnel_tracker.abort();
     if let Some(task) = heartbeat_task {
         task.abort();
     }
@@ -308,14 +329,16 @@ async fn run_pair(data_dir: PathBuf, connect_url: Option<String>, tunnel_url: Op
     identity.save(&data_dir).map_err(|err| format!("failed to save node identity: {err}"))?;
 
     let runners = detect_runners().await;
-    let advertised_url = tunnel_url.unwrap_or_else(|| format!("http://127.0.0.1:{}", identity.port));
+    let advertised_url =
+        tunnel_url.or_else(|| identity.tunnel_url.clone()).unwrap_or_else(|| format!("http://127.0.0.1:{}", identity.port));
     let client = ConnectClient::new(connect_url, Auth::new(identity.id.clone(), identity.secret.clone()));
     let pair = client
         .create_pair(&PairRequest {
             environment_id: identity.id.clone(),
             name: identity.name.clone(),
-            tunnel_url: advertised_url,
+            tunnel_url: advertised_url.clone(),
             secret_hash: sha256_hex(identity.secret.as_bytes()),
+            secret: Some(identity.secret.clone()),
             runners,
         })
         .await
@@ -323,6 +346,7 @@ async fn run_pair(data_dir: PathBuf, connect_url: Option<String>, tunnel_url: Op
 
     let expiry = Timestamp::from_second(pair.expires_at).map(|ts| ts.to_string()).unwrap_or_else(|_| pair.expires_at.to_string());
     println!("Pairing code: {}", pair.code);
+    println!("Tunnel URL:   {advertised_url}");
     println!("Expires at:   {expiry}");
     Ok(())
 }

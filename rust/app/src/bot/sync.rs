@@ -72,6 +72,7 @@ impl Bots {
                 name: local_machine_name(),
                 tunnel_url: String::new(),
                 secret_hash: sha256_hex(secret.as_bytes()),
+                secret: None,
                 runners,
             };
             let this = self.clone();
@@ -114,6 +115,7 @@ impl Bots {
                 name: local_machine_name(),
                 tunnel_url: String::new(),
                 secret_hash: sha256_hex(shared_secret.as_bytes()),
+                secret: None,
                 runners,
             };
             let this = self.clone();
@@ -125,7 +127,7 @@ impl Bots {
                             id: peer.environment_id,
                             name: peer.name,
                             url: peer.tunnel_url,
-                            secret: shared_secret,
+                            secret: peer.secret.filter(|value| !value.is_empty()).unwrap_or(shared_secret),
                             runners: peer.runners,
                             online: peer.online,
                             last_seen: peer.last_seen,

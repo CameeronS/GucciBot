@@ -295,6 +295,9 @@ pub struct PeerInfo {
     pub online: bool,
     #[serde(default)]
     pub last_seen: i64,
+    /// Ephemeral tunnel auth secret returned once on `/pair/claim`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
 }
 
 /// Registration payload sent to `/pair/create` and `/pair/claim`.
@@ -305,6 +308,9 @@ pub struct PairRequest {
     pub name: String,
     pub tunnel_url: String,
     pub secret_hash: String,
+    /// Ephemeral tunnel auth secret sent on `/pair/create` and deleted immediately when claimed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
     #[serde(default)]
     pub runners: Vec<String>,
 }
