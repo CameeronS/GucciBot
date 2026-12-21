@@ -634,6 +634,19 @@ impl Direct {
             .collect()
     }
 
+    /// Live steps by round ID, without task messages or tool arguments.
+    pub fn round_activity(&self) -> BTreeMap<String, Vec<Step>> {
+        self.lock()
+            .threads
+            .values()
+            .filter_map(|thread| {
+                let task = thread.task.as_ref()?;
+                let steps = thread.saved.runs.iter().flat_map(|run| run.activity.iter().cloned()).collect();
+                Some((task.round.id.clone(), steps))
+            })
+            .collect()
+    }
+
     /// The bot in this folder also has a conversation with T3 Code.
     pub fn keep(&self, folder: &Path, kept: Arc<Kept>) {
         self.lock().kept.insert(folder.into(), kept);

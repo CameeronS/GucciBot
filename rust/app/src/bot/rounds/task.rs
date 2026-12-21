@@ -84,7 +84,11 @@ impl Bots {
     }
 
     fn finish_task(&self, id: &str, claim: &Round, mut round: Round, result: Result<String, String>) {
-        self.change().view.running_rounds.remove(&claim.id);
+        {
+            let view = &mut self.change().view;
+            view.running_rounds.remove(&claim.id);
+            view.round_activity.remove(&claim.id);
+        }
         let finished = now();
         round.advance(finished);
         round.last = Some(finished);

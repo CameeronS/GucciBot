@@ -196,6 +196,14 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.name === "running-rounds") {
+      const log = await wait('[role="log"]');
+      return {
+        rows: [...log.querySelectorAll('[role="status"]')].map((row) => row.innerText.trim()),
+        moving: [...document.querySelectorAll(".picker .face, [role=log] .face")].map((face) => !!face.getAnimations().length),
+        steps: [...log.querySelectorAll(".tool-activity li")].map((step) => step.innerText.replace(/\s+/g, " ")),
+      };
+    }
     if (window.demo.name === "live") {
       const row = document.querySelector(".working");
       return {
@@ -294,6 +302,18 @@ before(async () => {
           bot.rounds[0].vault = demo.grants[0];
           demo.disableRequest = open.request === "disable";
         }
+      }
+      if (open === "running-rounds") {
+        const bots = structuredClone(view.bots);
+        bots[0].rounds = [{ id: "other", name: "Other bot" }];
+        bots[1].activity = "round";
+        bots[1].rounds = [{ id: "news", name: "Morning news" }, { id: "disk", name: "Check disk" }, { id: "idle", name: "Idle" }];
+        demo.name = open;
+        demo.view = { ...view, bots, current: bots[1].id, lines: [], runningRounds: ["other", "disk", "news"],
+          roundActivity: {
+            other: [{ run: "x", id: "1", tool: "edit", status: "running" }],
+            disk: [{ run: "r", id: "1", tool: "read", status: "succeeded" }, { run: "r", id: "2", tool: "command", status: "running" }],
+          } };
       }
       if (open?.live) {
         demo.name = "live";
@@ -464,6 +484,15 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Import SKILL\.md/);
   assert.match(panel, /save a workflow/);
   assert.match(panel, /Private skills/);
+});
+
+test("an empty chat shows only its bot’s running rounds and live steps", { skip }, async () => {
+  for (const reduced of [false, true]) {
+    const seen = await run({ open: "running-rounds", reduced, steps: [".tool-activity button"] });
+    assert.deepEqual(seen.rows, ["Running round · Morning news", "Running round · Check disk · Command"]);
+    assert.deepEqual(seen.moving, [!reduced, !reduced, !reduced]);
+    assert.deepEqual(seen.steps, ["Read file Succeeded", "Command Running"]);
+  }
 });
 
 test("chat shows real outcomes, respects reduced motion and only offers supported controls", { skip }, async () => {
