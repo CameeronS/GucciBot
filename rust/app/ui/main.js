@@ -7,7 +7,7 @@ import { Face, FaceLight, nextAppearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
-import { DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
@@ -371,26 +371,6 @@ function Fold({ children, pause }) {
   }, []);
   return html`<div class=${tall && !open ? "folded" : ""}><div ref=${body}>${children}</div></div>
     ${tall && html`<button class="more" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>${open ? "Show less" : "Show more"}</button>`}`;
-}
-
-const tools = { command: "Command", read: "Read file", edit: "Edit file", search: "Search", web: "Web", tool: "Tool" };
-const states = { running: "Running", succeeded: "Succeeded", failed: "Failed", stopped: "Stopped", unknown: "Unknown" };
-
-function Activity({ steps, pause }) {
-  const [open, setOpen] = useState(false);
-  const failed = steps.filter((step) => step.status === "failed").length;
-  return html`<div class="tool-activity">
-    <button aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>
-      <${Icon} name=${open ? "down" : "chevron"} size=${14} />
-      Activity · ${steps.length} ${steps.length === 1 ? "step" : "steps"}
-      ${failed > 0 && html`<span class="failed">· ${failed} failed</span>`}
-    </button>
-    ${open && html`<ol>${steps.map(({ run, id, tool, status }) => html`
-      <li key=${JSON.stringify([run, id])} class=${status}>
-        ${tools[tool] ?? tools.tool}<span>${states[status] ?? states.unknown}</span>
-      </li>`)}
-    </ol>`}
-  </div>`;
 }
 
 function Line({ line, previous, pause, bot, bots }) {

@@ -221,7 +221,7 @@ impl Agent for Antigravity {
     }
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         Box::pin(bounded(async move {
-            let Opening { conversation, is_resuming, folder, model, tools, is_task } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task, .. } = opening;
             let mut servers = vec![];
             let mut guard = None;
             if let Some(tools) = &tools {

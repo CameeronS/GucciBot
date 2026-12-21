@@ -164,7 +164,7 @@ impl Agent for Claude {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, tools, is_task } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task, .. } = opening;
             let mut program = self.conversation();
             program.current_dir(folder);
             program.args([if is_resuming { "--resume" } else { "--session-id" }, &conversation]);

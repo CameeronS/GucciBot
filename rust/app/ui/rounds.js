@@ -1,11 +1,12 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, vaultGrants } from "./app.js";
-import { ComputerChoice, computerName, Dialog, Notice, taskRunners } from "./parts.js";
+import { Activity, ComputerChoice, computerName, Dialog, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
 
-const defaultAccess = { computer: null, publish: false, skipApproval: false, folder: null };
+const defaultAccess = { computer: null, publish: false, skipApproval: false, folder: null,
+  mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 };
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
 const threadAccess = {
   none: { name: "No access" },
@@ -18,6 +19,7 @@ const threadAccess = {
 };
 const unavailableBuild = "Tasks require a version of GucciBot that supports local runners.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const runTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 const units = { minute: 1, hour: 60, day: 1440 };
 const unitOf = (minutes) => minutes % 1440 === 0 ? "day" : minutes % 60 === 0 ? "hour" : "minute";
 const plural = (unit, count) => count === 1 ? unit : `${unit}s`;
@@ -56,6 +58,23 @@ export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClos
   </section>`;
 }
 
+function RunHistory({ history, failures }) {
+  return html`<section class="round-result run-history" aria-label="Run history">
+    <div>Run history ${failures > 0 && html`<span class="round-error">Failed runs: ${failures}</span>`}</div>
+    ${history.map(({ started, finished, outcome, report, diagnostics, steps, checkpoint }, index) => html`
+      <details key=${started} open=${index === 0}>
+        <summary>
+          <strong class=${["failed", "blocked"].includes(outcome) ? "round-error" : ""}>${outcome}</strong>
+          <time>${runTime.format(started)}</time> – <time>${runTime.format(finished)}</time>
+        </summary>
+        ${diagnostics?.map((message) => html`<p class="selectable">${message}</p>`)}
+        ${report && html`<p class="selectable">${report}</p>`}
+        ${checkpoint && html`<p class="selectable"><strong>Checkpoint</strong> · ${checkpoint}</p>`}
+        ${!!steps?.length && html`<${Activity} steps=${steps} />`}
+      </details>`)}
+  </section>`;
+}
+
 function RoundCard({ round, id, agents, busy, away, edit }) {
   const target = { id, round: round.id };
   const task = round.source.task;
@@ -68,7 +87,8 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
-        <span>${task ? ["Unattended task", round.runner, round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
+        <span>${task ? ["Unattended task", round.runner, round.access?.mode === "project" && "Project",
+        round.access?.webSearch && "Live web search", round.access?.allowSubagents && "Read-only subagents", round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
         round.access?.publish && "Publishing allowed", round.access?.skipApproval && "Stops if approval is needed", threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
       ${!away && html`<div class="round-tools">
@@ -89,7 +109,8 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <span role="status" class=${paused ? "paused" : ""}>${busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
     </div>
     ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
-    ${round.last != null && !(task && busy) && html`<div class="round-result">
+    ${round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
+      : round.last != null && !(task && busy) && html`<div class="round-result">
       <div>Last run <time>${timestamp.format(round.last)}</time>
         ${round.failures > 0 && html`<span class="round-error">Failed runs: ${round.failures}</span>`}</div>
       ${round.result && html`<p class="selectable">${round.result}</p>`}
@@ -104,7 +125,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
   const [isTask, setIsTask] = useState(!!round?.source.task);
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
-  const [access, setAccess] = useState(round?.access ?? defaultAccess);
+  const [access, setAccess] = useState({ ...defaultAccess, ...round?.access });
   const [threads, setThreads] = useState(round?.threads ?? "none");
   const [fetchRequest, setUseVault] = useState(!!round?.vault);
   const canFetch = team || !!round?.vault;
@@ -134,8 +155,13 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
   const folder = access.folder?.trim() || null;
   const validFolder = !folder || (navigator.platform.startsWith("Win")
     ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder) : folder.startsWith("/"));
+  const webSearch = runner === "Codex" && access.webSearch;
+  const project = access.mode === "project";
+  const projectError = project && runner !== "Codex" ? "Project mode requires Codex. Change the runner in Settings or choose Bot mode."
+    : project && !folder ? "Enter a starting folder for Project mode in Advanced settings." : "";
+  const maintenance = /(?:^|\s)[/$]?(?:pstack:)?maintain-verification-skill\b/i.test(task);
   const valid = !busy && length > 0 && length <= 60 && validInterval
-    && (!isTask || (validFolder && taskLength > 0 && taskLength <= 4000 && runner && (!useVault || selected)));
+    && (!isTask || (!projectError && validFolder && taskLength > 0 && taskLength <= 4000 && runner && (!useVault || selected)));
   const hint = length > 60 ? "Use up to 60 characters for the name."
     : isTask && taskLength > 4000 ? "Use up to 4,000 characters for the instructions."
     : !validInterval ? "Choose a whole number from one minute to seven days."
@@ -147,7 +173,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
-      access: isTask ? { ...access, folder } : defaultAccess,
+      access: isTask ? { ...access, folder, webSearch, allowSubagents: project && access.allowSubagents } : defaultAccess,
       vault: isTask && useVault ? selected : null, consent: isTask ? runner : null });
     onClose();
   };
@@ -168,7 +194,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
         </div>
         <label class="round-field">Name<input value=${name} placeholder=${isTask ? "Morning briefing" : "Morning check"} onInput=${field(setName)} required /></label>
         ${isTask ? html`<div class="round-field"><label for="round-task">Instructions</label>
-          <${SkillInput} value=${task} runner=${runner} onChange=${setTask} />
+          <${SkillInput} value=${task} project=${project} runner=${runner} onChange=${setTask} />
         </div>` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
@@ -189,11 +215,30 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
             ${agents && html`<div class="task-access">
               <${ComputerChoice} label="Task permissions" agents=${agents} computer=${access.computer}
                 inherit=${{ from: "bot", mode: inherited }} onChange=${(computer) => updateAccess({ computer })} />
-              <label class="round-field">Starting folder (optional)
+              <label class="round-field">Run mode<span class="round-choice">
+                <select value=${access.mode} onChange=${(event) => updateAccess({ mode: event.target.value, allowSubagents: false })}>
+                  <option value="bot">Bot</option><option value="project" disabled=${runner !== "Codex"}>Project (Codex only)</option>
+                </select><${Icon} name="down" size=${10} />
+              </span></label>
+              <label class="round-field">Starting folder ${project ? "(required)" : "(optional)"}
                 <input value=${access.folder ?? ""} placeholder="Absolute path" onInput=${(event) => updateAccess({ folder: event.target.value })} />
               </label>
               ${!validFolder && html`<small class="round-error" role="alert">Enter an absolute path.</small>`}
-              <small>Managed commands start here and can still access other folders.</small>
+              <small>Use an existing folder on this computer. Managed commands start here and can still access other folders.</small>
+              ${project && html`<label class="round-consent"><input type="checkbox" checked=${access.allowSubagents}
+                onChange=${(event) => updateAccess({ allowSubagents: event.target.checked })} />Allow read-only subagents</label>
+              ${project && html`<small>Project mode reads matching local skills at run time. Use a trusted folder. Reviewers receive excerpts only and use your provider plan.</small>`}`}
+              ${runner === "Codex" && html`<label class="round-consent"><input type="checkbox" checked=${webSearch}
+                onChange=${(event) => updateAccess({ webSearch: event.target.checked })} />Allow live web search</label>
+                <small>Codex can send queries based on task instructions and private context to external search providers without asking.</small>`}
+              <label class="round-consent"><input type="checkbox" checked=${access.resume}
+                onChange=${(event) => updateAccess({ resume: event.target.checked })} />Resume from the last partial checkpoint on the next run</label>
+              <label class="round-field">Startup retries<span class="round-choice">
+                <select value=${access.retries} onChange=${(event) => updateAccess({ retries: Number(event.target.value) })}>
+                  <option value="0">None</option><option value="1">Once</option><option value="2">Twice</option>
+                </select><${Icon} name="down" size=${10} />
+              </span></label>
+              <small>Only retries safe startup interruptions before work begins.</small>
               <label class="round-consent"><input type="checkbox" checked=${access.publish}
                 onChange=${(event) => updateAccess({ publish: event.target.checked })} />Allow publishing without approval</label>
               <small>Applies to recognized commands. Read-only and Ask first rules still apply.</small>
@@ -226,11 +271,16 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
             ${threads === "continue" && html`<small>Continues a thread once each time it stops, only with “Continue where you left off”. Name a model in the instructions to switch to it. Ask first rules still apply.${runner === "Claude Code" && " This round uses Claude too. To go on when Claude runs out, run bots with Codex or Antigravity."}</small>`}
           </div>
         </details>
+        ${projectError && html`<small class="round-error" role="alert">${projectError}</small>`}
+        ${maintenance && (!project || !access.allowSubagents || !folder) && html`<small role="status">For maintain-verification-skill, choose Project mode with Codex, set the starting folder and allow read-only subagents in Advanced settings.</small>`}
         ${!validFolder && html`<small class="round-error advanced-error" role="alert">Check the starting folder in Advanced settings.</small>`}
         ${useVault && vaultError && html`<small class="round-error advanced-error" role="alert">${vaultError}</small>`}
         ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">${team ? "Select a Vault destination in Advanced settings." : "Turn off the unavailable request in Advanced settings."}</small>`}
         ${runner ? html`<div class="round-summary" id="round-summary">
           <div>Runs automatically with <strong>${runner}</strong> · ${computerName(mode)}${!access.computer && " (from bot)"}</div>
+          <div>${project ? "Project" : "Bot"} mode · ${runner === "Codex" && "Codex runs in a read-only sandbox. "}Managed commands run ${runner === "Codex" && "outside that sandbox "}under the selected permissions.</div>
+          ${webSearch && html`<strong class="round-risk">Live web search can send private details to external search providers.</strong>`}
+          ${project && access.allowSubagents && html`<div>Read-only subagents are allowed.</div>`}
           ${mode === "fullAccess" && html`<strong class="round-risk">Commands can use linked secrets and change or delete files without asking.</strong>`}
           ${mode === "autoAcceptEdits" && html`<strong class="round-risk">File edits can run without approval.</strong>`}
           ${mode === "alwaysAllow" && html`<strong class="round-risk">A model can approve commands that change or delete files.</strong>`}

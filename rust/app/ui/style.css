@@ -801,6 +801,10 @@ input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px
 .round-result > div { gap: 8px; font-weight: 600; flex-wrap: wrap; }
 .round-result time { font-weight: 400; }
 .round-result p { margin-top: 5px; }
+.run-history details { margin-top: 8px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.run-history summary { cursor: pointer; padding-top: 8px; font-size: 12px; color: var(--quiet); }
+.run-history summary strong { display: inline-block; text-transform: capitalize; margin-right: 6px; }
+.run-history .tool-activity { margin: 6px 0 0; }
 .round-error { color: var(--danger); }
 p.round-error { margin-top: 10px; }
 @container (max-width: 415px) {

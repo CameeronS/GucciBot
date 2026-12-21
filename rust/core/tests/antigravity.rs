@@ -69,6 +69,7 @@ async fn live_gemini() {
             model: model.clone(),
             tools: Some(tools.clone()),
             is_task: false,
+            task_web_search: false,
         })
     };
     let mut first = open(None).await.unwrap();

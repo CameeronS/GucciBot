@@ -342,8 +342,30 @@ occurrence of that weekday at 9 AM on the bot’s computer. Missed runs are skip
 GucciBot uses T3 Code to look up the folder once. Managed commands start there without opening a T3 Code
 thread. If the folder moves, update **Advanced settings → Starting folder**. The bot needs access to the
 skill, Git and any tools the task requires. Opening a PR uses the runner’s existing credentials and command
-permissions. A Round works directly and cannot delegate to parallel reviewers. Check its report for any
-steps it couldn’t complete.
+permissions.
+
+### Choose how a task runs
+
+**Bot** is the default. Use it for existing skills, including those that use linked Vault credentials.
+Codex has a read-only sandbox. GucciBot runs managed commands under the permissions you selected.
+For large API replies, ask the skill to parse the response inside the managed command and return compact
+batches. The runner shows at most 64 KiB of combined, redacted command output before its cutoff notice.
+
+For public research with Codex, open the Round editor and select **Advanced settings → Allow live web search**.
+Save the Round. Search is off by default. Queries can disclose private context to external providers.
+Use public search terms only. The setting applies to this Round, including follow-up turns. It does
+not give search to source reviewers. Editing a paused Round leaves it paused.
+
+For repository work, select **Advanced settings → Run mode → Project** with Codex. Set **Starting folder**
+to the repository root. Start the task with `/name`, `Run /name`, `Use /name`, or `$name`. GucciBot checks
+the bot's available skills first. If the exact name is missing, it checks the project's skill folders under
+`.agents`, `.codex`, `.claude`, and `.gemini`. Use a trusted repository. The task reads local instructions
+again on each run. You can still import a reviewed copy instead.
+
+For the maintenance skill above, edit the Round after scheduling it in chat. Choose **Project** and enable
+**Allow read-only subagents**. GucciBot checks for a local `verify-*` skill with a feature map. Codex can send
+source excerpts to independent reviewers. They receive no GucciBot tools or Vault access. Each reviewer uses your
+provider plan. The main task still runs the live checks under its own permissions and time limit.
 
 Private bots use linked secrets directly. Existing Rounds keep their approved requests until you turn them off.
 For a team bot to fetch data before the task, open
@@ -442,9 +464,41 @@ A skill or chat reply cannot grant this permission.
 **Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
 ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.
 
-The bot posts each result or failure in its chat. **Rounds** also shows the latest report. Tasks skip missed times after sleep or
-a restart. Each bot runs one task at a time. A round skips times that pass during its run. A failure,
-an interruption, or a ten-minute timeout pauses the task.
+### Diagnose an incomplete run
+
+Open **Rounds → Run history** and expand the attempt by time. GucciBot keeps the latest 20 attempts per
+Round, with up to 50 activity steps and 128 diagnostic entries each. Command diagnostics include exit codes
+and truncation notices. They omit arguments and raw output. The bot's report and any checkpoint are saved
+as text, so keep sensitive data out of both.
+
+**Completed** means the runner explicitly reported completion. GucciBot cannot independently verify every
+external effect. When a task has independent items, the runner can register up to 256 labels with
+`round_progress`. It marks each verified item done and records the observed reason for each blocked
+item. The report shows the runner's counts, pending examples and grouped blockers. A search result
+alone does not verify a source. GucciBot checks the counts and tool activity. Only the runner sees
+the pages and determines whether they support its findings.
+
+A partial report with a fresh checkpoint and successful tool activity can continue under the original
+permissions. A blocked report with no overall reason, or a checklist with unfinished items and no
+safe checkpoint, can instead trigger a read-only follow-up. This follow-up can use enabled search
+and record progress. GucciBot refuses commands, Vault access, thread continuation and new approval
+requests during recovery. If work requires any of those, review the result before starting again.
+
+Follow-ups share one session and the ten-minute budget, with at most eight extra turns.
+A global blocker, a denied request, unsuccessful tools or a stalled checklist stop follow-ups.
+A checklist cannot count as complete with pending or blocked items. For tasks that submit changes,
+check existing records before writing. Progress reports cannot guarantee exactly-once delivery.
+
+Partial work left at the end of the session, blocked, failed, cancelled and unverified tasks pause for review. A missing or invalid status counts as unverified unless the report explicitly
+flags blocked or partial work. Check the report before you resume the schedule.
+
+- **Resume from the last partial checkpoint** passes a short progress note to the next run. Check the
+  work already done first. Changing the task, runner, folder, mode, thread access or Vault destination
+  clears checkpoints. A crash may leave no checkpoint.
+- **Startup retries** allows up to two retries if the runner times out or is unreachable before receiving
+  the task. The default is off. Startup retries never replay a delivered task.
+
+Each bot runs one task at a time. Tasks skip times missed during sleep, restart or another run of that task.
 
 ### Read-only checks
 

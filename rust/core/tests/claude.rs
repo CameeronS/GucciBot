@@ -54,6 +54,7 @@ impl Fake {
             model: model("claude-sonnet-5-5", Some("effort=low")),
             tools: Some(tools),
             is_task: false,
+            task_web_search: false,
         }
     }
 
@@ -609,7 +610,15 @@ async fn live() {
     let toolbox = Arc::new(Toolbox::default());
     let opening = |conversation: &str, is_resuming| {
         let (conversation, model, tools) = (conversation.into(), model.clone(), toolbox.clone());
-        Opening { conversation, is_resuming, folder: path.clone(), model, tools: Some(tools), is_task: false }
+        Opening {
+            conversation,
+            is_resuming,
+            folder: path.clone(),
+            model,
+            tools: Some(tools),
+            is_task: false,
+            task_web_search: false,
+        }
     };
     let words = |all: &[Happening]| -> String {
         println!("{all:?}");

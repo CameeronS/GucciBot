@@ -147,6 +147,15 @@ function drive(steps, activity) {
         const saved = actions.find((a) => a.name === "saveRound")?.data;
         return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, access: saved?.access, requests };
       }
+      if (window.demo.open === "rounds") {
+        const panel = await wait(".run-history");
+        const rows = [...panel.querySelectorAll("details")];
+        const initial = rows.map((row) => row.open);
+        rows[0].querySelector("button").click();
+        rows[1].querySelector("summary").click();
+        await settle();
+        return { initial, text: panel.innerText };
+      }
       const advanced = await wait(".round-advanced summary");
       if (window.demo.grants) {
         advanced.click();
@@ -165,6 +174,30 @@ function drive(steps, activity) {
       const collapsed = !document.querySelector("dialog").innerText.includes("Starting folder");
       advanced.click();
       await settle();
+      if (steps?.[0] === "changedRunner") {
+        const save = document.querySelector(".round-actions .default");
+        const blocked = save.disabled;
+        const scope = document.querySelectorAll(".task-access select")[1];
+        await choose(scope, "bot");
+        save.click();
+        return { blocked, access: actions.find((a) => a.name === "saveRound")?.data.access };
+      }
+      if (steps?.[0] === "project") {
+        const [, scope, retries] = document.querySelectorAll(".task-access select");
+        await choose(scope, "project");
+        const save = document.querySelector(".round-actions .default");
+        const blocked = save.disabled;
+        const hints = document.querySelector("dialog").innerText;
+        const folder = document.querySelector(".task-access input");
+        folder.value = navigator.platform.startsWith("Win") ? "C:/work" : "/work";
+        folder.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        document.querySelector(".task-access input[type=checkbox]").click();
+        await settle();
+        await choose(retries, "2");
+        save.click();
+        return { blocked, hints, access: actions.find((a) => a.name === "saveRound")?.data.access };
+      }
       const initial = mode.value;
       await choose(mode, "autoAcceptEdits");
       const folder = document.querySelector(".task-access input");
@@ -179,9 +212,10 @@ function drive(steps, activity) {
       await settle();
       const sheet = document.querySelector("dialog");
       const overflow = sheet.scrollWidth > sheet.clientWidth;
+      const disclosure = sheet.innerText.includes("external search providers");
       document.querySelector(".round-actions .default").click();
       const saved = actions.find((a) => a.name === "saveRound")?.data;
-      return { initial, cadence, collapsed, overflow, consent: saved?.consent, access: saved?.access };
+      return { initial, cadence, collapsed, overflow, disclosure, consent: saved?.consent, access: saved?.access };
     }
     if (activity) {
       await wait("nav .bot");
@@ -297,6 +331,18 @@ before(async () => {
         const bot = demo.view.bots.find((bot) => bot.id === view.current);
         bot.rounds = [{ id: "sample", name: "Check disk", source: { task: "Check disk space" }, runner: "Codex",
           next: 10000, minutes: 10080, weekday: "Sunday", access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
+        if (steps?.[0] === "changedRunner") {
+          demo.view.agents.runner = "claude";
+          Object.assign(bot.rounds[0].access, { mode: "project", webSearch: true, folder: process.platform === "win32" ? "C:/work" : "/work", allowSubagents: true });
+        }
+        if (steps?.[0] === "project") bot.rounds[0].source.task = "/maintain-verification-skill";
+        if (open.permissions === "rounds") {
+          bot.rounds[0].history = [
+            { started: 3000, finished: 4000, outcome: "blocked", report: "Stopped early", diagnostics: ["Missing folder"],
+              steps: [{ run: "x", id: "1", tool: "read", status: "failed" }] },
+            { started: 1000, finished: 2000, outcome: "partial", report: "Checked files", checkpoint: "Next file", steps: [], diagnostics: [] },
+          ];
+        }
         if (open.request) {
           demo.grants = [{ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" }];
           bot.rounds[0].vault = demo.grants[0];
@@ -539,7 +585,7 @@ test("Rules shows Round reports and can set or clear a bot override", { skip }, 
 test("Schedule Round confirms the runner and inherits bot permissions without opening Advanced", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundAdd" } }), {
     label: "Schedule Round", task: "/nyhetskollen", consent: "Codex", requests: false,
-    access: { computer: null, folder: null, publish: false, skipApproval: false },
+    access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 },
   });
 });
 
@@ -555,8 +601,9 @@ test("existing private Rounds keep their approved request until the user turns i
 
 test("editing Round permissions preserves access when advanced settings close", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundEdit" }, width: 400 }), {
-    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, consent: "Codex",
-    access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true },
+    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, disclosure: true, consent: "Codex",
+    access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true,
+      mode: "bot", webSearch: true, allowSubagents: false, resume: true, retries: 0 },
   });
 });
 
@@ -565,4 +612,29 @@ test("Settings offers all command modes and sends the selected default", { skip 
     options: ["Full access", "Auto", "Auto-accept edits", "Supervised", "Read-only"],
     action: { name: "chooseComputer", data: { computer: "fullAccess" } },
   });
+});
+
+test("task history shows the latest failure, steps and earlier checkpoints", { skip }, async () => {
+  const { initial, text } = await run({ open: { permissions: "rounds" } });
+  assert.deepEqual(initial, [true, false]);
+  assert.match(text, /blocked.*Missing folder.*Stopped early.*Read file.*Failed.*partial.*Checked files.*Next file/is);
+});
+
+test("Project requires a folder and saves opted-in helpers and numeric retries", { skip }, async () => {
+  const { blocked, hints, access } = await run({ open: { permissions: "roundEdit" }, steps: ["project"], width: 400 });
+  assert.ok(blocked);
+  assert.match(hints, /No skills enabled/);
+  assert.match(hints, /Enter a starting folder/);
+  assert.match(hints, /For maintain-verification-skill.*allow read-only subagents/);
+  assert.equal(access.mode, "project");
+  assert.equal(access.allowSubagents, true);
+  assert.equal(access.retries, 2);
+});
+
+test("switching away from Codex requires leaving Project mode and clears helper consent", { skip }, async () => {
+  const { blocked, access } = await run({ open: { permissions: "roundEdit" }, steps: ["changedRunner"] });
+  assert.ok(blocked);
+  assert.equal(access.mode, "bot");
+  assert.equal(access.allowSubagents, false);
+  assert.equal(access.webSearch, false);
 });

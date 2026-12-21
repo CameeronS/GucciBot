@@ -252,3 +252,23 @@ export function Shown({ text }) {
   parts.push(text.slice(from));
   return parts;
 }
+
+export const tools = { command: "Command", read: "Read file", edit: "Edit file", search: "Search", web: "Web", tool: "Tool" };
+const states = { running: "Running", succeeded: "Succeeded", failed: "Failed", stopped: "Stopped", unknown: "Unknown" };
+
+export function Activity({ steps, pause }) {
+  const [open, setOpen] = useState(false);
+  const failed = steps.filter((step) => step.status === "failed").length;
+  return html`<div class="tool-activity">
+    <button aria-expanded=${open} onClick=${() => { pause?.(); setOpen(!open); }}>
+      <${Icon} name=${open ? "down" : "chevron"} size=${14} />
+      Activity · ${steps.length} ${steps.length === 1 ? "step" : "steps"}
+      ${failed > 0 && html`<span class="failed">· ${failed} failed</span>`}
+    </button>
+    ${open && html`<ol>${steps.map(({ run, id, tool, status }) => html`
+      <li key=${JSON.stringify([run, id])} class=${status}>
+        ${tools[tool] ?? tools.tool}<span>${states[status] ?? states.unknown}</span>
+      </li>`)}
+    </ol>`}
+  </div>`;
+}

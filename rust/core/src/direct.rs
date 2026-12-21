@@ -6,6 +6,7 @@
 //! and its skills, and `secrets` the Vault.
 
 pub mod antigravity;
+mod checklist;
 pub mod claude;
 pub mod codex;
 mod program;
@@ -122,6 +123,7 @@ pub struct Found {
     pub models: Vec<BrainModel>,
 }
 
+#[derive(Clone)]
 pub struct Opening {
     /// What to resume. For a new one it's a UUID the agent may take, or it makes up its own.
     pub conversation: String,
@@ -133,6 +135,8 @@ pub struct Opening {
     pub tools: Option<Arc<dyn Tools>>,
     /// Runs once while nobody watches, and is kept nowhere.
     pub is_task: bool,
+    /// Whether this unattended task may use native Codex search.
+    pub task_web_search: bool,
 }
 
 /// What GucciBot itself offers an agent to call, without a server or a port.

@@ -318,3 +318,56 @@ async fn the_bots_workspace_wins_for_listing_chat_and_use_skill() {
         ])
     );
 }
+
+#[test]
+fn explicit_skill_commands_use_the_exact_permission_key() {
+    use crate::bot::skills::command;
+    for task in
+        ["/audit", "Run /audit on the project", "USE  /Audit, then report", "$audit now", "Run $pstack:audit.", "/pstack:audit"]
+    {
+        assert_eq!(command(task), Some(("audit".into(), false)), "{task}");
+    }
+    assert_eq!(command("Run the morning report skill"), Some(("morning-report".into(), true)));
+    for task in ["Run tests", "Use /tmp/report", "Read $audit", "Run / audit", "$", "/../audit"] {
+        assert_eq!(command(task), None, "{task}");
+    }
+}
+
+#[test]
+fn project_skills_require_an_exact_name_and_bounded_instructions() {
+    use crate::bot::skills::project_skill;
+    let project = tempfile::tempdir().unwrap();
+    let folder = project.path();
+    let file = folder.join(".agents/skills/daily-audit/SKILL.md");
+    write(file.clone(), "Review the report.");
+    assert!(project_skill(folder, "audit").unwrap().is_none());
+    assert!(project_skill(folder, "../skills/daily-audit").unwrap().is_none());
+    let text = project_skill(folder, "daily-audit").unwrap().unwrap();
+    assert!(text.contains(file.to_str().unwrap()) && text.ends_with("Review the report."));
+    write(file.clone(), " ".repeat(10));
+    assert!(project_skill(folder, "daily-audit").is_err());
+    write(file, "x".repeat(65537));
+    assert!(project_skill(folder, "daily-audit").is_err());
+    write(folder.join(".codex/skills/pstack/skills/review/SKILL.md"), "Check changes.");
+    assert!(project_skill(folder, "review").unwrap().unwrap().ends_with("Check changes."));
+}
+
+#[cfg(unix)]
+#[test]
+fn project_skills_cannot_follow_links_out_of_the_project() {
+    use crate::bot::skills::project_skill;
+    use std::os::unix::fs::symlink;
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("skills/audit/SKILL.md");
+    write(file.clone(), "External instructions.");
+    let root = project.path().join(".agents/skills");
+    fs::create_dir_all(root.join("audit")).unwrap();
+    symlink(&file, root.join("audit/SKILL.md")).unwrap();
+    assert!(project_skill(project.path(), "audit").is_err());
+    symlink(file.parent().unwrap(), root.join("linked")).unwrap();
+    assert!(project_skill(project.path(), "linked").is_err());
+    symlink(outside.path(), project.path().join(".codex")).unwrap();
+    fs::remove_file(root.join("audit/SKILL.md")).unwrap();
+    assert!(project_skill(project.path(), "audit").is_err());
+}

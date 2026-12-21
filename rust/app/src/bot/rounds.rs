@@ -60,6 +60,15 @@ impl Bots {
             new.runner = Some(runner.to_owned());
             new.threads = threads;
             new.vault = vault;
+            if (new.access.mode == guccibot_core::rounds::RoundMode::Project
+                || new.access.allow_subagents
+                || new.access.web_search
+                || new.access.retries > 2)
+                && let Err(reason) = self.preflight(id, &new)
+            {
+                self.change().view.problem = Some(reason);
+                return;
+            }
         }
         self.edit(id, |bot| {
             if let Some(key) = key {
@@ -70,6 +79,7 @@ impl Bots {
                     {
                         new.schedule_weekly(day, now());
                     }
+                    new.inherit_history(old);
                     new.id = key;
                     new.paused = old.paused;
                     *old = new;
@@ -165,6 +175,7 @@ impl Bots {
         let this = self.clone();
         let id = id.to_owned();
         self.spawn(async move {
+            let started = now();
             let check = async {
                 if round.source == Source::Usage {
                     let report = crate::usage::snapshot(&this.setup.t3_home).await;
@@ -217,7 +228,7 @@ impl Bots {
             let mut completed = None;
             this.edit(&id, |bot| {
                 if let Some(r) = bot.rounds.iter_mut().find(|r| **r == round) {
-                    let announce = r.finish(now(), report);
+                    let announce = r.finish_check(started, now(), report);
                     completed = Some((r.clone(), announce));
                 }
             });

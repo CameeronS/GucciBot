@@ -57,11 +57,11 @@ function useSkillList(runner, lookup) {
 
 /** The menu of skills that opens while the user types a "/" at the start of `field`, unless there's no `runner`. It
  * works like `useTags`, and also needs a `close` when the app changes the text. */
-export function useSkills({ field, runner, chat }) {
+export function useSkills({ field, runner, chat, taskSkill }) {
   const menu = useRef();
   const [command, setCommand] = useState(null), [chosen, choose] = useState(null);
   const draftCommand = runner && chat && leadingCommand(chat.text);
-  const list = useSkillList(runner, command ? "menu" : draftCommand?.name ? "chip" : null);
+  const list = useSkillList(runner, command ? "menu" : draftCommand?.name || taskSkill ? "chip" : null);
   const name = draftCommand?.name.toLowerCase();
   const recognized = draftCommand && ((chat.local && draftCommand.name === "notion") || list.skills.some((skill) => skill.name === name));
   const [editing, setEditing] = useState(false);
@@ -118,6 +118,8 @@ export function useSkills({ field, runner, chat }) {
         || (!rows.length && (key === "ArrowUp" || key === "ArrowDown"))) read();
   };
   return {
+    missing: taskSkill && list.runner === runner && !list.skills.some((skill) => skill.name === taskSkill)
+      ? list.message ?? `/${taskSkill} isn’t enabled. Check Connect apps in Bot Profile.` : null,
     onInput: read, onKeyDown, close,
     skill: recognized && !editing && !chat.text.slice(0, draftCommand.from).includes("\n") ? draftCommand : null,
     field: {
@@ -136,12 +138,14 @@ export function useSkills({ field, runner, chat }) {
   };
 }
 
-export function SkillInput({ value, onChange, runner }) {
-  const field = useRef(), skills = useSkills({ field, runner });
+export function SkillInput({ value, onChange, runner, project }) {
+  const taskSkill = /^\s*(?:(?:run|use)\s+)?[/$](?:pstack:)?([\w-]+)(?=\s|$|[.,:;!?])/i.exec(value.replace(weeklyRun, ""))?.[1].toLowerCase();
+  const field = useRef(), skills = useSkills({ field, runner, taskSkill });
   return html`<div class="skill-input">
     <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
       placeholder="Type / for skills or describe a task…"
       onInput=${(event) => { onChange(event.target.value); skills.onInput(); }} onKeyDown=${skills.onKeyDown} ...${skills.field} />
     ${skills.menu}
-  </div>`;
+  </div>
+  ${skills.missing && html`<small class="round-error" role="status">${skills.missing} ${project && "Project skills are checked in the starting folder when you save."}</small>`}`;
 }

@@ -4,7 +4,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -917,7 +917,7 @@ async function runDaemon(flags) {
   });
 
   const deadline = Date.now() + 15000;
-  while (!cdpPort && Date.now() < deadline) {
+  while (!cdpPort && chrome.exitCode === null && chrome.signalCode === null && Date.now() < deadline) {
     if (existsSync(portFile)) {
       const firstLine = readFileSync(portFile, "utf8").split(/\r?\n/)[0].trim();
       if (/^\d+$/.test(firstLine)) cdpPort = Number(firstLine);
@@ -1210,18 +1210,27 @@ async function cmdLaunch(flags) {
   for (const k of ["page", "seed", "width", "height", "open", "runner"]) {
     if (flags[k]) daemonArgs.push(`--${k}`, String(flags[k]));
   }
-  const child = spawn(process.execPath, daemonArgs, {
-    detached: true,
-    stdio: "ignore",
-  });
+  const logPath = join(runDir, "daemon.log");
+  const log = openSync(logPath, "w", 0o600);
+  let child;
+  try {
+    child = spawn(process.execPath, daemonArgs, {
+      detached: true,
+      stdio: ["ignore", "ignore", log],
+    });
+  } finally {
+    closeSync(log);
+  }
   child.unref();
 
   const deadline = Date.now() + 20000;
-  while (!existsSync(sessionPath) && Date.now() < deadline) {
+  while (!existsSync(sessionPath) && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
   }
   if (!existsSync(sessionPath)) {
-    throw new Error(`Timed out waiting for daemon to write ${sessionPath}. Check that Chromium is installed or set CHROME.`);
+    const reason = child.signalCode ?? (child.exitCode === null ? "timeout" : `exit ${child.exitCode}`);
+    const detail = readFileSync(logPath, "utf8").trim().slice(-3000);
+    throw new Error(`Verification daemon failed to start (${reason}). ${detail || "Check CHROME and the browser installation."}`);
   }
   const session = JSON.parse(readFileSync(sessionPath, "utf8"));
   const readyCheck = session.page === "bar"

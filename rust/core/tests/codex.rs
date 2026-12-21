@@ -49,6 +49,7 @@ impl Fake {
             model: model("gpt-6.1-sol"),
             tools: Some(tools),
             is_task: false,
+            task_web_search: false,
         }
     }
 
@@ -197,7 +198,7 @@ async fn a_task_is_ephemeral_without_web_shell_or_relay() {
     let relay = r#"< {"id":7,"method":"item/tool/call","params":{"tool":"t3_code","arguments":{}}}"#;
     let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
     let fake = Fake::new(&[&open, &begins("turn"), relay, "> refused", &ends("completed", Value::Null)]);
-    let opening = Opening { tools: None, is_task: true, ..fake.opening(toolbox()) };
+    let opening = Opening { tools: None, is_task: true, task_web_search: true, ..fake.opening(toolbox()) };
     let mut session = fake.codex.open(opening).await.unwrap();
     say(&session, "Check it");
     assert_eq!(turn(&mut session).await, [Happening::Began, DONE]);
@@ -555,6 +556,7 @@ async fn live() {
         model: model("gpt-6.1-sol"),
         tools: Some(toolbox()),
         is_task: false,
+        task_web_search: false,
     };
     let missing = codex.open(opening("01a28c8b-7b64-71c3-bb19-33b66dc2852f", true)).await.map(drop).unwrap_err();
     assert!(matches!(missing, Error::MissingThread(_)), "{missing:?}");
@@ -613,6 +615,16 @@ async fn live() {
     let (said, _) = ask(&mut session, "What did I ask you to say instead of counting? Then list the threads again.", None).await;
     assert!(said.contains("BANANA") && said.contains("Giraffe"));
     println!("conversation {conversation}");
+}
+
+#[tokio::test]
+async fn opted_in_tasks_can_search_without_persisting_the_thread() {
+    let open = include_str!("recordings/codex/open.ndjson").replace(r#""turns":[]"#, r#""turns":[],"ephemeral":true"#);
+    let fake = Fake::new(&[&open]);
+    fake.codex.open(Opening { is_task: true, task_web_search: true, ..fake.opening(toolbox()) }).await.unwrap();
+    let asked = fake.got("thread/start").remove(0);
+    assert_eq!(asked["ephemeral"], true);
+    assert_eq!(asked["config"]["web_search"], "live");
 }
 
 #[tokio::test]

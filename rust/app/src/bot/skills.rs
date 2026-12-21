@@ -253,7 +253,7 @@ impl Bot {
     }
 
     pub(crate) async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
-        let (name, body) = elsewhere(move || project_skill(&file)).await?;
+        let (name, body) = elsewhere(move || imported_skill(&file)).await?;
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
             let result = if bots.now().current() != bot || bots.now().asked.is_some() || !bots.is_quiet() {
@@ -367,18 +367,21 @@ fn valid(name: &str) -> bool {
 
 pub(super) fn command(task: &str) -> Option<(String, bool)> {
     let lower = task.trim().to_lowercase();
-    let (name, loosely) = if let Some(slash) = lower.strip_prefix('/') {
-        (slash.split_whitespace().next()?, false)
-    } else {
-        let words = lower.strip_prefix("run ").or_else(|| lower.strip_prefix("use "))?;
-        let words = words.strip_prefix("the ").unwrap_or(words);
-        let (name, rest) = words.split_once(" skill")?;
-        if rest.starts_with(char::is_alphanumeric) {
-            return None;
-        }
-        (name, true)
-    };
-    Some((name.split_whitespace().collect::<Vec<_>>().join("-"), loosely))
+    let request = lower.strip_prefix("run ").or_else(|| lower.strip_prefix("use ")).map(str::trim_start);
+    let words = request.unwrap_or(&lower);
+    if let Some(explicit) = words.strip_prefix(['/', '$']) {
+        let token = explicit.split(char::is_whitespace).next()?;
+        let token = token.strip_prefix("pstack:").unwrap_or(token);
+        let name = token.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+        return valid(name).then(|| (name.into(), false));
+    }
+    let words = request?;
+    let words = words.strip_prefix("the ").unwrap_or(words);
+    let (name, rest) = words.split_once(" skill")?;
+    if rest.starts_with(char::is_alphanumeric) {
+        return None;
+    }
+    Some((name.split_whitespace().collect::<Vec<_>>().join("-"), true))
 }
 
 fn skill_roots(home: &Path, folder: &Path, runner: &str) -> Vec<PathBuf> {
@@ -461,7 +464,34 @@ fn read_body(file: &Path, name: &str) -> Result<Option<String>, String> {
     Ok(Some(body))
 }
 
-fn project_skill(file: &Path) -> Result<(String, String), String> {
+const PROJECT_ROOTS: [&str; 4] = [".agents/skills", ".codex/skills", ".claude/skills", ".gemini/skills"];
+
+pub(super) fn project_skill(folder: &Path, name: &str) -> Result<Option<String>, String> {
+    if !valid(name) {
+        return Ok(None);
+    }
+    for root in PROJECT_ROOTS {
+        'candidate: for prefix in ["", "pstack/skills"] {
+            let relative = Path::new(root).join(prefix).join(name).join("SKILL.md");
+            let mut file = folder.to_owned();
+            for component in relative.iter() {
+                file.push(component);
+                match file.symlink_metadata() {
+                    Ok(info) if info.is_symlink() => return Err(format!("Project skill /{name} cannot use symbolic links.")),
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue 'candidate,
+                    Err(e) => return Err(format!("Couldn’t open {name}. {e}")),
+                }
+            }
+            if let Some(body) = read_body(&file, name)? {
+                return Ok(Some(format!("\n\nUse the skill in {}:\n{body}", file.display())));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn imported_skill(file: &Path) -> Result<(String, String), String> {
     let invalid = "Choose SKILL.md inside a skill folder such as morning-report.";
     let folder = file.parent().ok_or(invalid)?;
     let name = folder.file_name().and_then(|part| part.to_str()).ok_or(invalid)?;
@@ -470,7 +500,7 @@ fn project_skill(file: &Path) -> Result<(String, String), String> {
     }
     let mut body = read_body(file, name)?.ok_or("That file is no longer available.")?;
     if let Some(parent) = folder.parent()
-        && [".agents/skills", ".claude/skills", ".codex/skills", ".gemini/skills"].iter().any(|suffix| parent.ends_with(suffix))
+        && PROJECT_ROOTS.iter().any(|suffix| parent.ends_with(suffix))
         && let Some(root) = parent.ancestors().nth(2)
     {
         body.push_str(&format!("\n\nRun relative commands in {}.", root.display()));

@@ -136,6 +136,13 @@ impl Bots {
         if round.result.chars().nth(4000).is_some() {
             text.push('…');
         }
+        if failed && let Some(attempt) = round.history.first() {
+            let recent = attempt.diagnostics.iter().rev().take(4).rev().cloned().collect::<Vec<_>>();
+            text.push_str(&format!("\n\nOutcome: {:?}", attempt.outcome));
+            if !recent.is_empty() {
+                text.push_str(&format!("\nRecent activity: {}", recent.join(" · ")));
+            }
+        }
         let report = Report {
             at: round.last.and_then(|ms| Timestamp::from_millisecond(ms).ok()).unwrap_or_else(Timestamp::now),
             name: format!("{status} · {}", round.name),
