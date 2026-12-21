@@ -339,6 +339,20 @@ async fn a_bot_that_waits_for_an_ok_catches_the_eye() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_chat_approval_shows_only_the_card_and_leaves_no_warning() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    world.act(Act::ChooseAlerts { alerts: Alerts::On });
+    let asked = touch_asked(&world).await;
+    let waiting = world.wait("the mark", |view| view.attention.contains_key("first")).await;
+    decide(&world, &asked, Answer::Once);
+    let view = world.wait("the answer", |view| view.can_submit() && last(view).starts_with("I ran")).await;
+    assert!(view.agents.approvals.is_empty());
+    assert_eq!(view.problem, None);
+    assert_eq!(waiting.problem, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_direct_reply_can_be_stopped() {
     let world = world().await;
     run_with(&world, Runner::Claude).await;

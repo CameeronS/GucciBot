@@ -715,11 +715,8 @@ impl Bots {
                     }
                     Event::PassingOn => {}
                     Event::Asking => {
-                        let request = "I need your OK in GucciBot's window before I can carry on.";
                         if aloud {
-                            self.say_aloud(request)
-                        } else {
-                            self.change().view.problem = Some(request.into())
+                            self.say_aloud("I need your OK in GucciBot's window before I can carry on.");
                         }
                         self.notice(&speaker, Attention::Question);
                     }
