@@ -54,7 +54,8 @@ function Main({ view: now, open }) {
     resize.observe(area.current);
     return () => resize.disconnect();
   }, []);
-  const covered = isMaking || (!!active && !split);
+  const appSettings = active === "settings";
+  const covered = isMaking || appSettings || (!!active && !split);
   const show = (name) => {
     if (!document.activeElement.closest(".settings-tabs")) document.activeElement.blur();
     if (isMaking || (temporaryPage && name !== panel)) setTemporaryPage(name);
@@ -175,7 +176,7 @@ function Main({ view: now, open }) {
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       <${FaceLight} />
-      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${active === "settings"} onSettings=${active === "settings" ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${() => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
@@ -209,7 +210,7 @@ function Main({ view: now, open }) {
             : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${covered} onSettings=${showSettings} open=${open} />`}
         </div>
         ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
-        ${active && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
+        ${active && !appSettings && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
         ${active && html`<${Settings} key=${bot.id} view=${now} chat=${view} bot=${bot} page=${active} setPage=${show}
           suspended=${temporaryPage && panel} onCover=${setTemporaryPage} speech=${speech} open=${open} onClose=${closePanel} />`}
       </main>

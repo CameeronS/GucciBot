@@ -1646,7 +1646,7 @@ impl Direct {
         let vault = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("No Vault here."))?;
         let approved = from_vault(&vault, folder, |vault, folder| vault.destinations(folder)).await?;
         if !approved.contains(&grant) {
-            return Err(Error::new("The Vault destination changed or access was revoked. Review it in Settings → Vault."));
+            return Err(Error::new("The Vault destination changed or access was revoked. Review it in Bot settings → Vault."));
         }
         let request = secrets::destination(&grant, Uuid::new_v4().to_string());
         self.permit(id, "The Vault request", request).await?;
@@ -1789,7 +1789,7 @@ impl Direct {
             let grant = grants
                 .into_iter()
                 .find(|grant| grant.id == destination)
-                .ok_or_else(|| Error::new("Ask the user to approve this destination in Settings → Vault."))?;
+                .ok_or_else(|| Error::new("Ask the user to approve this destination in Bot settings → Vault."))?;
             let pending = ManagedCallGuard { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
             let request = secrets::destination(&grant, pending.request.clone());
             let turn = self.ask(id, request, true).await?;

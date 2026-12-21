@@ -12,8 +12,8 @@ Vault lets a user store named secrets (such as API keys) without ever displaying
 
 ## How to get to it (user POV)
 
-- Open `Settings` (gear button, sidebar button, or `Ctrl+,`/`Cmd+,`) and choose the `Vault` tab.
-- For a team bot, open **Settings → Vault → Read-only requests → Add destination**.
+- Open `Bot settings` in the chat header and choose the `Vault` tab.
+- For a team bot, open **Bot settings → Vault → Read-only requests → Add destination**.
 - For a private bot with a pending secret request, use the password card in chat or **Enter secret** on its running Round. See [Scheduled rounds](./rounds.md).
 
 ## Driving it with control-guccibot
@@ -23,7 +23,7 @@ Preconditions:
 - An isolated session is running with `two-bots.json` (`Potato` selected, empty Vault).
 - `control-guccibot.mjs doctor --run-id "$RUN_ID"` exits `0`.
 
-- **Open Settings → Vault.** Open Settings and click the `Vault` tab. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Settings"` and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.settings [aria-label="Settings"] label:nth-child(3)'`. The Vault pane shows `No secrets yet` and `Add secret`.
+- **Open Bot settings → Vault.** Run `click --run-id "$RUN_ID" --role button --name "Bot settings"` and `click --run-id "$RUN_ID" --role radio --name "Vault"`. The Vault pane shows `No secrets yet` and `Add secret`.
 - **Add a secret.** Open the form, enter a name and secret value, and save. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Add secret"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector '.vault input[placeholder="Such as GITHUB_TOKEN"]' --value "GITHUB_TOKEN"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector '.vault input[type="password"]' --value "ghp_verify_placeholder_not_real"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Save securely"`. `GITHUB_TOKEN` appears in the Secrets list with `Replace` and `Forget…`, and the value is absent from the DOM and `state.json`.
 - **Link a saved secret.** Click `Link to Potato` and check for `Linked to Potato` and `Unlink`. There is no read-only requests section or URL form for a new private bot. Click `Unlink` to remove access. Verify `linksByBot` in the session state after each step.
 - **Approve a destination with review.** For the remaining steps launch a fresh session with a team seed. Create it with `TEAM_SEED=$(mktemp)` and `jq '.groups = [{id:"news", name:"News", isTeam:true}] | .bots[].group = "news"' rust/app/look/two-bots.json > "$TEAM_SEED"`, pass `--seed "$TEAM_SEED" --open vault` at launch, then repeat the Add a secret step. Click `Add destination`, enter an exact HTTPS URL, submit to open the review dialog, and confirm. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Add destination"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector '.vault form input[type="url"], .vault form input:not([type="password"])' --value "https://api.github.com/repos/example/mobile/issues"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.vault form .primary'`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.grant-review .primary'`. The destination `GET https://api.github.com/repos/example/mobile/issues` appears under `Read-only requests` with a `Revoke` button.

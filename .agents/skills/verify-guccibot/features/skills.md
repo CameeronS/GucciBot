@@ -1,17 +1,17 @@
 # Skills and slash picker
 
-Skills let a user type `/` at the start of a chat message or Round task to pick an enabled skill, and manage a bot's owned and shared private skills under Settings → Bot Profile → Skills.
+Skills let a user type `/` at the start of a chat message or Round task to pick an enabled skill, and manage a bot's owned and shared private skills under Bot settings → Bot Profile → Skills.
 
 ## Sub-features
 
-- `skills-connect-list` expands `Skills for <Bot>` under `Settings → Bot Profile → Skills` and shows owned and private skills.
+- `skills-connect-list` expands `Skills for <Bot>` under `Bot settings → Bot Profile → Skills` and shows owned and private skills.
 - `skills-toggle` enables or disables bot-owned and shared private skills for the current bot.
 - `skills-slash-picker` opens the `Skills` listbox (`id="skills"`) when typing `/` at the start of the `Message` composer and inserts `/<skill> ` when selected.
 
 ## How to get to it (user POV)
 
 - Type `/` at the beginning of the `Message` box in chat (or in `Rounds → Add Round → Task or skill → Instructions`) when using a supported runner.
-- Open `Settings → Bot Profile → Skills` and click `<N> connected` beside `Skills for <Bot>`.
+- Open `Bot settings → Bot Profile → Skills` and click `<N> connected` beside `Skills for <Bot>`.
 
 ## Driving it with control-guccibot
 

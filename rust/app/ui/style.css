@@ -806,7 +806,7 @@ code { font: 12px/15px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 @media (max-width: 600px) { .rules-button .label { display: none; } }
 @media (max-width: 760px) { .with-sidebar .rules-button .label { display: none; } }
 .rules, .rounds { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px 16px 20px; overflow-y: auto; scrollbar-width: thin; }
-.bot-panel:not([data-page="rules"]) > .rules, .bot-panel:not([data-page="rounds"]) > .rounds { display: none; }
+.settings > :is(.rules, .rounds), [data-page="rules"] > .rounds, [data-page="rounds"] > .rules { display: none; }
 .rules > *, .rounds > * { flex: none; width: min(100%, 560px); margin-inline: auto; }
 .rules-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .rules-head h2 { font: 600 17px/22px system-ui; }
@@ -1017,14 +1017,15 @@ p.round-error { margin-top: 10px; }
 .preferences .tool[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .conversation[inert]:has(~ .panel-backdrop) { visibility: visible; }
 .panel-backdrop { position: absolute; inset: 0; background: light-dark(#101d3438, #05070c88); }
-.bot-panel {
-  position: absolute; inset: 0 0 0 auto; width: var(--bot-panel-width); display: flex; flex-direction: column; container-type: inline-size;
+.bot-panel, .app-settings {
+  position: absolute; inset: 0; display: flex; flex-direction: column; container-type: inline-size;
   background: var(--panel); --mark: var(--quiet); --accent: light-dark(#155fc9, #91bdff);
   --quiet: light-dark(#5f6878, #adb4c3); --primary: light-dark(#1667da, #2565ce);
 }
+.bot-panel { left: auto; width: var(--bot-panel-width); }
 .split .bot-panel { position: relative; flex: none; border-left: 1px solid var(--line); }
 .panel-backdrop + .bot-panel { box-shadow: -1px 0 var(--line), -10px 0 36px #07112824; }
-.bot-panel > :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
+:is(.bot-panel, .app-settings) > :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
 .call-scope { font-size: 12px; color: var(--quiet); padding-top: 6px; overflow-wrap: anywhere; }
 .settings-head, .preferences-page, .settings > .notice { width: min(100% - 32px, 680px); margin-inline: auto; }
 .settings-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; padding-top: 12px; gap: 10px; }
@@ -1053,6 +1054,10 @@ p.round-error { margin-top: 10px; }
 .settings > .notice { margin-top: 12px; --mark: var(--panel); }
 .settings .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 16px 0 28px; }
 .settings-columns, .settings-column { display: grid; align-content: start; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 860px) {
+  .app-settings :is(.settings-head, .preferences-page, .notice) { width: min(100% - 56px, 1080px); }
+  .app-settings .settings-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .settings-column > *, .settings .vault { border-radius: 13px; background: var(--card); border: 1px solid var(--card-edge); padding: 0 16px 3px; box-shadow: 0 1px 2px #17294b06; overflow-wrap: anywhere; }
 .settings h3 { scroll-margin-top: 12px; border-radius: 6px; display: flex; align-items: center; gap: 9px; font-size: 15px; line-height: 20px; letter-spacing: -.2px; font-weight: 650; padding: 14px 0 5px; }
 .settings h3 > .icon { width: 28px; height: 28px; padding: 4px; border-radius: 8px; color: var(--accent); background: var(--selected); }

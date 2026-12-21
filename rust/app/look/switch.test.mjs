@@ -253,7 +253,8 @@ function drive(steps, activity) {
       section.querySelector(".env-link-form .primary").click();
       await settle();
       // Switch to Bot Profile and change Home environment.
-      document.querySelector('.settings [aria-label="Settings"] label:nth-child(2)').click();
+      (await wait('.app-settings [aria-label="Close Settings"]')).click();
+      (await wait('button[aria-label="Bot settings"]')).click();
       const homeSelect = await wait('select[aria-label="Home environment"]');
       const homeOptions = [...homeSelect.options].map((o) => o.textContent);
       homeSelect.value = "mac-studio";
@@ -507,7 +508,10 @@ function drive(steps, activity) {
       const pane = settings.querySelector(".scroll");
       return {
         runner: settings.querySelector('select[aria-label="Run bots with"]')?.selectedOptions[0]?.textContent,
-        selected: tabs.find((tab) => tab.querySelector(":checked")).textContent.trim(),
+        tabs: tabs.map((tab) => tab.textContent.trim()),
+        selected: tabs.find((tab) => tab.querySelector(":checked"))?.textContent.trim(),
+        appPage: settings.matches(".app-settings") && !document.querySelector(".bot-panel") &&
+          settings.clientWidth === document.querySelector("main").clientWidth && document.querySelector(".conversation").inert,
         wrapped: wrapped.map((tab) => tab.textContent.trim()),
         overflow: pane.scrollWidth > pane.clientWidth,
         headings: [...pane.querySelectorAll("h3")].map((it) => it.textContent.trim()),
@@ -818,11 +822,19 @@ test("Rules and Rounds still open from their buttons", { skip }, async () => {
 });
 
 for (const width of [400, 640, 1180]) {
-  test(`Settings at ${width}px keeps tab names on one line and opens each page`, { skip }, async () => {
-    const steps = [];
-    for (const [index, name, heading] of [[2, "Bot Profile", "Identity"], [3, "Vault", "Secrets"], [1, "General", "Voice input"]]) {
-      steps.push(`.settings [aria-label="Settings"] label:nth-child(${index})`);
-      const result = await run({ open: "settings", steps, width });
+  test(`App settings and bot tabs stay separate at ${width}px`, { skip }, async () => {
+    const steps = [width === 400 ? "header .gear" : 'nav button[aria-label="Settings"]'];
+    const app = await run({ steps, width });
+    assert.equal(app.appPage, true);
+    assert.deepEqual(app.tabs, []);
+    assert.ok(app.headings.includes("Voice input"));
+    assert.equal(app.overflow, false);
+    steps.push('.app-settings [aria-label="Close Settings"]', 'button[aria-label="Bot settings"]');
+    for (const [name, heading] of [["Bot Profile", "Identity"], ["Vault", "Secrets"]]) {
+      if (name === "Vault") steps.push('.settings-tabs input[value="vault"]');
+      const result = await run({ steps, width });
+      assert.deepEqual(result.tabs, ["Bot Profile", "Vault", "Rules", "Rounds"]);
+      assert.equal(result.appPage, false);
       assert.equal(result.selected, name);
       assert.deepEqual(result.wrapped, []);
       assert.equal(result.overflow, false);

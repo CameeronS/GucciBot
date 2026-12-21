@@ -64,6 +64,7 @@ function JumpTo({ page, view }) {
 export function Settings({ view, chat, bot, page, setPage, suspended, onCover, speech, open, onClose }) {
   const version = useVersion(), heading = useRef();
   const [rule, setRule] = useState("");
+  const app = page === "settings";
   const settings = page !== "rules" && page !== "rounds";
   const activeBot = chat.caller || bot;
   const team = view.groups.some((group) => group.id === activeBot.group && group.isTeam);
@@ -75,19 +76,20 @@ export function Settings({ view, chat, bot, page, setPage, suspended, onCover, s
   const tab = (id, name, icon) => html`
     <label><input type="radio" name="page" value=${id} checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${16} />${name}</span></label>`;
   return html`
-    <aside id="bot-panel" class=${settings ? "bot-panel settings" : "bot-panel"} aria-label="Bot settings" data-page=${page}>
+    <aside id=${app ? "app-settings" : "bot-panel"} class=${app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
+      aria-label=${app ? "App settings" : "Bot settings"} data-page=${page}>
       <div class="settings-head">
-        <h2 tabindex="-1" ref=${heading}>${page === "settings" ? "App settings" : target.name}</h2>
-        ${(page === "settings" || page === "profile") && html`<${JumpTo} key=${page} page=${page} view=${view} />`}
+        <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
+        ${(app || page === "profile") && html`<${JumpTo} key=${page} page=${page} view=${view} />`}
         <button class="tool" aria-label=${close} title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
-        <div class="settings-tabs" role="radiogroup" aria-label="Settings">
-          ${tab("settings", "General", "gear")}${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
+        ${!app && html`<div class="settings-tabs" role="radiogroup" aria-label="Settings">
+          ${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
           ${tab("rules", "Rules", "rules")}${tab("rounds", "Rounds", "rounds")}
-        </div>
-        ${chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
+        </div>`}
+        ${!app && chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
       </div>
       ${settings && view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      ${settings && html`<div class="scroll" key=${page}><div class="preferences-page">${page === "settings" ? html`<${General} view=${view} version=${version} speech=${speech} />`
+      ${settings && html`<div class="scroll" key=${page}><div class="preferences-page">${app ? html`<${General} view=${view} version=${version} speech=${speech} />`
         : page === "vault" ? html`<${VaultSettings} key=${activeBot.id} bot=${activeBot} agents=${view.agents} team=${team} />`
         : html`<${Profile} onClose=${onClose} key=${activeBot.id} view=${view} bot=${activeBot} speech=${speech} />`}</div></div>`}
       ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}

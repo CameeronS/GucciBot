@@ -89,7 +89,7 @@ cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
 It's the `direct` feature, which is on by default, also in the releases. To release without it, take it out of `default`
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
-**Settings → General → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
+**Settings → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
 T3 Code stays the default. GucciBot starts a local agent only after you select it. Each bot has a conversation with each of them, and the user sees
 them as one. If the one chosen is missing, signed out or too different, the app says so and offers
 **Use T3 Code**.
@@ -185,7 +185,7 @@ that asked first gets a single answer with everything in it. A message for a bot
 sent, and after six messages between bots they stop until the user says something. `app/src/bot/ordering.rs` carries them.
 
 Every message the app sends a bot's thread is one more reply on the plan that runs the bot. The app counts them by day,
-to the user and to other bots, and Bot Profile in Settings shows today and the last 30 days. Getting a bot ready and waking
+to the user and to other bots, and Bot Profile in Bot settings shows today and the last 30 days. Getting a bot ready and waking
 it up aren't counted, nor is what the user types in T3 Code itself. `core/src/replies.rs` keeps the counts.
 
 ## Rules
@@ -270,7 +270,7 @@ the name, the reason and a masked field, and **Save securely** and **Cancel**. O
 speech, and it's never in a draft. The value goes straight to the Keychain on a Mac or Credential Manager on Windows.
 The chat keeps only "Saved GITHUB_TOKEN securely." or that the user cancelled, and the bot hears that and nothing more.
 
-**Settings → Vault** lists the names, with **Replace** and **Forget** on each, and **Add**. A value is never shown
+**Bot settings → Vault** lists the names, with **Replace** and **Forget** on each, and **Add**. A value is never shown
 again: no command gives one back.
 
 - A bot on Claude Code, Codex, or Antigravity uses them with `run_with_secrets`, a tool GucciBot answers itself. The bot names the
@@ -283,13 +283,13 @@ again: no command gives one back.
   Ask first rules and publishing checks still apply. Other modes require approval or block commands.
 - Rounds only see linked names. In private chat, unlinked secrets require **Allow once** for each command.
   **Unlink** stops future automatic uses. Replacing or forgetting the secret removes all links.
-- For a fixed feed, open a team bot on its home computer and choose **Settings → Vault → Read-only requests → Add destination**.
+- For a fixed feed, open a team bot on its home computer and choose **Bot settings → Vault → Read-only requests → Add destination**.
   Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
   any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
   Choose **Review access**, check the bot, secret, header and address, then choose **Always allow**.
 - That bot can now repeat this exact GET in chat and Rounds. The app builds the request itself, ignores proxy
   settings and refuses redirects. Other addresses, headers and bots need separate approval. **Revoke** stops
-  future uses. Private bots can still use previously approved requests. Revoke them in **Settings → Vault**.
+  future uses. Private bots can still use previously approved requests. Revoke them in **Bot settings → Vault**.
   Replacing or forgetting the secret revokes its destinations for all bots.
 - A team bot can use only its approved destinations. It can't browse other secrets, request a secret card or
   run a command with a Vault secret. Team members may learn what the service returned. Only approve a service
@@ -329,7 +329,7 @@ In a bot's chat, open **Bot settings → Rounds → Add Round**. Choose a schedu
 GucciBot uses the local clock on the bot's home computer. If daylight saving time skips a clock time,
 GucciBot skips that run. If the time occurs twice, GucciBot runs only at the first occurrence.
 Keep the computer awake and GucciBot open. You can hide the window. **Run Now** works while
-paused and keeps the schedule. **Settings → General → App** offers launch at login.
+paused and keeps the schedule. **Settings → App** offers launch at login.
 
 ### Tasks and skills
 
@@ -392,7 +392,7 @@ a redirect or a request that needs further approval pauses the Round.
 Only use it with trusted skills and inputs. A starting folder sets the working directory for managed
 commands. It does not restrict which files they can access. Commands can specify another directory.
 
-Choose a default in **Settings → General → Commands and actions**. The bot's **Rules** panel can
+Choose a default in **Settings → Commands and actions**. The bot's **Rules** panel can
 override that default. A task Round can override both, even if the inherited mode is **Read-only**.
 Existing settings retain their behavior. Ask every time is now Supervised, Always allow is Auto,
 and Never allow is Read-only.

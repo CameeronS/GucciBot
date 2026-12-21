@@ -23,7 +23,7 @@ use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
-const JOB_UNCHANGED: &str = "The job hasn't changed. Only the user can edit it in Settings under Bot Profile.";
+const JOB_UNCHANGED: &str = "The job hasn't changed. Only the user can edit it in Bot settings → Bot Profile.";
 const CHATTY: &str = "We've gone back and forth a lot, so I'll stop here unless you want more.";
 /// For an order the bot shouldn't try again by itself.
 const WHEN_ASKED: &str = "Don't try it again unless the user asks.";

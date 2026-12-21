@@ -18,7 +18,7 @@ use crate::{
 const STORE: &str = "Couldn't access this bot's Notion connection in secure storage.";
 const CHANGED: &str = "The bot or connection changed. Ask again.";
 #[cfg(feature = "direct")]
-const OFF: &str = "Connect Notion in Settings → Bot Profile first.";
+const OFF: &str = "Connect Notion in Bot settings → Bot Profile first.";
 
 #[derive(Serialize, Deserialize)]
 enum Credential {
