@@ -729,13 +729,9 @@ async fn a_task_the_user_gave_tools_has_those_and_web_access() {
     assert_eq!(results(&fake, 3)[0]["result"]["isError"], false);
     let args = fake.lines("arguments");
     assert!(
-        args.contains(&"--allowedTools=mcp__guccibot__*,WebSearch,WebFetch,Agent".into())
-            && args.contains(&"--safe-mode".into())
+        args.contains(&"--allowedTools=mcp__guccibot__*,WebSearch,WebFetch,Agent".into()) && args.contains(&"--safe-mode".into())
     );
-    assert!(
-        args.contains(&"--no-session-persistence".into())
-            && args.iter().any(|arg| arg.contains("WebSearch,WebFetch,Agent"))
-    );
+    assert!(args.contains(&"--no-session-persistence".into()) && args.iter().any(|arg| arg.contains("WebSearch,WebFetch,Agent")));
 }
 
 // MARK: Reading what nobody should trust

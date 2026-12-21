@@ -26,8 +26,7 @@ impl Bots {
     }
 
     pub(super) fn save_round(
-        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32,
-        run_in: guccibot_core::rounds::RunPlace,
+        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, run_in: guccibot_core::rounds::RunPlace,
         consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
         let Some(mut new) = Round::new(name, source, minutes, now()) else { return };
@@ -45,8 +44,7 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some((runner, threads, vault, mut access)) =
-                consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
+            let Some((runner, threads, vault, mut access)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
             else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;

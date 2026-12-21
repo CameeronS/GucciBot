@@ -912,7 +912,17 @@ impl Direct {
                 thread.requests.iter().map(|Open { asked, request, note }| {
                     let (id, folder) = (thread.saved.id.clone(), thread.saved.folder.clone());
                     let (title, request, note) = (thread.saved.title.clone(), request.clone(), note.clone());
-                    (*asked, Waiting { thread: id, folder, title, request, note, is_round: thread.task.is_some() || thread.saved.is_round })
+                    (
+                        *asked,
+                        Waiting {
+                            thread: id,
+                            folder,
+                            title,
+                            request,
+                            note,
+                            is_round: thread.task.is_some() || thread.saved.is_round,
+                        },
+                    )
                 })
             })
             .collect();
@@ -1311,15 +1321,7 @@ impl Direct {
                 let lacks_tools = threads != Threads::None && listed.is_empty();
                 let has_vault = self.secrets.lock().unwrap().is_some();
                 (
-                    Some(Arc::new(RoundTools {
-                        direct,
-                        task: id.clone(),
-                        threads,
-                        listed,
-                        has_vault,
-                        helpers,
-                        scheduled,
-                    })),
+                    Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed, has_vault, helpers, scheduled })),
                     lacks_tools,
                 )
             }
@@ -1342,13 +1344,7 @@ impl Direct {
                 tools,
                 is_task,
                 task_web_search: saved.model.provider == super::codex::PROVIDER && thread.task.is_some(),
-                workspace: self
-                    .gate
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|gate| gate.workspace(&saved.folder))
-                    .unwrap_or_default(),
+                workspace: self.gate.lock().unwrap().as_ref().map(|gate| gate.workspace(&saved.folder)).unwrap_or_default(),
             }
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();

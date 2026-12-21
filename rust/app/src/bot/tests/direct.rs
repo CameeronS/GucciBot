@@ -1570,7 +1570,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     for consent in [None, Some("Codex".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
-        run_in: Default::default(),
+            run_in: Default::default(),
             access: Default::default(),
             vault: None,
             id: "first".into(),
@@ -2230,9 +2230,8 @@ async fn round_no_update_silences_scheduled_runs_and_report_failure_pauses_after
     settings["bots"]["bots"][0]["rounds"][0]["next"] = (jiff::Timestamp::now().as_millisecond() + 4500).into();
     write(world.folder.path().join("support/settings.json"), settings.to_string());
     world.open();
-    let view = world
-        .wait("scheduled quiet run", |v| v.roster.current().rounds[0].last.is_some() && v.running_rounds.is_empty())
-        .await;
+    let view =
+        world.wait("scheduled quiet run", |v| v.roster.current().rounds[0].last.is_some() && v.running_rounds.is_empty()).await;
     assert_eq!(view.roster.current().rounds[0].history[0].outcome, guccibot_core::rounds::Outcome::Completed);
     assert!(view.attention.is_empty(), "quiet scheduled run should not raise attention");
     assert!(view.lines.iter().all(|line| !matches!(line.kind, Kind::News(_))), "quiet scheduled run should not spam chat");

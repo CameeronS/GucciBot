@@ -2009,7 +2009,8 @@ async fn round_request_secret_prompts_and_resumes_in_same_turn() {
         }
         fn request_secret(
             &self, _: PathBuf, _: SecretName, _: String,
-        ) -> futures_util::future::BoxFuture<'static, guccibot_core::Result<guccibot_core::direct::SecretRequestOutcome>> {
+        ) -> futures_util::future::BoxFuture<'static, guccibot_core::Result<guccibot_core::direct::SecretRequestOutcome>>
+        {
             Box::pin(async { Ok(guccibot_core::direct::SecretRequestOutcome::Saved) })
         }
     }

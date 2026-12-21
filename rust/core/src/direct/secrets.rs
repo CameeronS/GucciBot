@@ -361,10 +361,7 @@ fn shown(outputs: [&Kept; 2], lent: &[(SecretName, Secret)], folder: &Path) -> S
             SHOWN / 1024,
             path.display()
         ),
-        Err(_) => format!(
-            "[Output truncated after {} KB. Full redacted output was {total} bytes.]",
-            SHOWN / 1024
-        ),
+        Err(_) => format!("[Output truncated after {} KB. Full redacted output was {total} bytes.]", SHOWN / 1024),
     };
     format!("{}\n{note}", &whole[..end])
 }

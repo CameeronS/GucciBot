@@ -106,11 +106,7 @@ impl Bots {
             let saving = name.clone();
             let bot_for_vault = bot.clone();
             let saved = tokio::task::spawn_blocking(move || {
-                if is_private {
-                    vault.save_and_link(&bot_for_vault, &saving, &value)
-                } else {
-                    vault.save(&saving, &value)
-                }
+                if is_private { vault.save_and_link(&bot_for_vault, &saving, &value) } else { vault.save(&saving, &value) }
             })
             .await;
             let saved = saved.unwrap_or_else(|_| Err("GucciBot couldn't save it.".into()));

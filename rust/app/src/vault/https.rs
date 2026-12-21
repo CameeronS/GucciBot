@@ -135,10 +135,7 @@ async fn request(url: Url, grant: &Grant, secret: Secret, folder: Option<&Path>)
             SHOWN / 1024,
             path.display()
         ),
-        None => format!(
-            "[Output truncated after {} KB. Full redacted output was {total} bytes.]",
-            SHOWN / 1024
-        ),
+        None => format!("[Output truncated after {} KB. Full redacted output was {total} bytes.]", SHOWN / 1024),
     };
     Ok(format!("{}\n{note}", &text[..end]))
 }
@@ -271,9 +268,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let body = format!("{}fake-token{}", "x".repeat(SHOWN), "y".repeat(64));
         let app = Router::new().route("/feed", route(|| async move { body }));
-        let result = request(server(app).await, &grant(Auth::Bearer), Secret::new("fake-token".into()), Some(dir.path()))
-            .await
-            .unwrap();
+        let result =
+            request(server(app).await, &grant(Auth::Bearer), Secret::new("fake-token".into()), Some(dir.path())).await.unwrap();
         assert!(!result.contains("fake-token"));
         let marker = "saved to: ";
         let start = result.find(marker).expect("spillover path reported") + marker.len();

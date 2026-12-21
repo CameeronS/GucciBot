@@ -823,8 +823,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let waiting: Vec<&str> =
-            self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
+        let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
         let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
@@ -1489,11 +1488,8 @@ mod tests {
     fn waiting_lists_bots_with_pending_prompts() {
         let (max, chef, _, mut view) = three();
         assert_eq!(json!(view)["waiting"], json!([]));
-        view.secret = Some(SecretAsked {
-            bot: chef.clone(),
-            name: SecretName::parse("API_KEY").unwrap(),
-            why: "Needed for round".into(),
-        });
+        view.secret =
+            Some(SecretAsked { bot: chef.clone(), name: SecretName::parse("API_KEY").unwrap(), why: "Needed for round".into() });
         assert_eq!(json!(view)["waiting"], json!([chef]));
         view.activity.insert(max.clone(), Activity::Waiting);
         assert_eq!(json!(view)["waiting"], json!([max, chef]));

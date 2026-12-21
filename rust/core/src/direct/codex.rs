@@ -175,8 +175,7 @@ impl Agent for Codex {
                 thread["sandbox"] = "danger-full-access".into();
             } else if !writable_roots.is_empty() {
                 thread["sandbox"] = "workspace-write".into();
-                thread["config"]["sandbox_workspace_write"] =
-                    json!({"network_access": true, "writable_roots": writable_roots});
+                thread["config"]["sandbox_workspace_write"] = json!({"network_access": true, "writable_roots": writable_roots});
             }
             // A conversation keeps the tools it began with.
             if let (Some(tools), false) = (&tools, is_resuming) {
