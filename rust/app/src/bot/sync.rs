@@ -211,11 +211,16 @@ impl Bots {
 
     pub(super) fn unlink_environment(&self, id: &str) {
         self.stop_env_listener(id);
-        {
+        let affected: Vec<String> = {
             let state = &mut *self.change();
             state.environments.retain(|env| env.id != id);
             state.view.environments = state.environments.iter().map(Environment::summary).collect();
             state.told_remote = None;
+            state.view.roster.bots().iter().filter(|bot| bot.home.as_deref() == Some(id)).map(|bot| bot.id.clone()).collect()
+        };
+        for bot_id in affected {
+            self.edit(&bot_id, |profile| profile.home = None);
+            self.change().brains.remove(&bot_id);
         }
         self.save();
     }
@@ -461,7 +466,21 @@ impl Bots {
     async fn move_bot(self: &Rc<Self>, connection: Option<&T3Connection>, step: Step) {
         let (id, thread, taught) = match step {
             Step::Move { bot, thread, taught } => (bot, Some(thread), taught),
-            Step::Return(bot) => (bot, None, None),
+            Step::Return(bot) => {
+                let assigned_to_linked_env = {
+                    let state = self.now();
+                    state
+                        .view
+                        .roster
+                        .get(&bot)
+                        .and_then(|profile| profile.home.as_deref())
+                        .is_some_and(|home| state.environments.iter().any(|env| env.id == home))
+                };
+                if assigned_to_linked_env {
+                    return;
+                }
+                (bot, None, None)
+            }
             _ => return,
         };
         let Some(before) = self.now().view.roster.get(&id).cloned() else { return };
