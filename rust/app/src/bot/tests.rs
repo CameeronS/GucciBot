@@ -2,6 +2,7 @@
 //! reached T3 Code.
 
 mod archive;
+mod bundle;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;

@@ -6,6 +6,7 @@ pub mod activity;
 mod agreement;
 pub mod brain;
 pub mod brain_model;
+pub mod bundle;
 pub mod chat_image;
 pub mod client;
 pub mod connection;

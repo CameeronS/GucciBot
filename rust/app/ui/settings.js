@@ -481,13 +481,21 @@ const written = ({ user, bots }) => [user && `${user} to you`, bots && `${bots} 
 
 function Profile({ view, bot, speech, onClose }) {
   const [name, setName] = useState(bot.name), [job, setJob] = useState(bot.job);
+  const [bundleCopied, setBundleCopied] = useState(false), copiedTimer = useRef();
   useEffect(() => setName(bot.name), [bot.name]);
   useEffect(() => setJob(bot.job), [bot.job]);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
   const rename = () => {
     if (!name.trim()) setName(bot.name);
     else if (name !== bot.name) act("rename", { id: bot.id, name });
   };
   const changeJob = () => job.trim() !== bot.job && act("changeJob", { id: bot.id, job });
+  const exportBundle = () => {
+    act("exportBundle", { id: bot.id });
+    setBundleCopied(true);
+    clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setBundleCopied(false), 2500);
+  };
   const onEnter = (save) => (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -514,6 +522,12 @@ function Profile({ view, bot, speech, onClose }) {
           </div>
           <${Field} label="Name" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${onEnter(rename)} />
           <${Field} label="What it does" value=${job} onInput=${setJob} lines=${10} placeholder="Anything" onBlur=${changeJob} onKeyDown=${onEnter(changeJob)} />
+          <${Row} label="Bot bundle">
+            <div class="bundle-export">
+              ${bundleCopied && html`<small role="status">Copied bundle JSON</small>`}
+              <button type="button" class="push" onClick=${exportBundle}>Export bundle</button>
+            </div>
+          </${Row}>
         </section>
       </div>
       <div class="settings-column">

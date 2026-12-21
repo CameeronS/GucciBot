@@ -5,6 +5,7 @@ use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 use guccibot_core::{
     Error, Result,
     brain::{Brain, Counter, Heard},
+    bundle::BotBundle,
     client::ThreadState,
     connection::T3Connection,
     label::{self, Label},
@@ -160,6 +161,63 @@ impl Bots {
     pub(super) fn say_taken(&self, name: &str) {
         if !tidy(name).is_empty() {
             self.change().view.problem = Some(format!("You already have a bot called {name}."));
+        }
+    }
+
+    pub(super) fn install_bundle(self: &Rc<Self>, bundle: BotBundle) -> std::result::Result<String, String> {
+        let name = tidy(&bundle.name);
+        if name.is_empty() {
+            return Err("Bot name cannot be empty.".into());
+        }
+        if self.now().view.roster.named(&name).is_some() {
+            return Err(format!("You already have a bot called {name}."));
+        }
+        self.check_bundle_skills(&bundle.skills)?;
+        let now = Timestamp::now().as_millisecond();
+        let voice = Some(bundle.voice.as_str()).filter(|voice| !voice.is_empty());
+        let id = {
+            let view = &mut self.change().view;
+            let everyday = view.voices.iter().map(String::as_str).filter(|voice| !voice.contains(' ') && *voice != "Azgorath");
+            let bot = view.roster.add(&name, bundle.job.trim(), voice, &everyday.collect::<Vec<_>>());
+            bot.tag = bundle.tag.clone();
+            if bundle.model.is_some() {
+                bot.model = bundle.model.clone();
+            }
+            bot.reasoning = bundle.reasoning.clone();
+            if let Some(appearance) = bundle.appearance {
+                bot.choose_appearance(appearance);
+            }
+            bot.rules = bundle.into_rules(now);
+            bot.rounds = bundle.into_rounds(now);
+            bot.id.clone()
+        };
+        if let Err(error) = self.install_owned_skills(&id, &bundle.skills) {
+            self.change().view.roster.remove(&id);
+            return Err(error);
+        }
+        self.save();
+        self.open_chat(&id);
+        Ok(id)
+    }
+
+    pub(super) fn import_bundle(self: &Rc<Self>, json: &str) {
+        if let Err(error) = BotBundle::parse(json).and_then(|bundle| self.install_bundle(bundle)) {
+            self.change().view.problem = Some(error);
+        }
+    }
+
+    pub(super) fn export_bundle(&self, id: &str) -> std::result::Result<String, String> {
+        let bot = self.now().view.roster.get(id).cloned().ok_or_else(|| "That bot is gone.".to_owned())?;
+        let skills = self.owned_skills(id);
+        BotBundle::from_profile(&bot, skills).to_json()
+    }
+
+    pub(super) fn copy_bundle(&self, id: &str) {
+        let result = self.export_bundle(id).and_then(|json| {
+            arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(json)).map_err(|error| error.to_string())
+        });
+        if let Err(error) = result {
+            self.change().view.problem = Some(error);
         }
     }
 

@@ -955,6 +955,12 @@ p.round-error { margin-top: 10px; }
 .actions { display: flex; justify-content: space-between; align-items: center; margin-top: var(--spacing, 17px); width: 100%; }
 .disclosure { display: flex; align-items: center; gap: 4px; padding: 8px; margin-left: -6px; border-radius: 8px; font-weight: 500; color: var(--quiet); }
 .disclosure[aria-expanded=true] .icon { transform: rotate(180deg); }
+.bundle-toggle { margin-top: 10px; }
+.bundle-import { width: min(100%, 420px); }
+.bundle-import textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.bundle-file input[type="file"] { padding: 6px; font-size: 12px; cursor: pointer; }
+.bundle-export { display: flex; align-items: center; gap: 8px; }
+.bundle-export small { font-size: 12px; color: var(--quiet); }
 .primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 35px; border-radius: 9px; padding: 0 14px; background: var(--primary); color: white; font-weight: 600; box-shadow: 0 1px 2px #11245323; }
 .primary .icon { margin-right: -3px; }
 .primary:hover:enabled { filter: brightness(1.06); }
