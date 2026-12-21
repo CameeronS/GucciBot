@@ -355,7 +355,8 @@ mod tests {
         for color in 0..COLORS {
             let picture = image::load_from_memory(app(color)).unwrap().into_rgba8();
             assert_eq!(picture.dimensions(), (512, 512));
-            assert_eq!((picture.get_pixel(0, 0)[3], picture.get_pixel(256, 256)[3]), (0, 255), "{color}");
+            // The glass itself is a little clear in the artwork for Windows.
+            assert!(picture.get_pixel(0, 0)[3] == 0 && picture.get_pixel(256, 256)[3] > 240, "{color}");
         }
         assert_eq!(app(COLORS), app(0));
     }
