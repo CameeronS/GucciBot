@@ -19,6 +19,7 @@ export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
 export const roundSkills = async () => tauri ? ask("round_skills") : window.demo?.skills ?? [];
 export const skillConnections = async (bot) => tauri ? ask("skill_connections", { bot })
   : window.demo?.connections ?? { private: [], owned: [], enabled: [] };
+export const botNotes = async (bot) => tauri ? ask("bot_notes", { bot }) : window.demo?.notes ?? [];
 export const importSkill = (bot) => ask("import_skill", { bot });
 export const setSkill = async (bot, name, on) => {
   if (tauri) return ask("set_skill", { bot, name, on });

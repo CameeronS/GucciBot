@@ -21,6 +21,7 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -137,6 +138,106 @@ pub trait Skills: Send + Sync {
 
     /// What this one says to do, or why the bot can't have it.
     fn read(&self, folder: &Path, name: &str) -> std::result::Result<String, String>;
+}
+
+/// Summary metadata for one local bot in fleet listings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSummary {
+    pub id: String,
+    pub name: String,
+    pub tag: String,
+    pub job_preview: String,
+    pub model: Option<String>,
+    pub voice: String,
+    pub is_on_team: bool,
+    pub rule_count: usize,
+    pub skill_count: usize,
+    pub round_count: usize,
+    pub last_activity_at: Option<i64>,
+}
+
+/// Summary metadata for one round attached to a bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundSummary {
+    pub id: String,
+    pub name: String,
+    pub source: crate::rounds::Source,
+    pub minutes: u32,
+    pub schedule: Option<crate::rounds::Schedule>,
+    pub weekday: Option<crate::rounds::Weekday>,
+    pub run_in: crate::rounds::RunPlace,
+    pub paused: bool,
+    pub last: Option<i64>,
+    pub failures: u8,
+    pub result: String,
+}
+
+/// Full local bot details returned by `read_bot` and `create_bot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDetail {
+    pub id: String,
+    pub name: String,
+    pub tag: String,
+    pub job: String,
+    pub voice: String,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub is_on_team: bool,
+    pub rules: Vec<crate::bundle::BundleRule>,
+    pub owned_skills: Vec<String>,
+    pub rounds: Vec<RoundSummary>,
+    pub last_activity_at: Option<i64>,
+}
+
+/// One model available to assign to a bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSummary {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+}
+
+/// One transcript entry returned by `read_bot_chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub role: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+/// Bounded read-only transcript returned by `read_bot_chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotChat {
+    pub id: String,
+    pub name: String,
+    pub lines: Vec<ChatMessage>,
+}
+
+/// Structured receipt returned by `stop_bot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopReceipt {
+    pub id: String,
+    pub name: String,
+    pub stopped: bool,
+    pub detail: String,
+}
+
+/// Local fleet inspection, bot creation, and turn control for built-in fleet tools.
+pub trait Fleet: Send + Sync {
+    fn list_bots(&self) -> BoxFuture<'static, Result<Vec<BotSummary>>>;
+    fn read_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<BotDetail>>;
+    fn read_bot_chat(&self, id_or_name: String, limit: usize) -> BoxFuture<'static, Result<BotChat>>;
+    fn list_models(&self) -> BoxFuture<'static, Result<Vec<ModelSummary>>>;
+    fn create_bot(&self, bundle: crate::bundle::BotBundle) -> BoxFuture<'static, Result<BotDetail>>;
+    fn stop_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<StopReceipt>>;
 }
 
 /// The unattended task a request comes from.

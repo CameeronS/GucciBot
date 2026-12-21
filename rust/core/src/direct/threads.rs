@@ -22,8 +22,8 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
-    Skills, Tools,
+    Agent, Command, DECLINED, Ending, Errand, Fleet, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets,
+    Session, Skills, Tools,
     checklist::Checklist,
     rounds::{Continued, RoundTools},
     secrets,
@@ -38,6 +38,7 @@ use crate::{
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
+    notes::Notebook,
     orders::ThreadRef,
     permissions::{ANTIGRAVITY_TOOL, PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
@@ -80,6 +81,7 @@ pub struct Direct {
     /// Where `run_with_secrets` gets them, if there's a Vault.
     secrets: Mutex<Option<Arc<dyn Secrets>>>,
     skills: Mutex<Option<Arc<dyn Skills>>>,
+    fleet: Mutex<Option<Arc<dyn Fleet>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -765,6 +767,7 @@ impl Direct {
             gate: Mutex::default(),
             secrets: Mutex::default(),
             skills: Mutex::default(),
+            fleet: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -795,6 +798,11 @@ impl Direct {
     /// Has bots' chats offer `use_skill` from the next time their program opens.
     pub fn use_skills(&self, skills: Arc<dyn Skills>) {
         *self.skills.lock().unwrap() = Some(skills);
+    }
+
+    /// Has bots' chats and rounds offer fleet inspection tools (and `create_bot` in chats) from the next time their program opens.
+    pub fn use_fleet(&self, fleet: Arc<dyn Fleet>) {
+        *self.fleet.lock().unwrap() = Some(fleet);
     }
 
     /// Codex can only add tools at thread/start. The first instructions, unlike later updates,
@@ -1391,13 +1399,23 @@ impl Direct {
         };
         let direct = self.me.clone();
         let retry = threads.as_ref().map(|(_, _, n, trace, _)| ((*n).min(2), trace.clone()));
+        let has_fleet = self.fleet.lock().unwrap().is_some();
         let (tools, lacks_tools): (Option<Arc<dyn Tools>>, bool) = match threads {
             Some((threads, helpers, _, _, scheduled)) => {
                 let listed = if threads == Threads::None { vec![] } else { self.listed().await };
                 let lacks_tools = threads != Threads::None && listed.is_empty();
                 let has_vault = self.secrets.lock().unwrap().is_some();
                 (
-                    Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed, has_vault, helpers, scheduled })),
+                    Some(Arc::new(RoundTools {
+                        direct,
+                        task: id.clone(),
+                        threads,
+                        listed,
+                        has_vault,
+                        has_fleet,
+                        helpers,
+                        scheduled,
+                    })),
                     lacks_tools,
                 )
             }
@@ -1405,7 +1423,7 @@ impl Direct {
                 let listed = self.listed().await;
                 let lacks_tools = listed.is_empty();
                 let (has_skills, has_vault) = (self.skills.lock().unwrap().is_some(), self.secrets.lock().unwrap().is_some());
-                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault })), lacks_tools)
+                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault, has_fleet })), lacks_tools)
             }
         };
         let opening = {
@@ -1700,6 +1718,113 @@ impl Direct {
         });
         let found = found.await.map_err(|_| Error::new("GucciBot couldn't read the skill."))?;
         Ok(said(&found.map_err(Error::new)?))
+    }
+
+    fn fleet(&self) -> Result<Arc<dyn Fleet>> {
+        self.fleet.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no fleet access here."))
+    }
+
+    pub(super) async fn fleet_list_bots(&self) -> Result<Value> {
+        let bots = self.fleet()?.list_bots().await?;
+        said_json(&bots)
+    }
+
+    pub(super) async fn fleet_read_bot(&self, arguments: &Value) -> Result<Value> {
+        let bot = required_bot(arguments)?;
+        let detail = self.fleet()?.read_bot(bot).await?;
+        said_json(&detail)
+    }
+
+    pub(super) async fn fleet_read_bot_chat(&self, arguments: &Value) -> Result<Value> {
+        let bot = required_bot(arguments)?;
+        let limit = match arguments.get("limit") {
+            None | Some(Value::Null) => 24,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| Error::new("`limit` must be a non-negative integer."))?
+                .try_into()
+                .unwrap_or(usize::MAX),
+        }
+        .clamp(1, 50);
+        let chat = self.fleet()?.read_bot_chat(bot, limit).await?;
+        said_json(&chat)
+    }
+
+    pub(super) async fn fleet_list_models(&self) -> Result<Value> {
+        let models = self.fleet()?.list_models().await?;
+        said_json(&models)
+    }
+
+    pub(super) async fn fleet_create_bot(&self, mut arguments: Value) -> Result<Value> {
+        if let Some(object) = arguments.as_object_mut() {
+            object.entry("version").or_insert_with(|| serde_json::json!(crate::bundle::BUNDLE_VERSION));
+        }
+        let bundle = crate::bundle::BotBundle::parse(&arguments.to_string()).map_err(Error::new)?;
+        let detail = self.fleet()?.create_bot(bundle).await?;
+        said_json(&detail)
+    }
+
+    pub(super) async fn fleet_stop_bot(&self, arguments: &Value) -> Result<Value> {
+        let bot = required_bot(arguments)?;
+        let receipt = self.fleet()?.stop_bot(bot).await?;
+        said_json(&receipt)
+    }
+
+    fn notebook(&self, thread: &str) -> Result<Notebook> {
+        let folder =
+            self.lock().threads.get(thread).map(|t| t.saved.folder.clone()).ok_or_else(|| Error::new("Thread not found."))?;
+        Ok(Notebook::in_folder(&folder))
+    }
+
+    pub(super) fn note_save(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let text = arguments["text"].as_str().ok_or_else(|| Error::new("Supply `text` for the note."))?;
+        let topic = match arguments.get("topic") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`topic` must be a string.")),
+        };
+        let labels: Vec<String> = match arguments.get("labels") {
+            None | Some(Value::Null) => vec![],
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|_| Error::new("`labels` must be an array of strings."))?
+            }
+        };
+        let now = Timestamp::now().as_millisecond();
+        let saved = self.notebook(thread)?.save(topic, text, &labels, now)?;
+        said_json(&saved)
+    }
+
+    pub(super) fn note_find(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let query = match arguments.get("query") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`query` must be a string.")),
+        };
+        let label = match arguments.get("label") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`label` must be a string.")),
+        };
+        let limit = match arguments.get("limit") {
+            None | Some(Value::Null) => 20,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| Error::new("`limit` must be a non-negative integer."))?
+                .try_into()
+                .unwrap_or(usize::MAX),
+        };
+        let notes = self.notebook(thread)?.find(query, label, limit)?;
+        said_json(&notes)
+    }
+
+    pub(super) fn note_remove(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let note = arguments["note"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::new("Supply a `note` id or topic."))?;
+        let removed = self.notebook(thread)?.remove(note)?;
+        said_json(&serde_json::json!({ "removed": removed }))
     }
 
     pub(super) async fn review_excerpt(&self, id: &str, question: &str) -> Result<Value> {
@@ -2415,6 +2540,20 @@ async fn from_vault<T: Send + 'static>(
 /// A tool's result that's only text.
 fn said(text: &str) -> Value {
     serde_json::json!({"content": [{"type": "text", "text": text}]})
+}
+
+fn required_bot(arguments: &Value) -> Result<String> {
+    arguments["bot"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::new("Supply a `bot` id or name."))
+}
+
+fn said_json(value: &impl Serialize) -> Result<Value> {
+    let text = serde_json::to_string_pretty(value).map_err(|error| Error::new(error.to_string()))?;
+    Ok(said(&text))
 }
 
 /// What needs the user's approval, and why.

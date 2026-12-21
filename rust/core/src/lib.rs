@@ -19,6 +19,7 @@ pub mod handoff;
 pub mod label;
 pub mod lean_workspace;
 pub mod manners;
+pub mod notes;
 pub mod orders;
 pub mod overview;
 pub mod pending;

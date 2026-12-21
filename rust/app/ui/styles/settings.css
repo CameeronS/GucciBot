@@ -35,6 +35,12 @@
 .profile .appearance { min-width: 0; max-width: 340px; gap: 10px; }
 .profile .shapes label > span { width: min(100%, 34px); height: 32px; }
 .settings .row.bot-folder { min-height: 40px; gap: 10px; padding-block: 6px; }
+.settings .row.bot-note { align-items: flex-start; gap: 12px; padding-block: 11px; }
+.bot-note-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.bot-note-topic { font-weight: 550; }
+.bot-note-text { font-size: 12.5px; line-height: 18px; color: var(--tool); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-note .tool { flex: none; width: 28px; height: 28px; margin: -3px -6px 0 0; border-radius: var(--r-s); }
+.bot-note .tool:hover:enabled { color: var(--danger); background: color-mix(in oklab, var(--danger) 9%, transparent); }
 .bot-folder > .icon { color: var(--quiet); }
 .bot-folder-path { flex: 1; min-width: 0; font: 400 12px/18px var(--mono); }
 

@@ -130,3 +130,117 @@ async fn export_bundle_excludes_allowances_and_includes_only_owned_skills() {
         vec![BundleSkill { name: "builder-skill".into(), body: "Outline the bot bundle fields.".into() }]
     );
 }
+
+#[cfg(feature = "direct")]
+#[tokio::test]
+async fn fleet_bridge_lists_reads_without_allowances_and_creates_quietly() {
+    use guccibot_core::direct::Fleet;
+
+    let world = World::start(|_, _| done("Okay.")).await;
+    let initial_id = world.view().roster.current().id.clone();
+
+    world.bot().run({
+        let initial_id = initial_id.clone();
+        move |bots| {
+            bots.edit(&initial_id, |bot| {
+                bot.job = "x".repeat(150);
+                bot.last_activity_at = Some(123456);
+                bot.rules.push(Rule {
+                    id: "rule-1".into(),
+                    text: "Stay concise".into(),
+                    is_on: true,
+                    added_by: Author::User,
+                    added_at: 1,
+                    allows: None,
+                    kind: None,
+                });
+                bot.rules.push(Rule {
+                    id: "allow-1".into(),
+                    text: "Run git status without asking".into(),
+                    is_on: true,
+                    added_by: Author::User,
+                    added_at: 2,
+                    allows: Some(Allowance { tool: "Bash".into(), command: None }),
+                    kind: None,
+                });
+            });
+            bots.install_owned_skills(&initial_id, &[BundleSkill { name: "alpha".into(), body: "Alpha skill.".into() }]).unwrap();
+        }
+    });
+
+    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().jobs.downgrade());
+
+    let models = bridge.list_models().await.unwrap();
+    let expected_models = world.view().models;
+    assert_eq!(models.len(), expected_models.len());
+    if let (Some(got), Some(expected)) = (models.first(), expected_models.first()) {
+        assert_eq!(
+            (got.id.as_str(), got.name.as_str(), got.provider.as_str()),
+            (expected.id.as_str(), expected.name.as_str(), expected.provider.as_str())
+        );
+    }
+
+    let bots = bridge.list_bots().await.unwrap();
+    let current = bots.iter().find(|bot| bot.id == initial_id).unwrap();
+    assert_eq!(current.job_preview.chars().count(), 120);
+    assert_eq!(current.rule_count, 1);
+    assert_eq!(current.skill_count, 1);
+    assert_eq!(current.last_activity_at, Some(123456));
+
+    let detail = bridge.read_bot(current.name.clone()).await.unwrap();
+    assert_eq!(detail.id, initial_id);
+    assert_eq!(detail.rules.len(), 1);
+    assert_eq!(detail.rules[0].text, "Stay concise");
+    assert_eq!(detail.owned_skills, vec!["alpha"]);
+    assert_eq!(detail.last_activity_at, Some(123456));
+
+    let created = bridge.create_bot(sample_bundle("Bot Builder", "draft-bundle")).await.unwrap();
+    assert_eq!(created.name, "Bot Builder");
+    assert_eq!(created.tag, "Bot designer");
+    assert_eq!(created.rules.len(), 2);
+    assert_eq!(created.owned_skills, vec!["draft-bundle"]);
+    assert_eq!(created.rounds.len(), 2);
+    assert!(created.rounds.iter().all(|round| round.paused));
+    assert_eq!(world.view().roster.current().id, initial_id, "create_bot must not switch away from the calling bot");
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test]
+async fn fleet_bridge_reads_chat_and_stops_bot() {
+    use guccibot_core::direct::Fleet;
+
+    let world = World::start(|_, _| done("Okay.")).await;
+    let current_name = world.view().roster.current().name.clone();
+    world.say("Hello from chat").await;
+    world.say(&"z".repeat(1200)).await;
+
+    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().jobs.downgrade());
+
+    let chat = bridge.read_bot_chat(current_name.clone(), 2).await.unwrap();
+    assert_eq!(chat.name, current_name);
+    assert_eq!(chat.lines.len(), 2);
+    assert_eq!(chat.lines[0].role, "user");
+    assert_eq!(chat.lines[0].text.chars().count(), 1000);
+    assert!(chat.lines[0].text.ends_with('…'));
+    assert_eq!(chat.lines[1].role, "bot");
+    assert_eq!(chat.lines[1].text, "Okay.");
+
+    let full_chat = bridge.read_bot_chat(current_name.clone(), 10).await.unwrap();
+    assert!(full_chat.lines.len() >= 4);
+    assert!(full_chat.lines.iter().any(|line| line.role == "user" && line.text == "Hello from chat"));
+
+    let created = bridge.create_bot(sample_bundle("Bot Builder", "draft-bundle")).await.unwrap();
+    let empty_chat = bridge.read_bot_chat(created.id.clone(), 10).await.unwrap();
+    assert_eq!(empty_chat.name, "Bot Builder");
+    assert!(empty_chat.lines.is_empty());
+
+    let stopped_inactive = bridge.stop_bot("Bot Builder".into()).await.unwrap();
+    assert_eq!(stopped_inactive.id, created.id);
+    assert!(!stopped_inactive.stopped);
+    assert_eq!(stopped_inactive.detail, "That bot has no active conversation.");
+
+    let stopped_current = bridge.stop_bot(current_name.clone()).await.unwrap();
+    assert_eq!(stopped_current.name, current_name);
+    assert!(stopped_current.stopped);
+    assert_eq!(stopped_current.detail, "Stopped active turn.");
+}

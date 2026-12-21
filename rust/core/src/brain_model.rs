@@ -53,11 +53,11 @@ impl BrainModel {
             .collect()
     }
 
-    /// Sonnet was the quickest in testing. Otherwise take the first current model.
+    /// Sonnet was the quickest in testing, and providers list the newest first. Otherwise take the first current model.
     pub fn preferred<'a>(models: &'a [BrainModel], saved: Option<&str>) -> Option<&'a BrainModel> {
         let first = |fits: &dyn Fn(&BrainModel) -> bool| models.iter().find(|model| fits(model));
         first(&|model| Some(model.id().as_str()) == saved)
-            .or_else(|| first(&|model| model.slug == "claude-sonnet-5-5" && model.provider == "claudeAgent"))
+            .or_else(|| first(&|model| model.slug.starts_with("claude-sonnet-") && model.provider == "claudeAgent"))
             .or_else(|| first(&|model| !model.is_legacy))
             .or_else(|| models.first())
     }

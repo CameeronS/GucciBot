@@ -605,7 +605,7 @@ async fn live() {
     let found = claude.check().await.unwrap();
     println!("{}, {} models", found.name, found.models.len());
     let model = BrainModel::preferred(&found.models, None).unwrap();
-    assert_eq!(model.slug, "claude-sonnet-5-5");
+    assert_eq!(model.slug, "claude-sonnet-5-6");
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().canonicalize().unwrap();
     let toolbox = Arc::new(Toolbox::default());

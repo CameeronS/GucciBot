@@ -475,10 +475,12 @@ fn a_current_model_is_preferred() {
         is_legacy,
         fast_option: None,
     };
-    let all = [model("a", "old", true), model("a", "new", false), model("claudeAgent", "claude-sonnet-5-5", false)];
+    let sonnets = [model("claudeAgent", "claude-sonnet-5-6", false), model("claudeAgent", "claude-sonnet-5-5", true)];
+    let all = [&[model("a", "old", true), model("a", "new", false)], &sonnets[..]].concat();
     let pick = |models: &[BrainModel], saved| BrainModel::preferred(models, saved).map(BrainModel::id);
     assert_eq!(pick(&all, Some("a/old")).as_deref(), Some("a/old"));
-    assert_eq!(pick(&all, Some("gone")).as_deref(), Some("claudeAgent/claude-sonnet-5-5"));
+    assert_eq!(pick(&all, Some("gone")).as_deref(), Some("claudeAgent/claude-sonnet-5-6"));
+    assert_eq!(pick(&[&all[..2], &sonnets[1..]].concat(), None).as_deref(), Some("claudeAgent/claude-sonnet-5-5"));
     assert_eq!(pick(&all[..2], None).as_deref(), Some("a/new"));
     assert_eq!(pick(&all[..1], None).as_deref(), Some("a/old"));
     assert_eq!(pick(&[], None), None);

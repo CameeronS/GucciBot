@@ -10,6 +10,7 @@ use guccibot_core::{
     connection::T3Connection,
     label::{self, Label},
     lean_workspace,
+    notes::{Note, Notebook},
     orders::ThreadRef,
     replies::Reader,
     roster::{Appearance, FIRST_ID, OLD_NAME, ORIGINAL_NAME, Profile, Roster},
@@ -165,6 +166,14 @@ impl Bots {
     }
 
     pub(super) fn install_bundle(self: &Rc<Self>, bundle: BotBundle) -> std::result::Result<String, String> {
+        self.install_bundle_inner(bundle, true)
+    }
+
+    pub(super) fn install_bundle_quiet(self: &Rc<Self>, bundle: BotBundle) -> std::result::Result<String, String> {
+        self.install_bundle_inner(bundle, false)
+    }
+
+    fn install_bundle_inner(self: &Rc<Self>, bundle: BotBundle, open_after: bool) -> std::result::Result<String, String> {
         let name = tidy(&bundle.name);
         if name.is_empty() {
             return Err("Bot name cannot be empty.".into());
@@ -196,7 +205,9 @@ impl Bots {
             return Err(error);
         }
         self.save();
-        self.open_chat(&id);
+        if open_after {
+            self.open_chat(&id);
+        }
         Ok(id)
     }
 
@@ -445,6 +456,11 @@ impl Bots {
         };
         self.shown.icons.lock().unwrap().remove(id);
         _ = std::fs::remove_file(self.setup.icon(id));
+        if let Err(error) = std::fs::remove_file(self.setup.folder(id).join("notes.json"))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("GucciBot couldn't remove notes for {id}: {error}");
+        }
         self.save();
         let (this, id) = (self.clone(), id.to_string());
         self.spawn(async move {
@@ -471,6 +487,22 @@ impl Bots {
                 _ = Shelf::new(connection, "", GROUP_NAME).put_away(&folder).await;
             }
         });
+    }
+
+    pub(super) fn notes_of(&self, id: &str) -> Vec<Note> {
+        match Notebook::in_folder(&self.setup.folder(id)).list() {
+            Ok(notes) => notes,
+            Err(error) => {
+                log::warn!("GucciBot couldn't read notes for {id}: {error}");
+                vec![]
+            }
+        }
+    }
+
+    pub(super) fn remove_note(&self, id: &str, note: &str) {
+        if let Err(error) = Notebook::in_folder(&self.setup.folder(id)).remove(note) {
+            self.change().view.problem = Some(error.to_string());
+        }
     }
 
     pub(super) fn rename(self: &Rc<Self>, id: &str, name: &str) {
