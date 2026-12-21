@@ -50,7 +50,7 @@
   display: inline-grid; place-content: center; vertical-align: -1px; margin: 0 7px 0 -21px;
   width: 14px; height: 14px; border: 1.5px solid var(--quiet); border-radius: 4px;
 }
-.task-box:has(svg) { background: var(--primary); border-color: var(--primary); color: white; }
+.task-box:has(svg) { background: var(--primary); border-color: var(--accent); color: white; }
 .markdown blockquote {
   padding: 5px 0 5px 13px; border-left: 3px solid var(--accent); color: var(--tool);
 }
@@ -59,7 +59,7 @@
 .markdown > * + :is(h1,h2,h3,h4) { margin-top: 1.1em; }
 .markdown > :is(h1,h2,h3,h4,h5,h6) + * { margin-top: .45em; }
 .markdown a { color: var(--accent); text-underline-offset: 3px; }
-.markdown code, .reader-body > pre { font: .9em/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.markdown code, .reader-body > pre { font: .9em/1.55 var(--mono); }
 .markdown :not(pre) > code {
   background: color-mix(in srgb, currentColor 9%, transparent); border-radius: 5px;
   padding: 1px 5px; box-decoration-break: clone; -webkit-box-decoration-break: clone;

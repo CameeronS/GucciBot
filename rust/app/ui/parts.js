@@ -120,6 +120,17 @@ export function SoundLevel({ bot, title }) {
   </span>`;
 }
 
+/** Calls back when `element` changes size and when our font arrives, which can be after the first draw. */
+function onResize(element, then) {
+  const watcher = new ResizeObserver(then);
+  watcher.observe(element);
+  document.fonts.addEventListener("loadingdone", then);
+  return () => {
+    watcher.disconnect();
+    document.fonts.removeEventListener("loadingdone", then);
+  };
+}
+
 /** Text that gives up its middle, after shrinking a little when it's allowed to. */
 export function Middle({ text, shrinks = false }) {
   const place = useRef();
@@ -149,12 +160,29 @@ export function Middle({ text, shrinks = false }) {
       shown.textContent = `${text.slice(0, Math.ceil(least / 2)).trimEnd()}…${text.slice(text.length - Math.floor(least / 2)).trimStart()}`;
     };
     fit();
-    const watcher = new ResizeObserver(fit);
-    watcher.observe(place.current);
-    return () => watcher.disconnect();
+    return onResize(place.current, fit);
   }, [text, shrinks]);
   // The hidden one keeps the place as wide as the whole text wants.
   return html`<span class="middle" ref=${place}><span>${text}</span><span /></span>`;
+}
+
+/** The highlight behind what's selected in its parent, which `to` finds. It slides there when that changes, but not when
+ * it first shows or the parent changes size. */
+export function Glide({ to }) {
+  const place = useRef();
+  const follow = (moves) => {
+    const glide = place.current, parent = glide.parentElement, target = parent.querySelector(to);
+    if (!target) return glide.removeAttribute("data-at");
+    const box = target.getBoundingClientRect(), from = parent.getBoundingClientRect();
+    glide.toggleAttribute("data-moves", moves && glide.hasAttribute("data-at"));
+    const sizes = { x: box.left - from.left - parent.clientLeft + parent.scrollLeft, y: box.top - from.top - parent.clientTop + parent.scrollTop,
+      w: box.width, h: box.height };
+    for (const [name, size] of Object.entries(sizes)) glide.style.setProperty(`--${name}`, `${size}px`);
+    glide.setAttribute("data-at", "");
+  };
+  useLayoutEffect(() => follow(true));
+  useLayoutEffect(() => onResize(place.current.parentElement, () => follow(false)), []);
+  return html`<i class="glide" ref=${place} aria-hidden="true" />`;
 }
 
 /** Something over the page that Escape or a click outside closes. `by` is what it opens next to. */

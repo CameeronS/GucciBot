@@ -14,7 +14,7 @@ export function RulesButton({ bot, rounds, compact, isOpen, onClick }) {
   const count = rounds ? (bot.rounds ?? []).filter((round) => !round.paused).length : rulesOn(bot);
   const label = `${name}, ${count} on`;
   return html`<button class=${`rules-button ${isOpen ? "open" : ""}`} aria-label=${label} title=${label} aria-expanded=${isOpen} aria-controls=${name.toLowerCase()} onClick=${onClick}>
-    <${Icon} name=${rounds ? "rounds" : "rules"} size=${12} />${!compact && html`<span class="label">${name}</span>`}${count > 0 && html`<span class="count">${count}</span>`}
+    <${Icon} name=${rounds ? "rounds" : "rules"} size=${13} />${!compact && html`<span class="label">${name}</span>`}${count > 0 && html`<span class="count" key=${count}>${count}</span>`}
   </button>`;
 }
 

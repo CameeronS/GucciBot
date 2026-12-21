@@ -1,12 +1,13 @@
 // The small bar that floats over other apps during a call.
 import { html } from "./preact.js";
 import { act, closeBar, openBarMenu, openWindow, start, thisWindow } from "./app.js";
-import { Face } from "./face.js";
+import { Face, useTint } from "./face.js";
 import { Icon } from "./icons.js";
 import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
 function Bar({ view }) {
   const bot = view.bots.find((it) => it.id === view.current), phase = view.phase.is, name = view.contact?.name ?? bot.name;
+  useTint(bot);
   const isBusy = phase === "thinking" || phase === "speaking";
   useEscape(view.isDictating, () => act("cancelDictation"));
   useEscape(view.isRecording, () => act("cancelRecording"));

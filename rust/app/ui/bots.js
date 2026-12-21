@@ -4,11 +4,12 @@ import { act } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
-import { Dialog, isDirect, isMac, onArrows } from "./parts.js";
+import { PaletteButton } from "./palette.js";
+import { Dialog, Glide, isDirect, isMac, onArrows } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 import { Usage } from "./usage.js";
 
-const least = 140, most = 230, defaultWidth = 178;
+const least = 176, most = 320, defaultWidth = 236;
 const clampWidth = (width) => Math.min(most, Math.max(least, Math.round(width)));
 
 /** What each marker means, from least to most pressing, as Rust orders them. */
@@ -107,7 +108,7 @@ function InlineEdit({ label, initial: value, onSave, onClose, ...more }) {
     onKeyDown=${press} onBlur=${keep} onContextMenu=${(event) => event.stopPropagation()} />`;
 }
 
-export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch, onDelete, children }) {
+export function Sidebar({ view, creating, settings, onSettings, onPalette, onMake, onSwitch, onDelete, children }) {
   const [tagging, setTagging] = useState(null);
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete, setTagging);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
@@ -118,7 +119,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     addEventListener("resize", update);
     return () => removeEventListener("resize", update);
   }, []);
-  const limit = clampWidth(viewport - 400), actual = Math.min(width, limit);
+  const limit = clampWidth(viewport - 406), actual = Math.min(width, limit);
   const [usageOpen, setUsageOpen] = useState(false);
   const [folded, setFolded] = useState(() => JSON.parse(localStorage.getItem("foldedGroups")) ?? []);
   const { chosen, choose, clear, moving } = useSelection(view, creating, folded);
@@ -177,7 +178,7 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     return html`<${editing ? "div" : "button"} key=${bot.id} class=${classes.filter(Boolean).join(" ")} data-bot=${bot.id} data-activity=${bot.activity}
         aria-current=${!creating && bot.id === view.current ? "true" : null} ...${actions}
         title=${titled(bot, activity && !asking ? `${bot.name} · ${activity}` : bot.name)}>
-      <${Face} bot=${bot} mood=${bot.activity === "speaking" ? "speaking" : "awake"} size=${30} still lit=${!!activity} />
+      <${Face} bot=${bot} mood=${bot.activity === "speaking" ? "speaking" : "awake"} size=${32} still lit=${!!activity} />
       ${isChosen && html`<span class="tick" role="img" aria-label="selected"><${Icon} name="check" size=${10} line=${2.4} /></span>`}
       <span class="identity">
         <span class="name">${bot.name}</span>
@@ -185,7 +186,8 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
           title="Up to 32 characters. Leave blank to remove." onInput=${limitTag} onCompositionEnd=${limitTag}
           onSave=${(tag) => act("setTag", { id: bot.id, tag })} onClose=${() => setTagging(null)} />`
           : !activity && bot.attention ? html`<small class="attention-label" data-kind=${bot.attention}>${alerts[bot.attention]}</small>`
-          : bot.tag && html`<small class="bot-tag" title=${bot.tag}>${bot.tag}</small>`}
+          : bot.tag ? html`<small class="bot-tag" title=${bot.tag}>${bot.tag}</small>`
+          : !activity && bot.job && html`<small class="bot-job">${bot.job}</small>`}
         ${activity && html`<small class="bot-activity" aria-hidden=${asking ? "true" : null}>
           <svg viewBox="0 0 14 14" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>
           <span>${bot.activity === "round" ? html`<span>Running </span>Round` : activity}</span>
@@ -210,10 +212,12 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
 
   return html`<nav aria-label="Bots" data-tauri-drag-region style=${{ "--hold": `${holdFor}ms` }}>
     <div class="nav-title" data-tauri-drag-region>Bots</div>
+    <${PaletteButton} wide onClick=${onPalette} />
     <div class="making">
-      <button class="new" aria-current=${creating ? "page" : null} disabled=${!view.isUsable}
-        onClick=${onMake}><${Icon} name="plus" size=${16} line=${1.8} />New Bot</button>
-      <button class="tool" aria-label="New Group" title="New Group" disabled=${!view.isUsable} onClick=${() => groups.make()}><${Icon} name="newGroup" size=${15} /></button>
+      <h2>Your bots</h2>
+      <button class="tool" aria-label="New Group" title="New Group" disabled=${!view.isUsable} onClick=${() => groups.make()}><${Icon} name="newGroup" size=${12.5} /></button>
+      <button class="new" aria-label="New Bot" title=${`New Bot (${isMac ? "⇧⌘N" : "Ctrl+Shift+N"})`} aria-current=${creating ? "page" : null}
+        disabled=${!view.isUsable} onClick=${onMake}><${Icon} name="plus" size=${14} /></button>
     </div>
     ${chosen.length > 0 && html`<div class="chosen-bar" role="status">
       <span>${chosen.length === 1 ? "1 bot" : `${chosen.length} bots`} selected</span>
@@ -222,12 +226,14 @@ export function Sidebar({ view, creating, settings, onSettings, onMake, onSwitch
     <div class=${homes.length ? "list leaving" : "list"} ref=${list} onKeyDown=${navigate}
       onClick=${(event) => event.target === list.current && clear()}>
       ${arranged(view).map((part) => part.group ? section(part) : part.bots.map(row))}
+      <${Glide} to="[aria-current]" />
     </div>
     ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
     <div class="preferences">
-      <button class="tool" aria-label="Settings" title="Settings" aria-pressed=${settings} onClick=${onSettings}><${Icon} name="gear" size=${15} /></button>
-      <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${15} /></button>
+      <button class="tool settings-button" aria-label="Settings" title=${`Settings (${isMac ? "⌘" : "Ctrl+"},)`} aria-pressed=${settings}
+        onClick=${onSettings}><${Icon} name="gear" size=${13.5} />Settings</button>
+      <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${13.5} /></button>
     </div>
     <div class="edge" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Sidebar width"
       aria-valuemin=${least} aria-valuemax=${limit} aria-valuenow=${actual} aria-valuetext=${`${actual} pixels`}

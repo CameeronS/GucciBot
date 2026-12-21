@@ -20,7 +20,7 @@
 .vault .link.danger { margin: 0; }
 .vault .credentials { max-width: 600px; margin-inline: auto; }
 .destination { display: block; min-width: 0; font-size: 12px; line-height: 17px; font-weight: 400; overflow-wrap: anywhere; }
-.destination [dir] { display: block; margin-top: 2px; color: var(--quiet); font: 13px/18px system-ui; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.destination [dir] { display: block; margin-top: 2px; color: var(--quiet); font: 13px/18px var(--font); word-break: break-all; user-select: text; -webkit-user-select: text; }
 .round-card .destination { margin-top: 12px; }
 .grant-review { width: min(390px, calc(100vw - 32px)); padding: 20px; display: grid; gap: 15px; }
 .grant-review h3 { padding: 0; }

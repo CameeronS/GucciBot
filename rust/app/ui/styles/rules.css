@@ -1,11 +1,11 @@
-.rules-button { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 6px; border-radius: 9px; font: 600 12px/30px system-ui; white-space: nowrap; color: var(--tool); }
-.rules-button:hover { background: var(--hover); }
-.rules-button:active { opacity: .7; }
+.rules-button { position: relative; flex: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px 0 8px; border-radius: 9px; font: 500 13px/32px var(--font); white-space: nowrap; color: var(--tool); }
+.rules-button:hover { background: var(--hover); color: var(--text); }
 .rules-button.open { background: var(--selected); color: var(--accent); }
-.rules-button .count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; font: 600 11px/17px system-ui; text-align: center; color: var(--text); background: var(--hover); }
-.rules-button.open .count { color: var(--on-strong); background: var(--accent); }
-.compact .rules-button { position: relative; width: 30px; padding: 0; justify-content: center; }
-.compact .rules-button .count { position: absolute; top: 0; right: -2px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 9.5px; line-height: 14px; color: var(--on-strong); background: var(--accent); box-shadow: 0 0 0 2px var(--page); }
+.rules-button .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font: 550 11px/18px var(--font); font-variant-numeric: tabular-nums; text-align: center; color: var(--tool); background: var(--hover); }
+.rules-button.open .count { color: #fff; background: var(--fill); }
+.compact .rules-button { width: 32px; padding: 0; justify-content: center; }
+.compact .rules-button .count { position: absolute; top: 1px; right: -1px; min-width: 15px; height: 15px; padding: 0 4px; font-size: 9.5px; line-height: 15px; color: #fff; background: var(--fill); box-shadow: 0 0 0 2px var(--page); }
+@media (prefers-reduced-motion: no-preference) { .rules-button .count { animation: count var(--mid) var(--out); } }
 /* Where the bot's name would have to make room for it. */
 @media (max-width: 600px) { .rules-button .label { display: none; } }
 @media (max-width: 760px) { .with-sidebar .rules-button .label { display: none; } }
@@ -13,7 +13,7 @@
 .settings > :is(.rules, .rounds), [data-page="rules"] > .rounds, [data-page="rounds"] > .rules { display: none; }
 .rules > *, .rounds > * { flex: none; width: min(100%, 560px); margin-inline: auto; }
 .rules-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.rules-head h2 { font: 600 17px/22px system-ui; }
+.rules-head h2 { font: 600 17px/22px var(--font); }
 .rules-head p { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--quiet); }
 .rules .empty { padding: 18px 14px; border: 1px dashed var(--card-edge); border-radius: 13px; text-align: center; color: var(--quiet); }
 .rules ul { margin-block: 0; padding: 0; list-style: none; border-radius: 13px; background: var(--card); border: 1px solid var(--card-edge); }
@@ -25,10 +25,10 @@
 .rules li > .tool + .tool { margin-left: -9px; }
 .rule-text { width: 100%; font-size: 14px; line-height: 19px; overflow-wrap: anywhere; white-space: pre-wrap; border-radius: 4px; }
 button.rule-text:hover { color: var(--accent); }
-input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px 6px 1px; border: 1px solid var(--primary); border-radius: 6px; background: var(--box); color: var(--text); white-space: normal; cursor: text; -webkit-user-select: text; user-select: text; }
+input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px 6px 1px; border: 1px solid var(--accent); border-radius: 6px; background: var(--box); color: var(--text); white-space: normal; cursor: text; -webkit-user-select: text; user-select: text; }
 .rules li.off .rule-text { color: var(--quiet); }
 .rules li small { font-size: 11px; line-height: 14px; color: var(--quiet); }
-.rules h3 { margin-bottom: -6px; font: 600 13px/18px system-ui; }
+.rules h3 { margin-bottom: -6px; font: 600 13px/18px var(--font); }
 .rules p.says { margin-top: -10px; font-size: 12px; line-height: 16px; color: var(--quiet); }
 .rule-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
 .rules .choice.kind { margin: 0; font-size: 11px; line-height: 14px; color: var(--quiet); }
@@ -38,7 +38,7 @@ input.rule-text { width: calc(100% + 14px); margin: -3px -7px -2px; padding: 2px
 .add-rule { display: flex; gap: 8px; }
 .add-rule input { flex: 1; min-width: 0; padding: 7px 11px; font-size: 14px; line-height: 19px; color: var(--text); background: var(--box); border: 1px solid var(--card-edge); border-radius: 9px; cursor: text; -webkit-user-select: text; user-select: text; }
 .add-rule input::placeholder { color: var(--quiet); }
-.add-rule input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
+.add-rule input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot) 12%, transparent); }
 .add-rule .push.large { height: auto; padding-inline: 14px; }
 .rules .approval { margin: 0 auto; }
 /* Where the copies went, over the bottom of the list. */

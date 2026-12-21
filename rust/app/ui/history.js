@@ -13,7 +13,7 @@ export function ChatHistory({ bot, view }) {
   const chats = [...(hasChat ? [current] : []), ...(bot.archivedChats ?? [])];
   return html`
     <button class="tool" aria-label="Chat History" aria-haspopup="dialog" title="Chat History"
-      onClick=${(event) => setBy(event.currentTarget)}><${Icon} name="history" size=${13} /></button>
+      onClick=${(event) => setBy(event.currentTarget)}><${Icon} name="history" size=${14} /></button>
     ${by && html`<${Dialog} by=${by} label="Chat History" onClose=${close}>
       <div class="history">
         <h4>${bot.name}</h4>

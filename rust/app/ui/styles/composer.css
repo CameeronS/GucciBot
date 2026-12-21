@@ -20,21 +20,21 @@
 .controls button:disabled { pointer-events: none; }
 .box::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--card-edge); border-radius: inherit; pointer-events: none; }
 .box:focus-within::after { border-color: light-dark(#cbd4e4, #485167); }
-.box.dropping::after { border: 2px solid var(--primary); }
+.box.dropping::after { border: 2px solid var(--accent); }
 .controls > .round:not(.prominent, :last-child) { background: transparent; color: var(--tool); }
 .controls .round:hover:enabled:not(.red) { background: var(--hover); }
 .controls .round.prominent { background: var(--primary); color: white; }
 .controls .round.prominent.voice { background: var(--strong); color: var(--on-strong); }
 .controls .round:last-child:disabled { background: var(--selected); color: var(--accent); opacity: .7; }
-.writing { position: relative; margin: 5.5px 7px -0.5px; font: 15px/18px system-ui; min-height: 20px; }
+.writing { position: relative; margin: 5.5px 7px -0.5px; font: 15px/18px var(--font); min-height: 20px; }
 .writing textarea { display: block; width: 100%; height: 20px; min-height: 20px; padding: 0; border: 0; resize: none; background: none; overflow-y: auto; scrollbar-width: none; cursor: text; -webkit-user-select: text; user-select: text; }
 /* The field's text is see-through, and the mirror over it draws the same text, tags in color. Tags can't be bolder
    there, or the text would no longer line up with the caret. */
 .writing textarea { color: transparent; caret-color: var(--text); }
-.writing textarea::selection { color: transparent; background: color-mix(in srgb, var(--primary) 30%, transparent); }
+.writing textarea::selection { color: transparent; background: color-mix(in srgb, var(--bot) 30%, transparent); }
 .mirror { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
 .mirror b { font-weight: inherit; }
-.skill-chip { display: inline-flex; vertical-align: top; align-items: center; gap: 4px; padding: 0 6px; max-width: 80%; height: 19px; margin-bottom: -1px; border-radius: 6px; background: light-dark(#eceef1, #3c4049); font: 500 13px/18px system-ui; }
+.skill-chip { display: inline-flex; vertical-align: top; align-items: center; gap: 4px; padding: 0 6px; max-width: 80%; height: 19px; margin-bottom: -1px; border-radius: 6px; background: light-dark(#eceef1, #3c4049); font: 500 13px/18px var(--font); }
 .skill-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .writing > span { position: absolute; inset: 0; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }

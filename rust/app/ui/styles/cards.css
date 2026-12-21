@@ -21,7 +21,7 @@
 .asking strong { font-weight: 600; }
 .approval small, .approval > p { font-size: 12px; line-height: 16px; color: var(--quiet); }
 .approval > p { overflow-wrap: anywhere; white-space: pre-wrap; }
-.approval .input { margin: 0; padding: 8px 10px; max-height: max(64px, 24vh); overflow-y: auto; scrollbar-width: thin; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/16px ui-monospace, "Cascadia Mono", Consolas, monospace; border-radius: 8px; background: light-dark(#f4f5f8, #1d1f25); border: 1px solid var(--rule); }
+.approval .input { margin: 0; padding: 8px 10px; max-height: max(64px, 24vh); overflow-y: auto; scrollbar-width: thin; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/16px var(--mono); border-radius: 8px; background: light-dark(#f4f5f8, #1d1f25); border: 1px solid var(--rule); }
 .approval .hidden, .rules .hidden { margin: 0 1px; padding: 0 3px; border-radius: 3px; font-size: 10px; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .answers { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .answers small { margin-right: auto; }
@@ -29,7 +29,7 @@
 .approval > p.note { padding-left: 8px; border-left: 2px solid var(--accent); color: var(--text); }
 .approval .always { margin-top: -3px; text-align: right; overflow-wrap: anywhere; white-space: pre-wrap; }
 .secret input { padding: 8px 10px; background: var(--box); color: var(--text); font-size: 13px; border: 1px solid var(--card-edge); border-radius: 8px; }
-.secret input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
+.secret input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot) 12%, transparent); }
 .approval small.trouble { color: var(--danger); }
 .approval.question > p.text { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
 .question .options { display: flex; flex-direction: column; gap: 2px; margin: -2px -6px 0; }
@@ -40,7 +40,7 @@
 .question .choice { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .question .option kbd { flex: none; color: var(--quiet); }
 .question .other { margin: 4px 6px 0; padding: 8px 10px; background: var(--box); color: var(--text); font-size: 13px; border: 1px solid var(--card-edge); border-radius: 8px; }
-.question .other:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
+.question .other:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot) 12%, transparent); }
 
 .mail { flex: none; max-height: 55vh; overflow-y: auto; scrollbar-width: thin; }
 .mail .asking { justify-content: space-between; align-items: center; min-height: 20px; }
@@ -58,7 +58,7 @@
 .envelope .people { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .envelope dt { color: var(--quiet); }
 .row.account > span:first-child { margin-right: auto; }
-.mail .input { font: 13px/18px system-ui; }
+.mail .input { font: 13px/18px var(--font); }
 
 .spinner { flex: none; display: grid; place-items: center; }
 .spinner svg { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; animation: spin 0.8s steps(8) infinite; }

@@ -3,7 +3,7 @@ import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBot
 import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
-import { Choice, ComputerChoice, Dialog, Field, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
+import { Choice, ComputerChoice, Dialog, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Notice, taskRunners } from "./parts.js";
 import { SkillConnections } from "./skill-connections.js";
 import { SearchChoice } from "./search-choice.js";
 import { VaultSettings } from "./vault.js";
@@ -85,6 +85,7 @@ export function Settings({ view, chat, bot, page, setPage, suspended, onCover, s
         ${!app && html`<div class="settings-tabs" role="radiogroup" aria-label="Settings">
           ${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
           ${tab("rules", "Rules", "rules")}${tab("rounds", "Rounds", "rounds")}
+          <${Glide} to=":checked + span" />
         </div>`}
         ${!app && chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
       </div>
@@ -111,6 +112,7 @@ const Segments = ({ label, options, value, onChange }) => html`
     <div class="segments" role="radiogroup" aria-label=${label}>
       ${Object.entries(options).map(([id, name]) => html`
         <label><input type="radio" name=${label} value=${id} checked=${value === id} onChange=${() => onChange(id)} /><span>${name}</span></label>`)}
+      <${Glide} to=":checked + span" />
     </div>
   </${Row}>`;
 
@@ -281,6 +283,7 @@ function Environments({ view }) {
           <div class="segments" role="radiogroup" aria-label="Link method">
             <label><input type="radio" name="link-mode" value="code" checked=${mode === "code"} onChange=${() => setMode("code")} /><span>Pairing code</span></label>
             <label><input type="radio" name="link-mode" value="direct" checked=${mode === "direct"} onChange=${() => setMode("direct")} /><span>Direct URL</span></label>
+            <${Glide} to=":checked + span" />
           </div>
           ${mode === "code" ? html`
             <label class="entry">Pairing code

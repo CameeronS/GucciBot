@@ -1,6 +1,6 @@
 import { html, useState } from "./preact.js";
 import { act } from "./app.js";
-import { Activity, Dialog, Notice, taskRunners } from "./parts.js";
+import { Activity, Dialog, Glide, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
@@ -179,6 +179,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         <div class="tabs" role="radiogroup" aria-label="Round type">
           <label><input type="radio" name="type" checked=${isTask} onChange=${() => setIsTask(true)} /><span><${Icon} name="task" size=${10} />Task or skill</span></label>
           <label><input type="radio" name="type" checked=${!isTask} onChange=${() => setIsTask(false)} /><span><${Icon} name="activity" size=${10} />Read-only check</span></label>
+          <${Glide} to=":checked + span" />
         </div>
         <label class="round-field">Name<input value=${name} autofocus placeholder=${isTask ? "Daily pre-season check" : "Morning check"} onInput=${field(setName)} required /></label>
         <${Schedule} draft=${draft} value=${schedule} onChange=${setDraft} />

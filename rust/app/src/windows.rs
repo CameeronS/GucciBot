@@ -86,9 +86,9 @@ pub fn follow_theme(app: &AppHandle, theme: view::Theme) {
     }
 }
 
-/// The color behind the page, seen before it's drawn and at the edges while resizing.
+/// The color behind the page, `--shell` in base.css, seen before it's drawn and at the edges while resizing.
 fn paint(window: &WebviewWindow, theme: Theme) {
-    let color = if theme == Theme::Dark { Color(30, 30, 30, 255) } else { Color(255, 255, 255, 255) };
+    let color = if theme == Theme::Dark { Color(12, 12, 14, 255) } else { Color(242, 242, 243, 255) };
     _ = window.set_background_color(Some(color));
 }
 
@@ -103,14 +103,14 @@ const LOWEST: f64 = 472.;
 
 /// Makes room for the list of bots next to the conversation.
 pub fn show_sidebar(window: &WebviewWindow, is_shown: bool) {
-    let least = if is_shown { 541. } else { 400. };
+    let least = if is_shown { 582. } else { 400. };
     _ = window.set_min_size(Some(tauri::LogicalSize::new(least, LOWEST)));
 }
 
 pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
-    let window = page(app, "main").title("GucciBot").inner_size(640., 600.).min_inner_size(400., LOWEST);
+    let window = page(app, "main").title("GucciBot").inner_size(1040., 720.).min_inner_size(400., LOWEST);
     #[cfg(target_os = "macos")]
-    let window = window.traffic_light_position(tauri::LogicalPosition::new(19., 24.));
+    let window = window.traffic_light_position(tauri::LogicalPosition::new(20., 29.));
     // A cold open precedes the page's menu listener.
     let window = match panel {
         Some(name) => window.initialization_script(format!("window.initialPanel = {}", json!(name))),

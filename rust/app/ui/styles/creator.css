@@ -2,11 +2,6 @@
 .creator { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 22px 21px; gap: 22px; overflow-y: auto; scrollbar-width: thin; }
 .setup { flex: none; width: min(100%, 300px); margin: auto 0; display: flex; flex-direction: column; align-items: center; }
 .setup > .entry { margin-top: var(--spacing, 21px); }
-.entry { display: flex; flex-direction: column; gap: 6px; width: 100%; color: var(--side-text); font-size: 12px; font-weight: 600; }
-.entry input, .entry textarea { padding: 9px 11px; background: var(--box); color: var(--text); font-size: 14px; font-weight: 400; line-height: 19px; cursor: text; border: 1px solid var(--card-edge); border-radius: 9px; width: 100%; resize: none; -webkit-user-select: text; user-select: text; }
-.entry input::placeholder, .entry textarea::placeholder { color: var(--quiet); font-size: 13px; }
-.entry input:focus, .entry textarea:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
-.entry input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 10%, transparent); }
 .problem { color: var(--danger); }
 .setup > .problem { margin-top: 6px; align-self: flex-start; font-size: 12px; }
 .setup .details { margin-top: 12px; width: 100%; }
@@ -18,15 +13,10 @@
 .disclosure[aria-expanded=true] .icon { transform: rotate(180deg); }
 .bundle-toggle { margin-top: 10px; }
 .bundle-import { width: min(100%, 420px); }
-.bundle-import textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.bundle-import textarea { font-family: var(--mono); font-size: 12px; }
 .bundle-file input[type="file"] { padding: 6px; font-size: 12px; cursor: pointer; }
 .bundle-export { display: flex; align-items: center; gap: 8px; }
 .bundle-export small { font-size: 12px; color: var(--quiet); }
-.primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 35px; border-radius: 9px; padding: 0 14px; background: var(--primary); color: white; font-weight: 600; box-shadow: 0 1px 2px #11245323; }
-.primary .icon { margin-right: -3px; }
-.primary:hover:enabled { filter: brightness(1.06); }
-.primary:active:enabled { filter: brightness(.92); }
-.primary:disabled { background: var(--selected); color: var(--accent); box-shadow: none; opacity: .78; }
 .suggestions { flex: none; width: min(100%, 590px); }
 .section-heading { display: flex; gap: 2px; align-items: center; margin-bottom: 7px; color: var(--quiet); }
 .section-heading h2 { margin: 0 auto 0 2px; font-size: 12px; font-weight: 600; }

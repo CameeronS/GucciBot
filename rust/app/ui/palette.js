@@ -4,13 +4,12 @@ import { Dialog, isMac } from "./parts.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 
-const Search = () => html`<svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke-width="1.8">
-  <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-</svg>`;
-
-export const PaletteButton = ({ onClick }) => html`
-  <button class="tool palette-button" aria-label="Command palette" aria-haspopup="dialog"
-    title=${`Command palette (${isMac ? "⌘" : "Ctrl+"}K)`} onClick=${onClick}><${Search} /></button>`;
+/** As a search field in the sidebar, or as an icon where there's no sidebar. */
+export const PaletteButton = ({ wide, onClick }) => html`
+  <button class=${wide ? "finder" : "tool palette-button"} aria-label="Command palette" aria-haspopup="dialog"
+    title=${`Command palette (${isMac ? "⌘" : "Ctrl+"}K)`} onClick=${onClick}>
+    <${Icon} name="search" size=${wide ? 12 : 14} />${wide && html`<span>Search</span><kbd>${isMac ? "⌘K" : "Ctrl K"}</kbd>`}
+  </button>`;
 
 export function Palette({ commands, onClose }) {
   const choose = (event) => {
@@ -40,7 +39,7 @@ export function Palette({ commands, onClose }) {
       onPointerDown=${(event) => event.target === event.currentTarget && onClose()}>
     <ui-command onaction=${choose}>
       <div class="palette-search">
-        <${Search} />
+        <${Icon} name="search" size=${14} />
         <ui-command-input><input autofocus aria-label="Search commands" placeholder="Search commands or bots…" autocomplete="off" spellcheck="false" /></ui-command-input>
         <kbd>Esc</kbd>
       </div>

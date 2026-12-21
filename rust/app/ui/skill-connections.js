@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from "./preact.js";
 import { importSkill, setSkill, skillConnections } from "./app.js";
 import { Icon } from "./icons.js";
-import { Dialog } from "./parts.js";
+import { Dialog, Glide } from "./parts.js";
 import { rankSkills } from "./skill-search.js";
 
 export function SkillConnections({ bot, runner, team, onClose }) {
@@ -69,6 +69,7 @@ function Manager({ bot, list, busy, refresh, warning, close }) {
         <div class="segments" role="radiogroup" aria-label="Filter skills">
           ${["All", "Local", "Enabled"].map((item) => html`
             <label><input type="radio" name="skill-scope" checked=${scope === item} onChange=${() => setScope(item)} /><span>${item}</span></label>`)}
+          <${Glide} to=":checked + span" />
         </div>
         <button class="skill-create" aria-expanded=${creating} onClick=${() => setCreating(!creating)}>How to create</button>
       </div>

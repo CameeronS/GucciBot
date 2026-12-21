@@ -5,7 +5,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, answerQuestion, checkUpdate, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
-import { Face, FaceLight, nextAppearance, Portrait } from "./face.js";
+import { Face, FaceLight, nextAppearance, Portrait, useTint } from "./face.js";
 import { ChatHistory } from "./history.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
@@ -19,7 +19,7 @@ import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
 import { SecretCard } from "./vault.js";
 
-const narrow = matchMedia("(max-width: 540.9px)");
+const narrow = matchMedia("(max-width: 581.9px)");
 
 /** The view of the chat the window shows. During a call that can be another one than the call is with, whose bot is
  * `caller` then. */
@@ -53,6 +53,7 @@ function Main({ view: now, open }) {
     resize.observe(area.current);
     return () => resize.disconnect();
   }, []);
+  useTint(isMaking && !active ? appearance : bot);
   const appSettings = active === "settings";
   const covered = isMaking || appSettings || (!!active && !split);
   const show = (name) => {
@@ -175,9 +176,10 @@ function Main({ view: now, open }) {
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       <${FaceLight} />
-      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onPalette=${() => setPalette(true)}
+        onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
-          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${() => setPalette(true)}
+          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
       ${!showsSidebar && html`<${UpdateButton} />`}
       <main ref=${area}>
@@ -259,7 +261,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
   return html`
     <header data-tauri-drag-region>
       <button class="tool toggle" aria-label=${label} title=${label} aria-haspopup=${compact ? "dialog" : null} onClick=${compact ? choose : onSidebar}>
-        <${Icon} name="sidebar" size=${17} /><${Alert} kind=${alert} hidden />
+        <${Icon} name="sidebar" size=${14} /><${Alert} kind=${alert} hidden />
       </button>
       ${appearance ? html`
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
@@ -273,7 +275,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
                 ? html`<${SoundLevel} bot=${bot} title=${view.status} />`
                 : !isIdle && view.isUsable && !(compact && caller) && html`<small><${Middle} text=${view.isMuted && phase === "listening" ? "Muted" : view.status} shrinks /></small>`}
             </span>
-            <${Icon} name="down" size=${10} />
+            <${Icon} name="down" size=${11} />
           </button>`}
       <div class="call" data-tauri-drag-region>
         ${!compact && showsLevel && html`<${SoundLevel} bot=${caller ?? bot} title=${view.status} />`}
@@ -282,13 +284,13 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       </div>
       ${panel && covered ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
         : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
-        <${PaletteButton} onClick=${onPalette} />
+        ${onPalette && html`<${PaletteButton} onClick=${onPalette} />`}
         ${!caller && html`<${ChatHistory} key=${JSON.stringify([bot.id, bot.thread])} view=${view} bot=${bot} />`}
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
         <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
         <button class="tool bot-settings" aria-label="Bot settings" title="Bot settings" aria-expanded=${!!panel} aria-controls="bot-panel"
-          onClick=${() => onPanel(panel || "profile")}><${Icon} name="sliders" size=${16} /></button>
-        <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
+          onClick=${() => onPanel(panel || "profile")}><${Icon} name="sliders" size=${14} /></button>
+        <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${14} /></button>`}
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onSwitch} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
     </header>`;

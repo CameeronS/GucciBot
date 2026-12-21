@@ -1,11 +1,14 @@
 // The same shapes and colors also draw the Dock, taskbar and T3 Code icons in bot/icon.rs.
-import { html, useEffect, useRef } from "./preact.js";
+import { html, useEffect, useLayoutEffect, useRef } from "./preact.js";
 import { iconAddress, levels } from "./app.js";
 import faces from "./faces.json" with { type: "json" };
 
 const { shapes, colors } = faces;
 export const faceColor = (bot) => colors[bot.color % colors.length].fill;
 const shapeOf = (bot) => (bot.shape ?? bot.color) % shapes.length;
+
+/** Gives the whole window the color of this bot. */
+export const useTint = (bot) => useLayoutEffect(() => document.documentElement.style.setProperty("--bot", faceColor(bot)), [bot.color]);
 
 /** One light for every active face and picker preview in the window. */
 export const FaceLight = () => html`

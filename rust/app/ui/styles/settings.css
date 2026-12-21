@@ -2,10 +2,6 @@
 .connected { display: flex; align-items: center; gap: 6px; color: var(--quiet); }
 .connected .icon { --mark: var(--card); color: light-dark(#139858, #48d587); }
 .recorder { border-radius: 5px; color: var(--quiet); }
-.link { font-size: 12px; font-weight: 600; color: var(--accent); padding: 3px 1px; border-radius: 3px; }
-.link:enabled:hover { text-decoration: underline; }
-.link:disabled { opacity: .6; }
-.link.danger { margin-right: auto; color: var(--danger); }
 .provider { gap: 14px; }
 .provider label { flex: 1; padding-block: 4px; }
 .credentials { margin: 0 14px; padding: 0 0 14px; display: grid; gap: 11px; }
@@ -24,7 +20,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--mono);
   font-size: 11px;
   color: var(--soft);
   max-width: 240px;

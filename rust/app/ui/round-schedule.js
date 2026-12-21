@@ -1,5 +1,6 @@
 import { html } from "./preact.js";
 import { Icon } from "./icons.js";
+import { Glide } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 
 const units = { minute: 1, hour: 60, day: 1440 };
@@ -63,6 +64,7 @@ export function Schedule({ draft, value, onChange }) {
         <input type="radio" name="frequency" value=${id} checked=${kind === id} onChange=${() => change({ kind: id })} />
         <span>${label}</span>
       </label>`)}
+      <${Glide} to=":checked + span" />
     </div>
     <div class="clock-row">
       <div class="clock-mark"><${Icon} name="rounds" size=${14} line=${2} /></div>
