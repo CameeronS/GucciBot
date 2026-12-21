@@ -9,6 +9,8 @@ mod bots;
 #[cfg(feature = "direct")]
 mod direct;
 mod draft;
+#[cfg(feature = "direct")]
+mod fleet;
 mod history;
 mod icon;
 mod listening;

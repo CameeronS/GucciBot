@@ -102,6 +102,9 @@ pub struct Profile {
     pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<crate::rounds::Round>,
+    /// When the user last sent a message to this bot, in Unix milliseconds.
+    #[serde(default, rename = "lastActivityAt", skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<i64>,
 }
 
 impl Profile {
@@ -131,6 +134,7 @@ impl Profile {
             computer: None,
             folders: Vec::new(),
             rounds: Vec::new(),
+            last_activity_at: None,
         }
     }
 

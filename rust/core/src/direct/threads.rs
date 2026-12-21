@@ -22,8 +22,8 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
-    Skills, Tools,
+    Agent, Command, DECLINED, Ending, Errand, Fleet, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets,
+    Session, Skills, Tools,
     checklist::Checklist,
     rounds::{Continued, RoundTools},
     secrets,
@@ -80,6 +80,7 @@ pub struct Direct {
     /// Where `run_with_secrets` gets them, if there's a Vault.
     secrets: Mutex<Option<Arc<dyn Secrets>>>,
     skills: Mutex<Option<Arc<dyn Skills>>>,
+    fleet: Mutex<Option<Arc<dyn Fleet>>>,
     t3: Mutex<T3Client>,
     /// T3 Code's tools as it last listed them, for when it can't be reached.
     tools: Mutex<Vec<Value>>,
@@ -765,6 +766,7 @@ impl Direct {
             gate: Mutex::default(),
             secrets: Mutex::default(),
             skills: Mutex::default(),
+            fleet: Mutex::default(),
             t3: Mutex::new(t3),
             tools: Mutex::default(),
             folder: folder.into(),
@@ -795,6 +797,11 @@ impl Direct {
     /// Has bots' chats offer `use_skill` from the next time their program opens.
     pub fn use_skills(&self, skills: Arc<dyn Skills>) {
         *self.skills.lock().unwrap() = Some(skills);
+    }
+
+    /// Has bots' chats and rounds offer fleet inspection tools (and `create_bot` in chats) from the next time their program opens.
+    pub fn use_fleet(&self, fleet: Arc<dyn Fleet>) {
+        *self.fleet.lock().unwrap() = Some(fleet);
     }
 
     /// Codex can only add tools at thread/start. The first instructions, unlike later updates,
@@ -1391,13 +1398,23 @@ impl Direct {
         };
         let direct = self.me.clone();
         let retry = threads.as_ref().map(|(_, _, n, trace, _)| ((*n).min(2), trace.clone()));
+        let has_fleet = self.fleet.lock().unwrap().is_some();
         let (tools, lacks_tools): (Option<Arc<dyn Tools>>, bool) = match threads {
             Some((threads, helpers, _, _, scheduled)) => {
                 let listed = if threads == Threads::None { vec![] } else { self.listed().await };
                 let lacks_tools = threads != Threads::None && listed.is_empty();
                 let has_vault = self.secrets.lock().unwrap().is_some();
                 (
-                    Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed, has_vault, helpers, scheduled })),
+                    Some(Arc::new(RoundTools {
+                        direct,
+                        task: id.clone(),
+                        threads,
+                        listed,
+                        has_vault,
+                        has_fleet,
+                        helpers,
+                        scheduled,
+                    })),
                     lacks_tools,
                 )
             }
@@ -1405,7 +1422,7 @@ impl Direct {
                 let listed = self.listed().await;
                 let lacks_tools = listed.is_empty();
                 let (has_skills, has_vault) = (self.skills.lock().unwrap().is_some(), self.secrets.lock().unwrap().is_some());
-                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault })), lacks_tools)
+                (Some(Arc::new(T3Tools { direct, listed, thread: id.clone(), has_skills, has_vault, has_fleet })), lacks_tools)
             }
         };
         let opening = {
@@ -1700,6 +1717,39 @@ impl Direct {
         });
         let found = found.await.map_err(|_| Error::new("GucciBot couldn't read the skill."))?;
         Ok(said(&found.map_err(Error::new)?))
+    }
+
+    fn fleet(&self) -> Result<Arc<dyn Fleet>> {
+        self.fleet.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no fleet access here."))
+    }
+
+    pub(super) async fn fleet_list_bots(&self) -> Result<Value> {
+        let bots = self.fleet()?.list_bots().await?;
+        said_json(&bots)
+    }
+
+    pub(super) async fn fleet_read_bot(&self, arguments: &Value) -> Result<Value> {
+        let bot = arguments["bot"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::new("Supply a `bot` id or name."))?;
+        let detail = self.fleet()?.read_bot(bot.to_owned()).await?;
+        said_json(&detail)
+    }
+
+    pub(super) async fn fleet_list_models(&self) -> Result<Value> {
+        let models = self.fleet()?.list_models().await?;
+        said_json(&models)
+    }
+
+    pub(super) async fn fleet_create_bot(&self, mut arguments: Value) -> Result<Value> {
+        if let Some(object) = arguments.as_object_mut() {
+            object.entry("version").or_insert_with(|| serde_json::json!(crate::bundle::BUNDLE_VERSION));
+        }
+        let bundle = crate::bundle::BotBundle::parse(&arguments.to_string()).map_err(Error::new)?;
+        let detail = self.fleet()?.create_bot(bundle).await?;
+        said_json(&detail)
     }
 
     pub(super) async fn review_excerpt(&self, id: &str, question: &str) -> Result<Value> {
@@ -2415,6 +2465,11 @@ async fn from_vault<T: Send + 'static>(
 /// A tool's result that's only text.
 fn said(text: &str) -> Value {
     serde_json::json!({"content": [{"type": "text", "text": text}]})
+}
+
+fn said_json(value: &impl Serialize) -> Result<Value> {
+    let text = serde_json::to_string_pretty(value).map_err(|error| Error::new(error.to_string()))?;
+    Ok(said(&text))
 }
 
 /// What needs the user's approval, and why.

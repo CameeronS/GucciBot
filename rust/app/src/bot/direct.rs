@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use tokio::time::timeout;
 
-use super::{Bots, Change, State, permissions::Screen, secrets::Lender, skills::Reader};
+use super::{Bots, Change, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
 use crate::view::{Activity, Approval, Attention, Phase, Runner};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -91,6 +91,7 @@ struct Conversation {
     home: Option<String>,
     placed: Option<String>,
     shown: Option<String>,
+    last_activity_at: Option<i64>,
 }
 
 impl Parked {
@@ -115,7 +116,9 @@ impl Parked {
         self.conversations.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
         let leaving = self.conversations.entry(old).or_default();
         for id in ids {
-            let Some(Profile { thread, taught, told_rules, model, home, placed, shown, .. }) = roster.get_mut(&id) else {
+            let Some(Profile { thread, taught, told_rules, model, home, placed, shown, last_activity_at, .. }) =
+                roster.get_mut(&id)
+            else {
                 continue;
             };
             let mut other = arriving.remove(&id).unwrap_or_default();
@@ -126,6 +129,7 @@ impl Parked {
             mem::swap(&mut other.home, home);
             mem::swap(&mut other.placed, placed);
             mem::swap(&mut other.shown, shown);
+            mem::swap(&mut other.last_activity_at, last_activity_at);
             leaving.bots.insert(id, other);
         }
     }
@@ -230,6 +234,7 @@ impl Bots {
             ask: Some(self.secret_asker()),
         }));
         direct.use_skills(Arc::new(Reader { policy: self.now().policy.clone(), home: self.setup.home.clone() }));
+        direct.use_fleet(Arc::new(FleetBridge::new(self.later.clone())));
         self.state.borrow_mut().direct = Some(direct.clone());
         self.refresh_policy();
         let this = self.clone();

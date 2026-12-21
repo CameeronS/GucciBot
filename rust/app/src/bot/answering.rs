@@ -374,6 +374,7 @@ impl Bots {
         let (brain, speaker, voice, others, team, waiting, contact, overview, undelivered, interruption) = {
             let state = &mut *self.state.borrow_mut();
             (state.exchanges, state.has_retried) = (0, false);
+            state.view.roster.current_mut().last_activity_at = Some(jiff::Timestamp::now().as_millisecond());
             let speaker = state.view.roster.current().clone();
             // So "a bit faster" goes on from where it is.
             let voice = match state.view.speed_of(&speaker) {
@@ -408,6 +409,7 @@ impl Bots {
             (brain, speaker, voice, others, team, waiting, contact, overview, failed, interruption)
         };
         self.changed.notify_one();
+        self.save();
         #[cfg(feature = "direct")]
         self.now().policy.lock().unwrap().heard(&speaker.id, message.text.clone());
         let message = &*message;
