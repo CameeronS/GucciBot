@@ -83,6 +83,22 @@ impl Tools for RoundTools {
                 "inputSchema":{"type":"object","properties":{"questions":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"required":["questions"]}
             }));
         }
+        all.push(json!({
+            "name": "round_progress",
+            "description": "Track independent checks within this round. First list all items once, then send only verified done names or blocked items with observed reasons. Leave untried work pending. Use short public labels, never secrets. An empty object reads progress.",
+            "inputSchema": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "items": {"type":"array","items":{"type":"string"}},
+                    "done": {"type":"array","items":{"type":"string"}},
+                    "blocked": {"type":"array","items":{
+                        "type":"object","additionalProperties":false,
+                        "properties":{"item":{"type":"string"},"reason":{"type":"string"}},
+                        "required":["item","reason"]
+                    }}
+                }
+            }
+        }));
         all.into_iter()
             .map(|spec| Tool { spec, is_usual: true })
             .chain([secrets::command_tool()])
@@ -93,6 +109,13 @@ impl Tools for RoundTools {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
         async move {
             let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is closing."))?;
+            if name == "round_progress" {
+                let progress = direct.record_progress(&self.task, &arguments)?;
+                return Ok(json!({"content":[{"type":"text","text":progress}]}));
+            }
+            if matches!(name, secrets::COMMAND | secrets::TOOL | CONTINUE) {
+                direct.check_round_action(&self.task)?;
+            }
             let label = match name {
                 secrets::COMMAND => "Command",
                 secrets::TOOL => "Vault command",

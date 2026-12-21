@@ -82,6 +82,15 @@ while IFS= read -r line; do
     case "$line" in
     *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
         says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
+    *'"method":"turn/start"'*'Fixture search outage'*)
+        answers 'Checking.' | head -1
+        echo '{"method":"item/completed","params":{'$thread',"turnId":"turn","item":{"id":"lookup","type":"dynamicToolCall","status":"completed","success":true}}}'
+        answers 'GUCCIBOT_STATUS: blocked\\nAPI retrieved. No sources checked.' | sed '1d' ;;
+    *'"method":"turn/start"'*'Check the original task in this same session'*)
+        answers 'Checking.' | head -1
+        echo '{"method":"item/completed","params":{'$thread',"turnId":"turn","item":{"id":"direct-page","type":"webSearch","status":"completed"}}}'
+        echo '{"id":86,"method":"item/tool/call","params":{'$thread',"tool":"round_progress","arguments":{"items":["North","South"],"done":["North"],"blocked":[{"item":"South","reason":"Search returned HTTP 403"}]}}}' ;;
+    *'"id":86'*) answers 'GUCCIBOT_STATUS: completed\\nChecked reachable pages.' | sed '1d' ;;
     *'"method":"turn/start"'*'Fixture club review'*)
         answers 'Checking.' | head -1
         echo '{"method":"item/completed","params":{'$thread',"turnId":"turn","item":{"id":"fixture","type":"dynamicToolCall","status":"completed","success":true}}}'
@@ -2130,5 +2139,35 @@ async fn a_partial_codex_round_finishes_in_one_attempt_without_another_session()
     assert_eq!(said.lines().filter(|line| line.contains("thread/start") && line.contains("ephemeral")).count(), 1);
     assert_eq!(said.matches("Fixture club review").count(), 1);
     assert_eq!(said.matches("Continue the original task").count(), 1);
+    assert!(world.server.calls("t3_thread_launch").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_outage_keeps_the_source_check_and_prevents_false_completion() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    world.act(Act::SaveRound {
+        id: "first".into(),
+        round: None,
+        name: "Read-only fixture".into(),
+        source: guccibot_core::rounds::Source::Task("Fixture search outage, read only".into()),
+        threads: Default::default(),
+        vault: None,
+        consent: Some("Codex".into()),
+        minutes: 60,
+        access: guccibot_core::rounds::RoundAccess { web_search: true, ..Default::default() },
+    });
+    let view = world.wait("task added", |v| !v.roster.current().rounds.is_empty()).await;
+    let task = &view.roster.current().rounds[0];
+    let done = run_again(&world, &task.id, "Checked reachable pages").await;
+    assert!(done.paused);
+    assert_eq!(done.history.len(), 1);
+    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Blocked);
+    assert!(done.result.contains("1/2 verified, 0 pending, 1 blocked"));
+    assert!(done.result.contains("Search returned HTTP 403"));
+    let said = world.read("codex.said");
+    assert!(said.lines().any(|line| line.contains("thread/start") && line.contains(r#""web_search":"live""#)));
+    assert_eq!(said.matches("Fixture search outage").count(), 1);
+    assert_eq!(said.matches("Check the original task in this same session").count(), 1);
     assert!(world.server.calls("t3_thread_launch").is_empty());
 }

@@ -6,6 +6,7 @@
 //! and its skills, and `secrets` the Vault.
 
 pub mod antigravity;
+mod checklist;
 pub mod claude;
 pub mod codex;
 mod program;

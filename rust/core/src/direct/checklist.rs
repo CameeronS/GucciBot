@@ -93,7 +93,7 @@ impl Checklist {
         for (name, status) in &self.items {
             match status {
                 Status::Pending if pending.len() < 3 => pending.push(name.as_str()),
-                Status::Blocked(reason) => *reasons.entry(reason).or_insert(0usize) += 1,
+                Status::Blocked(reason) => reasons.entry(reason).or_insert_with(Vec::new).push(name.as_str()),
                 _ => {}
             }
         }
@@ -103,8 +103,11 @@ impl Checklist {
                 text.push_str(", …");
             }
         }
-        for (reason, count) in reasons {
-            let group = format!(". {count} blocked: {reason}");
+        for (reason, names) in reasons {
+            let count = names.len();
+            let examples = names[..count.min(3)].join(", ");
+            let more = if count > 3 { ", …" } else { "" };
+            let group = format!(". {count} blocked ({examples}{more}): {reason}");
             if text.len() + group.len() + " …".len() > SUMMARY_BYTES {
                 text.push_str(" …");
                 break;
@@ -151,7 +154,7 @@ fn label(value: &Value, limit: usize) -> Result<&str, String> {
         .ok_or_else(|| format!("Expected nonempty, trimmed, single-line text up to {limit} bytes."))
 }
 
-fn specific(reason: &str) -> bool {
+pub(super) fn specific(reason: &str) -> bool {
     const GENERIC: &str = "a an the is it was i not no yet still just blocked unknown unspecified reason error failed failure
         issue problem something went wrong pending done verified unverified cannot could can t unable to proceed complete verify
         n available other some details stuck for now at this time more information incomplete work remaining task item skipped
@@ -183,7 +186,7 @@ mod tests {
         let summary = list.update(&batch).unwrap();
         assert_eq!(
             summary,
-            "28/32 verified, 2 pending, 2 blocked. Pending: Club 31, Club 32. 2 blocked: Roster returned HTTP 403"
+            "28/32 verified, 2 pending, 2 blocked. Pending: Club 31, Club 32. 2 blocked (Club 29, Club 30): Roster returned HTTP 403"
         );
         assert_eq!(list.update(&batch).unwrap(), summary);
         assert_eq!(list.update(&initial).unwrap(), summary);

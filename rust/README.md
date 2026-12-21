@@ -351,6 +351,11 @@ Codex has a read-only sandbox. GucciBot runs managed commands under the permissi
 For large API replies, ask the skill to parse the response inside the managed command and return compact
 batches. The runner shows at most 64 KiB of combined, redacted command output before its cutoff notice.
 
+For public research with Codex, open the Round editor and select **Advanced settings → Allow live web search**.
+Save the Round. Search is off by default. Queries can disclose private context to external providers.
+Use public search terms only. The setting applies to this Round, including follow-up turns. It does
+not give search to source reviewers. Editing a paused Round leaves it paused.
+
 For repository work, select **Advanced settings → Run mode → Project** with Codex. Set **Starting folder**
 to the repository root. Start the task with `/name`, `Run /name`, `Use /name`, or `$name`. GucciBot checks
 the bot's available skills first. If the exact name is missing, it checks the project's skill folders under
@@ -467,11 +472,22 @@ and truncation notices. They omit arguments and raw output. The bot's report and
 as text, so keep sensitive data out of both.
 
 **Completed** means the runner explicitly reported completion. GucciBot cannot independently verify every
-external effect. A partial report with a new checkpoint and successful tool activity can continue in the same
-session up to eight times within the original ten-minute budget. GucciBot sends a request to finish
-the remaining work. It does not restart the task or grant more permissions. A repeated checkpoint,
-a refused request, or an unsuccessful command stops automatic continuation. Checkpoints come from the
-runner, so tasks that submit changes should also check for duplicates before writing.
+external effect. When a task has independent items, the runner can register up to 256 labels with
+`round_progress`. It marks each verified item done and records the observed reason for each blocked
+item. The report shows the runner's counts, pending examples and grouped blockers. A search result
+alone does not verify a source. GucciBot checks the counts and tool activity. Only the runner sees
+the pages and determines whether they support its findings.
+
+A partial report with a fresh checkpoint and successful tool activity can continue under the original
+permissions. A blocked report with no overall reason, or a checklist with unfinished items and no
+safe checkpoint, can instead trigger a read-only follow-up. This follow-up can use enabled search
+and record progress. GucciBot refuses commands, Vault access, thread continuation and new approval
+requests during recovery. If work requires any of those, review the result before starting again.
+
+Follow-ups share one session and the ten-minute budget, with at most eight extra turns.
+A global blocker, a denied request, unsuccessful tools or a stalled checklist stop follow-ups.
+A checklist cannot count as complete with pending or blocked items. For tasks that submit changes,
+check existing records before writing. Progress reports cannot guarantee exactly-once delivery.
 
 Partial work left at the end of the session, blocked, failed, cancelled and unverified tasks pause for review. A missing or invalid status counts as unverified unless the report explicitly
 flags blocked or partial work. Check the report before you resume the schedule.

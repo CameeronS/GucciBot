@@ -24,6 +24,7 @@ use uuid::Uuid;
 use super::{
     Agent, Command, DECLINED, Ending, Errand, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets, Session,
     Skills, Tools,
+    checklist::Checklist,
     rounds::{Continued, RoundTools},
     secrets,
     tools::{T3Tools, USE_SKILL},
@@ -164,6 +165,12 @@ impl TaskTrace {
 }
 
 struct Task {
+    checklist: Checklist,
+    continuations: usize,
+    last_resolved: Option<usize>,
+    recovery: bool,
+    progress_calls: usize,
+    verified_before: usize,
     checkpoints: HashSet<String>,
     continuation_blocker: Option<&'static str>,
     trace: TaskTrace,
@@ -176,33 +183,95 @@ struct Task {
 
 const CONTINUE_ROUND: &str = "Continue the original task in this same round. Keep every original restriction, including any no-submission rule. Do only the remaining work. Verify prior actions before proceeding and never repeat a submission or other effect. If a change is uncertain, report blocked. For truncated data, process the full response inside the authorized command and return compact batches. Use the same GUCCIBOT_STATUS and checkpoint format. Report actual coverage and any concrete blocker.";
 
+const CHECK_REMAINING: &str = "Check the original task in this same session. Respect all restrictions. Do not retry blocked actions, bypass controls, submit, edit or repeat any external change in this follow-up. Commands, Vault and thread continuation are unavailable in recovery. Use only enabled read-only tools such as public web search. For independent read-only work, use round_progress to list outstanding checks, perform accessible checks now and record each result. A missing search method does not prevent checking supplied pages. For a real stop, give the observed reason for each affected check or a GUCCIBOT_BLOCKER: line for a global stop. Never claim completion if submissions or other required work remain. Use the original status format.";
+
 impl Task {
-    fn continue_partial(&mut self, text: &str, run: &Run) -> bool {
+    fn has_work(&self, run: &Run) -> bool {
+        use crate::activity::{Status, Tool};
+        let successful = run.activity.iter().filter(|step| step.status == Status::Succeeded);
+        successful.clone().any(|step| step.tool != Tool::Tool) || successful.count() > self.progress_calls
+    }
+
+    fn follow_up(&mut self, text: &str, run: &Run) -> Option<&'static str> {
         let report = TaskReport::parse(text);
-        if report.outcome != Outcome::Partial {
-            return false;
+        let pending = self.checklist.pending();
+        if !matches!(report.outcome, Outcome::Partial | Outcome::Blocked | Outcome::Completed)
+            || (report.outcome == Outcome::Completed && pending == 0)
+            || (pending == 0 && self.checklist.blocked() > 0)
+            || report.text.lines().any(|line| line.trim_start().starts_with("GUCCIBOT_BLOCKER:"))
+        {
+            return None;
         }
         let reason = if let Some(reason) = self.continuation_blocker {
             reason
-        } else if self.checkpoints.len() >= 8 {
+        } else if self.continuations >= 8 {
             "Stopped after eight continuations in this round."
-        } else if !run.activity.iter().any(|step| step.status == crate::activity::Status::Succeeded) {
+        } else if !self.has_work(run) {
             "Stopped without successful tool activity in the latest turn."
         } else if run.activity.iter().any(|step| step.status != crate::activity::Status::Succeeded) {
             "Check the unfinished or failed tool calls before continuing."
-        } else if let Some(checkpoint) = report.checkpoint {
+        } else if self.checklist.total() > 0 && self.last_resolved == Some(self.checklist.total() - pending) {
+            "Stopped because no additional checks were resolved."
+        } else if !self.recovery
+            && self.checklist.blocked() == 0
+            && let Some(checkpoint) = report.checkpoint
+        {
             let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
             let key = normalize(&checkpoint);
             if self.round.checkpoint().map(normalize).as_ref() != Some(&key) && self.checkpoints.insert(key) {
-                self.trace.note(format!("Continuing partial work in the same session ({} of 8).", self.checkpoints.len()));
-                return true;
+                return Some(self.advance(CONTINUE_ROUND));
             }
             "Stopped because the checkpoint repeated."
+        } else if pending > 0 || (report.outcome == Outcome::Blocked && !self.recovery) {
+            self.recovery = true;
+            return Some(self.advance(CHECK_REMAINING));
         } else {
             "Stopped without a checkpoint for safe continuation."
         };
         self.trace.note(reason);
-        false
+        None
+    }
+
+    fn advance(&mut self, prompt: &'static str) -> &'static str {
+        self.continuations += 1;
+        self.progress_calls = 0;
+        self.verified_before = self.checklist.completed();
+        self.last_resolved = Some(self.verified_before + self.checklist.blocked());
+        self.trace.note(format!("Continuing partial work in the same session ({} of 8).", self.continuations));
+        prompt
+    }
+
+    fn finish(&self, text: String, run: &Run) -> String {
+        let report = TaskReport::parse(&text);
+        if !matches!(report.outcome, Outcome::Completed | Outcome::Blocked | Outcome::Partial) {
+            return text;
+        }
+        if self.checklist.completed() > self.verified_before && !self.has_work(run) {
+            return "GUCCIBOT_STATUS: blocked\nCannot verify checklist updates without successful work in this turn.".into();
+        }
+        let blocker = report.text.lines().find_map(|line| line.trim_start().strip_prefix("GUCCIBOT_BLOCKER:"));
+        let summary = self.checklist.summary();
+        let coverage = summary.as_ref().map(|s| format!("Reported coverage: {s}\n")).unwrap_or_default();
+        if blocker.is_some() || self.checklist.blocked() > 0 || report.outcome == Outcome::Blocked {
+            let missing = if self.checklist.blocked() == 0 && !blocker.is_some_and(|s| super::checklist::specific(s.trim())) {
+                "Missing specific blocker. Check the unfinished steps before resuming.\n"
+            } else {
+                ""
+            };
+            return format!(
+                "GUCCIBOT_STATUS: blocked\n{coverage}{missing}{}",
+                report.text.replace("GUCCIBOT_BLOCKER:", "Blocked:")
+            );
+        }
+        if self.recovery && summary.is_none() && report.outcome == Outcome::Completed {
+            return "GUCCIBOT_STATUS: blocked\nNo coverage recorded after the blocker.".into();
+        }
+        if summary.is_none() {
+            return text;
+        }
+        let status = if report.outcome == Outcome::Completed && self.checklist.pending() == 0 { "completed" } else { "partial" };
+        let checkpoint = report.checkpoint.map(|s| format!("GUCCIBOT_CHECKPOINT: {s}\n")).unwrap_or_default();
+        format!("GUCCIBOT_STATUS: {status}\n{checkpoint}{coverage}{}", report.text)
     }
 }
 
@@ -891,6 +960,12 @@ impl Direct {
         let (answer, result) = oneshot::channel();
         let Source::Task(instruction) = &round.source else { return Err(TaskError::Failed("Expected a task.".into())) };
         let task = Task {
+            checklist: Checklist::default(),
+            continuations: 0,
+            last_resolved: None,
+            recovery: false,
+            progress_calls: 0,
+            verified_before: 0,
             checkpoints: HashSet::new(),
             continuation_blocker: None,
             trace,
@@ -1226,6 +1301,11 @@ impl Direct {
                 }
             }
             // Work in the background may ask between turns, so this begins none.
+            Happening::Asks(request) if thread.task.as_ref().is_some_and(|t| t.recovery) => {
+                if let Program::Open { commands, .. } = &thread.program {
+                    _ = commands.send(Command::Reply { request: request.id, reply: Reply::Deny("Read-only recovery.".into()) });
+                }
+            }
             Happening::Asks(request) => {
                 let gate = self.gate.lock().unwrap().clone();
                 let agent = self.agents.lock().unwrap().get(thread.saved.model.provider.as_str()).cloned();
@@ -1730,7 +1810,42 @@ impl Direct {
         if self.lock().threads.contains_key(id) { Ok(()) } else { Err(Error::new("This round was stopped.")) }
     }
 
+    pub(super) fn check_round_action(&self, id: &str) -> Result<()> {
+        let state = self.lock();
+        let task = state.threads.get(id).and_then(|thread| thread.task.as_ref()).ok_or_else(|| missing(id))?;
+        if task.recovery {
+            return Err(Error::new("Commands, Vault and thread continuation are unavailable in read-only recovery."));
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_progress(&self, id: &str, arguments: &Value) -> Result<String> {
+        let mut state = self.lock();
+        let thread = state.threads.get_mut(id).ok_or_else(|| missing(id))?;
+        if thread.is_stopping || thread.active().is_none() {
+            return Err(Error::new("This round has stopped."));
+        }
+        let task = thread.task.as_mut().ok_or_else(|| missing(id))?;
+        task.progress_calls += 1;
+        if arguments.as_object().is_some_and(|fields| fields.is_empty()) {
+            return Ok(task.checklist.summary().unwrap_or_else(|| "No items registered.".into()));
+        }
+        let response = task.checklist.update(arguments).map_err(Error::new)?;
+        task.trace.note(format!(
+            "Reported coverage: {}/{} verified, {} blocked, {} pending.",
+            task.checklist.completed(),
+            task.checklist.total(),
+            task.checklist.blocked(),
+            task.checklist.pending()
+        ));
+        Ok(response)
+    }
+
     fn end_task(&self, state: &mut State, id: &str, result: TaskResult) {
+        let result = result.map(|text| {
+            let thread = &state.threads[id];
+            thread.task.as_ref().unwrap().finish(text, thread.saved.runs.last().unwrap())
+        });
         let task = state.remove_task(id).unwrap();
         self.open_programs(state);
         _ = task.answer.send(result);
@@ -1746,9 +1861,9 @@ impl Direct {
                     && matches!(thread.program, Program::Open { .. })
                     && thread.runs.is_empty()
                     && thread.answers.is_empty()
-                    && thread.task.as_mut().is_some_and(|task| task.continue_partial(text, run))
+                    && let Some(prompt) = thread.task.as_mut().and_then(|task| task.follow_up(text, run))
                 {
-                    self.begin(state, id, Uuid::new_v4().to_string(), CONTINUE_ROUND.into(), vec![]);
+                    self.begin(state, id, Uuid::new_v4().to_string(), prompt.into(), vec![]);
                 } else {
                     self.end_task(state, id, result);
                 }

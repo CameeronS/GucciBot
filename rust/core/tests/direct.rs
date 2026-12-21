@@ -1014,7 +1014,7 @@ async fn a_task_has_its_own_history_and_no_chat_or_t3_tools() {
     assert!(setup.direct.working_folders().is_empty());
     assert_eq!(task.opening.model, model("opus"));
     assert!(!task.opening.is_resuming);
-    assert_eq!(names(&task), ["run_command"]);
+    assert_eq!(names(&task), ["round_progress", "run_command"]);
     assert_eq!(task.next().await, say("Check it"));
     task.text("a", "One");
     task.text("a", " piece.");
@@ -1556,7 +1556,7 @@ async fn a_round_has_only_the_threads_access_the_user_gave_it() {
         (Threads::Continue, &["t3_thread_list", "t3_thread_read", "orchestrator_capabilities", "continue_thread"]),
     ] {
         let (program, result) = round(&mut setup, threads).await;
-        assert_eq!(names(&program), [tools, &["run_command"]].concat());
+        assert_eq!(names(&program), [tools, &["round_progress", "run_command"]].concat());
         let kit = program.opening.tools.as_ref().unwrap();
         assert!(kit.list().iter().all(|tool| tool.spec["inputSchema"]["properties"]["environmentId"].is_null()));
         assert_eq!(
@@ -1892,4 +1892,101 @@ async fn partial_round_stops_after_mixed_tool_results() {
     agent.says(Happening::Finished(Ending::Completed));
     assert!(result.await.unwrap().unwrap().contains("Second lookup failed"));
     assert!(agent.is_closed().await);
+}
+
+fn report_activity(agent: &Program, tool: guccibot_core::activity::Tool) {
+    agent.says(Happening::Activity { id: uuid::Uuid::new_v4(), tool, status: guccibot_core::activity::Status::Succeeded });
+}
+
+#[tokio::test]
+async fn a_round_checks_remaining_clubs_once_in_the_same_session_despite_a_blocked_source() {
+    use guccibot_core::activity::Tool;
+    let mut setup = Setup::usual();
+    let (mut agent, result) = round(&mut setup, Threads::None).await;
+    let kit = agent.opening.tools.clone().unwrap();
+    let clubs: Vec<_> = (1..=32).map(|id| format!("Club {id}")).collect();
+    agent.says(Happening::Began);
+    report_activity(&agent, Tool::Command);
+    kit.call("round_progress", json!({"items":clubs})).await.unwrap();
+    report_activity(&agent, Tool::Tool);
+    agent.text("api", "GUCCIBOT_STATUS: blocked\nAPI retrieved. No sources checked.");
+    agent.says(Happening::Finished(Ending::Completed));
+    for (i, batch) in clubs[1..].chunks(8).enumerate() {
+        let Command::Say { text, .. } = agent.next().await else { panic!() };
+        assert!(text.contains("Do not retry blocked actions"));
+        assert!(!text.contains("Club 1"));
+        agent.says(Happening::Began);
+        report_activity(&agent, Tool::Web);
+        let mut update = json!({"done":batch});
+        if i == 0 {
+            update["blocked"] = json!([{"item":clubs[0],"reason":"News page HTTP 403"}]);
+        }
+        kit.call("round_progress", update).await.unwrap();
+        report_activity(&agent, Tool::Tool);
+        agent.text(&format!("batch{i}"), "GUCCIBOT_STATUS: blocked\nOne source refused access.");
+        agent.says(Happening::Finished(Ending::Completed));
+    }
+    let report = result.await.unwrap().unwrap();
+    assert!(report.starts_with("GUCCIBOT_STATUS: blocked"));
+    assert!(report.contains("31/32 verified, 0 pending, 1 blocked"));
+    assert!(report.contains("News page HTTP 403"));
+    assert!(setup.programs.try_recv().is_err());
+    assert!(kit.call("round_progress", json!({})).await.is_err());
+}
+
+#[tokio::test]
+async fn global_blockers_and_stalled_checklists_stop_even_after_successful_calls() {
+    use guccibot_core::activity::Tool;
+    for global in [true, false] {
+        let mut setup = Setup::usual();
+        let (mut agent, result) = round(&mut setup, Threads::None).await;
+        let kit = agent.opening.tools.clone().unwrap();
+        for index in 0..if global { 1 } else { 2 } {
+            if index > 0 {
+                agent.next().await;
+            }
+            agent.says(Happening::Began);
+            report_activity(&agent, Tool::Command);
+            kit.call("round_progress", json!({"items":["A","B"],"done":["A"]})).await.unwrap();
+            report_activity(&agent, Tool::Tool);
+            agent.text(
+                &format!("attempt{index}"),
+                if global {
+                    "GUCCIBOT_STATUS: blocked\nGUCCIBOT_BLOCKER: Submission result uncertain."
+                } else {
+                    "GUCCIBOT_STATUS: completed\nDone."
+                },
+            );
+            agent.says(Happening::Finished(Ending::Completed));
+        }
+        let report = result.await.unwrap().unwrap();
+        assert!(report.starts_with(if global { "GUCCIBOT_STATUS: blocked" } else { "GUCCIBOT_STATUS: partial" }));
+        assert!(report.contains("1/2 verified, 1 pending"));
+        assert!(agent.is_closed().await);
+    }
+}
+
+#[tokio::test]
+async fn recovery_rejects_repeated_actions_and_progress_alone_cannot_prove_completion() {
+    use guccibot_core::activity::Tool;
+    let mut setup = Setup::usual();
+    let (mut agent, result) = round(&mut setup, Threads::None).await;
+    let kit = agent.opening.tools.clone().unwrap();
+    agent.says(Happening::Began);
+    report_activity(&agent, Tool::Command);
+    agent.text("first", "GUCCIBOT_STATUS: blocked\nNo sources checked.");
+    agent.says(Happening::Finished(Ending::Completed));
+    agent.next().await;
+    agent.says(Happening::Began);
+    for name in ["run_command", "run_with_secrets", "continue_thread"] {
+        let error = kit.call(name, json!({})).await.unwrap_err();
+        assert!(error.to_string().contains("read-only recovery"));
+    }
+    agent.says(Happening::Asks(approval("write")));
+    assert!(matches!(agent.next().await, Command::Reply { reply: Reply::Deny(_), .. }));
+    kit.call("round_progress", json!({"items":["A"],"done":["A"]})).await.unwrap();
+    report_activity(&agent, Tool::Tool);
+    agent.text("last", "GUCCIBOT_STATUS: completed\nDone.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert!(result.await.unwrap().unwrap().starts_with("GUCCIBOT_STATUS: blocked\nCannot verify"));
 }
