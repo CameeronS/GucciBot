@@ -48,7 +48,7 @@ function Main({ view: now, open }) {
   const active = temporaryPage ?? (isMaking ? null : panel);
   const area = useRef(), [split, setSplit] = useState(false);
   useLayoutEffect(() => {
-    const minimumChat = 400, minimumPanel = 410;
+    const minimumChat = 380, minimumPanel = 410;
     const resize = new ResizeObserver(([entry]) => setSplit(entry.contentRect.width >= minimumChat + minimumPanel));
     resize.observe(area.current);
     return () => resize.disconnect();

@@ -34,7 +34,7 @@
 .front .box:has(textarea:focus) { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 11%, transparent), var(--lift-2); }
 .front .box:has(textarea:focus)::after { border-color: color-mix(in oklab, var(--bot) 48%, var(--card-edge)); }
 .box > .images { margin: 2px 2px 0; cursor: default; }
-.box > .images img { min-width: 44px; min-height: var(--most); object-fit: cover; }
+.box > .images > span img { min-width: 44px; min-height: var(--most); object-fit: cover; }
 /* A picture held over the window */
 .box.dropping::after { border-color: var(--accent); }
 .drop {

@@ -68,6 +68,7 @@ ui-command-empty > span { display: grid; justify-items: center; gap: 12px; paddi
 .bot-menu button strong { font-size: 13.5px; font-weight: 550; letter-spacing: -.005em; }
 .bot-menu small { font-size: 12px; line-height: 16px; }
 .bot-menu small:not(.attention-label) { color: var(--quiet); }
+.bot-menu [aria-current] small:not(.attention-label, .at-work), .history button:focus-visible small { color: var(--tool); }
 .bot-menu small.at-work { color: var(--accent); }
 .bot-menu section { margin-top: 6px; }
 .bot-menu .heading { padding-left: 10px; border-radius: 6px; }

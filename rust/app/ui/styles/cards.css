@@ -6,7 +6,14 @@
   border: 1px solid var(--card-edge); border-radius: 18px; background: var(--card); box-shadow: var(--lift-2);
 }
 .approval:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.conversation > .approval { max-height: 62%; overflow-y: auto; scrollbar-width: none; }
+/* The answers scroll with the rest: nobody can say yes to a request before its end was in view. A shade says there's more. */
+.conversation > .approval {
+  max-height: 62%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field-edge) transparent;
+  background:
+    linear-gradient(transparent, var(--card) 60%) bottom / 100% 36px no-repeat local,
+    linear-gradient(transparent, light-dark(rgb(15 16 20 / .13), rgb(0 0 0 / .5))) bottom / 100% 18px no-repeat scroll,
+    var(--card);
+}
 .conversation > .approval > * { flex-shrink: 0; }
 
 /* The head: an icon, what kind of thing it is and what's asked. The icon is as tall as both lines. */
@@ -47,10 +54,6 @@
 /* Turning it down is on its own side, away from what lets it through. */
 .permission .answers > .deny { margin-right: auto; }
 .permission > small { margin-top: -5px; overflow-wrap: anywhere; white-space: pre-wrap; }
-/* The answers stay in reach when the card is taller than its place. */
-.conversation > .approval > .answers {
-  position: sticky; z-index: 1; bottom: -14px; margin: -8px -14px -14px; padding: 8px 14px 14px; background: linear-gradient(transparent, var(--card) 8px);
-}
 
 /* A field for the user's own words, or a secret */
 .secret input, .question .other {

@@ -479,6 +479,18 @@ function drive(steps, activity) {
         thread: row(".incoming:last-child .byline"),
       };
     }
+    if (window.demo.name === "request") {
+      const card = await wait(".approval.permission");
+      await settle();
+      const isShown = (element) => {
+        const { top, bottom } = card.getBoundingClientRect(), it = element.getBoundingClientRect();
+        return it.top >= top && it.bottom <= bottom;
+      };
+      const look = () => ({ command: isShown(card.querySelector(".input")), allow: isShown(card.querySelector(".default")) });
+      const start = look();
+      card.scrollTop = card.scrollHeight;
+      return { start, end: look(), usable: !document.querySelector(".conversation").inert };
+    }
     if (window.demo.name === "running-rounds") {
       const log = await wait('[role="log"]');
       return {
@@ -652,6 +664,13 @@ before(async () => {
           line(5, "news", view.bots[1].name, "A thread with the same name"),
         ] };
       }
+      if (open?.asks) {
+        demo.name = "request";
+        demo.open = open.panel;
+        demo.view = structuredClone(view);
+        demo.view.agents.approvals = [{ thread: "t", request: "r", title: "Potato", tool: "Bash", input: "rm -rf ~/Documents/old",
+          about: "Clears out what the last run left behind. ".repeat(open.asks), note: null, always: "Run commands that start with “rm”" }];
+      }
       if (open === "running-rounds") {
         const bots = structuredClone(view.bots);
         bots[0].rounds = [{ id: "other", name: "Other bot" }];
@@ -695,7 +714,7 @@ before(async () => {
       }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify({ view, open: open?.live ? null : open, ...demo })}</script>
+        <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks ? null : open, ...demo })}</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -832,6 +851,16 @@ test("an open slash menu follows skill changes and keeps the highlighted name un
     afterAdd: { rows: ["/potion", "/poteto-mode"], selected: "/poteto-mode" },
     afterRemove: "/potion", command: "/poteto-mode check this", sent: false,
   });
+});
+
+test("a permission can't be given before its command was in view", { skip }, async () => {
+  const { start, end } = await run({ open: { asks: 40 }, steps: [], width: 400 });
+  assert.deepEqual(start, { command: false, allow: false });
+  assert.deepEqual(end, { command: true, allow: true });
+});
+
+test("a bot's panel leaves room to answer next to it at the window's usual size", { skip }, async () => {
+  assert.equal((await run({ open: { asks: 1, panel: "rules" }, steps: [], width: 1040 })).usable, true);
 });
 
 test("idle bots stay still and reduced motion keeps every activity label", { skip }, async () => {

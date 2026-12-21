@@ -6,7 +6,6 @@ nav .list > .glide { z-index: -1; }
 nav .edge { width: 9px; right: -5px; touch-action: none; }
 nav .edge:is(:hover, :focus-visible, :active) { outline: none; background: linear-gradient(var(--accent) 0 0) center / 2px 100% no-repeat; }
 nav .list:has(.lifted), nav .list:has(.lifted) * { cursor: grabbing; }
-.dragged { left: clamp(6px, var(--x) + 12px, 100vw - 246px); }
 .dragged.ready { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (prefers-reduced-motion: no-preference) {
   nav .heading [aria-expanded] .icon { transition: transform var(--mid) var(--spring); }

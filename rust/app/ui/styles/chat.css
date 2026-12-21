@@ -1,6 +1,6 @@
 /* The conversation */
 
-.conversation { flex: 1; min-width: 0; margin-inline: auto; max-width: 776px; display: flex; flex-direction: column; }
+.conversation { isolation: isolate; flex: 1; min-width: 0; margin-inline: auto; max-width: 776px; display: flex; flex-direction: column; }
 .conversation[inert] { visibility: hidden; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Only for screen readers. */
@@ -122,9 +122,6 @@
 .round-run .tool-activity { margin: 6px 0 -4px -8px; }
 .current-tool { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 18px; color: var(--tool); }
 .round-run.needs-attention { --result: var(--question); }
-.round-pill { display: inline-flex; align-items: center; padding: 0 8px; border-radius: 9px; font-size: 11.5px; font-weight: 550; line-height: 18px; white-space: nowrap; }
-.round-pill.running { color: var(--accent); background: var(--selected); }
-.round-pill.attention { color: var(--question); background: color-mix(in oklab, var(--question) 12%, transparent); }
 .attention-label { display: block; font-size: 11.5px; line-height: 15px; color: var(--accent); }
 .attention-label::first-letter { text-transform: uppercase; }
 .attention-label[data-kind="finished"] { color: var(--finished); }
@@ -211,10 +208,10 @@
 .image-count { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--quiet); }
 .images { max-width: 100%; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
 .images > span { position: relative; flex: none; }
-.images button:not(.remove) { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 14px; background: var(--hover); }
-.images.small button:not(.remove) { min-height: var(--most); border-radius: 10px; }
-.images button:not(.remove)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--card-edge); }
-.images button:not(.remove):focus-visible { outline-offset: -2px; }
+.images > span > button:not(.remove) { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 14px; background: var(--hover); }
+.images.small > span > button:not(.remove) { min-height: var(--most); border-radius: 10px; }
+.images > span > button:not(.remove)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--card-edge); }
+.images > span > button:not(.remove):focus-visible { outline-offset: -2px; }
 .remove { position: absolute; top: 3px; right: 3px; border-radius: 50%; color: rgb(15 16 20 / .82); --mark: #fff; }
 .remove .icon { width: 20px; height: 20px; }
 .remove:hover:enabled { color: #000; }

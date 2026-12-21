@@ -10,7 +10,7 @@
   padding: var(--inset); padding-left: max(var(--nav), var(--inset));
 }
 .mac .window { --inset: 6px; --bar: 48px; }
-.window.split { --bot-panel-width: min(clamp(410px, 34vw, 480px), var(--room) - 400px); }
+.window.split { --bot-panel-width: min(clamp(410px, 34vw, 480px), var(--room) - 380px); }
 .with-sidebar { --nav: min(var(--sidebar, 236px), max(176px, 100vw - 406px)); }
 .window::before {
   content: ""; position: absolute; inset: var(--inset); left: max(var(--nav), var(--inset)); pointer-events: none;
@@ -108,7 +108,7 @@ nav .leaving { padding-bottom: 44px; }
 .take-out { position: relative; flex: none; display: grid; align-items: center; height: 38px; margin-top: -38px; padding: 0 10px; border: 1.5px dashed var(--quiet); border-radius: 10px; font-size: 12px; text-align: center; color: var(--side-text); background: var(--shell); }
 .take-out span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 nav .take-out.target { border-color: var(--accent); background: var(--selected); }
-.dragged { position: fixed; z-index: 3; left: calc(var(--x) + 12px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 7px 13px 7px 8px; border-radius: 12px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3); rotate: -1.5deg; }
+.dragged { position: fixed; z-index: 3; left: clamp(6px, var(--x) + 12px, 100vw - 246px); top: min(var(--y) + 10px, 100vh - 52px); display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 7px 13px 7px 8px; border-radius: 12px; pointer-events: none; background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3); rotate: -1.5deg; }
 .dragged .faces { flex: none; display: flex; }
 .dragged .faces > .face + .face { margin-left: -18px; z-index: -1; }
 .dragged .faces > .face:nth-child(3) { z-index: -2; }

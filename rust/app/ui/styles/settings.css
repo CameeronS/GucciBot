@@ -64,11 +64,11 @@
 
 @media (prefers-reduced-motion: no-preference) {
   /* What a setting opened comes from under it. */
-  .settings-card :is(.credentials, .provider-error, .playback-note), .env-pair-card, .settings .row.trouble, .settings .row.command { animation: unfold var(--mid) var(--out); }
+  .settings-card :is(.credentials, .provider-error, .playback-note), .env-pair-card, .settings .row.trouble, .settings .row.command { animation: unveil var(--mid) var(--out); }
   .env-pair-code { animation: bloom var(--slow) var(--bounce); }
   .copies[data-copied] .icon, .bundle-export .connected .icon { animation: reward var(--slow) var(--bounce); }
   .bundle-export .connected { animation: fade var(--mid) var(--out); }
   .recorder { transition: background-color var(--fast), box-shadow var(--fast); }
-  @keyframes unfold { from { opacity: 0; translate: 0 -6px; } }
+  @keyframes unveil { from { opacity: 0; translate: 0 -6px; } }
   @keyframes reward { from { scale: .4; } }
 }
