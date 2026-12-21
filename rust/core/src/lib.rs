@@ -12,6 +12,7 @@ pub mod connection;
 pub mod deletion;
 #[cfg(feature = "direct")]
 pub mod direct;
+pub mod environments;
 pub mod error;
 pub mod handoff;
 pub mod label;
@@ -24,6 +25,7 @@ pub mod permissions;
 pub mod place;
 pub mod provider;
 pub mod question;
+pub mod remote;
 pub mod replies;
 pub mod roster;
 pub mod rounds;
