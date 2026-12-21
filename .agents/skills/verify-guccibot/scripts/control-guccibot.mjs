@@ -534,6 +534,8 @@ function applyAct(state, act) {
               name: act.name,
               source: act.source,
               threads: act.threads ?? "none",
+              runIn: act.runIn ?? "chat",
+              access: act.access ?? null,
               minutes: act.minutes,
               vault: act.vault ?? null,
               runner: act.source?.task ? runner : null,
@@ -545,6 +547,8 @@ function applyAct(state, act) {
             name: act.name,
             source: act.source,
             threads: act.threads ?? "none",
+            runIn: act.runIn ?? "chat",
+            access: act.access ?? null,
             minutes: act.minutes,
             paused: false,
             next: Date.now() + act.minutes * 60_000,
@@ -802,7 +806,10 @@ async function runDaemon(flags) {
       req.on("end", () => {
         try {
           const { command, args } = JSON.parse(raw || "{}");
-          recordAction({ command, args });
+          const recordedArgs = command === "save_secret" || command === "answer_secret"
+            ? { bot: args.bot, name: args.name }
+            : args;
+          recordAction({ command, args: recordedArgs });
           let result = null;
           switch (command) {
             case "view":
@@ -1712,7 +1719,7 @@ async function cmdState(flags) {
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
     historyByBot: Object.fromEntries(state.view.bots.map((b) => [b.id, { thread: b.thread, autoChats: b.autoChats, archivedChats: b.archivedChats }])),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
-    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes }))])),
+    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes, runIn: r.runIn ?? "chat" }))])),
     connectUrl: state.view.connectUrl ?? null,
     environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs })),
     homeByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.home ?? null])),
