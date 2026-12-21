@@ -485,6 +485,25 @@ fn a_current_model_is_preferred() {
 }
 
 #[test]
+fn the_newest_sonnet_is_preferred() {
+    let claude = |slug: &str, is_legacy| BrainModel {
+        provider: "claudeAgent".into(),
+        provider_name: "Claude".into(),
+        slug: slug.into(),
+        name: slug.into(),
+        is_legacy,
+        fast_option: None,
+    };
+    let old = claude("claude-sonnet-5-5", true);
+    let updated = [claude("claude-opus-5-6", false), claude("claude-sonnet-5-6", false), old.clone()];
+    let outdated = [claude("claude-fable-5-2", false), old];
+    let pick = |models: &[BrainModel], saved| BrainModel::preferred(models, saved).unwrap().slug.clone();
+    assert_eq!(pick(&updated, None), "claude-sonnet-5-6");
+    assert_eq!(pick(&updated, Some("claudeAgent/claude-sonnet-5-5")), "claude-sonnet-5-5", "a choice is kept");
+    assert_eq!(pick(&outdated, None), "claude-sonnet-5-5");
+}
+
+#[test]
 fn overview_says_what_is_running_where() {
     let thread = |title: &str, status: &str, waiting: bool| -> overview::Thread {
         decoded(json!({
