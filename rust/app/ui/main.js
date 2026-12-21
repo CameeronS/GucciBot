@@ -12,12 +12,11 @@ import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
 import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
-import { Copy, hasMarkdown, Markdown } from "./markdown.js";
+import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
 import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
-import { Tagged } from "./tags.js";
 import { SecretCard } from "./vault.js";
 
 const narrow = matchMedia("(max-width: 540.9px)");
@@ -345,6 +344,12 @@ function Transcript({ view, bot, working, rounds }) {
   const place = useRef();
   const [stick] = useState(() => createStickToBottom({ threshold: 12 }));
   const [position, setPosition] = useState(stick.get());
+  // Expanding Markdown or resizing a window can grow the log without a new message.
+  const lastId = view.lines.at(-1)?.id;
+  const seen = useRef(lastId);
+  useLayoutEffect(() => {
+    if (position.atBottom) seen.current = lastId;
+  }, [position.atBottom, lastId]);
   useLayoutEffect(() => {
     const unsubscribe = stick.subscribe(() => setPosition(stick.get()));
     const disconnect = stick.connect(place.current);
@@ -382,24 +387,12 @@ function Transcript({ view, bot, working, rounds }) {
       })}
     </div>
     </div>
-    ${!position.atBottom && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />${position.unseen ? "New messages" : "Jump to latest"}</button>`}
+    ${!position.atBottom && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />${position.unseen && seen.current !== lastId ? "New messages" : "Jump to latest"}</button>`}
   </div>`;
 }
 
 const Working = ({ bot, label }) => html`
   <div class="working" role="status"><${Face} bot=${bot} size=${29} still lit /><span>${label}</span></div>`;
-
-function Fold({ children, pause }) {
-  const body = useRef();
-  const [tall, setTall] = useState(false), [open, setOpen] = useState(false);
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(() => setTall(body.current.offsetHeight > 180));
-    observer.observe(body.current);
-    return () => observer.disconnect();
-  }, []);
-  return html`<div class=${tall && !open ? "folded" : ""}><div ref=${body}>${children}</div></div>
-    ${tall && html`<button class="more" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>${open ? "Show less" : "Show more"}</button>`}`;
-}
 
 function Line({ line, previous, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
@@ -442,10 +435,8 @@ function Line({ line, previous, pause, bot, bots }) {
         <${Icon} name=${open ? "down" : "chevron"} size=${14} />
         <span>${open ? "Hide message" : line.text}</span>
       </button>`}
-      ${sent ? open && html`<${Markdown} text=${line.text} />` : line.text && html`<${Fold} pause=${pause}>
-        ${mine ? (hasMarkdown(line.text) ? html`<${Markdown} text=${line.text} bots=${bots} />` : html`<p><${Tagged} text=${line.text} bots=${bots} /></p>`)
-          : type === "found" || received ? html`<p class="selectable">${text}</p>` : html`<${Markdown} text=${line.text} />`}
-      <//>`}
+      ${text && (!sent || open) && html`<${MessageBody} text=${text} bots=${mine ? bots : null}
+        plain=${type === "found" || !!received} sent=${sent} pause=${pause} />`}
       <div class="message-tools">
         ${same && stamp}
         ${text && html`<${Copy} text=${text} />`}
