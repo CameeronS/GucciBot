@@ -139,7 +139,8 @@ impl Profile {
     }
 
     pub fn appearance(&self) -> Appearance {
-        Appearance { shape: self.shape.unwrap_or(self.color) % SHAPES, color: self.color % COLORS }
+        let color = self.color % COLORS;
+        Appearance { shape: self.shape.map_or(SHAPE_FOR[color], |shape| shape % SHAPES), color }
     }
 
     pub fn choose_appearance(&mut self, appearance: Appearance) {
@@ -155,8 +156,10 @@ pub struct Appearance {
     pub color: usize,
 }
 
-pub const COLORS: usize = 10;
-pub const SHAPES: usize = 8;
+pub const COLORS: usize = 13;
+pub const SHAPES: usize = 12;
+/// The shape whose artwork each color comes from, for a bot that never got a shape.
+pub const SHAPE_FOR: [usize; COLORS] = [3, 8, 1, 7, 10, 11, 9, 4, 5, 3, 0, 2, 6];
 /// Every computer's first bot has this id, so the first bots of the user's computers are one bot to syncing.
 pub const FIRST_ID: &str = "first";
 /// The first bot's name until the user names it.

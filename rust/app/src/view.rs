@@ -1292,7 +1292,7 @@ mod tests {
         let saved = json!({"id":"first", "name":"Max", "job":"", "voice":"Alfie", "color":4});
         let mut bot: Profile = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(json!(bot), saved);
-        assert_eq!(bot.appearance(), Appearance { shape: 4, color: 4 });
+        assert_eq!(bot.appearance(), Appearance { shape: 10, color: 4 });
 
         let mut make = json!({"do":"make", "name":"Max", "job":"", "voice":""});
         assert!(matches!(serde_json::from_value(make.clone()), Ok(Act::Make { appearance: None, .. })));

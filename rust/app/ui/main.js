@@ -5,7 +5,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, answerQuestion, checkUpdate, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
-import { Face, FaceLight, nextAppearance, Portrait, useTint } from "./face.js";
+import { Face, nextAppearance, Portrait, useTint } from "./face.js";
 import { ChatHistory } from "./history.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
@@ -175,7 +175,6 @@ function Main({ view: now, open }) {
 
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
-      <${FaceLight} />
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onPalette=${() => setPalette(true)}
         onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}

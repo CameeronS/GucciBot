@@ -57,6 +57,25 @@ function drive(steps, activity) {
       await click('button[aria-label="New Chat"]');
       return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
     }
+    if (steps?.[0] === "look") {
+      const seen = async () => {
+        await settle();
+        const bodies = [...document.querySelectorAll(".appearance .shapes img, .stage .portrait img")];
+        while (bodies.some((body) => !body.complete)) await settle();
+        return {
+          bodies: new Set(bodies.filter((body) => body.naturalWidth).map((body) => body.getAttribute("src"))).size,
+          colors: [...new Set(bodies.map((body) => /-(\d+)\.webp$/.exec(body.src)[1]))],
+          portrait: document.querySelector(".stage .portrait img").getAttribute("src"),
+          eyes: document.querySelectorAll(".stage .portrait .eye").length,
+        };
+      };
+      await wait(".stage .portrait");
+      const start = await seen();
+      (await wait('input[aria-label="Lime"]')).click();
+      const lime = await seen();
+      (await wait('input[aria-label="Luna"]')).click();
+      return { start, lime, luna: await seen(), colors: document.querySelectorAll(".swatches input").length };
+    }
     if (steps?.[0] === "search") {
       const actions = [];
       console.log = (name, data) => actions.push({ name, data });
@@ -734,7 +753,8 @@ async function run({ open = null, steps, width = 900, activity, runner, reduced 
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
-    "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width},700`,
+    // On Windows the size includes the window's borders.
+    "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width + (process.platform === "win32" ? 16 : 0)},700`,
     ...(reduced ? ["--force-prefers-reduced-motion"] : []),
     "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
@@ -755,6 +775,16 @@ test("profile searches by provider and voice, and Escape discards a pending choi
     { name: "chooseModel", data: { id: "codex/gpt-6.1-terra" } },
     { name: "chooseVoice", data: { name: "Zoey" } },
   ]);
+});
+
+test("a new bot starts as its own artwork, and picking a color or a shape changes the pictures of all of them", { skip }, async () => {
+  // The bots here have a shape and a color of their own already, so it gets the next shape whose color is free.
+  assert.deepEqual(await run({ open: "newBot", steps: ["look"], width: 1040 }), {
+    start: { bodies: 12, colors: ["3"], portrait: "faces/7-3.webp", eyes: 2 },
+    lime: { bodies: 12, colors: ["12"], portrait: "faces/7-12.webp", eyes: 2 },
+    luna: { bodies: 12, colors: ["12"], portrait: "faces/11-12.webp", eyes: 2 },
+    colors: 13,
+  });
 });
 
 test("the composer drafts a quoted weekly project request in one undoable edit", { skip }, async () => {

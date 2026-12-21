@@ -560,9 +560,10 @@ over T3 Code's links between machines, every two minutes and soon after a change
 
 Name, job, rules, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
 teams themselves. The image is at most 256 pixels.
-The web views and native icons use the same eight shapes and ten colors from `app/ui/faces.json`.
+The web views and native icons use the same twelve shapes and thirteen colors: `app/look/faces.mjs` makes their bodies in
+`app/ui/faces` from the SeaGlass artwork, and the eyes are drawn over them from `app/ui/faces.json`.
 GucciBot's own icon is the `app` face there, in the first color.
-Older profiles without a shape get one based on their color. Each part keeps the latest
+Older profiles without a shape get the one their color comes from. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
 same name: the younger one gets a number. The bot the user is talking to stays each computer's own, and so do

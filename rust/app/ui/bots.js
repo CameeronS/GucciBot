@@ -486,7 +486,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
           <strong>${tidy(name) || "Your new bot"}</strong>
           <span>${job.trim() || "Pick a look, a name and a job"}</span>
         </div>
-        <${Appearance} bot=${appearance} size=${wide ? 32 : 25} onChange=${onChange} />
+        <${Appearance} bot=${appearance} size=${wide ? 38 : 30} onChange=${onChange} />
       </div>
       <div class="about-bot">
         <label class="entry">Name

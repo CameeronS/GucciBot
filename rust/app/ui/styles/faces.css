@@ -1,35 +1,52 @@
 .face { position: relative; flex: none; display: block; }
-.face > * { position: relative; display: block; width: 100%; height: 100%; }
-.face .eyes, .face .mouth { transform-box: fill-box; transform-origin: center; }
+.face .figure { position: relative; display: block; width: 100%; height: 100%; }
+.face .figure > :is(img, span), .face .eyes { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Light that passes over the glass now and then. */
+.face .shine { overflow: hidden; mask-size: 100% 100%; }
+.face .shine > span { position: absolute; inset: -30% 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .5) 48%, rgb(255 255 255 / .16) 58%, transparent 66%); transform: translateX(-110%); }
+.face .eyes, .face .expression { isolation: isolate; transform-origin: var(--eyes); }
+.face .eye, .face .mouth {
+  position: absolute; aspect-ratio: 1; border-radius: 50%; translate: -50% -50%;
+  background: radial-gradient(58% 58% at 47% 55%, #020203, #060506 62%, #121113 81%, #030307 90%, #565461);
+}
+.face .eye::before { content: ""; position: absolute; z-index: -1; inset: -10% -14% -18%; border-radius: 50%; background: radial-gradient(closest-side, rgb(0 0 0 / .42) 72%, transparent); }
+.face .eye::after { content: ""; position: absolute; left: 18%; top: 16%; width: 26%; height: 19%; border-radius: 50%; rotate: -38deg; background: linear-gradient(#fff, #fffcfa 60%, #bdbabc); }
+.face .mouth { aspect-ratio: 1.25; border-radius: 42% 42% 50% 50%; background: radial-gradient(70% 46% at 50% 100%, #ff6b81, #b3263f 70%, transparent 72%), #09080a; }
 .face.asleep { filter: saturate(.35); }
-.face.asleep .eyes { transform: scaleY(.2); }
-.face.listening .eyes { transform: scaleY(1.15); }
-.face.thinking .expression { transform: translateY(-4px); }
-.face.listening:has(img)::before { content: ""; position: absolute; inset: 0; border-radius: 30%; background: var(--color); opacity: .35; }
+.face.asleep .eyes { transform: scaleY(.16); }
+.face.asleep .eye::after { opacity: 0; }
+.face.listening .eyes { transform: scale(1.1); }
+.face.thinking .expression { transform: translateY(-4%); }
+.face.listening:has(> img)::before { content: ""; position: absolute; inset: 0; border-radius: 30%; background: var(--color); opacity: .35; }
 @media (prefers-reduced-motion: no-preference) {
-  .face.animated.listening > * { transform: scale(calc(1 + .07 * var(--level, 0))); transition: transform .1s ease-out; }
-  .face.animated.thinking .expression { animation: look 1.4s ease-in-out alternate infinite; }
-  .face.animated.thinking img { animation: tilt 1.4s ease-in-out alternate infinite; }
-  .face.animated.speaking > * { animation: nod .42s ease-in-out alternate infinite; }
-  .face.animated.speaking .mouth, [data-activity="speaking"] .mouth { animation: talk .16s ease-in-out alternate infinite; }
-  @keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.12); } }
-  @keyframes look { from { transform: translate(-5px, -4px); } to { transform: translate(5px, -4px); } }
-  @keyframes tilt { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
-  @keyframes nod { to { transform: scale(1.05); } }
-  @keyframes talk { from { transform: scaleY(.35); } to { transform: scaleY(1.35); } }
+  .face .eyes { transition: transform var(--mid) var(--out); }
+  .face.animated.awake .figure { transform-origin: 50% 90%; animation: settle 4.4s ease-in-out infinite; }
+  .face.animated.awake .expression { animation: glance 11s cubic-bezier(.4,0,.2,1) infinite; }
+  .face.animated.awake .eyes, .face.animated.thinking .eyes { animation: blink 4.9s ease-in-out infinite; }
+  .face.animated.listening .figure { transform: scale(calc(1 + .09 * var(--level, 0)), calc(1 + .05 * var(--level, 0))); transition: transform .1s ease-out; }
+  .face.animated.thinking .expression { animation: look 1.6s ease-in-out alternate infinite; }
+  .face.animated.thinking .figure { transform-origin: 50% 80%; animation: tilt 1.6s ease-in-out alternate infinite; }
+  .face.animated.speaking .figure { transform-origin: 50% 90%; animation: nod .42s ease-in-out alternate infinite; }
+  .face.animated.speaking .mouth, [data-activity="speaking"] .mouth { animation: talk .17s ease-in-out alternate infinite; }
+  @keyframes settle { 50% { transform: scale(1.022,.978); } }
+  @keyframes glance {
+    0%, 34%, 52%, 76%, 90%, 100% { transform: none; }
+    38%, 48% { transform: translate(-5%,-1%) scaleX(.96); }
+    80%, 87% { transform: translate(4.5%,-3%) scaleX(.96); }
+  }
+  @keyframes blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.16); } }
+  @keyframes look { from { transform: translate(-5%, -4%); } to { transform: translate(5%, -4%); } }
+  @keyframes tilt { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+  @keyframes nod { to { transform: scale(1.03,.965); } }
+  @keyframes talk { from { transform: scale(1.1,.3); } to { transform: scale(.92,1.2); } }
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* Rasterize the moving layers at double size so the smile stays sharp during turns. */
-  :is([data-activity], .portrait:has(~ .appearance)) .face > svg {
-    position: absolute; right: 0; bottom: 0; width: 200%; height: 200%; transform: scale(.5); transform-origin: bottom right;
-  }
   [data-activity] .face { transform-origin: 50% 70%; }
-  [data-activity] .expression, .appearance .expression, .portrait .expression { transform-origin: 50px 0; }
-  [data-activity] .face, [data-activity] .expression, [data-activity] .shine {
+  [data-activity] .face, [data-activity] .expression {
     animation: var(--move) var(--period) cubic-bezier(.42,0,.24,1) var(--offset, 0s) infinite;
   }
   [data-activity] .expression { --move: var(--gaze); }
-  [data-activity] .shine { --move: glimmer; }
+  [data-activity] .shine > span { animation: gleam 3.8s ease-in-out var(--offset, 0s) infinite; }
   [data-activity] .eyes { animation: blink 4.3s ease-in-out var(--offset, 0s) infinite; }
   [data-activity]:nth-child(2n) { --offset: -.87s; }
   [data-activity]:nth-child(3n) { --offset: -2.1s; }
@@ -44,14 +61,11 @@
     63%, 76% { transform: perspective(100px) translateY(-1px) rotate(6deg) rotateY(15deg); }
   }
   @keyframes scan {
-    12%, 34% { transform: translate(-8px,-5px) scaleX(.93); }
-    44% { transform: translateY(3px); }
-    56%, 74% { transform: translate(8px,-4px) scaleX(.94); }
+    12%, 34% { transform: translate(-5.4%,-3.4%) scaleX(.93); }
+    44% { transform: translateY(2%); }
+    56%, 74% { transform: translate(5.4%,-2.7%) scaleX(.94); }
   }
-  @keyframes glimmer {
-    20% { transform: translate(2px,1px); opacity: .53; }
-    65% { transform: translate(-2px,1px); opacity: .24; }
-  }
+  @keyframes gleam { 0%, 25% { transform: translateX(-110%); } 70%, 100% { transform: translateX(110%); } }
   @keyframes tap {
     12%, 62% { transform: translateY(.7px) scale(1.035,.95); }
     25% { transform: perspective(100px) translateY(-1px) rotate(-4deg) rotateY(-11deg); }
@@ -60,9 +74,9 @@
     75% { transform: perspective(100px) translateY(-1px) rotate(4deg) rotateY(11deg); }
   }
   @keyframes read {
-    0%, 100% { transform: translateY(4px); }
-    23% { transform: translate(-6px,6px) scale(.96,.91); }
-    70% { transform: translate(6px,6px) scale(.96,.91); }
+    0%, 100% { transform: translateY(2.7%); }
+    23% { transform: translate(-4.1%,4.1%) scale(.96,.91); }
+    70% { transform: translate(4.1%,4.1%) scale(.96,.91); }
   }
   @keyframes bob {
     22% { transform: perspective(100px) translate(1px,-1px) rotate(8deg) rotateY(17deg); }
@@ -70,10 +84,10 @@
     71% { transform: perspective(100px) translate(-1px,-2px) rotate(-7deg) rotateY(-17deg); }
   }
   @keyframes follow {
-    0%, 100% { transform: translateY(-5px); }
-    23% { transform: translateX(8px) scaleX(.93); }
-    45% { transform: translateY(5px); }
-    67% { transform: translateX(-8px) scaleX(.93); }
+    0%, 100% { transform: translateY(-3.4%); }
+    23% { transform: translateX(5.4%) scaleX(.93); }
+    45% { transform: translateY(3.4%); }
+    67% { transform: translateX(-5.4%) scaleX(.93); }
   }
   @keyframes perk {
     5%, 22% { transform: scale(1.05,.93); }
@@ -82,8 +96,8 @@
     68%, 100% { transform: none; }
   }
   @keyframes peek {
-    12% { transform: translateY(-6px); }
-    30%, 52% { transform: translate(7px,-4px) scale(.97,1.1); }
+    12% { transform: translateY(-4.1%); }
+    30%, 52% { transform: translate(4.8%,-2.7%) scale(.97,1.1); }
     65%, 100% { transform: none; }
   }
   @keyframes speak {
@@ -92,8 +106,8 @@
     52% { transform: translateY(-1.5px) rotate(3deg) scale(1.055); }
   }
   @keyframes address {
-    18%, 70% { transform: translate(-3px,-2px); }
-    50% { transform: translate(4px,1px); }
+    18%, 70% { transform: translate(-2%,-1.4%); }
+    50% { transform: translate(2.7%,0.7%); }
   }
   [data-activity="working"] .bot-activity svg { animation: spin 1.1s linear infinite; }
   [data-activity="round"] .bot-activity svg { animation: spin 2.8s cubic-bezier(.5,.2,.3,.85) infinite; }
@@ -115,12 +129,12 @@
 .appearance label, .appearance label > span { display: grid; place-items: center; position: relative; }
 .appearance input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .appearance label > span { pointer-events: none; }
-.swatches, .shapes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.swatches { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.shapes { display: grid; grid-template-columns: repeat(6, 1fr); row-gap: 6px; }
 .swatches label { height: 28px; }
 .swatches span { border-radius: 50%; width: 18px; height: 18px; background: var(--color); box-shadow: inset 0 0 0 1px light-dark(rgb(15 16 20 / .08), rgb(255 255 255 / .12)); }
 .swatches input:checked + span { outline: 2px solid var(--color); outline-offset: 2px; }
-.shapes label { height: 36px; }
-.shapes label > span { width: 34px; height: 34px; border-radius: 10px; }
+.shapes label > span { width: calc(var(--face) + 10px); max-width: 100%; aspect-ratio: 1; border-radius: 12px; }
 .shapes label:hover > span { background: var(--hover); }
 .shapes input:checked + span { background: var(--push); box-shadow: 0 0 0 2px var(--color), var(--lift-2); }
 .appearance input:focus-visible + span { box-shadow: 0 0 0 2px var(--color), 0 0 0 5px var(--ring); }
@@ -133,20 +147,20 @@
   .appearance label:active > span { scale: .92; transition-duration: 60ms; }
   /* Each shape looks toward the middle of the row. */
   .shapes label { --turn: 1; }
-  .shapes label:nth-child(n+5) { --turn: -1; }
-  .shapes :is(.face, .expression, .shine) { transition: transform var(--slow) var(--bounce), opacity var(--mid); }
+  .shapes label:nth-child(6n+4), .shapes label:nth-child(6n+5), .shapes label:nth-child(6n) { --turn: -1; }
+  .shapes :is(.face, .expression) { transition: transform var(--slow) var(--bounce); }
   .shapes label:is(:hover, :has(:focus-visible)) .face {
     transform: perspective(90px) rotate(calc(-7deg * var(--turn))) rotateY(calc(18deg * var(--turn))) scale(1.13);
   }
-  .shapes label:is(:hover, :has(:focus-visible)) .expression { transform: translate(calc(8px * var(--turn)), -5px) scaleX(.92); }
-  .shapes label:is(:hover, :has(:focus-visible)) .shine { transform: translate(calc(-2px * var(--turn)), 1px); opacity: .6; }
-  .shapes input:checked + span svg { animation: hop .54s cubic-bezier(.32,0,.24,1); }
+  .shapes label:is(:hover, :has(:focus-visible)) .expression { transform: translate(calc(5% * var(--turn)), -3%) scaleX(.95); }
+  .shapes label:is(:hover, :has(:focus-visible)) .shine > span { transform: translateX(110%); transition: transform .8s var(--out); }
+  .shapes input:checked + span .figure { animation: hop .54s cubic-bezier(.32,0,.24,1); }
   .swatches input:checked + span { animation: pick var(--slow) var(--bounce); }
   /* The bot hops into its new look. */
   .portrait:has(~ .appearance) { --arrival: .66s cubic-bezier(.32,0,.24,1); }
   .portrait:has(~ .appearance) .face { animation: hop var(--arrival); transform-origin: 50% 80%; }
   .portrait:has(~ .appearance) .expression { animation: greet var(--arrival); }
-  .portrait:has(~ .appearance) .shine { animation: glimmer var(--arrival); }
+  .portrait:has(~ .appearance) .shine > span { animation: gleam 1.1s ease-in-out; }
   .portrait:has(~ .appearance) .eyes { animation: wink var(--arrival); }
   .portrait:has(~ .appearance) > svg { animation: sparkle var(--arrival); }
   .portrait:has(~ .appearance)::after { animation: shadow var(--arrival); }
@@ -158,11 +172,11 @@
     82% { transform: translateY(-2%) rotate(-1deg) scale(.99,1.02); }
   }
   @keyframes greet {
-    14% { transform: translateY(4px); }
-    35% { transform: translate(-9px,-5px) scaleX(.9); }
-    64% { transform: translate(4px,2px); }
+    14% { transform: translateY(2.7%); }
+    35% { transform: translate(-6.1%,-3.4%) scaleX(.9); }
+    64% { transform: translate(2.7%,1.4%); }
   }
-  @keyframes wink { 0%, 32%, 65%, 100% { transform: none; } 48% { transform: scaleY(.14); } }
+  @keyframes wink { 0%, 32%, 65%, 100% { transform: none; } 48% { transform: scaleY(.16); } }
   @keyframes sparkle {
     12% { transform: translateX(-50%) scale(.83); opacity: .24; }
     52% { transform: translateX(-50%) scale(1.12) rotate(5deg); opacity: 1; }
