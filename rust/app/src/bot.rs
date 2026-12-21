@@ -61,6 +61,7 @@ use guccibot_core::{
     connection::T3Connection,
     environments::Environment,
     label::{self, Label},
+    notes::Note,
     orders::ThreadRef,
     overview::{Contact, Overview},
     pending::Pending,
@@ -387,6 +388,15 @@ impl Bot {
         if let Some(path) = folder.to_str().map(str::to_owned) {
             self.run(move |bots| bots.add_bot_folder(&id, path));
         }
+    }
+
+    pub(crate) async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
+        let (send, receive) = oneshot::channel();
+        self.run(move |bots| {
+            let found = bots.now().view.roster.get(&id).is_some().then(|| bots.notes_of(&id));
+            _ = send.send(found);
+        });
+        receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into())
     }
 
     /// Signs in to Gmail with the client in this file, which Google gave the user.
@@ -1411,6 +1421,7 @@ impl Bots {
             Act::ChooseReasoning { reasoning } => self.choose_reasoning(reasoning),
             Act::AddBotFolder { id, folder } => self.add_bot_folder(&id, folder),
             Act::RemoveBotFolder { id, folder } => self.remove_bot_folder(&id, &folder),
+            Act::RemoveNote { bot, note } => self.remove_note(&bot, &note),
             Act::ChooseVoice { name } => self.choose_voice(name),
             Act::PreviewVoice => self.preview_voice(),
             Act::PauseHotkey => self.pause_hotkey(),

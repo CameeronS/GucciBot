@@ -1115,6 +1115,10 @@ pub enum Act {
         id: String,
         folder: String,
     },
+    RemoveNote {
+        bot: String,
+        note: String,
+    },
     ChooseVoice {
         name: String,
     },
@@ -1645,5 +1649,14 @@ mod tests {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
         assert_eq!(read(json!({"do": "importBundle", "json": "{}"})), Act::ImportBundle { json: "{}".into() });
         assert_eq!(read(json!({"do": "exportBundle", "id": "first"})), Act::ExportBundle { id: "first".into() });
+    }
+
+    #[test]
+    fn remove_note_action_deserializes() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        assert_eq!(
+            read(json!({"do": "removeNote", "bot": "first", "note": "note-1"})),
+            Act::RemoveNote { bot: "first".into(), note: "note-1".into() }
+        );
     }
 }
