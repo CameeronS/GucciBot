@@ -219,7 +219,8 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       ${appearance ? html`
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
       ` : html`
-          <button class="picker" ref=${picker} aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
+          <button class="picker" ref=${picker} data-activity=${view.mood === "awake" && bot.activity === "round" ? "round" : null}
+            aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
             <${Face} bot=${bot} mood=${view.mood} size=${28} live />
             <span class=${`who ${isUnderName ? "fixed" : ""}`}>
               <strong><${Middle} text=${bot.name} shrinks /></strong>
@@ -260,7 +261,10 @@ function useOpened(view) {
 function Messages({ view: latest }) {
   const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
   const working = view.phase.is === "thinking" && !view.draft.isSending && bot.activity !== "waiting";
-  if (view.lines.length || view.earlier || working) return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} />`;
+  const rounds = (bot.rounds ?? []).filter((round) => view.runningRounds?.includes(round.id));
+  if (view.lines.length || view.earlier || working || rounds.length) {
+    return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} rounds=${rounds} />`;
+  }
   if (view.isOpening) return html`<div class="opening" role="status">Opening chat…</div>`;
   return html`<${Welcome} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} />`;
 }
@@ -299,7 +303,7 @@ function readingPosition(node) {
   return line && { line, offset: line.offsetTop - top };
 }
 
-function Transcript({ view, bot, working }) {
+function Transcript({ view, bot, working, rounds }) {
   const place = useRef(), anchor = useRef(null), top = useRef(0);
   const [away, setAway] = useState(false);
   const scroll = () => {
@@ -338,13 +342,24 @@ function Transcript({ view, bot, working }) {
         ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
       </button>`}
       ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]?.kind.type} pause=${pause} bot=${bot} bots=${view.bots} />`)}
-      ${working && html`
-        <div class="working" role="status"><${Face} bot=${bot} size=${29} still lit /><span>${view.currentStep || "Working…"}</span></div>`}
+      ${working && html`<${Working} bot=${bot} label=${view.currentStep || "Working…"} />`}
+      ${rounds.map(({ id, name }) => {
+        const steps = view.roundActivity?.[id] ?? [];
+        const current = steps.findLast((step) => step.status === "running");
+        const label = `Running round · ${name}` + (current ? ` · ${tools[current.tool]}` : "");
+        return html`<div key=${id}>
+          <${Working} bot=${bot} label=${label} />
+          ${steps.length > 0 && html`<${Activity} steps=${steps} pause=${pause} />`}
+        </div>`;
+      })}
     </div>
     </div>
     ${away && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />Jump to latest</button>`}
   </div>`;
 }
+
+const Working = ({ bot, label }) => html`
+  <div class="working" role="status"><${Face} bot=${bot} size=${29} still lit /><span>${label}</span></div>`;
 
 function Fold({ children, pause }) {
   const body = useRef();

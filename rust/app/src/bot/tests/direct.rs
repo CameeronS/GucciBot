@@ -1289,12 +1289,18 @@ async fn a_saved_skill_asks_in_chat_and_when_its_hourly_round_comes_due() {
 
     let view = world.wait("scheduled approval", |v| !v.agents.approvals.is_empty()).await;
     assert!(view.running_rounds.contains(&round.id));
+    let steps = &json!(view)["roundActivity"][&round.id];
+    assert_eq!(steps[0]["tool"], "command");
+    assert_eq!(steps[0]["status"], "running");
     let asked = &view.agents.approvals[0];
     assert_eq!(asked.note.as_deref(), Some(PUBLISHES));
     assert_ne!(asked.thread, chat.thread);
     assert!(answered(&world, "allow").is_empty());
     decide(&world, asked, Answer::Deny);
-    world.wait("scheduled report", |v| !v.roster.current().rounds[0].result.is_empty() && v.running_rounds.is_empty()).await;
+    let view =
+        world.wait("scheduled report", |v| !v.roster.current().rounds[0].result.is_empty() && v.running_rounds.is_empty()).await;
+    assert!(view.round_activity.is_empty());
+    assert_eq!(view.lines.iter().filter(|line| matches!(line.kind, Kind::News(_))).count(), 1);
     assert_eq!(answered(&world, "deny").len(), 2);
 }
 
@@ -2060,6 +2066,8 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     let view = world.wait("report", |v| !v.round_history.is_empty()).await;
     assert!(view.roster.current().rounds[0].paused);
     assert!(view.round_history[0].result.contains("approval"));
+    assert!(view.running_rounds.is_empty() && view.round_activity.is_empty());
+    assert_eq!(view.lines.iter().filter(|line| line.kind == Kind::News("Round failed · Check".into())).count(), 1);
     assert!(!world.read("codex.said").contains("Exit code 0."));
     assert!(world.views().iter().all(|v| v.agents.approvals.is_empty()));
 }

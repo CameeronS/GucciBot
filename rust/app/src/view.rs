@@ -427,6 +427,7 @@ pub struct View {
     pub launch_at_login: bool,
     pub round_history: Vec<RoundReport>,
     pub running_rounds: std::collections::HashSet<String>,
+    pub round_activity: BTreeMap<String, Vec<guccibot_core::activity::Step>>,
     pub remote_bots: Vec<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
@@ -519,6 +520,7 @@ impl View {
             remote_bots: vec![],
             round_history: Vec::new(),
             running_rounds: Default::default(),
+            round_activity: BTreeMap::new(),
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
@@ -806,7 +808,7 @@ impl Serialize for View {
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 51 } else { 48 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 52 } else { 49 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -823,6 +825,7 @@ impl Serialize for View {
         view.serialize_field("problem", &self.problem)?;
         view.serialize_field("roundHistory", &self.round_history)?;
         view.serialize_field("runningRounds", &self.running_rounds)?;
+        view.serialize_field("roundActivity", &self.round_activity)?;
         view.serialize_field("bots", &bots)?;
         view.serialize_field("groups", self.roster.groups())?;
         view.serialize_field("current", &self.roster.current().id)?;

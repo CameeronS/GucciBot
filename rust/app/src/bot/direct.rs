@@ -332,9 +332,13 @@ impl Bots {
                 Approval { thread, title, request: id, tool, input: written(&input), about, note, always }
             });
             let approvals = approvals.collect();
-            if self.now().view.agents.approvals != approvals || self.now().view.activity != activity {
+            let round_activity = direct.round_activity();
+            if self.now().view.agents.approvals != approvals
+                || self.now().view.activity != activity
+                || self.now().view.round_activity != round_activity
+            {
                 let view = &mut self.change().view;
-                (view.agents.approvals, view.activity) = (approvals, activity);
+                (view.agents.approvals, view.activity, view.round_activity) = (approvals, activity, round_activity);
             }
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;
