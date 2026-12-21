@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(all(test, unix))]
 use guccibot_core::provider::Provider;
 use guccibot_core::{
     Error, Result,
@@ -95,13 +94,12 @@ struct Conversation {
 
 impl Parked {
     /// The bot's thread in T3 Code while something else runs it.
-    fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
+    pub(super) fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
         let Conversation { thread, home, .. } = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?;
         Some(ThreadRef { id: thread.clone()?, environment: home.clone() })
     }
 
     /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
-    #[cfg(all(test, unix))]
     fn forget(&mut self, bot: &str) {
         let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
         for other in others.filter(|other| other.home.is_none()) {
@@ -245,7 +243,6 @@ impl Bots {
     }
 
     /// The bot starts over, so nothing of its other conversations belongs in the next.
-    #[cfg(all(test, unix))]
     pub(super) fn start_over(self: &Rc<Self>, bot: &str) {
         let (old, client) = {
             let state = &mut *self.state.borrow_mut();

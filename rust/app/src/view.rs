@@ -742,6 +742,11 @@ pub struct RoundReport {
 
 #[derive(Serialize)]
 struct Bot<'a> {
+    thread: Option<&'a str>,
+    #[serde(rename = "autoChats")]
+    auto_chats: bool,
+    #[serde(rename = "archivedChats")]
+    archived_chats: &'a [guccibot_core::roster::ArchivedChat],
     computer: Option<guccibot_core::permissions::Computer>,
     id: &'a str,
     name: &'a str,
@@ -791,6 +796,9 @@ impl Serialize for View {
             .iter()
             .map(|it| Bot {
                 id: &it.id,
+                thread: it.thread.as_deref(),
+                auto_chats: it.auto_chats,
+                archived_chats: &it.archived_chats,
                 name: &it.name,
                 tag: &it.tag,
                 job: &it.job,
@@ -1155,6 +1163,20 @@ pub enum Act {
     #[cfg(all(test, unix))]
     #[serde(skip)]
     NewConversation,
+    NewChat {
+        bot: String,
+        thread: String,
+    },
+    DeleteHistory {
+        bot: String,
+        thread: String,
+        #[serde(default)]
+        archived: bool,
+    },
+    AutoChats {
+        bot: String,
+        on: bool,
+    },
     DismissProblem,
     /// Starts over after the app couldn't start.
     TryAgain,

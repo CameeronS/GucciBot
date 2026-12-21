@@ -1,6 +1,7 @@
 //! Types to the real app, which talks to a stand-in T3 Code here, and looks at what the screens show and at what
 //! reached T3 Code.
 
+mod archive;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;

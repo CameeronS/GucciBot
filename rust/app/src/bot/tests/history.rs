@@ -148,3 +148,16 @@ async fn reconnect_replaces_the_cached_timeline_without_replaying_tools() {
     assert_eq!(world.sent_to("main").len(), 1);
     assert!(world.pretend.heard().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_includes_turns_before_the_latest_page() {
+    let world = long_chat().await;
+    assert!(!texts(&world.view()).contains(&"Question 1"));
+    world.act(Act::NewChat { bot: "w".into(), thread: "paged".into() });
+    let view = world.wait("archived", |v| v.can_submit() && v.lines.is_empty()).await;
+    assert_eq!(view.roster.current().archived_chats[0].title, "Question 1");
+    let file = fs::read_dir(world.folder.path().join("support/history/w")).unwrap().next().unwrap().unwrap().path();
+    let chat: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(chat["messages"].as_array().unwrap().len(), 180);
+    assert_eq!(chat["messages"][178]["User"], "Question 90");
+}

@@ -35,7 +35,7 @@ struct SavedLine {
 }
 
 impl Setup {
-    fn page(&self, bot: &str) -> PathBuf {
+    pub(super) fn page(&self, bot: &str) -> PathBuf {
         self.support.join("pages").join(format!("{bot}.json"))
     }
 

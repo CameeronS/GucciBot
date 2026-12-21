@@ -4,6 +4,7 @@
 //! leans on that.
 
 mod answering;
+mod archive;
 mod bots;
 #[cfg(feature = "direct")]
 mod direct;
@@ -1421,6 +1422,11 @@ impl Bots {
             Act::DismissNewMail => self.change().view.mail.news.clear(),
             #[cfg(all(test, unix))]
             Act::NewConversation => self.new_conversation(),
+            Act::NewChat { bot, thread } => self.change_chat(&bot, &thread, archive::Change::New),
+            Act::DeleteHistory { bot, thread, archived } => {
+                self.change_chat(&bot, &thread, if archived { archive::Change::DeleteArchive } else { archive::Change::Delete });
+            }
+            Act::AutoChats { bot, on } => self.auto_chats(&bot, on),
             Act::DismissProblem => self.change().view.problem = None,
             Act::TryAgain => {
                 if matches!(self.now().view.phase, Phase::Broken(_)) {
