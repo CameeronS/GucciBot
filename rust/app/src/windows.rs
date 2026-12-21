@@ -35,7 +35,11 @@ fn page<'a>(app: &'a AppHandle, name: &str) -> Builder<'a> {
     let window = WebviewWindowBuilder::new(app, name, WebviewUrl::App(format!("{name}.html").into()))
         .visible(false)
         .browser_accelerator_keys(false)
-        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
+        .on_navigation(|url| {
+            url.scheme() == "tauri"
+                || url.host_str() == Some("tauri.localhost")
+                || (cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+        })
         .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(debug_assertions)]
     if let Some(demo) = app.try_state::<Demo>() {

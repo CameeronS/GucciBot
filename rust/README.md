@@ -28,6 +28,9 @@ cargo run -p guccibot -- --make-icons app/icons            # draws the app icon 
 cargo test -p guccibot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p guccibot                         # a small program, without the demos
 ./app/bundle.sh /tmp                                   # GucciBot.app, which can use the microphone (Mac)
+./app/bundle.sh --dev /tmp                             # fast debug GucciBot.app (no LTO, reuses AppIcon.icns)
+../scripts/dev-app.sh --open                           # fast debug build/GucciBot.app with shared Swift cache
+../scripts/dev-ui.sh                                   # live UI reload over loopback HTTP (no Rust rebuild for ui/)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
 node --test app/look/switch.test.mjs                   # the pages in Chrome or Edge: switching bots shows their chat
 ```
