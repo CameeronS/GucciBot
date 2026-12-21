@@ -189,7 +189,6 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
   const project = access.mode === "project";
   const projectError = project && runner !== "Codex" ? "Project mode requires Codex. Change the runner in Settings or choose Bot mode."
     : project && !folder ? "Enter a starting folder for Project mode in Advanced settings." : "";
-  const maintenance = /(?:^|\s)[/$]?(?:pstack:)?maintain-verification-skill\b/i.test(task);
   const valid = !busy && length > 0 && length <= 60 && validInterval
     && (!isTask || (!projectError && validFolder && taskLength > 0 && taskLength <= 4000 && runner && (!useVault || selected)));
   const hint = length > 60 ? "Use up to 60 characters for the name."
@@ -309,7 +308,6 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
           </div>
         </details>
         ${projectError && html`<small class="round-error" role="alert">${projectError}</small>`}
-        ${maintenance && (!project || !access.allowSubagents || !folder) && html`<small role="status">For maintain-verification-skill, choose Project mode with Codex, set the starting folder and allow read-only subagents in Advanced settings.</small>`}
         ${!validFolder && html`<small class="round-error advanced-error" role="alert">Check the starting folder in Advanced settings.</small>`}
         ${useVault && vaultError && html`<small class="round-error advanced-error" role="alert">${vaultError}</small>`}
         ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">${team ? "Select a Vault destination in Advanced settings." : "Turn off the unavailable request in Advanced settings."}</small>`}

@@ -81,22 +81,6 @@ impl Bots {
             found = Some(crate::bot::skills::Skill { name: name.clone(), text });
         }
         let skill = found.ok_or_else(|| format!("Couldn’t find {name}/SKILL.md."))?;
-        if skill.name == "maintain-verification-skill" && skill.text.to_ascii_lowercase().contains("subagent") {
-            if !project || !access.allow_subagents {
-                return Err("This verification skill requires Project mode, the repository folder and read-only subagents. Review Advanced settings.".into());
-            }
-            let root = folder.unwrap();
-            if ![".agents", ".cursor", ".claude", ".codex"].iter().any(|dir| {
-                std::fs::read_dir(root.join(dir).join("skills")).into_iter().flatten().flatten().any(|entry| {
-                    let path = entry.path();
-                    entry.file_name().to_string_lossy().starts_with("verify-")
-                        && path.join("SKILL.md").is_file()
-                        && path.join("features").is_dir()
-                })
-            }) {
-                return Err("No verify-* skill with a feature map in the starting folder. Choose the project root.".into());
-            }
-        }
         Ok(Some(skill))
     }
 
@@ -287,9 +271,9 @@ impl Bots {
         };
         let search = " Use your web search and web fetch tools (or `run_command`) for authorized public research and direct source verification. Keep private data and secrets out of queries.";
         let delegation = if round.access.allow_subagents {
-            "Only delegate source analysis through review_sources. Supply one question with relevant source excerpts per feature. Reviewers have no tools. Keep all commands, live checks and writes in this round."
+            "You may also delegate source analysis through `review_sources` (read-only reviewers with no tools)."
         } else {
-            "Never delegate work. Perform any helper steps yourself in sequence."
+            ""
         };
         let steps = skill.as_ref().map_or("", |skill| &skill.text);
         let rules = rules::block(&bot.rules).unwrap_or_default();

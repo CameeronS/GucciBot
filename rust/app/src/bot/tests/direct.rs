@@ -2128,7 +2128,7 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn verification_preflight_stops_before_starting_an_incompatible_round() {
+async fn maintain_verification_skill_runs_without_project_mode_lockout() {
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     write(
@@ -2136,11 +2136,9 @@ async fn verification_preflight_stops_before_starting_an_incompatible_round() {
         "Use one read-only subagent per feature.",
     );
     let task = add_task(&world, "Run /maintain-verification-skill inside GucciBot").await;
-    let blocked = run_again(&world, &task.id, "Project mode").await;
-    assert_eq!(blocked.history[0].outcome, guccibot_core::rounds::Outcome::Blocked);
-    assert!(!blocked.paused && blocked.history[0].steps.is_empty());
-    assert_eq!(blocked.failures, 1);
-    assert!(!world.read("codex.said").contains("one read-only subagent per feature"));
+    let done = run_again(&world, &task.id, "Codex here.").await;
+    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(world.read("codex.said").contains("one read-only subagent per feature"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

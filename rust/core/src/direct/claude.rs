@@ -180,8 +180,8 @@ impl Agent for Claude {
             } else {
                 let ask = ["Read", "Glob", "Grep", "Bash", "Write", "Edit"];
                 if tools.is_some() {
-                    program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch"));
-                    program.arg(format!("--tools={},WebSearch,WebFetch", ask.join(",")));
+                    program.arg(format!("--allowedTools=mcp__{SERVER}__*,WebSearch,WebFetch,Agent"));
+                    program.arg(format!("--tools={},WebSearch,WebFetch,Agent", ask.join(",")));
                 } else {
                     program.arg(format!("--tools={}", ask.join(",")));
                 }
