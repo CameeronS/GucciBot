@@ -41,7 +41,7 @@ function useSkillList(runner, lookup) {
     const refresh = async () => {
       try {
         const skills = await roundSkills();
-        if (active) setList({ runner, skills, message: skills.length ? null : "No skills enabled. Check Connect apps in Bot Profile." });
+        if (active) setList({ runner, skills, message: skills.length ? null : "No skills enabled. Open Skills in Bot Profile." });
       } catch {
         if (active) setList({ runner, skills: [], message: `Couldn’t load skills for ${runner}.` });
       }
@@ -150,7 +150,7 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
   return {
     list,
     missing: taskSkill && list.runner === runner && !list.skills.some((skill) => skill.name === taskSkill)
-      ? list.message ?? `/${taskSkill} isn’t enabled. Check Connect apps in Bot Profile.` : null,
+      ? list.message ?? `/${taskSkill} isn’t enabled. Open Skills in Bot Profile.` : null,
     onInput: read, onKeyDown, close: () => { close(); setOffer(false); },
     skill: recognized && !editing && !chat.text.slice(0, draftCommand.from).includes("\n") ? draftCommand : null,
     field: {

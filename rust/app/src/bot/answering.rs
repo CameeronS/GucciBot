@@ -1002,7 +1002,8 @@ impl Bots {
                     self.report(asked, &why);
                     self.change().view.problem = Some(why);
                 } else {
-                    self.change().add_line(Kind::Reply, &proposal.saved(), vec![]);
+                    let message = proposal.saved(&self.now());
+                    self.change().add_line(Kind::Reply, &message, vec![]);
                 }
             }
             Asked::Round(p) => self.confirm_round(p),

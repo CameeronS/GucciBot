@@ -112,7 +112,7 @@ pub(super) fn request_secret_tool() -> Tool {
 
 pub(super) fn linked_names(names: &[SecretName]) -> String {
     if names.is_empty() {
-        return "No secrets linked. Link a saved secret to this bot in Settings → Vault.".into();
+        return "No secrets linked. Link a saved secret to this bot in Bot settings → Vault.".into();
     }
     format!("Linked secrets: {}.", names.iter().map(SecretName::as_str).collect::<Vec<_>>().join(", "))
 }

@@ -13,9 +13,8 @@ import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
 import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, MessageBody } from "./markdown.js";
-import { Proposal, Rules, RulesButton } from "./rules.js";
+import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
-import { Rounds } from "./rounds.js";
 import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
 import { SecretCard } from "./vault.js";
@@ -42,29 +41,40 @@ function Main({ view: now, open }) {
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
   const [palette, setPalette] = useState(false);
-  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
-  const [settingsPage, setSettings] = useState(["settings", "profile", "vault"].includes(open) ? open : null);
-  const settings = settingsPage !== null;
-  // Profile actions always address the bot on the call, even when browsing another chat.
-  const shown = settings ? now : view;
-  const showSettings = () => setSettings("settings");
-  const active = settings ? "settings" : isMaking ? null : panel;
-  const closePanel = () => {
-    if (settings) {
-      // Profile fields save on blur, including when Escape closes Settings.
-      document.activeElement.blur();
-      setSettings(null);
-      return;
+  const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds"
+    : ["rules", "ruleCopy"].includes(open) ? "rules" : ["settings", "profile", "vault"].includes(open) ? open : null);
+
+  const [temporaryPage, setTemporaryPage] = useState(null);
+  const active = temporaryPage ?? (isMaking ? null : panel);
+  const area = useRef(), [split, setSplit] = useState(false);
+  useLayoutEffect(() => {
+    const minimumChat = 400, minimumPanel = 410;
+    const resize = new ResizeObserver(([entry]) => setSplit(entry.contentRect.width >= minimumChat + minimumPanel));
+    resize.observe(area.current);
+    return () => resize.disconnect();
+  }, []);
+  const appSettings = active === "settings";
+  const covered = isMaking || appSettings || (!!active && !split);
+  const show = (name) => {
+    if (!document.activeElement.closest(".settings-tabs")) document.activeElement.blur();
+    if (isMaking || (temporaryPage && name !== panel)) setTemporaryPage(name);
+    else {
+      setTemporaryPage(null);
+      setPanel(name);
     }
-    document.querySelector(".rules-button.open")?.focus();
-    setPanel(null);
+  };
+  const showSettings = () => show("settings");
+  const closePanel = () => {
+    document.activeElement.blur();
+    if (temporaryPage) setTemporaryPage(null);
+    else setPanel(null);
   };
   const make = () => {
-    if (settings) closePanel();
+    if (active) closePanel();
     setAppearance((current) => current ?? nextAppearance(view.bots));
   };
   const cancel = () => {
-    if (settings) closePanel();
+    if (active) closePanel();
     setAppearance(null);
   };
   // Picking a bot shows its chat, whatever was open over the last one.
@@ -83,15 +93,11 @@ function Main({ view: now, open }) {
   const commands = () => {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
-      { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job", hint: (caller || bot).name, run: () => setSettings("profile") },
-      { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => setSettings("vault") },
+      { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
+      { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
     ];
-    // Settings can cover an unfinished editor without unmounting it.
-    if (isMaking || (settings && panel) || document.querySelector(".add-rule input")?.value) return items;
-    const show = (name) => {
-      if (settings) closePanel();
-      setPanel(name);
-    };
+
+    if (isMaking || temporaryPage || document.querySelector(".add-rule input")?.value) return items;
     items.push(
       { id: "rules", label: "Rules", icon: "rules", keywords: "instructions,permissions", hint: bot.name, run: () => show("rules") },
       { id: "rounds", label: "Rounds", icon: "rounds", keywords: "schedule,tasks", hint: bot.name, run: () => show("rounds") },
@@ -120,9 +126,12 @@ function Main({ view: now, open }) {
   const fromMenu = useRef();
   fromMenu.current = (name) => {
     setPalette(false);
-    if (name === "settings") showSettings();
+    if (name === "settings") {
+      if (document.querySelector(".bot-panel :is(.rules, .rounds) dialog")) setTemporaryPage("settings");
+      else showSettings();
+    }
     if (name === "newBot" && view.isUsable) make();
-    if (name === "chat" && settings) closePanel();
+    if (name === "chat" && active) closePanel();
   };
   useEffect(() => {
     const stop = onMenu((name) => fromMenu.current(name));
@@ -131,12 +140,12 @@ function Main({ view: now, open }) {
 
   useLayoutEffect(() => {
     if (!active && !isMaking) document.querySelector(".writing textarea")?.focus({ preventScroll: true });
-  }, [isMaking, settings]);
+  }, [isMaking, !!active]);
 
   useLayoutEffect(() => {
     const press = (event) => {
-      if (document.querySelector("dialog") || event.isComposing) return;
-      if (!settings && isMaking && event.key === "Escape") {
+      if (document.querySelector("dialog") || event.isComposing || event.defaultPrevented) return;
+      if (!active && isMaking && event.key === "Escape") {
         event.preventDefault();
         cancel();
         return;
@@ -149,13 +158,12 @@ function Main({ view: now, open }) {
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "k" && !event.shiftKey) {
-        if (settings && [...document.querySelectorAll(".credentials input")].some((input) => input.value)) return;
+        if (active && [...document.querySelectorAll(".credentials input")].some((input) => input.value)) return;
         setPalette(true);
       }
       else if (key === "n" && event.shiftKey) view.isUsable && make();
-      else if (settings) return;
-      else if (!isMaking && key === "o") canAttach && pickImages();
       else if (key === ",") showSettings();
+      else if (!covered && key === "o") canAttach && pickImages();
       else if (key === "s" && isMac && event.ctrlKey) toggleSidebar();
       else return;
       event.preventDefault();
@@ -165,15 +173,15 @@ function Main({ view: now, open }) {
   });
 
   return html`
-    <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""}`}>
+    <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       <${FaceLight} />
-      ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
-      <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
+      <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${() => setPalette(true)}
-          panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)} />
+          panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
       ${!showsSidebar && html`<${UpdateButton} />`}
-      <main>
-        <div class="conversation" inert=${isMaking || !!active}>
+      <main ref=${area}>
+        <div class="conversation" inert=${covered}>
           <div class="chat"><${Messages} view=${view} /></div>
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
@@ -198,15 +206,12 @@ function Main({ view: now, open }) {
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${settings} onSettings=${showSettings} open=${open} />`}
+            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${covered} onSettings=${showSettings} open=${open} />`}
         </div>
-        <div hidden=${settings}>
-          ${isMaking ? html`<${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} />`
-            : panel === "rules" ? html`<${Rules} key=${bot.id} view=${view} bot=${bot} open=${open} suspended=${settings} onClose=${closePanel} />`
-            : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
-                suspended=${settings} onSettings=${showSettings} onVault=${!caller && (() => setSettings("vault"))} onClose=${closePanel} />`}
-        </div>
-        ${settings && html`<${Settings} view=${now} page=${settingsPage} setPage=${setSettings} speech=${speech} onClose=${closePanel} />`}
+        ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
+        ${active && !appSettings && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
+        ${active && html`<${Settings} key=${bot.id} view=${now} chat=${view} bot=${bot} page=${active} setPage=${show}
+          suspended=${temporaryPage && panel} onCover=${setTemporaryPage} speech=${speech} open=${open} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
       ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}
@@ -242,7 +247,7 @@ function UpdateButton({ sidebar }) {
 
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, onPalette, panel, onPanel }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, onPalette, panel, covered, onPanel }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
@@ -273,14 +278,16 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       <div class="call" data-tauri-drag-region>
         ${!compact && showsLevel && html`<${SoundLevel} bot=${caller ?? bot} title=${view.status} />`}
         ${!view.isHandsFree && phase === "listening" ? html`<${Round} size=${30} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
-            : view.isDictating && (appearance || panel === "settings") && html`<${DictationControls} view=${view} size=${30} />`}
+            : view.isDictating && covered && html`<${DictationControls} view=${view} size=${30} />`}
       </div>
-      ${panel === "settings" ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
+      ${panel && covered ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
         : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
         <${PaletteButton} onClick=${onPalette} />
         ${!caller && html`<${ChatHistory} key=${JSON.stringify([bot.id, bot.thread])} view=${view} bot=${bot} />`}
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
         <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
+        <button class="tool bot-settings" aria-label="Bot settings" title="Bot settings" aria-expanded=${!!panel} aria-controls="bot-panel"
+          onClick=${() => onPanel(panel || "profile")}><${Icon} name="sliders" size=${16} /></button>
         <button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${16.5} /></button>`}
       <${WindowButtons} />
       ${menu && html`<${BotMenu} by=${menu} onSwitch=${onSwitch} view=${view} onMake=${onMake} onDelete=${onDelete} onClose=${() => setMenu(null)} />`}
@@ -439,6 +446,6 @@ function Line({ line, previous, pause, bot, bots }) {
 }
 
 // Clicking a button leaves the cursor in the message, and closing a menu brings it back there.
-addEventListener("mousedown", (event) => !document.querySelector(".settings") && event.target.closest("button") && event.preventDefault());
+addEventListener("mousedown", (event) => !document.querySelector(".bot-panel") && event.target.closest("button") && event.preventDefault());
 
 start(Main);

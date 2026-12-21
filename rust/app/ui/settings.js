@@ -7,6 +7,8 @@ import { Choice, ComputerChoice, Dialog, Field, HotkeyLabel, isDirect, isMac, mi
 import { SkillConnections } from "./skill-connections.js";
 import { SearchChoice } from "./search-choice.js";
 import { VaultSettings } from "./vault.js";
+import { Rules } from "./rules.js";
+import { Rounds } from "./rounds.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 const pauses = { short: "Short", normal: "Normal", long: "Long" };
@@ -41,51 +43,60 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 const groups = {
   mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", environments: "Environments", mail: "Gmail", palette: "App",
-  robot: "Identity", brain: "Brain & voice", chat: "Replies", apps: "Connect apps", key: "Notion",
+  robot: "Identity", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills", key: "Notion",
 };
 
 const Heading = ({ icon, suffix = "" }) => html`
   <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}${suffix}</h3>`;
 
 function JumpTo({ page, view }) {
-  const links = page === "profile" ? ["robot", "brain", "chat", "apps", "key"]
+  const links = page === "profile" ? ["apps", "robot", "brain", "chat", "folder", "key"]
     : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"];
-  const jump = (event) => {
-    const select = event.currentTarget;
-    const target = document.getElementById(`settings-${select.value}`);
-    select.value = "";
+  const jump = (id) => {
+    const target = document.getElementById(`settings-${id}`);
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: "start" });
   };
-  return html`<label class="jump">Jump to<${Icon} name="down" size=${11} />
-    <select aria-label="Jump to section" value="" onChange=${jump}>
-      <option value="" disabled>Jump to</option>
-      ${links.filter(Boolean).map((id) => html`<option value=${id}>${groups[id]}</option>`)}
-    </select>
-  </label>`;
+  return html`<${SearchChoice} label="Jump to section" placeholder="Jump to" value="" onChange=${jump}
+    items=${links.filter(Boolean).map((value) => ({ value, label: groups[value] }))} />`;
 }
 
-export function Settings({ view, page, setPage, speech, onClose }) {
+export function Settings({ view, chat, bot, page, setPage, suspended, onCover, speech, open, onClose }) {
   const version = useVersion(), heading = useRef();
-  useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
-  const bot = view.bots.find((it) => it.id === view.current);
+  const [rule, setRule] = useState("");
+  const app = page === "settings";
+  const settings = page !== "rules" && page !== "rounds";
+  const activeBot = chat.caller || bot;
+  const team = view.groups.some((group) => group.id === activeBot.group && group.isTeam);
+  const target = settings ? activeBot : bot;
+  const close = settings ? "Close Settings" : page === "rules" ? "Close Rules" : "Close Rounds";
+  useLayoutEffect(() => {
+    if (page !== "rules" && !document.activeElement.closest(".settings-tabs, dialog")) heading.current.focus({ preventScroll: true });
+  }, [page]);
   const tab = (id, name, icon) => html`
-    <label><input type="radio" name="page" checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${12} />${name}</span></label>`;
+    <label><input type="radio" name="page" value=${id} checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${16} />${name}</span></label>`;
   return html`
-    <div class="settings">
+    <aside id=${app ? "app-settings" : "bot-panel"} class=${app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
+      aria-label=${app ? "App settings" : "Bot settings"} data-page=${page}>
       <div class="settings-head">
-        <h2 tabindex="-1" ref=${heading}>Settings</h2>
-        ${page !== "vault" && html`<${JumpTo} page=${page} view=${view} />`}
-        <button class="tool" aria-label="Close Settings" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
-        <div class="settings-tabs" role="radiogroup" aria-label="Settings">
-          ${tab("settings", "General", "sliders")}${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
-        </div>
+        <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
+        ${(app || page === "profile") && html`<${JumpTo} key=${page} page=${page} view=${view} />`}
+        <button class="tool" aria-label=${close} title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
+        ${!app && html`<div class="settings-tabs" role="radiogroup" aria-label="Settings">
+          ${tab("profile", "Bot Profile", "robot")}${tab("vault", "Vault", "lock")}
+          ${tab("rules", "Rules", "rules")}${tab("rounds", "Rounds", "rounds")}
+        </div>`}
+        ${!app && chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
       </div>
-      ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      <div class="scroll" key=${page}><div class="preferences-page">${page === "settings" ? html`<${General} view=${view} version=${version} speech=${speech} />`
-        : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} agents=${view.agents} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
-        : html`<${Profile} onClose=${onClose} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
-    </div>`;
+      ${settings && view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
+      ${settings && html`<div class="scroll" key=${page}><div class="preferences-page">${app ? html`<${General} view=${view} version=${version} speech=${speech} />`
+        : page === "vault" ? html`<${VaultSettings} key=${activeBot.id} bot=${activeBot} agents=${view.agents} team=${team} />`
+        : html`<${Profile} onClose=${onClose} key=${activeBot.id} view=${view} bot=${activeBot} speech=${speech} />`}</div></div>`}
+      ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}
+        suspended=${page !== "rules"} text=${rule} setText=${setRule} />`}
+      ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${chat} bot=${bot} open=${open}
+        suspended=${page !== "rounds"} onSettings=${() => onCover("settings")} onClose=${onClose} />`}
+    </aside>`;
 }
 
 const Row = ({ label, title, help, children }) => html`
@@ -489,6 +500,7 @@ function Profile({ view, bot, speech, onClose }) {
   return html`<fieldset disabled=${!view.isUsable}>
     <div class="settings-columns">
       <div class="settings-column">
+        <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <section>
           <${Heading} icon="robot" />
           <div class="row profile">
@@ -549,7 +561,6 @@ function Profile({ view, bot, speech, onClose }) {
                 <button class="link" onClick=${() => act("removeBotFolder", { id: bot.id, folder })}>Remove</button>
               </div>`)}</div>`}
         </section>
-        <${SkillConnections} onClose=${onClose} key=${bot.id} bot=${bot} runner=${view.agents?.runner} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />
         <${Notion} bot=${bot} />
       </div>
     </div>

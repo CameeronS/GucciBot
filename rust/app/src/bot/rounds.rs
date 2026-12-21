@@ -9,7 +9,7 @@ use super::Bots;
 use crate::view::{Attention, Phase};
 use guccibot_core::{
     orders::ThreadRef,
-    rounds::{Round, RoundAccess, Source, Threads},
+    rounds::{Round, RoundAccess, RunPlace, Schedule, Source, Threads},
     vault::Grant,
     watcher::Watch,
 };
@@ -27,10 +27,13 @@ impl Bots {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn save_round(
-        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, run_in: guccibot_core::rounds::RunPlace,
-        consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
+        &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, schedule: Option<Schedule>,
+        run_in: RunPlace, consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
-        let Some(mut new) = Round::new(name, source, minutes, now()) else { return };
+        let Some(mut new) = Round::new_with_schedule(name, source, minutes, schedule, now()) else {
+            self.change().view.problem = Some("Check the round name, instructions and schedule.".into());
+            return;
+        };
         new.run_in = run_in;
         self.store_round(id, key, new, consent);
     }
@@ -79,12 +82,6 @@ impl Bots {
         self.edit(id, |bot| {
             if let Some(key) = key {
                 if let Some(old) = bot.rounds.iter_mut().find(|r| r.id == key) {
-                    if let Some(day) = old.weekday
-                        && new.minutes == old.minutes
-                        && matches!(new.source, Source::Task(_))
-                    {
-                        new.schedule_weekly(day, now());
-                    }
                     let old_thread = old.thread.clone();
                     new.inherit_history(old);
                     if new.thread != old_thread {

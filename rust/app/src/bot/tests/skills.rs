@@ -70,6 +70,11 @@ async fn a_bot_replaces_its_own_skill_but_no_other() {
     let sent = world.last_sent();
     assert!(sent.contains("List only the failures.") && !sent.contains("List everything."), "{sent}");
 
+    world.bot().set_skill("first".into(), "morning-report".into(), false).await.unwrap();
+    world.say("Save this again").await;
+    assert!(last(&world.say("Yes").await).contains("still off"));
+    assert!(world.bot().round_skills().await.is_empty());
+
     write(world.folder.path().join("home/.claude/skills/audit/SKILL.md"), "Check the report.");
     assert!(world.say("Save an audit").await.proposed.is_none(), "the user installed that one");
     choose(&world, "w").await;
@@ -160,6 +165,7 @@ async fn only_the_owner_can_run_a_skill_on_a_team_in_chat_a_round_or_by_itself()
     );
 
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         id: "w".into(),
@@ -175,6 +181,29 @@ async fn only_the_owner_can_run_a_skill_on_a_team_in_chat_a_round_or_by_itself()
     world.act(Act::RunRound { id: "w".into(), round: view.roster.current().rounds[0].id.clone() });
     world.wait("denied", |v| v.roster.current().rounds[0].result.contains("isn’t available")).await;
     assert!(!world.read("claude.said").contains("/morning-report forbidden"));
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_off_a_bots_own_skill_blocks_an_existing_round_until_reenabled() {
+    let mut world = World::start(workflow).await;
+    direct::install(&world);
+    world.say("Save this workflow").await;
+    world.say("Yes").await;
+    direct::run_with(&world, crate::view::Runner::Claude).await;
+    let task = direct::add_task(&world, "/morning-report").await;
+    world.bot().set_skill("first".into(), "morning-report".into(), false).await.unwrap();
+    world.open();
+    world.wait("the next start", View::can_submit).await;
+    let list = json!(world.bot().skill_connections("first".into()).await.unwrap());
+    assert_eq!(list["owned"][0]["name"], "morning-report");
+    assert!(world.bot().round_skills().await.is_empty());
+    world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
+    world.wait("blocked", |v| v.roster.current().rounds[0].result.contains("Enable /morning-report")).await;
+    world.bot().set_skill("first".into(), "morning-report".into(), true).await.unwrap();
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    world.wait("enabled", |v| v.roster.current().rounds[0].result == "Claude here.").await;
+    assert!(world.read("claude.said").contains("List the failures."));
 }
 
 #[cfg(feature = "direct")]

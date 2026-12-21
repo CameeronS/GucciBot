@@ -575,10 +575,10 @@ impl Trouble {
     pub fn words(self, is_write: bool) -> &'static str {
         match (self, is_write) {
             (Self::NotAllowed, _) => {
-                "This bot's Notion access doesn't cover that. You can change it in Settings, under Bot Profile."
+                "This bot's Notion access doesn't cover that. You can change it in Bot settings → Bot Profile."
             }
             (Self::SignedOut, _) => {
-                "Notion doesn't accept this bot's connection any more. Disconnect Notion in Settings, under Bot Profile, and \
+                "Notion doesn't accept this bot's connection any more. Disconnect Notion in Bot settings → Bot Profile, and \
                  connect it again."
             }
             (Self::Busy, _) => "Notion is getting too many requests right now. Try again in a minute.",

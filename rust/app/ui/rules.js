@@ -49,11 +49,12 @@ const kinds = [
   },
 ];
 
-/** The rules of the bot whose chat the window shows, over the conversation. */
-export function Rules({ view, bot, open, suspended, onClose }) {
+export function Rules({ view, bot, open, suspended, text, setText }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
-  const field = useRef(), [text, setText] = useState("");
-  useLayoutEffect(() => field.current.focus({ preventScroll: true }), []);
+  const field = useRef();
+  useLayoutEffect(() => {
+    if (!suspended && !document.activeElement.closest(".settings-tabs")) field.current.focus({ preventScroll: true });
+  }, [suspended]);
   // The id of the rule whose copy button was clicked, and where the last copies went.
   const [copying, setCopying] = useState(() => open === "ruleCopy" ? bot.rules[0].id : null), [copied, setCopied] = useState("");
   useEffect(() => {
@@ -81,7 +82,6 @@ export function Rules({ view, bot, open, suspended, onClose }) {
   return html`<section class="rules" id="rules" aria-label=${`${bot.name}’s rules`}>
     <div class="rules-head">
       <div><h2>Rules</h2><p>${bot.name} goes by these over its job. They count when it’s about to do something, not with every message.</p></div>
-      <button class="tool" aria-label="Close Rules" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
     </div>
     ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
     ${view.agents && !bot.away && html`<div class="bot-access">

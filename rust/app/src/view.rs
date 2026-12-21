@@ -933,6 +933,8 @@ pub enum Act {
         vault: Option<guccibot_core::vault::Grant>,
         consent: Option<String>,
         minutes: u32,
+        #[serde(default)]
+        schedule: Option<guccibot_core::rounds::Schedule>,
     },
     RunRound {
         id: String,
@@ -1259,6 +1261,20 @@ mod tests {
     #[test]
     fn the_window_cannot_replace_the_bots_chat() {
         assert!(serde_json::from_value::<Act>(json!({"do":"newConversation"})).is_err());
+    }
+
+    #[test]
+    fn save_round_accepts_a_clock_schedule_or_the_previous_interval_format() {
+        use guccibot_core::rounds::{Schedule, Weekday};
+        let mut action = json!({"do":"saveRound","id":"first","name":"Limits","source":"usage","minutes":10080});
+        assert!(matches!(serde_json::from_value(action.clone()), Ok(Act::SaveRound { schedule: None, .. })));
+        action["schedule"] = json!({"kind":"weekly","weekday":"Monday","hour":17,"minute":5});
+        let expected = Schedule::Weekly { weekday: Weekday::Monday, hour: 17, minute: 5 };
+        assert!(matches!(serde_json::from_value(action.clone()), Ok(Act::SaveRound { schedule: Some(s), .. }) if s == expected));
+        action["schedule"]["weekday"] = json!("Funday");
+        assert!(serde_json::from_value::<Act>(action.clone()).is_err());
+        action["schedule"] = Value::Null;
+        assert!(matches!(serde_json::from_value(action), Ok(Act::SaveRound { schedule: None, .. })));
     }
 
     #[test]

@@ -38,7 +38,7 @@ export function SecretCard({ asked, bot }) {
     ${asked.why && html`<p><${Shown} text=${asked.why} /></p>`}
     <input ref=${field} type="password" aria-label=${asked.name} autocomplete="off" spellcheck="false" disabled=${busy}
       placeholder=${`Type or paste ${asked.name}`} onInput=${(event) => setHasValue(!!event.target.value)} />
-    <small>Saved in the Vault (${store}) and linked to ${bot.name} automatically so it can continue right away — no need to visit Settings → Vault.</small>
+    <small>Saved in the Vault (${store}) and linked to ${bot.name} automatically so it can continue right away — no need to visit Bot settings → Vault.</small>
     ${error && html`<small class="trouble" role="alert">${error}</small>`}
     <div class="answers">
       <button type="button" class="push large" disabled=${busy} onClick=${() => answer(null)}>Cancel</button>
@@ -47,7 +47,7 @@ export function SecretCard({ asked, bot }) {
   </form>`;
 }
 
-/** Settings → Vault. Names only: a value can be replaced or forgotten, never shown. */
+/** Bot settings → Vault. Names only: a value can be replaced or forgotten, never shown. */
 export function VaultSettings({ bot, team, agents }) {
   const [links, setLinks] = useState(null);
   const local = agents && agents.runner !== "t3Code";
@@ -152,7 +152,7 @@ export function VaultSettings({ bot, team, agents }) {
           </div>`;
         })}
         ${links?.length > 0 && !team && !bot.away && html`<p class="vault-hint" role="status">${!local
-          ? "Choose a local runner under General → Run bots with to use linked secrets."
+          ? "Choose a local runner under Settings → Run bots with to use linked secrets."
           : mode === "neverAllow" ? "Read-only mode blocks commands, including those with linked secrets."
           : mode === "fullAccess" || mode === "workspaceOnly" ? "Ready for chat and Rounds. Ask first rules still apply."
           : "Commands with linked secrets need approval unless you choose Full access."}</p>`}

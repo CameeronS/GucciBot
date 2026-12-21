@@ -31,18 +31,30 @@ pub(super) struct Library {
     access: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
+#[derive(PartialEq, Eq)]
+enum Access {
+    Unavailable,
+    Disabled,
+    Enabled,
+}
+
 impl Library {
     pub(super) fn forget(&mut self, id: &str) {
         self.access.remove(id);
         self.saved.retain(|_, skill| skill.owner.as_deref() != Some(id));
     }
 
-    fn enabled(&self, id: &str, name: &str, team: bool) -> bool {
-        let saved = self.saved.get(name);
-        if let Some(owner) = saved.and_then(|skill| skill.owner.as_deref()) {
-            return owner == id;
+    fn skill_access(&self, id: &str, name: &str, team: bool) -> Access {
+        let default = match self.saved.get(name) {
+            Some(Saved { owner: Some(owner), .. }) if owner != id => return Access::Unavailable,
+            Some(Saved { owner, .. }) => owner.is_some(),
+            None => !team,
+        };
+        if self.access.get(id).and_then(|map| map.get(name)).copied().unwrap_or(default) {
+            Access::Enabled
+        } else {
+            Access::Disabled
         }
-        self.access.get(id).and_then(|map| map.get(name)).copied().unwrap_or(!team && saved.is_none())
     }
 }
 
@@ -61,8 +73,11 @@ impl Proposal {
         if self.replaces { format!("Replace /{name} for {bot}?") } else { format!("Save /{name} for {bot} only?") }
     }
 
-    pub fn saved(&self) -> String {
+    pub fn saved(&self, state: &State) -> String {
         let Self { speaker_name: bot, name, .. } = self;
+        if !state.can_use_skill(&self.speaker, name) {
+            return format!("Saved /{name} for {bot} only. It’s still off. Turn it on in Bot Profile → Skills.");
+        }
         format!("Saved /{name} for {bot} only. Type /{name} here to run it again, or add it to a Round to run it on a schedule.")
     }
 }
@@ -76,8 +91,8 @@ pub(crate) struct Connections {
 
 impl Connections {
     fn usable(self) -> Vec<RoundSkill> {
-        let Self { owned: mut usable, private, enabled } = self;
-        usable.extend(private.into_iter().filter(|skill| enabled.contains(&skill.name)));
+        let Self { owned, private, enabled } = self;
+        let mut usable: Vec<_> = owned.into_iter().chain(private).filter(|skill| enabled.contains(&skill.name)).collect();
         usable.sort_by(|a, b| a.name.cmp(&b.name));
         usable
     }
@@ -132,18 +147,18 @@ impl Shelf {
     fn connections(&self) -> Connections {
         let mut list = Connections::default();
         for (name, source) in self.inventory() {
-            let enabled = self.library.enabled(&self.bot, &name, self.on_team);
-            if source.owned() && !enabled {
+            let access = self.library.skill_access(&self.bot, &name, self.on_team);
+            if access == Access::Unavailable {
                 continue;
             }
             let Ok(body) = source.body(&name) else { continue };
+            if access == Access::Enabled {
+                list.enabled.insert(name.clone());
+            }
             let skill = RoundSkill { name, description: skill_description(&body) };
             if source.owned() {
                 list.owned.push(skill);
             } else {
-                if enabled {
-                    list.enabled.insert(skill.name.clone());
-                }
                 list.private.push(skill);
             }
         }
@@ -179,12 +194,10 @@ impl Shelf {
     }
 
     fn resolve(&self, name: &str, source: &Source<'_>) -> Result<Skill, String> {
-        if !self.library.enabled(&self.bot, name, self.on_team) {
-            return Err(if source.owned() {
-                format!("The /{name} skill isn’t available to this bot.")
-            } else {
-                format!("Enable /{name} for this bot in Connect apps under Private skills.")
-            });
+        match self.library.skill_access(&self.bot, name, self.on_team) {
+            Access::Unavailable => return Err(format!("The /{name} skill isn’t available to this bot.")),
+            Access::Disabled => return Err(format!("Enable /{name} for this bot under Bot Profile → Skills.")),
+            Access::Enabled => {}
         }
         let body = source.body(name)?;
         let text = match source {
@@ -230,7 +243,7 @@ impl State {
     }
 
     pub(super) fn can_use_skill(&self, id: &str, name: &str) -> bool {
-        self.skills.enabled(id, name, self.on_team(id))
+        self.skills.skill_access(id, name, self.on_team(id)) == Access::Enabled
     }
 }
 
@@ -275,18 +288,15 @@ impl Bot {
             let available = {
                 let state = bots.now();
                 state.current() == bot
-                    && bots
-                        .shelf(&state, &bot)
-                        .inventory()
-                        .get(&name)
-                        .is_some_and(|source| !source.owned() && source.body(&name).is_ok())
+                    && state.skills.skill_access(&bot, &name, state.on_team(&bot)) != Access::Unavailable
+                    && bots.shelf(&state, &bot).inventory().get(&name).is_some_and(|source| source.body(&name).is_ok())
             };
             _ = send.send(if available {
                 bots.change_skills(|skills| {
                     skills.access.entry(bot).or_default().insert(name, on);
                 })
             } else {
-                Err("This private skill is no longer available.".into())
+                Err("This skill is no longer available to this bot.".into())
             });
         });
         receive.await.map_err(|_| "The bot is unavailable.")?
@@ -545,4 +555,29 @@ fn skill_description(body: &str) -> String {
         summary.push('…');
     }
     summary
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_local_skills_stay_in_the_owners_profile_only() {
+        let mut shelf = Shelf::new("one".into(), true, None, Library::default(), PathBuf::new(), PathBuf::new());
+        shelf.library.saved.insert("audit".into(), Saved { owner: Some("one".into()), body: "Review changes.".into() });
+        assert_eq!(shelf.connections().usable()[0].name, "audit");
+        shelf.library.access.entry("one".into()).or_default().insert("audit".into(), false);
+        shelf.library = serde_json::from_value(serde_json::to_value(&shelf.library).unwrap()).unwrap();
+        let list = shelf.connections();
+        assert_eq!(list.owned[0].name, "audit");
+        assert!(list.usable().is_empty());
+        assert!(shelf.find("audit", false).err().unwrap().contains("Enable /audit"));
+        shelf.bot = "two".into();
+        shelf.library.access.entry("two".into()).or_default().insert("audit".into(), true);
+        assert!(shelf.connections().owned.is_empty());
+        assert!(shelf.find("audit", false).is_err());
+        shelf.bot = "one".into();
+        shelf.library.access.get_mut("one").unwrap().insert("audit".into(), true);
+        assert!(shelf.find("audit", false).unwrap().unwrap().text.contains("Review changes."));
+    }
 }

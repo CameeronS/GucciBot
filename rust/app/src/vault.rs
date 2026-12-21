@@ -191,7 +191,7 @@ impl BotVault {
         let links = self.links()?;
         for name in names {
             if !links.iter().any(|(owner, linked)| owner == bot && linked == name) {
-                return Err(format!("Link {name} to this bot in Settings → Vault."));
+                return Err(format!("Link {name} to this bot in Bot settings → Vault."));
             }
         }
         self.lend(names)
@@ -266,7 +266,7 @@ impl BotVault {
     #[cfg(feature = "direct")]
     pub fn for_destination(&self, bot: &str, grant: &Grant) -> Result<Secret, String> {
         let _lock = GRANTS.lock().unwrap();
-        let denied = "This destination isn’t approved for this bot. Review access in Settings → Vault.";
+        let denied = "This destination isn’t approved for this bot. Review access in Bot settings → Vault.";
         let data = store::read(&self.destination(&grant.id))?.ok_or(denied)?;
         let (owner, saved): (String, Grant) = serde_json::from_slice(&data).map_err(|_| denied)?;
         if owner != bot || saved != *grant {
@@ -286,7 +286,7 @@ impl BotVault {
 /// The Vault for Settings, which demos don't have.
 fn settings_vault(window: &WebviewWindow) -> Result<BotVault, String> {
     if window.label() != "main" {
-        return Err("Open Settings to change the Vault.".into());
+        return Err("Open Bot settings to change the Vault.".into());
     }
     window.try_state::<BotVault>().map(|vault| vault.inner().clone()).ok_or_else(|| "There's no Vault in demos.".into())
 }
@@ -345,7 +345,7 @@ pub async fn grant_destination(
 ) -> Result<Vec<Grant>, String> {
     let vault = selected(&window, &bot)?;
     if !window.state::<Bot>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
-        return Err("For a private bot, link the secret in Settings → Vault.".into());
+        return Err("For a private bot, link the secret in Bot settings → Vault.".into());
     }
     away(move || {
         vault.grant(&bot, name, url, auth)?;

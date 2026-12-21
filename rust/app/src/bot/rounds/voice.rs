@@ -5,7 +5,7 @@ use crate::view::Phase;
 use guccibot_core::{
     brain::Kind,
     roster::Profile,
-    rounds::{Round, Source, Threads, Weekday},
+    rounds::{Round, Schedule, Source, Threads, Weekday},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +78,7 @@ impl Bots {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
                 let consent = self.task_runner().map(|runner| (runner, *threads, None, Default::default()));
-                self.save_round(id, key, name, source.clone(), *minutes, guccibot_core::rounds::RunPlace::default(), consent)
+                self.save_round(id, key, name, source.clone(), *minutes, None, Default::default(), consent)
             }
             Command::Weekly { round, runner } => {
                 let mut new = round.as_ref().clone();
@@ -336,6 +336,25 @@ fn schedule(words: &str, existing: bool) -> Option<(&str, Option<&str>)> {
     .then_some((words, None))
 }
 
+fn cadence(round: &Round) -> String {
+    let time = |hour: i8, minute: i8| {
+        let suffix = if hour < 12 { "AM" } else { "PM" };
+        let hour = match hour % 12 {
+            0 => 12,
+            other => other,
+        };
+        format!("{hour}:{minute:02} {suffix}")
+    };
+    match round.clock_schedule() {
+        Some(Schedule::Hourly { minute: 0 }) => "hour on the hour".into(),
+        Some(Schedule::Hourly { minute: 1 }) => "hour at one minute past".into(),
+        Some(Schedule::Hourly { minute }) => format!("hour at {minute} minutes past"),
+        Some(Schedule::Daily { hour, minute }) => format!("day at {}", time(hour, minute)),
+        Some(Schedule::Weekly { weekday, hour, minute }) => format!("{weekday:?} at {}", time(hour, minute)),
+        None => format!("{} minutes", round.minutes),
+    }
+}
+
 fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(String, Option<Command>)> {
     let name = &bot.name;
     let rounds = &bot.rounds;
@@ -343,10 +362,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
     if matches!(lower.as_str(), "what rounds are running" | "list rounds" | "list my rounds" | "show rounds") {
         let list = rounds
             .iter()
-            .map(|r| {
-                let when = r.weekday.map_or_else(|| format!("{} minutes", r.minutes), |day| format!("{day:?} at 9 AM"));
-                format!("{}, every {when}{}", r.name, if r.paused { ", paused" } else { "" })
-            })
+            .map(|r| format!("{}, every {}{}", r.name, cadence(r), if r.paused { ", paused" } else { "" }))
             .collect::<Vec<_>>()
             .join(". ");
         return Some((
@@ -436,7 +452,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
         }
         let action =
             if verb == "run" { format!("Run the {} round once now", r.name) } else { format!("Resume the {} round", r.name) };
-        task_question(name, task, r.threads, runner, &format!("{} minutes", r.minutes), &action)
+        task_question(name, task, r.threads, runner, &cadence(r), &action)
     } else {
         format!("Should I {verb} the {} round for {name}?", r.name)
     };
@@ -452,6 +468,27 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listings_and_task_confirmations_say_the_clock_time() {
+        let mut bot = Profile::new("Janitor", "Harper");
+        let mut round = Round::new("Audit", Source::Task("/audit".into()), 10080, 0).unwrap();
+        round.runner = Some("Codex".into());
+        round.schedule_weekly(Weekday::Sunday, 0);
+        assert_eq!(cadence(&round), "Sunday at 9:00 AM");
+        round.weekday = None;
+        round.schedule = Some(Schedule::Weekly { weekday: Weekday::Monday, hour: 17, minute: 5 });
+        bot.rounds.push(round);
+        for request in ["List rounds", "Run Audit now", "Resume Audit"] {
+            let (answer, _) = interpret(&bot, request, Some("Codex")).unwrap();
+            assert!(answer.contains("every Monday at 5:05 PM"), "{answer}");
+        }
+        let round = &mut bot.rounds[0];
+        round.schedule = Some(Schedule::Hourly { minute: 15 });
+        assert_eq!(cadence(round), "hour at 15 minutes past");
+        round.schedule = Some(Schedule::Daily { hour: 0, minute: 0 });
+        assert_eq!(cadence(round), "day at 12:00 AM");
+    }
 
     #[test]
     fn weekly_skill_preserves_the_request_and_recognizes_quoted_projects() {

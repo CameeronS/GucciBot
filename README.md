@@ -78,16 +78,18 @@ reopen GucciBot when you want to use voice.
   its number, write your own answer, or just type or say it. A bot asks one question at a time, and the card stays
   until you answer, even after a restart.
 
-Open **Settings** with the gear, Command-comma on Mac or Ctrl-comma on Windows. **General** has the
-voice controls, direct connection and menu bar or system tray option. **Bot Profile** edits the
-current bot's name, job, icon, brain and local voice. **Vault** lists the secrets your bots can use without seeing
+Open **Settings** with the gear at the bottom of the left sidebar, Command-comma on Mac or Ctrl-comma on Windows.
+This page has the voice controls, direct connection and menu bar or system tray option.
+
+Open **Bot settings** in the chat header for **Bot Profile**, **Vault**, **Rules** and **Rounds**.
+In **Bot Profile**, edit the bot's skills, name, job, icon, brain and local voice. **Vault** lists the secrets your bots can use without seeing
 them, such as API keys, and replaces or forgets them. See [the Vault](rust/README.md#the-vault). Closing the window
 leaves GucciBot running.
 
 ### Schedule a bot task
 
 **Tasks can change or delete files unattended and use your provider plan.** Choose Claude Code or Codex
-under **Settings → General → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
+under **Settings → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
 "Janitor, run the free-disk-space skill every hour" and confirm the readback.
 
 GucciBot must be running and the computer awake. Tasks skip missed runs. When a command needs
@@ -96,7 +98,7 @@ For a trusted task, choose **Full access** under **Advanced settings → Task pe
 as your user. Recognized publishing commands require a separate opt-in for that Round.
 Under **Advanced settings → T3 Code threads**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
-For a skill that uses a token, select your private bot, open **Settings → Vault** and choose **Link to**
+For a skill that uses a token, select your private bot, open **Bot settings → Vault** and choose **Link to**
 beside the saved token. Run the skill in chat or a Round. With **Full access**, the bot’s commands can use
 linked secrets without asking and can send them to any service. Only link secrets to bots you trust.
 Team bots can use **Read-only requests** to fetch an approved URL.
@@ -105,7 +107,7 @@ See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-onl
 
 ### Use an ElevenLabs voice
 
-Speech runs locally by default. In **Settings → General → Voice**, turn on **Use ElevenLabs**, enter
+Speech runs locally by default. In **Settings → Speech**, turn on **Use ElevenLabs**, enter
 your API key and voice ID, then choose **Save & enable**. Choose **Test voice** to hear a sample.
 All bots on this computer will use that voice. Text they speak, including thread announcements,
 goes to ElevenLabs and counts toward your usage there. Microphone audio stays on your computer.
@@ -136,7 +138,7 @@ Make your own Google client first. You do this once:
    after seven days.
 5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file. Keep that file to yourself,
    and out of any repository.
-6. In GucciBot, open **Settings → General → Gmail**, choose **Connect…** and pick the file. Your browser opens.
+6. In GucciBot, open **Settings → Gmail**, choose **Connect…** and pick the file. Your browser opens.
 7. Google warns that it hasn't verified the app, because it's your own. Choose **Advanced**, go on to it, and allow both
    reading and sending.
 
@@ -171,7 +173,7 @@ The small x hides the bar, also during a call, which goes on. It's back the next
 
 ### Run bots with Claude Code or Codex
 
-Your bots run in T3 Code unless you choose otherwise. In **Settings → General → Bots**, **Run bots with** can run them
+Your bots run in T3 Code unless you choose otherwise. In **Settings → Bots & computer**, **Run bots with** can run them
 straight on the Claude Code or Codex on this computer instead.
 
 - Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
@@ -181,7 +183,7 @@ straight on the Claude Code or Codex on this computer instead.
   In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
   When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.
   Codex runs scripts through GucciBot's managed command tool.
-- **Settings → General → Commands and actions** sets the default for local bots. Choose **Supervised**
+- **Settings → Commands and actions** sets the default for local bots. Choose **Supervised**
   to review requests, **Auto** for model checks, **Auto-accept edits** for file edits, **Full access**
   for unattended commands, or **Read-only** to block command and edit requests. You can override
   the default in a bot's **Rules** and override both settings in a task Round. See [Permissions](rust/README.md#local-permissions).
@@ -249,7 +251,7 @@ If your bots had rules before this version:
 Say "make me a new bot called Max that helps me cook" or choose **New Bot** in the sidebar or the
 menu above the chat. Pick one of eight icons and ten colors, give the bot a name and choose **Create Bot**.
 You can start with a suggestion or open **Role & voice** to choose its job and local voice.
-Change its icon or upload an image later in **Settings → Bot Profile**.
+Change its icon or upload an image later in **Bot settings → Bot Profile**.
 
 The sidebar lists your bots. In a narrow window, the sidebar button opens the list as a menu.
 Click a face or say "let me talk to Max" to
@@ -311,7 +313,7 @@ under Settings, Sharing & access. Local voice and text chat also work without it
 
 ### Connect a bot to Notion
 
-Open **Settings → Bot Profile → Notion** for a local bot. Access starts **Off** on each computer.
+Open **Bot settings → Bot Profile → Notion** for a local bot. Access starts **Off** on each computer.
 
 - [**Selected pages**](rust/docs/notion/selected.png). Create a [read-only internal connection](https://developers.notion.com/guides/get-started/authorization)
   for this bot. Share only the intended pages with it, including their subpages. Paste its token only in

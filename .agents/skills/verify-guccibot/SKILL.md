@@ -61,7 +61,7 @@ Real handles from `rust/app/ui/`:
 - **Message composer:** `--role textbox --name "Message"` and `--role button --name "Send Message"` (or `press --key Enter`).
 - **Bot sidebar:** `--selector 'nav button.bot:not([aria-current])'` or `--role button --name "Chef"`.
 - **Header panels:** `--role button --name "Rules, 2 on"` (count reflects active rules), `--role button --name "Rounds, 0 on"`, `--role button --name "Settings"`.
-- **Settings tabs:** `--role radio --name "General"`, `--role radio --name "Bot Profile"`, `--role radio --name "Vault"`, and `--role combobox --name "Run bots with"`.
+- **Settings** opens app preferences including `--role combobox --name "Run bots with"`. Open `--role button --name "Bot settings"` for `--role radio --name "Bot Profile"`, `Vault`, `Rules`, and `Rounds`.
 - **Rules panel:** `--role textbox --name "New rule"`, `--role button --name "Add"`, `--role button --name "Close Rules"`.
 - **Rounds panel:** `--role button --name "Add Round"`, `--role button --name "Close Rounds"`.
 - **Vault:** `--role button --name "Add secret"`, `--role button --name "Add destination"`.

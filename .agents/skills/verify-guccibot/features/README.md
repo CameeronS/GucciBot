@@ -39,12 +39,12 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Chat and bot switching](./chat-and-bots.md) covers sending messages, per-bot conversation isolation, sidebar switching, and narrow-window bot picker switching.
 - [Bot rules](./rules.md) covers opening Rules, adding a rule, toggling a rule on/off, copying rules to another bot, and closing Rules.
 - [Scheduled rounds](./rounds.md) covers opening Rounds, creating a read-only Round and an unattended task Round with runner consent, separate-thread scheduling, pending Vault prompts, and pausing or running a Round.
-- [Settings and runner selection](./settings.md) covers opening Settings via button or keyboard shortcut, switching General/Bot Profile/Vault tabs across narrow and wide viewports, selecting a bot runner, and opening the attached-folder picker.
+- [Settings and runner selection](./settings.md) covers app preferences, bot tabs across narrow and wide viewports, runner selection, and the attached-folder picker.
 - [Vault secrets and destinations](./vault.md) covers adding a secret without exposing its value, reviewing and approving a destination URL, revoking a destination, and forgetting a secret.
 - [Command approvals and permissions](./approvals.md) covers local-runner command approval cards (`Deny`, `Always allow`, `Allow once`), the 600ms settling guard, and rule creation.
 - [Gmail and Notion cards](./gmail-and-notion.md) covers plain-text Gmail lookup/draft cards (settling + scroll-to-read guard) and Notion change approval cards.
 - [Floating hands-free call bar](./call-bar.md) covers `bar.html` (`376x62`), mute/unmute, ending hands-free calls, and bar navigation controls.
-- [Skills and slash picker](./skills.md) covers Bot Profile → Connect apps skill toggles and the `/` slash-command picker in the composer.
+- [Skills and slash picker](./skills.md) covers Bot Profile → Skills skill toggles and the `/` slash-command picker in the composer.
 - [Bots, groups, and teams](./bots-and-teams.md) covers creating new bots, duplicate-name validation, groups/teams, and deletion confirmation.
 - [Image attachments](./attachments.md) covers draft thumbnail preview dialogs, image removal, and attachment limits/tips.
 - [Environments and cross-machine sync](./environments.md) covers configuring a Connect server URL, generating pairing codes, linking/unlinking remote machines, and assigning a bot's Home environment.
