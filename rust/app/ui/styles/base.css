@@ -88,6 +88,7 @@
   user-select: none;
   cursor: default;
   accent-color: var(--fill);
+  scrollbar-color: var(--field-edge) transparent;
   transition: --bot .5s var(--out);
 }
 :root:not(.front) { --title: var(--quiet); }

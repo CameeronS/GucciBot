@@ -131,7 +131,7 @@ header { position: relative; flex: none; height: var(--bar); display: flex; alig
 .tool { position: relative; width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; color: var(--tool); }
 .tool:hover:enabled { color: var(--text); }
 .tool:disabled { opacity: 0.45; }
-.toggle { position: fixed; left: 90px; top: 14px; }
+.toggle { position: fixed; left: 90px; top: calc(var(--inset, 0px) + (var(--bar) - 32px) / 2); }
 .with-sidebar .toggle { left: calc(var(--nav) - 44px); }
 .with-sidebar .gear { display: none; }
 .bot-settings[aria-expanded=true] { color: var(--accent); background: var(--selected); }

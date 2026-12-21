@@ -6,7 +6,7 @@
 }
 .compose-suggestions { position: fixed; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; }
 .compose-suggestions [role=listbox] {
-  position: relative; padding: 5px; scroll-padding: 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--field-edge) transparent;
+  position: relative; padding: 5px; scroll-padding: 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 .compose-suggestions [role=option] {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 5px 10px 5px 7px; border-radius: 10px; text-align: left; white-space: nowrap;

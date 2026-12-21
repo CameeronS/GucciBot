@@ -8,7 +8,7 @@
 .approval:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The answers scroll with the rest: nobody can say yes to a request before its end was in view. A shade says there's more. */
 .conversation > .approval {
-  max-height: 62%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field-edge) transparent;
+  max-height: 62%; overflow-y: auto; scrollbar-width: thin;
   background:
     linear-gradient(transparent, var(--card) 60%) bottom / 100% 36px no-repeat local,
     linear-gradient(transparent, light-dark(rgb(15 16 20 / .13), rgb(0 0 0 / .5))) bottom / 100% 18px no-repeat scroll,
@@ -41,7 +41,7 @@
 
 /* Exactly what runs or gets sent */
 .approval .input {
-  margin: 0; padding: 10px 12px; max-height: max(72px, 24vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field-edge) transparent;
+  margin: 0; padding: 10px 12px; max-height: max(72px, 24vh); overflow-y: auto; scrollbar-width: thin;
   white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/19px var(--mono); color: var(--text);
   border: 1px solid var(--line); border-radius: 10px; background: light-dark(#f7f7f8, #141518);
 }
