@@ -38,6 +38,7 @@ use crate::{
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
     connection::{Mode, T3Connection},
     handoff::{self, BUDGET, Kept, PROBLEM, Part, Place, Told, write_whole},
+    notes::Notebook,
     orders::ThreadRef,
     permissions::{ANTIGRAVITY_TOOL, PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
@@ -1750,6 +1751,63 @@ impl Direct {
         let bundle = crate::bundle::BotBundle::parse(&arguments.to_string()).map_err(Error::new)?;
         let detail = self.fleet()?.create_bot(bundle).await?;
         said_json(&detail)
+    }
+
+    fn notebook(&self, thread: &str) -> Result<Notebook> {
+        let folder =
+            self.lock().threads.get(thread).map(|t| t.saved.folder.clone()).ok_or_else(|| Error::new("Thread not found."))?;
+        Ok(Notebook::in_folder(&folder))
+    }
+
+    pub(super) fn note_save(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let text = arguments["text"].as_str().ok_or_else(|| Error::new("Supply `text` for the note."))?;
+        let topic = match arguments.get("topic") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`topic` must be a string.")),
+        };
+        let labels: Vec<String> = match arguments.get("labels") {
+            None | Some(Value::Null) => vec![],
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|_| Error::new("`labels` must be an array of strings."))?
+            }
+        };
+        let now = Timestamp::now().as_millisecond();
+        let saved = self.notebook(thread)?.save(topic, text, &labels, now)?;
+        said_json(&saved)
+    }
+
+    pub(super) fn note_find(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let query = match arguments.get("query") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`query` must be a string.")),
+        };
+        let label = match arguments.get("label") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Err(Error::new("`label` must be a string.")),
+        };
+        let limit = match arguments.get("limit") {
+            None | Some(Value::Null) => 20,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| Error::new("`limit` must be a non-negative integer."))?
+                .try_into()
+                .unwrap_or(usize::MAX),
+        };
+        let notes = self.notebook(thread)?.find(query, label, limit)?;
+        said_json(&notes)
+    }
+
+    pub(super) fn note_remove(&self, thread: &str, arguments: &Value) -> Result<Value> {
+        let note = arguments["note"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::new("Supply a `note` id or topic."))?;
+        let removed = self.notebook(thread)?.remove(note)?;
+        said_json(&serde_json::json!({ "removed": removed }))
     }
 
     pub(super) async fn review_excerpt(&self, id: &str, question: &str) -> Result<Value> {

@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
+import { act, botNotes, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
 import { Appearance, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
@@ -43,14 +43,14 @@ const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 const groups = {
   mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", environments: "Environments", mail: "Gmail", palette: "App",
-  robot: "Identity", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills", key: "Notion",
+  robot: "Identity", compose: "Notebook", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills", key: "Notion",
 };
 
 const Heading = ({ icon, suffix = "" }) => html`
   <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}${suffix}</h3>`;
 
 function JumpTo({ page, view }) {
-  const links = page === "profile" ? ["apps", "robot", "brain", "chat", "folder", "key"]
+  const links = page === "profile" ? ["apps", "robot", "compose", "brain", "chat", "folder", "key"]
     : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"];
   const jump = (id) => {
     const target = document.getElementById(`settings-${id}`);
@@ -529,6 +529,7 @@ function Profile({ view, bot, speech, onClose }) {
             </div>
           </${Row}>
         </section>
+        <${Notebook} bot=${bot} />
       </div>
       <div class="settings-column">
         <section>
@@ -579,6 +580,52 @@ function Profile({ view, bot, speech, onClose }) {
       </div>
     </div>
   </fieldset>`;
+}
+
+function Notebook({ bot }) {
+  const [notes, setNotes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const refresh = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setNotes(await botNotes(bot.id));
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Couldn’t load notes.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => { refresh(); }, [bot.id]);
+  const remove = async (note) => {
+    setBusy(true);
+    setError("");
+    try {
+      await act("removeNote", { bot: bot.id, note: note.id });
+      setNotes(await botNotes(bot.id));
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "Couldn’t delete note.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`
+    <section>
+      <${Heading} icon="compose" />
+      ${error && html`<div class="row trouble" role="alert"><span>${error}</span><button type="button" class="link" onClick=${refresh}>Retry</button></div>`}
+      ${notes === null && busy && html`<p class="row about" role="status">Loading notes…</p>`}
+      ${notes?.length === 0 && !error && html`<p class="row about">No notes yet. ${bot.name} can keep durable notes here across chats and rounds.</p>`}
+      ${notes?.length > 0 && html`<div class="bot-notes">
+        ${notes.map((note) => html`<div class="row bot-note" key=${note.id}>
+          <div class="bot-note-copy">
+            ${note.topic && html`<strong class="bot-note-topic">${note.topic}</strong>`}
+            <span class="bot-note-text">${note.text}</span>
+          </div>
+          <button type="button" class="link" disabled=${busy} onClick=${() => remove(note)}>Delete</button>
+        </div>`)}
+      </div>`}
+    </section>`;
 }
 
 const Replies = ({ bot }) => html`

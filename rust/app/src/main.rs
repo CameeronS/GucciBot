@@ -68,6 +68,11 @@ async fn skill_connections(app: AppHandle, bot: String) -> Result<bot::Connectio
 }
 
 #[tauri::command]
+async fn bot_notes(app: AppHandle, bot: String) -> Result<Vec<guccibot_core::notes::Note>, String> {
+    app.state::<Bot>().notes(bot).await
+}
+
+#[tauri::command]
 async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
     let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
     let Some(file) = dialog.pick_file().await else { return Ok(false) };
@@ -333,6 +338,7 @@ fn main() {
             act,
             round_skills,
             skill_connections,
+            bot_notes,
             import_skill,
             set_skill,
             open_window,

@@ -1191,6 +1191,38 @@ p.round-error { margin-top: 10px; }
   max-width: 240px;
 }
 
+.bot-notes {
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-note {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.bot-note-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bot-note-topic {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.bot-note-text {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .round-toggle {
   display: flex;
   align-items: center;
