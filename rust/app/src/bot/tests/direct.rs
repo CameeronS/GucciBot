@@ -2017,6 +2017,7 @@ async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_cha
         folder: Some(folder.display().to_string()),
         skip_approval: true,
         publish: false,
+        ..Default::default()
     };
     world.act(Act::SaveRound {
         id: "first".into(),

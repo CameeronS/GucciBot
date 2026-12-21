@@ -1,3 +1,4 @@
+use crate::activity::{Status, Step};
 use jiff::{Span, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -59,9 +60,42 @@ impl Threads {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RoundMode {
+    #[default]
+    Bot,
+    Project,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Completed,
+    Partial,
+    Blocked,
+    Failed,
+    Cancelled,
+    Unverified,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub started: i64,
+    pub finished: i64,
+    pub outcome: Outcome,
+    pub report: String,
+    pub steps: Vec<Step>,
+    pub checkpoint: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RoundAccess {
+    pub mode: RoundMode,
+    pub allow_subagents: bool,
+    pub resume: bool,
     pub computer: Option<crate::permissions::Computer>,
     pub publish: bool,
     pub skip_approval: bool,
@@ -91,6 +125,8 @@ pub struct Round {
     pub failures: u8,
     #[serde(default)]
     pub runs: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<Attempt>,
 }
 
 impl Round {
@@ -125,6 +161,7 @@ impl Round {
             result: String::new(),
             failures: 0,
             runs: vec![],
+            history: vec![],
         })
     }
 
@@ -164,8 +201,49 @@ impl Round {
         }
     }
 
+    pub fn inherit_history(&mut self, old: &mut Self) {
+        self.history = std::mem::take(&mut old.history);
+        if self.source != old.source
+            || self.runner != old.runner
+            || self.access.folder != old.access.folder
+            || self.access.mode != old.access.mode
+            || self.threads != old.threads
+            || self.vault != old.vault
+        {
+            for attempt in &mut self.history {
+                attempt.checkpoint = None;
+            }
+        }
+    }
+
+    pub fn checkpoint(&self) -> Option<&str> {
+        let latest = self.history.first()?;
+        if self.access.resume && latest.outcome == Outcome::Partial { latest.checkpoint.as_deref() } else { None }
+    }
+
+    pub fn record_attempt(
+        &mut self, started: i64, finished: i64, outcome: Outcome, mut steps: Vec<Step>, checkpoint: Option<String>,
+    ) {
+        steps.drain(..steps.len().saturating_sub(50));
+        for (index, step) in steps.iter_mut().enumerate() {
+            step.run.clear();
+            step.id = index.to_string();
+            if step.status == Status::Running {
+                step.status = if outcome == Outcome::Completed { Status::Unknown } else { Status::Stopped };
+            }
+        }
+        let report = self.result.chars().take(4000).collect();
+        self.history.insert(0, Attempt { started, finished, outcome, report, steps, checkpoint });
+        self.history.truncate(20);
+    }
+
     pub fn finish(&mut self, now: i64, report: Result<(String, Vec<String>, bool), &'static str>) -> bool {
+        self.finish_check(now, now, report)
+    }
+
+    pub fn finish_check(&mut self, started: i64, now: i64, report: Result<(String, Vec<String>, bool), &'static str>) -> bool {
         self.advance(now);
+        let outcome = if report.is_ok() { Outcome::Completed } else { Outcome::Failed };
         let announce = match report {
             Ok((text, runs, problem)) => {
                 let announce = if self.source == Source::Usage {
@@ -191,6 +269,7 @@ impl Round {
             }
         };
         self.last = Some(now);
+        self.record_attempt(started, now, outcome, vec![], None);
         announce
     }
 }
@@ -262,5 +341,45 @@ mod tests {
         assert!(r.due(460000));
         assert!(Round::new(" ", Source::Activity, 1, 0).is_none());
         assert!(Round::new("a", Source::Activity, 0, 0).is_none());
+    }
+
+    #[test]
+    fn legacy_rounds_default_to_bot_and_history_is_bounded() {
+        let mut json = serde_json::to_value(Round::new("Sweep", Source::Activity, 1, 0).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("history");
+        json["access"] = serde_json::json!({});
+        let mut round: Round = serde_json::from_value(json).unwrap();
+        assert_eq!(round.access.mode, RoundMode::Bot);
+        assert!(!round.access.allow_subagents && !round.access.resume);
+        assert!(round.history.is_empty());
+        for time in 1..=25 {
+            round.finish(time, Err("Unavailable."));
+        }
+        assert_eq!(round.history.len(), 20);
+        assert_eq!(round.history[0].finished, 25);
+        assert_eq!(round.history[0].outcome, Outcome::Failed);
+    }
+
+    #[test]
+    fn resume_requires_latest_partial_and_same_task() {
+        let mut round = Round::new("Task", Source::Task("Read".into()), 1, 0).unwrap();
+        let step =
+            Step { run: "raw-run".into(), id: "raw-id".into(), tool: crate::activity::Tool::Read, status: Status::Running };
+        round.record_attempt(1, 2, Outcome::Partial, vec![step; 55], Some("Read page one".into()));
+        let json = serde_json::to_string(&round).unwrap();
+        assert!(!json.contains("raw-"));
+        assert_eq!(round.history[0].steps.len(), 50);
+        assert_eq!(round.history[0].steps[0].status, Status::Stopped);
+        assert_eq!(round.checkpoint(), None);
+        let mut edited = round.clone();
+        edited.access.resume = true;
+        edited.inherit_history(&mut round);
+        assert_eq!(edited.checkpoint(), Some("Read page one"));
+        let mut changed = edited.clone();
+        changed.source = Source::Task("Different".into());
+        changed.inherit_history(&mut edited.clone());
+        assert_eq!(changed.checkpoint(), None);
+        edited.record_attempt(3, 4, Outcome::Cancelled, vec![], None);
+        assert_eq!(edited.checkpoint(), None);
     }
 }
