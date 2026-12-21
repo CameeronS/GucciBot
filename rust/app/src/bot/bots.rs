@@ -165,6 +165,14 @@ impl Bots {
     }
 
     pub(super) fn install_bundle(self: &Rc<Self>, bundle: BotBundle) -> std::result::Result<String, String> {
+        self.install_bundle_inner(bundle, true)
+    }
+
+    pub(super) fn install_bundle_quiet(self: &Rc<Self>, bundle: BotBundle) -> std::result::Result<String, String> {
+        self.install_bundle_inner(bundle, false)
+    }
+
+    fn install_bundle_inner(self: &Rc<Self>, bundle: BotBundle, open_after: bool) -> std::result::Result<String, String> {
         let name = tidy(&bundle.name);
         if name.is_empty() {
             return Err("Bot name cannot be empty.".into());
@@ -196,7 +204,9 @@ impl Bots {
             return Err(error);
         }
         self.save();
-        self.open_chat(&id);
+        if open_after {
+            self.open_chat(&id);
+        }
         Ok(id)
     }
 
