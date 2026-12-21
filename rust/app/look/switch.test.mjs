@@ -197,6 +197,13 @@ function drive(steps, activity) {
           .filter((name) => ["Queue", "Send now", "Stop"].includes(name)),
       };
     }
+    if (window.demo.name === "vault-link") {
+      return {
+        label: document.querySelector(".vault-linked span, .vault-secret .primary")?.textContent.trim(),
+        linked: window.demo.links?.[window.demo.view.current] ?? [],
+        advanced: document.querySelector(".feeds").open,
+      };
+    }
     if (window.demo.name === "vault-grant") {
       return {
         review: document.querySelector(".grant-review h3")?.textContent,
@@ -239,6 +246,11 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (open === "vault-link") {
+        Object.assign(demo, { name: open, open: "vault", vault: ["NEWS_BOT_TOKEN"], grants: [], view: structuredClone(view) });
+        demo.view.agents.runner = "codex";
+        demo.view.agents.computer = "fullAccess";
+      }
       if (open === "skills") {
         demo.name = "skills";
         demo.view = { ...view, localProjects: ["GucciBot", "My project"] };
@@ -388,6 +400,14 @@ for (const width of [400, 640, 1180]) {
     }
   });
 }
+
+test("linking a saved secret to a bot takes one click and no URL", { skip }, async () => {
+  const steps = [".vault-secret .primary"];
+  const inspect = () => run({ open: "vault-link", steps, width: 400 });
+  assert.deepEqual(await inspect(), { label: "Linked to Potato", linked: ["NEWS_BOT_TOKEN"], advanced: false });
+  steps.push(".vault-linked button");
+  assert.deepEqual(await inspect(), { label: "Link to Potato", linked: [], advanced: false });
+});
 
 test("reviewing a Vault destination grants nothing until confirmed and the user can revoke it", { skip }, async () => {
   const steps = [".vault form .primary"];

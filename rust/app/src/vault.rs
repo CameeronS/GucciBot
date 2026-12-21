@@ -102,6 +102,7 @@ impl BotVault {
             return Err(format!("Windows keeps at most {MOST} bytes in one secret."));
         }
         let _lock = GRANTS.lock().unwrap();
+        self.remove_links(|_, linked| linked == name)?;
         self.remove_matching(|_, grant| grant.name == *name)?;
         Ok(store::write(&self.item(name), value)?)
     }
@@ -118,6 +119,65 @@ impl BotVault {
             Ok((name.clone(), Secret::new(value)))
         };
         names.iter().map(lend).collect()
+    }
+
+    // A link is a marker, never a copy of the value. Secret names cannot contain '/'.
+    fn link(&self, bot: &str, name: &SecretName) -> Item {
+        let service = format!("{}.links", self.service);
+        let account = format!("{name}/{bot}");
+        Item { target: format!("{service}/{account}"), service, account }
+    }
+
+    fn links(&self) -> Result<Vec<(String, SecretName)>, String> {
+        let accounts = store::accounts(&format!("{}.links", self.service))?;
+        Ok(accounts
+            .iter()
+            .filter_map(|account| {
+                let (name, bot) = account.split_once('/')?;
+                Some((bot.to_owned(), SecretName::parse(name)?))
+            })
+            .collect())
+    }
+
+    fn remove_links(&self, matches: impl Fn(&str, &SecretName) -> bool) -> Result<(), String> {
+        for (bot, name) in self.links()? {
+            if matches(&bot, &name) {
+                store::delete(&self.link(&bot, &name))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn linked(&self, bot: &str) -> Result<Vec<SecretName>, String> {
+        let _lock = GRANTS.lock().unwrap();
+        Ok(self.links()?.into_iter().filter(|(owner, _)| owner == bot).map(|(_, name)| name).collect())
+    }
+
+    pub fn set_link(&self, bot: &str, name: &SecretName, linked: bool) -> Result<(), String> {
+        let _lock = GRANTS.lock().unwrap();
+        let item = self.link(bot, name);
+        if linked {
+            if !self.names()?.contains(name) {
+                return Err("Choose a saved secret.".into());
+            }
+            store::write(&item, b"linked")?;
+        } else {
+            store::delete(&item)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "direct")]
+    pub fn lend_linked(&self, bot: &str, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
+        // A link can be revoked while a command waits for approval.
+        let _lock = GRANTS.lock().unwrap();
+        let links = self.links()?;
+        for name in names {
+            if !links.iter().any(|(owner, linked)| owner == bot && linked == name) {
+                return Err(format!("Link {name} to this bot in Settings → Vault."));
+            }
+        }
+        self.lend(names)
     }
 
     fn destination_service(&self) -> String {
@@ -150,7 +210,8 @@ impl BotVault {
 
     pub fn forget_bot(&self, bot: &str) {
         let _lock = GRANTS.lock().unwrap();
-        if self.remove_matching(|owner, _| owner == bot).is_err() {
+        let links = self.remove_links(|owner, _| owner == bot);
+        if self.remove_matching(|owner, _| owner == bot).is_err() || links.is_err() {
             log::warn!("Could not revoke a deleted bot’s Vault access.");
         }
     }
@@ -199,6 +260,7 @@ impl BotVault {
 
     pub fn forget(&self, name: &SecretName) -> Result<(), String> {
         let _lock = GRANTS.lock().unwrap();
+        self.remove_links(|_, linked| linked == name)?;
         self.remove_matching(|_, grant| grant.name == *name)?;
         Ok(store::delete(&self.item(name))?)
     }
@@ -231,6 +293,27 @@ fn selected(window: &WebviewWindow, bot: &str) -> Result<BotVault, String> {
         return Err("Open the bot on its home computer.".into());
     }
     Ok(vault)
+}
+
+#[tauri::command]
+pub async fn vault_links(window: WebviewWindow, bot: String) -> Result<Vec<SecretName>, String> {
+    let vault = selected(&window, &bot)?;
+    away(move || vault.linked(&bot)).await
+}
+
+#[tauri::command]
+pub async fn set_vault_link(
+    window: WebviewWindow, bot: String, name: SecretName, linked: bool,
+) -> Result<Vec<SecretName>, String> {
+    let vault = selected(&window, &bot)?;
+    if linked && window.state::<Bot>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
+        return Err("Only private bots can link secrets.".into());
+    }
+    away(move || {
+        vault.set_link(&bot, &name, linked)?;
+        vault.linked(&bot)
+    })
+    .await
 }
 
 #[tauri::command]

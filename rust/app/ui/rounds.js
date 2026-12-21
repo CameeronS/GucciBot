@@ -200,7 +200,7 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
             </div>`}
             <div class="round-vault">
               <label class="round-consent"><input type="checkbox" checked=${useVault}
-                onChange=${(event) => setUseVault(event.target.checked)} />Fetch data from Vault</label>
+                onChange=${(event) => setUseVault(event.target.checked)} />Fetch an approved URL before each run</label>
               ${useVault && html`<div class="round-field">
                 ${vaultError ? html`<small role="alert">${vaultError}</small>` : available === null ? html`<small>Opening Vault…</small>`
                   : html`
@@ -226,12 +226,12 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
         ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">Select a Vault destination in Advanced settings.</small>`}
         ${runner ? html`<div class="round-summary" id="round-summary">
           <div>Runs automatically with <strong>${runner}</strong> · ${computerName(mode)}${!access.computer && " (from bot)"}</div>
-          ${mode === "fullAccess" && html`<strong class="round-risk">Commands can change or delete files without asking.</strong>`}
+          ${mode === "fullAccess" && html`<strong class="round-risk">Commands can use linked secrets and change or delete files without asking.</strong>`}
           ${mode === "autoAcceptEdits" && html`<strong class="round-risk">File edits can run without approval.</strong>`}
           ${mode === "alwaysAllow" && html`<strong class="round-risk">A model can approve commands that change or delete files.</strong>`}
           ${access.publish && mode !== "neverAllow" && html`<strong class="round-risk">Publishing can run without approval.</strong>`}
           ${threads !== "none" && html`<div>Can ${threadAccess[threads].can}.</div>`}
-          ${selected && useVault && html`<div>Fetches ${selected.name} from Vault before each run.</div>`}
+          ${selected && useVault && html`<div>Fetches the approved URL using ${selected.name} before each run.</div>`}
           ${folder && html`<div>Starts in ${folder}</div>`}
           ${access.skipApproval && html`<div>Stops if approval is needed.</div>`}
         </div>`

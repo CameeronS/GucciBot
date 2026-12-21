@@ -99,6 +99,13 @@ export function saveElevenLabs(settings) {
 export const vaultNames = async () => tauri ? tauri.core.invoke("vault_names") : window.demo?.vault ?? [];
 export const saveSecret = (name, value) => tauri ? tauri.core.invoke("save_secret", { name, value }) : Promise.reject("There’s no Vault in demos.");
 export const forgetSecret = (name) => tauri ? tauri.core.invoke("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
+export const vaultLinks = async (bot) => tauri ? ask("vault_links", { bot }) : window.demo.links?.[bot] ?? [];
+export const setVaultLink = async (bot, name, linked) => {
+  if (tauri) return ask("set_vault_link", { bot, name, linked });
+  const links = (window.demo.links ??= {});
+  const others = (links[bot] ?? []).filter((item) => item !== name);
+  return links[bot] = linked ? [...others, name] : others;
+};
 export const vaultGrants = async (bot) => {
   if (tauri) return ask("vault_grants", { bot });
   if (bot !== window.demo.view.current) return [];

@@ -96,8 +96,10 @@ For a trusted task, choose **Full access** under **Advanced settings → Task pe
 as your user. Recognized publishing commands require a separate opt-in for that Round.
 Under **Advanced settings → T3 Code threads**, let the task read your threads, or also continue ones that stopped because
 usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts each report in its chat.
-For an authenticated feed, open **Settings → Vault**, save the key and approve an exact HTTPS destination for
-this bot. Choose it in the Round. You can revoke it in the same place. Commands that use Vault secrets still ask every time.
+For a skill that uses a token, select your private bot, open **Settings → Vault** and choose **Link to**
+beside the saved token. Run the skill in chat or a Round. With **Full access**, the bot’s commands can use
+linked secrets without asking and can send them to any service. Only link secrets to bots you trust.
+For a fixed feed, **Read-only requests** lets you approve a single HTTPS GET instead.
 See [Skills and routines](rust/README.md#skills-and-routines) to schedule a bot's own skill or enable a private skill.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 

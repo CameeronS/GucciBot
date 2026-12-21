@@ -1,5 +1,5 @@
 //! The Vault: secrets such as API keys and passwords that bots use without seeing them. The app keeps them in the
-//! system's credential store. A bot only ever knows their names, and shell commands ask before each use.
+//! system's credential store. A private bot with Full access can use linked names without a prompt.
 
 use std::fmt;
 

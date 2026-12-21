@@ -68,7 +68,7 @@ export function Settings({ view, open, speech, onClose }) {
       </div>
       ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
       <div class="scroll" key=${page}><div class="preferences-page">${page === "general" ? html`<${General} view=${view} version=${version} speech=${speech} />`
-        : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
+        : page === "vault" ? html`<${VaultSettings} key=${bot.id} bot=${bot} agents=${view.agents} team=${view.groups.some((group) => group.id === bot.group && group.isTeam)} />`
         : html`<${Profile} onClose=${onClose} key=${bot.id} view=${view} bot=${bot} speech=${speech} />`}</div></div>
     </div>`;
 }

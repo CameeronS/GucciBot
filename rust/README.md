@@ -273,8 +273,12 @@ again: no command gives one back.
   Windows PowerShell on Windows, with each value only in that command's environment. The command line, the bot and the
   chat only have the name. What the command says comes back with each value as `[secret NAME]`, then cut to 64 KB,
   with its exit code. It stops after 120 seconds, or up to 600 if the bot asks, and when the turn stops.
-- Shell commands that use Vault secrets always need **Allow once** in a private bot's chat. No saved rule can automate them.
-- To automate a read, open the bot on its home computer and choose **Settings → Vault → Add destination**.
+- Select a private bot, then choose **Link to** next to a saved secret. This gives that bot’s commands and skills
+  access in chat and Rounds. With **Full access**, they can send the secret to any service without asking.
+  Ask first rules and publishing checks still apply. Other modes require approval or block commands.
+- Rounds only see linked names. In private chat, unlinked secrets require **Allow once** for each command.
+  **Unlink** stops future automatic uses. Replacing or forgetting the secret removes all links.
+- For a fixed feed, open the bot on its home computer and choose **Settings → Vault → Read-only requests → Add destination**.
   Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
   any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
   Choose **Review access**, check the bot, secret, header and address, then choose **Always allow**.
@@ -287,7 +291,7 @@ again: no command gives one back.
 - The T3 Code runner has no Vault tools. GucciBot starts a fresh Codex session for older tool lists, keeping
   the bot's chat history.
 - Each secret is an item of its own: service `dev.t3bot.app.vault` and the name as account in the Keychain, and a
-  generic credential `dev.t3bot.app.vault/NAME` in Credential Manager. Destination approvals live in separate
+  generic credential `dev.t3bot.app.vault/NAME` in Credential Manager. Links and destination approvals live in separate
   records in the same system store. Neither secrets nor approvals sync.
 - The log may say a secret was asked for, saved or used, by its name.
 
@@ -340,7 +344,8 @@ skill, Git and any tools the task requires. Opening a PR uses the runner’s exi
 permissions. A Round works directly and cannot delegate to parallel reviewers. Check its report for any
 steps it couldn’t complete.
 
-For an authenticated task, open **Advanced settings → Fetch data from Vault** and select an approved destination. GucciBot fetches it
+Skills can use the bot’s linked secrets directly. For a separate read before the task, open
+**Advanced settings → Fetch an approved URL before each run** and select an approved destination. GucciBot fetches it
 before starting the task and passes the redacted response to the bot. A changed or revoked destination,
 a redirect or a request that needs further approval pauses the Round.
 

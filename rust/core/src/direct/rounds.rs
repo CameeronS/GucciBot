@@ -36,6 +36,7 @@ pub(super) struct RoundTools {
     pub task: String,
     pub threads: Threads,
     pub listed: Vec<Value>,
+    pub has_vault: bool,
 }
 
 impl RoundTools {
@@ -72,7 +73,11 @@ impl Tools for RoundTools {
                 },
             }));
         }
-        all.into_iter().map(|spec| Tool { spec, is_usual: true }).chain([secrets::command_tool()]).collect()
+        all.into_iter()
+            .map(|spec| Tool { spec, is_usual: true })
+            .chain([secrets::command_tool()])
+            .chain(self.has_vault.then(secrets::round_tool))
+            .collect()
     }
 
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> BoxFuture<'a, Result<Value>> {
@@ -80,6 +85,9 @@ impl Tools for RoundTools {
             let direct = self.direct.upgrade().ok_or_else(|| Error::new("GucciBot is closing."))?;
             if name == secrets::COMMAND {
                 return direct.run_command(&self.task, arguments).await;
+            }
+            if name == secrets::TOOL && self.has_vault {
+                return direct.run_with_secrets(&self.task, arguments).await;
             }
             let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
             if name == CONTINUE && self.threads == Threads::Continue {

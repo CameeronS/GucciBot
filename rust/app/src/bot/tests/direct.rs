@@ -79,6 +79,11 @@ while IFS= read -r line; do
     case "$line" in
     *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
         says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
+    *'"method":"turn/start"'*'Check news with the linked token'*)
+        answers 'Checking.' | head -1
+        echo '{"id":78,"method":"item/tool/call","params":{'$thread',"tool":"run_with_secrets","arguments":{"command":"echo $NEWS_BOT_TOKEN","secrets":["NEWS_BOT_TOKEN"]}}}' ;;
+    *'"id":78'*'Exit code 0.'*) answers 'News checked.' | sed '1d' ;;
+    *'"id":78'*) answers 'News blocked.' | sed '1d' ;;
     *'"method":"turn/start"'*'Check the command folder'*)
         answers 'Checking.' | head -1
         echo '{"id":77,"method":"item/tool/call","params":{'$thread',"tool":"run_command","arguments":{"command":"pwd"}}}' ;;
@@ -1635,6 +1640,56 @@ async fn run_again(world: &World, round: &str, result: &str) -> guccibot_core::r
     world.act(Act::RunRound { id: "first".into(), round: round.into() });
     let is_it = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].result.contains(result);
     world.wait(result, is_it).await.roster.current().rounds[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_access_skill_uses_only_its_linked_secret_in_rounds_and_chat() {
+    use guccibot_core::vault::{Secret, SecretName};
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    write(world.folder.path().join("home/.agents/skills/nyhetskollen/SKILL.md"), "Check news with the linked token");
+    world.act(Act::ChooseBotComputer { id: "first".into(), computer: Some(Computer::FullAccess) });
+    let name = SecretName::parse("NEWS_BOT_TOKEN").unwrap();
+    world.vault.save(&name, &Secret::new(FAKE.into())).unwrap();
+    world.vault.set_link("first", &name, true).unwrap();
+    let task = add_task(&world, "/nyhetskollen").await;
+    run_again(&world, &task.id, "News checked.").await;
+    assert_eq!(last(&world.say("/nyhetskollen").await), "News checked.");
+    let said = world.read("codex.said");
+    assert_eq!(said.matches("[secret NEWS_BOT_TOKEN]").count(), 2);
+    assert!(!said.contains(FAKE));
+    assert!(said.lines().any(|line| line.contains("thread/start") && line.contains("run_with_secrets")));
+    world.vault.set_link("first", &name, false).unwrap();
+    run_again(&world, &task.id, "News blocked.").await;
+    assert!(world.read("codex.said").contains("Link NEWS_BOT_TOKEN"));
+    world.vault.forget(&name).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_links_are_private_and_rechecked_when_lending() {
+    use guccibot_core::vault::{Secret, SecretName};
+    let world = world().await;
+    let vault = &world.vault;
+    let name = SecretName::parse("TOKEN").unwrap();
+    let names = std::slice::from_ref(&name);
+    assert!(vault.set_link("first", &name, true).is_err());
+    vault.save(&name, &Secret::new(FAKE.into())).unwrap();
+    for forget in [false, true] {
+        vault.set_link("first", &name, true).unwrap();
+        vault.set_link("first", &name, true).unwrap();
+        assert_eq!(vault.linked("first").unwrap(), names);
+        assert!(vault.lend_linked("other", names).is_err());
+        vault.set_link("other", &name, true).unwrap();
+        vault.forget_bot("other");
+        assert!(vault.lend_linked("other", names).is_err());
+        assert!(vault.lend_linked("first", names).is_ok());
+        if forget {
+            vault.forget(&name).unwrap();
+        }
+        vault.save(&name, &Secret::new(FAKE.into())).unwrap();
+        assert!(vault.lend_linked("first", names).is_err());
+    }
+    vault.forget(&name).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -83,9 +83,10 @@ pub struct Lender {
 
 #[cfg(feature = "direct")]
 impl Lender {
-    fn may_use(&self, folder: &Path) -> Result<(), String> {
-        match self.policy.lock().unwrap().is_on_team(folder) {
-            Some(false) => Ok(()),
+    fn private_bot(&self, folder: &Path) -> Result<String, String> {
+        let policy = self.policy.lock().unwrap();
+        match policy.is_on_team(folder) {
+            Some(false) => policy.bot_id(folder).ok_or("Bot unavailable.".into()),
             Some(true) => Err(TEAM.into()),
             None => Err("Only the user's own bots can use the Vault.".into()),
         }
@@ -95,8 +96,16 @@ impl Lender {
 #[cfg(feature = "direct")]
 impl Secrets for Lender {
     fn names(&self, folder: &Path) -> Result<Vec<SecretName>, String> {
-        self.may_use(folder)?;
+        self.private_bot(folder)?;
         self.vault.names()
+    }
+
+    fn linked(&self, folder: &Path) -> Result<Vec<SecretName>, String> {
+        self.vault.linked(&self.private_bot(folder)?)
+    }
+
+    fn lend_linked(&self, folder: &Path, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
+        self.vault.lend_linked(&self.private_bot(folder)?, names)
     }
 
     fn destinations(&self, folder: &Path) -> Result<Vec<Grant>, String> {
@@ -120,7 +129,7 @@ impl Secrets for Lender {
     }
 
     fn lend(&self, folder: &Path, names: &[SecretName]) -> Result<Vec<(SecretName, Secret)>, String> {
-        self.may_use(folder)?;
+        self.private_bot(folder)?;
         self.vault.lend(names)
     }
 }

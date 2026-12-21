@@ -55,6 +55,7 @@ struct Known {
 #[derive(PartialEq)]
 struct Facts {
     choices: Choices,
+    ask_once: bool,
     /// The bot's rules that are on, by kind, which the check reads.
     rules: Rules,
     latest: Option<String>,
@@ -85,35 +86,37 @@ impl Policy {
         Some(Shelf::new(self.bot_id(folder)?, on_team, self.runner, self.skills.clone(), home.into(), folder.into()))
     }
 
-    fn mode_for(&self, bot: &Known, tool: &str, errand: Option<Errand<'_>>) -> Computer {
-        let task = errand.and_then(|e| e.access).and_then(|access| access.computer);
-        match task.or(bot.computer).unwrap_or(self.computer) {
-            Computer::NeverAllow => Computer::NeverAllow,
-            _ if tool == RUN_WITH_SECRETS => Computer::AskEveryTime,
-            _ if errand.is_some_and(|e| e.is_granted) => Computer::AlwaysAllow,
-            mode => mode,
-        }
-    }
-
     fn facts(&self, folder: &Path, request: &Request, errand: Option<Errand<'_>>) -> Option<Facts> {
         let known = self.bots.get(self.folders.get(folder)?)?;
         let covers = |allowance: &Allowance| permissions::matches(allowance, &request.tool, &request.input);
         let rules = Rules::of(&known.rules);
         let access = errand.and_then(|task| task.access);
         let granted = errand.is_some_and(|task| task.is_granted);
-        let computer = self.mode_for(known, &request.tool, errand);
+        let vault = request.tool == RUN_WITH_SECRETS;
+        let linked = vault && granted && request.input["command"].is_string();
+        let destination = vault && granted && request.input["method"] == "GET";
+        let mode = access.and_then(|a| a.computer).or(known.computer).unwrap_or(self.computer);
+        let computer = match mode {
+            Computer::NeverAllow => Computer::NeverAllow,
+            Computer::FullAccess if linked => Computer::FullAccess,
+            _ if vault => Computer::AskEveryTime,
+            _ if granted => Computer::AlwaysAllow,
+            mode => mode,
+        };
         let choices = Choices {
             computer,
             has_ask_rules: !rules.ask_first.is_empty(),
             edit: matches!(request.tool.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit"),
-            publish_granted: !granted && request.tool != RUN_WITH_SECRETS && access.is_some_and(|access| access.publish),
+            publish_granted: !granted && !vault && access.is_some_and(|access| access.publish),
             denied: known.denied.iter().any(covers),
-            publishes: permissions::publishes(&request.tool, &request.input),
-            allowed: (granted && request.tool == RUN_WITH_SECRETS)
+            publishes: permissions::publishes(if vault { "Command" } else { &request.tool }, &request.input),
+            allowed: destination
                 || known.rules.iter().filter(|rule| rule.is_on).filter_map(|rule| rule.allows.as_ref()).any(covers),
             has_allow_rules: !rules.allow.is_empty(),
         };
-        Some(Facts { choices, rules, latest: known.latest.clone() })
+        let ask_once =
+            request.tool == permissions::ANTIGRAVITY_TOOL || (vault && !destination && computer != Computer::FullAccess);
+        Some(Facts { choices, ask_once, rules, latest: known.latest.clone() })
     }
 }
 
@@ -141,10 +144,8 @@ impl Gate for Screen {
                     None => return finish(Screened::Ask(None)),
                 }
             };
-            let Facts { choices, ref rules, ref latest } = facts;
-            if request.tool == permissions::ANTIGRAVITY_TOOL
-                || (request.tool == RUN_WITH_SECRETS && !errand.is_some_and(|task| task.is_granted))
-            {
+            let Facts { choices, ask_once, ref rules, ref latest } = facts;
+            if ask_once {
                 return match choices.computer {
                     Computer::NeverAllow => Screened::Deny(NEVER_ALLOWED.into()),
                     _ if choices.denied => Screened::Deny(DENIED.into()),
@@ -299,6 +300,14 @@ mod tests {
             let restricted = Request { id: "restricted".into(), tool: tool.into(), input: serde_json::json!({}), about: None };
             assert_eq!(gate.screen(&folder, &restricted, agent.clone(), Some(task)).await, Screened::Ask(None));
         }
+        let secret = Request { tool: RUN_WITH_SECRETS.into(), ..command.clone() };
+        let linked = Errand { is_granted: true, ..task };
+        assert_eq!(gate.screen(&folder, &secret, agent.clone(), Some(linked)).await, Screened::Allow);
+        assert_eq!(gate.screen(&folder, &secret, agent.clone(), Some(task)).await, Screened::Ask(None));
+        let supervised = Errand { access: None, ..linked };
+        assert_eq!(gate.screen(&folder, &secret, agent.clone(), Some(supervised)).await, Screened::Ask(None));
+        let publishing = Request { input: serde_json::json!({"command":"npm publish"}), ..secret };
+        assert!(matches!(gate.screen(&folder, &publishing, agent.clone(), Some(linked)).await, Screened::Ask(_)));
         let unattended = RoundAccess { skip_approval: true, ..Default::default() };
         let skip = Errand { access: Some(&unattended), ..task };
         assert!(matches!(gate.screen(&folder, &command, agent.clone(), Some(skip)).await, Screened::Deny(_)));
@@ -350,6 +359,8 @@ mod tests {
         let lender = Lender { policy: Arc::new(Mutex::new(policy)), vault };
         let token = [SecretName::parse("TOKEN").unwrap()];
         assert_eq!(lender.names(&folder), Err(TEAM.into()));
+        assert_eq!(lender.linked(&folder), Err(TEAM.into()));
+        assert_eq!(lender.lend_linked(&folder, &token).unwrap_err(), TEAM);
         assert_eq!(lender.lend(&folder, &token).map(|_| ()), Err(TEAM.into()));
         assert!(lender.names(Path::new("elsewhere")).is_err(), "no bot's folder");
 
