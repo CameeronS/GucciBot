@@ -3,7 +3,7 @@ import { lexer } from "./marked.js";
 import { copy, openLink } from "./app.js";
 import { Tagged } from "./tags.js";
 import { Icon } from "./icons.js";
-import { Dialog } from "./parts.js";
+import { Dialog, Glide } from "./parts.js";
 
 // Use the same parse for layout and rendering. Leave ordinary chat (including its spacing) untouched.
 function parse(text) {
@@ -18,7 +18,8 @@ function parse(text) {
   }
 }
 
-export function Copy({ text, label = "Copy" }) {
+/** With `bare` it's only the icon, for where there's one next to every message. */
+export function Copy({ text, label = "Copy", bare = false }) {
   const [status, setStatus] = useState(label);
   async function save() {
     try {
@@ -29,7 +30,10 @@ export function Copy({ text, label = "Copy" }) {
     }
     setTimeout(() => setStatus(label), 1600);
   }
-  return html`<button class="copy" onClick=${save}>${status}</button>`;
+  const icon = { Copied: "check", "Copy failed": "warning" }[status] ?? "copy";
+  return html`<button class="copy" data-done=${icon === "check" ? "" : null} aria-label=${bare ? status : null} title=${bare ? status : null} onClick=${save}>
+    <${Icon} key=${icon} name=${icon} size=${11} />${bare ? null : status}
+  </button>`;
 }
 
 function link(token, bots) {
@@ -89,9 +93,10 @@ function Reader({ text, tokens, bots, onClose }) {
       <div role="group" aria-label="Message format">
         <button aria-pressed=${!source} onClick=${() => setSource(false)}>Preview</button>
         <button aria-pressed=${source} onClick=${() => setSource(true)}>Source</button>
+        <${Glide} to='[aria-pressed="true"]' />
       </div>
       <${Copy} text=${text} label="Copy Markdown" />
-      <button aria-label="Close reader" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${12} /></button>
+      <button class="close-reader" aria-label="Close reader" title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${12} /></button>
     </div>
     <div class="reader-body" tabindex="0" autofocus key=${source}>
       ${source ? html`<pre class="selectable">${text}</pre>` : html`<${Markdown} text=${text} tokens=${tokens} bots=${bots} />`}
@@ -133,7 +138,7 @@ export function MessageBody({ text, bots, plain, sent, pause }) {
     <div class=${folded ? "folded" : ""} onFocusIn=${() => folded && toggle()}><div ref=${body}>${content}</div></div>
     ${(tall || rich) && html`<div class="reading-actions">
       ${tall && html`<button class="more" aria-expanded=${open} onClick=${toggle}>
-        <${Icon} name="down" size=${12} />${open ? "Show less" : "Show more"}
+        <${Icon} name="down" size=${11} />${open ? "Show less" : "Show more"}
       </button>`}
       ${rich && html`<button class="read" onClick=${() => setReading(true)}><${Icon} name="expand" size=${11} />Open reader</button>`}
     </div>`}

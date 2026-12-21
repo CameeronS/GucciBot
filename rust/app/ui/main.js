@@ -11,7 +11,7 @@ import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
-import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Activity, toolIcons, tools, Turning, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
@@ -184,7 +184,7 @@ function Main({ view: now, open }) {
       ${!showsSidebar && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
-          <div class="chat"><${Messages} view=${view} /></div>
+          <div class="chat"><${Messages} view=${view} show=${show} /></div>
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -309,43 +309,92 @@ function useOpened(view) {
   return waits ? last.current : view;
 }
 
-function Messages({ view: latest }) {
+function Messages({ view: latest, show }) {
   const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
   const working = view.phase.is === "thinking" && !view.draft.isSending && bot.activity !== "waiting";
   const rounds = (bot.rounds ?? []).filter((round) => view.runningRounds?.includes(round.id));
+  // The bot whose empty chat was here last, so its first message can move in like the ones after it.
+  const welcomed = useRef();
   if (view.lines.length || view.earlier || working || rounds.length) {
-    return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} rounds=${rounds} />`;
+    return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} rounds=${rounds}
+      isFirst=${welcomed.current === bot.id && view.lines.length === 1} />`;
   }
-  if (view.isOpening) return html`<div class="opening" role="status">Opening chat…</div>`;
-  return html`<${Welcome} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} />`;
+  if (view.isOpening) return html`<div class="opening"><span class="unseen" role="status">Opening chat…</span><i /><i /><i /><i /></div>`;
+  welcomed.current = bot.id;
+  return html`<${Welcome} key=${bot.id} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} show=${show} />`;
 }
 
+/** What a new bot can be set up to do, each a shortcut to what's in the header or the message box. */
+const starters = [
+  { icon: "rules", title: "Give it a rule", about: "What it should always or never do", page: "rules" },
+  { icon: "rounds", title: "Schedule a round", about: "Work it does by itself, on time", page: "rounds" },
+  { icon: "skills", title: "Connect skills", about: "Workflows it can follow for you", page: "profile" },
+];
+const talking = { icon: "voice", title: "Talk hands-free", about: "Speak, and it answers out loud" };
+const keeping = { icon: "lock", title: "Save a secret", about: "Keys for its tools, in the Vault", page: "vault" };
+
 /** Shows as much as there's room for. */
-function Welcome({ view, bot, isBroken }) {
+function Welcome({ view, bot, isBroken, show }) {
   const place = useRef(), [height, setHeight] = useState(Infinity);
+  const measure = () => {
+    const room = place.current.clientHeight, cards = place.current.querySelector(".starters");
+    if (cards) {
+      cards.hidden = false;
+      cards.hidden = cards.parentElement.offsetHeight > room - 24;
+    }
+    setHeight(room);
+  };
+  useLayoutEffect(measure);
   useLayoutEffect(() => {
-    const measure = () => setHeight(place.current.clientHeight);
-    measure();
     const watcher = new ResizeObserver(measure);
     watcher.observe(place.current);
     return () => watcher.disconnect();
   }, []);
-  const ready = view.phase.is === "ready";
+  // The first message is on its way for a moment, which the message box says already.
+  const ready = view.phase.is === "ready" || view.draft.isSending;
+  const percent = /(\d+)%/.exec(view.status)?.[1];
   return html`<div class="welcome" ref=${place}>
-    ${height >= 230 ? html`
+    ${height >= 250 ? html`<div class=${isBroken ? "greeting broken" : "greeting"}>
       <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
-      ${ready ? html`<h1>How can I help?</h1>
-          <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>`
-        : isBroken ? html`<h2>Couldn’t start ${bot.name}</h2><p class="selectable">${view.status}</p>`
-        : html`<h3 role="status">${view.status}</h3>`}`
+      ${ready ? html`<h1>Hi, I’m ${bot.name}</h1>
+          <p class="lead" title=${bot.job || null}>${bot.job || "How can I help?"}</p>
+          <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>
+          <div class="starters">${[...starters, view.hasMicrophone ? talking : keeping].map(({ icon, title, about, page }) => html`
+            <button key=${title} disabled=${!page && !view.isUsable} onClick=${() => page ? show(page) : act("startCall")}>
+              <i><${Icon} name=${icon} size=${14} /></i><span><strong>${title}</strong><small>${about}</small></span>
+            </button>`)}
+          </div>`
+        : isBroken ? html`<h2>Couldn’t start ${bot.name}</h2><p class="lead selectable">${view.status}</p>`
+        : html`<h3 role="status">${view.status}</h3>
+          ${percent && html`<div class="progress" aria-hidden="true"><i style=${{ scale: `${percent / 100} 1` }} /></div>`}`}
+      </div>`
     : height >= 74 && html`<div class="short"><${Face} bot=${bot} mood=${view.mood} size=${50} live /><span class="selectable">${view.status}</span></div>`}
   </div>`;
 }
 
-function Transcript({ view, bot, working, rounds }) {
+/** Tells the lines that came while the chat was open, which move in one by one, from those that were there when it
+ * opened. `turn` goes up when another chat of the same bot takes its place, which enters as a whole again. */
+function useArrivals(lines, isOpening, isFirst) {
+  const chat = useRef();
+  chat.current ??= { turn: 0, opened: !isFirst, known: new Set(isFirst ? [] : lines.map(({ id }) => id)), arrived: new Set() };
+  const { known, arrived } = chat.current;
+  const last = lines.findLastIndex(({ id }) => known.has(id));
+  if (last < 0 && known.size && lines.length) {
+    chat.current.turn++;
+    chat.current.opened = true;
+    arrived.clear();
+  } else if (!isOpening) {
+    for (const { id } of lines.slice(last + 1)) arrived.add(id);
+  }
+  chat.current.known = new Set(lines.map(({ id }) => id));
+  return chat.current;
+}
+
+function Transcript({ view, bot, working, rounds, isFirst }) {
   const place = useRef();
   const [stick] = useState(() => createStickToBottom({ threshold: 12 }));
   const [position, setPosition] = useState(stick.get());
+  const { turn, opened, arrived } = useArrivals(view.lines, view.phase.is === "opening", isFirst);
   // Expanding Markdown or resizing a window can grow the log without a new message.
   const lastId = view.lines.at(-1)?.id;
   const seen = useRef(lastId);
@@ -357,15 +406,19 @@ function Transcript({ view, bot, working, rounds }) {
     const disconnect = stick.connect(place.current);
     return () => { unsubscribe(); disconnect(); };
   }, [stick]);
+  useLayoutEffect(() => { if (turn) stick.scrollToBottom(); }, [turn]);
   const latest = () => stick.scrollToBottom({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   const pause = () => stick.release();
+  // It keeps what it said while it leaves.
+  const jump = useRef("Jump to latest");
+  if (!position.atBottom) jump.current = position.unseen && seen.current !== lastId ? "New messages" : "Jump to latest";
 
   return html`<div class="timeline"><div class="transcript" ref=${place} tabindex="0" aria-label="Conversation">
-    <div role="log">
-      ${view.earlier && html`<button class="link earlier" disabled=${view.earlier === "loading"} onClick=${() => { pause(); act("loadEarlier", { id: bot.id }); }}>
-        ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
+    <div role="log" key=${turn} class=${opened ? "opened" : null}>
+      ${view.earlier && html`<button class="push earlier" disabled=${view.earlier === "loading"} onClick=${() => { pause(); act("loadEarlier", { id: bot.id }); }}>
+        ${view.earlier === "loading" ? html`<${Turning} />Loading…` : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
       </button>`}
-      ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]} pause=${pause} bot=${bot} bots=${view.bots} />`)}
+      ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]} arrives=${arrived.has(line.id)} pause=${pause} bot=${bot} bots=${view.bots} />`)}
       ${working && html`<${Working} bot=${bot} label=${view.currentStep || "Working…"} />`}
       ${rounds.map((round) => {
         const steps = view.roundActivity?.[round.id] ?? [];
@@ -376,12 +429,13 @@ function Transcript({ view, bot, working, rounds }) {
             approval.title === bot.name || (round.thread && approval.thread === round.thread));
         return html`<div key=${round.id} class=${needsAttention ? "round-run needs-attention" : "round-run"}>
           <div class="working" role="status">
-            <${Face} bot=${bot} size=${29} still lit />
+            <${Face} bot=${bot} size=${28} still lit />
             <div>
-              <div class="run-owner">${bot.name} <${Icon} name="rounds" size=${14} />${needsAttention ? "Needs attention" : "Running round"}</div>
+              <div class="run-owner"><b>${bot.name}</b> <span class="outcome"><${Icon} name=${needsAttention ? "warning" : "rounds"} size=${10} />${needsAttention ? "Needs attention" : "Running round"}</span></div>
               <strong>${round.name}</strong>
-              ${round.runIn === "thread" && html`<span class="current-tool">Background thread</span>`}
-              ${needsAttention ? html`<span class="current-tool">Waiting for your response</span>` : current && html`<span class="current-tool">${tools[current.tool] ?? tools.tool}</span>`}
+              ${round.runIn === "thread" && html`<span class="current-tool"><${Icon} name="threads" size=${10} />Background thread</span>`}
+              ${needsAttention ? html`<span class="current-tool">Waiting for your response</span>`
+                : current && html`<span class="current-tool"><${Icon} name=${toolIcons[current.tool] ?? toolIcons.tool} size=${10} />${tools[current.tool] ?? tools.tool}</span>`}
             </div>
           </div>
           ${steps.length > 0 && html`<${Activity} steps=${steps} pause=${pause} />`}
@@ -389,19 +443,20 @@ function Transcript({ view, bot, working, rounds }) {
       })}
     </div>
     </div>
-    ${!position.atBottom && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />${position.unseen && seen.current !== lastId ? "New messages" : "Jump to latest"}</button>`}
+    <button class="latest" data-shown=${position.atBottom ? null : ""} data-new=${jump.current === "New messages" ? "" : null} onClick=${latest}><${Icon} name="down" size=${12} />${jump.current}</button>
   </div>`;
 }
 
 const Working = ({ bot, label }) => html`
-  <div class="working" role="status"><${Face} bot=${bot} size=${29} still lit /><span>${label}</span></div>`;
+  <div class="working" role="status"><${Face} bot=${bot} size=${28} still lit /><span>${label}</span></div>`;
 
-function Line({ line, previous, pause, bot, bots }) {
+function Line({ line, previous, arrives, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
-  if (type === "activity") return html`<${Activity} steps=${name} pause=${pause} />`;
-  if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
+  const entrance = arrives ? " arrives" : "";
+  if (type === "activity") return html`<${Activity} steps=${name} pause=${pause} arrives=${arrives} />`;
+  if (type === "moved") return html`<div class=${"moved" + entrance}>Now on ${name}</div>`;
   const report = type === "news" && /^Round( failed)? · (.+)$/s.exec(name);
   // Saved conversations encode incoming handoffs as quoted notes and round reports as named news.
   const received = type === "note" && /^(.+?) sent: “([\s\S]*)”$/.exec(line.text);
@@ -417,31 +472,31 @@ function Line({ line, previous, pause, bot, bots }) {
   const stamp = Number.isFinite(time) && html`<time datetime=${line.createdAt} title=${new Date(time).toLocaleString()}>
     ${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`;
   const toggle = () => { pause(); setOpen(!open); };
-  return html`<div class=${"line " + style + (same ? " same" : "")} data-failed=${report?.[1] ? "true" : null}
+  const events = { report: "rounds", incoming: type === "news" ? "threads" : "chat", note: type === "found" ? "cube" : "info" };
+  return html`<div class=${"line " + style + (same ? " same" : "") + entrance} data-failed=${report?.[1] ? "true" : null}
       aria-label=${sent ? `${sender} sent to ${name}` : sender}>
-    ${!mine && !same && (style === "note" || report || (received && !peer) || type === "news"
-      ? html`<span class="event-icon"><${Icon} name=${report ? "rounds" : type === "news" || received ? "chat" : "note"} size=${16} /></span>`
-      : html`<${Face} bot=${received ? peer : bot} size=${29} still />`)}
+    ${!mine && !same && (events[style] && !peer
+      ? html`<span class="event-icon"><${Icon} name=${events[style]} size=${12} /></span>`
+      : html`<${Face} bot=${received ? peer : bot} size=${28} still />`)}
     <div class=${sent ? "message sent" : "message"}>
-      ${!same && html`<div class="byline">
+      ${!same && (mine ? html`<span class="unseen">You</span>` : html`<div class="byline">
         <strong>${sender}</strong>
-        ${report ? html`<span class="outcome"><${Icon} name=${report[1] ? "warning" : "check"} size=${13} />${report[1] ? "Round failed" : "Round complete"}</span>`
+        ${report ? html`<span class="outcome"><${Icon} name=${report[1] ? "cross" : "check"} size=${10} line=${2.5} />${report[1] ? "Round failed" : "Round complete"}</span>`
           : type === "news" ? html`<span class="route">Thread update</span>` : (sent || received) && html`<span class="route">sent to</span>
-            ${peer && html`<${Face} bot=${sent ? peer : bot} size=${19} still />`}
+            ${peer && html`<${Face} bot=${sent ? peer : bot} size=${18} still />`}
             <strong>${sent ? name : bot.name}</strong>${type === "sentThread" && html`<span class="route">Thread</span>`}`}
         ${stamp}
-      </div>`}
+      </div>`)}
       ${report && html`<strong class="report-name">${report[2]}</strong>`}
       ${images}
       ${sent && html`<button class="recipient" aria-expanded=${open} aria-label=${`Sent to ${name}`} onClick=${toggle}>
-        <${Icon} name=${open ? "down" : "chevron"} size=${14} />
-        <span>${open ? "Hide message" : line.text}</span>
+        <span>${open ? "Hide message" : line.text}</span><${Icon} name="chevron" size=${11} />
       </button>`}
       ${text && (!sent || open) && html`<${MessageBody} text=${text} bots=${mine ? bots : null}
         plain=${type === "found" || !!received} sent=${sent} pause=${pause} />`}
       <div class="message-tools">
-        ${same && stamp}
-        ${text && html`<${Copy} text=${text} />`}
+        ${(same || mine) && stamp}
+        ${text && html`<${Copy} text=${text} bare />`}
       </div>
     </div>
   </div>`;

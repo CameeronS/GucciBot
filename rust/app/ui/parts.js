@@ -99,10 +99,10 @@ export const Spinner = ({ size, label }) => html`
 
 export const Notice = ({ text, dismiss, children }) => html`
   <div class="notice" role="alert">
-    <${Icon} name="warning" size=${12} />
+    <${Icon} name="warning" size=${13} />
     <span title=${text}>${text}</span>
     ${children}
-    <button class="plain" aria-label="Dismiss" onClick=${dismiss}><${Icon} name="dismiss" size=${13} /></button>
+    <button class="plain" aria-label="Dismiss" onClick=${dismiss}><${Icon} name="cross" size=${11} /></button>
   </div>`;
 
 export const HotkeyLabel = ({ keys }) => html`
@@ -283,20 +283,28 @@ export function Shown({ text }) {
 }
 
 export const tools = { command: "Command", read: "Read file", edit: "Edit file", search: "Search", web: "Web", tool: "Tool" };
+export const toolIcons = { command: "command", read: "file", edit: "edit", search: "search", web: "web", tool: "wrench" };
 const states = { running: "Running", succeeded: "Succeeded", failed: "Failed", stopped: "Stopped", unknown: "Unknown" };
+const marks = { succeeded: "check", failed: "cross", stopped: "stop" };
 
-export function Activity({ steps, pause }) {
+/** A small ring that turns, for something in a line of text that isn't done yet. */
+export const Turning = () => html`
+  <svg class="icon turning" width="13" height="13" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity=".22" /><path d="M12 3a9 9 0 0 1 9 9" /></svg>`;
+
+export function Activity({ steps, pause, arrives }) {
   const [open, setOpen] = useState(false);
   const failed = steps.filter((step) => step.status === "failed").length;
-  return html`<div class="tool-activity">
+  return html`<div class=${arrives ? "tool-activity arrives" : "tool-activity"}>
     <button aria-expanded=${open} onClick=${() => { pause?.(); setOpen(!open); }}>
-      <${Icon} name=${open ? "down" : "chevron"} size=${14} />
+      ${steps.some((step) => step.status === "running") ? html`<${Turning} />` : html`<${Icon} name="activity" size=${11} />`}
       Activity · ${steps.length} ${steps.length === 1 ? "step" : "steps"}
       ${failed > 0 && html`<span class="failed">· ${failed} failed</span>`}
+      <${Icon} name="chevron" size=${10} />
     </button>
     ${open && html`<ol>${steps.map(({ run, id, tool, status }) => html`
       <li key=${JSON.stringify([run, id])} class=${status}>
-        ${tools[tool] ?? tools.tool}<span>${states[status] ?? states.unknown}</span>
+        <i><${Icon} name=${toolIcons[tool] ?? toolIcons.tool} size=${10.5} /></i>${tools[tool] ?? tools.tool}
+        <span>${status === "running" ? html`<${Turning} />` : marks[status] && html`<${Icon} key=${status} name=${marks[status]} size=${9} line=${2.75} />`}${states[status] ?? states.unknown}</span>
       </li>`)}
     </ol>`}
   </div>`;
