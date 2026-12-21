@@ -13,7 +13,8 @@ Vault lets a user store named secrets (such as API keys) without ever displaying
 ## How to get to it (user POV)
 
 - Open `Settings` (gear button, sidebar button, or `Ctrl+,`/`Cmd+,`) and choose the `Vault` tab.
-- For a team bot, from `Rounds → Add Round → Task or skill`, open Advanced settings, check `Fetch an approved URL before each run` and click `Manage destinations in Vault`.
+- For a team bot, open **Settings → Vault → Read-only requests → Add destination**.
+- For a private bot with a pending secret request, use the password card in chat or **Enter secret** on its running Round. See [Scheduled rounds](./rounds.md).
 
 ## Driving it with control-guccibot
 
@@ -27,7 +28,8 @@ Preconditions:
 - **Link a saved secret.** Click `Link to Potato` and check for `Linked to Potato` and `Unlink`. There is no read-only requests section or URL form for a new private bot. Click `Unlink` to remove access. Verify `linksByBot` in the session state after each step.
 - **Approve a destination with review.** For the remaining steps launch a fresh session with a team seed. Create it with `TEAM_SEED=$(mktemp)` and `jq '.groups = [{id:"news", name:"News", isTeam:true}] | .bots[].group = "news"' rust/app/look/two-bots.json > "$TEAM_SEED"`, pass `--seed "$TEAM_SEED" --open vault` at launch, then repeat the Add a secret step. Click `Add destination`, enter an exact HTTPS URL, submit to open the review dialog, and confirm. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Add destination"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs fill --run-id "$RUN_ID" --selector '.vault form input[type="url"], .vault form input:not([type="password"])' --value "https://api.github.com/repos/example/mobile/issues"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.vault form .primary'`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.grant-review .primary'`. The destination `GET https://api.github.com/repos/example/mobile/issues` appears under `Read-only requests` with a `Revoke` button.
 - **Revoke destination.** Click `Revoke`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Revoke"`. The request disappears from the list.
-- **Capture proof.** Save ARIA, screenshot, and state. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/after.aria.txt"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/after.png"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/state.json"`. `state.json` shows `secretNames: ["GITHUB_TOKEN"]`, empty grants after revoke, and no secret value stored in `state.json`.
+- **Forget a secret.** Click **Forget…** next to its name and confirm with **Forget** in the alert dialog. Verify the name and its bot links disappear from `state.json`.
+- **Capture proof.** Save ARIA, screenshot, and state. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/after.aria.txt"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/after.png"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/vault/state.json"`. Capture the grant and revoke states before forgetting the secret. After revoking, confirm that `GITHUB_TOKEN` still appears in `secretNames` and the grant list is empty. After forgetting, verify that the name is gone. The state and IPC evidence omit the password value.
 
 ## Gotchas
 

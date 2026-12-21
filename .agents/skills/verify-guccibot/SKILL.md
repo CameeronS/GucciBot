@@ -94,6 +94,7 @@ EVIDENCE="build/verify-guccibot/$RUN_ID/chat-and-bots"
 - Exercise the real user path (clicks, typing, keyboard shortcuts), never internal JS setters or test-only endpoints.
 - Capture both the action and the resulting state (before/after or action log + resulting screen), not only a final static screenshot.
 - Verify observable side effects alongside what is visible: inspect `state.json` (which includes persisted state and `recentActions` from `actions.ndjson`) and confirm persistence across a second user-facing view (for example, switching away from a bot and switching back).
+- Use synthetic Vault values in verification sessions. The Chromium bridge records the secret name for `save_secret` and `answer_secret` IPC evidence and omits the value.
 - Keep mocks strictly at the production boundary (`window.__TAURI__` IPC when running the Chromium UI stand-in). Never claim native-only behavior (audio, keychain, OS window chrome, live provider CLIs) was verified by the Chromium stand-in.
 - If a feature requires a precondition missing from the seed data, report a failure and record the unmet precondition in that feature's `Gotchas` section — never weaken the journey to make it pass.
 
