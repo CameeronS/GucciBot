@@ -147,26 +147,49 @@ impl Bots {
             return;
         }
         let trimmed_name = name.trim().to_string();
-        let name = if trimmed_name.is_empty() {
-            url::Url::parse(&url)
-                .ok()
-                .and_then(|parsed| parsed.host_str().map(String::from))
-                .unwrap_or_else(|| "Linked machine".into())
-        } else {
-            trimmed_name
-        };
-        let existing_id = self.now().environments.iter().find(|env| env.url == url).map(|env| env.id.clone());
-        let env = Environment {
-            id: existing_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-            name,
-            url,
-            secret,
-            runners: vec![],
-            online: true,
-            last_seen: Timestamp::now().as_second(),
-            latency_ms: None,
-        };
-        self.finish_link_environment(env);
+        let this = self.clone();
+        self.spawn(async move {
+            let health = match RemoteClient::probe_health(&url).await {
+                Ok(health) => health,
+                Err(error) => {
+                    this.change().view.problem = Some(error.to_string());
+                    return;
+                }
+            };
+            let resolved_name = if !trimmed_name.is_empty() {
+                trimmed_name
+            } else if !health.name.trim().is_empty() {
+                health.name
+            } else {
+                url::Url::parse(&url)
+                    .ok()
+                    .and_then(|parsed| parsed.host_str().map(String::from))
+                    .unwrap_or_else(|| "Linked machine".into())
+            };
+            let mut env = Environment {
+                id: health.id,
+                name: resolved_name,
+                url,
+                secret,
+                runners: vec![],
+                online: false,
+                last_seen: Timestamp::now().as_second(),
+                latency_ms: None,
+            };
+            let started = Instant::now();
+            match RemoteClient::new(env.clone()).info().await {
+                Ok(info) => {
+                    env.online = true;
+                    env.runners = info.runners;
+                    env.latency_ms = Some(started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32);
+                    env.last_seen = Timestamp::now().as_second();
+                    this.finish_link_environment(env);
+                }
+                Err(error) => {
+                    this.change().view.problem = Some(error.to_string());
+                }
+            }
+        });
     }
 
     fn finish_link_environment(self: &Rc<Self>, env: Environment) {
@@ -216,16 +239,28 @@ impl Bots {
 
     fn start_env_listener(self: &Rc<Self>, env: Environment) {
         self.stop_env_listener(&env.id);
-        let env_id = env.id.clone();
+        let mut env_id = env.id.clone();
         let this = self.clone();
         let handle = self.spawn(async move {
             loop {
-                let Some(current) = this.now().environments.iter().find(|item| item.id == env_id).cloned() else {
+                let Some(mut current) = this.now().environments.iter().find(|item| item.id == env_id).cloned() else {
                     break;
                 };
-                let client = RemoteClient::new(current);
+                let mut client = RemoteClient::new(current.clone());
                 let started = Instant::now();
-                let probed = client.info().await;
+                let mut probed = client.info().await;
+                if probed.is_err()
+                    && let Ok(health) = RemoteClient::probe_health(&current.url).await
+                    && !health.id.is_empty()
+                    && health.id != current.id
+                {
+                    let new_id = health.id.clone();
+                    this.replace_env_id(&env_id, &new_id);
+                    env_id = new_id.clone();
+                    current.id = new_id;
+                    client = RemoteClient::new(current.clone());
+                    probed = client.info().await;
+                }
                 if let Ok(info) = probed {
                     let latency = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
                     this.mark_env_status(&env_id, true, Some(latency), Some(info.runners));
@@ -251,6 +286,20 @@ impl Bots {
             }
         });
         self.state.borrow_mut().env_listeners.insert(env.id, handle);
+    }
+
+    fn replace_env_id(&self, old_id: &str, new_id: &str) {
+        {
+            let state = &mut *self.change();
+            if let Some(env) = state.environments.iter_mut().find(|item| item.id == old_id) {
+                env.id = new_id.to_string();
+            }
+            if let Some(handle) = state.env_listeners.remove(old_id) {
+                state.env_listeners.insert(new_id.to_string(), handle);
+            }
+            state.view.environments = state.environments.iter().map(Environment::summary).collect();
+        }
+        self.save();
     }
 
     fn stop_env_listener(&self, id: &str) {

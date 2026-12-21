@@ -85,6 +85,22 @@ impl RemoteClient {
         &self.env.id
     }
 
+    /// Queries unauthenticated `GET /health` on a remote node to discover its environment ID and name.
+    pub async fn probe_health(url: &str) -> Result<EnvInfo> {
+        let base = url.trim().trim_end_matches('/');
+        let target = format!("{base}/health");
+        let response = reqwest::Client::new()
+            .get(&target)
+            .send()
+            .await
+            .map_err(|err| Error::Unreachable(format!("Couldn't reach {base}: {err}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Unreachable(format!("{base}/health returned HTTP {}", status.as_u16())));
+        }
+        response.json::<EnvInfo>().await.map_err(|err| Error::new(format!("Invalid health response from {base}: {err}")))
+    }
+
     /// Queries `GET /v1/info` on the remote environment.
     pub async fn info(&self) -> Result<EnvInfo> {
         let path = "/v1/info";
