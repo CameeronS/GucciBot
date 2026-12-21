@@ -121,7 +121,7 @@
 .row.account > span:first-child { margin-right: auto; }
 
 .spinner { flex: none; display: grid; place-items: center; }
-.spinner svg { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; animation: spin .8s steps(8) infinite; }
+.spinner svg { width: 16px; height: 16px; color: var(--tool); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
 @media (prefers-reduced-motion: no-preference) {

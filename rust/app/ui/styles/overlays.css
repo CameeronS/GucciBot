@@ -5,6 +5,7 @@ dialog {
   max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; scrollbar-width: none;
 }
 dialog.popover { margin: 0; border-radius: 14px; transform-origin: 50% 0; }
+dialog.popover[data-above] { transform-origin: 50% 100%; --from: 4px; }
 dialog.popover::backdrop { background: none; }
 dialog.sheet { margin: auto; border-radius: var(--r-l); }
 dialog.sheet::backdrop { background: light-dark(rgb(15 16 20 / .24), rgb(0 0 0 / .52)); }
@@ -141,9 +142,8 @@ ui-command-empty > span { display: grid; justify-items: center; gap: 12px; paddi
   .front dialog.sheet::backdrop { animation: fade var(--mid) var(--out); }
   .usage-track div { transition: translate var(--slow) var(--out); animation: fill .5s var(--out); }
   .usage-head .push:disabled .icon { animation: spin 1s linear infinite; }
-  /* The first instant is full size, because that's when Dialog measures it to find its place. */
-  @keyframes unfold { 0% { opacity: 0; } .1% { opacity: 0; scale: .95; translate: 0 -4px; } }
-  @keyframes arrive { 0% { opacity: 0; } .1% { opacity: 0; scale: .98; translate: 0 10px; } }
+  @keyframes unfold { from { opacity: 0; scale: .95; translate: 0 var(--from, -4px); } }
+  @keyframes arrive { from { opacity: 0; scale: .98; translate: 0 10px; } }
   @keyframes fill { from { translate: -100% 0; } }
 }
 @media (prefers-reduced-motion: reduce) {

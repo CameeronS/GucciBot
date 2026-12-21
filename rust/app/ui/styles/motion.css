@@ -7,7 +7,6 @@
   .composer button:enabled:is(:hover, :focus-visible) .icon:is([data-icon="clip"], [data-icon="compose"], [data-icon="edit"]) { animation: icon-tilt .36s var(--out); }
   .composer button:enabled:is(:hover, :focus-visible) .icon[data-icon="up"] { animation: icon-send .36s var(--out); }
   .composer button:enabled:is(:hover, :focus-visible) .icon:is([data-icon="voice"], [data-icon="mic"]) { animation: icon-sound .42s ease-in-out; }
-  .latest { animation: rise var(--mid) var(--out); }
   @keyframes icon-pop { from { scale: .88; } }
   @keyframes icon-tilt { 40% { rotate: -10deg; } }
   @keyframes icon-send { 40% { translate: 0 -2.5px; } }

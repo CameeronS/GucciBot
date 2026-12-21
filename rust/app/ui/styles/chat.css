@@ -247,7 +247,7 @@ dialog.lightbox::backdrop { background: rgb(10 11 14 / .6); }
   .message-tools { transition: opacity var(--fast) .04s; }
   .copy .icon { animation: fade var(--fast); }
   .copy[data-done] .icon { animation: badge var(--slow) var(--bounce); }
-  .latest { transition: opacity var(--fast), translate var(--mid) var(--out), scale var(--mid) var(--out), visibility var(--mid), background-color var(--fast); animation: none; }
+  .latest { transition: opacity var(--fast), translate var(--mid) var(--out), scale var(--mid) var(--out), visibility var(--mid), background-color var(--fast); }
   .latest[data-shown] { transition: opacity var(--fast), translate var(--slow) var(--spring), scale var(--slow) var(--spring), visibility 0s, background-color var(--fast); }
 
   .recipient, .recipient .icon, .tool-activity button, .tool-activity button > .icon:last-child { transition: rotate .3s var(--spring), color var(--fast), background-color var(--fast); }

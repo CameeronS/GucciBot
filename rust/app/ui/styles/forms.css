@@ -3,11 +3,9 @@
 .row { position: relative; min-height: 42px; margin: 0 14px; padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .computer-help, .rules p.computer-help { color: var(--quiet); font: 400 12px/17px var(--font); }
 .settings .computer-help { padding-bottom: 12px; }
-.bot-access .row, .task-access .row { margin: 0; min-height: 0; padding: 0; flex-wrap: wrap; font: 600 13px/18px var(--font); }
-.bot-access .choice, .task-access .choice { font-weight: 400; }
+.bot-access .row { margin: 0; min-height: 0; padding: 0; flex-wrap: wrap; font: 600 13px/18px var(--font); }
+.bot-access .choice { font-weight: 400; }
 .bot-access .computer-help { margin-top: 5px; }
-.task-access { display: grid; min-width: 0; gap: 9px; padding: 12px; background: var(--hover); border-radius: 10px; }
-.round-editor .task-access small { margin: -4px 0 0; }
 .row + .row { border-top: 1px solid var(--rule); }
 .row > span:first-child { flex: none; }
 .row.about, .row.about > span { flex: 1; font-size: 12px; line-height: 18px; color: var(--quiet); }

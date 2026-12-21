@@ -14,9 +14,8 @@
   --at: 50% calc(18px + var(--preview) / 2);
   position: relative; min-width: 0; display: grid; align-content: start; padding: 18px 14px 12px; border-radius: var(--r-l);
   background:
-    radial-gradient(circle at var(--at), color-mix(in oklab, var(--bot) 13%, transparent) calc(var(--preview) * .74), transparent calc(var(--preview) * .74 + 1px)),
-    radial-gradient(circle at var(--at), color-mix(in oklab, var(--bot) 8%, transparent) calc(var(--preview) * 1.16), transparent calc(var(--preview) * 1.16 + 1px)),
-    color-mix(in oklab, var(--bot) 8%, var(--page));
+    radial-gradient(circle calc(var(--preview) * 1.7) at var(--at), color-mix(in oklab, var(--bot) 26%, transparent), color-mix(in oklab, var(--bot) 9%, transparent) 55%, transparent),
+    color-mix(in oklab, var(--bot) 7%, var(--page));
 }
 .stage .portrait::after { width: calc(var(--preview) * .8); }
 .preview-name { display: none; }

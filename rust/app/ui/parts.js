@@ -94,7 +94,7 @@ export const MicrophoneButton = ({ size }) => html`
 
 export const Spinner = ({ size, label }) => html`
   <span class="spinner" style=${{ width: size, height: size }} role="status" aria-label=${label}>
-    <svg width="16" height="16" viewBox="0 0 16 16">${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => html`<path transform=${`rotate(${i * 45} 8 8)`} opacity=${0.15 + i * 0.09} d="M8 1.2V4" />`)}</svg>
+    <${Turning} />
   </span>`;
 
 export const Notice = ({ text, dismiss, children }) => html`
@@ -192,9 +192,10 @@ export function Dialog({ by, label, onClose, children, ...more }) {
     const dialog = place.current;
     dialog.showModal();
     if (by) {
-      const from = by.getBoundingClientRect?.() ?? by, { width, height } = dialog.getBoundingClientRect(), gap = 8;
+      const from = by.getBoundingClientRect?.() ?? by, { offsetWidth: width, offsetHeight: height } = dialog, gap = 8;
       const below = from.bottom + 6, fitsBelow = below + height <= innerHeight - gap;
       dialog.style.left = `${Math.max(gap, Math.min(innerWidth - width - gap, from.left + (from.width - width) / 2))}px`;
+      dialog.toggleAttribute("data-above", !fitsBelow);
       dialog.style.top = `${Math.max(gap, fitsBelow ? below : from.top - 6 - height)}px`;
       addEventListener("blur", onClose);
     }

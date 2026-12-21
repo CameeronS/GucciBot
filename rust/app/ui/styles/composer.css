@@ -5,7 +5,7 @@
 .tip.center { justify-content: center; text-align: center; }
 .composer > .notice { padding: 9px 12px; border-radius: var(--r-m); background: color-mix(in oklab, var(--question) 10%, var(--page)); }
 .sending { padding-left: 8px; color: var(--tool); }
-.sending .spinner svg { stroke: var(--accent); }
+.sending .spinner svg { width: 14px; height: 14px; color: var(--accent); }
 
 /* What waits its turn, tucked behind the message that's being written */
 .queue {
