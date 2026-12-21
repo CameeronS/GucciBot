@@ -719,15 +719,18 @@ async fn a_refusal_before_start_does_not_confirm_a_handoff() {
 }
 
 #[tokio::test]
-async fn a_task_the_user_gave_tools_has_those_and_still_no_web() {
+async fn a_task_the_user_gave_tools_has_those_and_web_access() {
     let fake = Fake::new(&["hello", &call("list_threads"), "> answer", r#"< {"type":"system","subtype":"init"}"#]);
     let mut session = fake.claude.open(Opening { is_task: true, ..fake.opening(toolbox()) }).await.unwrap();
     assert_eq!(next(&mut session).await, Some(Happening::Began));
     rest(session).await;
     assert_eq!(results(&fake, 3)[0]["result"]["isError"], false);
     let args = fake.lines("arguments");
-    assert!(args.contains(&"--allowedTools=mcp__guccibot__*".into()) && args.contains(&"--safe-mode".into()));
-    assert!(args.contains(&"--no-session-persistence".into()) && !args.iter().any(|arg| arg.contains("Web")));
+    assert!(
+        args.contains(&"--allowedTools=mcp__guccibot__*,WebSearch,WebFetch".into())
+            && args.contains(&"--safe-mode".into())
+    );
+    assert!(args.contains(&"--no-session-persistence".into()) && args.iter().any(|arg| arg.contains("WebSearch,WebFetch")));
 }
 
 // MARK: Reading what nobody should trust

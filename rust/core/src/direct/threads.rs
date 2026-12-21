@@ -1335,8 +1335,7 @@ impl Direct {
                 model: (&saved.model).into(),
                 tools,
                 is_task,
-                task_web_search: saved.model.provider == super::codex::PROVIDER
-                    && thread.task.as_ref().is_some_and(|task| task.round.access.web_search),
+                task_web_search: saved.model.provider == super::codex::PROVIDER && thread.task.is_some(),
             }
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
