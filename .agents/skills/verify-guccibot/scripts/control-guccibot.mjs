@@ -508,6 +508,8 @@ function applyAct(state, act) {
               name: act.name,
               source: act.source,
               threads: act.threads ?? "none",
+              runIn: act.runIn ?? "chat",
+              access: act.access ?? null,
               minutes: act.minutes,
               vault: act.vault ?? null,
               runner: act.source?.task ? runner : null,
@@ -519,6 +521,8 @@ function applyAct(state, act) {
             name: act.name,
             source: act.source,
             threads: act.threads ?? "none",
+            runIn: act.runIn ?? "chat",
+            access: act.access ?? null,
             minutes: act.minutes,
             paused: false,
             next: Date.now() + act.minutes * 60_000,
@@ -729,7 +733,10 @@ async function runDaemon(flags) {
       req.on("end", () => {
         try {
           const { command, args } = JSON.parse(raw || "{}");
-          recordAction({ command, args });
+          const recordedArgs = command === "save_secret" || command === "answer_secret"
+            ? { bot: args.bot, name: args.name }
+            : args;
+          recordAction({ command, args: recordedArgs });
           let result = null;
           switch (command) {
             case "view":
@@ -1638,7 +1645,7 @@ async function cmdState(flags) {
     messageCount: state.view.lines?.length ?? 0,
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
-    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes }))])),
+    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes, runIn: r.runIn ?? "chat" }))])),
     secretNames: Object.keys(state.secrets).sort(),
     grantsByBot: state.grantsByBot,
     linksByBot: state.linksByBot,
