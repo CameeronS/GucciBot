@@ -1,54 +1,13 @@
-.menu.bot-actions {
-  width: min(248px, 100vw - 16px);
-  min-width: 0;
-  padding: 6px;
-  max-height: min(420px, 100vh - 16px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.menu.bot-actions h6 {
-  padding: 3px 10px 5px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.menu.bot-actions button {
-  height: 35px;
-  padding: 0 10px;
-  gap: 10px;
-  border-radius: 9px;
-  font-weight: 500;
-  color: var(--text);
-}
-.bot-actions button > .icon { flex: none; color: var(--tool); }
-.bot-actions button > .icon:last-child { margin-left: auto; }
-.menu.bot-actions button:is(:hover:enabled, :focus-visible) { background: var(--selected); color: var(--text); }
-.bot-actions button:is(:hover:enabled, :focus-visible) > .icon { color: var(--accent); }
-.menu.bot-actions button.danger, .menu.bot-actions button.danger > .icon { color: var(--danger); }
-.menu.bot-actions button.danger:is(:hover:enabled, :focus-visible) {
-  background: color-mix(in srgb, var(--danger) 11%, transparent);
-  color: var(--danger);
-}
-.menu.bot-actions button.danger { margin-top: 9px; position: relative; }
-.bot-actions button.danger::before {
-  content: "";
-  position: absolute;
-  inset: -5px 6px auto;
-  border-top: 1px solid var(--line);
-}
-.bot-actions .back .icon { rotate: 180deg; }
-.menu.bot-actions button.back { color: var(--quiet); font-size: 12px; font-weight: 600; }
+/* What moving through and around the list of bots needs on top of shell.css */
+
+/* The highlight goes under the rows. */
+nav .list { isolation: isolate; }
+nav .list > .glide { z-index: -1; }
 nav .edge { width: 9px; right: -5px; touch-action: none; }
-nav .edge:is(:hover, :focus-visible, :active) {
-  border: none;
-  outline: none;
-  background: linear-gradient(var(--accent) 0 0) center / 2px 100% no-repeat;
-}
-nav .heading [aria-expanded] .icon { transition: transform 150ms ease; }
+nav .edge:is(:hover, :focus-visible, :active) { outline: none; background: linear-gradient(var(--accent) 0 0) center / 2px 100% no-repeat; }
 nav .list:has(.lifted), nav .list:has(.lifted) * { cursor: grabbing; }
 .dragged { left: clamp(6px, var(--x) + 12px, 100vw - 246px); }
 .dragged.ready { outline: 2px solid var(--accent); outline-offset: -1px; }
-@media (prefers-reduced-motion: reduce) {
-  nav .heading [aria-expanded] .icon { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  nav .heading [aria-expanded] .icon { transition: transform var(--mid) var(--spring); }
 }

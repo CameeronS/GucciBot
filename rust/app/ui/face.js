@@ -80,7 +80,8 @@ export function nextAppearance(bots) {
   return { shape, color: color < 0 ? bots.length % colors.length : color };
 }
 
-export function Appearance({ bot, onChange }) {
+/** `size` is how large the shapes are drawn. */
+export function Appearance({ bot, size = 25, onChange }) {
   const color = bot.color % colors.length, shape = shapeOf(bot);
   return html`<div class="appearance">
     <div class="swatches" role="radiogroup" aria-label="Bot color">
@@ -92,7 +93,7 @@ export function Appearance({ bot, onChange }) {
     <div class="shapes" role="radiogroup" aria-label="Bot icon" style=${{ "--color": faceColor(bot) }}>
       ${icons.map((i) => html`<label key=${i} title=${shapes[i].name}>
         <input type="radio" name="shape" aria-label=${shapes[i].name} checked=${shape === i} onChange=${() => onChange({ color, shape: i })} />
-        <span><${Face} bot=${{ shape: i, color }} size=${25} still lit /></span>
+        <span><${Face} bot=${{ shape: i, color }} size=${size} still lit /></span>
       </label>`)}
     </div>
   </div>`;

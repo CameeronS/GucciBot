@@ -1,42 +1,142 @@
-/* Creating a bot occupies the chat pane, leaving the sidebar and window controls available. */
-.creator { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 22px 21px; gap: 22px; overflow-y: auto; scrollbar-width: thin; }
-.setup { flex: none; width: min(100%, 300px); margin: auto 0; display: flex; flex-direction: column; align-items: center; }
-.setup > .entry { margin-top: var(--spacing, 21px); }
-.problem { color: var(--danger); }
-.setup > .problem { margin-top: 6px; align-self: flex-start; font-size: 12px; }
-.setup .details { margin-top: 12px; width: 100%; }
-.details .row { margin: 0; padding: 10px 0 0; }
-.details .row > span:first-child { font-weight: 600; font-size: 12px; color: var(--side-text); }
-.details .about { font-size: 12px; color: var(--quiet); margin-top: 6px; }
-.actions { display: flex; justify-content: space-between; align-items: center; margin-top: var(--spacing, 17px); width: 100%; }
-.disclosure { display: flex; align-items: center; gap: 4px; padding: 8px; margin-left: -6px; border-radius: 8px; font-weight: 500; color: var(--quiet); }
-.disclosure[aria-expanded=true] .icon { transform: rotate(180deg); }
-.bundle-toggle { margin-top: 10px; }
-.bundle-import { width: min(100%, 420px); }
-.bundle-import textarea { font-family: var(--mono); font-size: 12px; }
-.bundle-file input[type="file"] { padding: 6px; font-size: 12px; cursor: pointer; }
+/* Making a bot takes the place of the chat and leaves the sidebar and window controls available. */
+
+.creator {
+  --preview: 80px; --portrait-gap: 14px; --gap: 14px;
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 20px 20px 24px; overflow-y: auto; scrollbar-width: thin;
+}
+.creator > :first-child { margin-top: auto; }
+.creator > :last-child { margin-bottom: auto; }
+.setup, .creator .suggestions { flex: none; width: min(100%, 420px); }
+.setup { display: grid; gap: var(--gap); }
+
+/* The bot on its stage, with how it can look. All of it follows the picked color. */
+.stage {
+  --at: 50% calc(18px + var(--preview) / 2);
+  position: relative; min-width: 0; display: grid; align-content: start; padding: 18px 14px 12px; border-radius: var(--r-l);
+  background:
+    radial-gradient(circle at var(--at), color-mix(in oklab, var(--bot) 13%, transparent) calc(var(--preview) * .74), transparent calc(var(--preview) * .74 + 1px)),
+    radial-gradient(circle at var(--at), color-mix(in oklab, var(--bot) 8%, transparent) calc(var(--preview) * 1.16), transparent calc(var(--preview) * 1.16 + 1px)),
+    color-mix(in oklab, var(--bot) 8%, var(--page));
+}
+.stage .portrait::after { width: calc(var(--preview) * .8); }
+.preview-name { display: none; }
+
+.about-bot { min-width: 0; display: flex; flex-direction: column; }
+.problem { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 12px; color: var(--danger); }
+.details { display: grid; gap: var(--gap); margin-top: var(--gap); }
+.voice-choice { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.voice-choice > span { flex: none; font-size: 12px; font-weight: 550; color: var(--side-text); }
+.voice-choice .search-choice { width: 62%; }
+.voice-choice .search-choice button.choice { min-height: 36px; padding-left: 12px; border-color: var(--field-edge); border-radius: 10px; }
+.fallback { margin-top: -6px; font-size: 12px; color: var(--quiet); }
+.actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; margin-top: var(--gap); }
+.actions .primary { margin-left: auto; }
+.disclosure { display: flex; align-items: center; gap: 5px; height: 32px; margin-left: -8px; padding: 0 8px; border-radius: var(--r-s); font-weight: 500; color: var(--tool); }
+.disclosure[aria-expanded="true"] .icon { rotate: 180deg; }
+
+/* Bots to start from */
+.section-heading { display: flex; align-items: center; height: 28px; margin-bottom: 8px; }
+.section-heading h2 { margin-right: auto; font-weight: 600; letter-spacing: -.005em; }
+.section-heading .tool { width: 28px; height: 28px; border-radius: var(--r-s); }
+.section-heading .previous { margin-left: 4px; }
+.previous .icon { rotate: 180deg; }
+.bundle-toggle { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--r-s); font-size: 12px; font-weight: 500; color: var(--tool); }
+.bundle-toggle:last-child { margin-right: -8px; }
+.bundle-toggle:hover { color: var(--text); background: var(--hover); }
+.examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.examples button { display: flex; align-items: center; gap: 11px; min-height: 72px; padding: 10px 12px 10px 10px; border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.examples button:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--color) 45%, var(--card-edge)), var(--lift-2); }
+.examples i { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 11px; background: color-mix(in oklab, var(--color) 12%, transparent); }
+.examples button > span { min-width: 0; }
+.examples strong, .examples small { display: block; }
+.examples strong { font-size: 13.5px; font-weight: 600; letter-spacing: -.005em; }
+.examples small { margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--quiet); text-wrap: balance; }
+
+/* With room, the stage stands next to the form. */
+.wide { --preview: 108px; --portrait-gap: 18px; --gap: 16px; padding-inline: 28px; }
+.wide .setup {
+  grid-template-columns: 296px minmax(0, 1fr); gap: 0; width: min(100%, 760px); padding: 6px;
+  background: var(--card); border-radius: 20px; box-shadow: 0 0 0 1px var(--card-edge), var(--lift-2);
+}
+.wide .suggestions { width: min(100%, 760px); }
+.wide .stage { --at: 50% calc(26px + var(--preview) / 2); align-content: space-between; padding: 26px 18px 16px; border-radius: 14px; }
+.wide .preview-name { display: grid; gap: 2px; min-width: 0; margin-bottom: 18px; text-align: center; }
+.preview-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-name strong { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -.015em; color: var(--strong); }
+.preview-name span { font-size: 12px; line-height: 17px; color: var(--tool); }
+.wide .appearance { gap: 12px; }
+.wide .shapes { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.wide .shapes label { height: 46px; }
+.wide .shapes label > span { width: 100%; height: 100%; border-radius: 11px; }
+.wide .shapes label > span { background: light-dark(rgb(255 255 255 / .55), rgb(255 255 255 / .04)); }
+.wide .shapes label:hover > span { background: light-dark(rgb(255 255 255 / .85), rgb(255 255 255 / .08)); }
+.wide .shapes input:checked + span { background: var(--push); }
+.wide .shapes label:is(:nth-child(4n+1), :nth-child(4n+2)) { --turn: 1; }
+.wide .shapes label:is(:nth-child(4n+3), :nth-child(4n)) { --turn: -1; }
+.wide .about-bot { padding: 18px 18px 18px 24px; }
+.wide .about-bot .actions { margin-top: auto; padding-top: 18px; }
+.wide .about-bot .primary { width: 100%; min-height: 40px; }
+.wide .examples { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Importing one that was exported */
+.bundle-import { flex: none; width: min(100%, 460px); display: grid; gap: 16px; }
+.bundle-title h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.02em; color: var(--strong); }
+.bundle-title p { margin-top: 5px; line-height: 19px; color: var(--tool); text-wrap: pretty; }
+.bundle-import textarea { font: 12px/18px var(--mono); }
+.bundle-file input[type="file"] { padding: 6px; font-size: 13px; color: var(--quiet); border-style: dashed; }
+.bundle-file ::file-selector-button {
+  height: 28px; margin: 0 10px 0 0; padding: 0 11px; border: 0; border-radius: var(--r-s); font: 500 13px var(--font);
+  color: var(--text); background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.bundle-import .problem { margin-top: -6px; }
+.bundle-found { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r-m); background: var(--hover); }
+.bundle-found > span { min-width: 0; overflow-wrap: anywhere; }
+.bundle-found strong { display: block; font-weight: 600; }
+.bundle-found small { font-size: 12px; color: var(--quiet); }
+.bundle-found .hidden { margin: 0 1px; padding: 0 3px; border-radius: 3px; font-size: 11px; color: var(--danger); background: color-mix(in oklab, var(--danger) 12%, transparent); }
+.bundle-import .actions { margin-top: 0; }
+
+/* On a bot's profile */
 .bundle-export { display: flex; align-items: center; gap: 8px; }
 .bundle-export small { font-size: 12px; color: var(--quiet); }
-.suggestions { flex: none; width: min(100%, 590px); }
-.section-heading { display: flex; gap: 2px; align-items: center; margin-bottom: 7px; color: var(--quiet); }
-.section-heading h2 { margin: 0 auto 0 2px; font-size: 12px; font-weight: 600; }
-.section-heading .tool { width: 25px; height: 25px; }
-.previous .icon { transform: rotate(180deg); }
-.examples { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-.examples button { min-width: 0; display: flex; align-items: center; gap: 11px; min-height: 86px; padding: 12px 14px; text-align: left; background: var(--card); border: 1px solid var(--card-edge); border-radius: 14px; box-shadow: 0 1px 3px #162b4507; transition: border-color .15s, box-shadow .15s, transform .15s; }
-.examples button:hover { border-color: var(--ring); box-shadow: 0 3px 9px #132a500b; transform: translateY(-1px); }
-.examples button:active { background: var(--hover); transform: none; }
-.examples strong, .examples small { display: block; }
-.examples strong { font-size: 14px; line-height: 19px; font-weight: 600; }
-.examples small { margin-top: 3px; font-size: 12px; line-height: 16px; color: var(--quiet); }
-@media (max-height: 670px) {
-  .creator.expanded { --preview: 65px; --spacing: 12px; --portrait-gap: 10px; padding-block: 11px 13px; gap: 12px; }
-  .expanded .examples button { min-height: 48px; padding-block: 5px; }
-  .expanded .examples small { display: none; }
+
+/* The smallest windows keep a suggestion in sight. */
+@media (max-height: 640px) {
+  .creator { --preview: 64px; --portrait-gap: 10px; --gap: 12px; gap: 14px; padding-block: 14px 16px; }
+  .creator .stage { --at: 50% calc(14px + var(--preview) / 2); padding-top: 14px; }
+  .wide .stage { padding-inline: 14px; }
+  .wide .preview-name { margin-bottom: 12px; }
+  .wide .shapes label { height: 40px; }
 }
 @media (max-height: 545px) {
-  .creator { --preview: 65px; --spacing: 12px; --portrait-gap: 10px; padding-block: 11px 13px; gap: 12px; }
-  .setup .appearance { gap: 5px; }
-  .examples button { min-height: 76px; padding-block: 9px; }
+  .creator { --preview: 56px; gap: 10px; padding-block: 10px 12px; }
+  .stage .appearance { gap: 4px; }
+  .expanded .entry textarea { height: 60px; }
+  .examples button { min-height: 58px; padding-block: 6px; }
+  .examples i { width: 40px; height: 40px; }
+  .examples small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: auto; }
   .section-heading { margin-bottom: 4px; }
+}
+@media (max-height: 500px) {
+  .creator { --gap: 10px; padding-top: 8px; }
+  .expanded { --preview: 44px; }
+  .creator.expanded .stage { --at: 50% calc(8px + var(--preview) / 2); padding-block: 8px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .creator > * { animation: rise var(--slow) var(--out) backwards; }
+  .creator > :last-child:not(:first-child) { animation-delay: 50ms; }
+  .examples button { transition: box-shadow var(--fast), translate var(--mid) var(--out), scale var(--mid) var(--spring); animation: bloom var(--mid) var(--out) backwards; }
+  .examples button:nth-child(2) { animation-delay: 25ms; }
+  .examples button:nth-child(3) { animation-delay: 50ms; }
+  .examples button:nth-child(4) { animation-delay: 75ms; }
+  .examples button:nth-child(5) { animation-delay: 100ms; }
+  .examples button:nth-child(6) { animation-delay: 125ms; }
+  .examples button:hover { translate: 0 -2px; }
+  .examples button:active { translate: none; scale: .98; }
+  .examples button:is(:hover, :focus-visible) svg { animation: hop .54s cubic-bezier(.32,0,.24,1); }
+  .creator .primary .icon { transition: translate var(--mid) var(--spring); }
+  .creator .primary:hover:enabled .icon { translate: 3px 0; }
+  .disclosure .icon { transition: rotate var(--mid) var(--spring); }
+  .details, .problem, .bundle-found { animation: rise var(--mid) var(--out); }
 }

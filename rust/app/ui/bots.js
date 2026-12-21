@@ -2,10 +2,10 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
-import { Appearance, Face, Portrait } from "./face.js";
+import { Appearance, Face, faceColor, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { PaletteButton } from "./palette.js";
-import { Dialog, Glide, isDirect, isMac, onArrows } from "./parts.js";
+import { Dialog, Glide, isDirect, isMac, onArrows, Shown } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 import { Usage } from "./usage.js";
 
@@ -283,14 +283,19 @@ const Group = ({ group, children, ...more }) => html`<section role="group" aria-
 export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
   const groups = useGroups(view, (bot) => (onClose(), onDelete(bot)));
   const row = (bot) => {
-    const isCurrent = bot.id === view.current;
+    const isCurrent = bot.id === view.current, [activity] = activities[bot.activity] ?? [];
     return html`<button key=${bot.id} aria-current=${isCurrent ? "true" : null} autofocus=${isCurrent} disabled=${!view.isUsable}
       title=${bot.attention ? titled(bot, bot.name) : null}
       onClick=${() => (onClose(), onSwitch(), act("switchTo", { id: bot.id }))} ...${groups.menu({ bot })}>
-      <${Face} bot=${bot} mood=${isCurrent ? view.mood : "awake"} size=${38} />
-      <span><strong>${bot.name}</strong>${bot.job && html`<small>${bot.job}</small>`}</span>
+      <${Face} bot=${bot} mood=${isCurrent ? view.mood : "awake"} size=${34} />
+      <span>
+        <strong>${bot.name}</strong>
+        ${bot.attention ? html`<small class="attention-label" data-kind=${bot.attention}>${alerts[bot.attention]}</small>`
+          : activity ? html`<small class="at-work">${activity}</small>`
+          : (bot.tag || bot.job) && html`<small>${bot.tag || bot.job}</small>`}
+      </span>
       <${Alert} kind=${bot.attention} />
-      ${isCurrent && html`<${Icon} name="check" size=${13} line=${2} />`}
+      ${isCurrent && html`<${Icon} name="check" size=${13} />`}
     </button>`;
   };
   const section = ({ group, bots }) => html`<${Group} key=${group.id} group=${group}>
@@ -300,8 +305,9 @@ export function BotMenu({ by, view, onMake, onSwitch, onDelete, onClose }) {
   return html`<${Dialog} by=${by} label="Bots" onClose=${onClose}>
     <div class="bot-menu" onKeyDown=${onArrows}>
       <div class="list">${arranged(view).map((part) => part.group ? section(part) : part.bots.map(row))}</div>
-      <hr />
-      <button class="new" disabled=${!view.isUsable} onClick=${() => (onClose(), onMake())}><${Icon} name="plus" size=${13} />New Bot</button>
+      <div class="make">
+        <button class="new" disabled=${!view.isUsable} onClick=${() => (onClose(), onMake())}><i><${Icon} name="plus" size=${13} /></i>New Bot</button>
+      </div>
     </div>
     ${groups.open}
   </${Dialog}>`;
@@ -328,14 +334,14 @@ function Menu({ by, label, view, items, destinations = [], onClose }) {
   };
   const rows = choosing ? [{ icon: "chevron", text: "Move to", back: true }, ...destinations] : items.filter(Boolean);
   return html`<${Dialog} key=${String(choosing)} by=${by} label=${label} onClose=${onClose}>
-    <div class="menu bot-actions" role="menu" aria-label=${choosing ? "Move to" : label} onKeyDown=${press}>
+    <div class="menu" role="menu" aria-label=${choosing ? "Move to" : label} onKeyDown=${press}>
       ${!choosing && html`<h6 title=${label}>${label}</h6>`}
       ${rows.map(({ icon, text, run, disabled, submenu, danger, back }, index) => html`
         <button role="menuitem" class=${danger ? "danger" : back ? "back" : ""} title=${text}
           autofocus=${choosing ? index === 1 : returning.current && submenu} aria-haspopup=${submenu ? "menu" : null}
           disabled=${!view.isUsable || disabled} onClick=${() => submenu ? showDestinations() : back ? close() : (onClose(), run())}>
-          <${Icon} name=${icon} size=${16} /><span>${text}</span>
-          ${submenu && html`<${Icon} name="chevron" size=${13} />`}
+          <${Icon} name=${icon} size=${12.5} /><span>${text}</span>
+          ${submenu && html`<${Icon} name="chevron" size=${11} />`}
         </button>`)}
     </div>
   </${Dialog}>`;
@@ -360,14 +366,14 @@ function RowMenu({ bot, ids = [bot.id], by, view, onMake, onTag, onDelete, onClo
 }
 
 const GroupMenu = ({ group: { id, name, isTeam }, by, view, onRename, onClose }) => html`<${Menu} by=${by} label=${name} view=${view} onClose=${onClose} items=${[
-  { icon: "compose", text: "Rename", run: () => onRename(id) },
+  { icon: "edit", text: "Rename", run: () => onRename(id) },
   { icon: isTeam ? "folder" : "team", text: isTeam ? "Make This a Group" : "Make This a Team", run: () => act("setTeam", { id, on: !isTeam }) },
   { icon: "ungroup", text: "Ungroup", danger: true, run: () => act("removeGroup", { id }) },
 ]} />`;
 
 export const DeleteBot = ({ bot, onClose }) => html`<${Dialog} label=${`Delete ${bot.name}?`} role="alertdialog" onClose=${onClose}>
   <div class="alert">
-    <${Face} bot=${bot} size=${64} still />
+    <${Face} bot=${bot} mood="asleep" size=${60} still />
     <h4>Delete ${bot.name}?</h4>
     <p>This can't be undone. Its conversation stays in T3 Code's archive.</p>
     <button class="push large danger" onClick=${() => (onClose(), act("delete", { id: bot.id }))}>Delete</button>
@@ -418,13 +424,31 @@ function taken(bots, name) {
   return bots.some((bot) => plain(bot.name) === wanted);
 }
 
+/** What fits next to and below the form: `wide` puts it all side by side, `count` is how many suggestions show. */
+function useRoom(place) {
+  const [room, setRoom] = useState("narrow 2");
+  useLayoutEffect(() => {
+    const look = () => {
+      const { clientWidth: width, clientHeight: height } = place.current;
+      // Settings can cover this, which leaves no size to go by.
+      if (width) setRoom(width >= 680 ? `wide ${height >= 610 ? 6 : 3}` : `narrow ${height >= 700 ? 6 : 2}`);
+    };
+    look();
+    const watcher = new ResizeObserver(look);
+    watcher.observe(place.current);
+    return () => watcher.disconnect();
+  }, []);
+  const [shape, count] = room.split(" ");
+  return { wide: shape === "wide", count: Number(count) };
+}
+
 export function NewBot({ view, speech, appearance, onChange, onClose }) {
+  const place = useRef(), { wide, count } = useRoom(place);
   const nameField = useRef(), [name, setName] = useState(""), [job, setJob] = useState(""), [voice, setVoice] = useState("");
-  const [details, setDetails] = useState(false), [page, setPage] = useState(0);
-  const [importing, setImporting] = useState(false), [bundleJson, setBundleJson] = useState(""), [importError, setImportError] = useState("");
+  const [opened, setDetails] = useState(false), [page, setPage] = useState(0), details = wide || opened;
+  const [importing, setImporting] = useState(false), [bundle, setBundle] = useState("");
   const isTaken = taken(view.bots, name);
   const canMake = view.isUsable && tidy(name) && !isTaken;
-  const canImport = view.isUsable && bundleJson.trim();
   const voiceLabel = speech?.enabled ? "Local voice" : "Voice";
   useLayoutEffect(() => {
     if (!importing) nameField.current?.focus({ preventScroll: true });
@@ -435,20 +459,6 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
     if (!canMake) return;
     act("make", { name, job, voice, appearance });
     onClose();
-  };
-  const importBundle = (event) => {
-    event.preventDefault();
-    if (!canImport) return;
-    act("importBundle", { json: bundleJson });
-    onClose();
-  };
-  const pickBundleFile = (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    file.text().then((text) => {
-      setBundleJson(text);
-      setImportError("");
-    }).catch(() => setImportError("Couldn't read that file."));
   };
   const suggest = (item) => {
     let next = item.name, n = 2;
@@ -462,65 +472,118 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const press = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && event.target.tagName === "TEXTAREA") make(event);
   };
+  const turn = (by) => setPage((page + by + suggestions.length) % suggestions.length);
+  const shown = Array.from({ length: count }, (_, i) => suggestions[(page + i) % suggestions.length]);
 
-  if (importing) {
-    return html`<div class="creator expanded">
-      <form class="setup bundle-import" aria-label="Import bot bundle" onSubmit=${importBundle}>
-        <label class="entry">Bot bundle JSON
-          <textarea rows="8" placeholder='{"version": 1, "name": "Bot Builder", ...}' value=${bundleJson}
-            onInput=${(event) => { setBundleJson(event.target.value); setImportError(""); }} />
-        </label>
-        <label class="entry bundle-file">Or choose a .json file
-          <input type="file" accept=".json,application/json" onChange=${pickBundleFile} />
-        </label>
-        ${importError && html`<p class="problem" role="alert">${importError}</p>`}
-        <div class="actions">
-          <button type="button" class="disclosure" onClick=${() => { setImporting(false); setImportError(""); }}>Back</button>
-          <button class="primary" disabled=${!canImport}>Import bundle<${Icon} name="next" size=${12} /></button>
-        </div>
-      </form>
-    </div>`;
-  }
+  const classes = ["creator", wide && "wide", details && !wide && "expanded"].filter(Boolean).join(" ");
+  if (importing) return html`<div class=${classes} ref=${place}><${ImportBot} view=${view} json=${bundle} setJson=${setBundle} onBack=${() => setImporting(false)} onClose=${onClose} /></div>`;
 
-  return html`<div class=${details ? "creator expanded" : "creator"}>
+  return html`<div class=${classes} ref=${place}>
     <form class="setup" aria-label="New Bot" onSubmit=${make} onKeyDown=${press}>
-      <${Portrait} bot=${appearance} size="var(--preview, 88px)" still lit />
-      <${Appearance} bot=${appearance} onChange=${onChange} />
-      <label class="entry">Name
-        <input ref=${nameField} value=${name} placeholder="Give your bot a name" autocomplete="off"
-          aria-invalid=${isTaken} aria-describedby=${isTaken ? "duplicate" : null} onInput=${(event) => setName(event.target.value)} />
-      </label>
-      ${isTaken && html`<p class="problem" role="alert" id="duplicate">You already have a bot with that name.</p>`}
-      ${details && html`<div class="details" id="bot-details">
-        <label class="entry">What it does
-          <textarea rows="4" placeholder="Help me plan dinner" value=${job} onInput=${(event) => setJob(event.target.value)} />
-        </label>
-        <div class="row">
-          <span>${voiceLabel}</span>
-          <${SearchChoice} label=${voiceLabel} value=${voice} onChange=${setVoice}
-            items=${[{ value: "", label: "Pick one for me" }, ...view.voices.map((name) => ({ value: name, label: name }))]} />
+      <div class="stage">
+        <${Portrait} bot=${appearance} size="var(--preview)" still lit />
+        <div class="preview-name" aria-hidden="true">
+          <strong>${tidy(name) || "Your new bot"}</strong>
+          <span>${job.trim() || "Pick a look, a name and a job"}</span>
         </div>
-        ${speech?.enabled && !speech.problem && html`<p class="about">ElevenLabs is on. This voice is the fallback.</p>`}
-      </div>`}
-      <div class="actions">
-        <button type="button" class="disclosure" aria-expanded=${details} aria-controls="bot-details"
-          onClick=${() => setDetails(!details)}>Role & voice<${Icon} name="down" size=${10} /></button>
-        <button class="primary" disabled=${!canMake}>Create Bot<${Icon} name="next" size=${12} /></button>
+        <${Appearance} bot=${appearance} size=${wide ? 32 : 25} onChange=${onChange} />
       </div>
-      <button type="button" class="link bundle-toggle" onClick=${() => setImporting(true)}>Import bundle…</button>
+      <div class="about-bot">
+        <label class="entry">Name
+          <input ref=${nameField} value=${name} placeholder="Give your bot a name" autocomplete="off"
+            aria-invalid=${isTaken} aria-describedby=${isTaken ? "duplicate" : null} onInput=${(event) => setName(event.target.value)} />
+        </label>
+        ${isTaken && html`<p class="problem" role="alert" id="duplicate"><${Icon} name="warning" size=${10.5} />You already have a bot with that name.</p>`}
+        ${details && html`<div class="details" id="bot-details">
+          <label class="entry">What it does
+            <textarea rows=${wide ? 4 : 3} placeholder="Help me plan dinner" value=${job} onInput=${(event) => setJob(event.target.value)} />
+          </label>
+          <div class="voice-choice">
+            <span>${voiceLabel}</span>
+            <${SearchChoice} label=${voiceLabel} value=${voice} onChange=${setVoice}
+              items=${[{ value: "", label: "Pick one for me" }, ...view.voices.map((name) => ({ value: name, label: name }))]} />
+          </div>
+          ${speech?.enabled && !speech.problem && html`<p class="fallback">ElevenLabs is on. This voice is the fallback.</p>`}
+        </div>`}
+        <div class="actions">
+          ${!wide && html`<button type="button" class="disclosure" aria-expanded=${details} aria-controls="bot-details"
+            onClick=${() => setDetails(!details)}>Role & voice<${Icon} name="down" size=${10} /></button>`}
+          <button class="primary" disabled=${!canMake}>Create Bot<${Icon} name="next" size=${12} /></button>
+        </div>
+      </div>
     </form>
     <section class="suggestions" aria-label="Suggestions">
       <div class="section-heading">
-        <h2>Suggestions</h2>
-        <button class="tool previous" aria-label="Previous suggestions" onClick=${() => setPage((page + suggestions.length - 2) % suggestions.length)}><${Icon} name="chevron" size=${13} /></button>
-        <button class="tool" aria-label="More suggestions" onClick=${() => setPage((page + 2) % suggestions.length)}><${Icon} name="chevron" size=${13} /></button>
+        <h2>Start from a template</h2>
+        <button type="button" class="bundle-toggle" onClick=${() => setImporting(true)}><${Icon} name="upload" size=${11} />Import bundle…</button>
+        ${count < suggestions.length && html`
+          <button class="tool previous" aria-label="Previous suggestions" onClick=${() => turn(-count)}><${Icon} name="chevron" size=${12} /></button>
+          <button class="tool" aria-label="More suggestions" onClick=${() => turn(count)}><${Icon} name="chevron" size=${12} /></button>`}
       </div>
       <div class="examples" aria-live="polite">
-        ${suggestions.slice(page, page + 2).map((item) => html`<button key=${item.name} title=${item.job} onClick=${() => suggest(item)}>
-          <${Face} bot=${item} size=${38} still />
+        ${shown.map((item) => html`<button key=${item.name} title=${item.job} style=${{ "--color": faceColor(item) }} onClick=${() => suggest(item)}>
+          <i><${Face} bot=${item} size=${34} still lit /></i>
           <span><strong>${item.name}</strong><small>${item.job}</small></span>
         </button>`)}
       </div>
     </section>
   </div>`;
+}
+
+const counted = (list, one) => Array.isArray(list) && list.length > 0 && `${list.length} ${one}${list.length === 1 ? "" : "s"}`;
+
+/** What's in a bundle, as far as it can be read already. Rust checks it all when it's imported. */
+function readBundle(json) {
+  try {
+    const { name, job, appearance, rules, skills, rounds } = JSON.parse(json);
+    if (typeof name !== "string" || !name.trim()) return null;
+    const number = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
+    return {
+      name, face: { shape: number(appearance?.shape), color: number(appearance?.color) },
+      about: [counted(rules, "rule"), counted(skills, "skill"), counted(rounds, "round")].filter(Boolean).join(", ") || typeof job === "string" && job,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function ImportBot({ view, json, setJson, onBack, onClose }) {
+  const [error, setError] = useState("");
+  const canImport = view.isUsable && json.trim(), bundle = readBundle(json);
+  const importBundle = (event) => {
+    event.preventDefault();
+    if (!canImport) return;
+    act("importBundle", { json });
+    onClose();
+  };
+  const pickFile = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    file.text().then((text) => {
+      setJson(text);
+      setError("");
+    }).catch(() => setError("Couldn't read that file."));
+  };
+  return html`<form class="bundle-import" aria-label="Import bot bundle" onSubmit=${importBundle}>
+    <div class="bundle-title">
+      <h2>Import a bot</h2>
+      <p>A bundle has a bot’s name, look, rules, skills and rounds. You can export one from any bot’s profile.</p>
+    </div>
+    <label class="entry">Bot bundle JSON
+      <textarea rows="8" placeholder='{"version": 1, "name": "Bot Builder", ...}' value=${json} spellcheck="false"
+        onInput=${(event) => { setJson(event.target.value); setError(""); }} />
+    </label>
+    <label class="entry bundle-file">Or choose a .json file
+      <input type="file" accept=".json,application/json" onChange=${pickFile} />
+    </label>
+    ${error && html`<p class="problem" role="alert"><${Icon} name="warning" size=${10.5} />${error}</p>`}
+    ${bundle && html`<div class="bundle-found" role="status">
+      <${Face} bot=${bundle.face} size=${36} still lit />
+      <span><strong><${Shown} text=${bundle.name} /></strong>${bundle.about && html`<small><${Shown} text=${bundle.about} /></small>`}</span>
+    </div>`}
+    <div class="actions">
+      <button type="button" class="disclosure" onClick=${onBack}>Back</button>
+      <button class="primary" disabled=${!canImport}>Import bundle<${Icon} name="next" size=${12} /></button>
+    </div>
+  </form>`;
 }

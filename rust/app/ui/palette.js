@@ -1,6 +1,6 @@
 import "./vendor/ui-sdk.js";
 import { html } from "./preact.js";
-import { Dialog, isMac } from "./parts.js";
+import { Dialog, HotkeyLabel, isMac } from "./parts.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 
@@ -10,6 +10,9 @@ export const PaletteButton = ({ wide, onClick }) => html`
     title=${`Command palette (${isMac ? "⌘" : "Ctrl+"}K)`} onClick=${onClick}>
     <${Icon} name="search" size=${wide ? 12 : 14} />${wide && html`<span>Search</span><kbd>${isMac ? "⌘K" : "Ctrl K"}</kbd>`}
   </button>`;
+
+/** The keys of a hint that is a shortcut, such as ⇧⌘N or Ctrl+Shift+N. */
+const keysOf = (hint) => /^(Ctrl\+(Shift\+)?|[⇧⌃⌥⌘]+).$/.test(hint) && (hint.startsWith("Ctrl") ? hint.split("+") : [...hint]);
 
 export function Palette({ commands, onClose }) {
   const choose = (event) => {
@@ -30,25 +33,25 @@ export function Palette({ commands, onClose }) {
       <ui-command-group-label>${name}</ui-command-group-label>
       ${items.map(({ id, label, icon, bot, keywords, hint }) => html`
         <ui-command-item key=${id} value=${id} label=${label} keywords=${keywords}>
-          ${bot ? html`<${Face} bot=${bot} size=${22} still />` : html`<${Icon} name=${icon} size=${16} />`}
+          <span class="command-tile">${bot ? html`<${Face} bot=${bot} size=${26} still />` : html`<${Icon} name=${icon} size=${13} />`}</span>
           <strong>${label}</strong>
-          ${hint && html`<small>${hint}</small>`}
+          ${keysOf(hint) ? html`<${HotkeyLabel} keys=${keysOf(hint)} />` : hint && html`<small>${hint}</small>`}
         </ui-command-item>`)}
     </ui-command-group>`;
   return html`<${Dialog} class="sheet palette" label="Command palette" onClose=${onClose} onKeyDownCapture=${press}
       onPointerDown=${(event) => event.target === event.currentTarget && onClose()}>
     <ui-command onaction=${choose}>
       <div class="palette-search">
-        <${Icon} name="search" size=${14} />
+        <${Icon} name="search" size=${15} />
         <ui-command-input><input autofocus aria-label="Search commands" placeholder="Search commands or bots…" autocomplete="off" spellcheck="false" /></ui-command-input>
         <kbd>Esc</kbd>
       </div>
-      <ui-command-empty><span>No commands found</span></ui-command-empty>
+      <ui-command-empty><span><${Icon} name="search" size=${18} />No commands found</span></ui-command-empty>
       <ui-command-list aria-label="Commands">
         ${group("Actions", commands.filter((it) => !it.bot))}
         ${group("Switch bot", commands.filter((it) => it.bot))}
       </ui-command-list>
-      <div class="palette-keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>↵</kbd> Run</div>
+      <div class="palette-keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><span>Navigate</span><kbd>↵</kbd><span>Run</span></div>
     </ui-command>
   </${Dialog}>`;
 }

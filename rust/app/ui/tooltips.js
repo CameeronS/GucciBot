@@ -6,6 +6,10 @@ tip.className = "control-tip";
 tip.setAttribute("role", "tooltip");
 tip.setAttribute("popover", "manual");
 
+// A tip for what the control already says in full only gets in the way.
+const isShown = (text) => owner.textContent.trim() === text &&
+  [owner, ...owner.querySelectorAll("span, strong")].every((it) => it.scrollWidth <= it.clientWidth || getComputedStyle(it).overflowX === "visible");
+
 let owner, target, title, timer;
 
 function dismiss() {
@@ -31,8 +35,8 @@ const changes = new MutationObserver(() => {
 function show() {
   const text = owner.dataset.tooltip || title;
   const rect = owner.getBoundingClientRect();
-  if (!text || !rect.width || !rect.height) return leave();
-  const shortcut = text.match(/ \((Esc|Return|Enter|Ctrl\+K|⌘K)\)$/);
+  if (!text || !rect.width || !rect.height || isShown(text)) return leave();
+  const shortcut = text.match(/ \((Esc|Return|Enter|(?:Ctrl\+(?:Shift\+)?|[⇧⌃⌥⌘]+).)\)$/);
   tip.textContent = shortcut ? text.slice(0, shortcut.index) : text;
   if (shortcut) {
     const key = document.createElement("kbd");
