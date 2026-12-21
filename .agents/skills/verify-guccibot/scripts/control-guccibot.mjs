@@ -304,6 +304,11 @@ function createInitialState(seedPath, scenario, runnerOverride) {
       : runnerOverride === "codex" ? "Codex 0.179.0"
       : "Antigravity ACP";
   }
+  for (const bot of view.bots) {
+    bot.thread ??= crypto.randomUUID();
+    bot.archivedChats ??= [];
+    bot.autoChats ??= false;
+  }
   const skillsByBot = Object.fromEntries(
     view.bots.map((b) => [
       b.id,
@@ -340,6 +345,27 @@ function applyAct(state, act) {
   const v = state.view;
   const bot = (id) => v.bots.find((b) => b.id === (id ?? v.current));
   switch (act.do) {
+    case "autoChats":
+      if (act.bot === v.current) bot().autoChats = act.on;
+      break;
+    case "newChat":
+    case "deleteHistory": {
+      if (act.bot !== v.current) break;
+      const owner = bot();
+      if (act.do === "deleteHistory" && act.archived !== (act.thread !== owner.thread)) break;
+      if (act.thread !== owner.thread) {
+        if (act.do === "deleteHistory") owner.archivedChats = owner.archivedChats.filter((chat) => chat.thread !== act.thread);
+        break;
+      }
+      if (act.do === "newChat") {
+        const title = v.lines.find((line) => line.kind.type === "user")?.text ?? "Earlier chat";
+        owner.archivedChats.unshift({ thread: owner.thread, title });
+      }
+      owner.thread = crypto.randomUUID();
+      v.lines = state.linesByBot[v.current] = [];
+      v.earlier = null;
+      break;
+    }
     case "switchTo": {
       if (bot(act.id)) {
         state.linesByBot[v.current] = [...v.lines];
@@ -582,6 +608,9 @@ function applyAct(state, act) {
       const id = `bot-${state.nextBotId++}`;
       const newBot = {
         id,
+        thread: crypto.randomUUID(),
+        autoChats: false,
+        archivedChats: [],
         name: String(act.name || "").trim(),
         job: String(act.job || "").trim(),
         voice: act.voice || "Harper",
@@ -1637,6 +1666,7 @@ async function cmdState(flags) {
     mailCards: (state.view.mail?.cards ?? []).map((c) => ({ id: c.id, is: c.note.is, stage: c.note.stage?.is ?? null })),
     messageCount: state.view.lines?.length ?? 0,
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
+    historyByBot: Object.fromEntries(state.view.bots.map((b) => [b.id, { thread: b.thread, autoChats: b.autoChats, archivedChats: b.archivedChats }])),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
     roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes }))])),
     secretNames: Object.keys(state.secrets).sort(),

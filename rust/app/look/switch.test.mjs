@@ -32,6 +32,31 @@ function drive(steps, activity) {
   });
   const settle = () => new Promise((done) => setTimeout(done, 100));
   (async () => {
+    if (window.demo.name === "history") {
+      const actions = [];
+      console.log = (name, args) => actions.push({ name, ...args });
+      const click = async (selector) => (await wait(selector)).click();
+      const open = () => click('button[aria-label="Chat History"]');
+      await open();
+      const toggle = await wait('.history [role="switch"]');
+      const initiallyOn = toggle.checked;
+      toggle.click();
+      await click(".history .danger");
+      const cancel = await wait(".delete-history button[autofocus]");
+      const safeFocus = document.activeElement === cancel;
+      cancel.click();
+      await open();
+      await click(".history .danger");
+      const picker = await wait('.delete-history select');
+      picker.value = "older";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+      const confirmation = document.querySelector(".delete-history p").innerText;
+      await click(".delete-history .danger");
+      await open();
+      await click('button[aria-label="New Chat"]');
+      return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
+    }
     if (window.demo.name === "skills") {
       const actions = [];
       console.log = (name) => actions.push(name);
@@ -315,6 +340,13 @@ before(async () => {
         if (open === "vault-existing") {
           demo.grants.push({ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" });
         }
+      }
+      if (open === "history") {
+        demo.name = open;
+        demo.view = structuredClone(view);
+        const bot = demo.view.bots.find((bot) => bot.id === view.current);
+        bot.thread = "current";
+        bot.archivedChats = [{ thread: "older", title: "Dashboard review" }];
       }
       if (open === "skills") {
         demo.name = "skills";
@@ -637,4 +669,16 @@ test("switching away from Codex requires leaving Project mode and clears helper 
   assert.equal(access.mode, "bot");
   assert.equal(access.allowSubagents, false);
   assert.equal(access.webSearch, false);
+});
+
+test("chat history confirms the selected conversation and scopes each action to the shown bot", { skip }, async () => {
+  const result = await run({ open: "history", width: 400 });
+  assert.equal(result.initiallyOn, false);
+  assert.equal(result.safeFocus, true);
+  assert.match(result.confirmation, /Dashboard review/);
+  assert.deepEqual(result.actions, [
+    { name: "autoChats", bot: view.current, on: true },
+    { name: "deleteHistory", bot: view.current, thread: "older", archived: true },
+    { name: "newChat", bot: view.current, thread: "current" },
+  ]);
 });

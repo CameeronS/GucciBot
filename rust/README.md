@@ -127,7 +127,9 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - With the user's next message after a switch, the bot hears what was said in its other conversations since it last did,
   up to 64 KB of it. In T3 Code that's at the end of the message, where its own chat shows it too. What T3 Code's part
   says is copied to `chats` in the app's folder, so it's there without T3 Code.
-- Each bot has one chat. Changing runners keeps what you said before. For a separate chat, make another bot.
+- Changing runners keeps the active chat. [Chat History](../README.md#manage-a-bots-chats) starts a separate chat
+  for the same bot. GucciBot stores each archive and its optional continuity note together under `history`
+  in the app's folder. These archives stay on this computer.
 - The same bots on every computer needs T3 Code's route.
 
 `core/src/direct.rs` says what an agent is. `direct/claude.rs`, `direct/codex.rs`, and `direct/antigravity.rs` run the agents.
