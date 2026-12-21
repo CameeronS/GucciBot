@@ -12,6 +12,7 @@ export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code"
 export const taskRunners = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const computers = {
   fullAccess: ["Full access", "Runs commands without asking, including those that use linked secrets. Ask first rules and publishing restrictions still apply."],
+  workspaceOnly: ["Workspace only", "Runs commands and edits inside this bot’s workspace and its attached folders without asking. Actions outside those folders still ask first."],
   alwaysAllow: ["Auto", "A model lets routine commands through and asks about the rest. It can make mistakes."],
   autoAcceptEdits: ["Auto-accept edits", "Allows recognized file edits automatically. Other commands need approval unless a rule allows them."],
   askEveryTime: ["Supervised", "Shows the command and asks first unless an Always allow or Allow automatically rule applies."],

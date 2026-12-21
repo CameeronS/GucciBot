@@ -1,6 +1,9 @@
 //! A grant fixes the entire request. Only the response body can go back to a bot.
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use guccibot_core::vault::{Auth, Grant, Secret, redact};
 use percent_encoding::percent_decode_str;
@@ -8,8 +11,9 @@ use reqwest::{Client, Url, header::HeaderValue, redirect, retry};
 
 const INVALID: &str = "Enter an exact HTTPS URL such as https://api.example.com/feed, without credentials, port or fragment.";
 const FAILED: &str = "The Vault request failed.";
-const LIMIT: usize = 64 * 1024;
-const LARGE: &str = "The Vault response exceeds 64 KiB.";
+const SHOWN: usize = 64 * 1024;
+const LIMIT: usize = 4 * 1024 * 1024;
+const LARGE: &str = "The Vault response exceeds 4 MiB.";
 
 pub(crate) fn validate(url: &str) -> Result<(), String> {
     destination(url).map(drop)
@@ -48,7 +52,7 @@ fn destination(text: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-pub(crate) async fn get(grant: &Grant, secret: Secret) -> Result<String, String> {
+pub(crate) async fn get(grant: &Grant, secret: Secret, folder: Option<&Path>) -> Result<String, String> {
     let url = destination(&grant.url)?;
     #[cfg(all(test, unix))]
     let url = if url.as_str() == "https://news.example.test/feed" {
@@ -57,10 +61,27 @@ pub(crate) async fn get(grant: &Grant, secret: Secret) -> Result<String, String>
     } else {
         url
     };
-    request(url, grant, secret).await
+    request(url, grant, secret, folder).await
 }
 
-async fn request(url: Url, grant: &Grant, secret: Secret) -> Result<String, String> {
+fn spill_output(folder: &Path, redacted: &str) -> std::io::Result<PathBuf> {
+    let dir = folder.join(".guccibot");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("output-{}.txt", uuid::Uuid::new_v4()));
+    #[cfg(unix)]
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        file.write_all(redacted.as_bytes())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, redacted.as_bytes())?;
+    }
+    Ok(path)
+}
+
+async fn request(url: Url, grant: &Grant, secret: Secret, folder: Option<&Path>) -> Result<String, String> {
     let value = secret.reveal();
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("This secret can't be used as an HTTP credential.".into());
@@ -103,7 +124,20 @@ async fn request(url: Url, grant: &Grant, secret: Secret) -> Result<String, Stri
     if text.len() > LIMIT {
         return Err(LARGE.into());
     }
-    Ok(text)
+    if text.len() <= SHOWN {
+        return Ok(text);
+    }
+    let end = (0..=SHOWN).rev().find(|at| text.is_char_boundary(*at)).unwrap_or_default();
+    let total = text.len();
+    let note = match folder.and_then(|dir| spill_output(dir, &text).ok()) {
+        Some(path) => format!(
+            "[Output truncated after {} KB. Full redacted output ({total} bytes) saved to: {}]",
+            SHOWN / 1024,
+            path.display()
+        ),
+        None => format!("[Output truncated after {} KB. Full redacted output was {total} bytes.]", SHOWN / 1024),
+    };
+    Ok(format!("{}\n{note}", &text[..end]))
 }
 
 #[cfg(all(test, unix))]
@@ -201,10 +235,10 @@ mod tests {
         );
         let url = server(app).await;
         for (auth, echoed) in [(Auth::Bearer, "Bearer [secret NEWS]"), (Auth::ApiKey, "[secret NEWS]")] {
-            let result = request(url.clone(), &grant(auth), Secret::new("fake-token".into())).await;
+            let result = request(url.clone(), &grant(auth), Secret::new("fake-token".into()), None).await;
             assert_eq!(result, Ok(format!("{echoed}, again {echoed}")));
         }
-        let error = request(url, &grant(Auth::ApiKey), Secret::new("fake-token\r\nmore: header".into())).await.unwrap_err();
+        let error = request(url, &grant(Auth::ApiKey), Secret::new("fake-token\r\nmore: header".into()), None).await.unwrap_err();
         assert!(!error.contains("fake-token"));
     }
 
@@ -216,7 +250,7 @@ mod tests {
                 route(|| async { (StatusCode::TEMPORARY_REDIRECT, [("location", "/next?fake-token")], "fake-token") }),
             )
             .route("/next", route(|| async { "followed" }));
-        let result = request(server(app).await, &grant(Auth::ApiKey), Secret::new("fake-token".into())).await;
+        let result = request(server(app).await, &grant(Auth::ApiKey), Secret::new("fake-token".into()), None).await;
         assert_eq!(result, Err("The Vault request returned HTTP 307.".into()));
     }
 
@@ -224,8 +258,25 @@ mod tests {
     async fn the_cap_applies_to_the_whole_reply_before_and_after_redaction() {
         for body in [".".repeat(LIMIT - 1) + "fake-token", "fake-token".repeat(LIMIT / 10)] {
             let app = Router::new().route("/feed", route(|| async move { body }));
-            let result = request(server(app).await, &grant(Auth::Bearer), Secret::new("fake-token".into())).await;
+            let result = request(server(app).await, &grant(Auth::Bearer), Secret::new("fake-token".into()), None).await;
             assert_eq!(result, Err(LARGE.into()));
         }
+    }
+
+    #[tokio::test]
+    async fn oversized_redacted_reply_spills_to_file_and_reports_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!("{}fake-token{}", "x".repeat(SHOWN), "y".repeat(64));
+        let app = Router::new().route("/feed", route(|| async move { body }));
+        let result =
+            request(server(app).await, &grant(Auth::Bearer), Secret::new("fake-token".into()), Some(dir.path())).await.unwrap();
+        assert!(!result.contains("fake-token"));
+        let marker = "saved to: ";
+        let start = result.find(marker).expect("spillover path reported") + marker.len();
+        let path = Path::new(result[start..].trim_end_matches(']'));
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains("fake-token"));
+        assert!(saved.contains("[secret NEWS]"));
+        assert!(result.contains(&format!("({} bytes)", saved.len())));
     }
 }

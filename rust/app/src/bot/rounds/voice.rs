@@ -78,7 +78,7 @@ impl Bots {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
                 let consent = self.task_runner().map(|runner| (runner, *threads, None, Default::default()));
-                self.save_round(id, key, name, source.clone(), *minutes, consent)
+                self.save_round(id, key, name, source.clone(), *minutes, guccibot_core::rounds::RunPlace::default(), consent)
             }
             Command::Weekly { round, runner } => {
                 let mut new = round.as_ref().clone();

@@ -158,8 +158,6 @@ function drive(steps, activity) {
         return { actions: actions.filter((a) => a.name === "chooseBotComputer"), history: document.querySelector('[aria-label="Round history"]').innerText };
       }
       if (window.demo.open === "roundAdd") {
-        (await wait(".round-editor .tabs label:last-child")).click();
-        await settle();
         for (const [selector, value] of [[".round-field input", "Find news"], ["#round-task", "/nyhetskollen"]]) {
           const field = await wait(selector);
           field.value = value;
@@ -167,10 +165,10 @@ function drive(steps, activity) {
           await settle();
         }
         const button = document.querySelector(".round-actions .default");
-        const requests = !!document.querySelector(".round-vault");
+        const hasAdvanced = !!document.querySelector(".round-advanced");
         button.click();
         const saved = actions.find((a) => a.name === "saveRound")?.data;
-        return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, access: saved?.access, requests };
+        return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, runIn: saved?.runIn, access: saved?.access, hasAdvanced };
       }
       if (window.demo.open === "rounds") {
         const panel = await wait(".run-history");
@@ -181,66 +179,15 @@ function drive(steps, activity) {
         await settle();
         return { initial, text: panel.innerText };
       }
-      const advanced = await wait(".round-advanced summary");
-      if (window.demo.grants) {
-        advanced.click();
-        await wait(".round-vault .destination");
-        const canAdd = !!document.querySelector(".round-vault .link, .round-vault [type=radio]");
-        if (window.demo.disableRequest) {
-          document.querySelector(".round-vault [type=checkbox]").click();
-          await settle();
-        }
-        document.querySelector(".round-actions .default").click();
-        const saved = actions.find((a) => a.name === "saveRound")?.data;
-        return { canAdd, vault: saved?.vault === null ? null : saved?.vault?.id };
-      }
-      const mode = await wait(".task-access select");
+      const toggle = await wait(".round-toggle input");
       const cadence = document.querySelector(".round-interval small").innerText;
-      const collapsed = !document.querySelector("dialog").innerText.includes("Starting folder");
-      advanced.click();
-      await settle();
-      if (steps?.[0] === "changedRunner") {
-        const save = document.querySelector(".round-actions .default");
-        const blocked = save.disabled;
-        const scope = document.querySelectorAll(".task-access select")[1];
-        await choose(scope, "bot");
-        save.click();
-        return { blocked, access: actions.find((a) => a.name === "saveRound")?.data.access };
-      }
-      if (steps?.[0] === "project") {
-        const [, scope, retries] = document.querySelectorAll(".task-access select");
-        await choose(scope, "project");
-        const save = document.querySelector(".round-actions .default");
-        const blocked = save.disabled;
-        const hints = document.querySelector("dialog").innerText;
-        const folder = document.querySelector(".task-access input");
-        folder.value = navigator.platform.startsWith("Win") ? "C:/work" : "/work";
-        folder.dispatchEvent(new Event("input", { bubbles: true }));
-        await settle();
-        document.querySelector(".task-access input[type=checkbox]").click();
-        await settle();
-        await choose(retries, "2");
-        save.click();
-        return { blocked, hints, access: actions.find((a) => a.name === "saveRound")?.data.access };
-      }
-      const initial = mode.value;
-      await choose(mode, "autoAcceptEdits");
-      const folder = document.querySelector(".task-access input");
-      folder.value = navigator.platform.startsWith("Win") ? "C:/work" : "/work";
-      folder.dispatchEvent(new Event("input", { bubbles: true }));
-      await settle();
-      for (const box of document.querySelectorAll(".task-access input[type=checkbox]")) {
-        box.click();
-        await settle();
-      }
-      advanced.click();
-      await settle();
       const sheet = document.querySelector("dialog");
       const overflow = sheet.scrollWidth > sheet.clientWidth;
-      const disclosure = sheet.innerText.includes("external search providers");
+      toggle.click();
+      await settle();
       document.querySelector(".round-actions .default").click();
       const saved = actions.find((a) => a.name === "saveRound")?.data;
-      return { initial, cadence, collapsed, overflow, disclosure, consent: saved?.consent, access: saved?.access };
+      return { cadence, overflow, consent: saved?.consent, runIn: saved?.runIn, vault: saved?.vault?.id ?? null, access: saved?.access };
     }
     if (activity) {
       await wait("nav .bot");
@@ -567,8 +514,10 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
 test("an empty chat shows only its bot’s running rounds and live steps", { skip }, async () => {
   for (const reduced of [false, true]) {
     const seen = await run({ open: "running-rounds", reduced, steps: [".tool-activity button"] });
-    assert.deepEqual(seen.rows, ["Running round · Morning news", "Running round · Check disk · Command"]);
-    assert.deepEqual(seen.moving, [!reduced, !reduced, !reduced]);
+    assert.equal(seen.rows.length, 2);
+    assert.match(seen.rows[0], /Morning news[\s\S]*Running/);
+    assert.match(seen.rows[1], /Check disk[\s\S]*Running[\s\S]*Command/);
+    assert.deepEqual(seen.moving, [!reduced]);
     assert.deepEqual(seen.steps, ["Read file Succeeded", "Command Running"]);
   }
 });
@@ -602,10 +551,10 @@ test("Gemini appears in Settings and names Antigravity on scheduled tasks", { sk
   const settings = await run({ open: "settings", runner, steps: [], width: 400 });
   assert.equal(settings.runner, "Gemini (Antigravity)");
   assert.equal(settings.overflow, false);
-  const editor = await run({ open: "roundAdd", runner, steps: ['.round-editor [aria-label="Round type"] label:last-child'] });
-  assert.match(editor, /Runs automatically with Antigravity/);
+  const editor = await run({ open: "roundAdd", runner, steps: [] });
   assert.match(editor, /Schedule Round/);
-  assert.doesNotMatch(editor, /Starting folder/);
+  assert.match(editor, /Run in a separate thread/);
+  assert.doesNotMatch(editor, /Advanced settings|Starting folder/);
 });
 
 test("Rules shows Round reports and can set or clear a bot override", { skip }, async () => {
@@ -614,34 +563,23 @@ test("Rules shows Round reports and can set or clear a bot override", { skip }, 
   assert.deepEqual(actions, ["alwaysAllow", null].map((computer) => ({ name: "chooseBotComputer", data: { id: view.current, computer } })));
 });
 
-test("Schedule Round confirms the runner and inherits bot permissions without opening Advanced", { skip }, async () => {
+test("Schedule Round confirms the runner and inherits bot permissions cleanly", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundAdd" } }), {
-    label: "Schedule Round", task: "/nyhetskollen", consent: "Codex", requests: false,
-    access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 },
+    label: "Schedule Round", task: "/nyhetskollen", consent: "Codex", runIn: "chat", hasAdvanced: false,
+    access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: true, allowSubagents: false, resume: false, retries: 0 },
   });
 });
 
-test("team Rounds can still fetch an approved URL", { skip }, async () => {
-  assert.equal((await run({ open: { permissions: "roundAdd", team: true } })).requests, true);
-});
-
-test("existing private Rounds keep their approved request until the user turns it off", { skip }, async () => {
-  const edit = (request) => run({ open: { permissions: "roundEdit", request } });
-  assert.deepEqual(await edit("keep"), { canAdd: false, vault: "feed" });
-  assert.deepEqual(await edit("disable"), { canAdd: false, vault: null });
-});
-
-test("editing Round permissions preserves access when advanced settings close", { skip }, async () => {
-  assert.deepEqual(await run({ open: { permissions: "roundEdit" }, width: 400 }), {
-    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, disclosure: true, consent: "Codex",
-    access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true,
-      mode: "bot", webSearch: true, allowSubagents: false, resume: true, retries: 0 },
+test("editing a Round toggles separate thread and preserves existing access and vault", { skip }, async () => {
+  assert.deepEqual(await run({ open: { permissions: "roundEdit", request: "keep" }, width: 400 }), {
+    cadence: "Sunday at 9:00 AM", overflow: false, consent: "Codex", runIn: "thread", vault: "feed",
+    access: { computer: "neverAllow", folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: true, allowSubagents: false, resume: false, retries: 0 },
   });
 });
 
 test("Settings offers all command modes and sends the selected default", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "settings" } }), {
-    options: ["Full access", "Auto", "Auto-accept edits", "Supervised", "Read-only"],
+    options: ["Full access", "Workspace only", "Auto", "Auto-accept edits", "Supervised", "Read-only"],
     action: { name: "chooseComputer", data: { computer: "fullAccess" } },
   });
 });
@@ -651,26 +589,6 @@ test("task history shows the latest failure, steps and earlier checkpoints", { s
   assert.deepEqual(initial, [true, false]);
   assert.match(text, /blocked.*Missing folder.*Stopped early.*Read file.*Failed.*partial.*Checked files.*Next file/is);
 });
-
-test("Project requires a folder and saves opted-in helpers and numeric retries", { skip }, async () => {
-  const { blocked, hints, access } = await run({ open: { permissions: "roundEdit" }, steps: ["project"], width: 400 });
-  assert.ok(blocked);
-  assert.match(hints, /No skills enabled/);
-  assert.match(hints, /Enter a starting folder/);
-  assert.match(hints, /For maintain-verification-skill.*allow read-only subagents/);
-  assert.equal(access.mode, "project");
-  assert.equal(access.allowSubagents, true);
-  assert.equal(access.retries, 2);
-});
-
-test("switching away from Codex requires leaving Project mode and clears helper consent", { skip }, async () => {
-  const { blocked, access } = await run({ open: { permissions: "roundEdit" }, steps: ["changedRunner"] });
-  assert.ok(blocked);
-  assert.equal(access.mode, "bot");
-  assert.equal(access.allowSubagents, false);
-  assert.equal(access.webSearch, false);
-});
-
 test("chat history confirms the selected conversation and scopes each action to the shown bot", { skip }, async () => {
   const result = await run({ open: "history", width: 400 });
   assert.equal(result.initiallyOn, false);

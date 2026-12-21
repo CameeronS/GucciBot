@@ -4,7 +4,10 @@
 //! Other automatic approvals depend on the check, which can miss things. Known publishing
 //! commands require separate permission, which the user can grant for one Round.
 
-use std::sync::LazyLock;
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -63,7 +66,54 @@ pub enum Computer {
     AlwaysAllow,
     NeverAllow,
     FullAccess,
+    WorkspaceOnly,
     AutoAcceptEdits,
+}
+
+/// Whether `path` lies inside at least one of `roots` after normalizing `..` and resolving existing symlinks.
+pub fn is_inside_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    if !path.is_absolute() || roots.is_empty() {
+        return false;
+    }
+    let target = resolve_path(path);
+    roots.iter().filter(|root| root.is_absolute()).any(|root| target.starts_with(resolve_path(root)))
+}
+
+fn resolve_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let mut existing = normalized.as_path();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else { break };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else { break };
+        existing = parent;
+    }
+    let mut base = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    for part in tail.into_iter().rev() {
+        base.push(part);
+    }
+    base
+}
+
+/// The target file or working directory a tool request touches, when known.
+pub fn request_path(tool: &str, input: &Value) -> Option<PathBuf> {
+    let key = match tool {
+        "Edit" | "Write" | "MultiEdit" | "Read" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        "Command" | "Bash" | "PowerShell" | "RUN_WITH_SECRETS" => "folder",
+        _ => return input["file_path"].as_str().or(input["path"].as_str()).map(PathBuf::from),
+    };
+    input[key].as_str().or_else(|| input["cwd"].as_str()).or_else(|| input["path"].as_str()).map(PathBuf::from)
 }
 
 /// What the user lets a bot do without asking: one tool, and for a command, which ones.

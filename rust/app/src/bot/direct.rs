@@ -220,7 +220,11 @@ impl Bots {
         }
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
         direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
-        direct.use_secrets(Arc::new(Lender { policy: self.now().policy.clone(), vault: self.setup.vault.clone() }));
+        direct.use_secrets(Arc::new(Lender {
+            policy: self.now().policy.clone(),
+            vault: self.setup.vault.clone(),
+            ask: Some(self.secret_asker()),
+        }));
         direct.use_skills(Arc::new(Reader { policy: self.now().policy.clone(), home: self.setup.home.clone() }));
         self.state.borrow_mut().direct = Some(direct.clone());
         self.refresh_policy();

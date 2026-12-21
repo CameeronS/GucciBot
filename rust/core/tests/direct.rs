@@ -1037,7 +1037,7 @@ async fn a_task_has_its_own_history_and_no_chat_or_t3_tools() {
     assert!(setup.direct.working_folders().is_empty());
     assert_eq!(task.opening.model, model("opus"));
     assert!(!task.opening.is_resuming);
-    assert_eq!(names(&task), ["round_progress", "run_command"]);
+    assert_eq!(names(&task), ["round_progress", "round_no_update", "round_report_failure", "run_command"]);
     assert_eq!(task.next().await, say("Check it"));
     task.text("a", "One");
     task.text("a", " piece.");
@@ -1050,7 +1050,8 @@ async fn a_task_has_its_own_history_and_no_chat_or_t3_tools() {
     assert!(setup.restarted().others(&setup.project, Some(&chat.thread_id)).is_empty());
     task.says(Happening::Background(0));
     assert_eq!(result.await.unwrap(), Ok("One piece.\nAnother.".into()));
-    timeout(PATIENCE, task.happenings.closed()).await.unwrap();
+    setup.direct.forget_thread(&task.opening.conversation);
+    assert!(task.is_closed().await);
     assert!(setup.restarted().others(&setup.project, Some(&chat.thread_id)).is_empty());
     setup.send(&chat.thread_id, "Continue", Mode::Queue).await;
     normal = setup.program().await;
@@ -1338,7 +1339,8 @@ async fn asked(direct: &Direct) -> Waiting {
 #[tokio::test]
 async fn a_command_uses_a_secret_the_bot_never_sees_once_the_user_allows_it() {
     let (setup, _, started, program) = with_vault(Screened::Allow).await;
-    assert_eq!(names(&program).last().map(String::as_str), Some("run_with_secrets"));
+    assert!(names(&program).iter().any(|name| name == "run_with_secrets"));
+    assert_eq!(names(&program).last().map(String::as_str), Some("request_secret"));
     let listed = called(run_with_secrets(&program, json!({}))).await.unwrap();
     assert_eq!(listed, "The Vault has TOKEN.");
 
@@ -1579,7 +1581,10 @@ async fn a_round_has_only_the_threads_access_the_user_gave_it() {
         (Threads::Continue, &["t3_thread_list", "t3_thread_read", "orchestrator_capabilities", "continue_thread"]),
     ] {
         let (program, result) = round(&mut setup, threads).await;
-        assert_eq!(names(&program), [tools, &["round_progress", "run_command"]].concat());
+        assert_eq!(
+            names(&program),
+            [tools, &["round_progress", "round_no_update", "round_report_failure", "run_command"]].concat()
+        );
         let kit = program.opening.tools.as_ref().unwrap();
         assert!(kit.list().iter().all(|tool| tool.spec["inputSchema"]["properties"]["environmentId"].is_null()));
         assert_eq!(
@@ -1760,6 +1765,7 @@ async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_rep
         &round,
         Arc::new(|_| {}),
         trace.clone(),
+        true,
     );
     let drive = async {
         let mut main = programs.recv().await.unwrap();
@@ -1862,6 +1868,7 @@ async fn partial_round_stops_at_a_repeated_checkpoint_or_the_turn_limit() {
         let last = if repeat { "CHECKED   0" } else { "Checked 8" };
         partial_turn(&agent, last);
         assert!(result.await.unwrap().unwrap().contains(last));
+        setup.direct.forget_thread(&agent.opening.conversation);
         assert!(agent.is_closed().await);
     }
 }
@@ -1897,6 +1904,7 @@ async fn partial_round_will_not_continue_after_the_user_denies_access() {
     assert!(matches!(agent.next().await, Command::Reply { reply: Reply::Deny(_), .. }));
     partial_turn(&agent, "Reviewed two clubs");
     assert!(result.await.unwrap().unwrap().contains("Reviewed two clubs"));
+    setup.direct.forget_thread(&agent.opening.conversation);
     assert!(agent.is_closed().await);
 }
 
@@ -1914,6 +1922,7 @@ async fn partial_round_stops_after_mixed_tool_results() {
     agent.text("status", "GUCCIBOT_STATUS: partial\nGUCCIBOT_CHECKPOINT: First club checked.\nSecond lookup failed.");
     agent.says(Happening::Finished(Ending::Completed));
     assert!(result.await.unwrap().unwrap().contains("Second lookup failed"));
+    setup.direct.forget_thread(&agent.opening.conversation);
     assert!(agent.is_closed().await);
 }
 
@@ -1985,12 +1994,13 @@ async fn global_blockers_and_stalled_checklists_stop_even_after_successful_calls
         let report = result.await.unwrap().unwrap();
         assert!(report.starts_with(if global { "GUCCIBOT_STATUS: blocked" } else { "GUCCIBOT_STATUS: partial" }));
         assert!(report.contains("1/2 verified, 1 pending"));
+        setup.direct.forget_thread(&agent.opening.conversation);
         assert!(agent.is_closed().await);
     }
 }
 
 #[tokio::test]
-async fn recovery_rejects_repeated_actions_and_progress_alone_cannot_prove_completion() {
+async fn recovery_keeps_commands_available_and_progress_alone_cannot_prove_completion() {
     use guccibot_core::activity::Tool;
     let mut setup = Setup::usual();
     let (mut agent, result) = round(&mut setup, Threads::None).await;
@@ -2001,15 +2011,42 @@ async fn recovery_rejects_repeated_actions_and_progress_alone_cannot_prove_compl
     agent.says(Happening::Finished(Ending::Completed));
     agent.next().await;
     agent.says(Happening::Began);
-    for name in ["run_command", "run_with_secrets", "continue_thread"] {
-        let error = kit.call(name, json!({})).await.unwrap_err();
-        assert!(error.to_string().contains("read-only recovery"));
-    }
-    agent.says(Happening::Asks(approval("write")));
-    assert!(matches!(agent.next().await, Command::Reply { reply: Reply::Deny(_), .. }));
+    let error = kit.call("run_command", json!({})).await.unwrap_err();
+    assert!(!error.to_string().contains("read-only recovery"), "unexpected lockout: {error}");
     kit.call("round_progress", json!({"items":["A"],"done":["A"]})).await.unwrap();
     report_activity(&agent, Tool::Tool);
     agent.text("last", "GUCCIBOT_STATUS: completed\nDone.");
     agent.says(Happening::Finished(Ending::Completed));
     assert!(result.await.unwrap().unwrap().starts_with("GUCCIBOT_STATUS: blocked\nCannot verify"));
+}
+
+#[tokio::test]
+async fn round_request_secret_prompts_and_resumes_in_same_turn() {
+    struct AskVault;
+    impl Secrets for AskVault {
+        fn names(&self, _: &Path) -> std::result::Result<Vec<SecretName>, String> {
+            Ok(vec![])
+        }
+        fn lend(&self, _: &Path, _: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String> {
+            Err("missing".into())
+        }
+        fn request_secret(
+            &self, _: PathBuf, _: SecretName, _: String,
+        ) -> futures_util::future::BoxFuture<'static, guccibot_core::Result<guccibot_core::direct::SecretRequestOutcome>>
+        {
+            Box::pin(async { Ok(guccibot_core::direct::SecretRequestOutcome::Saved) })
+        }
+    }
+    let mut setup = Setup::usual();
+    setup.direct.use_secrets(Arc::new(AskVault));
+    let (agent, result) = round(&mut setup, Threads::None).await;
+    assert!(names(&agent).iter().any(|name| name == "request_secret"));
+    let kit = agent.opening.tools.clone().unwrap();
+    let reply = kit.call("request_secret", json!({"name": "CLUB_API_KEY", "why": "Fetch clubs"})).await.unwrap();
+    let parsed: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed["status"], "saved");
+    assert_eq!(parsed["name"], "CLUB_API_KEY");
+    agent.text("done", "All 32 clubs checked.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap(), Ok("All 32 clubs checked.".into()));
 }

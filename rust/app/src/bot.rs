@@ -42,7 +42,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     mem,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
     thread,
@@ -375,6 +375,12 @@ impl Bot {
         self.run(move |bots| bots.choose_icon(bot, file));
     }
 
+    pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
+        if let Some(path) = folder.to_str().map(str::to_owned) {
+            self.run(move |bots| bots.add_bot_folder(&id, path));
+        }
+    }
+
     /// Signs in to Gmail with the client in this file, which Google gave the user.
     #[cfg(feature = "direct")]
     pub fn connect_gmail(&self, client: PathBuf) {
@@ -678,8 +684,20 @@ impl State {
         self.view.model = id;
     }
 
-    fn model_for(&self, bot: &Profile) -> Option<&BrainModel> {
-        BrainModel::preferred(&self.models, bot.model.as_deref())
+    fn model_for(&self, bot: &Profile) -> Option<BrainModel> {
+        let mut model = BrainModel::preferred(&self.models, bot.model.as_deref())?.clone();
+        if let Some(level) = bot.reasoning.as_deref() {
+            let key = match model.provider.as_str() {
+                "codex" => Some("reasoningEffort"),
+                "claudeAgent" => Some("effort"),
+                "antigravity" => Some("thought_level"),
+                _ => None,
+            };
+            if let Some(key) = key {
+                model.fast_option = Some(format!("{key}={level}"));
+            }
+        }
+        Some(model)
     }
 
     /// Has the mouth sound like the current bot from the next sentence on.
@@ -896,7 +914,7 @@ impl Bots {
             (state.models, state.brains) = (models, HashMap::new());
             state.holds.retain(|_, hold| *hold == news::Hold::Telling);
             let current = state.view.roster.current().clone();
-            let Some(model) = state.model_for(&current).map(BrainModel::id) else {
+            let Some(model) = state.model_for(&current).map(|model| model.id()) else {
                 return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
             };
             (current, model)
@@ -1296,12 +1314,13 @@ impl Bots {
                 #[cfg(not(any(windows, target_os = "macos")))]
                 let _ = enabled;
             }
-            Act::SaveRound { id, round, name, source, threads, minutes, consent, vault, access } => self.save_round(
+            Act::SaveRound { id, round, name, source, threads, minutes, consent, vault, access, run_in } => self.save_round(
                 &id,
                 round,
                 &name,
                 source,
                 minutes,
+                run_in,
                 consent.as_deref().map(|runner| (runner, threads, vault, access)),
             ),
             Act::RunRound { id, round } => self.run_round(&id, &round),
@@ -1345,6 +1364,9 @@ impl Bots {
             }
             Act::UseOriginalIcon => self.set_icon(None, &current),
             Act::ChooseModel { id } => self.choose_model(id),
+            Act::ChooseReasoning { reasoning } => self.choose_reasoning(reasoning),
+            Act::AddBotFolder { id, folder } => self.add_bot_folder(&id, folder),
+            Act::RemoveBotFolder { id, folder } => self.remove_bot_folder(&id, &folder),
             Act::ChooseVoice { name } => self.choose_voice(name),
             Act::PreviewVoice => self.preview_voice(),
             Act::PauseHotkey => self.pause_hotkey(),
@@ -1506,7 +1528,19 @@ impl Bots {
     fn choose_model(self: &Rc<Self>, id: String) {
         let found = {
             let state = self.now();
-            let model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
+            let current = state.view.roster.current().clone();
+            let mut model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
+            if let (Some(model), Some(level)) = (&mut model, current.reasoning.as_deref()) {
+                let key = match model.provider.as_str() {
+                    "codex" => Some("reasoningEffort"),
+                    "claudeAgent" => Some("effort"),
+                    "antigravity" => Some("thought_level"),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    model.fast_option = Some(format!("{key}={level}"));
+                }
+            }
             model.zip(state.brain.clone())
         };
         let Some((model, brain)) = found else { return };
@@ -1533,5 +1567,60 @@ impl Bots {
             }
             state.view.problem = Some("I couldn't switch brains. If it's busy, try again when it's done.".into());
         });
+    }
+
+    fn choose_reasoning(self: &Rc<Self>, reasoning: Option<String>) {
+        let reasoning = reasoning
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| matches!(value.as_str(), "low" | "medium" | "high" | "xhigh"));
+        let current = self.now().current().to_string();
+        if let Some(home) = self.away(&current) {
+            let name = self.now().view.roster.current().name.clone();
+            self.change().view.problem =
+                Some(format!("{name} thinks with the brain chosen on {home}, where its conversation is."));
+            return;
+        }
+        self.edit(&current, |bot| bot.reasoning = reasoning.clone());
+        let next = {
+            let state = self.now();
+            let bot = state.view.roster.current();
+            state.model_for(bot).zip(state.brain.clone())
+        };
+        let Some((model, brain)) = next else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            if brain.use_model(model).await.is_ok() {
+                this.change().view.problem = None;
+            }
+        });
+    }
+
+    fn add_bot_folder(&self, id: &str, folder: String) {
+        let trimmed = folder.trim();
+        let path = Path::new(trimmed);
+        if !path.is_absolute() || trimmed.contains(char::is_control) {
+            self.change().view.problem = Some("Choose an absolute folder path.".into());
+            return;
+        }
+        let normalized = path.to_string_lossy().into_owned();
+        let mut limit_reached = false;
+        self.edit(id, |bot| {
+            if bot.folders.contains(&normalized) {
+                return;
+            }
+            if bot.folders.len() >= guccibot_core::roster::MAX_BOT_FOLDERS {
+                limit_reached = true;
+                return;
+            }
+            bot.folders.push(normalized);
+        });
+        if limit_reached {
+            self.change().view.problem =
+                Some(format!("A bot can have at most {} attached folders.", guccibot_core::roster::MAX_BOT_FOLDERS));
+        }
+    }
+
+    fn remove_bot_folder(&self, id: &str, folder: &str) {
+        self.edit(id, |bot| bot.folders.retain(|existing| existing != folder));
     }
 }

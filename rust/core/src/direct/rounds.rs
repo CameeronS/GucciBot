@@ -22,6 +22,8 @@ const READ: [&str; 4] = ["t3_project_list", "t3_thread_list", "t3_thread_read", 
 /// Tells which models there are to continue a thread with.
 const MODELS: &str = "orchestrator_capabilities";
 const CONTINUE: &str = "continue_thread";
+const NO_UPDATE: &str = "round_no_update";
+const REPORT_FAILURE: &str = "round_report_failure";
 /// The only words a round can send.
 const MESSAGE: &str = "This thread stopped with an error before it was done. Continue where you left off.";
 
@@ -38,8 +40,7 @@ pub(super) struct RoundTools {
     pub listed: Vec<Value>,
     pub has_vault: bool,
     pub helpers: bool,
-    pub readers: std::sync::atomic::AtomicUsize,
-    pub trace: super::threads::TaskTrace,
+    pub scheduled: bool,
 }
 
 impl RoundTools {
@@ -99,10 +100,34 @@ impl Tools for RoundTools {
                 }
             }
         }));
+        if self.scheduled {
+            all.push(json!({
+                "name": NO_UPDATE,
+                "description": "Mark this scheduled run as having nothing new to report so it finishes quietly without notifying the user. Only call this after completing all required checks.",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                }
+            }));
+        }
+        all.push(json!({
+            "name": REPORT_FAILURE,
+            "description": "Record an explicit failure reason so this round ends as failed while keeping your report.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "reason": {"type": "string"}
+                },
+                "required": ["reason"]
+            }
+        }));
         all.into_iter()
             .map(|spec| Tool { spec, is_usual: true })
             .chain([secrets::command_tool()])
             .chain(self.has_vault.then(secrets::round_tool))
+            .chain(self.has_vault.then(secrets::request_secret_tool))
             .collect()
     }
 
@@ -113,17 +138,31 @@ impl Tools for RoundTools {
                 let progress = direct.record_progress(&self.task, &arguments)?;
                 return Ok(json!({"content":[{"type":"text","text":progress}]}));
             }
+            if name == NO_UPDATE && self.scheduled {
+                direct.mark_round_quiet(&self.task)?;
+                return Ok(json!({"content":[{"type":"text","text":"Noted. This run will finish quietly."}]}));
+            }
+            if name == REPORT_FAILURE {
+                let reason = arguments["reason"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::new("Supply a non-empty `reason`."))?;
+                direct.record_round_failure(&self.task, reason)?;
+                return Ok(json!({"content":[{"type":"text","text":"Failure recorded."}]}));
+            }
             if matches!(name, secrets::COMMAND | secrets::TOOL | CONTINUE) {
                 direct.check_round_action(&self.task)?;
             }
             let label = match name {
                 secrets::COMMAND => "Command",
                 secrets::TOOL => "Vault command",
+                secrets::REQUEST_SECRET => "Vault secret request",
                 "review_sources" => "Source review",
                 CONTINUE => "Thread continuation",
                 _ => "Thread lookup",
             };
-            self.trace.note(format!("{label} requested"));
+            direct.note_trace(&self.task, format!("{label} requested"));
             let result = async {
                 if name == "review_sources" && self.helpers {
                     use futures_util::{StreamExt, stream};
@@ -132,12 +171,7 @@ impl Tools for RoundTools {
                     if questions.is_empty()
                         || questions.len() > 16
                         || questions.iter().any(|q| q.trim().is_empty() || q.len() > 65536)
-                        || self
-                            .readers
-                            .try_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |n| {
-                                (n + questions.len() <= 32).then_some(n + questions.len())
-                            })
-                            .is_err()
+                        || !direct.reserve_reviewers(&self.task, questions.len())
                     {
                         return Err(Error::new("Limit each review to 16 excerpts of 64 KiB each and 32 per run."));
                     }
@@ -156,7 +190,7 @@ impl Tools for RoundTools {
                             Ok(value) => content.push(value["content"][0].clone()),
                             Err(_) => {
                                 incomplete = true;
-                                self.trace.note(format!("Reviewer {} did not finish", index + 1));
+                                direct.note_trace(&self.task, format!("Reviewer {} did not finish", index + 1));
                                 content.push(json!({"type":"text","text":format!("Review {} incomplete. No findings available.", index + 1)}));
                             }
                         }
@@ -168,6 +202,9 @@ impl Tools for RoundTools {
                 }
                 if name == secrets::TOOL && self.has_vault {
                     return direct.run_with_secrets(&self.task, arguments).await;
+                }
+                if name == secrets::REQUEST_SECRET && self.has_vault {
+                    return direct.request_secret(&self.task, arguments).await;
                 }
                 let connection = direct.t3().connection.ok_or_else(|| Error::new("GucciBot isn't connected to T3 Code."))?;
                 if name == CONTINUE && self.threads == Threads::Continue {
@@ -190,7 +227,7 @@ impl Tools for RoundTools {
                 Ok(value) if matches!(name, secrets::COMMAND | secrets::TOOL) => command_status_for_trace(value),
                 Ok(_) => "finished".into(),
             };
-            self.trace.note(format!("{label} {detail}"));
+            direct.note_trace(&self.task, format!("{label} {detail}"));
             result
         }
         .boxed()

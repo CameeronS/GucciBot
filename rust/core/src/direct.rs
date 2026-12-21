@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub use program::search_path;
-pub use secrets::RUN_WITH_SECRETS;
+pub use secrets::{REQUEST_SECRET, RUN_WITH_SECRETS};
 
 use crate::{
     Result,
@@ -62,6 +62,15 @@ pub trait Agent: Send + Sync {
     fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>>;
 }
 
+/// Sandbox write boundaries for a bot's provider session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceAccess {
+    /// Bot has Full access (unrestricted sandbox).
+    pub full_access: bool,
+    /// Additional writable roots (besides the bot's own workspace) under Workspace-only access.
+    pub writable_roots: Vec<PathBuf>,
+}
+
 /// Decides what becomes of a request before the user sees it. See `permissions`.
 pub trait Gate: Send + Sync {
     /// `folder` is the thread's, which tells whose it is from its first turn on. `agent` is the one the thread runs
@@ -69,6 +78,22 @@ pub trait Gate: Send + Sync {
     fn screen<'a>(
         &'a self, folder: &'a Path, request: &'a Request, agent: Arc<dyn Agent>, errand: Option<Errand<'a>>,
     ) -> BoxFuture<'a, Screened>;
+
+    /// Sandbox access for the bot owning `folder`.
+    fn workspace(&self, _folder: &Path) -> WorkspaceAccess {
+        WorkspaceAccess::default()
+    }
+}
+
+/// Result of a bot asking the user for a Vault secret mid-turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretRequestOutcome {
+    /// Already saved in the Vault and linked to this bot.
+    Ready,
+    /// Newly saved (and linked) after prompting the user.
+    Saved,
+    /// The user cancelled or declined the prompt.
+    Declined,
 }
 
 /// Lends a bot the user's secrets for one command, which it names and never sees. See `vault`.
@@ -92,6 +117,13 @@ pub trait Secrets: Send + Sync {
 
     fn fetch(&self, _folder: PathBuf, _grant: crate::vault::Grant) -> BoxFuture<'static, Result<String>> {
         Box::pin(async { Err(crate::Error::new("This Vault has no approved destinations.")) })
+    }
+
+    /// Ask the user to save (and link) a named secret mid-turn, or confirm it is already ready.
+    fn request_secret(
+        &self, _folder: PathBuf, _name: SecretName, _why: String,
+    ) -> BoxFuture<'static, Result<SecretRequestOutcome>> {
+        Box::pin(async { Err(crate::Error::new("This Vault doesn't support requesting secrets.")) })
     }
 
     /// The values for one run the user allowed, or why there are none.
@@ -137,6 +169,8 @@ pub struct Opening {
     pub is_task: bool,
     /// Whether this unattended task may use native Codex search.
     pub task_web_search: bool,
+    /// Sandbox write boundaries for this session.
+    pub workspace: WorkspaceAccess,
 }
 
 /// What GucciBot itself offers an agent to call, without a server or a port.

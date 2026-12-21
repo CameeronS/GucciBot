@@ -89,7 +89,7 @@ impl Bots {
         if let Some(known) = state.brains.get(&bot.id) {
             return Ok(known.clone());
         }
-        let found = state.provider().zip(state.model_for(bot).cloned());
+        let found = state.provider().zip(state.model_for(bot));
         let (client, model) = found.ok_or_else(|| Error::new(format!("I can't find a brain for {}.", bot.name)))?;
         let folder = self.setup.folder(&bot.id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
