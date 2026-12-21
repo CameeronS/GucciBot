@@ -316,7 +316,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
         ? {
             owned: [{ name: "release-check", description: "Verify release checklist before tagging" }],
             private: [{ name: "lint-fix", description: "Run formatter and lint checks" }],
-            enabled: [],
+            enabled: ["release-check"],
           }
         : { owned: [], private: [], enabled: [] },
     ])
@@ -905,7 +905,7 @@ async function runDaemon(flags) {
             }
             case "round_skills": {
               const s = state.skillsByBot[state.view.current] ?? { owned: [], private: [], enabled: [] };
-              result = [...s.owned, ...s.private.filter((item) => s.enabled.includes(item.name))];
+              result = [...s.owned, ...s.private].filter((item) => s.enabled.includes(item.name));
               break;
             }
             case "skill_connections":

@@ -24,6 +24,7 @@ export const setSkill = async (bot, name, on) => {
   if (tauri) return ask("set_skill", { bot, name, on });
   const list = window.demo.connections;
   list.enabled = on ? [...list.enabled, name] : list.enabled.filter((it) => it !== name);
+  window.demo.skills = [...list.owned, ...list.private].filter((skill) => list.enabled.includes(skill.name));
 };
 export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? [];
 export const pickImages = () => ask("pick_images");

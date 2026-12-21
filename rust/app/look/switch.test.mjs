@@ -163,13 +163,25 @@ function drive(steps, activity) {
           return [...document.querySelectorAll(".skill-copy")].map((row) => row.innerText.split("\n")[0]);
         };
         const local = await scope(2);
-        await scope(1);
-        (await wait('.skill-connection [role="switch"]')).click();
+        const toggle = async (name) => {
+          (await wait(`.skill-connection [aria-label="/${name}"]`)).click();
+          await settle();
+        };
+        await toggle("poteto-mode");
+        const none = await scope(3);
+        (await wait('[aria-label="Close Skills"]')).click();
         await settle();
+        const count = (await wait("#settings-apps + .row button")).innerText.trim();
+        (await wait("#settings-apps + .row button")).click();
+        const off = !(await wait('.skill-connection [aria-label="/poteto-mode"]')).checked;
+        await toggle("style");
+        const privateOnly = await scope(3);
+        await scope(1);
+        await toggle("poteto-mode");
         const enabled = await scope(3);
         (await wait('[aria-label="Close Skills"]')).click();
         await settle();
-        return { besideChat, matches, total, local, enabled, profile: !!document.querySelector("#settings-apps") };
+        return { besideChat, matches, total, local, none, count, off, privateOnly, enabled, profile: !!document.querySelector("#settings-apps") };
       }
     }
     if (steps?.[0] === "palette") {
@@ -520,7 +532,7 @@ before(async () => {
         demo.view.localProjects = ["GucciBot", "My project"];
         demo.skills = [{ name: "poteto-mode", description: "Review a change" }];
         if (steps[1] === "connections") demo.connections = {
-          owned: demo.skills, private: [{ name: "style", description: "Run lint checks" }], enabled: [],
+          owned: demo.skills, private: [{ name: "style", description: "Run lint checks" }], enabled: ["poteto-mode"],
         };
       }
       if (open === "vault-link" || open === "vault-existing") {
@@ -697,13 +709,18 @@ test("a Round skill choice keeps the instructions and leaves the editor open", {
     { task: "/poteto-mode Check disk space", editing: true });
 });
 
-test("the right profile panel filters skills and enables a private skill without leaving chat", { skip }, async () => {
-  const { besideChat, matches, total, local, enabled, profile } = await run({ width: 1240, steps: ["search", "connections"] });
+test("the right profile panel toggles both bot-owned and shared skills without leaving chat", { skip }, async () => {
+  const { besideChat, matches, total, local, none, count, off, privateOnly, enabled, profile } =
+    await run({ width: 1240, steps: ["search", "connections"] });
   assert.equal(besideChat, true);
   assert.equal(matches.length, 1);
   assert.match(matches[0], /style/);
   assert.equal(total, 2);
   assert.deepEqual(local, ["/poteto-mode"]);
+  assert.deepEqual(none, []);
+  assert.equal(count, "0 connected");
+  assert.equal(off, true);
+  assert.deepEqual(privateOnly, ["/style"]);
   assert.deepEqual(enabled, ["/poteto-mode", "/style"]);
   assert.equal(profile, true);
 });

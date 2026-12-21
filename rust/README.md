@@ -425,7 +425,9 @@ To replace a skill, ask the same bot to save it again under the same name. You h
 GucciBot keeps saved skills and access settings in its local settings file. Leave secrets out of skills.
 
 In the bot's chat, open **Bot settings → Bot Profile**. Select the connected count under **Skills**.
-**Local** shows skills owned by this bot. **Enabled** also includes private skills you turned on for the bot.
+Use any skill’s switch to turn it on or off for this bot. **Local** shows all skills owned by this bot,
+including ones you turned off. **Enabled** shows only skills the bot can use.
+Bot-owned skills start enabled. Replacing a skill keeps its switch setting.
 To use a skill from a project, choose **Import SKILL.md…** and select its file, for example
 `.agents/skills/release-guccibot/SKILL.md`. On Mac, press Command-Shift-Period to show hidden folders.
 Review the copy in chat before approving. The bot keeps the project path for relative commands.

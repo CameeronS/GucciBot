@@ -31,7 +31,7 @@ export function SkillConnections({ bot, runner, team, onClose }) {
       <div class="row">
         <span>Skills for ${bot.name}</span>
         ${list && html`<button class="push" aria-haspopup="dialog" disabled=${busy} onClick=${() => { show(true); refresh(); }}>
-          ${list.enabled.length + list.owned.length} connected <${Icon} name="chevron" size=${12} />
+          ${list.enabled.length} connected <${Icon} name="chevron" size=${12} />
         </button>`}
         ${!list && busy && html`<span role="status">Loading skills…</span>`}
       </div>
@@ -46,17 +46,17 @@ function Manager({ bot, list, busy, refresh, warning, close }) {
   const [scope, setScope] = useState("All");
   const [creating, setCreating] = useState(false);
   const query = filter.trim().replace(/^\//, "").toLowerCase().normalize("NFC");
-  const owned = rankSkills(list?.owned ?? [], query);
-  const shared = rankSkills(list?.private ?? [], query).filter(({ skill }) =>
-    scope === "All" || (scope === "Enabled" && list.enabled.includes(skill.name)));
+  const enabled = new Set(list.enabled);
+  const matches = (skills) => rankSkills(skills, query).filter(({ skill }) => scope !== "Enabled" || enabled.has(skill.name));
+  const owned = matches(list.owned);
+  const shared = scope === "Local" ? [] : matches(list.private);
   const empty = list && !list.owned.length && !list.private.length;
   const row = ({ name, description }, local) => html`
     <label key=${name} class="skill-connection">
-      <span class="skill-tile"><${Icon} name=${local ? "task" : "cube"} size=${14} /></span>
+      <span class=${local ? "skill-tile" : "skill-tile shared"}><${Icon} name=${local ? "task" : "cube"} size=${14} /></span>
       <span class="skill-copy" title=${description}>/${name}<small>${description}</small></span>
-      ${local ? html`<span class="skill-owned" title="Always enabled for ${bot.name}"><${Icon} name="done" size=${16} />Always on</span>` : html`
-        <input type="checkbox" role="switch" aria-label=${`/${name}`} checked=${list.enabled.includes(name)}
-          disabled=${busy} onChange=${(event) => refresh({ name, on: event.target.checked })} />`}
+      <input type="checkbox" role="switch" aria-label=${`/${name}`} checked=${enabled.has(name)}
+        disabled=${busy} onChange=${(event) => refresh({ name, on: event.target.checked })} />
     </label>`;
   return html`
     <${Dialog} class="sheet skill-manager" label=${`Skills for ${bot.name}`} onClose=${close}>

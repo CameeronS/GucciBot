@@ -4,11 +4,11 @@ dialog.sheet.skill-manager[open] {
   border-radius: 15px; background: var(--page); padding: 0 var(--gutter) 12px;
 }
 dialog.skill-manager::backdrop { backdrop-filter: blur(4px); }
-.skill-title, .skill-tools, .skill-connection, .skill-owned { display: flex; align-items: center; gap: 12px; }
+.skill-title, .skill-tools, .skill-connection { display: flex; align-items: center; gap: 12px; }
 .skill-title { margin-inline: calc(-1 * var(--gutter)); padding: 12px var(--gutter); border-bottom: 1px solid var(--line); }
 .skill-title strong { margin-right: auto; font-size: 15px; font-weight: 600; }
 .skill-title button:last-child { padding: 2px; color: var(--quiet); border-radius: 6px; }
-.skill-title button:last-child:hover, .skill-connection:has(input):hover { background: var(--hover); }
+.skill-title button:last-child:hover, .skill-connection:hover { background: var(--hover); }
 .skill-tools { flex-wrap: wrap; justify-content: space-between; padding-top: 16px; }
 .skill-create { background: var(--strong); color: var(--on-strong); font-weight: 550; padding: 8px 13px; border-radius: 8px; }
 .skill-create:hover { opacity: .85; }
@@ -19,9 +19,7 @@ dialog.skill-manager::backdrop { backdrop-filter: blur(4px); }
 .skill-results .skill-help { padding: 10px 12px; background: var(--side); border-radius: 9px; color: var(--side-text); }
 .skill-connection { padding: 9px 6px; border-radius: 9px; }
 .skill-tile { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #be583f; color: white; }
-.skill-connection:has(input) .skill-tile { background: #2867a7; }
+.skill-tile.shared { background: #2867a7; }
 .skill-copy, .skill-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .skill-copy { flex: 1; font-weight: 550; line-height: 19px; }
 .skill-copy small { display: block; color: var(--quiet); font-weight: 400; font-size: 12px; }
-.skill-owned { gap: 3px; color: var(--quiet); font-size: 12px; }
-.skill-owned .icon { color: var(--accent); }
