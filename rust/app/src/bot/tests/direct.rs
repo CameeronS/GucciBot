@@ -1688,8 +1688,12 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
 }
 
 async fn run_again(world: &World, round: &str, result: &str) -> guccibot_core::rounds::Round {
+    let before = world.view().roster.current().rounds[0].history.len();
     world.act(Act::RunRound { id: "first".into(), round: round.into() });
-    let is_it = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].result.contains(result);
+    let is_it = |v: &View| {
+        let current = &v.roster.current().rounds[0];
+        v.running_rounds.is_empty() && current.history.len() > before && current.result.contains(result)
+    };
     world.wait(result, is_it).await.roster.current().rounds[0].clone()
 }
 
@@ -1715,7 +1719,7 @@ async fn a_full_access_skill_uses_only_its_linked_secret_in_rounds_and_chat() {
     assert!(said.lines().any(|line| line.contains("thread/start") && line.contains("run_with_secrets")));
     world.vault.set_link("first", &name, false).unwrap();
     run_again(&world, &task.id, "News blocked.").await;
-    assert!(world.read("codex.said").contains("Link NEWS_BOT_TOKEN"));
+    assert!(world.read("codex.said").contains("NEWS_BOT_TOKEN isn't linked to this bot yet"));
     world.vault.forget(&name).unwrap();
 }
 
@@ -2209,7 +2213,7 @@ async fn persistent_round_thread_reuses_session_and_cleans_up_on_remove() {
     let second = run_again(&world, &task.id, "Codex here.").await;
     assert_eq!(second.thread.as_deref(), Some(thread_id.as_str()));
     let said = world.read("codex.said");
-    assert_eq!(said.lines().filter(|line| line.contains("thread/start")).count(), 1, "{said}");
+    assert_eq!(said.lines().filter(|line| line.contains("thread/start") && line.contains("ephemeral")).count(), 1, "{said}");
     assert_eq!(said.matches("Count the clubs").count(), 2, "{said}");
     let thread_file = world.folder.path().join(format!("support/direct/{thread_id}.json"));
     assert!(thread_file.exists(), "persistent round thread saved on disk");
