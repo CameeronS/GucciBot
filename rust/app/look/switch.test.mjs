@@ -387,6 +387,39 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.name === "markdown") {
+      const log = await wait(".transcript");
+      const fits = (root) => [...root.querySelectorAll(".message, .message-body, .markdown, pre, .reader-body")].every((el) => {
+        const box = el.getBoundingClientRect();
+        return box.left >= root.getBoundingClientRect().left - 1 && box.right <= root.getBoundingClientRect().right + 1
+          && el.scrollWidth <= el.clientWidth + 1;
+      });
+      const preview = fits(log);
+      (await wait(".mine .more")).click();
+      await settle();
+      const expanded = fits(log) && !document.querySelector(".mine .folded");
+      (await wait(".mine .read")).click();
+      const reader = await wait("dialog[open]");
+      const formatted = {
+        fits: fits(reader), title: reader.querySelector("h1").textContent,
+        tasks: [...reader.querySelectorAll('[role="img"]')].map((item) => item.ariaLabel),
+        tag: reader.querySelector(".tag")?.textContent,
+        alignment: getComputedStyle(reader.querySelector("td:last-child")).textAlign,
+        embeds: reader.querySelectorAll("img, iframe, a").length,
+      };
+      const copies = [];
+      console.log = (command, data) => { if (command === "copy") copies.push(data.text); };
+      reader.querySelector(".snippet .copy").click();
+      reader.querySelector(".reader-tools .copy").click();
+      reader.querySelector(".reader-tools [aria-pressed=false]").click();
+      const source = await wait(".reader-body > pre");
+      const unchanged = source.textContent === window.demo.view.lines[1].text && fits(reader);
+      const copied = copies[0] === reader.closest(".message-body").querySelector("pre code").textContent && copies[1] === source.textContent;
+      reader.querySelector('[aria-label="Close reader"]').click();
+      await settle();
+      return { preview, expanded, formatted, unchanged, copied, closed: !document.querySelector("dialog"),
+        plain: log.querySelector(".plain-message")?.textContent };
+    }
     if (window.demo.name === "handoffs") {
       const log = await wait('[role="log"]');
       const row = (selector) => log.querySelector(selector).innerText.replace(/\s+/g, " ").trim();
@@ -544,6 +577,17 @@ before(async () => {
           bot.rounds[0].vault = demo.grants[0];
           demo.disableRequest = open.request === "disable";
         }
+      }
+      if (open === "markdown") {
+        demo.name = open;
+        const doc = [
+          "# Weekly plan", "Check with **@Chef**", "- [x] Compile\n- [ ] Publish",
+          "| Platform | Owner | Status | Notes | Issues |\n|---|---|---|---|---:|\n| Windows | Team | Ready | Review | 2 |",
+          "```json\n" + JSON.stringify({ data: "x".repeat(450) }) + "\n```",
+          "<img src='no.png'>", "[unsafe](javascript:alert)", "![example](https://example.org/image.png)",
+        ].join("\n\n");
+        demo.view = { ...view, lines: ["hello  there\nhi", doc, doc].map((text, id) =>
+          ({ id, kind: { type: id === 2 ? "reply" : "user" }, text, images: [], imageCount: 0 })) };
       }
       if (open === "handoffs") {
         demo.name = open;
@@ -804,6 +848,15 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Import SKILL\.md/);
   assert.match(panel, /save a workflow/);
   assert.match(panel, /Private skills/);
+});
+
+test("pasted Markdown fits chat and the reader while preserving the original text", { skip }, async () => {
+  for (const width of [375, 640, 1050]) {
+    assert.deepEqual(await run({ open: "markdown", steps: [], width }), {
+      preview: true, expanded: true, unchanged: true, copied: true, closed: true, plain: "hello  there\nhi",
+      formatted: { fits: true, title: "Weekly plan", tasks: ["Completed", "Incomplete"], tag: "@Chef", alignment: "right", embeds: 0 },
+    });
+  }
 });
 
 test("chat identifies handoffs, thread updates and round outcomes", { skip }, async () => {
