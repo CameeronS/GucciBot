@@ -1725,6 +1725,7 @@ async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_rep
         mode: RoundMode::Project,
         folder: Some(folder.path().display().to_string()),
         allow_subagents: true,
+        web_search: true,
         retries: 1,
         ..Default::default()
     };
@@ -1740,12 +1741,14 @@ async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_rep
     let drive = async {
         let mut main = programs.recv().await.unwrap();
         assert_eq!(main.next().await, say("Review this"));
+        assert!(main.opening.task_web_search);
         assert!(names(&main).contains(&"review_sources".to_string()));
         let tools = main.opening.tools.as_ref().unwrap();
         let review = tools.call("review_sources", json!({"questions":["A","B","C"]}));
         let readers = async {
             for source in ["A", "B", "C"] {
                 let mut reader = programs.recv().await.unwrap();
+                assert!(!reader.opening.task_web_search);
                 assert!(reader.opening.is_task && reader.opening.tools.is_none());
                 assert!(matches!(reader.next().await, Command::Say {text, ..} if text.ends_with(source)));
                 if source == "C" {

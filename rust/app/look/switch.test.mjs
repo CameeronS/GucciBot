@@ -212,9 +212,10 @@ function drive(steps, activity) {
       await settle();
       const sheet = document.querySelector("dialog");
       const overflow = sheet.scrollWidth > sheet.clientWidth;
+      const disclosure = sheet.innerText.includes("external search providers");
       document.querySelector(".round-actions .default").click();
       const saved = actions.find((a) => a.name === "saveRound")?.data;
-      return { initial, cadence, collapsed, overflow, consent: saved?.consent, access: saved?.access };
+      return { initial, cadence, collapsed, overflow, disclosure, consent: saved?.consent, access: saved?.access };
     }
     if (activity) {
       await wait("nav .bot");
@@ -332,7 +333,7 @@ before(async () => {
           next: 10000, minutes: 10080, weekday: "Sunday", access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
         if (steps?.[0] === "changedRunner") {
           demo.view.agents.runner = "claude";
-          Object.assign(bot.rounds[0].access, { mode: "project", folder: process.platform === "win32" ? "C:/work" : "/work", allowSubagents: true });
+          Object.assign(bot.rounds[0].access, { mode: "project", webSearch: true, folder: process.platform === "win32" ? "C:/work" : "/work", allowSubagents: true });
         }
         if (steps?.[0] === "project") bot.rounds[0].source.task = "/maintain-verification-skill";
         if (open.permissions === "rounds") {
@@ -584,7 +585,7 @@ test("Rules shows Round reports and can set or clear a bot override", { skip }, 
 test("Schedule Round confirms the runner and inherits bot permissions without opening Advanced", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundAdd" } }), {
     label: "Schedule Round", task: "/nyhetskollen", consent: "Codex", requests: false,
-    access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", allowSubagents: false, resume: false, retries: 0 },
+    access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 },
   });
 });
 
@@ -600,9 +601,9 @@ test("existing private Rounds keep their approved request until the user turns i
 
 test("editing Round permissions preserves access when advanced settings close", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundEdit" }, width: 400 }), {
-    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, consent: "Codex",
+    initial: "neverAllow", cadence: "Sunday at 9:00 AM", collapsed: true, overflow: false, disclosure: true, consent: "Codex",
     access: { computer: "autoAcceptEdits", folder: process.platform === "win32" ? "C:/work" : "/work", publish: true, skipApproval: true,
-      mode: "bot", allowSubagents: false, resume: true, retries: 0 },
+      mode: "bot", webSearch: true, allowSubagents: false, resume: true, retries: 0 },
   });
 });
 
@@ -635,4 +636,5 @@ test("switching away from Codex requires leaving Project mode and clears helper 
   assert.ok(blocked);
   assert.equal(access.mode, "bot");
   assert.equal(access.allowSubagents, false);
+  assert.equal(access.webSearch, false);
 });

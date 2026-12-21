@@ -168,6 +168,7 @@ pub struct Attempt {
 pub struct RoundAccess {
     pub mode: RoundMode,
     pub allow_subagents: bool,
+    pub web_search: bool,
     pub resume: bool,
     pub retries: u8,
     pub computer: Option<crate::permissions::Computer>,
@@ -281,6 +282,7 @@ impl Round {
             || self.runner != old.runner
             || self.access.folder != old.access.folder
             || self.access.mode != old.access.mode
+            || self.access.web_search != old.access.web_search
             || self.threads != old.threads
             || self.vault != old.vault
         {
@@ -424,6 +426,7 @@ mod tests {
         json["access"] = serde_json::json!({});
         let mut round: Round = serde_json::from_value(json).unwrap();
         assert_eq!(round.access.mode, RoundMode::Bot);
+        assert!(!round.access.web_search);
         assert!(!round.access.allow_subagents && !round.access.resume);
         assert!(round.history.is_empty());
         for time in 1..=25 {
@@ -449,6 +452,11 @@ mod tests {
         edited.access.resume = true;
         edited.inherit_history(&mut round);
         assert_eq!(edited.checkpoint(), Some("Read page one"));
+        let mut changed = edited.clone();
+        changed.access.web_search = true;
+        assert_eq!(serde_json::to_value(&changed.access).unwrap()["webSearch"], true);
+        changed.inherit_history(&mut edited.clone());
+        assert_eq!(changed.checkpoint(), None);
         let mut changed = edited.clone();
         changed.source = Source::Task("Different".into());
         changed.inherit_history(&mut edited.clone());

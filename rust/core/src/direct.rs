@@ -134,6 +134,8 @@ pub struct Opening {
     pub tools: Option<Arc<dyn Tools>>,
     /// Runs once while nobody watches, and is kept nowhere.
     pub is_task: bool,
+    /// Whether this unattended task may use native Codex search.
+    pub task_web_search: bool,
 }
 
 /// What GucciBot itself offers an agent to call, without a server or a port.

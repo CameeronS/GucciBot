@@ -6,7 +6,7 @@ import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
 
 const defaultAccess = { computer: null, publish: false, skipApproval: false, folder: null,
-  mode: "bot", allowSubagents: false, resume: false, retries: 0 };
+  mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 };
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
 const threadAccess = {
   none: { name: "No access" },
@@ -88,7 +88,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
       <div class="round-title">
         <h3>${round.name}</h3>
         <span>${task ? ["Unattended task", round.runner, round.access?.mode === "project" && "Project",
-        round.access?.allowSubagents && "Read-only subagents", round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
+        round.access?.webSearch && "Live web search", round.access?.allowSubagents && "Read-only subagents", round.access?.computer ? computerName(round.access.computer) : "Bot permissions",
         round.access?.publish && "Publishing allowed", round.access?.skipApproval && "Stops if approval is needed", threadAccess[round.threads]?.short, round.vault && "Uses Vault"].filter(Boolean).join(" · ") : `Read-only · ${sources[round.source]}`}</span>
       </div>
       ${!away && html`<div class="round-tools">
@@ -155,6 +155,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
   const folder = access.folder?.trim() || null;
   const validFolder = !folder || (navigator.platform.startsWith("Win")
     ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder) : folder.startsWith("/"));
+  const webSearch = runner === "Codex" && access.webSearch;
   const project = access.mode === "project";
   const projectError = project && runner !== "Codex" ? "Project mode requires Codex. Change the runner in Settings or choose Bot mode."
     : project && !folder ? "Enter a starting folder for Project mode in Advanced settings." : "";
@@ -172,7 +173,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
     if (removing || !valid) return;
     const source = isTask ? { task: task.trim() } : check;
     act("saveRound", { id, round: round?.id ?? null, name: name.trim(), source, threads: isTask ? threads : "none", minutes,
-      access: isTask ? { ...access, folder, allowSubagents: project && access.allowSubagents } : defaultAccess,
+      access: isTask ? { ...access, folder, webSearch, allowSubagents: project && access.allowSubagents } : defaultAccess,
       vault: isTask && useVault ? selected : null, consent: isTask ? runner : null });
     onClose();
   };
@@ -227,6 +228,9 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
               ${project && html`<label class="round-consent"><input type="checkbox" checked=${access.allowSubagents}
                 onChange=${(event) => updateAccess({ allowSubagents: event.target.checked })} />Allow read-only subagents</label>
               ${project && html`<small>Project mode reads matching local skills at run time. Use a trusted folder. Reviewers receive excerpts only and use your provider plan.</small>`}`}
+              ${runner === "Codex" && html`<label class="round-consent"><input type="checkbox" checked=${webSearch}
+                onChange=${(event) => updateAccess({ webSearch: event.target.checked })} />Allow live web search</label>
+                <small>Codex can send queries based on task instructions and private context to external search providers without asking.</small>`}
               <label class="round-consent"><input type="checkbox" checked=${access.resume}
                 onChange=${(event) => updateAccess({ resume: event.target.checked })} />Resume from the last partial checkpoint on the next run</label>
               <label class="round-field">Startup retries<span class="round-choice">
@@ -275,6 +279,7 @@ function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSe
         ${runner ? html`<div class="round-summary" id="round-summary">
           <div>Runs automatically with <strong>${runner}</strong> · ${computerName(mode)}${!access.computer && " (from bot)"}</div>
           <div>${project ? "Project" : "Bot"} mode · ${runner === "Codex" && "Codex runs in a read-only sandbox. "}Managed commands run ${runner === "Codex" && "outside that sandbox "}under the selected permissions.</div>
+          ${webSearch && html`<strong class="round-risk">Live web search can send private details to external search providers.</strong>`}
           ${project && access.allowSubagents && html`<div>Read-only subagents are allowed.</div>`}
           ${mode === "fullAccess" && html`<strong class="round-risk">Commands can use linked secrets and change or delete files without asking.</strong>`}
           ${mode === "autoAcceptEdits" && html`<strong class="round-risk">File edits can run without approval.</strong>`}

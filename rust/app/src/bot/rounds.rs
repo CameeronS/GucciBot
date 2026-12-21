@@ -62,6 +62,7 @@ impl Bots {
             new.vault = vault;
             if (new.access.mode == guccibot_core::rounds::RoundMode::Project
                 || new.access.allow_subagents
+                || new.access.web_search
                 || new.access.retries > 2)
                 && let Err(reason) = self.preflight(id, &new)
             {

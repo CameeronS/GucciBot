@@ -133,7 +133,7 @@ impl Agent for Codex {
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
         async move {
-            let Opening { conversation, is_resuming, folder, model, tools, is_task } = opening;
+            let Opening { conversation, is_resuming, folder, model, tools, is_task, task_web_search } = opening;
             let (mut program, _) = self.greet(folder.clone()).await?;
             // The user's other tools are for their own work. Some could act without asking.
             let Configured { config } = ask(&mut program, "config/read", json!({"cwd": folder})).await?;
@@ -156,7 +156,9 @@ impl Agent for Codex {
             };
             if is_task {
                 thread["ephemeral"] = true.into();
-                thread["config"]["web_search"] = "disabled".into();
+                if !task_web_search || tools.is_none() {
+                    thread["config"]["web_search"] = "disabled".into();
+                }
             }
             // A conversation keeps the tools it began with.
             if let (Some(tools), false) = (&tools, is_resuming) {
