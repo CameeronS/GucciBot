@@ -479,6 +479,10 @@ function applyAct(state, act) {
       v.status = v.isMuted ? "Muted" : "Listening";
       break;
     }
+    case "chooseAppearance": {
+      Object.assign(v.bots.find((it) => it.id === act.id), act.appearance);
+      break;
+    }
     case "addRule": {
       const b = bot(act.id);
       if (b && act.text?.trim()) {
