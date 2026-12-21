@@ -1149,3 +1149,46 @@ main:has(> .settings) { max-width: none; }
   color: var(--soft);
   max-width: 240px;
 }
+
+.round-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.round-toggle input[type="checkbox"] {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--line);
+  position: relative;
+  cursor: pointer;
+  transition: background 140ms ease;
+  flex-shrink: 0;
+}
+
+.round-toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 140ms ease;
+}
+
+.round-toggle input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+
+.round-toggle input[type="checkbox"]:checked::after {
+  transform: translateX(14px);
+}
