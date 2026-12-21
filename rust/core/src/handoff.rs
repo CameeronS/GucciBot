@@ -208,6 +208,9 @@ impl Kept {
             if working.is_some() && message.run_id.as_deref() == working {
                 continue;
             }
+            if message.role == "user" {
+                crate::brain::strip_archive(&mut message.text);
+            }
             let known = copy.messages.iter_mut().rfind(|known| match (known.position, message.position) {
                 (Some(known), Some(new)) => known == new,
                 _ => known.run_id == message.run_id && known.role == message.role && is_same(&message.text, &known.text),

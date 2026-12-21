@@ -357,6 +357,9 @@ impl Bots {
             state.brains.remove(id);
             state.pages.remove(id);
             self.setup.forget_page(id);
+            for chat in &bot.archived_chats {
+                _ = std::fs::remove_file(self.setup.archive(id, &chat.thread));
+            }
             self.setup.forget_reports(id);
             state.put_through.take_if(|next| next == id);
             state.answers.remove_all(|answer| answer.to == id);
@@ -446,7 +449,6 @@ impl Bots {
         });
     }
 
-    #[cfg(all(test, unix))]
     pub(super) fn new_conversation(self: &Rc<Self>) {
         // They'd lose the one they're talking in while they look at another.
         let Some(brain) = self.now().brain.clone().filter(|_| self.now().view.glance.is_none()) else { return };
@@ -479,19 +481,19 @@ impl Bots {
             }
             id
         };
+        #[cfg(feature = "direct")]
+        {
+            if let Some(direct) = self.now().direct.clone() {
+                direct.put_away(&self.setup.folder(&id));
+            }
+            self.start_over(&id);
+        }
+        #[cfg(not(feature = "direct"))]
         self.save();
         self.start_turn(async move |this| {
             let bots = this.clone();
             let start = async move {
                 brain.forget_conversation().await;
-                #[cfg(feature = "direct")]
-                {
-                    let direct = bots.now().direct.clone();
-                    if let Some(direct) = direct {
-                        direct.put_away(&bots.setup.folder(&id));
-                    }
-                    bots.start_over(&id);
-                }
                 bots.wake(&id, &brain).await
             };
             this.see_through(start).await?;

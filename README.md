@@ -186,7 +186,7 @@ straight on the Claude Code or Codex on this computer instead.
   for unattended commands, or **Read-only** to block command and edit requests. You can override
   the default in a bot's **Rules** and override both settings in a task Round. See [Permissions](rust/README.md#local-permissions).
 - Bots on Claude Code or Codex don't sync between your computers.
-- Each bot is one chat, whatever runs it. A thin line shows where you switched, and with your next message the bot hears
+- Each bot keeps its current chat when you switch runners. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet.
 
 ### Talk to your threads
@@ -272,6 +272,20 @@ Drag a bot onto another one in the sidebar to make them a team. They then know t
 each other first. Drop more bots on a team to add them. To only
 keep the sidebar tidy, choose the **New Group** button next to **New Bot** and drag bots in. Double-click a name to
 change it. Right-click it to turn a group into a team, or to ungroup the bots.
+
+### Manage a bot's chats
+
+Choose **Chat History** beside **Rules** in the bot's window.
+
+- **New Chat** saves the conversation on this computer and opens an empty chat with the same bot.
+  To look something up, ask the same bot "What did we decide about the dashboard in our previous chat?"
+- **Agent Starts New Chats** is off by default. Turn it on for a bot to save notes and start fresh
+  after a long exchange. If GucciBot can't save the notes, the current chat stays open.
+- **Delete History** lets you choose the current chat or an archive. Check the bot and chat before
+  confirming. GucciBot removes that chat and its notes. The bot keeps its setup and other chats.
+  Your provider can retain its own copy, including threads in T3 Code's archive.
+
+GucciBot can archive only the messages it can read. The same limits apply when you load older messages.
 
 ### Read older messages
 

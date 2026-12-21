@@ -8,9 +8,11 @@ Chat and bot switching let a user write and send messages to the active bot, swi
 - `chat-switch-sidebar` switches to another bot from the wide-window sidebar and shows that bot's chat.
 - `chat-switch-picker` switches to another bot from the header bot picker in a narrow window (`<= 540px`).
 - `chat-persistence` preserves the first bot's new messages after switching away and returning.
+- `chat-history` starts a fresh chat, confirms a selected deletion and switches automatic rotation on or off for one bot.
 
 ## How to get to it (user POV)
 
+- Open **Chat History** beside **Rules** in the header.
 - Type into the `Message` box at the bottom of the main window and press `Enter` or click `Send Message`.
 - Click a bot row in the left sidebar (wide window).
 - Click the bot name picker button in the top header and pick another bot (narrow or wide window).
@@ -28,7 +30,18 @@ Preconditions:
 - **Switch back to Potato via narrow picker.** Resize to `480x700`, open the header picker, and choose `Potato`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs resize --run-id "$RUN_ID" --width 480 --height 700`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector "button.picker"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.bot-menu button:not([aria-current]):not(.new)'`. Potato's chat returns with `Summarize open PRs` still present.
 - **Capture proof.** Save ARIA, screenshot, and persisted state/IPC log. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/after.aria.txt"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/after.png"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/state.json"`. The artifacts show `Potato`, `Summarize open PRs`, and recorded `submit` and `switchTo` actions.
 
+- **Manage disposable history.** In a fresh Chromium fixture, set `H=.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`.
+  Run `"$H" click --run-id "$RUN_ID" --role button --name "Chat History"`, then
+  `"$H" click --run-id "$RUN_ID" --role switch --name "Agent Starts New Chats"` and
+  `"$H" click --run-id "$RUN_ID" --role button --name "New Chat"`. Send a new message.
+  Reopen Chat History and run `"$H" click --run-id "$RUN_ID" --role button --name "Delete History"`.
+  Run `"$H" select --run-id "$RUN_ID" --role combobox --name Chat --value "What’s running right now?"`.
+  Check the selected title and bot. Repeat the Delete History click to confirm. The new message stays.
+  Switch to Chef and back. In the state output, only Potato has automatic rotation enabled and its archive is empty.
+
 ## Gotchas
+
+- Use disposable fixtures only for deletion. The Chromium bridge models selection and counts. Rust tests verify storage, retrieval and automatic rotation.
 
 - The sidebar hides automatically at viewports `<= 540px`; use `button.picker` in compact widths instead of `nav button.bot`.
 - Pressing `Shift+Enter` inserts a newline rather than submitting; use `Enter` or the `Send Message` button.

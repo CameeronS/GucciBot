@@ -342,6 +342,9 @@ impl Bots {
                 state.view.problem = Some(error.to_string());
             } else {
                 this.finish_talking().await;
+                if matches!(result, Ok(Some(Ending::Finished))) && this.rotate() {
+                    return Ok(());
+                }
             }
             this.settle();
             Ok(())
@@ -358,7 +361,7 @@ impl Bots {
         Ok(())
     }
 
-    async fn converse(self: &Rc<Self>, message: &mut Message) -> Result<()> {
+    async fn converse(self: &Rc<Self>, message: &mut Message) -> Result<Option<Ending>> {
         // They answered before the last bot had put them through.
         let next = {
             let state = self.now();
@@ -438,7 +441,7 @@ impl Bots {
                 Some(Retry::Voice(words)) => Some(words),
                 Some(Retry::Order(ask)) => {
                     self.ask_notion(&speaker.id, &ask, aloud).await;
-                    return Ok(());
+                    return Ok(None);
                 }
                 None => {
                     self.notion_answer(
@@ -446,7 +449,7 @@ impl Bots {
                         "No stopped Notion request to retry. Check Notion before asking again.",
                         aloud,
                     );
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         } else {
@@ -467,7 +470,9 @@ impl Bots {
                 None => None,
             };
             let others: Vec<&Profile> = others.iter().collect();
+            let archive = local.then(|| self.setup.excerpts(&speaker, text)).flatten();
             let context = Context {
+                archive: archive.as_deref(),
                 overview: None,
                 talking_to: contact.as_ref(),
                 name: Some(speaker.name.as_str()).filter(|name| *name != ORIGINAL_NAME),
@@ -500,6 +505,9 @@ impl Bots {
             }
         };
         let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
+        if speaker.continue_from.is_some() && local {
+            self.edit(&speaker.id, |bot| bot.continue_from = None);
+        }
         if rounds_offset > 0
             && let Some(thread) = brain.thread()
         {
@@ -509,7 +517,7 @@ impl Bots {
             #[cfg(feature = "direct")]
             self.change().notion_request.take();
             if self.now().current() != speaker.id {
-                return Ok(());
+                return Ok(None);
             }
             if !local {
                 self.change().view.problem = Some("Ask a local bot directly for Notion access, outside a thread.".into());
@@ -526,13 +534,13 @@ impl Bots {
             } else {
                 self.change().view.problem = Some("Ask for one Notion action at a time.".into());
             }
-            return Ok(());
+            return Ok(None);
         }
         #[cfg(feature = "direct")]
         self.dropped_notion();
         #[cfg(feature = "direct")]
         if retry {
-            return Ok(());
+            return Ok(None);
         }
         // Bots rarely say (back), so one that answers for itself has the user back. They may have picked another
         // thread while it was thinking.
@@ -542,7 +550,8 @@ impl Bots {
         }
         // Cutting in on the bot now must not stop a message half way.
         self.see_through(self.carry_out(outcome.orders, outcome.began, &speaker.id, &brain, delivered, aloud)).await;
-        self.wake(&speaker.id, &brain).await
+        self.wake(&speaker.id, &brain).await?;
+        Ok((local && self.now().current() == speaker.id).then_some(outcome.ending))
     }
 
     /// Shows and speaks each sentence of the brain's reply as soon as it is written. `unasked` is for what the user didn't just

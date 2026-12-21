@@ -429,7 +429,7 @@ struct Saved {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pending {
-    run: String,
+    run: Option<String>,
     #[serde(default)]
     told: Told,
 }
@@ -513,6 +513,11 @@ impl Thread {
             since: 0,
             lacks_tools: false,
         }
+    }
+
+    fn require_fresh_session(&mut self) {
+        self.saved.pending.get_or_insert_with(|| Pending { run: None, told: Told::new() });
+        self.program = Program::Closed;
     }
 
     fn belongs_to(&self, folder: &Path) -> bool {
@@ -675,6 +680,21 @@ impl Drop for Locked<'_> {
 impl State {
     fn thread(&mut self, id: &str) -> Result<&mut Thread> {
         self.threads.get_mut(id).filter(|thread| thread.task.is_none()).ok_or_else(|| missing(id))
+    }
+
+    fn idle_chat(&mut self, folder: &Path) -> io::Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for thread in self.threads.values_mut().filter(|thread| thread.belongs_to(folder)) {
+            if !thread.is_quiet() || !thread.queue.is_empty() || thread.awaits_leftover {
+                return Err(io::Error::other("Wait for the bot to finish before changing chats."));
+            }
+            let id = &thread.saved.id;
+            if Path::new(id).file_name() != Some(id.as_ref()) {
+                return Err(io::Error::other("Invalid saved thread name"));
+            }
+            ids.push(id.clone());
+        }
+        Ok(ids)
     }
 
     /// Saves the thread and says it changed.
@@ -866,6 +886,39 @@ impl Direct {
         kept.into_iter().chain(own.into_iter().map(Thread::part)).collect()
     }
 
+    pub fn invalidate_session(&self, folder: &Path) -> io::Result<()> {
+        let mut state = self.lock();
+        for id in state.idle_chat(folder)? {
+            let thread = state.threads.get_mut(&id).unwrap();
+            thread.require_fresh_session();
+            self.persist(&thread.saved)?;
+        }
+        Ok(())
+    }
+
+    /// A chat spans all the bot's active runners. The app has saved its archive, if any.
+    pub fn discard_chat(&self, folder: &Path) -> io::Result<()> {
+        let mut state = self.lock();
+        let ids = state.idle_chat(folder)?;
+        let _saving = self.saving.lock().unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            if let Err(error) = fs::remove_file(self.folder.join(format!("{id}.json")))
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                for removed in &ids[..index] {
+                    self.write(&state.threads[removed].saved)?;
+                }
+                return Err(error);
+            }
+        }
+        for id in ids {
+            state.threads.remove(&id);
+            state.unsaved.remove(&id);
+            state.is_changed = true;
+        }
+        Ok(())
+    }
+
     /// The bot in this folder starts over, or is gone.
     pub fn put_away(&self, folder: &Path) {
         let mut state = self.lock();
@@ -890,7 +943,7 @@ impl Direct {
         // The user says these again.
         let is_lost = |run: &Option<String>| {
             let is_run = |id: &str| run.as_deref() == Some(id);
-            is_run(&pending.run)
+            pending.run.as_deref().is_some_and(is_run)
                 || thread.saved.runs.iter().any(|run| is_run(&run.id) && run.status != COMPLETED)
                     && !thread.saved.messages.iter().any(|said| is_run(&said.run) && said.agent_id.is_some())
         };
@@ -1194,9 +1247,11 @@ impl Direct {
                 prompt = format!("{lesson}\n\n");
             }
         }
-        thread.saved.messages.push(Said::new("user", run.clone(), text.clone(), None));
+        let mut stored = text.clone();
+        crate::brain::strip_archive(&mut stored);
+        thread.saved.messages.push(Said::new("user", run.clone(), stored, None));
         if let Some((told, block)) = earlier {
-            thread.saved.pending = Some(Pending { run, told });
+            thread.saved.pending = Some(Pending { run: Some(run), told });
             if let Err(error) = self.persist(&thread.saved) {
                 let error = Error::new(format!("Couldn't save the handoff: {error}"));
                 end(thread, FAILED, Some(error.to_string()));
@@ -1429,7 +1484,7 @@ impl Direct {
         match happening {
             Happening::Began => {
                 if let Some(pending) = &thread.saved.pending
-                    && thread.saved.runs.last().is_some_and(|run| run.id == pending.run && run.status == RUNNING)
+                    && thread.saved.runs.last().is_some_and(|run| pending.run.as_ref() == Some(&run.id) && run.status == RUNNING)
                 {
                     thread.saved.told = thread.saved.pending.take().unwrap().told;
                 }

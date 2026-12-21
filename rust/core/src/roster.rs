@@ -31,6 +31,12 @@ impl Tag {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchivedChat {
+    pub thread: String,
+    pub title: String,
+}
+
 /// Maximum number of additional repo/project folders attached to one bot.
 pub const MAX_BOT_FOLDERS: usize = 32;
 
@@ -54,6 +60,12 @@ pub struct Profile {
     pub reasoning: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    #[serde(default, rename = "autoChats", skip_serializing_if = "std::ops::Not::not")]
+    pub auto_chats: bool,
+    #[serde(default, rename = "archivedChats", skip_serializing_if = "Vec::is_empty")]
+    pub archived_chats: Vec<ArchivedChat>,
+    #[serde(default, rename = "continueFrom", skip_serializing_if = "Option::is_none")]
+    pub continue_from: Option<String>,
     /// The machine `thread` is on, as T3 Code here knows it, when the bot's conversation lives on another of the
     /// user's computers. See `sync`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +113,9 @@ impl Profile {
             model: None,
             reasoning: None,
             thread: None,
+            auto_chats: false,
+            archived_chats: vec![],
+            continue_from: None,
             home: None,
             taught: None,
             placed: None,
