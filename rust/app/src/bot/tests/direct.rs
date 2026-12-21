@@ -950,6 +950,7 @@ async fn conversations_no_bot_points_to_come_back() {
 
 pub(super) async fn add_task(world: &World, text: &str) -> guccibot_core::rounds::Round {
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -1570,6 +1571,7 @@ async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
     for consent in [None, Some("Codex".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
+            schedule: None,
             run_in: Default::default(),
             access: Default::default(),
             vault: None,
@@ -1673,6 +1675,7 @@ async fn round_for_threads(world: &World, threads: Threads) -> guccibot_core::ro
     }
     judge(world, "allow", None, None);
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -1821,6 +1824,7 @@ async fn with_vault(world: &World) -> guccibot_core::rounds::Round {
     let grant = world.vault.grant("first", token, "https://news.example.test/feed".into(), Auth::Bearer).unwrap();
     judge(world, "ask", None, None);
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         id: "first".into(),
@@ -2067,6 +2071,7 @@ async fn codex_runs_a_skill_in_the_round_folder_and_inherits_the_bot_mode_in_cha
         ..Default::default()
     };
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         id: "first".into(),
         round: None,
@@ -2105,6 +2110,7 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         id: "first".into(),
         round: None,
@@ -2174,6 +2180,7 @@ async fn a_search_outage_keeps_the_source_check_and_prevents_false_completion() 
     let world = world().await;
     run_with(&world, Runner::Codex).await;
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         id: "first".into(),
         round: None,

@@ -1,5 +1,9 @@
 use crate::activity::{Status, Step};
-use jiff::{Span, Timestamp, tz::TimeZone};
+use jiff::{
+    Span, Timestamp,
+    civil::Time,
+    tz::{AmbiguousOffset, TimeZone},
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -22,14 +26,49 @@ impl Weekday {
             .find(|day| name.eq_ignore_ascii_case(&format!("{day:?}")))
     }
 
-    fn next(self, now: i64, zone: TimeZone) -> Result<i64, jiff::Error> {
-        let local = Timestamp::from_millisecond(now)?.to_zoned_datetime(zone.clone());
-        let mut days = (self as i8 - local.weekday().to_sunday_zero_offset()).rem_euclid(7);
-        if days == 0 && local.hour() >= 9 {
-            days = 7;
+    fn at_nine(self) -> Schedule {
+        Schedule::Weekly { weekday: self, hour: 9, minute: 0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Schedule {
+    Hourly { minute: i8 },
+    Daily { hour: i8, minute: i8 },
+    Weekly { weekday: Weekday, hour: i8, minute: i8 },
+}
+
+impl Schedule {
+    fn minutes(self) -> u32 {
+        match self {
+            Self::Hourly { .. } => 60,
+            Self::Daily { .. } => 1440,
+            Self::Weekly { .. } => 10080,
         }
-        let date = local.date().checked_add(Span::new().days(days))?;
-        Ok(date.at(9, 0, 0, 0).to_zoned_datetime(zone)?.timestamp().as_millisecond())
+    }
+
+    fn next(self, now: i64, zone: TimeZone) -> Result<i64, jiff::Error> {
+        let local = zone.to_datetime(Timestamp::from_millisecond(now)?);
+        let (date, hour, minute) = match self {
+            Self::Hourly { minute } => (local.date(), local.hour(), minute),
+            Self::Daily { hour, minute } => (local.date(), hour, minute),
+            Self::Weekly { weekday, hour, minute } => {
+                let days = (weekday as i8 - local.weekday().to_sunday_zero_offset()).rem_euclid(7);
+                (local.date().checked_add(Span::new().days(days))?, hour, minute)
+            }
+        };
+        let mut slot = date.to_datetime(Time::new(hour, minute, 0, 0)?);
+        loop {
+            let candidate = zone.to_ambiguous_timestamp(slot);
+            if !matches!(candidate.offset(), AmbiguousOffset::Gap { .. }) {
+                let first_occurrence = candidate.earlier()?.as_millisecond();
+                if first_occurrence > now {
+                    return Ok(first_occurrence);
+                }
+            }
+            slot = slot.checked_add(Span::new().minutes(self.minutes()))?;
+        }
     }
 }
 
@@ -210,6 +249,8 @@ pub struct Round {
     pub vault: Option<crate::vault::Grant>,
     pub minutes: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekday: Option<Weekday>,
     pub next: i64,
     pub paused: bool,
@@ -228,6 +269,10 @@ pub struct Round {
 
 impl Round {
     pub fn new(name: &str, source: Source, minutes: u32, now: i64) -> Option<Self> {
+        Self::new_with_schedule(name, source, minutes, None, now)
+    }
+
+    pub fn new_with_schedule(name: &str, source: Source, minutes: u32, schedule: Option<Schedule>, now: i64) -> Option<Self> {
         let name = name.trim();
         if !(1..=60).contains(&name.chars().count()) || name.contains(char::is_control) || !(1..=10080).contains(&minutes) {
             return None;
@@ -242,6 +287,11 @@ impl Round {
             }
             check => check,
         };
+        let next = match schedule {
+            Some(clock) if clock.minutes() == minutes => clock.next(now, TimeZone::system()).ok()?,
+            Some(_) => return None,
+            None => now + i64::from(minutes) * 60000,
+        };
         Some(Self {
             access: RoundAccess::default(),
             id: Uuid::new_v4().to_string(),
@@ -251,8 +301,9 @@ impl Round {
             threads: Threads::None,
             vault: None,
             minutes,
+            schedule,
             weekday: None,
-            next: now + i64::from(minutes) * 60000,
+            next,
             paused: false,
             last: None,
             result: String::new(),
@@ -266,13 +317,18 @@ impl Round {
 
     pub fn schedule_weekly(&mut self, day: Weekday, now: i64) {
         self.minutes = 7 * 1440;
+        self.schedule = None;
         self.weekday = Some(day);
         self.next = self.next_after(now);
     }
 
+    pub fn clock_schedule(&self) -> Option<Schedule> {
+        self.schedule.or_else(|| self.weekday.map(Weekday::at_nine))
+    }
+
     fn next_after(&self, now: i64) -> i64 {
-        match self.weekday {
-            Some(day) => day.next(now, TimeZone::system()).unwrap_or(i64::MAX),
+        match self.clock_schedule() {
+            Some(clock) => clock.next(now, TimeZone::system()).unwrap_or(i64::MAX),
             None => now + i64::from(self.minutes) * 60000,
         }
     }
@@ -291,7 +347,7 @@ impl Round {
 
     pub fn advance(&mut self, now: i64) {
         if self.next <= now {
-            if self.weekday.is_some() {
+            if self.clock_schedule().is_some() {
                 self.next = self.next_after(now);
                 return;
             }
@@ -379,11 +435,82 @@ impl Round {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ms(s: &str) -> i64 {
+        s.parse::<Timestamp>().unwrap().as_millisecond()
+    }
+
+    #[test]
+    fn clock_slots_are_strictly_future_in_local_time() {
+        let zone = TimeZone::get("Asia/Kathmandu").unwrap();
+        let next = |clock: Schedule, s| clock.next(ms(s), zone.clone()).unwrap();
+        let hourly = Schedule::Hourly { minute: 5 };
+        let daily = Schedule::Daily { hour: 0, minute: 5 };
+        let weekly = Schedule::Weekly { weekday: Weekday::Monday, hour: 0, minute: 5 };
+        for clock in [hourly, daily, weekly] {
+            assert_eq!(next(clock, "2026-03-01T18:19:59.999Z"), ms("2026-03-01T18:20:00Z"));
+        }
+        assert_eq!(next(hourly, "2026-03-01T18:20:00Z"), ms("2026-03-01T19:20:00Z"));
+        assert_eq!(next(daily, "2026-03-01T18:20:00Z"), ms("2026-03-02T18:20:00Z"));
+        assert_eq!(next(weekly, "2026-03-01T18:20:00Z"), ms("2026-03-08T18:20:00Z"));
+    }
+
+    #[test]
+    fn missing_clock_times_are_skipped_and_repeated_times_run_once() {
+        let zone = TimeZone::get("America/New_York").unwrap();
+        let next = |clock: Schedule, s| clock.next(ms(s), zone.clone()).unwrap();
+        let hourly = Schedule::Hourly { minute: 30 };
+        let daily = Schedule::Daily { hour: 2, minute: 30 };
+        assert_eq!(next(hourly, "2026-03-08T06:30:00Z"), ms("2026-03-08T07:30:00Z"));
+        assert_eq!(next(daily, "2026-03-08T06:30:00Z"), ms("2026-03-09T06:30:00Z"));
+        let daily = Schedule::Daily { hour: 1, minute: 30 };
+        assert_eq!(next(daily, "2026-11-01T05:29:00Z"), ms("2026-11-01T05:30:00Z"));
+        assert_eq!(next(daily, "2026-11-01T06:00:00Z"), ms("2026-11-02T06:30:00Z"));
+        assert_eq!(next(hourly, "2026-11-01T05:30:00Z"), ms("2026-11-01T07:30:00Z"));
+    }
+
+    #[test]
+    fn invalid_clock_times_and_mismatched_periods_are_rejected() {
+        for (minutes, clock) in [
+            (60, Schedule::Hourly { minute: 60 }),
+            (1440, Schedule::Daily { hour: 24, minute: 0 }),
+            (10080, Schedule::Weekly { weekday: Weekday::Sunday, hour: 0, minute: -1 }),
+            (60, Schedule::Daily { hour: 9, minute: 0 }),
+        ] {
+            assert!(Round::new_with_schedule("Check", Source::Usage, minutes, Some(clock), 0).is_none());
+        }
+    }
+
+    #[test]
+    fn saved_clock_rounds_keep_their_time_after_a_manual_run_missed_slots_and_resume() {
+        let now = ms("2026-03-01T18:20:00Z");
+        for schedule in [
+            serde_json::json!({"kind":"hourly","minute":0}),
+            serde_json::json!({"kind":"daily","hour":23,"minute":59}),
+            serde_json::json!({"kind":"weekly","weekday":"Monday","hour":17,"minute":5}),
+        ] {
+            let clock: Schedule = serde_json::from_value(schedule.clone()).unwrap();
+            let round = Round::new_with_schedule("Check", Source::Usage, clock.minutes(), Some(clock), now).unwrap();
+            let json = serde_json::to_value(&round).unwrap();
+            assert_eq!(json["schedule"], schedule);
+            assert!(json.get("weekday").is_none());
+            let mut restored: Round = serde_json::from_value(json).unwrap();
+            restored.advance(now);
+            assert_eq!(restored, round);
+            let late = now + 20 * 86400000;
+            restored.advance(late);
+            assert_eq!(restored.next, clock.next(late, TimeZone::system()).unwrap());
+            restored.pause(true, late);
+            let resumed = late + 20 * 86400000;
+            restored.pause(false, resumed);
+            assert_eq!(restored.next, clock.next(resumed, TimeZone::system()).unwrap());
+        }
+    }
+
     #[test]
     fn sundays_keep_local_time_across_daylight_saving_and_skip_missed_slots() {
         let zone = TimeZone::get("America/New_York").unwrap();
-        let ms = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
-        let next = |s| Weekday::Sunday.next(ms(s), zone.clone()).unwrap();
+        let next = |s| Weekday::Sunday.at_nine().next(ms(s), zone.clone()).unwrap();
         assert_eq!(next("2026-03-01T13:59:59Z"), ms("2026-03-01T14:00:00Z"));
         assert_eq!(next("2026-03-01T14:00:00Z"), ms("2026-03-08T13:00:00Z"));
         assert_eq!(next("2026-10-28T15:00:00Z"), ms("2026-11-01T14:00:00Z"));
@@ -401,7 +528,7 @@ mod tests {
         assert!(round.next > first + 20 * 86400000);
         round.pause(true, first);
         round.pause(false, first + 60000);
-        assert_eq!(round.next, Weekday::Sunday.next(first, TimeZone::system()).unwrap());
+        assert_eq!(round.next, Weekday::Sunday.at_nine().next(first, TimeZone::system()).unwrap());
     }
 
     #[test]

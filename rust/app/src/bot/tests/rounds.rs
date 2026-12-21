@@ -2,6 +2,26 @@ use super::*;
 use guccibot_core::rounds::Source;
 
 #[tokio::test]
+async fn editing_a_clock_round_can_restore_an_interval_of_the_same_length() {
+    let world = World::start(|_, _| done("unexpected")).await;
+    let mut action = json!({
+        "do":"saveRound", "id":"first", "name":"Sweep", "source":"activity", "minutes":1440,
+        "schedule":{"kind":"daily","hour":13,"minute":45}
+    });
+    world.act(serde_json::from_value(action.clone()).unwrap());
+    let view = world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
+    let round = &view.roster.current().rounds[0];
+    assert_eq!(json!(round.schedule), action["schedule"]);
+    action["round"] = json!(round.id);
+    action["schedule"] = Value::Null;
+    world.act(serde_json::from_value(action).unwrap());
+    let view = world.wait("interval", |v| v.roster.current().rounds[0].clock_schedule().is_none()).await;
+    let edited = &view.roster.current().rounds[0];
+    assert_eq!(edited.id, round.id);
+    assert_eq!(edited.minutes, 1440);
+}
+
+#[tokio::test]
 async fn loading_earlier_round_reports_gets_past_a_damaged_record() {
     let mut world = World::new(|_, _| done("Yes.")).await;
     let row = json!({"at":"2026-01-01T10:00:00Z","name":"Round · Sweep","text":"Earlier report"});
@@ -26,6 +46,7 @@ async fn usage_round_records_local_limits_without_asking_a_bot() {
     );
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -50,6 +71,7 @@ async fn paused_round_checks_status_without_sending_anything_and_survives_restar
     let mut world = World::start(|_, _| done("hello")).await;
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -107,6 +129,7 @@ async fn read_linked_pr_state_without_waking_the_working_thread() {
         })
     });
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -142,6 +165,7 @@ async fn only_this_bots_watched_threads_are_reported() {
         bots.state.borrow_mut().watches = Some(json!([watch("mine", "first"), watch("other", "w")]));
     });
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -168,6 +192,7 @@ async fn every_background_run_stays_in_the_owners_chat_even_after_removing_the_r
     world.act(switch("w"));
     let other = world.wait("Waffle", |v| v.can_submit() && name(v) == "Waffle").await;
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -205,6 +230,7 @@ async fn round_reports_reach_the_bot_once_on_the_next_chat_message() {
     let world = World::start(|_, _| done("Got it.")).await;
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,
@@ -237,6 +263,7 @@ async fn unseen_round_reports_reach_the_bot_after_restart() {
     let mut world = World::start(|_, _| done("Caught up.")).await;
     let before = world.sent_to("main");
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         vault: None,

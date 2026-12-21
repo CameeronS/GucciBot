@@ -160,6 +160,7 @@ async fn only_the_owner_can_run_a_skill_on_a_team_in_chat_a_round_or_by_itself()
     );
 
     world.act(Act::SaveRound {
+        schedule: None,
         run_in: Default::default(),
         access: Default::default(),
         id: "w".into(),
