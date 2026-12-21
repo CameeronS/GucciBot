@@ -24,7 +24,7 @@ const speechModels = {
 const speechFormats = { mp3: "44.1 kHz · MP3", pcm: "24 kHz · PCM" };
 
 const groups = {
-  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", mail: "Gmail", palette: "App",
+  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Connections", environments: "Environments", mail: "Gmail", palette: "App",
   robot: "Identity", brain: "Brain & voice", chat: "Replies", apps: "Connect apps", key: "Notion",
 };
 
@@ -33,7 +33,7 @@ const Heading = ({ icon, suffix = "" }) => html`
 
 function JumpTo({ page, view }) {
   const links = page === "bot" ? ["robot", "brain", "chat", "apps", "key"]
-    : ["mic", "voice", "bell", view.agents && "monitor", "plug", view.mail && "mail", "palette"];
+    : ["mic", "voice", "bell", view.agents && "monitor", "plug", "environments", view.mail && "mail", "palette"];
   const jump = (event) => {
     const select = event.currentTarget;
     const target = document.getElementById(`settings-${select.value}`);
@@ -144,6 +144,7 @@ const General = ({ view, version, speech }) => html`
             ? "Connect so your bots can see and start\u00a0threads."
             : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
       </section>
+      <${Environments} view=${view} />
       ${view.mail && html`<${Gmail} mail=${view.mail}><${Heading} icon="mail" /></${Gmail}>`}
       <${AppPreferences} view=${view} version=${version} />
     </div>
@@ -161,6 +162,111 @@ const AppPreferences = ({ view, version }) => html`<div>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
   </section>
 </div>`;
+
+/** Linked machines, pairing code generation, and direct URL linking. */
+function Environments({ view }) {
+  const [linking, setLinking] = useState(false);
+  const [mode, setMode] = useState("code");
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [secret, setSecret] = useState("");
+  const environments = view.environments ?? [];
+  const pairing = view.pairing ?? null;
+  const expiryLabel = pairing?.expiresAt
+    ? `Expires at ${new Date(pairing.expiresAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+    : "Expires in 5 minutes";
+  const reset = () => {
+    setCode("");
+    setName("");
+    setUrl("");
+    setSecret("");
+    setLinking(false);
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    if (mode === "code") {
+      if (!code.trim()) return;
+      act("linkEnvironment", { name: "", url: "", secret: "", code: code.trim() });
+    } else {
+      if (!url.trim() || !secret.trim()) return;
+      act("linkEnvironment", { name: name.trim(), url: url.trim(), secret: secret.trim(), code: null });
+    }
+    reset();
+  };
+  return html`
+    <section class="environments">
+      <${Heading} icon="environments" />
+      <div class="row env-row">
+        <div class="env-main">
+          <span class="env-dot online" aria-hidden="true" />
+          <span class="env-name">This machine</span>
+        </div>
+        <span class="env-pill online">Online</span>
+      </div>
+      ${environments.map((env) => html`
+        <div class="row env-row" key=${env.id}>
+          <div class="env-main">
+            <span class=${`env-dot ${env.online ? "online" : "offline"}`} aria-hidden="true" />
+            <div class="env-meta">
+              <div class="env-title">
+                <span class="env-name">${env.name}</span>
+                ${env.online
+                  ? env.latencyMs != null && html`<span class="env-pill latency">${env.latencyMs} ms</span>`
+                  : html`<span class="env-pill offline">Offline</span>`}
+              </div>
+              ${(env.runners ?? []).length > 0 && html`
+                <div class="env-runners">${env.runners.map((runner) => html`<span class="env-runner" key=${runner}>${runners[runner] ?? runner}</span>`)}</div>`}
+            </div>
+          </div>
+          <button class="link danger" onClick=${() => act("unlinkEnvironment", { id: env.id })}>Unlink</button>
+        </div>`)}
+      <div class="row env-actions">
+        <button class="push" onClick=${() => act("createPairingCode")}>Pair this machine</button>
+        <button class="push" onClick=${() => setLinking(!linking)}>${linking ? "Cancel" : "Link machine"}</button>
+      </div>
+      ${pairing && html`
+        <div class="env-pair-card" role="status">
+          <div class="env-pair-info">
+            <span class="env-pair-label">Pairing code</span>
+            <code class="env-pair-code selectable">${pairing.code}</code>
+            <small>${expiryLabel}</small>
+          </div>
+          <div class="env-pair-buttons">
+            <button class="push" onClick=${() => copy(pairing.code)}>Copy</button>
+            <button class="link" onClick=${() => act("dismissPairingCode")}>Dismiss</button>
+          </div>
+        </div>`}
+      ${linking && html`
+        <form class="credentials env-link-form" autocomplete="off" onSubmit=${submit}>
+          <div class="segments" role="radiogroup" aria-label="Link method">
+            <label><input type="radio" name="link-mode" value="code" checked=${mode === "code"} onChange=${() => setMode("code")} /><span>Pairing code</span></label>
+            <label><input type="radio" name="link-mode" value="direct" checked=${mode === "direct"} onChange=${() => setMode("direct")} /><span>Direct URL</span></label>
+          </div>
+          ${mode === "code" ? html`
+            <label class="entry">Pairing code
+              <input name="code" value=${code} autocomplete="off" spellcheck="false" required placeholder="Paste 6-digit pairing code"
+                onInput=${(event) => setCode(event.target.value)} />
+            </label>` : html`
+            <label class="entry">Machine name
+              <input name="name" value=${name} autocomplete="off" placeholder="e.g. Mac Studio"
+                onInput=${(event) => setName(event.target.value)} />
+            </label>
+            <label class="entry">URL
+              <input name="url" value=${url} autocomplete="off" spellcheck="false" required placeholder="http://127.0.0.1:4242"
+                onInput=${(event) => setUrl(event.target.value)} />
+            </label>
+            <label class="entry">Shared secret
+              <input name="secret" type="password" value=${secret} autocomplete="off" spellcheck="false" required placeholder="Shared secret"
+                onInput=${(event) => setSecret(event.target.value)} />
+            </label>`}
+          <div>
+            <button type="button" class="link" onClick=${reset}>Cancel</button>
+            <button class="primary" disabled=${mode === "code" ? !code.trim() : (!url.trim() || !secret.trim())}>Link machine</button>
+          </div>
+        </form>`}
+    </section>`;
+}
 
 /** The agent that was found, or why there's none. */
 const Direct = ({ agents }) => html`
@@ -349,6 +455,9 @@ function Profile({ view, bot, speech, onClose }) {
     save();
   };
   const providers = [...new Set(view.models.map((it) => it.provider))];
+  const environments = view.environments ?? [];
+  const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
+  const homeShown = !bot.home ? "This machine" : (homeEnv?.name ?? bot.home);
   return html`<fieldset disabled=${!view.isUsable}>
     <div class="settings-columns">
       <div class="settings-column">
@@ -393,6 +502,12 @@ function Profile({ view, bot, speech, onClose }) {
             onChange=${(speed) => act("chooseBotSpeed", { speed: speed === "" ? null : Number(speed) })}>
             <option value="">Default (${speedName(view.speed)})</option>
             ${speedOptions()}
+          </${Choice}>
+          <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
+            onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
+            <option value="">This machine</option>
+            ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
+            ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
           </${Choice}>
           ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
         </section>

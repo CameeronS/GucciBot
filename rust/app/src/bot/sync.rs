@@ -1,18 +1,30 @@
 //! The same bots on all the user's computers. See `guccibot_core::sync` for how.
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
+use futures_util::StreamExt;
 use guccibot_core::{
     Result,
     connection::T3Connection,
+    environments::{Auth, ConnectClient, Environment, PairCode, PairRequest, RemoteEvent, sha256_hex},
     orders::ThreadRef,
+    remote::RemoteClient,
     roster::Profile,
-    sync::{Page, Post, Step},
+    sync::{Page, Post, RemoteSyncTransport, Step, SyncTransport},
 };
 use jiff::Timestamp;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use super::{Bots, bots::put_away, elsewhere, icon};
+
+const FAST_DEBOUNCE: Duration = Duration::from_millis(150);
+const SSE_RECONNECT_ONLINE: Duration = Duration::from_secs(3);
+const SSE_RECONNECT_OFFLINE: Duration = Duration::from_secs(5);
 
 impl Bots {
     /// Writes down what the user changed here since the last time, and has the others hear of it soon.
@@ -28,20 +40,20 @@ impl Bots {
         }
     }
 
-    /// Looks at the other computers now and then, and right after anything changed here. Without the direct
-    /// connection there's no way to reach them, so it waits for that.
+    /// Looks at the other computers now and then, and right after anything changed here.
     pub(super) fn keep_in_sync(self: &Rc<Self>) {
         if std::mem::replace(&mut self.state.borrow_mut().keeps_in_sync, true) {
             return;
         }
+        self.ensure_env_listeners();
         let this = self.clone();
         self.spawn(async move {
             loop {
                 this.sync().await;
                 tokio::select! {
                     () = this.sync_wanted.notified() => {
-                        // Several changes in a row go out together.
-                        sleep(this.setup.sync_every / 60).await;
+                        // Several changes in a row go out together, while still pushing almost immediately.
+                        sleep(FAST_DEBOUNCE.min(this.setup.sync_every)).await;
                     }
                     () = sleep(this.setup.sync_every) => {}
                 }
@@ -49,26 +61,294 @@ impl Bots {
         });
     }
 
-    async fn sync(self: &Rc<Self>) {
-        if self.now().is_direct() {
+    pub(super) fn create_pairing_code(self: &Rc<Self>) {
+        let connect_url = self.now().connect_url.clone().filter(|url| !url.trim().is_empty());
+        if let Some(connect_url) = connect_url {
+            let machine = self.now().ledger.machine.clone();
+            let runners = self.local_runners();
+            let secret = Uuid::new_v4().to_string();
+            let request = PairRequest {
+                environment_id: machine.clone(),
+                name: local_machine_name(),
+                tunnel_url: String::new(),
+                secret_hash: sha256_hex(secret.as_bytes()),
+                runners,
+            };
+            let this = self.clone();
+            self.spawn(async move {
+                let client = ConnectClient::new(connect_url, Auth::new(machine, secret));
+                match client.create_pair(&request).await {
+                    Ok(pair) => {
+                        let view = &mut this.change().view;
+                        view.pairing = Some(pair);
+                        view.problem = None;
+                    }
+                    Err(error) => {
+                        this.change().view.problem = Some(error.to_string());
+                    }
+                }
+            });
             return;
         }
-        let Some(connection) = self.now().connection() else { return };
-        self.claim_first(&connection).await;
-        let post = Post::new(connection.clone(), &self.setup.support.join("sync"));
-        match post.gather().await {
-            Ok(pages) => {
-                for step in self.take_in(&pages) {
-                    self.move_bot(&connection, step).await;
+        let bytes = Uuid::new_v4().into_bytes();
+        let number = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) % 1_000_000;
+        let pair = PairCode { code: format!("{number:06}"), expires_at: Timestamp::now().as_second() + 300 };
+        let view = &mut self.change().view;
+        view.pairing = Some(pair);
+        view.problem = None;
+    }
+
+    pub(super) fn link_environment(self: &Rc<Self>, name: String, url: String, secret: String, code: Option<String>) {
+        let code = code.map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+        if let Some(code) = code {
+            let Some(connect_url) = self.now().connect_url.clone().filter(|value| !value.trim().is_empty()) else {
+                self.change().view.problem =
+                    Some("Connect directory URL is not configured. Enter a direct URL and secret instead.".into());
+                return;
+            };
+            let machine = self.now().ledger.machine.clone();
+            let runners = self.local_runners();
+            let shared_secret = if secret.trim().is_empty() { Uuid::new_v4().to_string() } else { secret.trim().to_string() };
+            let request = PairRequest {
+                environment_id: machine.clone(),
+                name: local_machine_name(),
+                tunnel_url: String::new(),
+                secret_hash: sha256_hex(shared_secret.as_bytes()),
+                runners,
+            };
+            let this = self.clone();
+            self.spawn(async move {
+                let client = ConnectClient::new(connect_url, Auth::new(machine, shared_secret.clone()));
+                match client.claim_pair(&code, &request).await {
+                    Ok(peer) => {
+                        let env = Environment {
+                            id: peer.environment_id,
+                            name: peer.name,
+                            url: peer.tunnel_url,
+                            secret: shared_secret,
+                            runners: peer.runners,
+                            online: peer.online,
+                            last_seen: peer.last_seen,
+                            latency_ms: None,
+                        };
+                        this.finish_link_environment(env);
+                    }
+                    Err(error) => {
+                        this.change().view.problem = Some(error.to_string());
+                    }
                 }
-                if !pages.is_empty() {
-                    self.start_conversations().await;
+            });
+            return;
+        }
+        let url = url.trim().trim_end_matches('/').to_string();
+        let secret = secret.trim().to_string();
+        if url.is_empty() || secret.is_empty() {
+            self.change().view.problem = Some("Enter both a URL and a shared secret to link a machine.".into());
+            return;
+        }
+        let trimmed_name = name.trim().to_string();
+        let name = if trimmed_name.is_empty() {
+            url::Url::parse(&url)
+                .ok()
+                .and_then(|parsed| parsed.host_str().map(String::from))
+                .unwrap_or_else(|| "Linked machine".into())
+        } else {
+            trimmed_name
+        };
+        let existing_id = self.now().environments.iter().find(|env| env.url == url).map(|env| env.id.clone());
+        let env = Environment {
+            id: existing_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+            name,
+            url,
+            secret,
+            runners: vec![],
+            online: true,
+            last_seen: Timestamp::now().as_second(),
+            latency_ms: None,
+        };
+        self.finish_link_environment(env);
+    }
+
+    fn finish_link_environment(self: &Rc<Self>, env: Environment) {
+        {
+            let state = &mut *self.change();
+            if let Some(existing) = state.environments.iter_mut().find(|item| item.id == env.id) {
+                *existing = env.clone();
+            } else {
+                state.environments.push(env.clone());
+            }
+            state.view.environments = state.environments.iter().map(Environment::summary).collect();
+            state.view.problem = None;
+            state.told_remote = None;
+        }
+        self.save();
+        self.start_env_listener(env);
+        self.sync_wanted.notify_one();
+    }
+
+    pub(super) fn unlink_environment(&self, id: &str) {
+        self.stop_env_listener(id);
+        {
+            let state = &mut *self.change();
+            state.environments.retain(|env| env.id != id);
+            state.view.environments = state.environments.iter().map(Environment::summary).collect();
+            state.told_remote = None;
+        }
+        self.save();
+    }
+
+    pub(super) fn set_bot_home(&self, bot: &str, environment: Option<String>) {
+        let environment = environment.map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+        self.edit(bot, |profile| profile.home = environment);
+        self.change().brains.remove(bot);
+        self.sync_wanted.notify_one();
+    }
+
+    fn ensure_env_listeners(self: &Rc<Self>) {
+        let missing: Vec<Environment> = {
+            let state = self.now();
+            state.environments.iter().filter(|env| !state.env_listeners.contains_key(&env.id)).cloned().collect()
+        };
+        for env in missing {
+            self.start_env_listener(env);
+        }
+    }
+
+    fn start_env_listener(self: &Rc<Self>, env: Environment) {
+        self.stop_env_listener(&env.id);
+        let env_id = env.id.clone();
+        let this = self.clone();
+        let handle = self.spawn(async move {
+            loop {
+                let Some(current) = this.now().environments.iter().find(|item| item.id == env_id).cloned() else {
+                    break;
+                };
+                let client = RemoteClient::new(current);
+                let started = Instant::now();
+                let probed = client.info().await;
+                if let Ok(info) = probed {
+                    let latency = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+                    this.mark_env_status(&env_id, true, Some(latency), Some(info.runners));
+                }
+                match client.subscribe().await {
+                    Ok(mut stream) => {
+                        this.mark_env_online(&env_id);
+                        while let Some(event) = stream.next().await {
+                            match event {
+                                RemoteEvent::SyncChanged { .. } => this.sync_wanted.notify_one(),
+                                RemoteEvent::Ping => this.touch_env(&env_id),
+                                _ => {}
+                            }
+                        }
+                        this.mark_env_status(&env_id, false, None, None);
+                        sleep(SSE_RECONNECT_ONLINE).await;
+                    }
+                    Err(_) => {
+                        this.mark_env_status(&env_id, false, None, None);
+                        sleep(SSE_RECONNECT_OFFLINE).await;
+                    }
                 }
             }
-            Err(error) => log::warn!("GucciBot couldn't look at the bots on the other computers: {error}"),
+        });
+        self.state.borrow_mut().env_listeners.insert(env.id, handle);
+    }
+
+    fn stop_env_listener(&self, id: &str) {
+        if let Some(handle) = self.state.borrow_mut().env_listeners.remove(id) {
+            handle.abort();
         }
-        if let Err(error) = self.share(&post).await {
+    }
+
+    fn mark_env_online(&self, id: &str) {
+        let now = Timestamp::now().as_second();
+        let state = &mut *self.change();
+        if let Some(env) = state.environments.iter_mut().find(|item| item.id == id) {
+            env.online = true;
+            env.last_seen = now;
+            state.view.environments = state.environments.iter().map(Environment::summary).collect();
+        }
+    }
+
+    fn touch_env(&self, id: &str) {
+        let now = Timestamp::now().as_second();
+        let state = &mut *self.state.borrow_mut();
+        if let Some(env) = state.environments.iter_mut().find(|item| item.id == id) {
+            env.last_seen = now;
+        }
+    }
+
+    fn mark_env_status(&self, id: &str, online: bool, latency_ms: Option<u32>, runners: Option<Vec<String>>) {
+        let now = Timestamp::now().as_second();
+        let state = &mut *self.change();
+        let Some(env) = state.environments.iter_mut().find(|item| item.id == id) else { return };
+        env.online = online;
+        env.latency_ms = latency_ms;
+        if online {
+            env.last_seen = now;
+        }
+        if let Some(runners) = runners {
+            env.runners = runners;
+        }
+        state.view.environments = state.environments.iter().map(Environment::summary).collect();
+    }
+
+    fn local_runners(&self) -> Vec<String> {
+        #[cfg(feature = "direct")]
+        {
+            vec![self.now().view.agents.runner.name().to_string()]
+        }
+        #[cfg(not(feature = "direct"))]
+        {
+            vec!["T3 Code".into()]
+        }
+    }
+
+    async fn sync(self: &Rc<Self>) {
+        let is_direct = self.now().is_direct();
+        let connection = self.now().connection();
+        let envs = self.now().environments.clone();
+        if (is_direct || connection.is_none()) && envs.is_empty() {
+            return;
+        }
+
+        let mut pages = Vec::new();
+        let post = (!is_direct)
+            .then(|| connection.as_ref().map(|conn| Post::new(conn.clone(), &self.setup.support.join("sync"))))
+            .flatten();
+
+        if let (Some(conn), Some(post)) = (&connection, &post) {
+            self.claim_first(conn).await;
+            match post.gather().await {
+                Ok(found) => pages.extend(found),
+                Err(error) => log::warn!("GucciBot couldn't look at the bots on the other computers: {error}"),
+            }
+        }
+
+        let remote_transport =
+            (!envs.is_empty()).then(|| RemoteSyncTransport::new(envs.into_iter().map(RemoteClient::new).collect()));
+        if let Some(transport) = &remote_transport {
+            match transport.gather().await {
+                Ok(found) => pages.extend(found.into_iter().map(|(_, page)| page)),
+                Err(error) => log::warn!("GucciBot couldn't sync with linked environments: {error}"),
+            }
+        }
+
+        for step in self.take_in(&pages) {
+            self.move_bot(connection.as_ref(), step).await;
+        }
+        if !pages.is_empty() && !is_direct {
+            self.start_conversations().await;
+        }
+
+        if let Some(post) = &post
+            && let Err(error) = self.share(post).await
+        {
             log::warn!("GucciBot couldn't tell the other computers about its bots: {error}");
+        }
+        if let Some(transport) = &remote_transport
+            && let Err(error) = self.share_remote(transport).await
+        {
+            log::warn!("GucciBot couldn't push bots to linked environments: {error}");
         }
     }
 
@@ -89,7 +369,7 @@ impl Bots {
     }
 
     /// Makes the bots here what the other computers say, where they changed later. Returns the bots that have to
-    /// talk somewhere else from now on, which takes T3 Code.
+    /// talk somewhere else from now on.
     fn take_in(self: &Rc<Self>, pages: &[Page]) -> Vec<Step> {
         // What changed here goes first, or it would look like it's being undone.
         self.save();
@@ -129,7 +409,7 @@ impl Bots {
     }
 
     /// Has a bot talk in its home computer's thread, or in one of its own here again.
-    async fn move_bot(self: &Rc<Self>, connection: &T3Connection, step: Step) {
+    async fn move_bot(self: &Rc<Self>, connection: Option<&T3Connection>, step: Step) {
         let (id, thread, taught) = match step {
             Step::Move { bot, thread, taught } => (bot, Some(thread), taught),
             Step::Return(bot) => (bot, None, None),
@@ -138,11 +418,13 @@ impl Bots {
         let Some(before) = self.now().view.roster.get(&id).cloned() else { return };
         // What it had here would be a second conversation. When that can't be put away now, it's tried again
         // the next time, and the bot talks where it did until then.
-        let leftovers = self.leftovers(&before);
-        if !leftovers.0.is_empty() || leftovers.1.is_some() {
-            let _turn = self.shelf.lock().await;
-            if let Err(error) = put_away(connection, leftovers).await {
-                return log::warn!("GucciBot couldn't put away a bot's old conversation: {error}");
+        if let Some(connection) = connection {
+            let leftovers = self.leftovers(&before);
+            if !leftovers.0.is_empty() || leftovers.1.is_some() {
+                let _turn = self.shelf.lock().await;
+                if let Err(error) = put_away(connection, leftovers).await {
+                    return log::warn!("GucciBot couldn't put away a bot's old conversation: {error}");
+                }
             }
         }
         let ThreadRef { id: thread, environment } = thread.unwrap_or(ThreadRef { id: String::new(), environment: None });
@@ -234,8 +516,7 @@ impl Bots {
         }
     }
 
-    /// Tells the others what this computer knows, unless it already did.
-    async fn share(self: &Rc<Self>, post: &Post) -> Result<()> {
+    async fn build_sync_page(self: &Rc<Self>) -> (Page, String) {
         let (mut page, own) = {
             let state = self.now();
             let own: Vec<_> =
@@ -258,6 +539,12 @@ impl Bots {
             page.pictures.insert(name, png);
         }
         let told = format!("{}{:?}", serde_json::to_string(&page).unwrap_or_default(), page.pictures.keys().collect::<Vec<_>>());
+        (page, told)
+    }
+
+    /// Tells the others what this computer knows via T3 Code, unless it already did.
+    async fn share(self: &Rc<Self>, post: &Post) -> Result<()> {
+        let (mut page, told) = self.build_sync_page().await;
         if self.now().told.as_ref() == Some(&told) {
             return Ok(());
         }
@@ -275,6 +562,28 @@ impl Bots {
         }
         result
     }
+
+    /// Pushes this computer's sync page to linked environments, unless it already did.
+    async fn share_remote(self: &Rc<Self>, transport: &RemoteSyncTransport) -> Result<()> {
+        let (page, told) = self.build_sync_page().await;
+        if self.now().told_remote.as_ref() == Some(&told) {
+            return Ok(());
+        }
+        let result = transport.publish(&page).await;
+        if result.is_ok() {
+            self.state.borrow_mut().told_remote = Some(told);
+        }
+        result
+    }
+}
+
+fn local_machine_name() -> String {
+    std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "This machine".into())
 }
 
 /// How long the app waits between looks at the other computers when nothing changes here.
