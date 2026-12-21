@@ -41,7 +41,7 @@ use crate::{
     permissions::{ANTIGRAVITY_TOOL, PUBLISHES, Screened},
     provider::{Before, Capabilities, Continuation, MessagePage, NewThread, Provider},
     replies::Reader,
-    rounds::{Round, Source, Threads},
+    rounds::{Outcome, Round, Source, TaskReport, Threads},
 };
 
 const QUEUED: &str = "queued";
@@ -164,12 +164,46 @@ impl TaskTrace {
 }
 
 struct Task {
+    checkpoints: HashSet<String>,
+    continuation_blocker: Option<&'static str>,
     trace: TaskTrace,
     count: Option<Counter>,
     instruction: String,
     round: Round,
     answer: oneshot::Sender<TaskResult>,
     worker: Option<AbortHandle>,
+}
+
+const CONTINUE_ROUND: &str = "Continue the original task in this same round. Keep every original restriction, including any no-submission rule. Do only the remaining work. Verify prior actions before proceeding and never repeat a submission or other effect. If a change is uncertain, report blocked. For truncated data, process the full response inside the authorized command and return compact batches. Use the same GUCCIBOT_STATUS and checkpoint format. Report actual coverage and any concrete blocker.";
+
+impl Task {
+    fn continue_partial(&mut self, text: &str, run: &Run) -> bool {
+        let report = TaskReport::parse(text);
+        if report.outcome != Outcome::Partial {
+            return false;
+        }
+        let reason = if let Some(reason) = self.continuation_blocker {
+            reason
+        } else if self.checkpoints.len() >= 8 {
+            "Stopped after eight continuations in this round."
+        } else if !run.activity.iter().any(|step| step.status == crate::activity::Status::Succeeded) {
+            "Stopped without successful tool activity in the latest turn."
+        } else if run.activity.iter().any(|step| step.status != crate::activity::Status::Succeeded) {
+            "Check the unfinished or failed tool calls before continuing."
+        } else if let Some(checkpoint) = report.checkpoint {
+            let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let key = normalize(&checkpoint);
+            if self.round.checkpoint().map(normalize).as_ref() != Some(&key) && self.checkpoints.insert(key) {
+                self.trace.note(format!("Continuing partial work in the same session ({} of 8).", self.checkpoints.len()));
+                return true;
+            }
+            "Stopped because the checkpoint repeated."
+        } else {
+            "Stopped without a checkpoint for safe continuation."
+        };
+        self.trace.note(reason);
+        false
+    }
 }
 
 struct TaskGuard<'a> {
@@ -764,7 +798,10 @@ impl Direct {
         let found = state.threads.get_mut(thread).ok_or_else(|| missing(thread))?;
         let index = found.requests.iter().position(|open| open.request.id == request);
         let index = index.ok_or_else(|| Error::new("That request is no longer open."))?;
-        if let Some(task) = &found.task {
+        if let Some(task) = &mut found.task {
+            if matches!(reply, Reply::Deny(_)) {
+                task.continuation_blocker = Some("Stopped after a permission refusal.");
+            }
             task.trace.note(match reply {
                 Reply::Allow => "Approval granted",
                 Reply::Deny(_) => "Approval declined",
@@ -853,8 +890,16 @@ impl Direct {
     pub async fn run_traced_task(&self, new: NewThread<'_>, round: &Round, count: Counter, trace: TaskTrace) -> TaskResult {
         let (answer, result) = oneshot::channel();
         let Source::Task(instruction) = &round.source else { return Err(TaskError::Failed("Expected a task.".into())) };
-        let task =
-            Task { trace, count: Some(count), instruction: instruction.clone(), round: round.clone(), answer, worker: None };
+        let task = Task {
+            checkpoints: HashSet::new(),
+            continuation_blocker: None,
+            trace,
+            count: Some(count),
+            instruction: instruction.clone(),
+            round: round.clone(),
+            answer,
+            worker: None,
+        };
         let started = self.start_thread(new, Some(task));
         let _guard = TaskGuard { direct: self, id: started.thread_id };
         result.await.unwrap_or_else(|_| Err(TaskError::Failed("The task was stopped.".into())))
@@ -1489,6 +1534,11 @@ impl Direct {
             running
         };
         let output = running.await.map_err(|_| Error::new("The command was stopped with the turn."))?;
+        if output.lines().next() != Some("Exit code 0.")
+            && let Some(task) = self.lock().threads.get_mut(&pending.thread).and_then(|thread| thread.task.as_mut())
+        {
+            task.continuation_blocker = Some("Check the unsuccessful command before continuing.");
+        }
         Ok(said(&output))
     }
 
@@ -1688,7 +1738,17 @@ impl Direct {
         let thread = state.threads.get_mut(id).unwrap();
         if thread.task.is_some() {
             if let Some(result) = thread.task_result() {
-                self.end_task(state, id, result);
+                if let Ok(text) = &result
+                    && let Some(run) = thread.saved.runs.last()
+                    && matches!(thread.program, Program::Open { .. })
+                    && thread.runs.is_empty()
+                    && thread.answers.is_empty()
+                    && thread.task.as_mut().is_some_and(|task| task.continue_partial(text, run))
+                {
+                    self.begin(state, id, Uuid::new_v4().to_string(), CONTINUE_ROUND.into(), vec![]);
+                } else {
+                    self.end_task(state, id, result);
+                }
             }
             return;
         }

@@ -1770,7 +1770,15 @@ async fn project_reviewers_get_excerpts_but_no_tools_and_startup_retry_never_rep
     assert_eq!(report.unwrap(), "GUCCIBOT_STATUS: partial\nOne file remains");
     let (_, events) = trace.take();
     assert!(events[0].contains("retry 1 of 1"));
-    assert_eq!(&events[1..], ["Source review requested", "Reviewer 3 did not finish", "Source review failed"]);
+    assert_eq!(
+        &events[1..],
+        [
+            "Source review requested",
+            "Reviewer 3 did not finish",
+            "Source review failed",
+            "Stopped without successful tool activity in the latest turn."
+        ]
+    );
     assert!(programs.try_recv().is_err());
 }
 
@@ -1786,4 +1794,99 @@ async fn startup_retries_are_bounded_and_do_not_retry_an_interrupted_turn() {
     agent.says(Happening::Finished(Ending::Interrupted));
     assert!(result.await.unwrap().is_err());
     assert!(setup.programs.try_recv().is_err());
+}
+
+fn partial_turn(agent: &Program, checkpoint: &str) {
+    use guccibot_core::activity::{Status, Tool};
+    agent.says(Happening::Began);
+    agent.says(Happening::Activity { id: uuid::Uuid::new_v4(), tool: Tool::Command, status: Status::Succeeded });
+    agent.text("status", &format!("GUCCIBOT_STATUS: partial\nGUCCIBOT_CHECKPOINT: {checkpoint}\nMore sources remain."));
+    agent.says(Happening::Finished(Ending::Completed));
+}
+
+#[tokio::test]
+async fn partial_round_keeps_one_session_and_stops_at_completion() {
+    let mut setup = Setup::usual();
+    let result = tokio::spawn(setup.task());
+    let mut agent = setup.program().await;
+    assert_eq!(agent.next().await, say("Check it"));
+    for checkpoint in ["Retrieved 32 clubs", "Reviewed 4 clubs"] {
+        partial_turn(&agent, checkpoint);
+        let Command::Say { text, .. } = agent.next().await else { panic!() };
+        assert!(text.contains("Continue the original task"));
+        assert!(!text.contains(checkpoint));
+    }
+    agent.text("final", "GUCCIBOT_STATUS: completed\nReviewed all 32 clubs.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap().unwrap(), "GUCCIBOT_STATUS: completed\nReviewed all 32 clubs.");
+    assert!(setup.programs.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn partial_round_stops_at_a_repeated_checkpoint_or_the_turn_limit() {
+    for repeat in [true, false] {
+        let mut setup = Setup::usual();
+        let result = tokio::spawn(setup.task());
+        let mut agent = setup.program().await;
+        agent.next().await;
+        for i in 0..if repeat { 2 } else { 8 } {
+            partial_turn(&agent, &format!("Checked {i}"));
+            agent.next().await;
+        }
+        let last = if repeat { "CHECKED   0" } else { "Checked 8" };
+        partial_turn(&agent, last);
+        assert!(result.await.unwrap().unwrap().contains(last));
+        assert!(agent.is_closed().await);
+    }
+}
+
+#[tokio::test]
+async fn partial_round_without_tool_progress_stops() {
+    let mut setup = Setup::usual();
+    let result = tokio::spawn(setup.task());
+    let mut agent = setup.program().await;
+    agent.next().await;
+    partial_turn(&agent, "Reviewed one");
+    agent.next().await;
+    agent.text("status", "GUCCIBOT_STATUS: partial\nGUCCIBOT_CHECKPOINT: Different words\nMore remain.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert!(result.await.unwrap().unwrap().contains("Different words"));
+}
+
+#[tokio::test]
+async fn partial_round_will_not_continue_after_the_user_denies_access() {
+    let mut setup = Setup::usual();
+    let result = tokio::spawn(setup.task());
+    let mut agent = setup.program().await;
+    agent.next().await;
+    agent.says(Happening::Asks(approval("a")));
+    timeout(PATIENCE, async {
+        while setup.direct.waiting().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    setup.direct.respond(&agent.opening.conversation, "a", Reply::Deny(DECLINED.into())).unwrap();
+    assert!(matches!(agent.next().await, Command::Reply { reply: Reply::Deny(_), .. }));
+    partial_turn(&agent, "Reviewed two clubs");
+    assert!(result.await.unwrap().unwrap().contains("Reviewed two clubs"));
+    assert!(agent.is_closed().await);
+}
+
+#[tokio::test]
+async fn partial_round_stops_after_mixed_tool_results() {
+    use guccibot_core::activity::{Status, Tool};
+    let mut setup = Setup::usual();
+    let result = tokio::spawn(setup.task());
+    let mut agent = setup.program().await;
+    agent.next().await;
+    agent.says(Happening::Began);
+    for status in [Status::Succeeded, Status::Failed] {
+        agent.says(Happening::Activity { id: uuid::Uuid::new_v4(), tool: Tool::Command, status });
+    }
+    agent.text("status", "GUCCIBOT_STATUS: partial\nGUCCIBOT_CHECKPOINT: First club checked.\nSecond lookup failed.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert!(result.await.unwrap().unwrap().contains("Second lookup failed"));
+    assert!(agent.is_closed().await);
 }

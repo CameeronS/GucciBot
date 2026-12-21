@@ -467,14 +467,20 @@ and truncation notices. They omit arguments and raw output. The bot's report and
 as text, so keep sensitive data out of both.
 
 **Completed** means the runner explicitly reported completion. GucciBot cannot independently verify every
-external effect. Partial, blocked, failed, cancelled and unverified tasks pause for review. A missing or invalid status counts as unverified unless the report explicitly
+external effect. A partial report with a new checkpoint and successful tool activity can continue in the same
+session up to eight times within the original ten-minute budget. GucciBot sends a request to finish
+the remaining work. It does not restart the task or grant more permissions. A repeated checkpoint,
+a refused request, or an unsuccessful command stops automatic continuation. Checkpoints come from the
+runner, so tasks that submit changes should also check for duplicates before writing.
+
+Partial work left at the end of the session, blocked, failed, cancelled and unverified tasks pause for review. A missing or invalid status counts as unverified unless the report explicitly
 flags blocked or partial work. Check the report before you resume the schedule.
 
 - **Resume from the last partial checkpoint** passes a short progress note to the next run. Check the
   work already done first. Changing the task, runner, folder, mode, thread access or Vault destination
   clears checkpoints. A crash may leave no checkpoint.
 - **Startup retries** allows up to two retries if the runner times out or is unreachable before receiving
-  the task. The default is off. GucciBot never retries a delivered task automatically.
+  the task. The default is off. Startup retries never replay a delivered task.
 
 Each bot runs one task at a time. Tasks skip times missed during sleep, restart or another run of that task.
 

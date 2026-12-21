@@ -82,6 +82,12 @@ while IFS= read -r line; do
     case "$line" in
     *'"method":"thread/start"'*'"ephemeral":true'*|*'"ephemeral":true'*'"method":"thread/start"'*)
         says < "$RECORDINGS/codex/open.ndjson" | grep '"id":"thread/start"' | sed 's/"turns":\[\]/"turns":[],"ephemeral":true/' ;;
+    *'"method":"turn/start"'*'Fixture club review'*)
+        answers 'Checking.' | head -1
+        echo '{"method":"item/completed","params":{'$thread',"turnId":"turn","item":{"id":"fixture","type":"dynamicToolCall","status":"completed","success":true}}}'
+        answers 'GUCCIBOT_STATUS: partial\\nGUCCIBOT_CHECKPOINT: Retrieved 32 clubs. No changes.\\nSource review remains.' | sed '1d' ;;
+    *'"method":"turn/start"'*'Continue the original task'*)
+        answers 'GUCCIBOT_STATUS: completed\\nReviewed 32 of 32 clubs. No submissions.' ;;
     *'"method":"turn/start"'*'Check news with the linked token'*)
         answers 'Checking.' | head -1
         echo '{"id":78,"method":"item/tool/call","params":{'$thread',"tool":"run_with_secrets","arguments":{"command":"echo $NEWS_BOT_TOKEN","secrets":["NEWS_BOT_TOKEN"]}}}' ;;
@@ -2107,4 +2113,22 @@ async fn a_round_without_a_completion_marker_pauses_and_keeps_its_report() {
     let unverified = run_again(&world, &task.id, "Codex here.").await;
     assert_eq!(unverified.history[0].outcome, guccibot_core::rounds::Outcome::Unverified);
     assert!(unverified.paused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_partial_codex_round_finishes_in_one_attempt_without_another_session() {
+    let world = world().await;
+    run_with(&world, Runner::Codex).await;
+    let task = add_task(&world, "Fixture club review, read only").await;
+    let done = run_again(&world, &task.id, "Reviewed 32 of 32 clubs").await;
+    assert!(!done.paused);
+    assert_eq!(done.history.len(), 1);
+    let attempt = &done.history[0];
+    assert_eq!(attempt.outcome, guccibot_core::rounds::Outcome::Completed);
+    assert!(attempt.diagnostics.iter().any(|d| d.contains("Continuing partial work")));
+    let said = world.read("codex.said");
+    assert_eq!(said.lines().filter(|line| line.contains("thread/start") && line.contains("ephemeral")).count(), 1);
+    assert_eq!(said.matches("Fixture club review").count(), 1);
+    assert_eq!(said.matches("Continue the original task").count(), 1);
+    assert!(world.server.calls("t3_thread_launch").is_empty());
 }

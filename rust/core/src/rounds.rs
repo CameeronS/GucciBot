@@ -79,6 +79,74 @@ pub enum Outcome {
     Unverified,
 }
 
+pub struct TaskReport {
+    pub outcome: Outcome,
+    pub text: String,
+    pub checkpoint: Option<String>,
+}
+
+impl TaskReport {
+    pub fn new(outcome: Outcome, text: impl Into<String>) -> Self {
+        Self { outcome, text: text.into(), checkpoint: None }
+    }
+
+    fn explicit_stop(line: &str) -> Option<Outcome> {
+        let lower = line.trim().to_ascii_lowercase();
+        if lower.starts_with("blocked:") || lower.starts_with("blocked.") {
+            Some(Outcome::Blocked)
+        } else if lower.starts_with("incomplete:") || lower.starts_with("partial:") {
+            Some(Outcome::Partial)
+        } else {
+            None
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let text = text.trim();
+        let mut lines = text.lines().map(str::trim);
+        let status = lines.next().and_then(|line| line.strip_prefix("GUCCIBOT_STATUS:")).map(str::trim);
+        let outcome = match status {
+            Some("completed") => Outcome::Completed,
+            Some("partial" | "incomplete") => Outcome::Partial,
+            Some("blocked") => Outcome::Blocked,
+            Some("failed") => Outcome::Failed,
+            Some("cancelled") => Outcome::Cancelled,
+            _ => Outcome::Unverified,
+        };
+        let mut checkpoint = None;
+        let mut report = vec![];
+        let mut invalid = outcome == Outcome::Unverified;
+        for (index, line) in lines.enumerate() {
+            if let Some(value) = line.strip_prefix("GUCCIBOT_CHECKPOINT:") {
+                let value = value.trim();
+                if index == 0
+                    && outcome == Outcome::Partial
+                    && !value.is_empty()
+                    && value.chars().count() <= 500
+                    && !value.contains(char::is_control)
+                {
+                    checkpoint = Some(value.to_owned());
+                } else {
+                    invalid = true;
+                }
+            } else {
+                invalid |= line.starts_with("GUCCIBOT_STATUS:");
+                report.push(line);
+            }
+        }
+        let body = report.join("\n");
+        if matches!(outcome, Outcome::Completed | Outcome::Unverified)
+            && let Some(stop) = text.lines().find_map(Self::explicit_stop)
+        {
+            return Self::new(stop, if status.is_some() { body.as_str() } else { text });
+        }
+        if invalid || body.trim().is_empty() {
+            return Self::new(Outcome::Unverified, format!("Unverified. Check what changed before resuming.\n{text}"));
+        }
+        Self { outcome, text: body.trim().into(), checkpoint }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
