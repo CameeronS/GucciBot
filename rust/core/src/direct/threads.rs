@@ -32,7 +32,7 @@ use super::{
 use crate::{
     Error, Result,
     activity::Step,
-    brain::{Counter, lesson_for_retry, user_words},
+    brain::{Counter, lesson_for_retry, rules_for_retry, user_words},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::{self, Message, Question, Snapshot, Started, T3Client, ThreadState},
@@ -1241,10 +1241,31 @@ impl Direct {
             thread.program = Program::Closed;
             thread.saved.has_begun = false;
             thread.saved.conversation = Some(Uuid::new_v4().to_string());
-            if let Some(lesson) =
-                thread.saved.messages.iter().rev().filter(|m| m.role == "user").find_map(|m| lesson_for_retry(&m.text))
+            let mut lesson_index = None;
+            if let Some((index, lesson)) = thread
+                .saved
+                .messages
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, m)| m.role == "user")
+                .find_map(|(i, m)| Some((i, lesson_for_retry(&m.text)?)))
             {
+                lesson_index = Some(index);
                 prompt = format!("{lesson}\n\n");
+            }
+            if rules_for_retry(&text).is_none()
+                && let Some(rules) = thread
+                    .saved
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(i, m)| m.role == "user" && lesson_index.is_none_or(|li| *i > li))
+                    .find_map(|(_, m)| rules_for_retry(&m.text))
+            {
+                prompt.push_str(rules);
+                prompt.push_str("\n\n");
             }
         }
         let mut stored = text.clone();

@@ -73,6 +73,9 @@ pub struct Profile {
     /// What its thread was last told about how to behave. See `brain::lesson`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taught: Option<String>,
+    /// What its thread was last told about its rules. See `brain::ToldRules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_rules: Option<String>,
     /// The thread that was put in T3 Code's Bots group. After that, where it goes is up to the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placed: Option<String>,
@@ -118,6 +121,7 @@ impl Profile {
             continue_from: None,
             home: None,
             taught: None,
+            told_rules: None,
             placed: None,
             shown: None,
             color: 0,
