@@ -15,7 +15,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
-use super::{Request, Tool, Tools, secrets, threads::Direct};
+use super::{Request, Tool, Tools, secrets, threads::Direct, tools};
 use crate::{Error, Result, client::Started, connection::T3Connection, handoff::write_whole, rounds::Threads};
 
 const READ: [&str; 4] = ["t3_project_list", "t3_thread_list", "t3_thread_read", "t3_thread_search"];
@@ -39,6 +39,7 @@ pub(super) struct RoundTools {
     pub threads: Threads,
     pub listed: Vec<Value>,
     pub has_vault: bool,
+    pub has_fleet: bool,
     pub helpers: bool,
     pub scheduled: bool,
 }
@@ -125,6 +126,7 @@ impl Tools for RoundTools {
         }));
         all.into_iter()
             .map(|spec| Tool { spec, is_usual: true })
+            .chain(self.has_fleet.then(tools::fleet_read_tools).into_iter().flatten())
             .chain([secrets::command_tool()])
             .chain(self.has_vault.then(secrets::round_tool))
             .chain(self.has_vault.then(secrets::request_secret_tool))
@@ -158,12 +160,21 @@ impl Tools for RoundTools {
                 secrets::COMMAND => "Command",
                 secrets::TOOL => "Vault command",
                 secrets::REQUEST_SECRET => "Vault secret request",
+                tools::LIST_BOTS | tools::READ_BOT | tools::LIST_MODELS => "Fleet lookup",
                 "review_sources" => "Source review",
                 CONTINUE => "Thread continuation",
                 _ => "Thread lookup",
             };
             direct.note_trace(&self.task, format!("{label} requested"));
             let result = async {
+                if self.has_fleet {
+                    match name {
+                        tools::LIST_BOTS => return direct.fleet_list_bots().await,
+                        tools::READ_BOT => return direct.fleet_read_bot(&arguments).await,
+                        tools::LIST_MODELS => return direct.fleet_list_models().await,
+                        _ => {}
+                    }
+                }
                 if name == "review_sources" && self.helpers {
                     use futures_util::{StreamExt, stream};
                     let questions: Vec<String> = serde_json::from_value(arguments["questions"].clone())

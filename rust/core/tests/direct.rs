@@ -2086,3 +2086,177 @@ async fn round_request_secret_prompts_and_resumes_in_same_turn() {
     agent.says(Happening::Finished(Ending::Completed));
     assert_eq!(result.await.unwrap(), Ok("All 32 clubs checked.".into()));
 }
+
+struct MockFleet {
+    bots: Mutex<Vec<guccibot_core::direct::BotDetail>>,
+}
+
+impl MockFleet {
+    fn new() -> Self {
+        Self {
+            bots: Mutex::new(vec![guccibot_core::direct::BotDetail {
+                id: "egg-1".into(),
+                name: "Bot Builder".into(),
+                tag: "Designer".into(),
+                job: "Designs specialized bots.".into(),
+                voice: "Harper".into(),
+                model: Some("claude-opus-5-5".into()),
+                reasoning: Some("high".into()),
+                is_on_team: true,
+                rules: vec![guccibot_core::bundle::BundleRule { text: "Keep rounds paused".into(), is_on: true, kind: None }],
+                owned_skills: vec!["draft-bundle".into()],
+                rounds: vec![],
+                last_activity_at: Some(1_700_000_000_000),
+            }]),
+        }
+    }
+}
+
+impl guccibot_core::direct::Fleet for MockFleet {
+    fn list_bots(&self) -> BoxFuture<'static, Result<Vec<guccibot_core::direct::BotSummary>>> {
+        let bots = self
+            .bots
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|bot| guccibot_core::direct::BotSummary {
+                id: bot.id.clone(),
+                name: bot.name.clone(),
+                tag: bot.tag.clone(),
+                job_preview: bot.job.clone(),
+                model: bot.model.clone(),
+                voice: bot.voice.clone(),
+                is_on_team: bot.is_on_team,
+                rule_count: bot.rules.len(),
+                skill_count: bot.owned_skills.len(),
+                round_count: bot.rounds.len(),
+                last_activity_at: bot.last_activity_at,
+            })
+            .collect();
+        async move { Ok(bots) }.boxed()
+    }
+
+    fn read_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<guccibot_core::direct::BotDetail>> {
+        let found = self
+            .bots
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|bot| bot.id == id_or_name || bot.name.eq_ignore_ascii_case(&id_or_name))
+            .cloned();
+        async move { found.ok_or_else(|| Error::new("No such bot.")) }.boxed()
+    }
+
+    fn list_models(&self) -> BoxFuture<'static, Result<Vec<guccibot_core::direct::ModelSummary>>> {
+        async move {
+            Ok(vec![guccibot_core::direct::ModelSummary {
+                id: "claude-opus-5-5".into(),
+                name: "Opus 5.5".into(),
+                provider: "Claude Code".into(),
+            }])
+        }
+        .boxed()
+    }
+
+    fn create_bot(
+        &self, bundle: guccibot_core::bundle::BotBundle,
+    ) -> BoxFuture<'static, Result<guccibot_core::direct::BotDetail>> {
+        let detail = guccibot_core::direct::BotDetail {
+            id: "created-1".into(),
+            name: bundle.name,
+            tag: bundle.tag.as_str().into(),
+            job: bundle.job,
+            voice: bundle.voice,
+            model: bundle.model,
+            reasoning: bundle.reasoning,
+            is_on_team: false,
+            rules: bundle.rules,
+            owned_skills: bundle.skills.into_iter().map(|s| s.name).collect(),
+            rounds: vec![],
+            last_activity_at: None,
+        };
+        self.bots.lock().unwrap().push(detail.clone());
+        async move { Ok(detail) }.boxed()
+    }
+}
+
+#[tokio::test]
+async fn fleet_tools_work_in_chat_including_create_bot_with_default_version() {
+    let mut setup = Setup::usual();
+    setup.direct.use_fleet(Arc::new(MockFleet::new()));
+    let (_, program) = setup.busy().await;
+    let listed = names(&program);
+    for tool in ["list_bots", "read_bot", "list_models", "create_bot"] {
+        assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
+    }
+    let tools = program.opening.tools.as_ref().unwrap();
+    let bots_text = tools.call("list_bots", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let bots: Vec<guccibot_core::direct::BotSummary> = serde_json::from_str(&bots_text).unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0].name, "Bot Builder");
+    assert_eq!(bots[0].last_activity_at, Some(1_700_000_000_000));
+
+    let read_text =
+        tools.call("read_bot", json!({"bot": "bot builder"})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let read: guccibot_core::direct::BotDetail = serde_json::from_str(&read_text).unwrap();
+    assert_eq!(read.id, "egg-1");
+    assert_eq!(read.owned_skills, vec!["draft-bundle"]);
+
+    let models_text = tools.call("list_models", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let models: Vec<guccibot_core::direct::ModelSummary> = serde_json::from_str(&models_text).unwrap();
+    assert_eq!(models[0].id, "claude-opus-5-5");
+
+    let created_text = tools
+        .call(
+            "create_bot",
+            json!({
+                "name": "Scout",
+                "tag": "Research",
+                "job": "Survey docs.",
+                "rules": [{"text": "Cite sources"}],
+                "skills": [{"name": "quick-scan", "body": "Scan docs first."}],
+            }),
+        )
+        .await
+        .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let created: guccibot_core::direct::BotDetail = serde_json::from_str(&created_text).unwrap();
+    assert_eq!(created.id, "created-1");
+    assert_eq!(created.name, "Scout");
+    assert_eq!(created.rules.len(), 1);
+    assert_eq!(created.owned_skills, vec!["quick-scan"]);
+}
+
+#[tokio::test]
+async fn round_tools_expose_only_read_only_fleet_tools_without_t3_connection() {
+    let mut setup = Setup::usual();
+    setup.direct.use_fleet(Arc::new(MockFleet::new()));
+    let (agent, result) = round(&mut setup, Threads::None).await;
+    let listed = names(&agent);
+    for tool in ["list_bots", "read_bot", "list_models"] {
+        assert!(listed.contains(&tool.into()), "missing {tool} in {listed:?}");
+    }
+    assert!(!listed.contains(&"create_bot".into()), "create_bot must never be exposed in rounds: {listed:?}");
+
+    let kit = agent.opening.tools.clone().unwrap();
+    let bots_text = kit.call("list_bots", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let bots: Vec<guccibot_core::direct::BotSummary> = serde_json::from_str(&bots_text).unwrap();
+    assert_eq!(bots[0].name, "Bot Builder");
+
+    let read_text =
+        kit.call("read_bot", json!({"bot": "egg-1"})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let read: guccibot_core::direct::BotDetail = serde_json::from_str(&read_text).unwrap();
+    assert_eq!(read.name, "Bot Builder");
+
+    let models_text = kit.call("list_models", json!({})).await.unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+    let models: Vec<guccibot_core::direct::ModelSummary> = serde_json::from_str(&models_text).unwrap();
+    assert_eq!(models[0].id, "claude-opus-5-5");
+
+    assert!(kit.call("create_bot", json!({"name": "Forbidden"})).await.is_err());
+
+    agent.text("done", "Checked fleet.");
+    agent.says(Happening::Finished(Ending::Completed));
+    assert_eq!(result.await.unwrap(), Ok("Checked fleet.".into()));
+}
