@@ -903,6 +903,9 @@ async function runDaemon(flags) {
               result = list;
               break;
             }
+            case "bot_notes":
+              result = [];
+              break;
             case "round_skills": {
               const s = state.skillsByBot[state.view.current] ?? { owned: [], private: [], enabled: [] };
               result = [...s.owned, ...s.private].filter((item) => s.enabled.includes(item.name));
