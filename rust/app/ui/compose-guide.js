@@ -48,7 +48,7 @@ function Guide({ view, bot, field, text, close }) {
     : weekly && (text.trim() || view.draft.images.length || view.draft.isImporting) ? "Start with an empty message to draft a weekly request."
     : failed ? "Couldn’t load skills. Reopen the guide to retry."
     : !skills ? "Loading skills…"
-    : !skills.length ? "Enable skills in Bot Profile under Connect apps."
+    : !skills.length ? "Open Skills in Bot Profile to enable a skill."
     : null;
   const selected = skills?.some((item) => item.value === skill);
   const missing = weekly && project && !projects.some((item) => item.value === project);

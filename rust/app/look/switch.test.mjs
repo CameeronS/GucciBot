@@ -70,6 +70,24 @@ function drive(steps, activity) {
         press(key);
         await settle();
       };
+      if (steps[1] === "schedule") {
+        const click = async (selector) => {
+          (await wait(selector)).click();
+          await settle();
+        };
+        const cadence = () => document.querySelector(".round-interval small").innerText;
+        const [,, kind, hour, minute, period] = steps;
+        await click(`[name=frequency][value=${kind}]`);
+        if (hour) await search("Hour", hour);
+        if (minute) await search("Minute", minute);
+        if (period === "PM") await click(".clock-time .segments label:last-child");
+        const shown = cadence();
+        const sheet = document.querySelector("dialog");
+        const overflow = sheet.scrollWidth > sheet.clientWidth;
+        await click(".round-actions .default");
+        const { minutes, schedule } = actions.find((a) => a.name === "saveRound").data;
+        return { shown, overflow, minutes, schedule };
+      }
       if (steps[1] === "profile") {
         await search("Brain", "Codex");
         await search("Voice", "Alfie", "Escape");
@@ -126,6 +144,11 @@ function drive(steps, activity) {
         return { task: task.value, editing: !!document.querySelector(".round-editor") };
       }
       if (steps[1] === "connections") {
+        (await wait('button[aria-label="Bot settings"]')).click();
+        const panel = await wait(".bot-panel");
+        const chat = document.querySelector(".conversation");
+        const besideChat = !chat.inert && chat.getBoundingClientRect().right <= panel.getBoundingClientRect().left;
+        (await wait("#settings-apps + .row button")).click();
         const filter = await wait('.skill-filter input');
         filter.focus();
         document.execCommand("insertText", false, "lint");
@@ -133,7 +156,20 @@ function drive(steps, activity) {
         const matches = [...document.querySelectorAll(".skill-connection")].map((row) => row.innerText);
         (await wait(".skill-filter button")).click();
         await settle();
-        return { matches, total: document.querySelectorAll(".skill-connection").length };
+        const total = document.querySelectorAll(".skill-connection").length;
+        const scope = async (index) => {
+          (await wait(`.skill-tools label:nth-child(${index})`)).click();
+          await settle();
+          return [...document.querySelectorAll(".skill-copy")].map((row) => row.innerText.split("\n")[0]);
+        };
+        const local = await scope(2);
+        await scope(1);
+        (await wait('.skill-connection [role="switch"]')).click();
+        await settle();
+        const enabled = await scope(3);
+        (await wait('[aria-label="Close Skills"]')).click();
+        await settle();
+        return { besideChat, matches, total, local, enabled, profile: !!document.querySelector("#settings-apps") };
       }
     }
     if (steps?.[0] === "palette") {
@@ -661,11 +697,15 @@ test("a Round skill choice keeps the instructions and leaves the editor open", {
     { task: "/poteto-mode Check disk space", editing: true });
 });
 
-test("connected skills filter by description and clear back to the full list", { skip }, async () => {
-  const { matches, total } = await run({ open: "profile", steps: ["search", "connections"] });
+test("the right profile panel filters skills and enables a private skill without leaving chat", { skip }, async () => {
+  const { besideChat, matches, total, local, enabled, profile } = await run({ width: 1240, steps: ["search", "connections"] });
+  assert.equal(besideChat, true);
   assert.equal(matches.length, 1);
   assert.match(matches[0], /style/);
   assert.equal(total, 2);
+  assert.deepEqual(local, ["/poteto-mode"]);
+  assert.deepEqual(enabled, ["/poteto-mode", "/style"]);
+  assert.equal(profile, true);
 });
 
 test("the command palette switches bots once without changing the draft", { skip }, async () => {
@@ -873,6 +913,20 @@ test("Schedule Round confirms the runner and inherits bot permissions cleanly", 
     access: { computer: null, folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: true, allowSubagents: false, resume: false, retries: 0 },
   });
 });
+
+for (const [kind, hour, minute, period, shown, minutes, schedule] of [
+  ["daily", "12", null, "AM", "Daily at 12:00 AM", 1440, { kind: "daily", hour: 0, minute: 0 }],
+  ["daily", "12", "45", "PM", "Daily at 12:45 PM", 1440, { kind: "daily", hour: 12, minute: 45 }],
+  ["hourly", null, "17", null, "Every hour at :17", 60, { kind: "hourly", minute: 17 }],
+  ["weekly", "08", null, "AM", "Sunday at 8:00 AM", 10080, { kind: "weekly", weekday: "Sunday", hour: 8, minute: 0 }],
+  ["interval", null, null, null, "Up to 24 runs per day", 60, null],
+]) {
+  test(`edit a legacy Sunday Round to use ${kind} scheduling, ${shown}`, { skip }, async () => {
+    const result = await run({ open: { permissions: "roundEdit" }, width: 400,
+      steps: ["search", "schedule", kind, hour, minute, period] });
+    assert.deepEqual(result, { shown, overflow: false, minutes, schedule });
+  });
+}
 
 test("editing a Round toggles separate thread and preserves existing access and vault", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundEdit", request: "keep" }, width: 400 }), {

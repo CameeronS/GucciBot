@@ -1,0 +1,64 @@
+.rounds > dialog.sheet:has(.round-editor:not(.confirming)) {
+  inset: 0 0 0 auto; margin: 0; width: min(100vw, var(--bot-panel-width, 450px));
+  height: 100%; max-height: 100%; max-width: 100%; border-radius: 0;
+  background: var(--page); scrollbar-width: thin; overscroll-behavior: contain;
+  box-shadow: -1px 0 var(--line), -10px 0 36px #07112824;
+}
+.round-editor:not(.confirming) {
+  display: flex; flex-direction: column; min-height: 100%; width: 100%; gap: 18px;
+  padding: 0 clamp(14px, 4.5cqw, 22px); container-type: inline-size;
+}
+.round-editor > * { flex: none; }
+.round-editor-head {
+  display: flex; align-items: center; gap: 8px; padding-block: 14px; border-bottom: 1px solid var(--line);
+}
+.round-editor-head .tool { transform: rotate(180deg); margin-left: -6px; }
+.round-editor:not(.confirming) .round-actions {
+  position: sticky; bottom: 0; z-index: 1; background: var(--page); margin-top: auto; padding-block: 16px;
+}
+.round-editor .round-actions .push { height: 36px; padding-inline: 16px; }
+.round-editor .round-field { gap: 8px; }
+.round-editor .round-field > input { padding: 10px 12px; font-size: 14px; }
+.round-editor .round-interval { display: grid; gap: 10px; }
+.schedule-label { display: flex; align-items: baseline; justify-content: space-between; font-weight: 550; }
+.schedule-label span { font-size: 12px; font-weight: 400; color: var(--quiet); }
+.frequency label { flex: 1; }
+.round-editor .frequency span { padding: 0 4px; height: 28px; }
+.clock-row, .clock-time { display: flex; align-items: center; font-variant-numeric: tabular-nums; }
+.clock-row {
+  flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--card-edge); border-radius: 12px;
+  background: color-mix(in srgb, var(--side) 65%, var(--page)); color: var(--side-text);
+}
+.clock-mark {
+  display: grid; place-items: center; border-radius: 50%; width: 31px; height: 31px;
+  background: var(--primary); color: white; margin-right: 1px;
+}
+.clock-time { margin-left: auto; gap: 4px; font-weight: 600; }
+.clock-time .segments { margin-left: 3px; border-color: var(--card-edge); }
+.clock-time .segments span { padding: 0 6px; }
+.clock-row .choice { font-weight: 550; }
+.clock-row .search-choice button.choice { padding-inline: 7px 4px; gap: 3px; }
+.clock-row .search-choice button.choice i { width: 12px; }
+.clock-row ui-combobox-content { width: 158px; }
+.clock-row ui-combobox-input { min-width: 0; }
+.clock-row .choice-search { padding: 9px; }
+.round-editor .round-interval small { margin: -4px 0 0; }
+.round-editor .round-interval .segments input { width: 100%; }
+.round-card .round-schedule > svg { color: var(--accent); }
+.round-card .round-schedule .round-pill { margin: 0; padding: 0; }
+.round-card .round-schedule .round-pill:is(.running, .attention) { padding: 2px 7px; }
+@container (max-width: 375px) {
+  .clock-row:has([aria-label="Weekday"]) .clock-time { flex-basis: 100%; padding-left: 40px; }
+}
+@container (max-width: 324px) {
+  .clock-time { flex-basis: 100%; padding-left: 40px; }
+  .round-editor .round-actions .push { padding-inline: 10px; }
+}
+@media (max-height: 720px) {
+  .round-editor:not(.confirming) { gap: 12px; }
+  .round-editor-head, .round-editor:not(.confirming) .round-actions { padding-block: 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rounds > dialog.sheet[open]:has(.round-editor:not(.confirming)) { animation: round-slide .18s ease-out; }
+  @keyframes round-slide { from { transform: translateX(24px); opacity: .7; } }
+}

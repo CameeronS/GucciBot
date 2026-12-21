@@ -12,7 +12,7 @@ Settings lets a user configure voice, notifications, bot runner (`T3 Code`, `Cla
 
 ## How to get to it (user POV)
 
-- Click the gear (`Settings`) button in the top-right header.
+- Click `Bot settings` in the chat header to open the current bot’s profile. Select `General` for app settings.
 - Click the `Settings` button at the bottom of the left sidebar (wide window).
 - Press `Ctrl+,` (Windows/Linux) or `Cmd+,` (macOS).
 
@@ -23,7 +23,7 @@ Preconditions:
 - An isolated session is running with `two-bots.json`.
 - `control-guccibot.mjs doctor --run-id "$RUN_ID"` exits `0`.
 
-- **Open Settings via header button.** Click `Settings`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Settings"`. The `Settings` heading and `General`, `Bot Profile`, `Vault` tabs appear.
+- **Open Settings via header button.** Click `Settings`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --role button --name "Settings"`. The `App settings` heading and `General`, `Bot Profile`, `Vault`, `Rules`, and `Rounds` tabs appear.
 - **Select Gemini (Antigravity) runner.** Choose `antigravity` in `Run bots with`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs select --run-id "$RUN_ID" --role combobox --name "Run bots with" --value "antigravity"`. The combobox shows `Gemini (Antigravity)` and the help text notes Antigravity uses its own permissions.
 - **Switch tabs at narrow width.** Resize to `400x700` and visit `Bot Profile`, `Vault`, and `General`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs resize --run-id "$RUN_ID" --width 400 --height 700`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.settings [aria-label="Settings"] label:nth-child(2)'`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.settings [aria-label="Settings"] label:nth-child(3)'`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.settings [aria-label="Settings"] label:nth-child(1)'`. Each tab opens its page (`Identity`, `Secrets`, `Voice input`) cleanly.
 - **Open the folder picker.** In **Bot Profile → Attached folders**, run `click --run-id "$RUN_ID" --role button --name "Add folder…"`. The Chromium IPC log records `pick_bot_folder`. Selecting a folder requires the native macOS or Windows folder picker.

@@ -319,8 +319,16 @@ Bots running directly may use a different account.
 
 ## Rounds
 
-Open **Rounds** in a bot's chat header. Set the interval between one minute and seven days. Rounds run
-on the bot's home computer while GucciBot is open, even with its window hidden. **Run Now** works while
+In a bot's chat, open **Bot settings → Rounds → Add Round**. Choose a schedule under **When to run**.
+
+- **Daily** runs at a fixed time each day. Choose **12 AM** for midnight or **12 PM** for noon.
+- **Hourly** runs at the same minute each hour. Choose **00** for the start of each hour.
+- **Weekly** runs on the weekday and at the time you choose.
+- **Interval** repeats after a duration between one minute and seven days.
+
+GucciBot uses the local clock on the bot's home computer. If daylight saving time skips a clock time,
+GucciBot skips that run. If the time occurs twice, GucciBot runs only at the first occurrence.
+Keep the computer awake and GucciBot open. You can hide the window. **Run Now** works while
 paused and keeps the schedule. **Settings → General → App** offers launch at login.
 
 ### Tasks and skills
@@ -330,7 +338,7 @@ provider's usage limits. Bot Profile counts one reply to you when the runner tak
 Select Claude Code, Codex, or Gemini (Antigravity) under **Run bots with**. T3 Code handles its own
 approvals, so GucciBot can't run unattended tasks through it.
 
-Select **Add Round → Task or skill**, enter a name and instructions, then set the interval.
+Select **Add Round → Task or skill**, enter a name and instructions, then choose the schedule.
 Review the runner and permissions, then select **Schedule Round** to allow automatic runs. For voice setup,
 say "Janitor, run the free-disk-space skill every hour" or "Janitor, add round Briefing to summarize
 the build log every two hours". Listen to the readback and say "yes" to confirm.
@@ -416,7 +424,8 @@ you ask it to. Local runners can call `run_command` to run a script.
 To replace a skill, ask the same bot to save it again under the same name. You have ten minutes to review the instructions before the request expires.
 GucciBot keeps saved skills and access settings in its local settings file. Leave secrets out of skills.
 
-To see a bot's skills, open **Settings → Bot Profile** and select the connected count under **Connect apps**.
+In the bot's chat, open **Bot settings → Bot Profile**. Select the connected count under **Skills**.
+**Local** shows skills owned by this bot. **Enabled** also includes private skills you turned on for the bot.
 To use a skill from a project, choose **Import SKILL.md…** and select its file, for example
 `.agents/skills/release-guccibot/SKILL.md`. On Mac, press Command-Shift-Period to show hidden folders.
 Review the copy in chat before approving. The bot keeps the project path for relative commands.

@@ -524,6 +524,18 @@ function applyAct(state, act) {
       const b = bot(act.id);
       if (b) {
         b.rounds ??= [];
+        const schedule = act.schedule ?? null;
+        const now = new Date();
+        const next = new Date(now);
+        if (schedule) {
+          if (schedule.kind === "weekly") {
+            const day = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].indexOf(schedule.weekday);
+            next.setDate(next.getDate() + (day - now.getDay() + 7) % 7);
+          }
+          next.setHours(schedule.hour ?? now.getHours(), schedule.minute, 0, 0);
+        }
+        if (next <= now) next.setMinutes(next.getMinutes() + act.minutes);
+        const timing = { minutes: act.minutes, schedule, next: next.getTime() };
         const runner = v.agents?.runner === "claude" ? "Claude Code"
           : v.agents?.runner === "codex" ? "Codex"
           : v.agents?.runner === "antigravity" ? "Antigravity" : null;
@@ -536,7 +548,8 @@ function applyAct(state, act) {
               threads: act.threads ?? "none",
               runIn: act.runIn ?? "chat",
               access: act.access ?? null,
-              minutes: act.minutes,
+              ...timing,
+              weekday: undefined,
               vault: act.vault ?? null,
               runner: act.source?.task ? runner : null,
             });
@@ -549,9 +562,8 @@ function applyAct(state, act) {
             threads: act.threads ?? "none",
             runIn: act.runIn ?? "chat",
             access: act.access ?? null,
-            minutes: act.minutes,
+            ...timing,
             paused: false,
-            next: Date.now() + act.minutes * 60_000,
             last: null,
             failures: 0,
             result: null,
@@ -1719,7 +1731,9 @@ async function cmdState(flags) {
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
     historyByBot: Object.fromEntries(state.view.bots.map((b) => [b.id, { thread: b.thread, autoChats: b.autoChats, archivedChats: b.archivedChats }])),
     rulesByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.rules.map((r) => ({ text: r.text, isOn: r.isOn, kind: r.kind }))])),
-    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes, runIn: r.runIn ?? "chat" }))])),
+    roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({
+      name: r.name, paused: r.paused, minutes: r.minutes, schedule: r.schedule, next: r.next, runIn: r.runIn ?? "chat",
+    }))])),
     connectUrl: state.view.connectUrl ?? null,
     environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs })),
     homeByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.home ?? null])),
