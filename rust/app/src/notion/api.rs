@@ -361,7 +361,8 @@ impl Action {
                 return Err("Remove hidden control characters from the change.");
             }
             let body = match self {
-                Self::CreatePage { text, .. } | Self::AddToPage { text, .. } => Some(text.0.as_str()),
+                Self::CreatePage { text, .. } => Some(text.as_str()),
+                Self::AddToPage { text, .. } => Some(text.0.as_str()),
                 Self::CreateEvent { event } => event.notes.as_ref().map(|w| w.0.as_str()),
                 Self::ChangeEvent { changes, .. } => changes.notes.as_ref().map(|w| w.0.as_str()),
                 _ => None,
