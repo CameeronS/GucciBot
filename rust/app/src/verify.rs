@@ -119,7 +119,7 @@ async fn view(State(state): State<Bridge>, headers: HeaderMap) -> Result<Json<Vi
 
 async fn act(State(state): State<Bridge>, headers: HeaderMap, Json(action): Json<Act>) -> Result<Json<Value>, StatusCode> {
     authorized(&headers, &state.token)?;
-    state.app.state::<Bot>().act(action);
+    crate::act(state.app.clone(), action);
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -76,6 +76,15 @@ function drive(steps, activity) {
       (await wait('input[aria-label="Luna"]')).click();
       return { start, lime, luna: await seen(), colors: document.querySelectorAll(".swatches input").length };
     }
+    if (window.demo.name === "app-icon") {
+      const picked = [];
+      console.log = (name, data) => name === "chooseAppIcon" && picked.push(data.icon);
+      const row = await wait(".app-icon"), preview = row.querySelector(".app-icon-now img:first-child");
+      const start = { checked: row.querySelector(":checked").ariaLabel, picture: preview.getAttribute("src") };
+      while (!preview.complete) await settle();
+      for (const name of steps) row.querySelector(`input[aria-label="${name}"]`).click();
+      return { ...start, isThere: preview.naturalWidth > 0, picked };
+    }
     if (steps?.[0] === "search") {
       const actions = [];
       console.log = (name, data) => actions.push({ name, data });
@@ -611,6 +620,9 @@ before(async () => {
           demo.grants.push({ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" });
         }
       }
+      if (open?.appIcon) {
+        Object.assign(demo, { name: "app-icon", open: "settings", view: { ...view, appIcon: open.appIcon } });
+      }
       if (open === "history") {
         demo.name = open;
         demo.view = structuredClone(view);
@@ -785,6 +797,17 @@ test("a new bot starts as its own artwork, and picking a color or a shape change
     luna: { bodies: 12, colors: ["12"], portrait: "faces/11-12.webp", eyes: 2 },
     colors: 13,
   });
+});
+
+test("the app icon takes the color picked in settings, or the look of the current bot", { skip }, async () => {
+  const platform = process.platform === "darwin" ? "mac" : "windows";
+  assert.deepEqual(await run({ open: { appIcon: { color: 0 } }, steps: ["Lime", "Current bot"] }),
+    { checked: "Blue", picture: `app-icons/${platform}-0.webp`, isThere: true, picked: [{ color: 12 }, "bot"] });
+  assert.deepEqual(await run({ open: { appIcon: { color: 6 } }, steps: [] }),
+    { checked: "Coral", picture: `app-icons/${platform}-6.webp`, isThere: true, picked: [] });
+  const { checked, picture } = await run({ open: { appIcon: "bot" }, steps: ["Blue"] });
+  assert.equal(checked, "Current bot");
+  assert.match(picture, /^faces\//);
 });
 
 test("the composer drafts a quoted weekly project request in one undoable edit", { skip }, async () => {

@@ -126,25 +126,32 @@
 
 /* Picking a color and a shape */
 .appearance { display: grid; gap: 8px; width: 100%; }
-.appearance label, .appearance label > span { display: grid; place-items: center; position: relative; }
-.appearance input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.appearance label > span { pointer-events: none; }
+:is(.swatches, .shapes) label, :is(.swatches, .shapes) label > span { display: grid; place-items: center; position: relative; }
+:is(.swatches, .shapes) input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+:is(.swatches, .shapes) label > span { pointer-events: none; }
 .swatches { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .shapes { display: grid; grid-template-columns: repeat(6, 1fr); row-gap: 6px; }
 .swatches label { height: 28px; }
-.swatches span { border-radius: 50%; width: 18px; height: 18px; background: var(--color); box-shadow: inset 0 0 0 1px light-dark(rgb(15 16 20 / .08), rgb(255 255 255 / .12)); }
+.swatches label > span { border-radius: 50%; width: 18px; height: 18px; background: var(--color); box-shadow: inset 0 0 0 1px light-dark(rgb(15 16 20 / .08), rgb(255 255 255 / .12)); }
 .swatches input:checked + span { outline: 2px solid var(--color); outline-offset: 2px; }
 .shapes label > span { width: calc(var(--face) + 10px); max-width: 100%; aspect-ratio: 1; border-radius: 12px; }
 .shapes label:hover > span { background: var(--hover); }
 .shapes input:checked + span { background: var(--push); box-shadow: 0 0 0 2px var(--color), var(--lift-2); }
-.appearance input:focus-visible + span { box-shadow: 0 0 0 2px var(--color), 0 0 0 5px var(--ring); }
+:is(.swatches, .shapes) input:focus-visible + span { box-shadow: 0 0 0 2px var(--color), 0 0 0 5px var(--ring); }
 .swatches input:focus-visible + span { box-shadow: 0 0 0 7px var(--ring); }
 
+/* GucciBot's own icon */
+.settings .app-icon { gap: 10px; }
+.app-icon > span { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.app-icon-now, .app-icon-now img { flex: none; width: 56px; height: 56px; }
+.app-icon-now { display: grid; place-items: center; }
+.app-icon .swatches label > span:has(.face) { width: 24px; height: 24px; background: none; box-shadow: none; }
+
 @media (prefers-reduced-motion: no-preference) {
-  .appearance label > span { transition: scale var(--slow) var(--bounce), translate var(--mid) var(--out), background-color var(--fast), box-shadow var(--fast); }
+  :is(.swatches, .shapes) label > span { transition: scale var(--slow) var(--bounce), translate var(--mid) var(--out), background-color var(--fast), box-shadow var(--fast); }
   .swatches label:hover > span { scale: 1.16; }
   .shapes label:hover > span { translate: 0 -2px; }
-  .appearance label:active > span { scale: .92; transition-duration: 60ms; }
+  :is(.swatches, .shapes) label:active > span { scale: .92; transition-duration: 60ms; }
   /* Each shape looks toward the middle of the row. */
   .shapes label { --turn: 1; }
   .shapes label:nth-child(6n+4), .shapes label:nth-child(6n+5), .shapes label:nth-child(6n) { --turn: -1; }
@@ -164,6 +171,8 @@
   .portrait:has(~ .appearance) .eyes { animation: wink var(--arrival); }
   .portrait:has(~ .appearance) > svg { animation: sparkle var(--arrival); }
   .portrait:has(~ .appearance)::after { animation: shadow var(--arrival); }
+  .app-icon-now { animation: exchange var(--slow) var(--bounce); }
+  @keyframes exchange { from { scale: .8; } }
   @keyframes pick { from { scale: .7; } }
   @keyframes hop {
     14% { transform: scale(1.08,.89); }
@@ -182,7 +191,7 @@
     52% { transform: translateX(-50%) scale(1.12) rotate(5deg); opacity: 1; }
   }
   @keyframes shadow { 41% { transform: scaleX(.68); opacity: .07; } 67% { transform: scaleX(1.12); } }
-  .background :is(.face, .face *, .bot-activity *, .appearance *, .portrait > svg), .background .portrait::after {
+  .background :is(.face, .face *, .bot-activity *, .appearance *, .app-icon *, .portrait > svg), .background .portrait::after {
     animation-play-state: paused !important;
   }
 }

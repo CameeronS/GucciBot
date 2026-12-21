@@ -85,15 +85,13 @@ use tokio::{
 };
 use uuid::Uuid;
 
-#[cfg(debug_assertions)]
-pub use self::icon::make_app_icons;
 pub(crate) use self::settings::write_whole;
 pub use self::shortcut::joined;
 use self::{
     answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings,
 };
 use crate::{
-    view::{Act, Activity, Alerts, Attention, Draft, Line, Model, Phase, Picture, View},
+    view::{Act, Activity, Alerts, AppIcon, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::{Ears, Progress},
 };
 
@@ -274,6 +272,7 @@ impl Bot {
         view.speaks_up = saved.speaks_up.unwrap_or(true);
         view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
         view.theme = saved.theme.unwrap_or_default();
+        view.app_icon = saved.app_icon.unwrap_or_default();
         view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
@@ -362,6 +361,13 @@ impl Bot {
         Self { shown: Arc::new(Shown::new(view, HashMap::new())), jobs: mpsc::unbounded_channel().0 }
     }
 
+    #[cfg(debug_assertions)]
+    pub fn restyled(&self, change: impl FnOnce(&mut View)) -> View {
+        let mut view = self.shown.view.lock().unwrap();
+        change(&mut view);
+        view.clone()
+    }
+
     pub fn view(&self) -> View {
         self.shown.view.lock().unwrap().clone()
     }
@@ -433,9 +439,15 @@ impl Bot {
         self.shown.icons.lock().unwrap().get(id).cloned()
     }
 
-    /// The custom picture or built-in face for the Dock or taskbar, as a PNG.
-    pub fn app_icon(&self, bot: &Profile) -> Option<Arc<[u8]>> {
-        self.icon(&bot.id).or_else(|| icon::face(bot))
+    /// The picture for the Dock or taskbar.
+    pub fn app_icon(&self, view: &View) -> Option<Arc<[u8]>> {
+        match view.app_icon {
+            AppIcon::Color(color) => Some(icon::app(color).into()),
+            AppIcon::Bot => {
+                let bot = view.roster.current();
+                self.icon(&bot.id).or_else(|| icon::face(bot))
+            }
+        }
     }
 
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
@@ -1103,6 +1115,7 @@ impl Bots {
                 speaks_up: Some(state.view.speaks_up),
                 shows_in_tray: Some(state.view.shows_in_tray),
                 theme: Some(state.view.theme),
+                app_icon: Some(state.view.app_icon),
                 keeps_ready: Some(state.view.keeps_ready),
                 alerts: Some(state.view.alerts),
                 attention: Some(state.view.attention.clone()),
@@ -1443,6 +1456,10 @@ impl Bots {
             }
             Act::ChooseTheme { theme } => {
                 self.change().view.theme = theme;
+                self.save();
+            }
+            Act::ChooseAppIcon { icon } => {
+                self.change().view.app_icon = icon;
                 self.save();
             }
             Act::ChooseAlerts { alerts } => {

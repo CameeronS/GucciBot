@@ -1,6 +1,6 @@
 // Makes the bots' bodies in ui/faces from the SeaGlass artwork, in every color of ui/faces.json:
-// `node app/look/faces.mjs SeaGlass/PNG`. The artwork isn't in the repository. Set CHROME to the browser's path if it
-// isn't found.
+// `node app/look/faces.mjs SeaGlass/PNG Tide-Desktop`. From the second folder come GucciBot's own icons in the same
+// colors, in ui/app-icons. The artwork isn't in the repository. Set CHROME to the browser's path if it isn't found.
 //
 // Each body is the artwork without its eyes, which the app draws so they can move. A body keeps the colors of its own
 // artwork in the color made from it. In the others, it takes the shades of the artwork that color was made from and
@@ -12,11 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [folder] = process.argv.slice(2);
-if (!folder) throw new Error("Which folder has the artwork?");
-const art = Object.fromEntries(readdirSync(folder).map((file) => [/([A-Za-z]+)\.png$/.exec(file)?.[1], join(folder, file)]));
+const folders = process.argv.slice(2);
+if (folders.length !== 2) throw new Error("Which folders have the artwork?");
+const art = Object.fromEntries(folders.flatMap((folder) =>
+  readdirSync(folder).map((file) => [/([A-Za-z]+)\.png$/.exec(file)?.[1], join(folder, file)])));
 const catalogPath = fileURLToPath(new URL("../ui/faces.json", import.meta.url));
-const bodies = fileURLToPath(new URL("../ui/faces/", import.meta.url));
+const made = { body: new URL("../ui/faces/", import.meta.url), icon: new URL("../ui/app-icons/", import.meta.url) };
 
 // Bots keep the number of their shape, so new ones go at the end. The numbers are where the eyes are in the artwork.
 const shapes = [
@@ -34,6 +35,10 @@ const shapes = [
   { name: "Luna", eyes: [[111, 248], [193, 247]], radius: 39 },
 ];
 
+// The artwork for Windows is only the body. In the one for the Mac it's on a tile, smaller and further in.
+const app = { name: "Windows", eyes: [[245, 251], [350.5, 251]], radius: 48 };
+const tile = { name: "macOS", scale: .7011, x: 76.74, y: 76.52 };
+
 const browser = [
   process.env.CHROME,
   "/usr/bin/google-chrome",
@@ -43,7 +48,7 @@ const browser = [
 ].find((path) => path && existsSync(path));
 
 /** Runs in the page. */
-async function make({ shapes, colors }) {
+async function make({ shapes, colors, app, tile }) {
   const size = 512, side = 288, steps = 48;
   const linear = (v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
   const encoded = (v) => 255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055);
@@ -71,13 +76,27 @@ async function make({ shapes, colors }) {
     return toLinear([L, a * low, b * low]).map((v) => encoded(Math.max(0, Math.min(1, v))));
   };
 
-  async function open({ name, eyes, radius }) {
+  async function read(name) {
     const image = new Image();
     image.src = `/art/${name}`;
     await image.decode();
     const paper = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true });
+    paper.imageSmoothingQuality = "high";
     paper.drawImage(image, 0, 0, size, size);
-    const { data } = paper.getImageData(0, 0, size, size), lab = new Float32Array(size * size * 3), hidden = [];
+    return paper;
+  }
+
+  /** Fills these points with the smoothest surface that meets what is around them. */
+  function smooth(lab, hidden, start, rounds) {
+    for (const i of hidden) lab.set(start, i * 3);
+    for (let round = 0; round < rounds; round++) for (const i of hidden) for (let c = 0; c < 3; c++) {
+      const at = i * 3 + c, mean = (lab[at - 3] + lab[at + 3] + lab[at - size * 3] + lab[at + size * 3]) / 4;
+      lab[at] += 1.92 * (mean - lab[at]);
+    }
+  }
+
+  async function open({ name, eyes, radius }) {
+    const { data } = (await read(name)).getImageData(0, 0, size, size), lab = new Float32Array(size * size * 3), hidden = [];
     let [left, top, right, bottom] = [size, size, 0, 0];
     for (let y = 0, i = 0; y < size; y++) for (let x = 0; x < size; x++, i++) {
       const alpha = data[i * 4 + 3];
@@ -85,7 +104,7 @@ async function make({ shapes, colors }) {
       lab.set(toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]), i * 3);
       if (alpha > 200 && eyes.some(([ex, ey]) => Math.hypot(x - ex, y - ey - 2) < radius + 8)) hidden.push(i);
     }
-    // The body behind the eyes is the smoothest surface that meets what is around them.
+    // The body behind the eyes.
     const start = [0, 0, 0], around = [];
     for (let i = 0; i < size * size; i++) {
       const x = i % size, y = i / size | 0;
@@ -93,11 +112,7 @@ async function make({ shapes, colors }) {
       if (data[i * 4 + 3] > 200 && near >= radius + 8 && near < radius + 12) around.push(i);
     }
     for (const i of around) for (let c = 0; c < 3; c++) start[c] += lab[i * 3 + c] / around.length;
-    for (const i of hidden) lab.set(start, i * 3);
-    for (let round = 0; round < 900; round++) for (const i of hidden) for (let c = 0; c < 3; c++) {
-      const at = i * 3 + c, mean = (lab[at - 3] + lab[at + 3] + lab[at - size * 3] + lab[at + size * 3]) / 4;
-      lab[at] += 1.92 * (mean - lab[at]);
-    }
+    smooth(lab, hidden, start, 900);
     // The artwork has dark dots along some of its edges.
     for (let round = 0; round < 3; round++) for (let i = size + 1; i < size * (size - 1) - 1; i++) {
       if (!data[i * 4 + 3]) continue;
@@ -151,11 +166,11 @@ async function make({ shapes, colors }) {
       step[3]++;
     }
     const shades = ramp.map(([L, a, b, count]) => [L / count, a / count, b / count]);
-    const smooth = shades.map((_, i) => [0, 1, 2].map((c) => {
+    const even = shades.map((_, i) => [0, 1, 2].map((c) => {
       const near = shades.slice(Math.max(0, i - 2), i + 3);
       return near.reduce((sum, shade) => sum + shade[c], 0) / near.length;
     }));
-    return { data, lab, along, shades: smooth, box: [left, top, right, bottom] };
+    return { data, lab, along, shades: even, box: [left, top, right, bottom] };
   }
 
   const shadeAt = (shades, t) => {
@@ -163,38 +178,102 @@ async function make({ shapes, colors }) {
     return shades[i].map((v, c) => v + (next[c] - v) * (at - i));
   };
 
+  /** The body in this color, without eyes. */
+  function paint({ data, lab, along, shades }, color, isOwn) {
+    const { turn, chroma } = change(color);
+    const target = opened[color.art].shades.map(turned(turn, chroma));
+    const paper = new OffscreenCanvas(size, size).getContext("2d"), result = paper.createImageData(size, size);
+    for (let i = 0; i < size * size; i++) {
+      const alpha = data[i * 4 + 3];
+      if (!alpha) continue;
+      let shade = [lab[i * 3], lab[i * 3 + 1], lab[i * 3 + 2]];
+      if (!isOwn) {
+        const light = shade[0] - shadeAt(shades, along[i])[0], [L, a, b] = shadeAt(target, along[i]);
+        const pale = 1 - Math.max(0, Math.min(.85, light * 2.2));
+        shade = [L + light * .9, a * pale, b * pale];
+      }
+      result.data.set(toRgb(shade), i * 4);
+      result.data[i * 4 + 3] = alpha;
+    }
+    paper.putImageData(result, 0, 0);
+    return paper.canvas;
+  }
+  const change = ({ turn = 0, chroma = 1 }) => ({ turn: turn * Math.PI / 180, chroma });
+  const turned = (turn, chroma) => ([L, a, b]) =>
+    [L, chroma * (a * Math.cos(turn) - b * Math.sin(turn)), chroma * (a * Math.sin(turn) + b * Math.cos(turn))];
+  const isOwnOf = (name, color) => color.art === name && !color.turn && color.chroma == null;
+  const save = async (canvas, path) =>
+    fetch(path, { method: "POST", body: await canvas.convertToBlob({ type: "image/webp", quality: .9 }) });
+
   const opened = {};
   for (const shape of shapes) opened[shape.name] = await open(shape);
   const found = [];
   for (const [number, shape] of shapes.entries()) {
-    const { data, lab, along, shades, box: [left, top, right, bottom] } = opened[shape.name];
+    const [left, top, right, bottom] = opened[shape.name].box;
     const room = Math.max(right - left, bottom - top) * 1.03, x0 = (left + right - room) / 2, y0 = (top + bottom - room) / 2;
     for (const [id, color] of colors.entries()) {
-      const own = color.art === shape.name && !color.turn && color.chroma == null && !color.lift;
-      const turn = (color.turn ?? 0) * Math.PI / 180, chroma = color.chroma ?? 1, lift = color.lift ?? 0;
-      const target = opened[color.art].shades.map(([L, a, b]) => [L + lift,
-        chroma * (a * Math.cos(turn) - b * Math.sin(turn)), chroma * (a * Math.sin(turn) + b * Math.cos(turn))]);
-      const paper = new OffscreenCanvas(size, size).getContext("2d"), result = paper.createImageData(size, size);
-      for (let i = 0; i < size * size; i++) {
-        const alpha = data[i * 4 + 3];
-        if (!alpha) continue;
-        let shade = [lab[i * 3], lab[i * 3 + 1], lab[i * 3 + 2]];
-        if (!own) {
-          const light = shade[0] - shadeAt(shades, along[i])[0], [L, a, b] = shadeAt(target, along[i]);
-          const pale = 1 - Math.max(0, Math.min(.85, light * 2.2));
-          shade = [L + light * .9, a * pale, b * pale];
-        }
-        result.data.set(toRgb(shade), i * 4);
-        result.data[i * 4 + 3] = alpha;
-      }
-      paper.putImageData(result, 0, 0);
       const drawn = new OffscreenCanvas(side, side), pen = drawn.getContext("2d");
       pen.imageSmoothingQuality = "high";
-      pen.drawImage(paper.canvas, x0, y0, room, room, 0, 0, side, side);
-      await fetch(`/body/${number}-${id}.webp`, { method: "POST", body: await drawn.convertToBlob({ type: "image/webp", quality: .9 }) });
+      pen.drawImage(paint(opened[shape.name], color, isOwnOf(shape.name, color)), x0, y0, room, room, 0, 0, side, side);
+      await save(drawn, `/body/${number}-${id}.webp`);
     }
     const place = (v) => +(v / room * 100).toFixed(2);
     found.push({ name: shape.name, eyes: shape.eyes.map(([x, y]) => [place(x - x0), place(y - y0)]), radius: place(shape.radius) });
+  }
+
+  // GucciBot's own icons. What's behind the body on the tile is painted over with what's around it, so none of the
+  // blue shows at the edges.
+  const body = await open(app), original = (await read(app.name)).canvas, whole = await read(tile.name);
+  for (let i = 3; i < body.data.length; i += 4) if (body.data[i] < 24) body.data[i] = 0;
+  const { data: back } = whole.getImageData(0, 0, size, size), backLab = new Float32Array(size * size * 3), hidden = [];
+  for (let i = 0; i < size * size; i++) {
+    backLab.set(toLab(back[i * 4], back[i * 4 + 1], back[i * 4 + 2]), i * 3);
+    const x = i % size, y = i / size | 0;
+    const covers = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]].some(([dx, dy]) => {
+      const bx = Math.round((x + dx - tile.x) / tile.scale), by = Math.round((y + dy - tile.y) / tile.scale);
+      return bx >= 0 && by >= 0 && bx < size && by < size && body.data[(by * size + bx) * 4 + 3];
+    });
+    if (covers) hidden.push(i);
+  }
+  smooth(backLab, hidden, [.3, 0, -.06], 700);
+  const hueOf = (shades) => {
+    const [a, b] = [1, 2].map((c) => shades.reduce((sum, shade) => sum + shade[c], 0));
+    return Math.atan2(b, a) * 180 / Math.PI;
+  };
+  const tileHue = hueOf(Array.from({ length: size * size }, (_, i) => back[i * 4 + 3] ? backLab.subarray(i * 3, i * 3 + 3) : [0, 0, 0]));
+  // A dark yellow is olive, so yellow gets a brown tile.
+  const hueBehind = ({ art }) => { const hue = hueOf(opened[art].shades); return hue > 80 && hue < 115 ? 70 : hue; };
+  for (const [id, color] of colors.entries()) {
+    const isOwn = isOwnOf("Tide", color);
+    const bare = new OffscreenCanvas(size, size), pen = bare.getContext("2d");
+    pen.drawImage(paint(body, color, isOwn), 0, 0);
+    for (const [x, y] of app.eyes) {
+      const shadow = pen.createRadialGradient(x, y + 4, app.radius * .9, x, y + 4, app.radius * 1.2);
+      shadow.addColorStop(0, "rgb(0 0 0 / .4)");
+      shadow.addColorStop(1, "transparent");
+      pen.fillStyle = shadow;
+      pen.fillRect(x - 80, y - 80, 160, 160);
+    }
+    pen.beginPath();
+    for (const [x, y] of app.eyes) {
+      pen.moveTo(x + app.radius, y);
+      pen.arc(x, y, app.radius, 0, 7);
+    }
+    pen.clip();
+    pen.drawImage(original, 0, 0);
+    await save(isOwn ? original : bare, `/icon/windows-${id}.webp`);
+
+    const paper = new OffscreenCanvas(size, size).getContext("2d"), result = paper.createImageData(size, size);
+    const move = turned((hueBehind(color) - tileHue) * Math.PI / 180, color.chroma ?? 1);
+    for (let i = 0; i < size * size; i++) {
+      if (!back[i * 4 + 3]) continue;
+      result.data.set(toRgb(move(backLab.subarray(i * 3, i * 3 + 3))), i * 4);
+      result.data[i * 4 + 3] = back[i * 4 + 3];
+    }
+    paper.putImageData(result, 0, 0);
+    paper.imageSmoothingQuality = "high";
+    paper.drawImage(bare, tile.x, tile.y, size * tile.scale, size * tile.scale);
+    await save(isOwn ? whole.canvas : paper.canvas, `/icon/mac-${id}.webp`);
   }
   await fetch("/done", { method: "POST", body: JSON.stringify(found) });
 }
@@ -206,20 +285,19 @@ const server = createServer(async (request, response) => {
   if (request.url.startsWith("/art/")) return response.end(readFileSync(art[name]));
   if (request.method !== "POST") {
     response.setHeader("content-type", "text/html");
-    const page = `(${make})(${JSON.stringify({ shapes, colors: catalog.colors })}).catch((error) => fetch("/failed", { method: "POST", body: error.stack }))`;
+    const page = `(${make})(${JSON.stringify({ shapes, colors: catalog.colors, app, tile })}).catch((error) => fetch("/failed", { method: "POST", body: error.stack }))`;
     return response.end(`<!doctype html><meta charset="utf-8"><script type="module">${page}</script>`);
   }
   const body = Buffer.concat(await request.toArray());
   response.end();
-  if (name.endsWith(".webp")) return writeFileSync(join(bodies, name), body);
+  if (name.endsWith(".webp")) return writeFileSync(new URL(name, made[request.url.split("/")[1]]), body);
   if (name === "failed") {
     console.error(`${body}`);
     process.exitCode = 1;
   } else {
     // One line for each color and shape, so a change to one is easy to read.
     const rows = (list) => `[\n    ${list.map((row) => JSON.stringify(row)).join(",\n    ")}\n  ]`;
-    const { colors, shapes: _, ...rest } = catalog;
-    writeFileSync(catalogPath, `{\n  "colors": ${rows(colors)},\n  "shapes": ${rows(JSON.parse(body))},\n${JSON.stringify(rest, null, 2).slice(2)}\n`);
+    writeFileSync(catalogPath, `{\n  "colors": ${rows(catalog.colors)},\n  "shapes": ${rows(JSON.parse(body))}\n}\n`);
   }
   chrome.kill();
   server.close();

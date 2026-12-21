@@ -52,7 +52,7 @@ use tempfile::TempDir;
 
 use self::pretend::Pretend;
 use super::{Attachment, Bot, Change, Setup, senses::Senses};
-use crate::view::{Act, Pause, Phase, Theme, View};
+use crate::view::{Act, AppIcon, Pause, Phase, Theme, View};
 
 /// What a thread answers to a message, and whether that's all of it.
 type Reply = (String, &'static str);
@@ -1130,6 +1130,8 @@ async fn settings_survive_a_restart() {
     world.act(Act::ShowInTray { on: false });
     assert_eq!(world.bot().view().theme, Theme::System);
     world.act(Act::ChooseTheme { theme: Theme::Dark });
+    assert_eq!(json!(world.bot().view())["appIcon"], json!({"color":0}));
+    world.act(serde_json::from_value(json!({"do":"chooseAppIcon", "icon":{"color":6}})).unwrap());
     world.act(Act::ChooseShortcut { keys: Some("Control+Shift+KeyK".into()) });
     world.act(Act::Delete { id: "p".into() });
     let settled = |view: &View| !view.icons.is_empty() && view.roster.current().model.is_some() && !view.shows_in_tray;
@@ -1152,10 +1154,13 @@ async fn settings_survive_a_restart() {
     assert_eq!(max.appearance(), appearance);
     assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
     let custom = world.bot().icon("first").unwrap();
-    assert_eq!(world.bot().app_icon(max).unwrap(), custom);
+    assert_eq!(world.bot().app_icon(&world.bot().view()).unwrap()[..], *super::icon::app(6));
+    world.act(serde_json::from_value(json!({"do":"chooseAppIcon", "icon":"bot"})).unwrap());
+    let with_bot = world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
+    assert_eq!(world.bot().app_icon(&with_bot).unwrap(), custom);
     world.act(Act::UseOriginalIcon);
-    world.wait("the chosen face", |view| view.icons.is_empty()).await;
-    assert_eq!(world.bot().app_icon(max), super::icon::face(max));
+    let with_face = world.wait("the chosen face", |view| view.icons.is_empty()).await;
+    assert_eq!(world.bot().app_icon(&with_face), super::icon::face(max));
 }
 
 #[tokio::test]

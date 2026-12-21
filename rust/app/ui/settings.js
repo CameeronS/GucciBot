@@ -1,6 +1,6 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, botNotes, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
-import { Appearance, Portrait } from "./face.js";
+import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
 import { Choice, ComputerChoice, Dialog, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, taskRunners } from "./parts.js";
@@ -228,12 +228,33 @@ const General = ({ view, version, speech }) => html`
     <${AppPreferences} view=${view} version=${version} />
   </div>`;
 
+const ownIcon = (color) => `app-icons/${isMac ? "mac" : "windows"}-${color}.webp`;
+
+/** GucciBot's icon in the Dock or taskbar: its own in one of the colors, or the current bot. */
+function AppIcon({ icon, bot, onChange }) {
+  const color = icon.color;
+  useEffect(() => spectrum.forEach((i) => { new Image().src = ownIcon(i); }), []);
+  return html`<div class="row tall app-icon">
+    <span><span>App icon<small>${isMac ? "In the Dock" : "On the taskbar"} while GucciBot is\u00a0open.</small></span>
+      <span key=${color ?? "bot"} class="app-icon-now" aria-hidden="true">
+        ${icon === "bot" ? html`<${Face} bot=${bot} size=${48} still />` : html`<img src=${ownIcon(color)} alt="" decoding="sync" draggable=${false} />`}
+      </span></span>
+    <${Swatches} label="App icon" name="app-icon" color=${color} onPick=${(color) => onChange({ color })}>
+      <label title="Current bot" style=${{ "--color": faceColor(bot) }}>
+        <input type="radio" name="app-icon" aria-label="Current bot" checked=${icon === "bot"} onChange=${() => onChange("bot")} />
+        <span><${Face} bot=${bot} size=${22} still /></span>
+      </label>
+    </${Swatches}>
+  </div>`;
+}
+
 const AppPreferences = ({ view, version }) => html`
   <${Section} icon="palette">
     ${view.canLaunchAtLogin && html`<${Switch} label="Launch GucciBot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
     <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
       ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
     </${Choice}>
+    <${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />
     ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}</span></${Row}>`}
     <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
     <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />

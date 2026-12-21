@@ -62,7 +62,7 @@ export const Portrait = ({ bot, size, ...more }) => html`
   </div>`;
 
 // Stored positions stay stable even when we arrange the swatches and icons differently.
-const spectrum = [6, 1, 7, 11, 12, 2, 5, 0, 8, 3, 4, 10, 9];
+export const spectrum = [6, 1, 7, 11, 12, 2, 5, 0, 8, 3, 4, 10, 9];
 const icons = [3, 8, 1, 7, 4, 0, 2, 9, 5, 6, 10, 11];
 
 /** Give the next bot its own silhouette, in the color of its artwork while no other bot has it. The first is a blue drop. */
@@ -74,18 +74,23 @@ export function nextAppearance(bots) {
   return { shape, color: color ?? bots.length % colors.length };
 }
 
+/** Every color in a row, after whatever else there is to pick. */
+export const Swatches = ({ label, name, color, onPick, children }) => html`
+  <div class="swatches" role="radiogroup" aria-label=${label}>
+    ${children}
+    ${spectrum.map((i) => html`<label key=${i} title=${colors[i].name} style=${{ "--color": colors[i].fill }}>
+      <input type="radio" name=${name} aria-label=${colors[i].name} checked=${color === i} onChange=${() => onPick(i)} />
+      <span />
+    </label>`)}
+  </div>`;
+
 /** `size` is how large the shapes are drawn. */
 export function Appearance({ bot, size = 32, onChange }) {
   const color = colorOf(bot), shape = shapeOf(bot);
   // So the bot changes at once when they pick another color.
   useEffect(() => colors.forEach((_, i) => { new Image().src = body(shape, i); }), [shape]);
   return html`<div class="appearance">
-    <div class="swatches" role="radiogroup" aria-label="Bot color">
-      ${spectrum.map((i) => html`<label key=${i} title=${colors[i].name} style=${{ "--color": colors[i].fill }}>
-        <input type="radio" name="color" aria-label=${colors[i].name} checked=${color === i} onChange=${() => onChange({ color: i, shape })} />
-        <span />
-      </label>`)}
-    </div>
+    <${Swatches} label="Bot color" name="color" color=${color} onPick=${(color) => onChange({ color, shape })} />
     <div class="shapes" role="radiogroup" aria-label="Bot icon" style=${{ "--color": faceColor(bot), "--face": `${size}px` }}>
       ${icons.map((i) => html`<label key=${i} title=${shapes[i].name}>
         <input type="radio" name="shape" aria-label=${shapes[i].name} checked=${shape === i} onChange=${() => onChange({ color, shape: i })} />

@@ -21,7 +21,7 @@ use tauri::{
 use crate::{
     bot::{Attachment, Bot},
     journal, menus, update,
-    view::{self, Act, Icon, Phase, View},
+    view::{self, Act, AppIcon, Icon, Phase, View},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -133,13 +133,17 @@ pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
     Ok(())
 }
 
-static WORN: Mutex<Option<Icon>> = Mutex::new(None);
+/// What the Dock or the taskbar shows, and the bot's own look if it's the bot.
+static WORN: Mutex<Option<(AppIcon, Option<Icon>)>> = Mutex::new(None);
 
-/// The Dock and the taskbar show the current bot while the app is open.
+/// The Dock and the taskbar show the icon the user chose while the app is open.
 pub fn show_icon(app: &AppHandle, view: &View) {
-    let bot = view.roster.current();
-    let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
-    let new = Icon::for_bot(bot, own);
+    let look = || {
+        let bot = view.roster.current();
+        let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
+        Icon::for_bot(bot, own)
+    };
+    let new = (view.app_icon, (view.app_icon == AppIcon::Bot).then(look));
     {
         let mut worn = WORN.lock().unwrap();
         if worn.as_ref() == Some(&new) {
@@ -147,7 +151,7 @@ pub fn show_icon(app: &AppHandle, view: &View) {
         }
         *worn = Some(new);
     }
-    let icon = app.state::<Bot>().app_icon(bot);
+    let icon = app.state::<Bot>().app_icon(view);
     #[cfg(target_os = "macos")]
     unsafe {
         use objc2::{AnyThread, MainThreadMarker};

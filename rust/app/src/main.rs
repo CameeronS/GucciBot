@@ -53,8 +53,12 @@ fn view(bot: State<Bot>) -> View {
 }
 
 #[tauri::command]
-fn act(bot: State<Bot>, act: Act) {
-    bot.act(act)
+fn act(app: AppHandle, act: Act) {
+    #[cfg(debug_assertions)]
+    if app.try_state::<windows::Demo>().is_some() {
+        return act_in_demo(&app, act);
+    }
+    app.state::<Bot>().act(act)
 }
 
 #[tauri::command]
@@ -284,9 +288,6 @@ fn main() {
             std::fs::write(file, serde_json::to_vec(&demo::shots()).unwrap()).unwrap();
             return;
         }
-        if let Some(folder) = value("--make-icons") {
-            return bot::make_app_icons(std::path::Path::new(folder)).unwrap();
-        }
         if args.iter().any(|it| it == "--try-line") {
             return voice::line::try_out().unwrap_or_else(|error| println!("{error}"));
         }
@@ -415,6 +416,17 @@ fn main() {
         tauri::RunEvent::Exit if is_real => journal::end(),
         _ => {}
     });
+}
+
+/// A demo has no bots to do anything, but the app's own look can be tried out.
+#[cfg(debug_assertions)]
+fn act_in_demo(app: &AppHandle, act: Act) {
+    let view = app.state::<Bot>().restyled(|view| match act {
+        Act::ChooseTheme { theme } => view.theme = theme,
+        Act::ChooseAppIcon { icon } => view.app_icon = icon,
+        _ => {}
+    });
+    react(app, Change::View(Box::new(view)));
 }
 
 /// Shows one screen in a made-up state.

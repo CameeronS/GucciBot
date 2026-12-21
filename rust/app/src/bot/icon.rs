@@ -41,31 +41,6 @@ struct Features {
     radius: f32,
 }
 
-/// GucciBot's own face, for its icon.
-#[cfg(debug_assertions)]
-#[derive(Deserialize)]
-struct AppCatalog {
-    colors: Vec<Swatch>,
-    app: Face,
-    eyes: String,
-    smile: String,
-}
-
-#[cfg(debug_assertions)]
-#[derive(Deserialize)]
-struct Swatch {
-    fill: String,
-}
-
-#[cfg(debug_assertions)]
-#[derive(Deserialize)]
-struct Face {
-    y: u32,
-    body: String,
-    shade: String,
-    shine: String,
-}
-
 const CATALOG_JSON: &str = include_str!("../../ui/faces.json");
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| serde_json::from_str(CATALOG_JSON).expect("invalid face catalog"));
 
@@ -81,6 +56,31 @@ static BODIES: [[&[u8]; COLORS]; SHAPES] = {
     }
     bodies!(0 1 2 3 4 5 6 7 8 9 10 11)
 };
+
+/// GucciBot's own icon in each of the colors, also from look/faces.mjs. The Mac's has a tile behind it.
+static APP_ICONS: [&[u8]; COLORS] = {
+    #[cfg(windows)]
+    macro_rules! icon {
+        ($color:literal) => {
+            include_bytes!(concat!("../../ui/app-icons/windows-", $color, ".webp"))
+        };
+    }
+    #[cfg(not(windows))]
+    macro_rules! icon {
+        ($color:literal) => {
+            include_bytes!(concat!("../../ui/app-icons/mac-", $color, ".webp"))
+        };
+    }
+    macro_rules! icons {
+        ($($color:literal)*) => { [$(icon!($color)),*] };
+    }
+    icons!(0 1 2 3 4 5 6 7 8 9 10 11 12)
+};
+
+/// A color from a later version of the app gets the first one.
+pub fn app(color: usize) -> &'static [u8] {
+    APP_ICONS.get(color).unwrap_or(&APP_ICONS[0])
+}
 
 /// As large as the bodies are.
 const FACE_SIDE: u32 = 288;
@@ -109,38 +109,6 @@ fn render(Appearance { shape, color }: Appearance) -> Option<Arc<[u8]>> {
     let eyes = Picture::open(svg.as_bytes())?.draw(FACE_SIDE, Fit::Whole)?;
     face.draw_pixmap(0, 0, eyes.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     face.encode_png().ok().map(Into::into)
-}
-
-/// Draws GucciBot's own icon into the folder: icon.png for the Mac and icon.ico for Windows. Each size comes from the
-/// drawing itself, so the small ones stay sharp.
-#[cfg(debug_assertions)]
-pub fn make_app_icons(folder: &Path) -> std::io::Result<()> {
-    use image::{
-        ExtendedColorType,
-        codecs::ico::{IcoEncoder, IcoFrame},
-    };
-    let AppCatalog { colors, app: Face { y, body, shade, shine }, eyes, smile } = serde_json::from_str(CATALOG_JSON)?;
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-            <path d="{body}" fill="{}"/>
-            <path d="{shade}" fill="#22164d" opacity=".12"/>
-            <path d="{shine}" fill="white" opacity=".33"/>
-            <g transform="translate(0 {y})">
-                <path d="{eyes}" fill="white"/>
-                <path d="{smile}" fill="none" stroke="white" stroke-width="3.8" stroke-linecap="round"/>
-            </g>
-        </svg>"##,
-        colors[0].fill
-    );
-    let draw = |side| {
-        let drawn = Picture::open(svg.as_bytes()).and_then(|it| it.draw(side, Fit::Whole)?.encode_png().ok());
-        drawn.ok_or_else(|| std::io::Error::other("couldn't draw the icon"))
-    };
-    fs::write(folder.join("icon.png"), draw(512)?)?;
-    let frames = [16, 20, 24, 32, 40, 48, 64, 256]
-        .map(|side| IcoFrame::with_encoded(draw(side)?, side, side, ExtendedColorType::Rgba8).map_err(std::io::Error::other));
-    let frames = frames.into_iter().collect::<std::io::Result<Vec<_>>>()?;
-    IcoEncoder::new(fs::File::create(folder.join("icon.ico"))?).encode_images(&frames).map_err(std::io::Error::other)
 }
 
 const SIDE: u32 = 1024;
@@ -378,6 +346,18 @@ mod tests {
             assert_eq!(catalog["colors"][color]["art"], catalog["shapes"][shape]["name"]);
         }
         assert_eq!(catalog["colors"].as_array().unwrap().len(), COLORS);
+    }
+
+    #[test]
+    fn the_app_has_its_own_icon_in_every_color() {
+        let marks: std::collections::HashSet<_> = (0..COLORS).map(|color| mark(app(color))).collect();
+        assert_eq!(marks.len(), COLORS);
+        for color in 0..COLORS {
+            let picture = image::load_from_memory(app(color)).unwrap().into_rgba8();
+            assert_eq!(picture.dimensions(), (512, 512));
+            assert_eq!((picture.get_pixel(0, 0)[3], picture.get_pixel(256, 256)[3]), (0, 255), "{color}");
+        }
+        assert_eq!(app(COLORS), app(0));
     }
 
     #[test]

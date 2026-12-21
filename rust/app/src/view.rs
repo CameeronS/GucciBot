@@ -72,6 +72,22 @@ pub enum Theme {
     Dark,
 }
 
+/// What GucciBot looks like in the Dock and the taskbar while it's open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppIcon {
+    /// Its own icon, in one of the bots' colors.
+    Color(usize),
+    /// The current bot's face or picture.
+    Bot,
+}
+
+impl Default for AppIcon {
+    fn default() -> Self {
+        Self::Color(0)
+    }
+}
+
 /// Why a bot wants the user to come and look, from least to most pressing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -439,6 +455,7 @@ pub struct View {
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
+    pub app_icon: AppIcon,
     #[cfg(feature = "direct")]
     pub agents: Agents,
     #[cfg(feature = "direct")]
@@ -534,6 +551,7 @@ impl View {
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
+            app_icon: AppIcon::default(),
             #[cfg(feature = "direct")]
             agents: Agents::default(),
             #[cfg(feature = "direct")]
@@ -890,6 +908,7 @@ impl Serialize for View {
         view.serialize_field("speaksUp", &self.speaks_up)?;
         view.serialize_field("showsInTray", &self.shows_in_tray)?;
         view.serialize_field("theme", &self.theme)?;
+        view.serialize_field("appIcon", &self.app_icon)?;
         #[cfg(feature = "direct")]
         view.serialize_field("agents", &self.agents)?;
         #[cfg(feature = "direct")]
@@ -1142,6 +1161,9 @@ pub enum Act {
     },
     ChooseTheme {
         theme: Theme,
+    },
+    ChooseAppIcon {
+        icon: AppIcon,
     },
     /// Off also forgets what the bots had for the user.
     ChooseAlerts {

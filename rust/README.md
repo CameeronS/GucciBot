@@ -24,11 +24,10 @@ After the Swift app saves something new, make it again from the top folder with
 cargo run -p guccibot                                     # the real thing
 cargo run -p guccibot -- --demo chat                      # one screen in a made-up state, without T3 Code
 cargo run -p guccibot -- --try-line                       # records you for a moment and plays it back
-cargo run -p guccibot -- --make-icons app/icons            # draws the app icon again from app/ui/faces.json
 cargo test -p guccibot real_ears -- --ignored --nocapture # a call with the real ears and voice, without a sound
 cargo build --release -p guccibot                         # a small program, without the demos
 ./app/bundle.sh /tmp                                   # GucciBot.app, which can use the microphone (Mac)
-./app/bundle.sh --dev /tmp                             # fast debug GucciBot.app (no LTO, reuses AppIcon.icns)
+./app/bundle.sh --dev /tmp                             # fast debug GucciBot.app (no LTO)
 ../scripts/dev-app.sh --open                           # fast debug build/GucciBot.app with shared Swift cache
 ../scripts/dev-ui.sh                                   # live UI reload over loopback HTTP (no Rust rebuild for ui/)
 ./app/look/look.sh /tmp/look                           # pictures of all demo screens, without opening them
@@ -562,7 +561,9 @@ Name, job, rules, local voice, speech speed, color, icon shape, custom image and
 teams themselves. The image is at most 256 pixels.
 The web views and native icons use the same twelve shapes and thirteen colors: `app/look/faces.mjs` makes their bodies in
 `app/ui/faces` from the SeaGlass artwork, and the eyes are drawn over them from `app/ui/faces.json`.
-GucciBot's own icon is the `app` face there, in the first color.
+The same tool makes GucciBot's own icon in every color, in `app/ui/app-icons`. **App icon** in settings chooses which one
+the Dock or taskbar shows while the app is open, or the current bot's face. The choice stays on this computer. The app's
+file always has the blue one, from `app/icons`, because changing that would break its signature.
 Older profiles without a shape get the one their color comes from. Each part keeps the latest
 change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
 Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the

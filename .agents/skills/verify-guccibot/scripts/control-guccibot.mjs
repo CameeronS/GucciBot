@@ -660,6 +660,7 @@ function applyAct(state, act) {
     case "chooseSpeed": v.speed = act.speed; break;
     case "chooseAlerts": v.alerts = act.alerts; break;
     case "chooseTheme": v.theme = act.theme; break;
+    case "chooseAppIcon": v.appIcon = act.icon; break;
     case "keepReady": v.keepsReady = !!act.on; break;
     case "speakUp": v.speaksUp = !!act.on; break;
     case "dismissProblem": v.problem = null; break;
