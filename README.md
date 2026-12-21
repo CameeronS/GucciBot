@@ -99,7 +99,7 @@ usage ran out. If that's Claude's usage, run the bots with Codex. The bot posts 
 For a skill that uses a token, select your private bot, open **Settings → Vault** and choose **Link to**
 beside the saved token. Run the skill in chat or a Round. With **Full access**, the bot’s commands can use
 linked secrets without asking and can send them to any service. Only link secrets to bots you trust.
-For a fixed feed, **Read-only requests** lets you approve a single HTTPS GET instead.
+Team bots can use **Read-only requests** to fetch an approved URL.
 See [Skills and routines](rust/README.md#skills-and-routines) to schedule a bot's own skill or enable a private skill.
 See [Rounds](rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 

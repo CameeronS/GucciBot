@@ -327,6 +327,9 @@ pub async fn grant_destination(
     window: WebviewWindow, bot: String, name: SecretName, url: String, auth: Auth,
 ) -> Result<Vec<Grant>, String> {
     let vault = selected(&window, &bot)?;
+    if !window.state::<Bot>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
+        return Err("For a private bot, link the secret in Settings → Vault.".into());
+    }
     away(move || {
         vault.grant(&bot, name, url, auth)?;
         vault.grants(&bot)

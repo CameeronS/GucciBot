@@ -52,8 +52,8 @@ export function VaultSettings({ bot, team, agents }) {
   const local = agents && agents.runner !== "t3Code";
   const mode = bot.computer ?? agents?.computer;
   const [grants, setGrants] = useState(null), [grantError, setGrantError] = useState("");
-  const [adding, setAdding] = useState(window.demo?.name === "vault-grant");
-  const [expanded, setExpanded] = useState(null);
+  const [showForm, setAdding] = useState(window.demo?.name === "vault-grant");
+  const adding = team && showForm;
   const [names, setNames] = useState(null), [editing, setEditing] = useState(null), [forgetting, setForgetting] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const disabled = busy || editing !== null || adding;
@@ -121,8 +121,8 @@ export function VaultSettings({ bot, team, agents }) {
           ${names?.length > 0 && editing !== "" && add}
         </div>
         ${names?.length > 0 && html`<p class="row about">${bot.away ? `Manage links on ${bot.name}’s home computer.`
-          : team ? "Team bots can only use approved read-only requests. Private links are inactive."
-          : `Link a secret once for ${bot.name}’s chats and Rounds. With Full access, commands can send it to any service without asking.`}</p>`}
+          : team ? "Team bots can only use approved read-only requests."
+          : `Link a secret for ${bot.name}’s chats and Rounds. With Full access, any of ${bot.name}’s commands can send it to a service without asking.`}</p>`}
         ${names === null && !error && html`<div class="row" role="status">Loading secrets…</div>`}
         ${error && editing === null && html`<div class="provider-error" role="alert">
           <span>${error}</span><button class="link" disabled=${disabled} onClick=${() => change(vaultNames)}>Reload</button>
@@ -156,19 +156,16 @@ export function VaultSettings({ bot, team, agents }) {
           : mode === "fullAccess" ? "Ready for chat and Rounds. Ask first rules still apply."
           : "Commands with linked secrets need approval unless you choose Full access."}</p>`}
       </section>
-      ${!bot.away && names?.length > 0 && html`<details class="vault feeds" open=${expanded ?? (adding || team || !!grants?.length || !!grantError)}
-        onToggle=${(event) => {
-          setExpanded(event.currentTarget.open);
-          if (!event.currentTarget.open) setAdding(false);
-        }}>
-        <summary class="vault-head">
-          <h3><${Icon} name="plug" size=${13} />Read-only requests${grants?.length > 0 && html`<span>${grants.length}</span>`}</h3>
-          <${Icon} name="down" size=${12} />
-        </summary>
-        <p class="row about">Let ${bot.name} fetch one exact URL without running a command. Only HTTPS GET is allowed. Redirects are blocked.</p>
-        ${!adding && html`<button class="link" disabled=${busy || editing !== null || !grants}
-          onClick=${() => { setGrantError(""); setAdding(true); }}>Add destination</button>`}
-        ${adding && html`<${GrantForm} bot=${bot} team=${team} names=${names} busy=${busy} error=${grantError}
+      ${!bot.away && ((team && names?.length > 0) || !!grants?.length || !!grantError) && html`<section class="vault feeds">
+        <div class="vault-head">
+          <h3><${Icon} name="plug" size=${13} />${team ? "Read-only requests" : "Previously approved requests"}</h3>
+          ${team && !adding && names?.length > 0 && html`<button class="primary" disabled=${busy || editing !== null || !grants}
+            onClick=${() => { setGrantError(""); setAdding(true); }}>Add destination</button>`}
+        </div>
+        <p class="row about">${team
+          ? `Let ${bot.name} fetch one exact URL without running a command. Only HTTPS GET is allowed. Redirects are blocked.`
+          : "These requests still work independently of linked secrets. Revoking a request stops any Round that depends on it."}</p>
+        ${adding && html`<${GrantForm} bot=${bot} names=${names} busy=${busy} error=${grantError}
           onCancel=${() => { setAdding(false); setGrantError(""); }}
           onGrant=${({ name, url, auth }) => destinations(() => grantDestination(bot.id, name, url, auth))} />`}
         ${!adding && grantError && html`<div class="provider-error" role="alert">
@@ -179,18 +176,20 @@ export function VaultSettings({ bot, team, agents }) {
           <button class="link danger" disabled=${disabled}
             onClick=${() => destinations(() => revokeDestination(bot.id, grant.id))}>Revoke</button>
         </div>`)}
-      </details>`}
+      </section>`}
     </div>
     <div class="vault-info">
       <h4>Stored in ${store}</h4>
-      <p>Only names appear here. Replacing or forgetting a secret removes its links and approved requests for every bot.</p>
-      <h4>Who can use a link?</h4>
-      <p>All skills and commands run by the linked private bot. Unlink it anytime to stop future automatic use.</p>
+      <p>Only names appear here. Replacing or forgetting a secret removes access for all bots.</p>
+      ${team ? html`<h4>Shared responses</h4>
+        <p>Other team members may see what a request returns. Approve only services you trust.</p>`
+        : html`<h4>Who can use a link?</h4>
+        <p>All of the linked bot’s skills can use the secret. Unlink it anytime to stop automatic use.</p>`}
     </div>
     ${forgetting && html`<${Dialog} label=${`Forget ${forgetting}?`} role="alertdialog" onClose=${() => setForgetting(null)}>
       <div class="alert">
         <h4>Forget ${forgetting}?</h4>
-        <p>This removes all bot links and approved requests using it. To use it again, you’ll have to enter it again.</p>
+        <p>All bots will lose access. To use it again, you’ll have to enter it again.</p>
         <button class="push large danger" onClick=${() => { const name = forgetting; setForgetting(null); change(() => forgetSecret(name)); }}>Forget</button>
         <button class="push large" autofocus onClick=${() => setForgetting(null)}>Cancel</button>
       </div>
@@ -212,7 +211,7 @@ function SecretForm({ name, busy, error, onSave, onCancel }) {
         placeholder="Such as GITHUB_TOKEN" aria-invalid=${isWrong} onInput=${(event) => setNewName(event.target.value.toUpperCase())} />
     </label>`}
     ${isWrong && html`<p role="alert">Start with a letter. Use up to 64 capital letters, digits or underscores.</p>`}
-    ${name && html`<p>Replacing this secret removes its links and approved requests for all bots.</p>`}
+    ${name && html`<p>Replacing this secret removes access for all bots.</p>`}
     <label class="entry">${name == null ? "Value" : `New value for ${name}`}
       <input ref=${value} type="password" autocomplete="off" spellcheck="false" disabled=${busy}
         onInput=${(event) => setHasValue(!!event.target.value)} />
@@ -248,7 +247,7 @@ function urlProblem(url) {
   }
 }
 
-function GrantForm({ bot, team, names, busy, error, onCancel, onGrant }) {
+function GrantForm({ bot, names, busy, error, onCancel, onGrant }) {
   const [name, setName] = useState(names[0]), [auth, setAuth] = useState("bearer");
   const [url, setUrl] = useState(window.demo?.name === "vault-grant" ? "https://api.github.com/repos/example/mobile/issues" : "");
   const [review, setReview] = useState(null);
@@ -280,7 +279,7 @@ function GrantForm({ bot, team, names, busy, error, onCancel, onGrant }) {
         <h3>Always allow ${bot.name}?</h3>
         <${Destination} grant=${review} />
         <p>Only approve a destination you trust. It will receive this secret on every request. Redirects are blocked.</p>
-        <p>${bot.name} can repeat this exact request in chat and Rounds without asking until you revoke access.${team && " The response may be shared with the team."}</p>
+        <p>${bot.name} can repeat this exact request in chat and Rounds without asking until you revoke access. The response may be shared with the team.</p>
         <div>
           <button type="button" class="push" autofocus onClick=${() => setReview(null)}>Cancel</button>
           <button type="button" class="primary" onClick=${() => { setReview(null); onGrant(review); }}>Always allow</button>

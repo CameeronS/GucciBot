@@ -1027,10 +1027,6 @@ main:has(> .settings) { max-width: none; }
 .vault-linked .connected { gap: 4px; font-weight: 600; }
 .vault-secret .primary { max-width: 100%; white-space: normal; margin: 0 0 5px auto; }
 .vault-hint { font-size: 12px; color: var(--quiet); border-top: 1px solid var(--rule); padding: 12px 0; line-height: 18px; }
-.feeds summary { list-style: none; cursor: pointer; justify-content: space-between; }
-.feeds summary::-webkit-details-marker { display: none; }
-.feeds[open] summary > .icon { transform: rotate(180deg); }
-.feeds > .link { margin: 0 0 8px; }
 .vault code { flex: 1; font-size: 13px; font-weight: 550; line-height: 19px; }
 .vault .link { min-height: 30px; flex: none; }
 .vault .link.danger { margin: 0; }

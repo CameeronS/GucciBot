@@ -30,6 +30,7 @@ function cadence({ minutes, weekday }) {
 
 export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClose }) {
   const { id, rounds = [], away } = bot;
+  const team = view.groups.some((group) => group.id === bot.group && group.isTeam);
   const running = (round) => view.runningRounds?.includes(round.id);
   const close = useRef();
   useLayoutEffect(() => { if (!suspended) close.current.focus({ preventScroll: true }); }, [suspended]);
@@ -50,7 +51,7 @@ export function Rounds({ view, bot, open, suspended, onSettings, onVault, onClos
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
       busy=${running(round)} id=${id} away=${away} edit=${() => show({ edit: round.id })} />`)}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} inherited=${bot.computer ?? view.agents?.computer} id=${id} round=${selected} agents=${view.agents}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} team=${team} suspended=${suspended} onSettings=${onSettings} onVault=${onVault} inherited=${bot.computer ?? view.agents?.computer} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -96,7 +97,7 @@ function RoundCard({ round, id, agents, busy, away, edit }) {
   </article>`;
 }
 
-function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings, onVault, onClose }) {
+function RoundDialog({ team, inherited, id, round, agents, busy, suspended, onSettings, onVault, onClose }) {
   const runner = taskRunners[agents?.runner];
   const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
@@ -105,7 +106,9 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
   const [access, setAccess] = useState(round?.access ?? defaultAccess);
   const [threads, setThreads] = useState(round?.threads ?? "none");
-  const [useVault, setUseVault] = useState(!!round?.vault);
+  const [fetchRequest, setUseVault] = useState(!!round?.vault);
+  const canFetch = team || !!round?.vault;
+  const useVault = canFetch && fetchRequest;
   const [destination, setDestination] = useState(round?.vault ?? null);
   const [available, setAvailable] = useState(null);
   const [vaultError, setVaultError] = useState("");
@@ -198,23 +201,25 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
                 onChange=${(event) => updateAccess({ skipApproval: event.target.checked })} />Stop if approval is needed</label>
               <small>Otherwise, the run waits up to an hour for you.</small>
             </div>`}
-            <div class="round-vault">
+            ${canFetch && html`<div class="round-vault">
               <label class="round-consent"><input type="checkbox" checked=${useVault}
                 onChange=${(event) => setUseVault(event.target.checked)} />Fetch an approved URL before each run</label>
               ${useVault && html`<div class="round-field">
                 ${vaultError ? html`<small role="alert">${vaultError}</small>` : available === null ? html`<small>Opening Vault…</small>`
                   : html`
                     ${destination && !selected && html`<small class="round-error" role="alert">This destination is no longer approved.</small>`}
-                    ${available.length === 0 && html`<small>Approve a destination for this bot in Settings → Vault first.</small>`}
-                    ${available.map((grant) => html`<label class="round-consent" key=${grant.id}>
+                    ${!team && !selected && html`<small>Turn off this request to save the Round. Skills can use linked secrets directly.</small>`}
+                    ${team && available.length === 0 && html`<small>Approve a destination for this bot in Settings → Vault first.</small>`}
+                    ${!team && selected && html`<${Destination} grant=${selected} />`}
+                    ${team && available.map((grant) => html`<label class="round-consent" key=${grant.id}>
                       <input type="radio" name="destination" checked=${grant === selected} onChange=${() => setDestination(grant)} />
                       <${Destination} grant=${grant} />
                     </label>`)}
                     ${selected && html`<small>Before each run, the bot gets the response from this exact URL. Redirects are blocked.</small>`}
                   `}
-                ${onVault && html`<button type="button" class="link" onClick=${onVault}>Manage destinations in Vault</button>`}
+                ${team && onVault && html`<button type="button" class="link" onClick=${onVault}>Manage destinations in Vault</button>`}
               </div>`}
-            </div>
+            </div>`}
             <label class="round-field">T3 Code threads<span class="round-choice"><select value=${threads} onChange=${field(setThreads)}>
               ${Object.entries(threadAccess).map(([key, { name }]) => html`<option value=${key}>${name}</option>`)}
             </select><${Icon} name="down" size=${10} /></span></label>
@@ -223,7 +228,7 @@ function RoundDialog({ inherited, id, round, agents, busy, suspended, onSettings
         </details>
         ${!validFolder && html`<small class="round-error advanced-error" role="alert">Check the starting folder in Advanced settings.</small>`}
         ${useVault && vaultError && html`<small class="round-error advanced-error" role="alert">${vaultError}</small>`}
-        ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">Select a Vault destination in Advanced settings.</small>`}
+        ${useVault && available && !selected && html`<small class="round-error advanced-error" role="alert">${team ? "Select a Vault destination in Advanced settings." : "Turn off the unavailable request in Advanced settings."}</small>`}
         ${runner ? html`<div class="round-summary" id="round-summary">
           <div>Runs automatically with <strong>${runner}</strong> · ${computerName(mode)}${!access.computer && " (from bot)"}</div>
           ${mode === "fullAccess" && html`<strong class="round-risk">Commands can use linked secrets and change or delete files without asking.</strong>`}

@@ -278,13 +278,14 @@ again: no command gives one back.
   Ask first rules and publishing checks still apply. Other modes require approval or block commands.
 - Rounds only see linked names. In private chat, unlinked secrets require **Allow once** for each command.
   **Unlink** stops future automatic uses. Replacing or forgetting the secret removes all links.
-- For a fixed feed, open the bot on its home computer and choose **Settings → Vault → Read-only requests → Add destination**.
+- For a fixed feed, open a team bot on its home computer and choose **Settings → Vault → Read-only requests → Add destination**.
   Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
   any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
   Choose **Review access**, check the bot, secret, header and address, then choose **Always allow**.
 - That bot can now repeat this exact GET in chat and Rounds. The app builds the request itself, ignores proxy
   settings and refuses redirects. Other addresses, headers and bots need separate approval. **Revoke** stops
-  future uses. Replacing or forgetting the secret revokes its destinations for all bots.
+  future uses. Private bots can still use previously approved requests. Revoke them in **Settings → Vault**.
+  Replacing or forgetting the secret revokes its destinations for all bots.
 - A team bot can use only its approved destinations. It can't browse other secrets, request a secret card or
   run a command with a Vault secret. Team members may learn what the service returned. Only approve a service
   you trust with the credential and a response you're comfortable sharing with the bot and its provider.
@@ -344,7 +345,8 @@ skill, Git and any tools the task requires. Opening a PR uses the runner’s exi
 permissions. A Round works directly and cannot delegate to parallel reviewers. Check its report for any
 steps it couldn’t complete.
 
-Skills can use the bot’s linked secrets directly. For a separate read before the task, open
+Private bots use linked secrets directly. Existing Rounds keep their approved requests until you turn them off.
+For a team bot to fetch data before the task, open
 **Advanced settings → Fetch an approved URL before each run** and select an approved destination. GucciBot fetches it
 before starting the task and passes the redacted response to the bot. A changed or revoked destination,
 a redirect or a request that needs further approval pauses the Round.

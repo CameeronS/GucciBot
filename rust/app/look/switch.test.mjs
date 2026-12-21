@@ -142,11 +142,24 @@ function drive(steps, activity) {
           await settle();
         }
         const button = document.querySelector(".round-actions .default");
+        const requests = !!document.querySelector(".round-vault");
         button.click();
         const saved = actions.find((a) => a.name === "saveRound")?.data;
-        return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, access: saved?.access };
+        return { label: button.textContent, task: saved?.source.task, consent: saved?.consent, access: saved?.access, requests };
       }
       const advanced = await wait(".round-advanced summary");
+      if (window.demo.grants) {
+        advanced.click();
+        await wait(".round-vault .destination");
+        const canAdd = !!document.querySelector(".round-vault .link, .round-vault [type=radio]");
+        if (window.demo.disableRequest) {
+          document.querySelector(".round-vault [type=checkbox]").click();
+          await settle();
+        }
+        document.querySelector(".round-actions .default").click();
+        const saved = actions.find((a) => a.name === "saveRound")?.data;
+        return { canAdd, vault: saved?.vault === null ? null : saved?.vault?.id };
+      }
       const mode = await wait(".task-access select");
       const cadence = document.querySelector(".round-interval small").innerText;
       const collapsed = !document.querySelector("dialog").innerText.includes("Starting folder");
@@ -178,6 +191,7 @@ function drive(steps, activity) {
         moving: row.querySelector(".face").getAnimations({ subtree: true }).length > 0,
       }));
     }
+    if (window.demo.name === "vault-existing") await wait(".feeds .destination + button");
     for (const selector of steps) {
       (await wait(selector)).click();
       await settle();
@@ -201,7 +215,13 @@ function drive(steps, activity) {
       return {
         label: document.querySelector(".vault-linked span, .vault-secret .primary")?.textContent.trim(),
         linked: window.demo.links?.[window.demo.view.current] ?? [],
-        advanced: document.querySelector(".feeds").open,
+        requests: !!document.querySelector(".feeds"),
+      };
+    }
+    if (window.demo.name === "vault-existing") {
+      return {
+        canAdd: !!document.querySelector(".feeds .primary, .feeds form"),
+        canRevoke: !!document.querySelector(".feeds .destination + button"),
       };
     }
     if (window.demo.name === "vault-grant") {
@@ -246,10 +266,13 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
-      if (open === "vault-link") {
+      if (open === "vault-link" || open === "vault-existing") {
         Object.assign(demo, { name: open, open: "vault", vault: ["NEWS_BOT_TOKEN"], grants: [], view: structuredClone(view) });
         demo.view.agents.runner = "codex";
         demo.view.agents.computer = "fullAccess";
+        if (open === "vault-existing") {
+          demo.grants.push({ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" });
+        }
       }
       if (open === "skills") {
         demo.name = "skills";
@@ -266,6 +289,11 @@ before(async () => {
         const bot = demo.view.bots.find((bot) => bot.id === view.current);
         bot.rounds = [{ id: "sample", name: "Check disk", source: { task: "Check disk space" }, runner: "Codex",
           next: 10000, minutes: 10080, weekday: "Sunday", access: { computer: "neverAllow", folder: null, skipApproval: false, publish: false } }];
+        if (open.request) {
+          demo.grants = [{ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" }];
+          bot.rounds[0].vault = demo.grants[0];
+          demo.disableRequest = open.request === "disable";
+        }
       }
       if (open?.live) {
         demo.name = "live";
@@ -284,6 +312,11 @@ before(async () => {
           { run: "r", id: "1", tool: "command", status: "failed" },
           { run: "r", id: "2", tool: "edit", status: "running" },
         ] } });
+      }
+      if (open === "vault" || open?.team) {
+        demo.view ??= structuredClone(view);
+        demo.view.groups.push({ id: "team", name: "News", isTeam: true });
+        for (const bot of demo.view.bots) bot.group = "team";
       }
       if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
       if (activity) {
@@ -404,12 +437,18 @@ for (const width of [400, 640, 1180]) {
 test("linking a saved secret to a bot takes one click and no URL", { skip }, async () => {
   const steps = [".vault-secret .primary"];
   const inspect = () => run({ open: "vault-link", steps, width: 400 });
-  assert.deepEqual(await inspect(), { label: "Linked to Potato", linked: ["NEWS_BOT_TOKEN"], advanced: false });
+  assert.deepEqual(await inspect(), { label: "Linked to Potato", linked: ["NEWS_BOT_TOKEN"], requests: false });
   steps.push(".vault-linked button");
-  assert.deepEqual(await inspect(), { label: "Link to Potato", linked: [], advanced: false });
+  assert.deepEqual(await inspect(), { label: "Link to Potato", linked: [], requests: false });
 });
 
-test("reviewing a Vault destination grants nothing until confirmed and the user can revoke it", { skip }, async () => {
+test("a private bot can revoke a previous request without seeing the URL setup form", { skip }, async () => {
+  const inspect = (steps) => run({ open: "vault-existing", steps });
+  assert.deepEqual(await inspect([]), { canAdd: false, canRevoke: true });
+  assert.deepEqual(await inspect([".feeds .destination + button"]), { canAdd: false, canRevoke: false });
+});
+
+test("reviewing a team bot’s Vault destination grants nothing until confirmed and the user can revoke it", { skip }, async () => {
   const steps = [".vault form .primary"];
   const inspect = () => run({ open: "vault", steps, width: 400 });
   assert.deepEqual(await inspect(), { review: "Always allow Potato?", approved: [] });
@@ -470,9 +509,19 @@ test("Rules shows Round reports and can set or clear a bot override", { skip }, 
 
 test("Schedule Round confirms the runner and inherits bot permissions without opening Advanced", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundAdd" } }), {
-    label: "Schedule Round", task: "/nyhetskollen", consent: "Codex",
+    label: "Schedule Round", task: "/nyhetskollen", consent: "Codex", requests: false,
     access: { computer: null, folder: null, publish: false, skipApproval: false },
   });
+});
+
+test("team Rounds can still fetch an approved URL", { skip }, async () => {
+  assert.equal((await run({ open: { permissions: "roundAdd", team: true } })).requests, true);
+});
+
+test("existing private Rounds keep their approved request until the user turns it off", { skip }, async () => {
+  const edit = (request) => run({ open: { permissions: "roundEdit", request } });
+  assert.deepEqual(await edit("keep"), { canAdd: false, vault: "feed" });
+  assert.deepEqual(await edit("disable"), { canAdd: false, vault: null });
 });
 
 test("editing Round permissions preserves access when advanced settings close", { skip }, async () => {

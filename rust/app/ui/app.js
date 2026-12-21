@@ -109,7 +109,7 @@ export const setVaultLink = async (bot, name, linked) => {
 export const vaultGrants = async (bot) => {
   if (tauri) return ask("vault_grants", { bot });
   if (bot !== window.demo.view.current) return [];
-  return window.demo.grants ??= window.demo.vault?.includes("GITHUB_TOKEN")
+  return window.demo.grants ??= ["round-vault", "round-list"].includes(window.demo.name)
     ? [{ id: "news", name: "GITHUB_TOKEN", url: "https://api.github.com/repos/example/mobile/releases/latest", auth: "bearer" }] : [];
 };
 export const grantDestination = async (bot, name, url, auth) => {

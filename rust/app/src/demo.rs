@@ -428,7 +428,11 @@ pub fn shots() -> Vec<Shot> {
         line(false, "SQLite it is. I’ll add it with a first migration for the notes table."),
     ]);
     shot("question-answered", "main", USUAL, true, None, potato(rules(), answered));
-    shot("vault-grant", "main", (820, 940), true, Some("vault"), chat());
+    let mut team_vault = chat();
+    let owner = team_vault.roster.current().id.clone();
+    let chef = team_vault.roster.named("Chef").unwrap().id.clone();
+    team_vault.roster.team_up(&chef, &owner);
+    shot("vault-grant", "main", (820, 940), true, Some("vault"), team_vault);
     shot("vault", "main", (820, 800), false, Some("vault"), chat());
     shot("vault-light", "main", USUAL, true, Some("vault"), chat());
     #[cfg(feature = "direct")]
