@@ -65,6 +65,7 @@ const CONVERSATION_HEADING: &str = "Another bot's conversation";
 const UNDELIVERED_HEADING: &str = "Order not carried out";
 const VAULT_HEADING: &str = "From the Vault";
 const QUESTION_HEADING: &str = "The user's answer";
+const ARCHIVE_HEADING: &str = "Archived chat excerpts";
 const EARLIER_HEADING: &str = "Earlier in this conversation";
 const VOICE_NOTE: &str = "(Spoken by the user. GucciBot wrote it down and passed it on, so a word may be wrong.)";
 const WAKE_UP: &str = "(The user just started talking. Reply with only: ok)";
@@ -278,6 +279,7 @@ pub struct Context<'a> {
     /// A line for each other bot with something the user hasn't seen yet.
     pub waiting: &'a [String],
     pub rounds: &'a [String],
+    pub archive: Option<&'a str>,
     pub interruption: Option<Interruption>,
 }
 
@@ -963,6 +965,9 @@ impl Brain {
                     context.rounds.join("\n\n")
                 ),
             );
+        }
+        if let Some(archive) = context.archive {
+            add(ARCHIVE_HEADING, archive);
         }
         if !context.undelivered.is_empty() {
             add(UNDELIVERED_HEADING, &context.undelivered.join("\n"));
@@ -1724,6 +1729,15 @@ pub(crate) fn user_words(message: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
+pub(crate) fn strip_archive(message: &mut String) {
+    let heading = format!("\n\n[{ARCHIVE_HEADING}]\n");
+    if let Some(start) = message.rfind(&heading) {
+        let body = start + heading.len();
+        let end = message[body..].find("\n\n").map_or(message.len(), |offset| body + offset);
+        message.replace_range(start..end, "");
+    }
+}
+
 fn said(message: &str) -> &str {
     if [NEWS_HEADING, ANSWER_HEADING, CONVERSATION_HEADING, UNDELIVERED_HEADING, VAULT_HEADING, QUESTION_HEADING]
         .iter()
@@ -1746,6 +1760,7 @@ fn said(message: &str) -> &str {
         CUT_IN_HEADING,
         UNDELIVERED_HEADING,
         RULES_HEADING,
+        ARCHIVE_HEADING,
         EARLIER_HEADING,
     ]
     .into_iter()
@@ -1914,6 +1929,13 @@ mod tests {
         assert_eq!([recent.get("a", 0).len(), recent.get("b", 0).len()], [1, 1]);
         recent.add("c", &[image(1)]);
         assert_eq!([recent.get("a", 0).len(), recent.get("b", 0).len(), recent.get("c", 0).len()], [1, 0, 1]);
+    }
+
+    #[test]
+    fn saving_a_lookup_keeps_its_attachment_count() {
+        let mut text = format!("Question{TYPED_MARKER} details\n\n[{ARCHIVE_HEADING}]\nBackground\nquoted text{IMAGE_MARKER}2");
+        strip_archive(&mut text);
+        assert_eq!(text, format!("Question{TYPED_MARKER} details{IMAGE_MARKER}2"));
     }
 
     #[test]

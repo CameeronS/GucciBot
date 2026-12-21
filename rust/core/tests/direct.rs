@@ -761,6 +761,29 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
 }
 
 #[tokio::test]
+async fn deleting_an_archive_reopens_the_agent_with_only_the_surviving_chat() {
+    let mut setup = Setup::usual();
+    let thread = setup.start("keep this request\n\n[Archived chat excerpts]\nsecret excerpt").await.unwrap().thread_id;
+    let mut old = setup.program().await;
+    let Command::Say { text, .. } = old.next().await else { panic!() };
+    assert!(text.contains("secret excerpt"));
+    old.says(Happening::Began);
+    old.text("1", "keep this reply");
+    old.says(Happening::Finished(Ending::Completed));
+    until(&setup.direct, &thread, |s| s.thread.status == "completed").await;
+    setup.direct.invalidate_session(&setup.project).unwrap();
+
+    let again = setup.restarted();
+    again.send(&chat(&thread), "continue", Mode::Queue, &[]).await.unwrap();
+    let mut fresh = setup.program().await;
+    assert!(!fresh.opening.is_resuming);
+    assert_ne!(fresh.opening.conversation, old.opening.conversation);
+    let Command::Say { text, .. } = fresh.next().await else { panic!() };
+    assert!(text.contains("keep this request") && text.contains("keep this reply") && text.ends_with("continue"), "{text}");
+    assert!(!text.contains("secret excerpt"));
+}
+
+#[tokio::test]
 async fn handoff_survives_a_restart_and_an_open_failure_until_the_turn_begins() {
     let mut setup = Setup::usual();
     let other = BrainModel { provider: "codex".into(), ..model("sol") };

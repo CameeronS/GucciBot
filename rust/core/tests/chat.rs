@@ -339,6 +339,7 @@ async fn everything_that_goes_along_with_the_users_words() {
         undelivered: &["(tell gone): no such thread.".into(), "(send Bob): no such bot.".into()],
         waiting: &[],
         rounds: &[],
+        archive: None,
         interruption: Some(Interruption::TalkedOver { heard: "I'll start".into() }),
     };
     bot(&server).ask("Go on", &Input::Typed(vec![image("one")]), context, |_| ()).await.unwrap();
