@@ -290,6 +290,7 @@ impl Bot {
 
         let environments = saved.environments.unwrap_or_default();
         view.environments = environments.iter().map(Environment::summary).collect();
+        view.connect_url = saved.connect_url.clone();
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
         let bot = Self { shown: Arc::new(Shown::new(view.clone(), icons)), jobs };
         let (shown, later) = (bot.shown.clone(), bot.jobs.downgrade());
@@ -1437,6 +1438,7 @@ impl Bots {
             Act::LinkEnvironment { name, url, secret, code } => self.link_environment(name, url, secret, code),
             Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
             Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
+            Act::SetConnectUrl { url } => self.set_connect_url(url),
             #[cfg(feature = "direct")]
             Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]

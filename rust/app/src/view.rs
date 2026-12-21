@@ -434,6 +434,8 @@ pub struct View {
     pub environments: Vec<EnvironmentSummary>,
     /// Active pairing code shown while pairing this machine.
     pub pairing: Option<PairCode>,
+    /// Optional Connect directory Worker URL for 6-character pairing.
+    pub connect_url: Option<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
@@ -525,6 +527,7 @@ impl View {
             remote_bots: vec![],
             environments: vec![],
             pairing: None,
+            connect_url: None,
             round_history: Vec::new(),
             running_rounds: Default::default(),
             round_activity: BTreeMap::new(),
@@ -841,7 +844,7 @@ impl Serialize for View {
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 55 } else { 52 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 56 } else { 53 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -900,6 +903,7 @@ impl Serialize for View {
         view.serialize_field("question", &self.question)?;
         view.serialize_field("environments", &self.environments)?;
         view.serialize_field("pairing", &self.pairing)?;
+        view.serialize_field("connectUrl", &self.connect_url)?;
         view.end()
     }
 }
@@ -1164,6 +1168,10 @@ pub enum Act {
     SetBotHome {
         bot: String,
         environment: Option<String>,
+    },
+    SetConnectUrl {
+        #[serde(default)]
+        url: Option<String>,
     },
     #[cfg(feature = "direct")]
     RunWith {

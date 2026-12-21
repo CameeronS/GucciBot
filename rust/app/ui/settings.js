@@ -171,8 +171,15 @@ function Environments({ view }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [connectUrl, setConnectUrl] = useState(view.connectUrl ?? "");
+  useEffect(() => setConnectUrl(view.connectUrl ?? ""), [view.connectUrl]);
   const environments = view.environments ?? [];
   const pairing = view.pairing ?? null;
+  const connectDirty = connectUrl.trim().replace(/\/+$/, "") !== (view.connectUrl ?? "");
+  const saveConnectUrl = (event) => {
+    event.preventDefault();
+    act("setConnectUrl", { url: connectUrl.trim() || null });
+  };
   const expiryLabel = pairing?.expiresAt
     ? `Expires at ${new Date(pairing.expiresAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
     : "Expires in 5 minutes";
@@ -221,6 +228,14 @@ function Environments({ view }) {
           </div>
           <button class="link danger" onClick=${() => act("unlinkEnvironment", { id: env.id })}>Unlink</button>
         </div>`)}
+      <form class="row env-connect-row" autocomplete="off" onSubmit=${saveConnectUrl}>
+        <label class="entry">Connect server
+          <input name="connectUrl" value=${connectUrl} autocomplete="off" spellcheck="false"
+            placeholder="https://guccibot-connect.your-subdomain.workers.dev"
+            onInput=${(event) => setConnectUrl(event.target.value)} />
+        </label>
+        <button class="push" disabled=${!connectDirty}>Save</button>
+      </form>
       <div class="row env-actions">
         <button class="push" onClick=${() => act("createPairingCode")}>Pair this machine</button>
         <button class="push" onClick=${() => setLinking(!linking)}>${linking ? "Cancel" : "Link machine"}</button>

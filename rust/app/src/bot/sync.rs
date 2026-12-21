@@ -232,6 +232,17 @@ impl Bots {
         self.sync_wanted.notify_one();
     }
 
+    pub(super) fn set_connect_url(&self, url: Option<String>) {
+        let normalized = url.map(|value| value.trim().trim_end_matches('/').to_string()).filter(|value| !value.is_empty());
+        {
+            let state = &mut *self.change();
+            state.connect_url = normalized.clone();
+            state.view.connect_url = normalized;
+            state.view.problem = None;
+        }
+        self.save();
+    }
+
     fn ensure_env_listeners(self: &Rc<Self>) {
         let missing: Vec<Environment> = {
             let state = self.now();
