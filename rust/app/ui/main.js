@@ -1,4 +1,6 @@
 // The main window: the bots in the sidebar, the conversation and the message being written.
+import { createStickToBottom } from "./vendor/ui-sdk.js";
+import "./tooltips.js";
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, answerQuestion, checkUpdate, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
@@ -8,6 +10,7 @@ import { ChatHistory } from "./history.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
+import { Palette, PaletteButton } from "./palette.js";
 import { Activity, tools, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, Markdown } from "./markdown.js";
 import { Proposal, Rules, RulesButton } from "./rules.js";
@@ -39,6 +42,7 @@ function Main({ view: now, open }) {
   const [appearance, setAppearance] = useState(() => open === "newBot" ? nextAppearance(view.bots) : null);
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
+  const [palette, setPalette] = useState(false);
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds" : ["rules", "ruleCopy"].includes(open) ? "rules" : null);
   const [settingsPage, setSettings] = useState(["settings", "profile", "vault"].includes(open) ? open : null);
   const settings = settingsPage !== null;
@@ -77,6 +81,35 @@ function Main({ view: now, open }) {
   };
   const canAttach = !caller && !isBroken && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
+  const commands = () => {
+    const items = [
+      { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
+      { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job", hint: (caller || bot).name, run: () => setSettings("profile") },
+      { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => setSettings("vault") },
+    ];
+    // Settings can cover an unfinished editor without unmounting it.
+    if (isMaking || (settings && panel) || document.querySelector(".add-rule input")?.value) return items;
+    const show = (name) => {
+      if (settings) closePanel();
+      setPanel(name);
+    };
+    items.push(
+      { id: "rules", label: "Rules", icon: "rules", keywords: "instructions,permissions", hint: bot.name, run: () => show("rules") },
+      { id: "rounds", label: "Rounds", icon: "rounds", keywords: "schedule,tasks", hint: bot.name, run: () => show("rounds") },
+    );
+    if (view.isUsable) {
+      items.unshift({ id: "newBot", label: "New Bot", icon: "plus", keywords: "create,add", hint: isMac ? "⇧⌘N" : "Ctrl+Shift+N", run: make });
+      for (const other of view.bots) {
+        items.push({ id: `bot-${other.id}`, label: other.name, bot: other, keywords: "switch bot,chat",
+          hint: other.id === view.current ? "Current" : other.job, run: () => {
+            showChat();
+            act("switchTo", { id: other.id });
+          } });
+      }
+    }
+    return items;
+  };
+
   useEffect(() => {
     const change = () => setCompact(narrow.matches);
     narrow.addEventListener("change", change);
@@ -87,6 +120,7 @@ function Main({ view: now, open }) {
 
   const fromMenu = useRef();
   fromMenu.current = (name) => {
+    setPalette(false);
     if (name === "settings") showSettings();
     if (name === "newBot" && view.isUsable) make();
     if (name === "chat" && settings) closePanel();
@@ -115,7 +149,11 @@ function Main({ view: now, open }) {
       }
       if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === "n" && event.shiftKey) view.isUsable && make();
+      if (key === "k" && !event.shiftKey) {
+        if (settings && [...document.querySelectorAll(".credentials input")].some((input) => input.value)) return;
+        setPalette(true);
+      }
+      else if (key === "n" && event.shiftKey) view.isUsable && make();
       else if (settings) return;
       else if (!isMaking && key === "o") canAttach && pickImages();
       else if (key === ",") showSettings();
@@ -132,7 +170,8 @@ function Main({ view: now, open }) {
       <${FaceLight} />
       ${showsSidebar && html`<${Sidebar} view=${shown} creating=${isMaking && !settings} settings=${settings} onSettings=${settings ? closePanel : showSettings} onMake=${make} onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${shown} bot=${settings && caller ? caller : bot} caller=${settings ? null : caller} compact=${compact} open=${open} appearance=${settings ? null : appearance} alert=${showsSidebar ? null : othersAlert(shown)}
-          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)} />
+          onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${() => setPalette(true)}
+          panel=${active} onPanel=${(name) => active === name ? closePanel() : name === "settings" ? showSettings() : setPanel(name)} />
       ${!showsSidebar && html`<${UpdateButton} />`}
       <main>
         <div class="conversation" inert=${isMaking || !!active}>
@@ -168,9 +207,10 @@ function Main({ view: now, open }) {
             : panel === "rounds" && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${view} bot=${bot} open=${open}
                 suspended=${settings} onSettings=${showSettings} onVault=${!caller && (() => setSettings("vault"))} onClose=${closePanel} />`}
         </div>
-        ${settings && html`<${Settings} view=${now} open=${settingsPage} speech=${speech} onClose=${closePanel} />`}
+        ${settings && html`<${Settings} view=${now} page=${settingsPage} setPage=${setSettings} speech=${speech} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
+      ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}
     </div>`;
 }
 
@@ -203,7 +243,7 @@ function UpdateButton({ sidebar }) {
 
 /** `alert` is what the hidden bots have for the user, shown on the button that brings them back. `caller` is the bot on
  * the line while the window shows another one. */
-function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, panel, onPanel }) {
+function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, onPalette, panel, onPanel }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
   const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
@@ -238,6 +278,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       </div>
       ${panel === "settings" ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
         : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
+        <${PaletteButton} onClick=${onPalette} />
         ${!caller && html`<${ChatHistory} key=${JSON.stringify([bot.id, bot.thread])} view=${view} bot=${bot} />`}
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
         <${RulesButton} rounds bot=${bot} compact=${compact} isOpen=${panel === "rounds"} onClick=${() => onPanel("rounds")} />
@@ -293,57 +334,24 @@ function Welcome({ view, bot, isBroken }) {
   </div>`;
 }
 
-function readingPosition(node) {
-  const rows = node.firstElementChild.children, top = node.scrollTop;
-  let first = 0, last = rows.length - 1;
-  while (first < last) {
-    const middle = Math.floor((first + last) / 2), row = rows[middle];
-    if (row.offsetTop + row.offsetHeight <= top) first = middle + 1;
-    else last = middle;
-  }
-  const line = rows[first]?.matches(".earlier") ? rows[first + 1] : rows[first];
-  return line && { line, offset: line.offsetTop - top };
-}
-
 function Transcript({ view, bot, working, rounds }) {
-  const place = useRef(), anchor = useRef(null), top = useRef(0);
-  const [away, setAway] = useState(false);
-  const scroll = () => {
-    const node = place.current, at = anchor.current;
-    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 12;
-    if (atEnd && (!at || node.scrollHeight > node.clientHeight)) anchor.current = null;
-    else if (!at?.line.isConnected || at.line.offsetTop - node.scrollTop !== at.offset) anchor.current = readingPosition(node);
-    setAway(!atEnd);
-    top.current = node.scrollTop;
-  };
-  // The event for what `follow` did comes late. If the chat or a card below it grew meanwhile, it would pass for the user leaving the end.
-  const scrolled = () => place.current.scrollTop !== top.current && scroll();
-  const follow = () => {
-    const node = place.current, at = anchor.current;
-    if (!at) node.scrollTop = node.scrollHeight;
-    else if (at.line.isConnected) node.scrollTop = at.line.offsetTop - at.offset;
-    scroll();
-  };
-  useLayoutEffect(follow, [view.lines]);
-  // Pictures and the size of the window change the height too.
+  const place = useRef();
+  const [stick] = useState(() => createStickToBottom({ threshold: 12 }));
+  const [position, setPosition] = useState(stick.get());
   useLayoutEffect(() => {
-    const watcher = new ResizeObserver(follow);
-    watcher.observe(place.current);
-    watcher.observe(place.current.firstElementChild);
-    return () => watcher.disconnect();
-  }, []);
-  const latest = () => {
-    anchor.current = null;
-    follow();
-  };
-  const pause = () => { anchor.current = readingPosition(place.current); };
+    const unsubscribe = stick.subscribe(() => setPosition(stick.get()));
+    const disconnect = stick.connect(place.current);
+    return () => { unsubscribe(); disconnect(); };
+  }, [stick]);
+  const latest = () => stick.scrollToBottom({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  const pause = () => stick.release();
 
-  return html`<div class="timeline"><div class="transcript" ref=${place} onScroll=${scrolled} tabindex="-1">
+  return html`<div class="timeline"><div class="transcript" ref=${place} tabindex="0" aria-label="Conversation">
     <div role="log">
       ${view.earlier && html`<button class="link earlier" disabled=${view.earlier === "loading"} onClick=${() => { pause(); act("loadEarlier", { id: bot.id }); }}>
         ${view.earlier === "loading" ? "Loading…" : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
       </button>`}
-      ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]?.kind.type} pause=${pause} bot=${bot} bots=${view.bots} />`)}
+      ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]} pause=${pause} bot=${bot} bots=${view.bots} />`)}
       ${working && html`<${Working} bot=${bot} label=${view.currentStep || "Working…"} />`}
       ${rounds.map((round) => {
         const steps = view.roundActivity?.[round.id] ?? [];
@@ -352,22 +360,22 @@ function Transcript({ view, bot, working, rounds }) {
           || view.secret?.bot === bot.id
           || view.agents?.approvals?.some((approval) =>
             approval.title === bot.name || (round.thread && approval.thread === round.thread));
-        const stepLabel = needsAttention ? "Waiting for your response"
-          : current ? tools[current.tool] : "Running…";
-        return html`<div class=${`round-run-card live ${needsAttention ? "needs-attention" : ""}`} key=${round.id} role="status">
-          <div class="round-run-head">
-            <${Icon} name=${round.source?.task ? "task" : "rounds"} size=${12} />
-            <strong>${round.name}</strong>
-            ${round.runIn === "thread" && html`<span class="round-run-meta">Background thread</span>`}
-            <span class=${`round-pill ${needsAttention ? "attention" : "running"}`}>${needsAttention ? "Needs attention" : "Running"}</span>
+        return html`<div key=${round.id} class=${needsAttention ? "round-run needs-attention" : "round-run"}>
+          <div class="working" role="status">
+            <${Face} bot=${bot} size=${29} still lit />
+            <div>
+              <div class="run-owner">${bot.name} <${Icon} name="rounds" size=${14} />${needsAttention ? "Needs attention" : "Running round"}</div>
+              <strong>${round.name}</strong>
+              ${round.runIn === "thread" && html`<span class="current-tool">Background thread</span>`}
+              ${needsAttention ? html`<span class="current-tool">Waiting for your response</span>` : current && html`<span class="current-tool">${tools[current.tool] ?? tools.tool}</span>`}
+            </div>
           </div>
-          <div class="round-run-step">${stepLabel}</div>
           ${steps.length > 0 && html`<${Activity} steps=${steps} pause=${pause} />`}
         </div>`;
       })}
     </div>
     </div>
-    ${away && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />Jump to latest</button>`}
+    ${!position.atBottom && html`<button class="latest" onClick=${latest}><${Icon} name="down" size=${16} />${position.unseen ? "New messages" : "Jump to latest"}</button>`}
   </div>`;
 }
 
@@ -386,62 +394,54 @@ function Fold({ children, pause }) {
     ${tall && html`<button class="more" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>${open ? "Show less" : "Show more"}</button>`}`;
 }
 
-function parseRoundNotice(type, name) {
-  if (type !== "news" || !name) return null;
-  if (name.startsWith("Round failed · ")) {
-    return { title: name.slice("Round failed · ".length), status: "failed", label: "Failed" };
-  }
-  if (name.startsWith("Round · ")) {
-    return { title: name.slice("Round · ".length), status: "completed", label: "Completed" };
-  }
-  return null;
-}
-
 function Line({ line, previous, pause, bot, bots }) {
   const [open, setOpen] = useState(false);
   const { type, name } = line.kind;
   const mine = type === "user", note = type === "note" || type === "news", sent = type === "sent" || type === "sentThread";
   if (type === "activity") return html`<${Activity} steps=${name} pause=${pause} />`;
   if (type === "moved") return html`<div class="moved">Now on ${name}</div>`;
-  const roundNotice = parseRoundNotice(type, name);
+  const report = type === "news" && /^Round( failed)? · (.+)$/s.exec(name);
+  // Saved conversations encode incoming handoffs as quoted notes and round reports as named news.
+  const received = type === "note" && /^(.+?) sent: “([\s\S]*)”$/.exec(line.text);
+  const peer = (type === "sent" || received) && bots.find((item) => item.name === (received ? received[1] : name) && item.id !== bot.id);
+  const text = received ? received[2] : line.text;
+  const sender = received ? received[1] : mine ? "You" : type === "note" ? "Note" : type === "found" ? "App result" : type === "news" && !report ? name : bot.name;
   const time = Date.parse(line.createdAt);
-  if (roundNotice) {
-    return html`<div class="line note round-notice" aria-label=${`Round ${roundNotice.title}, ${roundNotice.label}`}>
-      <div class=${`round-run-card ${roundNotice.status}`}>
-        <div class="round-run-head">
-          <${Icon} name="rounds" size=${12} />
-          <strong>${roundNotice.title}</strong>
-          <span class=${`round-pill ${roundNotice.status}`}>${roundNotice.label}</span>
-          ${Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time>`}
-        </div>
-        ${line.text && html`<div class="round-run-body"><${Fold} pause=${pause}><${Markdown} text=${line.text} /><//></div>`}
-        <div class="message-tools">
-          ${line.text && html`<${Copy} text=${line.text} />`}
-        </div>
-      </div>
-    </div>`;
-  }
-  const same = type === previous || (!mine && !note && ["reply", "found", "sent", "sentThread"].includes(previous));
+  const same = (mine || type === "reply") && previous?.kind.type === type &&
+    (!line.createdAt || !previous.createdAt || Math.abs(time - Date.parse(previous.createdAt)) < 5 * 60 * 1000);
   const images = line.images.length ? html`<${Images} images=${line.images} />`
     : line.imageCount > 0 && html`<div class="image-count"><${Icon} name="photo" size=${12} />${line.imageCount === 1 ? "1 image attached" : `${line.imageCount} images attached`}</div>`;
-  const style = mine ? "mine" : note ? "note" : "theirs";
-  return html`<div class=${"line " + style + (same ? " same" : "")} aria-label=${mine ? "You" : note ? "Note" : bot.name}>
-    ${note ? html`<${Icon} name="note" size=${13} />` : !mine && !same && html`<${Face} bot=${bot} size=${29} still />`}
+  const style = mine ? "mine" : report ? "report" : received || type === "news" ? "incoming" : note || type === "found" ? "note" : "theirs";
+  const stamp = Number.isFinite(time) && html`<time datetime=${line.createdAt} title=${new Date(time).toLocaleString()}>
+    ${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`;
+  const toggle = () => { pause(); setOpen(!open); };
+  return html`<div class=${"line " + style + (same ? " same" : "")} data-failed=${report?.[1] ? "true" : null}
+      aria-label=${sent ? `${sender} sent to ${name}` : sender}>
+    ${!mine && !same && (style === "note" || report || (received && !peer) || type === "news"
+      ? html`<span class="event-icon"><${Icon} name=${report ? "rounds" : type === "news" || received ? "chat" : "note"} size=${16} /></span>`
+      : html`<${Face} bot=${received ? peer : bot} size=${29} still />`)}
     <div class=${sent ? "message sent" : "message"}>
-      ${note && name && html`<strong>${name}</strong>
-        ${Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time>`}`}
+      ${!same && html`<div class="byline">
+        <strong>${sender}</strong>
+        ${report ? html`<span class="outcome"><${Icon} name=${report[1] ? "warning" : "check"} size=${13} />${report[1] ? "Round failed" : "Round complete"}</span>`
+          : type === "news" ? html`<span class="route">Thread update</span>` : (sent || received) && html`<span class="route">sent to</span>
+            ${peer && html`<${Face} bot=${sent ? peer : bot} size=${19} still />`}
+            <strong>${sent ? name : bot.name}</strong>${type === "sentThread" && html`<span class="route">Thread</span>`}`}
+        ${stamp}
+      </div>`}
+      ${report && html`<strong class="report-name">${report[2]}</strong>`}
       ${images}
-      ${sent && html`<button class="recipient" aria-expanded=${open} onClick=${() => { pause(); setOpen(!open); }}>
-        <${Icon} name=${open ? "down" : "chevron"} size=${14} />Sent to ${name}
-        ${!open && html`<span>${line.text}</span>`}
+      ${sent && html`<button class="recipient" aria-expanded=${open} aria-label=${`Sent to ${name}`} onClick=${toggle}>
+        <${Icon} name=${open ? "down" : "chevron"} size=${14} />
+        <span>${open ? "Hide message" : line.text}</span>
       </button>`}
       ${sent ? open && html`<${Markdown} text=${line.text} />` : line.text && html`<${Fold} pause=${pause}>
         ${mine ? html`<p><${Tagged} text=${line.text} bots=${bots} /></p>`
-          : type === "found" ? html`<p class="selectable">${line.text}</p>` : html`<${Markdown} text=${line.text} />`}
+          : type === "found" || received ? html`<p class="selectable">${text}</p>` : html`<${Markdown} text=${line.text} />`}
       <//>`}
       <div class="message-tools">
-        ${!(note && name) && Number.isFinite(time) && html`<time datetime=${line.createdAt}>${new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>`}
-        ${line.text && html`<${Copy} text=${line.text} />`}
+        ${same && stamp}
+        ${text && html`<${Copy} text=${text} />`}
       </div>
     </div>
   </div>`;

@@ -5,7 +5,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { ComputerChoice, Dialog, Shown } from "./parts.js";
+import { PromptLabel, ComputerChoice, Dialog, Shown } from "./parts.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
@@ -27,6 +27,7 @@ export function Proposal({ proposed, bot }) {
   }, [proposed.question]);
   const action = proposed.skill ? "wants to save a skill" : "wants to change its rules";
   return html`<section class="approval proposal" aria-label=${`${bot.name} ${action}`}>
+    <${PromptLabel} icon="rules">Review changes<//>
     <div class="asking" role="alert"><span><strong>${bot.name}</strong> ${action}</span></div>
     <p class="selectable">${proposed.question}</p>
     ${proposed.skill && html`<p class="input selectable">${proposed.skill}</p>`}

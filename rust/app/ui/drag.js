@@ -39,7 +39,8 @@ function aim(view, moving, x, y, list, strip) {
     const bot = view.bots.find(({ id }) => id === row.dataset.bot), group = groupOf(row), id = group?.id ?? null;
     if (!bot || moving.some((it) => it.id === bot.id)) return null;
     const { top, height } = row.getBoundingClientRect(), at = (y - top) / height;
-    const hold = !group?.isTeam && at > 0.3 && at < 0.7 ? bot.id : null, text = hold ? `Hold still to team up with ${bot.name}` : say(group);
+    const hold = !group?.isTeam && at > 0.3 && at < 0.7 ? bot.id : null;
+    const text = hold ? `Hold still to team up with ${bot.name}` : say(group) || `Move ${at < 0.5 ? "before" : "after"} ${bot.name}`;
     return at < 0.5 ? place(id, bot.id, { bot: bot.id, edge: "before" }, into(group), text, hold)
       : place(id, row.nextElementSibling?.dataset.bot ?? null, { bot: bot.id, edge: "after" }, into(group), text, hold);
   }
@@ -127,12 +128,17 @@ export function useDrag(view, list, strip, onDrop) {
 /** Letting go after a drag can also count as a click on the row, which would switch bots. */
 function swallowClick() {
   const done = new AbortController(), listen = (name, then) => addEventListener(name, then, { signal: done.signal, capture: true });
-  listen("click", (event) => (event.stopPropagation(), event.preventDefault()));
+  listen("click", (event) => {
+    if (!event.detail) return;
+    event.stopPropagation();
+    event.preventDefault();
+    done.abort();
+  });
   for (const name of ["pointerup", "pointercancel", "pointerdown"]) listen(name, () => setTimeout(() => done.abort()));
 }
 
 /** The bots at the pointer, and what letting go there does. */
-export const Dragged = ({ bots, x, y, drop }) => html`<div class="dragged" style=${{ "--x": `${x}px`, "--y": `${y}px` }} aria-hidden="true">
+export const Dragged = ({ bots, x, y, drop }) => html`<div class=${drop?.kind === "team" ? "dragged ready" : "dragged"} style=${{ "--x": `${x}px`, "--y": `${y}px` }} aria-hidden="true">
   <span class="faces">${bots.slice(0, 3).map((bot) => html`<${Face} key=${bot.id} bot=${bot} size=${26} still />`)}</span>
   <span><strong>${bots.length > 1 ? `${bots.length} bots` : bots[0].name}</strong>${drop?.text && html`<small>${drop.text}</small>`}</span>
 </div>`;

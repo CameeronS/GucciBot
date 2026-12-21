@@ -57,6 +57,111 @@ function drive(steps, activity) {
       await click('button[aria-label="New Chat"]');
       return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
     }
+    if (steps?.[0] === "search") {
+      const actions = [];
+      console.log = (name, data) => actions.push({ name, data });
+      const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const search = async (label, query, key = "Enter") => {
+        (await wait(`button[aria-label="${label}"]`)).click();
+        await wait(`input[aria-label="Search ${label}"]`);
+        await settle();
+        document.execCommand("insertText", false, query);
+        await settle();
+        press(key);
+        await settle();
+      };
+      if (steps[1] === "profile") {
+        await search("Brain", "Codex");
+        await search("Voice", "Alfie", "Escape");
+        await search("Voice", "Zoey");
+        return actions.filter(({ name }) => ["chooseModel", "chooseVoice"].includes(name));
+      }
+      if (steps[1] === "dismiss") {
+        const draft = await wait('textarea[aria-label="Message"]');
+        draft.focus();
+        document.execCommand("insertText", false, "Keep this");
+        (await wait('button[aria-label="Compose guide"]')).click();
+        await wait('.compose-guide input[aria-label="Search bots"]:focus');
+        document.execCommand("insertText", false, "no such bot");
+        await settle();
+        press("Escape");
+        await settle();
+        return { closed: !document.querySelector("dialog"), focused: document.activeElement === draft, text: draft.value };
+      }
+      if (steps[1] === "insert") {
+        const draft = await wait('textarea[aria-label="Message"]');
+        draft.focus();
+        document.execCommand("insertText", false, "Please ask");
+        const guide = await wait('button[aria-label="Compose guide"]');
+        guide.click();
+        await wait('.compose-guide input[aria-label="Search bots"]:focus');
+        document.execCommand("insertText", false, "Chef");
+        await settle();
+        press("Enter");
+        await settle();
+        guide.click();
+        (await wait(".guide-modes button:nth-child(2)")).click();
+        await wait('.compose-guide input[aria-label="Search skills"]:focus');
+        document.execCommand("insertText", false, "poteto");
+        await settle();
+        (await wait(".compose-guide ui-command-item[data-highlighted]")).click();
+        await settle();
+        return { text: draft.value, sent: actions.some(({ name }) => name === "submit") };
+      }
+      if (steps[1] === "weekly") {
+        const draft = await wait('textarea[aria-label="Message"]');
+        (await wait('button[aria-label="Compose guide"]')).click();
+        (await wait(".guide-modes button:last-child")).click();
+        await search("Skill", "poteto");
+        await search("Project", "My project");
+        (await wait(".guide-actions button.default:enabled")).click();
+        await settle();
+        const text = draft.value;
+        document.execCommand("undo");
+        return { text, undone: draft.value, sent: actions.some(({ name }) => name === "submit") };
+      }
+      if (steps[1] === "round") {
+        const task = await wait("#round-task");
+        await search("Skill", "poteto");
+        return { task: task.value, editing: !!document.querySelector(".round-editor") };
+      }
+      if (steps[1] === "connections") {
+        const filter = await wait('.skill-filter input');
+        filter.focus();
+        document.execCommand("insertText", false, "lint");
+        await settle();
+        const matches = [...document.querySelectorAll(".skill-connection")].map((row) => row.innerText);
+        (await wait(".skill-filter button")).click();
+        await settle();
+        return { matches, total: document.querySelectorAll(".skill-connection").length };
+      }
+    }
+    if (steps?.[0] === "palette") {
+      const field = await wait('textarea[aria-label="Message"]');
+      field.focus();
+      document.execCommand("insertText", false, "Unsent draft");
+      const switches = [];
+      console.log = (name, data) => { if (name === "switchTo") switches.push(data.id); };
+      const press = (key, modifiers) => document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }));
+      press("k", navigator.platform.startsWith("Mac") ? { metaKey: true } : { ctrlKey: true });
+      await wait('dialog[aria-label="Command palette"] input');
+      await settle();
+      document.execCommand("insertText", false, steps[1]);
+      await settle();
+      if (steps[1] === "no matches") {
+        press("Escape");
+        await settle();
+        return { closed: !document.querySelector("dialog"), focused: document.activeElement === field, draft: field.value };
+      }
+      press("Enter");
+      if (steps[1] === "Chef") {
+        await settle();
+        return { switches, closed: !document.querySelector("dialog"), draft: field.value };
+      }
+      await wait("section.rounds");
+      return { closed: !document.querySelector("dialog"), draft: field.value };
+    }
     if (window.demo.name === "skills") {
       const actions = [];
       console.log = (name) => actions.push(name);
@@ -66,12 +171,38 @@ function drive(steps, activity) {
       const press = (key) => !field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
       const selected = () => document.getElementById(field.getAttribute("aria-activedescendant"))?.querySelector("strong").textContent;
       const options = () => [...document.querySelectorAll("#skills strong")].map((row) => row.textContent);
-      if (steps[0] === "weekly") {
+      if (steps[0] === "chips") {
+        type("/poteto-mode @Chef check");
+        (await wait('button[aria-label="Remove @Chef"]')).click();
+        await settle();
+        const withoutBot = field.value;
+        document.execCommand("undo");
+        await settle();
+        const restored = field.value;
+        (await wait('button[aria-label="Remove /poteto-mode"]')).click();
+        return { withoutBot, restored, withoutSkill: field.value, sent: actions.includes("submit") };
+      }
+      if (steps[0] === "mentions") {
+        type("@Ch");
+        const hit = await wait('#tags [aria-selected="true"] mark');
+        const animated = hit.closest("button").querySelector(".face").getAnimations().length > 0;
+        press("Enter");
+        await settle();
+        type("@");
+        const recent = await wait("#tags .suggestion-group");
+        return { match: hit.textContent, animated, recent: recent.textContent, text: field.value };
+      }
+      if (steps[0] === "weekly" || steps[0] === "guided") {
         type("Every Sunday, run /pot");
         await wait('#skills [aria-selected="true"]');
         press("Tab");
-        type("on ");
-        type("@");
+        if (steps[0] === "guided") {
+          await wait(".suggestion-next");
+          press("Tab");
+        } else {
+          type("on ");
+          type("@");
+        }
         const project = await wait('[aria-label="Projects"] [aria-selected="true"]');
         press("Enter");
         return { project: project.innerText, text: field.value, sent: actions.includes("submit") };
@@ -202,10 +333,23 @@ function drive(steps, activity) {
       (await wait(selector)).click();
       await settle();
     }
+    if (window.demo.name === "handoffs") {
+      const log = await wait('[role="log"]');
+      const row = (selector) => log.querySelector(selector).innerText.replace(/\s+/g, " ").trim();
+      return {
+        sent: row(".sent .byline"), expanded: row(".sent .markdown"),
+        incoming: row(".incoming .byline"), message: row(".incoming p"),
+        report: row(".report .outcome"), failed: row('[data-failed="true"] .outcome'),
+        thread: row(".incoming:last-child .byline"),
+      };
+    }
     if (window.demo.name === "running-rounds") {
       const log = await wait('[role="log"]');
       return {
-        rows: [...log.querySelectorAll('[role="status"]')].map((row) => row.innerText.trim()),
+        rows: [...log.querySelectorAll('[role="status"]')].map((row) => [
+          row.querySelector(".run-owner").innerText.replace(/\s+/g, " "), row.querySelector("strong").innerText,
+          row.querySelector(".current-tool")?.innerText ?? null,
+        ]),
         moving: [...document.querySelectorAll(".picker .face, [role=log] .face")].map((face) => !!face.getAnimations().length),
         steps: [...log.querySelectorAll(".tool-activity li")].map((step) => step.innerText.replace(/\s+/g, " ")),
       };
@@ -280,6 +424,15 @@ before(async () => {
     if (url.pathname === "/test.html") {
       const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
+      if (steps?.[0] === "search") {
+        demo.view = structuredClone(view);
+        demo.view.agents.runner = "codex";
+        demo.view.localProjects = ["GucciBot", "My project"];
+        demo.skills = [{ name: "poteto-mode", description: "Review a change" }];
+        if (steps[1] === "connections") demo.connections = {
+          owned: demo.skills, private: [{ name: "style", description: "Run lint checks" }], enabled: [],
+        };
+      }
       if (open === "vault-link" || open === "vault-existing") {
         Object.assign(demo, { name: open, open: "vault", vault: ["NEWS_BOT_TOKEN"], grants: [], view: structuredClone(view) });
         demo.view.agents.runner = "codex";
@@ -327,6 +480,17 @@ before(async () => {
           bot.rounds[0].vault = demo.grants[0];
           demo.disableRequest = open.request === "disable";
         }
+      }
+      if (open === "handoffs") {
+        demo.name = open;
+        const line = (id, type, name, text) => ({ id, kind: { type, name }, text, images: [], imageCount: 0 });
+        demo.view = { ...view, current: view.bots[0].id, lines: [
+          line(1, "sent", view.bots[1].name, "Check the report"),
+          line(2, "note", null, `${view.bots[1].name} sent: “All **done**”`),
+          line(3, "news", "Round · Daily", "Ready"),
+          line(4, "news", "Round failed · Monitor", "Offline"),
+          line(5, "news", view.bots[1].name, "A thread with the same name"),
+        ] };
       }
       if (open === "running-rounds") {
         const bots = structuredClone(view.bots);
@@ -406,6 +570,73 @@ const other = "nav button.bot:not([aria-current])";
 const chat = { shown: [], chat: true };
 // Only skipped away from CI, where a missing browser fails instead.
 const skip = !browser && !process.env.CI && "no Chrome or Edge; set CHROME";
+
+test("profile searches by provider and voice, and Escape discards a pending choice", { skip }, async () => {
+  assert.deepEqual(await run({ open: "profile", steps: ["search", "profile"], width: 460 }), [
+    { name: "chooseModel", data: { id: "codex/gpt-6.1-terra" } },
+    { name: "chooseVoice", data: { name: "Zoey" } },
+  ]);
+});
+
+test("the composer drafts a quoted weekly project request in one undoable edit", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ["search", "weekly"], width: 460 }),
+    { text: 'Every Monday, run /poteto-mode on @"My project"', undone: "", sent: false });
+});
+
+test("Escape closes a filtered compose guide and returns to the unchanged draft", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ["search", "dismiss"] }), { closed: true, focused: true, text: "Keep this" });
+});
+
+test("the composer adds a mention and skill around an existing draft without sending", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ["search", "insert"] }),
+    { text: "/poteto-mode Please ask @Chef ", sent: false });
+});
+
+test("a Round skill choice keeps the instructions and leaves the editor open", { skip }, async () => {
+  assert.deepEqual(await run({ open: { permissions: "roundEdit" }, steps: ["search", "round"] }),
+    { task: "/poteto-mode Check disk space", editing: true });
+});
+
+test("connected skills filter by description and clear back to the full list", { skip }, async () => {
+  const { matches, total } = await run({ open: "profile", steps: ["search", "connections"] });
+  assert.equal(matches.length, 1);
+  assert.match(matches[0], /style/);
+  assert.equal(total, 2);
+});
+
+test("the command palette switches bots once without changing the draft", { skip }, async () => {
+  const chef = view.bots.find((bot) => bot.name === "Chef");
+  assert.deepEqual(await run({ steps: ["palette", "Chef"], width: 460 }),
+    { switches: [chef.id], closed: true, draft: "Unsent draft" });
+});
+
+test("the command palette opens Rounds from chat", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ["palette", "Rounds"] }), { closed: true, draft: "Unsent draft" });
+});
+
+test("Escape dismisses a palette search and returns to the unsent draft", { skip }, async () => {
+  assert.deepEqual(await run({ steps: ["palette", "no matches"] }),
+    { closed: true, focused: true, draft: "Unsent draft" });
+});
+
+test("chips remove only the chosen token and support Undo", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["chips"] }), {
+    withoutBot: "/poteto-mode check", restored: "/poteto-mode @Chef check", withoutSkill: "@Chef check", sent: false,
+  });
+});
+
+test("mentions highlight matches, remember the last bot and respect reduced motion", { skip }, async () => {
+  for (const reduced of [false, true]) {
+    assert.deepEqual(await run({ open: "skills", steps: ["mentions"], reduced }),
+      { match: "Ch", animated: !reduced, recent: "Recent", text: "@Chef @" });
+  }
+});
+
+test("Tab after a weekly skill offers local projects without sending", { skip }, async () => {
+  const { text, sent } = await run({ open: "skills", steps: ["guided"] });
+  assert.equal(text, "Every Sunday, run /poteto-mode on @GucciBot ");
+  assert.equal(sent, false);
+});
 
 test("weekly requests complete the skill and project without submitting", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: ["weekly"] }), {
@@ -511,13 +742,22 @@ test("a bot outside a team shows how to save its first skill", { skip }, async (
   assert.match(panel, /Private skills/);
 });
 
+test("chat identifies handoffs, thread updates and round outcomes", { skip }, async () => {
+  const [a, b] = view.bots.map((bot) => bot.name);
+  const seen = await run({ open: "handoffs", steps: [".recipient"] });
+  assert.deepEqual(seen, {
+    sent: `${a} sent to ${b}`, expanded: "Check the report",
+    incoming: `${b} sent to ${a}`, message: "All **done**",
+    report: "Round complete", failed: "Round failed", thread: `${b} Thread update`,
+  });
+});
+
 test("an empty chat shows only its bot’s running rounds and live steps", { skip }, async () => {
   for (const reduced of [false, true]) {
     const seen = await run({ open: "running-rounds", reduced, steps: [".tool-activity button"] });
-    assert.equal(seen.rows.length, 2);
-    assert.match(seen.rows[0], /Morning news[\s\S]*Running/);
-    assert.match(seen.rows[1], /Check disk[\s\S]*Running[\s\S]*Command/);
-    assert.deepEqual(seen.moving, [!reduced]);
+    const owner = `${view.bots[1].name} Running round`;
+    assert.deepEqual(seen.rows, [[owner, "Morning news", null], [owner, "Check disk", "Command"]]);
+    assert.deepEqual(seen.moving, [!reduced, !reduced, !reduced]);
     assert.deepEqual(seen.steps, ["Read file Succeeded", "Command Running"]);
   }
 });

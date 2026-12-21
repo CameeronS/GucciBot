@@ -2,6 +2,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { Face, faceColor } from "./face.js";
 import { Icon } from "./icons.js";
+import { groupSuggestions, recentSuggestions, rememberSuggestion, useSuggestions } from "./suggestions.js";
 
 /** A name without case or accents. */
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -31,7 +32,7 @@ export function Tagged({ text, bots }) {
 }
 
 /** The text of `field` drawn again over it, where tags can have colors. The field's own text is see-through. */
-export function Mirror({ field, text, bots, skill }) {
+export function Mirror({ field, text, bots, skill, readOnly, projectNames }) {
   const place = useRef(), chip = useRef();
   useLayoutEffect(() => {
     if (!skill) return;
@@ -60,110 +61,98 @@ export function Mirror({ field, text, bots, skill }) {
       sizes.disconnect();
     };
   }, []);
-  // A last line break starts a line in the field, but not in a div with nothing after it.
-  const after = text.slice(skill?.to);
+  const remove = (from, to, name) => !readOnly && html`<button type="button" class="remove-token"
+    aria-label=${"Remove " + name} title=${"Remove " + name} onMouseDown=${(event) => event.preventDefault()}
+    onClick=${() => {
+      const input = field.current;
+      if (input.readOnly || input.value !== text) return;
+      input.focus();
+      input.setSelectionRange(from, to + (text[to] === " " ? 1 : 0));
+      document.execCommand("delete");
+    }}><${Icon} name="cross" size=${10} /></button>`;
+  const parts = [];
+  let start = skill?.to ?? 0;
+  const plainText = (value) => html`<span aria-hidden="true">${value}</span>`;
+  const tags = projectNames ? findTags(text, projectNames.map((name) => ({
+    name: /\s/.test(name) ? `"${name}"` : name, project: true,
+  }))) : findTags(text, bots);
+  for (const { from, to, bot } of tags) {
+    const name = text.slice(from, to);
+    parts.push(plainText(text.slice(start, from)), html`<span class="tag draft-token" style=${{ "--tag": bot.project ? "var(--accent)" : faceColor(bot) }}>
+      ${plainText(name)}${remove(from, to, name)}
+    </span>`);
+    start = to;
+  }
+  // A final line break needs a trailing space for the mirror to match the textarea.
+  parts.push(plainText(text.slice(start) + (text.endsWith("\n") ? " " : "")));
   const label = skill?.name.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-  return html`<div class="mirror" aria-hidden="true" ref=${place}>${skill && text.slice(0, skill.from)}${skill && html`<span class="skill-chip" ref=${chip}>
-    <${Icon} name="cube" size=${9} /><span>${label}</span>
-  </span>`}<${Tagged} text=${after.endsWith("\n") ? `${after} ` : after} bots=${bots} /></div>`;
+  return html`<div class="mirror" ref=${place}>${skill && plainText(text.slice(0, skill.from))}${skill && html`<span class="skill-chip" ref=${chip}>
+    <${Icon} name="cube" size=${9} />${plainText(label)}${remove(skill.from, skill.to, "/" + skill.name)}
+  </span>`}${parts}</div>`;
 }
 
-/** The tag the caret is in, as where it starts and ends and what's typed of the name. */
 function tagAt(text, caret) {
   const found = /(?:^|[\s([{])@([^@\n]*)$/.exec(text.slice(0, caret));
   return found && { from: caret - found[1].length - 1, to: caret, name: found[1] };
 }
 
-/** The bots whose name, or a word in it, starts with this. */
-const fitting = (bots, name) => bots.filter((bot) => ` ${plain(bot.name)}`.includes(` ${plain(name)}`));
+const activity = { working: "Working", typing: "Typing", round: "Running Round", waiting: "Needs you", speaking: "Speaking" };
 
-/** The menu of `bots` that opens while the user types an "@" in `field`. The field keeps the focus, so it has to pass
- * on `onInput`, and `onKeyDown`, which says whether the menu took the key. */
-export function useTags({ field, bots, isOff, first }) {
-  const [tag, setTag] = useState(() => first && tagAt(first, first.length)), [chosen, choose] = useState(0);
-  const rows = tag && !isOff ? fitting(bots, tag.name) : [], at = Math.min(chosen, rows.length - 1);
+export function useTags({ field, bots, groups = [], botId, projects, isOff, first }) {
+  const [tag, setTag] = useState(() => first && tagAt(first, first.length));
   const close = () => setTag(null);
   const read = () => {
     const { value, selectionStart, selectionEnd } = field.current;
     return selectionStart === selectionEnd ? tagAt(value, selectionEnd) : null;
   };
-
   useEffect(() => void (isOff && close()), [isOff]);
-  // Before the next event, which would still find the last tag otherwise.
   useLayoutEffect(() => {
     if (!tag) return;
     const move = () => {
       const now = read();
-      if (now?.from === tag.from && now.to === tag.to) return;
-      setTag(now && fitting(bots, now.name).length ? now : null);
+      if (now?.from !== tag.from || now.to !== tag.to || now.name !== tag.name) setTag(now);
     };
     document.addEventListener("selectionchange", move);
     return () => document.removeEventListener("selectionchange", move);
-  }, [tag, bots]);
+  }, [tag]);
 
-  const onInput = (event) => {
-    const now = read(), isNew = now?.name === "" && event.inputType?.startsWith("insert");
-    if (!tag && !isNew) return;
-    setTag(now);
-    choose(0);
-  };
-  const insert = (bot) => {
+  const kind = projects ? "project" : "bot";
+  const query = tag ? plain(tag.name.replace(/^"/, "")) : "";
+  const matches = [];
+  if (tag && !isOff) {
+    for (const bot of bots) {
+      const team = !projects && groups.find((it) => it.id === bot.group)?.name;
+      const group = projects ? "Projects" : team || "Bots";
+      const detail = [bot.tag, bot.job].filter(Boolean).join(" · ");
+      if (![bot.name, detail, team].some((value) => value && plain(value).includes(query))) continue;
+      matches.push({
+        key: projects ? bot.name : bot.id, name: bot.name, group, detail, status: activity[bot.activity],
+        icon: projects ? html`<${Icon} name="folder" size=${16} />` : html`<${Face} bot=${bot} size=${24} still />`,
+      });
+    }
+  }
+  const rows = matches.length ? groupSuggestions(matches, recentSuggestions(botId, kind), ["Projects", "Bots", ...groups.map((it) => it.name)]) : [];
+  const insert = ({ key, name }) => {
     const input = field.current, next = input.value[tag.to] ?? "";
     input.focus();
-    // Takes a space that's there already along, so the caret ends up after it.
     input.setSelectionRange(tag.from, tag.to + (next === " " ? 1 : 0));
-    // Typed in, so Undo takes it back.
-    const name = bot.project && /\s/.test(bot.name) ? `"${bot.name}"` : bot.name;
-    document.execCommand("insertText", false, `@${name}${next === "\n" ? "" : " "}`);
-    // Last, since "@Scout " could still become "@Scout Two".
+    const mention = projects && /\s/.test(name) ? `"${name}"` : name;
+    document.execCommand("insertText", false, `@${mention}${next === "\n" ? "" : " "}`);
+    rememberSuggestion(botId, kind, key);
     close();
   };
-  const onKeyDown = (event) => {
-    const { key, shiftKey, metaKey, ctrlKey, altKey } = event;
-    if (!rows.length || shiftKey || metaKey || ctrlKey || altKey || event.isComposing || event.keyCode === 229) return false;
-    const step = { ArrowDown: 1, ArrowUp: -1 }[key];
-    if (step) choose((at + step + rows.length) % rows.length);
-    else if (key === "Enter" || key === "Tab") insert(rows[at]);
-    else if (key === "Escape") close();
-    else return false;
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
-  };
-
-  const isOpen = rows.length > 0;
-  return {
-    onInput, onKeyDown,
-    field: { "aria-autocomplete": "list", "aria-controls": isOpen ? "tags" : null, "aria-activedescendant": isOpen ? `tag-${rows[at].id}` : null, onBlur: close },
-    menu: isOpen && html`<${TagMenu} rows=${rows} at=${at} onSelect=${choose} onInsert=${insert} />`,
-  };
-}
-
-/** Says in `--room` how much there is above the box that the menu in `place` opens from. */
-export function useRoom(place) {
-  useLayoutEffect(() => {
-    if (!place.current) return;
-    const fit = () => {
-      const room = place.current.parentElement.getBoundingClientRect().top - place.current.closest("main").getBoundingClientRect().top;
-      place.current.style.setProperty("--room", `${room}px`);
-    };
-    fit();
-    addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
+  const suggestions = useSuggestions({
+    field, id: "tags", label: projects ? "Projects" : "Bots", rows, query, insert, close,
+    open: !!tag && !isOff && (rows.length > 0 || !/\s/.test(query)),
+    hint: projects ? "Choose a local project" : "Search by name, role or team",
+    message: bots.length ? `No matching ${kind}s.` : projects ? "No local projects available." : "No other bots to mention.",
   });
-}
-
-function TagMenu({ rows, at, onSelect, onInsert }) {
-  const place = useRef();
-  // Rows that only scroll past a resting pointer aren't chosen by it.
-  const hover = (event, i) => i !== at && (event.movementX || event.movementY) && onSelect(i);
-  // It opens upwards, over the conversation, and scrolls when there's little room.
-  useRoom(place);
-  useLayoutEffect(() => place.current.children[at].scrollIntoView({ block: "nearest" }), [at, rows.length]);
-  return html`<div class="tags" id="tags" role="listbox" aria-label=${rows[0].project ? "Projects" : "Bots"} ref=${place}>
-    ${rows.map((bot, i) => html`<button key=${bot.id} id=${`tag-${bot.id}`} type="button" role="option" tabindex="-1" aria-selected=${i === at}
-        onPointerMove=${(event) => hover(event, i)} onClick=${() => onInsert(bot)}>
-      ${bot.project ? html`<${Icon} name="folder" size=${13} />` : html`<${Face} bot=${bot} size=${20} still />`}<span>${bot.name}</span>${bot.job && html`<small>${bot.job}</small>`}
-    </button>`)}
-  </div>`;
+  const onInput = (event) => {
+    const now = read();
+    if (!tag && !event.inputType?.startsWith("insert")) return;
+    if (!tag && now && !event.data?.includes("@") && now.name) return;
+    setTag(now);
+    suggestions.reset();
+  };
+  return { ...suggestions, onInput };
 }

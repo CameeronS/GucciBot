@@ -7,6 +7,9 @@ const gap = html`<mask id="gap"><rect width="24" height="24" fill="#fff" stroke=
 
 // On a square of 24, for text of 15. `fill` is for the solid parts, `line` for the width of the lines.
 const shapes = {
+  trash: { line: 1.65, paths: html`<path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6" />` },
+  tag: { line: 1.65, paths: html`<path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-4 7.5"/><circle cx="12" cy="12" r="4"/>` },
+  ungroup: { line: 1.65, paths: html`<path d="M14 6V4H4v16h10v-2m-4-6h11m-4-4 4 4-4 4"/>` },
   folder: { line: 1.7, paths: html`<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18"/>` },
   cube: { line: 1.7, paths: html`<path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/>` },
   sliders: { line: 1.8, paths: html`<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>` },
@@ -68,4 +71,4 @@ const shapes = {
 
 /** An icon for text of this size, in the color of the text. */
 export const Icon = ({ name, size, line = shapes[name].line }) =>
-  html`<svg class="icon" width=${size * 1.6} height=${size * 1.6} viewBox="0 0 24 24" stroke-width=${line} aria-hidden="true">${shapes[name].paths}</svg>`;
+  html`<svg class="icon" data-icon=${name} width=${size * 1.6} height=${size * 1.6} viewBox="0 0 24 24" stroke-width=${line} aria-hidden="true">${shapes[name].paths}</svg>`;
