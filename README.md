@@ -1,3 +1,5 @@
+<img src="rust/app/icons/icon.png" width="128" height="128" alt="GucciBot's icon, a blue glass drop with two eyes">
+
 # GucciBot
 
 Talk to [T3 Code](https://github.com/pingdotgg/t3code) by voice or type in the chat. GucciBot starts
