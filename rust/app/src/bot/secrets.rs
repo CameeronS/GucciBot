@@ -32,8 +32,10 @@ pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 pub type AskSecret = Arc<dyn Fn(String, SecretName, String, oneshot::Sender<SecretRequestOutcome>) + Send + Sync>;
 
 #[cfg(feature = "direct")]
-static PENDING_SECRET_WAITERS: LazyLock<Mutex<HashMap<(String, SecretName), Vec<oneshot::Sender<SecretRequestOutcome>>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type PendingSecretWaiters = Mutex<HashMap<(String, SecretName), Vec<oneshot::Sender<SecretRequestOutcome>>>>;
+
+#[cfg(feature = "direct")]
+static PENDING_SECRET_WAITERS: LazyLock<PendingSecretWaiters> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[cfg(feature = "direct")]
 fn resolve_secret_waiters(bot: &str, name: &SecretName, outcome: SecretRequestOutcome) -> bool {

@@ -25,6 +25,7 @@ impl Bots {
         state.view.roster.get(id).is_some_and(|bot| bot.home.is_none()) && state.ledger.home(id).is_none()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn save_round(
         &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, run_in: guccibot_core::rounds::RunPlace,
         consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
