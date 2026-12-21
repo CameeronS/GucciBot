@@ -1730,13 +1730,24 @@ impl Direct {
     }
 
     pub(super) async fn fleet_read_bot(&self, arguments: &Value) -> Result<Value> {
-        let bot = arguments["bot"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| Error::new("Supply a `bot` id or name."))?;
-        let detail = self.fleet()?.read_bot(bot.to_owned()).await?;
+        let bot = required_bot(arguments)?;
+        let detail = self.fleet()?.read_bot(bot).await?;
         said_json(&detail)
+    }
+
+    pub(super) async fn fleet_read_bot_chat(&self, arguments: &Value) -> Result<Value> {
+        let bot = required_bot(arguments)?;
+        let limit = match arguments.get("limit") {
+            None | Some(Value::Null) => 24,
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| Error::new("`limit` must be a non-negative integer."))?
+                .try_into()
+                .unwrap_or(usize::MAX),
+        }
+        .clamp(1, 50);
+        let chat = self.fleet()?.read_bot_chat(bot, limit).await?;
+        said_json(&chat)
     }
 
     pub(super) async fn fleet_list_models(&self) -> Result<Value> {
@@ -1751,6 +1762,12 @@ impl Direct {
         let bundle = crate::bundle::BotBundle::parse(&arguments.to_string()).map_err(Error::new)?;
         let detail = self.fleet()?.create_bot(bundle).await?;
         said_json(&detail)
+    }
+
+    pub(super) async fn fleet_stop_bot(&self, arguments: &Value) -> Result<Value> {
+        let bot = required_bot(arguments)?;
+        let receipt = self.fleet()?.stop_bot(bot).await?;
+        said_json(&receipt)
     }
 
     fn notebook(&self, thread: &str) -> Result<Notebook> {
@@ -2523,6 +2540,15 @@ async fn from_vault<T: Send + 'static>(
 /// A tool's result that's only text.
 fn said(text: &str) -> Value {
     serde_json::json!({"content": [{"type": "text", "text": text}]})
+}
+
+fn required_bot(arguments: &Value) -> Result<String> {
+    arguments["bot"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::new("Supply a `bot` id or name."))
 }
 
 fn said_json(value: &impl Serialize) -> Result<Value> {

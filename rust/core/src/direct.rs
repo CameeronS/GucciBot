@@ -201,12 +201,43 @@ pub struct ModelSummary {
     pub provider: String,
 }
 
-/// Local fleet inspection and bot creation for built-in fleet tools.
+/// One transcript entry returned by `read_bot_chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub role: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+/// Bounded read-only transcript returned by `read_bot_chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotChat {
+    pub id: String,
+    pub name: String,
+    pub lines: Vec<ChatMessage>,
+}
+
+/// Structured receipt returned by `stop_bot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopReceipt {
+    pub id: String,
+    pub name: String,
+    pub stopped: bool,
+    pub detail: String,
+}
+
+/// Local fleet inspection, bot creation, and turn control for built-in fleet tools.
 pub trait Fleet: Send + Sync {
     fn list_bots(&self) -> BoxFuture<'static, Result<Vec<BotSummary>>>;
     fn read_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<BotDetail>>;
+    fn read_bot_chat(&self, id_or_name: String, limit: usize) -> BoxFuture<'static, Result<BotChat>>;
     fn list_models(&self) -> BoxFuture<'static, Result<Vec<ModelSummary>>>;
     fn create_bot(&self, bundle: crate::bundle::BotBundle) -> BoxFuture<'static, Result<BotDetail>>;
+    fn stop_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<StopReceipt>>;
 }
 
 /// The unattended task a request comes from.
