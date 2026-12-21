@@ -957,7 +957,8 @@ impl Direct {
             Some(threads) => {
                 let listed = if threads == Threads::None { vec![] } else { self.listed().await };
                 let lacks_tools = threads != Threads::None && listed.is_empty();
-                (Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed })), lacks_tools)
+                let has_vault = self.secrets.lock().unwrap().is_some();
+                (Some(Arc::new(RoundTools { direct, task: id.clone(), threads, listed, has_vault })), lacks_tools)
             }
             None => {
                 let listed = self.listed().await;
@@ -1254,9 +1255,16 @@ impl Direct {
     /// A bot's `run_with_secrets`. What it returns is what the bot gets back.
     pub(super) async fn run_with_secrets(&self, id: &str, arguments: Value) -> Result<Value> {
         let secrets = self.secrets.lock().unwrap().clone().ok_or_else(|| Error::new("GucciBot has no Vault here."))?;
-        let folder = self.state.lock().unwrap().threads.get(id).map(|thread| thread.saved.folder.clone());
-        let folder = folder.ok_or_else(|| missing(id))?;
+        let (folder, is_round, working) = {
+            let state = self.lock();
+            let thread = state.threads.get(id).ok_or_else(|| missing(id))?;
+            let working = thread.task.as_ref().and_then(|task| task.round.access.folder.clone());
+            (thread.saved.folder.clone(), thread.task.is_some(), working)
+        };
         if arguments.get("destination").is_some() {
+            if is_round {
+                return Err(Error::new("A Round can only fetch the destination selected in its settings."));
+            }
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Fetch {
@@ -1288,18 +1296,43 @@ impl Direct {
             let output = running.await.map_err(|_| Error::new("The request stopped."))??;
             return Ok(said(&output));
         }
-        let names = from_vault(&secrets, &folder, |secrets, folder| secrets.names(folder)).await?;
-        let Some(run) = secrets::Run::read(&arguments, &folder)? else { return Ok(said(&secrets::listed(&names))) };
-        if let Some(name) = run.secrets().iter().find(|name| !names.contains(name)) {
-            return Err(Error::new(format!("There's no {name} in the Vault. Ask the user for it with (secret {name}: why).")));
+        let links = from_vault(&secrets, &folder, |vault, folder| vault.linked(folder)).await?;
+        let working = working.as_deref().map(Path::new).unwrap_or(&folder);
+        let Some(run) = secrets::Run::read(&arguments, working)? else {
+            if is_round {
+                return Ok(said(&secrets::linked_names(&links)));
+            }
+            let names = from_vault(&secrets, &folder, |vault, folder| vault.names(folder)).await?;
+            return Ok(said(&secrets::listed(&names)));
+        };
+        let unlinked = run.secrets().iter().find(|name| !links.contains(name));
+        if let Some(name) = unlinked {
+            if is_round {
+                return Err(Error::new(format!("Link {name} to this bot in Settings → Vault, then run the Round again.")));
+            }
+            let names = from_vault(&secrets, &folder, |vault, folder| vault.names(folder)).await?;
+            if let Some(name) = run.secrets().iter().find(|name| !names.contains(name)) {
+                return Err(Error::new(format!(
+                    "There's no {name} in the Vault. Ask the user for it with (secret {name}: why)."
+                )));
+            }
         }
+        let linked = unlinked.is_none();
         let wanted: Vec<_> = run.secrets().iter().map(|name| name.as_str()).collect();
         let wanted = wanted.join(", ");
         let pending = ManagedCallGuard { direct: self, thread: id.into(), request: Uuid::new_v4().to_string() };
         log::info!("A bot asks to run a command with {wanted} from the Vault");
-        let turn = self.ask(id, run.request(pending.request.clone()), false).await?;
+        let turn = self.ask(id, run.request(pending.request.clone()), linked).await?;
         let names = run.secrets().to_vec();
-        let lent = from_vault(&secrets, &folder, move |secrets, folder| secrets.lend(folder, &names)).await?;
+        let lent =
+            from_vault(
+                &secrets,
+                &folder,
+                move |vault, folder| {
+                    if linked { vault.lend_linked(folder, &names) } else { vault.lend(folder, &names) }
+                },
+            )
+            .await?;
         log::info!("A bot runs a command with {wanted} from the Vault");
         self.execute(&pending, &turn, run.carry_out(lent)).await
     }

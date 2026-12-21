@@ -330,6 +330,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     skillsByBot,
     secrets: {},
     grantsByBot: {},
+    linksByBot: {},
     elevenlabs: { enabled: false, hasKey: false, voiceId: "" },
     errors: [],
   };
@@ -755,6 +756,9 @@ async function runDaemon(flags) {
                 return res.end(JSON.stringify({ error: "Invalid secret name." }));
               }
               state.secrets[name] = { savedAt: new Date().toISOString() };
+              for (const id of Object.keys(state.linksByBot)) {
+                state.linksByBot[id] = state.linksByBot[id].filter((name) => name !== args.name);
+              }
               for (const id of Object.keys(state.grantsByBot)) {
                 state.grantsByBot[id] = state.grantsByBot[id].filter((g) => g.name !== name);
               }
@@ -764,11 +768,25 @@ async function runDaemon(flags) {
             }
             case "forget_secret": {
               delete state.secrets[args.name];
+              for (const id of Object.keys(state.linksByBot)) {
+                state.linksByBot[id] = state.linksByBot[id].filter((name) => name !== args.name);
+              }
               for (const id of Object.keys(state.grantsByBot)) {
                 state.grantsByBot[id] = state.grantsByBot[id].filter((g) => g.name !== args.name);
               }
               persist();
               result = Object.keys(state.secrets).sort();
+              break;
+            }
+            case "vault_links":
+              result = state.linksByBot[args.bot] ?? [];
+              break;
+            case "set_vault_link": {
+              const list = (state.linksByBot[args.bot] ?? []).filter((name) => name !== args.name);
+              if (args.linked && state.secrets[args.name]) list.push(args.name);
+              state.linksByBot[args.bot] = list;
+              persist();
+              result = list;
               break;
             }
             case "vault_grants":
@@ -1614,6 +1632,7 @@ async function cmdState(flags) {
     roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({ name: r.name, paused: r.paused, minutes: r.minutes }))])),
     secretNames: Object.keys(state.secrets).sort(),
     grantsByBot: state.grantsByBot,
+    linksByBot: state.linksByBot,
     errors: state.errors,
     actionCount: actions.length,
     recentActions: actions.slice(-10),

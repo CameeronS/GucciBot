@@ -350,6 +350,8 @@ fn main() {
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
             vault::vault_names,
+            vault::vault_links,
+            vault::set_vault_link,
             vault::vault_grants,
             vault::grant_destination,
             vault::revoke_destination,

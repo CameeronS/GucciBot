@@ -75,6 +75,16 @@ pub trait Secrets: Send + Sync {
     /// The names the bot in this folder may use, or why it may use none. It may wait for the system.
     fn names(&self, folder: &Path) -> std::result::Result<Vec<SecretName>, String>;
 
+    /// Only these names can be used in a Round or without individual approval in Full Access.
+    fn linked(&self, _folder: &Path) -> std::result::Result<Vec<SecretName>, String> {
+        Ok(vec![])
+    }
+
+    /// Check the bot and its links again when lending the values.
+    fn lend_linked(&self, _folder: &Path, _names: &[SecretName]) -> std::result::Result<Vec<(SecretName, Secret)>, String> {
+        Err("No linked secrets.".into())
+    }
+
     fn destinations(&self, _folder: &Path) -> std::result::Result<Vec<crate::vault::Grant>, String> {
         Ok(vec![])
     }

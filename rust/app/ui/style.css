@@ -1020,7 +1020,13 @@ main:has(> .settings) { max-width: none; }
 .vault .primary { font-size: 12px; min-height: 32px; padding-inline: 10px; }
 .vault .row, .vault .credentials { border-top: 1px solid var(--rule); }
 .vault .row { min-height: 59px; }
-.vault .row > .icon { color: var(--quiet); }
+.settings .vault-secret { flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding-block: 14px 9px; }
+.vault-name, .vault-linked { min-width: 0; max-width: 100%; }
+.vault-name > div, .vault-linked .connected { display: flex; align-items: center; gap: 12px; }
+.vault-linked { text-align: right; margin-left: auto; }
+.vault-linked .connected { gap: 4px; font-weight: 600; }
+.vault-secret .primary { max-width: 100%; white-space: normal; margin: 0 0 5px auto; }
+.vault-hint { font-size: 12px; color: var(--quiet); border-top: 1px solid var(--rule); padding: 12px 0; line-height: 18px; }
 .vault code { flex: 1; font-size: 13px; font-weight: 550; line-height: 19px; }
 .vault .link { min-height: 30px; flex: none; }
 .vault .link.danger { margin: 0; }
