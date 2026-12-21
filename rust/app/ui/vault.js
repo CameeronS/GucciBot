@@ -2,6 +2,7 @@
 // password field here straight to the system's store, and nothing ever shows it again.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { answerSecret, forgetSecret, grantDestination, revokeDestination, saveSecret, setVaultLink, vaultGrants, vaultLinks, vaultNames } from "./app.js";
+import { useArrivals } from "./arrivals.js";
 import { Icon } from "./icons.js";
 import { PromptLabel, Dialog, isMac, Shown } from "./parts.js";
 
@@ -58,6 +59,7 @@ export function VaultSettings({ bot, team, agents }) {
   const [names, setNames] = useState(null), [editing, setEditing] = useState(null), [forgetting, setForgetting] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const disabled = busy || editing !== null || adding;
+  const { place, isNew } = useArrivals(names, "secrets");
   const destinations = async (work) => {
     setBusy(true);
     setGrantError("");
@@ -116,7 +118,7 @@ export function VaultSettings({ bot, team, agents }) {
   </button>`;
   return html`
     <div class="settings-column">
-      <section class="vault">
+      <section class="vault" ref=${place}>
         <div class="vault-head">
           <h3><${Icon} name="lock" size=${13} />Secrets${names?.length > 0 && html`<span>${names.length}</span>`}</h3>
           ${names?.length > 0 && editing !== "" && add}
@@ -124,20 +126,21 @@ export function VaultSettings({ bot, team, agents }) {
         ${names?.length > 0 && html`<p class="row about">${bot.away ? `Manage links on ${bot.name}’s home computer.`
           : team ? "Team bots can only use approved read-only requests."
           : `Link a secret for ${bot.name}’s chats and Rounds. With Full access, any of ${bot.name}’s commands can send it to a service without asking.`}</p>`}
-        ${names === null && !error && html`<div class="row" role="status">Loading secrets…</div>`}
+        ${names === null && !error && html`<div class="row vault-loading" role="status">Loading secrets…</div>`}
         ${error && editing === null && html`<div class="provider-error" role="alert">
           <span>${error}</span><button class="link" disabled=${disabled} onClick=${() => change(vaultNames)}>Reload</button>
         </div>`}
         ${editing === "" ? form(null) : names?.length === 0 && html`
           <div class="vault-empty">
-            <${Icon} name="key" size=${25} />
+            <span class="key-tile"><${Icon} name="key" size=${19} /></span>
             <h4>No secrets yet</h4>
             <p>Add an API key or password for bots to use without seeing its value.</p>
             ${add}
           </div>`}
         ${names?.map((name) => {
           const linked = links?.includes(name);
-          return editing === name ? form(name) : html`<div class="row vault-secret" key=${name} role="group" aria-label=${name}>
+          return editing === name ? form(name) : html`<div class=${`row vault-secret ${linked && !team ? "linked" : ""} ${isNew(name) ? "new-row" : ""}`} key=${name} role="group" aria-label=${name}>
+            <span class="key-tile"><${Icon} name="key" size=${12} /></span>
             <div class="vault-name">
               <code>${name}</code>
               <div>
@@ -146,16 +149,16 @@ export function VaultSettings({ bot, team, agents }) {
               </div>
             </div>
             ${!bot.away && (linked ? html`<div class="vault-linked">
-              <span class="connected" role="status"><${Icon} name="check" size=${14} line=${2} />${team ? "Inactive on team" : `Linked to ${bot.name}`}</span>
+              <span class="connected" role="status"><${Icon} name="check" size=${10.4} line=${2.4} />${team ? "Inactive on team" : `Linked to ${bot.name}`}</span>
               <button class="link" disabled=${disabled} onClick=${() => toggle(name, false)}>Unlink</button>
-            </div>` : !team && html`<button class="primary" disabled=${disabled || !links} onClick=${() => toggle(name, true)}>Link to ${bot.name}</button>`)}
+            </div>` : !team && html`<button class="primary" disabled=${disabled || !links} onClick=${() => toggle(name, true)}><${Icon} name="link" size=${10.4} />Link to ${bot.name}</button>`)}
           </div>`;
         })}
-        ${links?.length > 0 && !team && !bot.away && html`<p class="vault-hint" role="status">${!local
+        ${links?.length > 0 && !team && !bot.away && html`<p class="vault-hint" role="status"><${Icon} name="info" size=${11} /><span>${!local
           ? "Choose a local runner under Settings → Run bots with to use linked secrets."
           : mode === "neverAllow" ? "Read-only mode blocks commands, including those with linked secrets."
           : mode === "fullAccess" || mode === "workspaceOnly" ? "Ready for chat and Rounds. Ask first rules still apply."
-          : "Commands with linked secrets need approval unless you choose Full access."}</p>`}
+          : "Commands with linked secrets need approval unless you choose Full access."}</span></p>`}
       </section>
       ${!bot.away && ((team && names?.length > 0) || !!grants?.length || !!grantError) && html`<section class="vault feeds">
         <div class="vault-head">
@@ -180,11 +183,11 @@ export function VaultSettings({ bot, team, agents }) {
       </section>`}
     </div>
     <div class="vault-info">
-      <h4>Stored in ${store}</h4>
+      <h4><${Icon} name="lock" size=${11} />Stored in ${store}</h4>
       <p>Only names appear here. Replacing or forgetting a secret removes access for all bots.</p>
-      ${team ? html`<h4>Shared responses</h4>
+      ${team ? html`<h4><${Icon} name="team" size=${11} />Shared responses</h4>
         <p>Other team members may see what a request returns. Approve only services you trust.</p>`
-        : html`<h4>Who can use a link?</h4>
+        : html`<h4><${Icon} name="link" size=${11} />Who can use a link?</h4>
         <p>All of the linked bot’s skills can use the secret. Unlink it anytime to stop automatic use.</p>`}
     </div>
     ${forgetting && html`<${Dialog} label=${`Forget ${forgetting}?`} role="alertdialog" onClose=${() => setForgetting(null)}>
@@ -227,10 +230,12 @@ function SecretForm({ name, busy, error, onSave, onCancel }) {
 
 const headers = { bearer: "Authorization: Bearer", apiKey: "X-API-Key" };
 
+/** Exactly what goes where. The host stands out, since that's who gets the secret. */
 export function Destination({ grant }) {
+  const [, scheme, host, path] = /^(https:\/\/)([^/?#\\]+)(.*)$/s.exec(grant.url) ?? [, "", "", grant.url];
   return html`<span class="destination">
-    <span><code>${grant.name}</code> · ${headers[grant.auth]}</span>
-    <span dir="ltr">GET ${grant.url.split(/(?<=[/?&])/).map((part) => html`${part}<wbr />`)}</span>
+    <span class="secret-header"><${Icon} name="key" size=${10.4} /><span><code>${grant.name}</code> · ${headers[grant.auth]}</span></span>
+    <span dir="ltr"><b>GET</b> ${scheme}<strong>${host}</strong>${path.split(/(?<=[/?&])/).map((part) => html`${part}<wbr />`)}</span>
   </span>`;
 }
 
@@ -258,12 +263,12 @@ function GrantForm({ bot, names, busy, error, onCancel, onGrant }) {
     if (!busy && !issue) setReview({ name, auth, url });
   };
   return html`<form class="credentials" autocomplete="off" onSubmit=${submit}>
-    <label class="entry">Secret<select aria-label="Secret" value=${name} disabled=${busy} onChange=${(event) => setName(event.target.value)}>
+    <label class="entry">Secret<span class="vault-choice"><select aria-label="Secret" value=${name} disabled=${busy} onChange=${(event) => setName(event.target.value)}>
       ${names.map((item) => html`<option value=${item}>${item}</option>`)}
-    </select></label>
-    <label class="entry">Header<select aria-label="Header" value=${auth} disabled=${busy} onChange=${(event) => setAuth(event.target.value)}>
+    </select><${Icon} name="updown" size=${9.6} /></span></label>
+    <label class="entry">Header<span class="vault-choice"><select aria-label="Header" value=${auth} disabled=${busy} onChange=${(event) => setAuth(event.target.value)}>
       ${Object.entries(headers).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
-    </select></label>
+    </select><${Icon} name="updown" size=${9.6} /></span></label>
     <label class="entry">Exact HTTPS URL
       <input value=${url} required spellcheck="false" autocapitalize="off" disabled=${busy} placeholder="https://api.example.com/releases"
         dir="ltr" onInput=${(event) => setUrl(event.target.value)} />
@@ -277,6 +282,7 @@ function GrantForm({ bot, names, busy, error, onCancel, onGrant }) {
     </div>
     ${review && html`<${Dialog} label="Always allow this destination?" role="alertdialog" onClose=${() => setReview(null)}>
       <div class="grant-review">
+        <span class="key-tile"><${Icon} name="shield" size=${16} /></span>
         <h3>Always allow ${bot.name}?</h3>
         <${Destination} grant=${review} />
         <p>Only approve a destination you trust. It will receive this secret on every request. Redirects are blocked.</p>

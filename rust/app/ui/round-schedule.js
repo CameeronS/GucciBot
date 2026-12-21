@@ -67,14 +67,14 @@ export function Schedule({ draft, value, onChange }) {
       <${Glide} to=":checked + span" />
     </div>
     <div class="clock-row">
-      <div class="clock-mark"><${Icon} name="rounds" size=${14} line=${2} /></div>
+      <${Icon} name="clock" size=${13} />
       ${interval ? html`
         <label for="round-count">Repeat every</label>
         <input id="round-count" type="number" value=${amount} min="1" max=${10080 / units[unit]} required
           onInput=${(event) => change({ amount: event.target.value })} />
         <span class="round-choice"><select aria-label="Interval unit" value=${unit} onChange=${(event) => change({ unit: event.target.value })}>
           ${Object.keys(units).map((u) => html`<option value=${u}>${Number(amount) === 1 ? u : u + "s"}</option>`)}
-        </select><${Icon} name="down" size=${10} /></span>`
+        </select><${Icon} name="updown" size=${9.6} /></span>`
       : kind === "hourly" ? html`Every hour at minute ${minutePicker}`
       : html`
         ${kind === "weekly" ? html`<${SearchChoice} label="Weekday" value=${weekday} items=${weekdays} onChange=${(weekday) => change({ weekday })} /> at` : "Every day at"}

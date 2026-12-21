@@ -1,64 +1,100 @@
+/* The editor for one round. It covers the panel it was opened from. */
 .rounds > dialog.sheet:has(.round-editor:not(.confirming)) {
-  inset: 0 0 0 auto; margin: 0; width: min(100vw, var(--bot-panel-width, 450px));
-  height: 100%; max-height: 100%; max-width: 100%; border-radius: 0;
-  background: var(--page); scrollbar-width: thin; overscroll-behavior: contain;
-  box-shadow: -1px 0 var(--line), -10px 0 36px #07112824;
+  inset: var(--inset) var(--inset) var(--inset) auto; margin: 0; width: var(--bot-panel-width);
+  height: auto; max-width: none; max-height: none; border-radius: 0;
+  background: var(--panel); scrollbar-width: thin; overscroll-behavior: contain;
 }
-.round-editor:not(.confirming) {
-  display: flex; flex-direction: column; min-height: 100%; width: 100%; gap: 18px;
-  padding: 0 clamp(14px, 4.5cqw, 22px); container-type: inline-size;
-}
+.mac .rounds > dialog.sheet:has(.round-editor:not(.confirming)) { border-radius: 14px; }
+.round-editor { container-type: inline-size; }
 .round-editor > * { flex: none; }
-.round-editor-head {
-  display: flex; align-items: center; gap: 8px; padding-block: 14px; border-bottom: 1px solid var(--line);
+.round-editor:not(.confirming) { display: flex; flex-direction: column; gap: 20px; width: 100%; min-height: 100%; padding: 0 20px; }
+.round-editor-head, .round-editor:not(.confirming) .round-actions { position: sticky; z-index: 2; margin-inline: -20px; padding: 12px 20px; background: var(--panel); }
+.round-editor-head { top: 0; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--rule); }
+.round-editor-head .tool { margin-left: -8px; }
+.round-editor-head .tool .icon { rotate: 180deg; }
+.round-editor-head h3 { font: 600 16px/22px var(--font); letter-spacing: -.015em; color: var(--strong); }
+.round-editor .tabs { width: 100%; height: 38px; margin: 0; }
+.round-editor .tabs span { display: flex; justify-content: center; gap: 7px; }
+
+/* Every field, whatever draws it, has one look. */
+.round-field { display: grid; gap: 7px; min-width: 0; }
+.round-field, .schedule-label { font-size: 12.5px; font-weight: 550; line-height: 17px; color: var(--side-text); }
+.round-editor :is(input:not([type="checkbox"], [type="radio"], [type="search"]), select, textarea), .round-editor .search-choice button.choice {
+  width: 100%; min-width: 0; min-height: 36px; padding: 7px 11px; font-size: 13.5px; font-weight: 400; line-height: 20px;
+  color: var(--text); background: var(--box); border: 1px solid var(--field-edge); border-radius: 10px;
 }
-.round-editor-head .tool { transform: rotate(180deg); margin-left: -6px; }
-.round-editor:not(.confirming) .round-actions {
-  position: sticky; bottom: 0; z-index: 1; background: var(--page); margin-top: auto; padding-block: 16px;
+.round-editor :is(input:not([type="checkbox"], [type="radio"], [type="search"]), textarea) { cursor: text; -webkit-user-select: text; user-select: text; }
+.round-editor :is(input:not([type="checkbox"], [type="radio"], [type="search"]), select, textarea):focus, .round-editor .search-choice .choice:is(:focus-visible, [aria-expanded="true"]) {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bot) 18%, transparent);
 }
-.round-editor .round-actions .push { height: 36px; padding-inline: 16px; }
-.round-editor .round-field { gap: 8px; }
-.round-editor .round-field > input { padding: 10px 12px; font-size: 14px; }
-.round-editor .round-interval { display: grid; gap: 10px; }
-.schedule-label { display: flex; align-items: baseline; justify-content: space-between; font-weight: 550; }
+.round-editor ::placeholder { color: var(--quiet); opacity: 1; }
+.round-editor .search-choice button.choice { padding-right: 9px; }
+.round-choice { position: relative; display: block; }
+.round-editor .round-choice select { appearance: none; padding-right: 30px; }
+.round-choice .icon { position: absolute; right: 10px; top: calc(50% - 6px); pointer-events: none; color: var(--quiet); }
+.round-editor small { font-size: 12px; font-weight: 400; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.round-editor small.round-error { color: var(--danger); }
+.round-field + small { margin-top: -13px; }
+.skill-input { position: relative; min-width: 0; }
+.round-editor .skill-input textarea { display: block; min-height: 96px; padding-block: 9px; resize: none; scrollbar-width: thin; }
+
+.round-interval { display: grid; gap: 9px; }
+.schedule-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .schedule-label span { font-size: 12px; font-weight: 400; color: var(--quiet); }
 .frequency label { flex: 1; }
-.round-editor .frequency span { padding: 0 4px; height: 28px; }
+.round-editor .frequency span { height: 28px; padding: 0 4px; }
+.round-editor .round-interval .segments input { width: 100%; min-height: 0; }
 .clock-row, .clock-time { display: flex; align-items: center; font-variant-numeric: tabular-nums; }
 .clock-row {
-  flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--card-edge); border-radius: 12px;
-  background: color-mix(in srgb, var(--side) 65%, var(--page)); color: var(--side-text);
+  flex-wrap: wrap; gap: 8px; min-height: 52px; padding: 8px 9px 8px 13px; border-radius: var(--r-m); font-size: 13px; color: var(--side-text);
+  background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1);
 }
-.clock-mark {
-  display: grid; place-items: center; border-radius: 50%; width: 31px; height: 31px;
-  background: var(--primary); color: white; margin-right: 1px;
-}
-.clock-time { margin-left: auto; gap: 4px; font-weight: 600; }
-.clock-time .segments { margin-left: 3px; border-color: var(--card-edge); }
-.clock-time .segments span { padding: 0 6px; }
-.clock-row .choice { font-weight: 550; }
-.clock-row .search-choice button.choice { padding-inline: 7px 4px; gap: 3px; }
+.clock-row > .icon { margin-right: 2px; color: var(--accent); }
+.clock-time { gap: 5px; margin-left: auto; font-weight: 550; }
+.clock-time .segments { margin-left: 4px; }
+.clock-time .segments span { padding: 0 8px; }
+.round-editor .clock-row .search-choice button.choice { min-height: 32px; padding: 5px 6px 5px 9px; gap: 4px; border-radius: 8px; font-size: 13px; font-weight: 550; }
 .clock-row .search-choice button.choice i { width: 12px; }
 .clock-row ui-combobox-content { width: 158px; }
 .clock-row ui-combobox-input { min-width: 0; }
 .clock-row .choice-search { padding: 9px; }
-.round-editor .round-interval small { margin: -4px 0 0; }
-.round-editor .round-interval .segments input { width: 100%; }
-.round-card .round-schedule > svg { color: var(--accent); }
-.round-card .round-schedule .round-pill { margin: 0; padding: 0; }
-.round-card .round-schedule .round-pill:is(.running, .attention) { padding: 2px 7px; }
+.round-editor .clock-row :is(#round-count, select) { min-height: 32px; padding-block: 5px; border-radius: 8px; font-weight: 550; }
+.round-editor #round-count { width: 68px; }
+.clock-row .round-choice { flex: none; width: 104px; }
+
+.round-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 8px 13px; border-radius: var(--r-m); font-weight: 500; background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.round-consent { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 11px 13px; border-radius: var(--r-m); font-size: 12.5px; line-height: 17px; color: var(--side-text); background: var(--hover); }
+.round-consent > .icon { align-self: start; margin-top: 1px; color: var(--tool); }
+.round-consent > span { flex: 1; min-width: 160px; }
+
+.round-editor:not(.confirming) .round-actions { bottom: 0; margin-top: auto; }
+.remove-round { margin: 0 auto 0 -8px; padding: 7px 8px; border-radius: 8px; font-weight: 500; line-height: 18px; color: var(--danger); }
+.remove-round:enabled:hover { background: color-mix(in oklab, var(--danger) 9%, transparent); }
+.remove-round:disabled { opacity: .5; }
+
+.round-editor.confirming { width: min(380px, calc(100vw - 16px)); padding: 0 16px 14px; }
+.confirming .round-editor-head { position: static; margin: 0; padding: 12px 0 4px; border: 0; background: none; }
+.round-warning { margin-bottom: 18px; font-size: 13px; line-height: 19px; color: var(--side-text); overflow-wrap: anywhere; }
+.confirming > small { display: block; margin-bottom: 12px; }
+.confirming .round-actions { padding: 0; border: 0; }
+.confirming .push.danger { color: #fff; background: light-dark(var(--danger), #c93545); box-shadow: var(--lift-1); }
+.confirming .push.danger:hover:enabled { background: color-mix(in oklab, light-dark(var(--danger), #c93545) 90%, #000); }
+
 @container (max-width: 375px) {
-  .clock-row:has([aria-label="Weekday"]) .clock-time { flex-basis: 100%; padding-left: 40px; }
+  .clock-row:has([aria-label="Weekday"]) .clock-time { flex-basis: 100%; padding-left: 26px; }
 }
 @container (max-width: 324px) {
-  .clock-time { flex-basis: 100%; padding-left: 40px; }
-  .round-editor .round-actions .push { padding-inline: 10px; }
+  .clock-time { flex-basis: 100%; padding-left: 26px; }
+  .round-editor .tabs span { font-size: 12px; }
 }
 @media (max-height: 720px) {
-  .round-editor:not(.confirming) { gap: 12px; }
-  .round-editor-head, .round-editor:not(.confirming) .round-actions { padding-block: 10px; }
+  .round-editor:not(.confirming) { gap: 16px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rounds > dialog.sheet[open]:has(.round-editor:not(.confirming)) { animation: round-slide .18s ease-out; }
-  @keyframes round-slide { from { transform: translateX(24px); opacity: .7; } }
+  .front .rounds > dialog.sheet[open]:has(.round-editor:not(.confirming)) { animation: round-slide .34s var(--out); }
+  .front .rounds > dialog.sheet[open]::backdrop { animation: fade var(--mid) var(--out); }
+  .front .rounds > dialog.sheet[open]:has(.confirming) { animation: bloom var(--mid) var(--out); }
+  .clock-row > .icon { transition: rotate var(--slow) var(--spring); }
+  .frequency:has(:active) + .clock-row > .icon { rotate: 40deg; }
+  @keyframes round-slide { from { translate: 100% 0; } }
 }

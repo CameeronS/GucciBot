@@ -1,5 +1,7 @@
 import { html, useState } from "./preact.js";
 import { act } from "./app.js";
+import { useArrivals } from "./arrivals.js";
+import { Face } from "./face.js";
 import { Activity, Dialog, Glide, Notice, taskRunners } from "./parts.js";
 import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
@@ -9,9 +11,18 @@ import { cadence, Schedule, scheduleDraft, timing } from "./round-schedule.js";
 const defaultAccess = { computer: null, publish: false, skipApproval: false, folder: null,
   mode: "bot", webSearch: false, allowSubagents: false, resume: false, retries: 0 };
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
+const checks = { activity: "activity", watched: "threads", pullRequests: "pullRequest", usage: "usage" };
+const outcomes = { completed: "check", partial: "dots", blocked: "lock", failed: "cross", cancelled: "stop", unverified: "warning" };
 const unavailableBuild = "Tasks require a version of GucciBot that supports local runners.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const runTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+
+/** How long a run took, such as "48s" or "1m 12s". */
+function took(started, finished) {
+  const seconds = Math.round((finished - started) / 1000), minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return minutes ? `${minutes}m ${seconds % 60}s` : seconds > 0 && `${seconds}s`;
+}
 
 export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
   const { id, rounds = [], away } = bot;
@@ -29,23 +40,24 @@ export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
   const [dialog, show] = useState(() => open === "roundAdd" ? { add: true }
     : open === "roundEdit" && rounds.length ? { edit: rounds[0].id } : null);
   const selected = dialog && rounds.find((round) => round.id === dialog.edit);
-  return html`<section class="rounds" id="rounds" aria-label=${`${bot.name}’s rounds`}>
+  const { place, isNew } = useArrivals(rounds.map((round) => round.id), id);
+  return html`<section class="rounds" id="rounds" ref=${place} aria-label=${`${bot.name}’s rounds`}>
     <div class="rounds-heading">
       <h2>Rounds</h2>
       ${!away && html`<button class="push default" onClick=${() => show({ add: true })}><${Icon} name="plus" size=${12} />Add Round</button>`}
+      <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
+        : `${bot.name} runs these rounds while GucciBot is open and this computer is awake.`}</p>
     </div>
-    <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
-      : `${bot.name} runs these rounds while GucciBot is open and this computer is awake.`}</p>
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
     ${!rounds.length ? !away && html`<div class="rounds-empty">
-      <${Icon} name="rounds" size=${21} /><h3>No rounds yet</h3>
+      <div class="dial" aria-hidden="true"><${Face} bot=${bot} size=${46} still /></div><h3>No rounds yet</h3>
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => {
       const busy = running(round);
       const pendingApproval = approvals.some((approval) =>
         approval.title === bot.name || (round.thread && approval.thread === round.thread));
       const waiting = bot.activity === "waiting" || view.waiting?.includes(bot.id) || pendingSecret || pendingApproval;
-      return html`<${RoundCard} key=${round.id} round=${round} agents=${view.agents}
+      return html`<${RoundCard} key=${round.id} round=${round} isNew=${isNew(round.id)} agents=${view.agents}
         busy=${busy} needsAttention=${busy && waiting} pendingSecret=${pendingSecret ? view.secret : null}
         pendingApproval=${pendingApproval} steps=${view.roundActivity?.[round.id] ?? []}
         id=${id} away=${away} edit=${() => show({ edit: round.id })} onPrompt=${jumpToPrompt} onOpenThread=${onClose} />`;
@@ -55,33 +67,41 @@ export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
   </section>`;
 }
 
+const Failures = ({ count }) => count > 0 && html`<span class="round-error">Failed runs: ${count}</span>`;
+
 function RunHistory({ history, failures }) {
   return html`<section class="round-result run-history" aria-label="Run history">
-    <div>Run history ${failures > 0 && html`<span class="round-error">Failed runs: ${failures}</span>`}</div>
+    <div class="result-head"><strong>Run history</strong><${Failures} count=${failures} /></div>
     ${history.map(({ started, finished, outcome, report, diagnostics, steps, checkpoint }, index) => html`
-      <details key=${started} open=${index === 0}>
+      <details key=${started} open=${index === 0} data-outcome=${outcome}>
         <summary>
-          <strong class=${["failed", "blocked"].includes(outcome) ? "round-error" : ""}>${outcome}</strong>
-          <time>${runTime.format(started)}</time> – <time>${runTime.format(finished)}</time>
+          <span class="run-mark"><${Icon} name=${outcomes[outcome] ?? "info"} size=${8.8} line=${2.6} /></span>
+          <strong>${outcome}</strong>
+          <time title=${`${runTime.format(started)} – ${runTime.format(finished)}`}>${timestamp.format(started)}</time>
+          <span class="run-length">${took(started, finished)}</span>
+          <${Icon} name="chevron" size=${10} />
         </summary>
-        ${diagnostics?.map((message) => html`<p class="selectable">${message}</p>`)}
-        ${report && html`<p class="selectable">${report}</p>`}
-        ${checkpoint && html`<p class="selectable"><strong>Checkpoint</strong> · ${checkpoint}</p>`}
-        ${!!steps?.length && html`<${Activity} steps=${steps} />`}
+        <div class="run-report">
+          ${diagnostics?.map((message) => html`<p class="selectable diagnostic">${message}</p>`)}
+          ${report && html`<p class="selectable">${report}</p>`}
+          ${checkpoint && html`<p class="selectable"><strong>Checkpoint</strong> · ${checkpoint}</p>`}
+          ${!!steps?.length && html`<${Activity} steps=${steps} />`}
+        </div>
       </details>`)}
   </section>`;
 }
 
-function RoundCard({ round, id, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, away, edit, onPrompt, onOpenThread }) {
+function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, away, edit, onPrompt, onOpenThread }) {
   const target = { id, round: round.id };
   const task = round.source.task;
   const runner = taskRunners[agents?.runner];
   const unavailable = !!task && !away && (!runner || round.runner !== runner);
   const paused = round.paused && !busy;
   const toggle = paused ? "Resume" : "Pause";
-  return html`<article class=${`round-card ${needsAttention ? "needs-attention" : ""}`}>
+  const state = needsAttention ? "needs-attention" : busy ? "running" : paused ? "paused" : "";
+  return html`<article class=${`round-card ${state} ${isNew ? "new-row" : ""}`}>
     <div class="round-top">
-      <div class=${task ? "round-symbol task" : "round-symbol"}><${Icon} name=${task ? "task" : "activity"} size=${13} /></div>
+      <div class="round-symbol"><${Icon} name=${task ? "task" : checks[round.source] ?? "activity"} size=${13.6} /></div>
       <div class="round-title">
         <h3>${round.name}</h3>
         <span>${task ? [round.runner, round.runIn === "thread" && "Separate thread"].filter(Boolean).join(" · ") : sources[round.source]}</span>
@@ -93,19 +113,17 @@ function RoundCard({ round, id, agents, busy, needsAttention, pendingSecret, pen
     ${task && html`<p class="selectable round-task">${task}</p>`}
     ${round.vault && html`<${Destination} grant=${round.vault} />`}
     <div class="round-schedule">
-      <${Icon} name="rounds" size=${11} /><strong>${cadence(round)}</strong>
-      ${needsAttention ? html`<span role="status" class="round-pill attention">Needs attention</span>`
-        : busy ? html`<span role="status" class="round-pill running">Running…</span>`
-        : html`<span role="status" class=${paused ? "paused" : ""}>${paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>`}
+      <${Icon} name=${paused ? "pause" : "clock"} size=${11} /><strong>${cadence(round)}</strong>
+      <span role="status">${needsAttention ? "Needs attention" : busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
       ${round.thread && html`<button type="button" class="link round-thread" title="View round thread activity in chat" onClick=${onOpenThread}>
         <${Icon} name="chat" size=${11} />Open thread
       </button>`}
     </div>
     ${!away && html`<div class="round-tools">
-      <button disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
-        <${Icon} name="play" size=${10} />Run Now
+      <button class="push" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
+        <${Icon} name="play" size=${9.6} />Run Now
       </button>
-      <button aria-label=${`Edit ${round.name}`} disabled=${busy} onClick=${edit}><${Icon} name="compose" size=${11} />Edit</button>
+      <button class="push" aria-label=${`Edit ${round.name}`} disabled=${busy} onClick=${edit}><${Icon} name="edit" size=${9.6} />Edit</button>
     </div>`}
     ${needsAttention && html`<div class="round-attention" role="alert">
       <${Icon} name="warning" size=${12} />
@@ -113,11 +131,10 @@ function RoundCard({ round, id, agents, busy, needsAttention, pendingSecret, pen
       <button type="button" class="push default" onClick=${onPrompt}>${pendingSecret ? "Enter secret" : pendingApproval ? "Review approval" : "Open prompt"}</button>
     </div>`}
     ${busy && steps?.length > 0 && html`<${Activity} steps=${steps} />`}
-    ${unavailable && html`<p class="round-error">${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
+    ${unavailable && html`<p class="round-error"><${Icon} name="warning" size=${11} />${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
     ${round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
       : round.last != null && !(task && busy) && html`<div class="round-result">
-      <div>Last run <time>${timestamp.format(round.last)}</time>
-        ${round.failures > 0 && html`<span class="round-error">Failed runs: ${round.failures}</span>`}</div>
+      <div class="result-head"><strong>Last run</strong><time>${timestamp.format(round.last)}</time><${Failures} count=${round.failures} /></div>
       ${round.result && html`<p class="selectable">${round.result}</p>`}
     </div>`}
   </article>`;
@@ -175,10 +192,10 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         <button class="tool" type="button" aria-label="Back" onClick=${cancel}><${Icon} name="chevron" size=${14} /></button>
         <h3>${title}</h3>
       </div>
-      ${removing ? html`<p>“${round.name}” will stop running. This can’t be undone.</p>` : html`
+      ${removing ? html`<p class="round-warning">“${round.name}” will stop running. This can’t be undone.</p>` : html`
         <div class="tabs" role="radiogroup" aria-label="Round type">
-          <label><input type="radio" name="type" checked=${isTask} onChange=${() => setIsTask(true)} /><span><${Icon} name="task" size=${10} />Task or skill</span></label>
-          <label><input type="radio" name="type" checked=${!isTask} onChange=${() => setIsTask(false)} /><span><${Icon} name="activity" size=${10} />Read-only check</span></label>
+          <label><input type="radio" name="type" checked=${isTask} onChange=${() => setIsTask(true)} /><span><${Icon} name="task" size=${11} />Task or skill</span></label>
+          <label><input type="radio" name="type" checked=${!isTask} onChange=${() => setIsTask(false)} /><span><${Icon} name="activity" size=${11} />Read-only check</span></label>
           <${Glide} to=":checked + span" />
         </div>
         <label class="round-field">Name<input value=${name} autofocus placeholder=${isTask ? "Daily pre-season check" : "Morning check"} onInput=${field(setName)} required /></label>
@@ -189,15 +206,15 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         </div>` : html`
           <label class="round-field">Check<span class="round-choice"><select value=${check} onChange=${field(setCheck)}>
             ${Object.entries(sources).map(([key, text]) => html`<option value=${key}>${text}</option>`)}
-          </select><${Icon} name="down" size=${10} /></span></label>
+          </select><${Icon} name="updown" size=${9.6} /></span></label>
           ${check === "usage" && html`<small>Alerts you when a Claude or Codex limit has 10% or less left.</small>`}
           ${check === "pullRequests" && html`<small>Checks GitHub PRs linked to threads this bot started.</small>`}`}
         ${isTask && html`<label class="round-toggle">
           <span>Run in a separate thread</span>
-          <input type="checkbox" checked=${runIn === "thread"} onChange=${(event) => setRunIn(event.target.checked ? "thread" : "chat")} />
+          <input type="checkbox" role="switch" checked=${runIn === "thread"} onChange=${(event) => setRunIn(event.target.checked ? "thread" : "chat")} />
         </label>`}
         ${isTask && !runner && html`<p class="round-consent" role="status">
-          ${agents ? "Choose Claude Code, Codex or Gemini (Antigravity) under “Run bots with” to run tasks locally." : unavailableBuild}
+          <${Icon} name="info" size=${12} /><span>${agents ? "Choose Claude Code, Codex or Gemini (Antigravity) under “Run bots with” to run tasks locally." : unavailableBuild}</span>
           ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}
         </p>`}`}
       ${hint && !removing && html`<small class="round-error" role="alert">${hint}</small>`}
