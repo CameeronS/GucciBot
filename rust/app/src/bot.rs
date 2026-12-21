@@ -1316,6 +1316,8 @@ impl Bots {
                     None => self.say_taken(&name),
                 }
             }
+            Act::ImportBundle { json } => self.import_bundle(&json),
+            Act::ExportBundle { id } => self.copy_bundle(&id),
             Act::Delete { id } => self.delete(&id),
             Act::Rename { id, name } => self.rename(&id, &name),
             Act::SetTag { id, tag } => self.edit(&id, |bot| bot.tag = tag),

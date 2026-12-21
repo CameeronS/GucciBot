@@ -1011,6 +1011,12 @@ pub enum Act {
         voice: String,
         appearance: Option<Appearance>,
     },
+    ImportBundle {
+        json: String,
+    },
+    ExportBundle {
+        id: String,
+    },
     ChooseAppearance {
         id: String,
         appearance: Appearance,
@@ -1632,5 +1638,12 @@ mod tests {
         assert_eq!(shown["environments"][0]["name"], "Mac Studio");
         assert_eq!(shown["environments"][0]["latencyMs"], 12);
         assert_eq!(shown["pairing"]["code"], "482913");
+    }
+
+    #[test]
+    fn bundle_actions_deserialize() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        assert_eq!(read(json!({"do": "importBundle", "json": "{}"})), Act::ImportBundle { json: "{}".into() });
+        assert_eq!(read(json!({"do": "exportBundle", "id": "first"})), Act::ExportBundle { id: "first".into() });
     }
 }

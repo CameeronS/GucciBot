@@ -9,6 +9,7 @@ use std::{
 };
 
 use guccibot_core::Error;
+use guccibot_core::bundle::BundleSkill;
 #[cfg(feature = "direct")]
 use guccibot_core::direct::Skills;
 use serde::{Deserialize, Serialize};
@@ -351,6 +352,53 @@ impl Bots {
         }
         let speaker_name = self.now().view.roster.get(&speaker).ok_or("That bot is gone.")?.name.clone();
         Ok(Proposal { speaker, speaker_name, name, body, replaces })
+    }
+
+    pub(super) fn owned_skills(&self, id: &str) -> Vec<BundleSkill> {
+        self.now()
+            .skills
+            .saved
+            .iter()
+            .filter(|(_, skill)| skill.owner.as_deref() == Some(id))
+            .map(|(name, skill)| BundleSkill { name: name.clone(), body: skill.body.clone() })
+            .collect()
+    }
+
+    pub(super) fn check_bundle_skills(&self, skills: &[BundleSkill]) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        let state = self.now();
+        let roots = ["Claude Code", "Codex", "Antigravity"]
+            .into_iter()
+            .flat_map(|runner| skill_roots(&self.setup.home, &self.setup.home, runner));
+        let inventory = state.skills.inventory(roots);
+        for skill in skills {
+            let name = &skill.name;
+            if !valid(name) || name.chars().any(|c| c.is_ascii_uppercase()) || name == "notion" || name.len() > 80 {
+                return Err("Use a short skill name like daily-report.".into());
+            }
+            if !seen.insert(name.as_str()) {
+                return Err(format!("Duplicate skill /{name} in bundle."));
+            }
+            if skill.body.trim().is_empty() || skill.body.len() > 65536 {
+                return Err("Include the workflow instructions in at most 64 KB.".into());
+            }
+            if inventory.contains_key(name) {
+                return Err(format!("A skill named /{name} already exists. Choose another name."));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn install_owned_skills(&self, id: &str, skills: &[BundleSkill]) -> Result<(), String> {
+        self.check_bundle_skills(skills)?;
+        if skills.is_empty() {
+            return Ok(());
+        }
+        self.change_skills(|library| {
+            for skill in skills {
+                library.saved.insert(skill.name.clone(), Saved { owner: Some(id.to_owned()), body: skill.body.clone() });
+            }
+        })
     }
 
     pub(super) fn save_skill(&self, proposal: &Proposal) -> Result<(), String> {

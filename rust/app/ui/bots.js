@@ -415,16 +415,34 @@ function taken(bots, name) {
 export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const nameField = useRef(), [name, setName] = useState(""), [job, setJob] = useState(""), [voice, setVoice] = useState("");
   const [details, setDetails] = useState(false), [page, setPage] = useState(0);
+  const [importing, setImporting] = useState(false), [bundleJson, setBundleJson] = useState(""), [importError, setImportError] = useState("");
   const isTaken = taken(view.bots, name);
   const canMake = view.isUsable && tidy(name) && !isTaken;
+  const canImport = view.isUsable && bundleJson.trim();
   const voiceLabel = speech?.enabled ? "Local voice" : "Voice";
-  useLayoutEffect(() => nameField.current.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    if (!importing) nameField.current?.focus({ preventScroll: true });
+  }, [importing]);
 
   const make = (event) => {
     event.preventDefault();
     if (!canMake) return;
     act("make", { name, job, voice, appearance });
     onClose();
+  };
+  const importBundle = (event) => {
+    event.preventDefault();
+    if (!canImport) return;
+    act("importBundle", { json: bundleJson });
+    onClose();
+  };
+  const pickBundleFile = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    file.text().then((text) => {
+      setBundleJson(text);
+      setImportError("");
+    }).catch(() => setImportError("Couldn't read that file."));
   };
   const suggest = (item) => {
     let next = item.name, n = 2;
@@ -439,6 +457,25 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && event.target.tagName === "TEXTAREA") make(event);
   };
 
+  if (importing) {
+    return html`<div class="creator expanded">
+      <form class="setup bundle-import" aria-label="Import bot bundle" onSubmit=${importBundle}>
+        <label class="entry">Bot bundle JSON
+          <textarea rows="8" placeholder='{"version": 1, "name": "Bot Builder", ...}' value=${bundleJson}
+            onInput=${(event) => { setBundleJson(event.target.value); setImportError(""); }} />
+        </label>
+        <label class="entry bundle-file">Or choose a .json file
+          <input type="file" accept=".json,application/json" onChange=${pickBundleFile} />
+        </label>
+        ${importError && html`<p class="problem" role="alert">${importError}</p>`}
+        <div class="actions">
+          <button type="button" class="disclosure" onClick=${() => { setImporting(false); setImportError(""); }}>Back</button>
+          <button class="primary" disabled=${!canImport}>Import bundle<${Icon} name="next" size=${12} /></button>
+        </div>
+      </form>
+    </div>`;
+  }
+
   return html`<div class=${details ? "creator expanded" : "creator"}>
     <form class="setup" aria-label="New Bot" onSubmit=${make} onKeyDown=${press}>
       <${Portrait} bot=${appearance} size="var(--preview, 88px)" still lit />
@@ -450,7 +487,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
       ${isTaken && html`<p class="problem" role="alert" id="duplicate">You already have a bot with that name.</p>`}
       ${details && html`<div class="details" id="bot-details">
         <label class="entry">What it does
-          <textarea rows="2" placeholder="Help me plan dinner" value=${job} onInput=${(event) => setJob(event.target.value)} />
+          <textarea rows="4" placeholder="Help me plan dinner" value=${job} onInput=${(event) => setJob(event.target.value)} />
         </label>
         <div class="row">
           <span>${voiceLabel}</span>
@@ -464,6 +501,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
           onClick=${() => setDetails(!details)}>Role & voice<${Icon} name="down" size=${10} /></button>
         <button class="primary" disabled=${!canMake}>Create Bot<${Icon} name="next" size=${12} /></button>
       </div>
+      <button type="button" class="link bundle-toggle" onClick=${() => setImporting(true)}>Import bundle…</button>
     </form>
     <section class="suggestions" aria-label="Suggestions">
       <div class="section-heading">
