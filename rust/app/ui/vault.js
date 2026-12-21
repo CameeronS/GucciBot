@@ -3,7 +3,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { answerSecret, forgetSecret, grantDestination, revokeDestination, saveSecret, setVaultLink, vaultGrants, vaultLinks, vaultNames } from "./app.js";
 import { Icon } from "./icons.js";
-import { Dialog, isMac, Shown } from "./parts.js";
+import { PromptLabel, Dialog, isMac, Shown } from "./parts.js";
 
 export const store = isMac ? "Keychain" : "Credential Manager";
 const isName = (text) => /^[A-Z][A-Z0-9_]{0,63}$/.test(text);
@@ -33,6 +33,7 @@ export function SecretCard({ asked, bot }) {
     if (isReady && !busy && hasValue) answer(field.current.value);
   };
   return html`<form class="approval secret" aria-label=${`${bot.name} asks for ${asked.name}`} autocomplete="off" onSubmit=${save}>
+    <${PromptLabel} icon="key">Secret requested<//>
     <div class="asking" role="alert"><span><strong>${bot.name}</strong> asks for <strong>${asked.name}</strong></span></div>
     ${asked.why && html`<p><${Shown} text=${asked.why} /></p>`}
     <input ref=${field} type="password" aria-label=${asked.name} autocomplete="off" spellcheck="false" disabled=${busy}

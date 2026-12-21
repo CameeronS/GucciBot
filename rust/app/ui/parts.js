@@ -273,3 +273,5 @@ export function Activity({ steps, pause }) {
     </ol>`}
   </div>`;
 }
+export const PromptLabel = ({ icon, children }) => html`
+  <div class="prompt-label"><${Icon} name=${icon} size=${14} />${children}</div>`;

@@ -3,7 +3,8 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, onDropping, pasteImage, pickImages } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
-import { DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, taskRunners, useEscape } from "./parts.js";
+import { ComposeGuide } from "./compose-guide.js";
+import { PromptLabel, DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, Spinner, taskRunners, useEscape } from "./parts.js";
 import { projectMention, useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
@@ -30,9 +31,10 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const projects = !contact && projectMention(text);
   const choices = projects ? (view.localProjects ?? []).map((name, i) => ({ id: i, name, project: true }))
     : view.bots.filter((it) => it.id !== bot.id);
-  const tags = useTags({ field, bots: choices, isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
+  const tags = useTags({ field, bots: choices, botId: bot.id, groups: view.groups, projects: !!projects,
+    isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
-  const skills = useSkills({ field, chat: { text: shown, local: !bot.away },
+  const skills = useSkills({ field, botId: bot.id, chat: { text: shown, local: !bot.away },
     runner: contact || draft.isSending || isDictating || settings ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
   const menus = { ...skills.field, ...(!skills.menu && tags.field), onBlur: () => { tags.field.onBlur(); skills.close(); } };
 
@@ -102,8 +104,9 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   };
 
   return html`<div class="composer">
-    ${draft.queued.length > 0 && html`<section class="queue" aria-label="Queued messages">
-      <div><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
+    ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
+    ${draft.queued.length > 0 && html`<section class="queue" data-paused=${draft.isPaused} aria-label="Queued messages">
+      <div><${Icon} name=${draft.isPaused ? "pause" : "chat"} size=${14} /><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
         ${draft.isPaused && html`<button onClick=${() => act("resumeQueue", { bot: bot.id })}>Resume</button>`}
       </div>
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
@@ -123,12 +126,16 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
-        <${Mirror} field=${field} text=${shown} bots=${projects ? [] : view.bots} skill=${skills.skill} />
+        <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill}
+          projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       <div class="controls">
         ${draft.isImporting ? html`<${Spinner} size=${32} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
+        ${!contact && !settings && !draft.isSending && !isDictating && !view.isDictating && html`<${ComposeGuide}
+          key=${JSON.stringify([bot.id, bot.away, view.agents?.runner, draft.revision])}
+          view=${view} bot=${bot} field=${field} text=${text} />`}
         <i />
         ${view.isDictating ? html`<${DictationControls} view=${view} />`
           : html`${busy ? html`<${Round} icon="stop" kind="prominent" label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
@@ -174,7 +181,8 @@ function Approval({ approval, more }) {
   }, []);
   // Always this card's own request. Answering one that's no longer open does nothing.
   const decide = (answer) => act("decide", { thread, request, answer });
-  return html`<section class="approval" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
+  return html`<section class="approval permission" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
+    <${PromptLabel} icon="lock">Permission requested<//>
     <div class="asking" role="alert">
       <span><strong><${Shown} text=${title} /></strong> asks to use <strong><${Shown} text=${tool} /></strong></span>
       ${more > 0 && html`<small>${more} more waiting</small>`}
@@ -186,7 +194,7 @@ function Approval({ approval, more }) {
       ${isLong && html`<small>Scroll to read all of it</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("deny")}>Deny</button>
       ${always && html`<button type="button" class="push large" disabled=${!isReady} aria-describedby=${caption} onClick=${() => decide("always")}>Always allow</button>`}
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
+      <button type="button" class="push large once" disabled=${!isReady} onClick=${() => decide("once")}>Allow once</button>
     </div>
     ${always && html`<small class="always" id=${caption}>Always allow: <${Shown} text=${always} /></small>`}
   </section>`;
