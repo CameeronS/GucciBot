@@ -1498,6 +1498,19 @@ async fn an_interrupted_round_is_already_paused_on_disk_and_cannot_overlap() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn changing_a_bots_job_cancels_a_running_round() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "Please dawdle").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id });
+    world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
+    world.wait("the bot's round", |view| json!(view)["bots"][0]["activity"] == "round").await;
+    world.act(Act::ChangeJob { id: "first".into(), job: "New purpose".into() });
+    let view = world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("job or description")).await;
+    assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_missed_round_skips_to_the_next_slot_and_never_switches_runners() {
     let mut world = world().await;
     run_with(&world, Runner::Claude).await;

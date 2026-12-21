@@ -254,7 +254,8 @@ impl Bots {
 
     fn save_chat(&self, profile: Profile, chat: Option<Chat>) -> io::Result<()> {
         let mut next = profile.clone();
-        (next.thread, next.taught, next.placed, next.shown, next.continue_from) = (None, None, None, None, None);
+        (next.thread, next.taught, next.told_rules, next.placed, next.shown, next.continue_from) =
+            (None, None, None, None, None, None);
         let mut saved = None;
         if let Some(chat) = chat {
             let file = self.setup.archive(&chat.owner, &chat.thread);

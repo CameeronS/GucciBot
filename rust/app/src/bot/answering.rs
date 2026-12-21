@@ -504,7 +504,9 @@ impl Bots {
                 outcome => outcome,
             }
         };
-        let (outcome, delivered) = self.say(aloud, Some(message), || (), ask).await?;
+        let said = self.say(aloud, Some(message), || (), ask).await;
+        self.remember_told_rules(&speaker.id, &brain);
+        let (outcome, delivered) = said?;
         if speaker.continue_from.is_some() && local {
             self.edit(&speaker.id, |bot| bot.continue_from = None);
         }
@@ -994,8 +996,8 @@ impl Bots {
         self.state.borrow_mut().undelivered.push(order);
     }
 
-    /// Does what the user said yes to.
-    fn grant(self: &Rc<Self>, asked: &Asked) {
+    /// Does what the user said yes to. Returns a bot and brain whose rules should be synced right away.
+    fn grant(self: &Rc<Self>, asked: &Asked) -> Option<(String, Brain)> {
         match asked {
             Asked::Skill(proposal) => {
                 if let Err(why) = self.save_skill(proposal) {
@@ -1004,12 +1006,20 @@ impl Bots {
                 } else {
                     self.change().add_line(Kind::Reply, &proposal.saved(), vec![]);
                 }
+                None
             }
-            Asked::Round(p) => self.confirm_round(p),
-            Asked::Deletion(deletion) => deletion.bots.iter().for_each(|bot| self.delete(&bot.id)),
-            Asked::Rules(proposal) => {
-                self.change_rules(&proposal.speaker, &proposal.change, Author::Bot(proposal.speaker_name.clone()));
+            Asked::Round(p) => {
+                self.confirm_round(p);
+                None
             }
+            Asked::Deletion(deletion) => {
+                deletion.bots.iter().for_each(|bot| self.delete(&bot.id));
+                None
+            }
+            Asked::Rules(proposal) => self
+                .change_rules(&proposal.speaker, &proposal.change, Author::Bot(proposal.speaker_name.clone()))
+                .then(|| self.rules_target(&proposal.speaker).map(|brain| (proposal.speaker.clone(), brain)))
+                .flatten(),
         }
     }
 
@@ -1045,7 +1055,9 @@ impl Bots {
             this.finish_talking().await;
             if is_yes {
                 this.set_asked(None);
-                this.grant(&asked);
+                if let Some((id, brain)) = this.grant(&asked) {
+                    this.sync_rules_now(&id, &brain).await?;
+                }
             }
             this.settle();
             Ok(())
@@ -1085,7 +1097,10 @@ impl Bots {
         self.set_asked(None);
         if is_yes {
             self.change().add_line(Kind::Reply, &asked.reply(true), vec![]);
-            self.grant(&asked);
+            if let Some((id, _)) = self.grant(&asked) {
+                self.tell_rules(&id);
+                return;
+            }
         } else {
             let reply =
                 if matches!(asked, Asked::Skill(_)) { "Okay, no changes." } else { "Okay, I'll leave my rules as they are." };
@@ -1124,7 +1139,9 @@ impl Bots {
             };
             let written = || this.state.borrow_mut().news.written(aloud, |news| *news == item);
             let ask = async |events| this.deliver(&current, Ok(brain.clone()), item.clone(), Some(events)).await;
-            let (outcome, _) = this.say(aloud, None, written, ask).await?;
+            let said = this.say(aloud, None, written, ask).await;
+            this.remember_told_rules(&current, &brain);
+            let (outcome, _) = said?;
             this.save();
             this.see_through(this.carry_out(outcome.orders, outcome.began, &current, &brain, Input::Spoken, aloud)).await;
             this.finish_talking().await;
@@ -1149,7 +1166,9 @@ impl Bots {
             let ask = async |events: mpsc::UnboundedSender<Event>| {
                 brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
             };
-            match this.say(aloud, None, written, ask).await {
+            let said = this.say(aloud, None, written, ask).await;
+            this.remember_told_rules(&speaker, &brain);
+            match said {
                 Ok((outcome, _)) => {
                     this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, Input::Spoken, aloud)).await;
                     this.finish_talking().await;
@@ -1181,7 +1200,9 @@ impl Bots {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
             let aloud = this.now().view.is_hands_free;
-            let (outcome, _) = this.say(aloud, None, || (), ask).await?;
+            let said = this.say(aloud, None, || (), ask).await;
+            this.remember_told_rules(&speaker, &brain);
+            let (outcome, _) = said?;
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();
             this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, input, aloud)).await;

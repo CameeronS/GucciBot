@@ -50,9 +50,10 @@ impl Mac {
                 }
                 Step::Delete(id) => self.roster.remove(&id),
                 Step::Wear { .. } => {}
-                Step::Move { bot, thread, taught } => {
+                Step::Move { bot, thread, taught, told_rules } => {
                     let here = self.roster.get_mut(&bot).unwrap();
-                    (here.thread, here.home, here.taught) = (Some(thread.id), thread.environment, taught);
+                    (here.thread, here.home, here.taught, here.told_rules) =
+                        (Some(thread.id), thread.environment, taught, told_rules);
                 }
                 Step::Return(bot) => self.roster.get_mut(&bot).unwrap().home = None,
             }

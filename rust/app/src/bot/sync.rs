@@ -477,8 +477,8 @@ impl Bots {
 
     /// Has a bot talk in its home computer's thread, or in one of its own here again.
     async fn move_bot(self: &Rc<Self>, connection: Option<&T3Connection>, step: Step) {
-        let (id, thread, taught) = match step {
-            Step::Move { bot, thread, taught } => (bot, Some(thread), taught),
+        let (id, thread, taught, told_rules) = match step {
+            Step::Move { bot, thread, taught, told_rules } => (bot, Some(thread), taught, told_rules),
             Step::Return(bot) => {
                 let assigned_to_linked_env = {
                     let state = self.now();
@@ -492,7 +492,7 @@ impl Bots {
                 if assigned_to_linked_env {
                     return;
                 }
-                (bot, None, None)
+                (bot, None, None, None)
             }
             _ => return,
         };
@@ -513,7 +513,8 @@ impl Bots {
             self.state.borrow_mut().ledger.give_up_first();
         }
         self.edit(&id, |bot| {
-            (bot.thread, bot.home, bot.taught) = (Some(thread).filter(|it| !it.is_empty()), environment, taught);
+            (bot.thread, bot.home, bot.taught, bot.told_rules) =
+                (Some(thread).filter(|it| !it.is_empty()), environment, taught, told_rules);
             (bot.placed, bot.shown) = (None, None);
         });
         // Its brain thinks somewhere else now.
