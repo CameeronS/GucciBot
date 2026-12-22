@@ -4,8 +4,10 @@
 
 #[cfg(debug_assertions)]
 fn origin() -> Option<url::Url> {
-    let origin = url::Url::parse(&std::env::var("GUCCIBOT_STAND_IN").ok()?).ok()?;
-    (origin.scheme() == "http" && origin.host_str() == Some("127.0.0.1")).then_some(origin)
+    let origin = std::env::var("GUCCIBOT_STAND_IN").ok()?;
+    let origin = url::Url::parse(&origin).ok().filter(|it| it.scheme() == "http" && it.host_str() == Some("127.0.0.1"));
+    // Without it, a test would go on with the real accounts and secrets.
+    Some(origin.expect("GUCCIBOT_STAND_IN is an address such as http://127.0.0.1:4000"))
 }
 
 #[cfg(not(debug_assertions))]

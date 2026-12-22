@@ -357,7 +357,7 @@ async function trouble() {
     await plugins();
     await sleep(2000);
     await shot("70-plugins-broken");
-    for (const [id, name] of [["gmail", "Gmail"], ["outlook", "Outlook"]]) check(`${name} says it’s signed out and offers Reconnect`, /signed out/i.test(await card(id)) && /Reconnect/.test(await card(id)));
+    for (const [id, name, why] of [["gmail", "Gmail", /signed out/], ["outlook", "Outlook", /signed out/], ["notion", "Notion", /ended this sign-in/]]) check(`${name} says what’s wrong and offers Reconnect`, why.test(await card(id)) && /Reconnect/.test(await card(id)));
     await app.click("Manage T3 Code");
     await app.sees("Can’t be reached");
     await app.sees("Doesn’t accept this link");
@@ -370,6 +370,11 @@ async function trouble() {
       await app.click(`Reconnect ${name}`);
       await app.until(`${name} again`, `/you@/.test(document.querySelector("#plugin-${name.toLowerCase()}").innerText)`);
     }
+    await app.click("Reconnect Notion");
+    await field("token", things.notionToken);
+    await app.click("Connect");
+    await app.sees("Notion is connected");
+    await app.click("Done");
     await sleep(500);
     await shot("72-plugins-mended");
     const view = await app.view();

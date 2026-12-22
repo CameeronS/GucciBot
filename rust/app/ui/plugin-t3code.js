@@ -58,10 +58,10 @@ function Manage({ app, onSetup }) {
     <${Part} icon="environments" title="Computers" class="environments">
       <${Machine} icon="laptop" name="This computer" isOnline about=${html`<small>Bots live here unless you give them another home.</small>`} />
       ${linked.map((it) => html`<${Linked} key=${it.id} computer=${it} bots=${view.bots.filter((bot) => bot.home === it.id)} onLink=${() => setLinking(it)} />`)}
-      <div class="row about">After linking a computer, pick it in Bot settings → Bot Profile → Home environment to have a bot live there.</div>
       <div class="row env-actions">
         <button class="push" onClick=${() => setLinking({})}><${Icon} name="link" size=${11} />Link a computer…</button>
       </div>
+      <div class="row about">After linking a computer, pick it in Bot settings → Bot Profile → Home environment to have a bot live there.</div>
       <${Server} address=${view.connectUrl ?? ""} />
     </${Part}>
     ${is === "connected" && html`<${Disconnect} name="T3 Code" onYes=${() => act("disconnectT3")}

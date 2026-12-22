@@ -79,6 +79,7 @@ async fn giving_up_on_the_browser_leaves_room_for_another_try() {
 #[tokio::test]
 async fn without_t3_code_it_says_to_open_it() {
     let mut world = signed_in_with(None).await;
+    let runtime = world.read("t3home/userdata/server-runtime.json");
     fs::remove_file(world.folder.path().join("t3home/userdata/server-runtime.json")).unwrap();
     world.act(Act::Connect);
     let is_told = |view: &View| view.connection_problem.as_deref().is_some_and(|it| it.starts_with("T3 Code isn't running"));
@@ -89,6 +90,10 @@ async fn without_t3_code_it_says_to_open_it() {
     write(world.folder.path().join(SIGN_IN), json!({"token": "test", "expires": 4e9}).to_string());
     world.open();
     assert!(is_told(&world.wait("the start", View::can_submit).await) && is_saved(&world));
+    // Once it runs, the saved sign-in is good again without a word from the user.
+    write(world.folder.path().join("t3home/userdata/server-runtime.json"), runtime);
+    let view = world.wait("the connection", |view| view.is_connected).await;
+    assert!(view.connection_problem.is_none() && pages(&world).is_empty());
 }
 
 #[tokio::test]

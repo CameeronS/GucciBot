@@ -464,7 +464,8 @@ impl Bots {
             }
             this.remember_client(client);
             this.change().change_mail(service, |mailbox| {
-                let was_in_use = mailbox.account.is_some() && mailbox.trouble.is_none();
+                let is_same = mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
+                let was_in_use = is_same && mailbox.trouble.is_none();
                 let saved = &mut mailbox.saved;
                 saved.is_connected = true;
                 saved.access = (service == Service::Outlook).then_some(access);
@@ -518,6 +519,10 @@ impl Bots {
         self.change().change_mail(service, |mailbox| {
             if let Some(task) = mailbox.signing_in.take() {
                 task.abort();
+            }
+            // There was a sign-in that couldn't be read any more, and still isn't.
+            if mailbox.saved.is_connected && mailbox.account.is_none() && mailbox.trouble.is_none() {
+                mailbox.trouble = Some(Trouble::SignedOut.words(service));
             }
         });
     }
@@ -584,13 +589,21 @@ impl Bots {
         if self.now().view.roster.get(&bot).is_none() {
             return;
         }
-        self.change().change_mail(service, |mailbox| {
-            mailbox.saved.withheld.retain(|it| *it != bot);
+        {
+            let state = &mut *self.change();
             if !on {
-                mailbox.latest.remove(&bot);
-                mailbox.saved.withheld.push(bot);
+                // A look that's still going on ends without an answer.
+                let is_look = |card: &Card| matches!(card.note, Note::Looking { .. });
+                state.remove_cards(|card| card.bot == bot && card.service == service && is_look(card));
             }
-        });
+            state.change_mail(service, |mailbox| {
+                mailbox.saved.withheld.retain(|it| *it != bot);
+                if !on {
+                    mailbox.latest.remove(&bot);
+                    mailbox.saved.withheld.push(bot);
+                }
+            });
+        }
         self.save();
     }
 
@@ -951,7 +964,8 @@ impl Bots {
                 return;
             }
             let Saved { checked, seen, .. } = &mut mailbox.saved;
-            new.sort_by_key(|heading| std::cmp::Reverse(heading.at));
+            // The oldest first, as those are forgotten first.
+            new.sort_by_key(|heading| heading.at);
             new.retain(|heading| {
                 let is_new = !seen.contains(&heading.id);
                 if is_new {
@@ -961,6 +975,7 @@ impl Bots {
             });
             seen.drain(..seen.len().saturating_sub(MOST_SEEN));
             *checked = start;
+            new.reverse();
             let news = &mut state.view.mail.news;
             news.extend(new.iter().map(|heading| NewMail { service, heading: heading.clone() }));
             news.sort_by_key(|new| std::cmp::Reverse(new.heading.at));

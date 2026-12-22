@@ -136,7 +136,7 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
     },
-    record: () => (frames.length = 0, send("Page.startScreencast", { format: "jpeg", quality: 90, everyNthFrame: 1 })),
+    record: () => (frames.length = 0, send("Page.startScreencast", { format: "jpeg", quality: 90, everyNthFrame: 4 })),
     /** Makes a video of the frames so far, with ffmpeg. */
     save: async (file, ffmpeg) => {
       await sleep(600);
@@ -151,7 +151,7 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
       });
       writeFileSync(join(place, "list.txt"), `${list}file '${frames.length - 1}.jpg'\n`);
       mkdirSync(dirname(file), { recursive: true });
-      execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(place, "list.txt"), "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-crf", "24", file]);
+      execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(place, "list.txt"), "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "24", file]);
       rmSync(place, { recursive: true });
       return frames.length;
     },

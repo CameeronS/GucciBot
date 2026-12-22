@@ -1,6 +1,6 @@
 use jiff::{
     Span, Timestamp, ZonedDateTime,
-    civil::{Date, DateTime},
+    civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
 use serde::Serialize;
@@ -90,7 +90,7 @@ pub enum When {
 }
 
 impl When {
-    /// Reads `2026-12-24 14:00 to 2026-12-24 15:00`, or two dates for whole days.
+    /// Reads `2026-12-24 14:00 to 2026-12-24 15:00`, where the second date can be left out, or two dates for whole days.
     fn read(text: &str) -> Result<Self, &'static str> {
         const UNREADABLE: &str =
             "Give the start and the end such as 2026-12-24 14:00 to 2026-12-24 15:00, or as two dates for whole days.";
@@ -98,12 +98,12 @@ impl When {
         if let (Some(first), Some(last)) = (date(start), date(end)) {
             return if first <= last { Ok(Self::Days(first, last)) } else { Err("The event ends before it starts.") };
         }
-        let time = |text: &str| {
-            let is_date = date(text).is_some();
-            let time: Option<DateTime> = text.trim().parse().ok().filter(|_| !is_date);
-            time.and_then(|it| it.to_zoned_datetime(TimeZone::system()).ok()).ok_or(UNREADABLE)
-        };
-        let (start, end) = (time(start)?, time(end)?);
+        let whole = |text: &str| text.trim().parse::<DateTime>().ok().filter(|_| date(text).is_none());
+        let start = whole(start).ok_or(UNREADABLE)?;
+        let same_day = |text: &str| Some(start.date().to_datetime(text.trim().parse::<Time>().ok()?));
+        let end = whole(end).or_else(|| same_day(end).filter(|_| date(end).is_none())).ok_or(UNREADABLE)?;
+        let here = |time: DateTime| time.to_zoned_datetime(TimeZone::system()).map_err(|_| UNREADABLE);
+        let (start, end) = (here(start)?, here(end)?);
         if start < end { Ok(Self::Times(start, end)) } else { Err("The event has to end after it starts.") }
     }
 }
@@ -174,6 +174,17 @@ impl NewEvent {
     pub(super) fn id(&self) -> &str {
         &self.id
     }
+
+    /// The same at the same times of day, as if it was made on a computer in this time zone.
+    #[cfg(test)]
+    pub(super) fn made_in(mut self, zone: &str) -> Self {
+        if let When::Times(start, end) = &mut self.when {
+            for time in [start, end] {
+                *time = time.datetime().in_tz(zone).unwrap();
+            }
+        }
+        self
+    }
 }
 
 /// RFC 3339, without the name of the time zone that jiff would add.
@@ -224,6 +235,8 @@ mod tests {
         let (start, end) = event.times();
         assert!(start.starts_with("2026-12-24T14:00:00") && end.starts_with("2026-12-24T15:30:00"), "{start} {end}");
         assert!(start.parse::<Timestamp>().is_ok() && !event.is_all_day());
+        let short = NewEvent::new("2026-12-24 14:00 to 15:30", "Lunch", "", &[], "").unwrap();
+        assert_eq!(short.times(), (start, end));
         let trip = NewEvent::new("2026-12-24 to 2026-12-26", "Trip", "", &[], "").unwrap();
         assert_eq!((trip.times(), trip.is_all_day()), (("2026-12-24".into(), "2026-12-26".into()), true));
 
@@ -231,7 +244,8 @@ mod tests {
             "",
             "2026-12-24",
             "2026-12-24 14:00",
-            "2026-12-24 14:00 to 15:00",
+            "2026-12-24 14:00 to 13:00",
+            "2026-12-24 14:00 to 2026-12-24",
             "2026-12-24 to 2026-12-24 15:00",
             "2026-12-24 15:00 to 2026-12-24 14:00",
             "2026-12-24 15:00 to 2026-12-24 15:00",

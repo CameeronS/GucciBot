@@ -111,19 +111,20 @@ impl Happening {
     }
 }
 
-/// An event as Graph takes it, in the user's time zone or in UTC.
+/// An event as Graph takes it, in its own time zone or in UTC. The computer's may be another one by the time the user
+/// clicks, and the event is still at the times on its card.
 pub fn written(event: &NewEvent, is_in_zone: bool) -> String {
     let at = |time: DateTime, zone: &str| json!({"dateTime": time.strftime("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": zone});
-    let here = TimeZone::system();
-    let zone = here.iana_name().filter(|_| is_in_zone);
     let (start, end) = match event.when() {
         When::Days(first, last) => {
+            let here = TimeZone::system();
+            let zone = here.iana_name().filter(|_| is_in_zone);
             let midnight = |day: Date| at(day.to_datetime(jiff::civil::Time::midnight()), zone.unwrap_or("UTC"));
             // It ends when the day after starts.
             (midnight(*first), midnight(last.tomorrow().unwrap_or(*last)))
         }
         When::Times(start, end) => {
-            let moment = |time: &ZonedDateTime| match zone {
+            let moment = |time: &ZonedDateTime| match time.time_zone().iana_name().filter(|_| is_in_zone) {
                 Some(zone) => at(time.datetime(), zone),
                 None => at(time.with_time_zone(TimeZone::UTC).datetime(), "UTC"),
             };
@@ -145,4 +146,22 @@ pub fn written(event: &NewEvent, is_in_zone: bool) -> String {
         event.as_object_mut().expect("it's an object").remove("location");
     }
     event.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn an_event_keeps_the_time_on_its_card_when_the_computer_moves_to_another_zone() {
+        let made = NewEvent::new("2026-12-24 14:00 to 2026-12-24 15:00", "Lunch", "", &[], "").unwrap();
+        for (zone, utc) in [("Asia/Tokyo", "2026-12-24T05:00:00"), ("America/New_York", "2026-12-24T19:00:00")] {
+            let event = made.clone().made_in(zone);
+            let start = |is_in_zone| serde_json::from_str::<Value>(&written(&event, is_in_zone)).unwrap()["start"].clone();
+            assert_eq!(start(true), json!({"dateTime": "2026-12-24T14:00:00", "timeZone": zone}));
+            assert_eq!(start(false), json!({"dateTime": utc, "timeZone": "UTC"}));
+        }
+    }
 }

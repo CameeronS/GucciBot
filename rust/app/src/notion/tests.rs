@@ -155,7 +155,7 @@ async fn an_ended_sign_in_stays_ended_until_the_user_connects_again() {
     let expired = whole(json!({"expires_at": 1}));
     let selected = json!({"id": "original", "credential": {"Selected": "old-token"}});
     for (before, token, call) in
-        [(expired, refused(), found()), (whole(json!({})), DOWN, signed_out()), (selected, DOWN, signed_out())]
+        [(expired, refused(), found()), (whole(json!({})), refused(), signed_out()), (selected, DOWN, signed_out())]
     {
         let store = safe(&before);
         let place = notion(&store, token, call).await;
@@ -182,8 +182,14 @@ async fn an_outage_does_not_end_a_sign_in() {
         assert!(!matches!(done, Ok(Ok(_) | Err(api::Trouble::SignedOut))), "{done:?}");
         assert_eq!((shown(&store), saved(&store)), (access("whole", None, None), before.clone()));
     }
+    let renewed = || (200, json!({"access_token": "new-token", "expires_in": 3600}));
+    // Also when Notion doesn't take a token that should still be good: one more try, with a new one.
+    let store = safe(&whole(json!({})));
+    let place = notion(&store, renewed(), (401, json!({}))).await;
+    assert_eq!(search().ask(&place, || true).await, Ok(Err(api::Trouble::SignedOut)));
+    assert_eq!(saved(&store)["credential"]["Whole"]["access_token"], "new-token");
     let store = safe(&expired);
-    let place = notion(&store, (200, json!({"access_token": "new-token", "expires_in": 3600})), found()).await;
+    let place = notion(&store, renewed(), found()).await;
     assert_eq!(search().ask(&place, || true).await, Ok(Ok(api::Answer::Gave("Trip".into()))));
     assert_eq!(saved(&store)["credential"]["Whole"]["access_token"], "new-token");
     assert_eq!(saved(&store)["credential"]["Whole"]["refresh_token"], "first");
@@ -197,7 +203,7 @@ async fn a_change_is_only_left_to_check_when_it_may_have_arrived() {
         let store = safe(&before);
         let place = notion(&store, DOWN, call).await;
         let write = proposal(json!({"tool": "createPage", "title": "Trip", "text": "Pack boots."}), Some("earlier"));
-        assert!(write.ask(&place, || true).await.unwrap().is_err());
+        assert!(!matches!(write.ask(&place, || true).await, Ok(Ok(_))));
         assert_eq!(saved(&store)["unconfirmed"].as_str(), unconfirmed);
     }
 }

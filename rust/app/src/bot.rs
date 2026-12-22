@@ -967,6 +967,9 @@ impl Bots {
         if saved.is_some() && client.connection.is_none() {
             let why = if has_expired { RAN_OUT.into() } else { not_running().to_string() };
             self.change().view.connection_problem = Some(why);
+            if !has_expired {
+                self.connect_once_it_runs();
+            }
         }
         self.change().client = Some(client.clone());
         #[cfg(feature = "direct")]
@@ -1208,19 +1211,48 @@ impl Bots {
         }
     }
 
+    /// Goes on with the saved sign-in, if there's one and T3 Code is running.
+    fn connect_with_saved(self: &Rc<Self>) -> bool {
+        let saved = T3Credential::load(&self.setup.sign_in());
+        let Some(connection) = saved.and_then(|it| (self.setup.connect)(&self.setup, &it)) else { return false };
+        self.begin(connection);
+        true
+    }
+
+    /// T3 Code can start later than GucciBot, such as when both open at login.
+    fn connect_once_it_runs(self: &Rc<Self>) {
+        let this = self.clone();
+        self.spawn(async move {
+            loop {
+                sleep(this.setup.second * 5).await;
+                let is_done = this.now().connection().is_some() || T3Credential::load(&this.setup.sign_in()).is_none();
+                if is_done || !this.now().view.is_connecting && this.now().brain.is_some() && this.connect_with_saved() {
+                    return;
+                }
+            }
+        });
+    }
+
     async fn sign_in(self: &Rc<Self>) -> Result<()> {
+        if self.now().connection().is_none() && self.connect_with_saved() {
+            return Ok(());
+        }
         let server = sign_in::local_server(&self.setup.t3_home).ok_or_else(not_running)?;
         let credential = sign_in::run(&server, |page| (self.tell)(Change::Open(page.to_string()))).await?;
         credential.save(&self.setup.sign_in())?;
         let connection = (self.setup.connect)(&self.setup, &credential).ok_or_else(not_running)?;
+        self.begin(connection);
+        self.change().view.problem = None;
+        (self.tell)(Change::Front);
+        Ok(())
+    }
+
+    fn begin(self: &Rc<Self>, connection: T3Connection) {
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
         self.sync_wanted.notify_one();
-        self.change().view.problem = None;
-        (self.tell)(Change::Front);
         self.get_ready();
-        Ok(())
     }
 
     fn watch(&self, connection: T3Connection) {

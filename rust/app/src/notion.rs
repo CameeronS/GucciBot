@@ -50,6 +50,25 @@ struct Connection {
 }
 
 impl Connection {
+    /// Gets a new access token. False when Notion ended the sign-in, or it's a token that can't be renewed.
+    #[cfg(feature = "direct")]
+    async fn renew(&mut self, place: &Place, store: &dyn Vault) -> Result<bool, String> {
+        let Credential::Whole(session) = &mut self.credential else { return Ok(false) };
+        match session.refresh(&place.issuer).await {
+            Ok(()) => self.save(store).map(|()| true),
+            Err(oauth::Trouble::Refused) => Ok(false),
+            Err(trouble) => Err(trouble.into()),
+        }
+    }
+
+    /// Only the user can connect again.
+    #[cfg(feature = "direct")]
+    fn end(mut self, store: &dyn Vault) -> Result<Result<api::Answer, api::Trouble>, String> {
+        self.is_over = true;
+        self.save(store)?;
+        Ok(Err(api::Trouble::SignedOut))
+    }
+
     fn mode(&self) -> &'static str {
         match self.credential {
             Credential::Selected(_) => "selected",
@@ -315,40 +334,41 @@ impl Proposal {
         }
         let store = place.store(&self.bot)?;
         let mut connection = load(&*store)?.filter(|c| c.id == self.connection).ok_or(CHANGED)?;
-        if let Credential::Whole(session) = &mut connection.credential
-            && session.expired()
+        if matches!(&connection.credential, Credential::Whole(session) if session.expired())
+            && !connection.renew(place, &*store).await?
         {
-            match session.refresh(&place.issuer).await {
-                Ok(()) => connection.save(&*store)?,
-                Err(oauth::Trouble::Refused) => {
-                    connection.is_over = true;
-                    connection.save(&*store)?;
-                    return Ok(Err(api::Trouble::SignedOut));
-                }
-                Err(trouble) => return Err(trouble.into()),
-            }
+            return connection.end(&*store);
         }
         if !current() {
             return Err(CHANGED.into());
         }
-        let token = match &connection.credential {
-            Credential::Selected(token) => token.clone(),
-            Credential::Whole(session) => session.access_token.clone(),
-        };
-        if self.is_write() {
-            if self.check_first || self.unconfirmed != connection.unconfirmed {
-                return Err("Check Notion for the previous change before asking again.".into());
+        if self.is_write() && (self.check_first || self.unconfirmed != connection.unconfirmed) {
+            return Err("Check Notion for the previous change before asking again.".into());
+        }
+        // A token can end before its time, or this computer's clock is off. Then a new one still helps.
+        for is_first in [true, false] {
+            let token = match &connection.credential {
+                Credential::Selected(token) => token.clone(),
+                Credential::Whole(session) => session.access_token.clone(),
+            };
+            if self.is_write() {
+                connection.unconfirmed = Some(self.id.clone());
+                connection.save(&*store)?;
             }
-            connection.unconfirmed = Some(self.id.clone());
-            connection.save(&*store)?;
+            let result = api::call(place, connection.mode() == "whole", &token, &self.action).await;
+            if !matches!(result, Err(api::Trouble::SignedOut)) {
+                return Ok(result);
+            }
+            if self.is_write() {
+                // It did nothing, so there's nothing to check.
+                connection.unconfirmed = self.unconfirmed.clone();
+                connection.save(&*store)?;
+            }
+            if !is_first || !connection.renew(place, &*store).await? {
+                break;
+            }
         }
-        let result = api::call(place, connection.mode() == "whole", &token, &self.action).await;
-        if matches!(result, Err(api::Trouble::SignedOut)) {
-            // It didn't do anything either, so there's nothing to check.
-            (connection.is_over, connection.unconfirmed) = (true, self.unconfirmed.clone());
-            connection.save(&*store)?;
-        }
-        Ok(result)
+        connection.end(&*store)
     }
 
     pub async fn execute(self, place: &Place, reader: &Reader, current: impl Fn() -> bool) -> Result<String, String> {

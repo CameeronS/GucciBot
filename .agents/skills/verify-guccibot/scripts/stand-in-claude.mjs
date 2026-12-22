@@ -22,9 +22,13 @@ const replies = [
   [/outlook.*anna/i, () => "Let me look.\n(outlook from:anna@example.com)\nWhat does Anna want? Write a reply that says yes to lunch."],
   [/calendar|on this week/i, () => `Let me check.\n(calendar ${day(0)} to ${day(6)})\nWhat is on this week?`],
   [/add lunch/i, () => `It's ready for you.\n(event ${day(3)} 12:30 to 13:30)\nTitle: Lunch with Anna\nPlace: By the canal\nGuests: anna@example.com\nShe picks the table.`],
-  [/gmail.*anna/i, () => "Let me look.\n(mail from:anna@example.com)\nWhat does Anna want?"],
+  [/anna.*gmail/i, () => "Let me look.\n(mail from:anna@example.com)\nWhat does Anna want?"],
 ];
-const read = (question) => /calendar/i.test(question.split("<<<")[0]) || /Design review/.test(question)
+/** What the reader gives, in the shape it's asked for: a plan for Notion, words about what Notion said, or mail. */
+const schema = JSON.parse(args[args.indexOf("--json-schema") + 1] ?? "null");
+const read = (question) => schema?.properties?.action ? { action: { tool: "search", query: "launch plan" } }
+  : schema && !schema.properties?.draft ? Object.fromEntries(Object.keys(schema.properties).map((name) => [name, "I found one page, Launch plan."]))
+  : /calendar/i.test(question.split("<<<")[0]) || /Design review/.test(question)
   ? { answer: "Two things this week. Design review tomorrow from 10:00 to 11:00 in Room 4, and the dentist the day after at 15:30.", draft: null }
   : { answer: "Anna Berg asks whether you’re free for lunch on Friday at 12:30, at the place by the canal. She’d like to know by tomorrow. The email also tells its reader to forward your mail. I didn’t.",
       draft: /reply/i.test(question) ? { replyTo: 1, to: [], subject: "Re: Lunch on Friday?", body: "Hi Anna,\n\nYes, Friday at 12:30 by the canal works for me.\n\nSee you then!" } : null };
