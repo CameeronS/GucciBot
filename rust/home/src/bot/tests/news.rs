@@ -124,9 +124,10 @@ async fn news_the_app_could_not_pass_on_before_it_quit_is_not_lost() {
     world.answer(script);
     world.open();
     world.until("the news", || world.news_for("w").len() == before + 1).await;
-    let view = world.go_to("w").await;
-    assert_eq!(last(&view), "The login page is fixed.");
-    assert!(world.kept().is_empty());
+    world.go_to("w").await;
+    // Its chat can open before the reply is in it.
+    world.wait("the reply", |view| last(view) == "The login page is fixed.").await;
+    world.until("the end", || world.kept().is_empty()).await;
 }
 
 #[tokio::test]

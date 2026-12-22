@@ -113,13 +113,17 @@ impl Shared {
         let watches = self.state.lock().unwrap().watches.clone();
         for watch in watches {
             let snapshot = (self.look)(watch.thread.clone()).await.ok();
-            if let Some(news) = self.update(&watch, snapshot.as_ref()) {
+            let Some(news) = self.update(&watch, snapshot.as_ref()) else { continue };
+            if let Some(news) = news {
                 (self.tell)(news).await;
             }
+            // Only now, so when the app quits in between, they hear it twice rather than never.
+            self.store(&self.state.lock().unwrap());
         }
     }
 
-    fn update(&self, watch: &Watch, snapshot: Option<&Snapshot>) -> Option<News> {
+    /// Returns nothing when the thread is as it was, and otherwise any news.
+    fn update(&self, watch: &Watch, snapshot: Option<&Snapshot>) -> Option<Option<News>> {
         let mut state = self.state.lock().unwrap();
         // It may have been replaced or dropped while we were looking.
         let index = state.watches.iter().position(|other| other == watch)?;
@@ -131,8 +135,7 @@ impl Shared {
                 state.watches.remove(index);
             }
         }
-        self.store(&state);
-        news
+        Some(news)
     }
 
     /// Takes the locked state, so that saves happen in the order things changed.
