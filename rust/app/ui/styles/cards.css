@@ -121,7 +121,6 @@
   .mail .input { padding: 8px 11px; }
   .envelope :is(dt, dd) { padding-block: 3px; }
 }
-.row.account > span:first-child { margin-right: auto; }
 
 .spinner { flex: none; display: grid; place-items: center; }
 .spinner svg { width: 16px; height: 16px; color: var(--tool); animation: spin .8s linear infinite; }

@@ -13,7 +13,7 @@ This skill drives the real `rust/app/ui/` frontend in headless Chromium over Chr
 
 ## Isolation
 
-- **Chromium UI harness (`control-guccibot.mjs`):** Fully isolated per `--run-id`. Each run gets its own `/tmp/guccibot-verify-<run-id>` directory, its own Chromium `--user-data-dir`, and ephemeral loopback HTTP and CDP ports (`0`). Multiple runs can execute side by side safely.
+- **Chromium UI harness (`control-guccibot.mjs`):** Fully isolated per `--run-id`. Each run gets its own `guccibot-verify-<run-id>` directory in `/tmp` (on Windows, in `%TEMP%`; `launch` prints it as `runDir`), its own Chromium `--user-data-dir`, and ephemeral loopback HTTP and CDP ports (`0`). Multiple runs can execute side by side safely.
 - **Native desktop app (`cargo run -p guccibot`, macOS/Windows only):** Enforces a single-instance lock (`tauri-plugin-single-instance`) and reads/writes `~/Library/Application Support/GucciBot` (macOS) or `%APPDATA%\GucciBot` (Windows). **Never launch or double-drive the native app while the user's own GucciBot instance is running.** On Windows (or non-macOS), setting `APPDATA` to a disposable folder isolates data, but the single-instance lock still applies per desktop session.
 
 ## Launch
@@ -27,16 +27,18 @@ RUN_ID="verify-$(date +%s)"
 
 Optional launch flags:
 - `--native` — launch the real native Tauri desktop binary via `cargo run -p guccibot` with the debug-only loopback control bridge (`GUCCIBOT_VERIFY_FILE`, macOS/Windows only; never run while the user's own GucciBot is open). Pair with `--demo <name>` (e.g. `chat`, `settings`, `call`) to test without T3 Code.
-- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `notion`, `call-bar`, `skills`, `attachments`; run `control-guccibot.mjs scenarios` for descriptions).
+- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `outlook`, `notion`, `plugins`, `plugins-connected`, `plugins-broken`, `call-bar`, `skills`, `attachments`; run `control-guccibot.mjs scenarios` for descriptions).
 - `--page <main|bar>` — override HTML surface (`main` or `bar`).
 - `--seed <path>` — alternate `View` JSON seed (defaults to `rust/app/look/two-bots.json`).
 - `--width <px> --height <px>` — initial viewport size (defaults to the scenario's width × height).
-- `--open <panel>` — initial panel (`settings`, `profile`, `vault`, `rules`, `rounds`, `roundAdd`, `newBot`).
+- `--open <panel>` — initial panel (`settings`, `plugins`, `plugins:<t3code|notion|gmail|outlook|elevenlabs>`, `profile`, `vault`, `rules`, `rounds`, `roundAdd`, `newBot`).
 - `--runner <runner>` — initial runner (`t3Code`, `claude`, `codex`, `antigravity`).
 
 **Readiness:** `launch` does not return until the loopback HTTP server is up, Chromium has opened the page, `window.__TAURI__.core.invoke("view")` has succeeded, and the real Preact app has rendered `.window` and `header`. On stdout it prints JSON containing `runId`, `url`, `cdpPort`, `serverPid`, `chromePid`, `runDir`, `evidenceDir`, and `gitSha`.
 
 Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard location.
+
+**On Windows,** run the script with `node` from PowerShell: `node .agents/skills/verify-guccibot/scripts/control-guccibot.mjs launch …`. It uses Edge, which every PC has. From Git Bash, Edge started by hand quits at once. Node 20.10 or newer is enough.
 
 ## Doctor
 
@@ -47,7 +49,7 @@ Run this read-only check before driving a feature and whenever anything looks of
 ```
 
 `doctor` exits `0` only when all of the following hold:
-1. Both `serverPid` and `chromePid` from `/tmp/guccibot-verify-$RUN_ID/session.json` are alive.
+1. Both `serverPid` and `chromePid` from the run dir's `session.json` are alive.
 2. HTTP `GET /health` returns `ok: true` with the matching `runId`.
 3. The running instance's `gitSha` matches the workspace's current `git rev-parse --short HEAD`.
 4. The active CDP page target URL belongs to this session's loopback origin.
@@ -61,6 +63,7 @@ Real handles from `rust/app/ui/`:
 - **Message composer:** `--role textbox --name "Message"` and `--role button --name "Send Message"` (or `press --key Enter`).
 - **Bot sidebar:** `--selector 'nav button.bot:not([aria-current])'` or `--role button --name "Chef"`.
 - **Header panels:** `--role button --name "Rules, 2 on"` (count reflects active rules), `--role button --name "Rounds, 0 on"`, `--role button --name "Settings"`.
+- **Plugins** opens the page with every connection: `--role button --name "Connect Outlook"`, `"Manage Gmail"`, `"Reconnect Notion"`, `"Cancel Gmail"`. In its dialogs use `--selector "dialog [data-next]"`, `"dialog .default"` and `"dialog .danger"`.
 - **Settings** opens app preferences including `--role combobox --name "Run bots with"`. Open `--role button --name "Bot settings"` for `--role radio --name "Bot Profile"`, `Vault`, `Rules`, and `Rounds`.
 - **Rules panel:** `--role textbox --name "New rule"`, `--role button --name "Add"`, `--role button --name "Close Rules"`.
 - **Rounds panel:** `--role button --name "Add Round"`, `--role button --name "Close Rounds"`.
@@ -75,6 +78,7 @@ H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"
 "$H" select     --run-id "$RUN_ID" --role combobox --name "Run bots with" --value "antigravity"
 "$H" press      --run-id "$RUN_ID" --key "Enter"
 "$H" resize     --run-id "$RUN_ID" --width 400 --height 700
+"$H" next       --run-id "$RUN_ID" --ends refuse   # the next sign-in: fail, refuse, hold, close or work
 ```
 
 ## Evidence
@@ -94,7 +98,7 @@ EVIDENCE="build/verify-guccibot/$RUN_ID/chat-and-bots"
 - Exercise the real user path (clicks, typing, keyboard shortcuts), never internal JS setters or test-only endpoints.
 - Capture both the action and the resulting state (before/after or action log + resulting screen), not only a final static screenshot.
 - Verify observable side effects alongside what is visible: inspect `state.json` (which includes persisted state and `recentActions` from `actions.ndjson`) and confirm persistence across a second user-facing view (for example, switching away from a bot and switching back).
-- Use synthetic Vault values in verification sessions. The Chromium bridge records the secret name for `save_secret` and `answer_secret` IPC evidence and omits the value.
+- Use synthetic Vault values in verification sessions. The Chromium bridge records `(given)` in place of every Vault value, token, secret, API key and pairing code.
 - Keep mocks strictly at the production boundary (`window.__TAURI__` IPC when running the Chromium UI stand-in). Never claim native-only behavior (audio, keychain, OS window chrome, live provider CLIs) was verified by the Chromium stand-in.
 - If a feature requires a precondition missing from the seed data, report a failure and record the unmet precondition in that feature's `Gotchas` section — never weaken the journey to make it pass.
 
@@ -106,11 +110,12 @@ Always run cleanup at the end of a run — including after failed attempts — s
 .agents/skills/verify-guccibot/scripts/control-guccibot.mjs cleanup --run-id "$RUN_ID"
 ```
 
-`cleanup` kills only the exact `chromePid` and `serverPid` recorded in `/tmp/guccibot-verify-$RUN_ID/session.json` (never by process name), deletes `/tmp/guccibot-verify-$RUN_ID`, and **leaves `build/verify-guccibot/$RUN_ID/` intact**.
+`cleanup` kills only the exact `chromePid` and `serverPid` recorded in the run dir's `session.json` (never by process name; on Windows also the browser's helpers whose command line names that run dir), deletes the run dir, and **leaves `build/verify-guccibot/$RUN_ID/` intact**.
 
 ## Helpers
 
-- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 22+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `scenarios`, `cleanup` (supports `--dry-run`).
+- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 20.10+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `next`, `scenarios`, `cleanup` (supports `--dry-run`).
+- **`rust/app/look/plugins.mjs`** — What Rust does with the plugins, for this harness and the page tests: signing in, failing, linking computers. Extend it when an act or command of a plugin changes.
 - **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `GET /view`, `POST /act`, and `POST /quit`.
 - **Repo UI regression test suite (cross-platform):**
   ```sh

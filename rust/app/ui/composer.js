@@ -11,7 +11,7 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines. */
 const most = 132;
 
-export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
+export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
@@ -123,7 +123,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
-      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onSettings}>Settings…</button></div>`
+      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onConnect}>Connect…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}${skills.menu}

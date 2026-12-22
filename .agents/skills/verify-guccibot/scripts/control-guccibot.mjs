@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Agent-friendly verification CLI for GucciBot's real Preact UI (rust/app/ui) in headless Chromium via CDP.
-// Zero external npm dependencies (uses Node 22+ built-in WebSocket, fetch, http, child_process).
+// Zero external npm dependencies (uses Node 20.10+ built-in WebSocket, fetch, http, child_process).
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+// What Rust does with the plugins, which the page tests use too.
+import { outlookCards, seed, standIn, withoutSecrets } from "../../../../rust/app/look/plugins.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../../..");
@@ -39,6 +42,33 @@ const SCENARIOS = {
     page: "main",
     width: 900,
     height: 760,
+  },
+  outlook: {
+    description: "Outlook connected with an answer from mail and calendar, and an event card that's ready to add (Discard / Add).",
+    page: "main",
+    width: 900,
+    height: 820,
+  },
+  plugins: {
+    description: "The Plugins page with nothing connected. Sign-ins take about a second and work, unless `next` says otherwise.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "plugins",
+  },
+  "plugins-connected": {
+    description: "The Plugins page with everything connected and two linked computers, one of which can't be reached.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "plugins",
+  },
+  "plugins-broken": {
+    description: "The Plugins page with something wrong with each plugin, including an unreadable Notion connection and a refused link.",
+    page: "main",
+    width: 1040,
+    height: 820,
+    open: "plugins",
   },
   notion: {
     description: "Pending Notion change approval card (Cancel / Approve once).",
@@ -87,8 +117,9 @@ Subcommands:
   trace           Capture CDP Performance metrics and a Chrome DevTools trace JSON (--out required)
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
   act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
+  next            Choose how the next sign-in or link ends (fail, refuse, hold, close or work)
   scenarios       List built-in named verification scenarios in JSON
-  cleanup         Stop only this run's PIDs and remove its disposable /tmp dir (supports --dry-run)
+  cleanup         Stop only this run's PIDs and remove its disposable run dir (supports --dry-run)
 
 Run \`control-guccibot.mjs <subcommand> --help\` for detailed flags and examples.`,
   launch: `Usage: control-guccibot.mjs launch --run-id <id> [options]
@@ -102,7 +133,7 @@ Options:
   --seed <path>        Custom View JSON file (default: rust/app/look/two-bots.json)
   --width <px>         Initial window width (default: scenario width)
   --height <px>        Initial window height (default: scenario height)
-  --open <panel>       Initial panel (settings, profile, vault, rules, rounds, roundAdd, newBot)
+  --open <panel>       Initial panel (settings, plugins, plugins:gmail, profile, vault, rules, rounds, roundAdd, newBot)
   --runner <runner>    Override runner (t3Code, claude, codex, antigravity)`,
   doctor: `Usage: control-guccibot.mjs doctor --run-id <id>
 Read-only check: verifies live PIDs, HTTP /health, git HEAD match, CDP origin, and zero UI errors.`,
@@ -121,10 +152,17 @@ Captures CDP Performance.getMetrics + Chrome trace events (loadable in chrome://
   state: `Usage: control-guccibot.mjs state --run-id <id> [--out <path>]`,
   act: `Usage: control-guccibot.mjs act --run-id <id> --json '{"do":"chooseTheme","theme":"light"}'
 Dispatches a real Act payload to either the Chromium IPC bridge or a --native debug desktop instance.`,
+  next: `Usage: control-guccibot.mjs next --run-id <id> --ends <fail|refuse|hold|close|work>
+Chooses how the next sign-in, link, send or add ends, once. Without it they work after about a second.
+  fail     It takes too long, or the other side can't be reached
+  refuse   The other side says no
+  hold     It keeps waiting until it's cancelled in the UI
+  close    The user closes the choice of a file (Gmail only)
+  work     Forget what was chosen before`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
-Kills only the exact PIDs recorded in session.json and removes /tmp/guccibot-verify-<run-id>.
+Kills only the exact PIDs recorded in session.json, with their own helpers, and removes its run dir (guccibot-verify-<run-id> in the temp folder).
 Never removes evidence under build/verify-guccibot/<run-id>/. Use --dry-run to preview.`,
 };
 
@@ -134,9 +172,10 @@ function findBrowser() {
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
     "/usr/bin/google-chrome",
+    // Edge is on every Windows PC, and the user's own browser is more likely Chrome.
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   ].find((p) => p && existsSync(p));
 }
 
@@ -149,7 +188,7 @@ function currentGitSha() {
 }
 
 function runDirFor(runId) {
-  return `/tmp/guccibot-verify-${runId}`;
+  return join(process.platform === "win32" ? tmpdir() : "/tmp", `guccibot-verify-${runId}`);
 }
 
 function evidenceDirFor(runId) {
@@ -236,13 +275,13 @@ function applyScenario(view, scenario) {
       found: "Claude Code 2.1.352",
     };
     view.mail = {
-      account: { is: "connected", address: "you@example.com" },
-      watches: [{ is: "from", value: "anna@example.com" }, { is: "important" }],
+      ...view.mail,
       news: [],
       cards: [
         {
           id: "mail-1",
           bot: botId,
+          service: "gmail",
           note: {
             is: "answer",
             text: "Anna Berg asks whether you're free for lunch on Thursday at 12:30 by the canal.",
@@ -254,11 +293,13 @@ function applyScenario(view, scenario) {
                 at: 1797685320000,
               },
             ],
+            events: [],
           },
         },
         {
           id: "mail-2",
           bot: botId,
+          service: "gmail",
           note: {
             is: "draft",
             to: ["anna@example.com"],
@@ -269,6 +310,8 @@ function applyScenario(view, scenario) {
         },
       ],
     };
+  } else if (scenario === "outlook") {
+    view.mail.cards = outlookCards(botId);
   } else if (scenario === "notion") {
     view.notion = {
       id: "notion-1",
@@ -294,6 +337,9 @@ function applyScenario(view, scenario) {
 
 function createInitialState(seedPath, scenario, runnerOverride) {
   const view = JSON.parse(readFileSync(seedPath, "utf8"));
+  const isConnected = view.isConnected, how = { "plugins-connected": "connected", "plugins-broken": "broken", mail: "connected", outlook: "connected" }[scenario];
+  const plugins = seed(view, how);
+  if (!scenario?.startsWith("plugins")) view.isConnected = isConnected;
   if (scenario && scenario !== "default") {
     applyScenario(view, scenario);
   }
@@ -336,12 +382,15 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     secrets: {},
     grantsByBot: {},
     linksByBot: {},
-    elevenlabs: { enabled: false, hasKey: false, voiceId: "" },
+    notion: plugins.notion,
+    elevenlabs: plugins.elevenlabs,
+    next: null,
     errors: [],
   };
 }
 
-function applyAct(state, act) {
+function applyAct(state, act, plugins) {
+  if (plugins.act(act)) return;
   const v = state.view;
   const bot = (id) => v.bots.find((b) => b.id === (id ?? v.current));
   switch (act.do) {
@@ -435,21 +484,6 @@ function applyAct(state, act) {
           });
         }
       }
-      break;
-    }
-    case "sendMail": {
-      const card = v.mail?.cards?.find((c) => c.id === act.id);
-      if (card?.note?.is === "draft") {
-        card.note.stage = { is: "sent" };
-      }
-      break;
-    }
-    case "dismissMail": {
-      if (v.mail?.cards) v.mail.cards = v.mail.cards.filter((c) => c.id !== act.id);
-      break;
-    }
-    case "dismissNewMail": {
-      if (v.mail) v.mail.news = [];
       break;
     }
     case "decideNotion": {
@@ -612,45 +646,6 @@ function applyAct(state, act) {
       if (v.agents) v.agents.computer = act.computer;
       break;
     }
-    case "setConnectUrl": {
-      const normalized = String(act.url || "").trim().replace(/\/+$/, "");
-      v.connectUrl = normalized || null;
-      break;
-    }
-    case "createPairingCode": {
-      v.pairing = { code: "VERIFY", expiresAt: Math.floor(Date.now() / 1000) + 300 };
-      v.problem = null;
-      break;
-    }
-    case "dismissPairingCode": {
-      v.pairing = null;
-      break;
-    }
-    case "linkEnvironment": {
-      v.environments ??= [];
-      const code = String(act.code || "").trim();
-      const id = `env-${v.environments.length + 1}`;
-      const name = String(act.name || "").trim() || (code ? `Paired (${code})` : "Linked machine");
-      const url = String(act.url || "").trim() || `https://${id}.trycloudflare.com`;
-      v.environments.push({
-        id,
-        name,
-        url,
-        runners: ["claude", "codex"],
-        online: true,
-        lastSeen: Math.floor(Date.now() / 1000),
-        latencyMs: 18,
-      });
-      v.problem = null;
-      break;
-    }
-    case "unlinkEnvironment": {
-      v.environments = (v.environments || []).filter((e) => e.id !== act.id);
-      for (const b of v.bots) {
-        if (b.home === act.id) b.home = null;
-      }
-      break;
-    }
     case "setBotHome": {
       const b = bot(act.bot);
       if (b) b.home = act.environment || null;
@@ -779,7 +774,7 @@ async function runDaemon(flags) {
   const seedPath = resolve(flags.seed || DEFAULT_SEED);
   const width = Number(flags.width || sc.width);
   const height = Number(flags.height || sc.height);
-  const initialOpen = flags.open || null;
+  const initialOpen = flags.open || sc.open || null;
   const runnerOverride = flags.runner || null;
   const runDir = runDirFor(runId);
   const profileDir = join(runDir, "chrome-profile");
@@ -800,6 +795,11 @@ async function runDaemon(flags) {
     for (const res of sseClients) res.write(chunk);
   };
 
+  const plugins = standIn(state, { changed: (what) => {
+    persist();
+    broadcast(what, what === "view" ? state.view : state.elevenlabs);
+  } });
+
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/health") {
@@ -817,28 +817,41 @@ async function runDaemon(flags) {
       req.on("close", () => sseClients.delete(res));
       return;
     }
+    if (url.pathname === "/__next" && req.method === "POST") {
+      const ends = url.searchParams.get("ends");
+      state.next = ends === "work" ? null : ends;
+      persist();
+      return res.end();
+    }
     if (url.pathname === "/__invoke" && req.method === "POST") {
       let raw = "";
       req.on("data", (c) => (raw += c));
-      req.on("end", () => {
+      req.on("end", async () => {
         try {
           const { command, args } = JSON.parse(raw || "{}");
-          const recordedArgs = command === "save_secret" || command === "answer_secret"
-            ? { bot: args.bot, name: args.name }
-            : args;
-          recordAction({ command, args: recordedArgs });
+          recordAction({ command, args: withoutSecrets(args) });
+          if (Object.hasOwn(plugins.commands, command)) {
+            try {
+              const result = await plugins.commands[command](args ?? {});
+              persist();
+              if (command === "pick_gmail_client") broadcast("view", state.view);
+              res.writeHead(200, { "content-type": "application/json" });
+              return res.end(JSON.stringify({ result }));
+            } catch (error) {
+              if (typeof error !== "string") throw error;
+              res.writeHead(400, { "content-type": "application/json" });
+              return res.end(JSON.stringify({ error }));
+            }
+          }
           let result = null;
           switch (command) {
             case "view":
               result = state.view;
               break;
             case "act":
-              applyAct(state, args.act);
+              applyAct(state, args.act, plugins);
               persist();
               broadcast("view", state.view);
-              break;
-            case "elevenlabs_settings":
-              result = state.elevenlabs;
               break;
             case "update_state":
               result = { stage: "idle", version: null, percent: null, error: null };
@@ -928,9 +941,6 @@ async function runDaemon(flags) {
               result = null;
               break;
             }
-            case "notion_status":
-              result = "off";
-              break;
             case "usage":
               result = [];
               break;
@@ -998,6 +1008,8 @@ async function runDaemon(flags) {
       "--disable-gpu",
       "--no-first-run",
       "--no-sandbox",
+      "--disable-component-update",
+      "--disable-background-networking",
       "--remote-debugging-port=0",
       "--remote-debugging-address=127.0.0.1",
       `--user-data-dir=${profileDir}`,
@@ -1016,7 +1028,7 @@ async function runDaemon(flags) {
     if (m) cdpPort = Number(m[1]);
   });
 
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + (process.platform === "win32" ? 45000 : 15000);
   while (!cdpPort && chrome.exitCode === null && chrome.signalCode === null && Date.now() < deadline) {
     if (existsSync(portFile)) {
       const firstLine = readFileSync(portFile, "utf8").split(/\r?\n/)[0].trim();
@@ -1063,6 +1075,13 @@ async function runDaemon(flags) {
 }
 
 // ---------- CDP helper ----------
+
+/** Node 20 has WebSocket behind a flag, which only counts at the start. */
+function withWebSocket() {
+  if (globalThis.WebSocket || process.execArgv.includes("--experimental-websocket")) return;
+  const { status } = spawnSync(process.execPath, ["--experimental-websocket", "--no-warnings", ...process.argv.slice(1)], { stdio: "inherit" });
+  process.exit(status ?? 1);
+}
 
 async function withCdp(session, fn) {
   const res = await fetch(`http://127.0.0.1:${session.cdpPort}/json/list`);
@@ -1316,6 +1335,7 @@ async function cmdLaunch(flags) {
   try {
     child = spawn(process.execPath, daemonArgs, {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", "ignore", log],
     });
   } finally {
@@ -1323,7 +1343,8 @@ async function cmdLaunch(flags) {
   }
   child.unref();
 
-  const deadline = Date.now() + 20000;
+  // A cold Windows PC scans the browser first.
+  const deadline = Date.now() + (process.platform === "win32" ? 60000 : 20000);
   while (!existsSync(sessionPath) && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -1692,6 +1713,8 @@ async function cmdTrace(flags) {
   }, null, 2));
 }
 
+const mailSummary = (it) => it && { account: it.account, access: it.access, watches: it.watches, withheld: it.withheld };
+
 async function cmdState(flags) {
   const session = loadSession(flags["run-id"]);
   if (session.mode === "native") {
@@ -1734,7 +1757,7 @@ async function cmdState(flags) {
     isMuted: state.view.isMuted,
     pendingApprovals: state.view.agents?.approvals?.length ?? 0,
     pendingNotion: !!state.view.notion,
-    mailCards: (state.view.mail?.cards ?? []).map((c) => ({ id: c.id, is: c.note.is, stage: c.note.stage?.is ?? null })),
+    mailCards: (state.view.mail?.cards ?? []).map((c) => ({ id: c.id, service: c.service, is: c.note.is, stage: c.note.stage?.is ?? null })),
     messageCount: state.view.lines?.length ?? 0,
     lastMessages: (state.view.lines ?? []).slice(-4).map((l) => ({ kind: l.kind.type, text: l.text })),
     historyByBot: Object.fromEntries(state.view.bots.map((b) => [b.id, { thread: b.thread, autoChats: b.autoChats, archivedChats: b.archivedChats }])),
@@ -1742,8 +1765,13 @@ async function cmdState(flags) {
     roundsByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, (b.rounds ?? []).map((r) => ({
       name: r.name, paused: r.paused, minutes: r.minutes, schedule: r.schedule, next: r.next, runIn: r.runIn ?? "chat",
     }))])),
+    t3Code: state.view.isConnected ? "connected" : state.view.isConnecting ? "connecting" : state.view.connectionProblem ?? "off",
+    gmail: mailSummary(state.view.mail?.gmail),
+    outlook: mailSummary(state.view.mail?.outlook),
+    notionByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, state.notion?.[b.id]?.access ?? "off"])),
+    elevenlabs: state.elevenlabs,
     connectUrl: state.view.connectUrl ?? null,
-    environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs })),
+    environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs, trouble: e.trouble ?? null })),
     homeByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.home ?? null])),
     secretNames: Object.keys(state.secrets).sort(),
     grantsByBot: state.grantsByBot,
@@ -1780,6 +1808,26 @@ async function cmdAct(flags) {
   console.log(JSON.stringify({ ok: true, mode: "chromium", action: "act", do: payload.do }));
 }
 
+async function cmdNext(flags) {
+  const session = loadSession(flags["run-id"]);
+  const ways = ["fail", "refuse", "hold", "close", "work"];
+  if (!ways.includes(flags.ends)) throw new Error(`--ends takes one of ${ways.join(", ")}.`);
+  await fetch(`http://127.0.0.1:${session.httpPort}/__next?ends=${flags.ends}`, { method: "POST" });
+  console.log(JSON.stringify({ ok: true, action: "next", ends: flags.ends }));
+}
+
+/** The browser's helpers that outlived it on Windows, where they keep the profile locked. Their command line names the run
+ * dir, so they're never the user's own. */
+function strandedHelpers(runDir) {
+  if (process.platform !== "win32") return [];
+  const list = `Get-CimInstance Win32_Process -Filter "name='msedge.exe' or name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${runDir}${sep}') } | ForEach-Object { $_.ProcessId }`;
+  try {
+    return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", list], { encoding: "utf8" }).split(/\s+/).filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+}
+
 async function cmdCleanup(flags) {
   const runId = flags["run-id"];
   if (!runId) throw new Error("--run-id is required. Example: `control-guccibot.mjs cleanup --run-id verify-1`.");
@@ -1787,9 +1835,9 @@ async function cmdCleanup(flags) {
   const runDir = runDirFor(runId);
   const sessionPath = join(runDir, "session.json");
   const targets = [];
-  let nativeSession = null;
+  let nativeSession = null, session = null;
   if (existsSync(sessionPath)) {
-    const session = JSON.parse(readFileSync(sessionPath, "utf8"));
+    session = JSON.parse(readFileSync(sessionPath, "utf8"));
     if (session.mode === "native") {
       nativeSession = session;
       if (pidAlive(session.nativePid)) targets.push({ label: "native", pid: session.nativePid });
@@ -1814,6 +1862,12 @@ async function cmdCleanup(flags) {
   if (nativeSession && pidAlive(nativeSession.nativePid)) {
     try { await nativeFetch(nativeSession, "/quit", { method: "POST" }); } catch {}
   }
+  // Closing it takes its helpers along, which on Windows would live on and keep the profile locked.
+  if (session && targets.some((t) => t.label === "chrome")) {
+    try { await withCdp(session, (send) => Promise.race([send("Browser.close"), new Promise((r) => setTimeout(r, 1000))])); } catch {}
+    const closing = Date.now() + 5000;
+    while (pidAlive(session.chromePid) && Date.now() < closing) await new Promise((r) => setTimeout(r, 50));
+  }
   const killed = [];
   for (const t of targets) {
     if (!pidAlive(t.pid)) {
@@ -1834,8 +1888,20 @@ async function cmdCleanup(flags) {
       try { process.kill(t.pid, "SIGKILL"); } catch {}
     }
   }
+  for (const pid of strandedHelpers(runDir)) {
+    try { process.kill(pid, "SIGKILL"); } catch {}
+  }
   if (existsSync(runDir)) {
-    rmSync(runDir, { recursive: true, force: true, maxRetries: 5 });
+    // The last helper can still hold a file for a moment.
+    for (let tries = 0; ; tries++) {
+      try {
+        rmSync(runDir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (tries >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
   }
   console.log(JSON.stringify({
     ok: true,
@@ -1860,6 +1926,7 @@ if (flags.help && HELP[cmd]) {
   process.exit(0);
 }
 
+withWebSocket();
 try {
   switch (cmd) {
     case "__daemon": await runDaemon(flags); break;
@@ -1877,6 +1944,7 @@ try {
     case "trace": await cmdTrace(flags); break;
     case "state": await cmdState(flags); break;
     case "act": await cmdAct(flags); break;
+    case "next": await cmdNext(flags); break;
     case "scenarios": console.log(JSON.stringify(SCENARIOS, null, 2)); break;
     case "cleanup": await cmdCleanup(flags); break;
     default:

@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 const ui = fileURLToPath(new URL("../ui/", import.meta.url));
 const view = JSON.parse(readFileSync(new URL("two-bots.json", import.meta.url)));
-const types = { ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
+const types = { ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
 
 const browser = [
   process.env.CHROME,
@@ -54,6 +54,105 @@ function pretendApp() {
     core: { invoke: async (command, args) => answers[command]?.(args) ?? null, convertFileSrc: (path) => path },
     event: { listen }, app: { getVersion: async () => "1" }, window: { getCurrentWindow: () => ({ listen, isMaximized: async () => false }) },
   };
+}
+
+/** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. */
+function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, page }) {
+  const heard = {}, calls = [], { view } = window.demo;
+  const state = seed(view, how);
+  if (cards) {
+    view.mail.cards = outlookCards(view.current).filter((it) => cards.includes(it.id));
+    if (cards.includes("long")) view.mail.cards.push({ ...outlookCards(view.current).at(-1), id: "long" });
+    for (const it of view.mail.cards) if (it.id === "long") it.note.notes = "Another line.\n".repeat(60);
+  }
+  const tell = (name, payload) => heard[name]?.forEach((it) => it({ payload: structuredClone(payload) }));
+  const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? view : state.elevenlabs) });
+  const listen = async (name, then) => {
+    (heard[name] ??= new Set()).add(then);
+    return () => heard[name].delete(then);
+  };
+  window.initialPanel = page;
+  window.app = { state, calls };
+  window.__TAURI__ = {
+    core: { convertFileSrc: (path) => path, async invoke(command, args) {
+      if (command === "view") return structuredClone(view);
+      if (command === "act") {
+        calls.push(args.act);
+        app.act(args.act);
+        return tell("view", view);
+      }
+      if (!["show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
+      try {
+        return structuredClone(await app.commands[command]?.(args) ?? null);
+      } finally {
+        tell("view", view);
+      }
+    } },
+    event: { listen }, app: { getVersion: async () => "1" }, window: { getCurrentWindow: () => ({ listen, isMaximized: async () => false }) },
+  };
+}
+
+/** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
+ * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
+ * `{ search: text }` in the palette, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
+ * switch of a bot, `{ scroll }` or `{ read: name }` to keep what's there. */
+function walk(steps) {
+  const pause = (time) => new Promise((done) => setTimeout(done, time));
+  const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
+  const words = (it) => (it.getAttribute?.("aria-label") ?? it.innerText ?? "").replace(/\s+/g, " ").trim();
+  const text = () => top().innerText.replace(/\s+/g, " ").trim();
+  const until = async (find, what) => {
+    for (let i = 0; i < 60; i++) {
+      const found = find();
+      if (found) return found;
+      await pause(50);
+    }
+    throw new Error(`No ${what} in: ${text()}`);
+  };
+  const control = (name) => until(() => {
+    const all = [...top().querySelectorAll("button, summary, label, [role=switch]")].filter((it) => it.getClientRects().length && !it.disabled && !it.closest("[inert]"));
+    return all.find((it) => words(it) === name) ?? all.find((it) => words(it).startsWith(name));
+  }, name);
+  /** Nothing may be cut off at the side. */
+  const tooWide = () => [...[document.querySelector(".scroll"), document.querySelector(".mail"), ...document.querySelectorAll("dialog[open]")].filter((it) => it && it.scrollWidth > it.clientWidth),
+    ...[...top().querySelectorAll("button, input")].filter((it) => it.getClientRects().length && it.getBoundingClientRect().right > innerWidth)]
+    .map((it) => `${it.className} ${words(it)}`.slice(0, 60) + ` ends at ${Math.round(it.getBoundingClientRect().right)} of ${innerWidth}`);
+  (async () => {
+    const kept = {}, overflows = [], { calls, state } = window.app;
+    await until(() => document.querySelector(".window"), "window");
+    for (const step of steps) {
+      if (typeof step === "string") (await control(step)).click();
+      else if (step.type) {
+        const field = await until(() => top().querySelector(`[name="${step.type[0]}"]`), step.type[0]);
+        field.focus();
+        field.value = step.type[1];
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (step.search) {
+        await pause(100);
+        document.execCommand("insertText", false, step.search);
+        await pause(100);
+      } else if (step.see) await until(() => text().includes(step.see), step.see);
+      else if (step.ends) state.next = step.ends;
+      else if (step.press) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: step.press, bubbles: true, cancelable: true }));
+      else if (step.double) (await control(step.double)).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+      else if (step.toggle) document.querySelector(`.plugins [role="switch"][aria-label="${step.toggle}"]`).click();
+      else if (step.scroll) {
+        const place = document.querySelector(step.scroll);
+        place.scrollTop = 99999;
+        // The browser tells with the next frame, which can take forever without a screen.
+        place.dispatchEvent(new Event("scroll"));
+      }
+      else if (step.wait) await pause(step.wait);
+      else if (step.read) kept[step.read] = { text: text(), focus: words(document.activeElement) || document.activeElement.name,
+        disabled: [...top().querySelectorAll("button:disabled")].map(words), calls: calls.length };
+      await pause(60);
+      // A panel that's still coming in is off to the side, and without a screen it can stay there. A spinner has no end.
+      for (const it of document.getAnimations()) if (it.effect.getComputedTiming().endTime < Infinity) it.finish();
+      overflows.push(...tooWide());
+    }
+    return { ...kept, end: text(), focus: words(document.activeElement), overflows, calls, open: !!document.querySelector("dialog[open]") };
+  })().catch((error) => ({ error: error.message }))
+    .then((result) => document.body.append(Object.assign(document.createElement("output"), { id: "result", textContent: JSON.stringify(result) })));
 }
 
 /** Runs in the page: does `steps` one after another, each once its selector is there, and writes down what it saw. */
@@ -313,48 +412,6 @@ function drive(steps, activity) {
     if (window.demo.name === "environments") {
       const actions = [];
       console.log = (name, data) => actions.push({ name, data });
-      const section = await wait("section.environments");
-      const text = section.innerText;
-      const pane = document.querySelector(".settings .scroll");
-      const overflow = pane.scrollWidth > pane.clientWidth;
-      // Trigger pairing code creation and dismissal.
-      const pairBtn = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Pair this machine");
-      pairBtn.click();
-      await settle();
-      const dismissBtn = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Dismiss");
-      dismissBtn.click();
-      await settle();
-      // Unlink first linked machine.
-      const unlinkBtn = section.querySelector(".env-row .link.danger");
-      unlinkBtn.click();
-      await settle();
-      // Open Link machine form and submit pairing code.
-      const linkToggle = [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Link machine");
-      linkToggle.click();
-      await settle();
-      const codeInput = await wait('.env-link-form input[name="code"]');
-      codeInput.value = "654321";
-      codeInput.dispatchEvent(new Event("input", { bubbles: true }));
-      await settle();
-      section.querySelector(".env-link-form .primary").click();
-      await settle();
-      // Reopen Link machine form, switch to Direct URL, and submit.
-      [...section.querySelectorAll("button")].find((b) => b.textContent.trim() === "Link machine").click();
-      await settle();
-      const directRadio = await wait('.env-link-form input[value="direct"]');
-      directRadio.click();
-      await settle();
-      for (const [field, val] of [["name", "Workstation"], ["url", "http://127.0.0.1:4242"], ["secret", "top-secret"]]) {
-        const input = await wait(`.env-link-form input[name="${field}"]`);
-        input.value = val;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      await settle();
-      section.querySelector(".env-link-form .primary").click();
-      await settle();
-      // Switch to Bot Profile and change Home environment.
-      (await wait('.app-settings [aria-label="Close Settings"]')).click();
-      (await wait('button[aria-label="Bot settings"]')).click();
       const homeSelect = await wait('select[aria-label="Home environment"]');
       const homeOptions = [...homeSelect.options].map((o) => o.textContent);
       homeSelect.value = "mac-studio";
@@ -363,7 +420,7 @@ function drive(steps, activity) {
       homeSelect.value = "";
       homeSelect.dispatchEvent(new Event("change", { bubbles: true }));
       await settle();
-      return { text, overflow, homeOptions, actions: actions.filter((a) => a.name !== "show_sidebar") };
+      return { homeOptions, actions: actions.filter((a) => a.name !== "show_sidebar") };
     }
     if (window.demo.name === "skills") {
       const actions = [];
@@ -709,13 +766,12 @@ before(async () => {
       }
       if (open === "environments") {
         demo.name = open;
-        demo.open = "settings";
+        demo.open = "profile";
         demo.view = structuredClone(view);
         demo.view.environments = [
           { id: "mac-studio", name: "Mac Studio", url: "http://127.0.0.1:4242", runners: ["claude", "codex"], online: true, lastSeen: 1700000000, latencyMs: 14 },
           { id: "linux-box", name: "Linux Box", url: "http://10.0.0.5:4242", runners: ["t3Code"], online: false, lastSeen: 1700000000 },
         ];
-        demo.view.pairing = { code: "482913", expiresAt: 1797685320 };
       }
       if (open === "skills") {
         demo.name = "skills";
@@ -828,14 +884,19 @@ before(async () => {
         demo.view = { ...view, bots, current: bots[0].id };
       }
       response.setHeader("content-type", "text/html");
+      if (open?.plugins) return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
+        <script>window.demo = ${JSON.stringify({ view })}</script>
+        <script type="module">import * as rust from "./look/plugins.mjs"; (${pretendPlugins})(rust, ${JSON.stringify(open)})</script>
+        <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
+        <script type="module">(${walk})(${JSON.stringify(steps)})</script>`);
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
         <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks ? null : open, ...demo })}</script>
         ${open === "importBot" ? `<script>(${pretendApp})()</script>` : ""}
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
-    const file = join(ui, url.pathname);
-    if (!file.startsWith(ui) || !existsSync(file)) return response.writeHead(404).end();
+    const file = url.pathname === "/look/plugins.mjs" ? join(ui, "../look/plugins.mjs") : join(ui, url.pathname);
+    if (!file.startsWith(join(ui, "..")) || !existsSync(file)) return response.writeHead(404).end();
     response.setHeader("content-type", types[extname(file)] ?? "application/octet-stream");
     response.end(readFileSync(file));
   });
@@ -1240,21 +1301,153 @@ test("chat history confirms the selected conversation and scopes each action to 
   ]);
 });
 
-test("Settings Environments lists linked machines, creates pairing code, links a machine, and sets bot home", { skip }, async () => {
+test("a bot can live on a linked computer, and Bot Profile is where to pick it", { skip }, async () => {
   const result = await run({ open: "environments", width: 400 });
-  assert.equal(result.overflow, false);
-  assert.match(result.text, /This machine[\s\S]*Online/);
-  assert.match(result.text, /Mac Studio[\s\S]*14 ms[\s\S]*Claude Code[\s\S]*Codex/);
-  assert.match(result.text, /Linux Box[\s\S]*Offline[\s\S]*T3 Code/);
-  assert.match(result.text, /482913/);
-  assert.deepEqual(result.homeOptions, ["This machine", "Mac Studio", "Linux Box (offline)"]);
+  assert.deepEqual(result.homeOptions, ["This computer", "Mac Studio", "Linux Box (offline)"]);
   assert.deepEqual(result.actions, [
-    { name: "createPairingCode", data: {} },
-    { name: "dismissPairingCode", data: {} },
-    { name: "unlinkEnvironment", data: { id: "mac-studio" } },
-    { name: "linkEnvironment", data: { name: "", url: "", secret: "", code: "654321" } },
-    { name: "linkEnvironment", data: { name: "Workstation", url: "http://127.0.0.1:4242", secret: "top-secret", code: null } },
     { name: "setBotHome", data: { bot: view.current, environment: "mac-studio" } },
     { name: "setBotHome", data: { bot: view.current, environment: null } },
   ]);
+});
+
+/** Walks through the pages with everything the plugins do behind them, and nothing cut off at the side. */
+async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards } = {}) {
+  const result = await run({ open: { plugins, page, cards }, steps, width });
+  assert.deepEqual(result.overflows, []);
+  return result;
+}
+const acts = ({ calls }) => calls.filter((it) => it.do).map(({ do: name, ...more }) => [name, more]);
+const [potato, chef] = view.bots.map((bot) => bot.id);
+
+for (const [from, page, width, steps] of [
+  ["the sidebar", null, 900, ["Plugins"]],
+  ["App settings", "settings", 900, ["Open Plugins"]],
+  ["Settings in a narrow window", null, 400, ["Settings", "Open Plugins"]],
+  ["one bot's profile", "profile", 1240, ["Manage Notion", "All plugins"]],
+]) {
+  test(`Plugins opens from ${from}, and Escape closes it`, { skip }, async () => {
+    const { here, end, focus } = await visit([...steps, { read: "here" }, { press: "Escape" }], { page, width });
+    assert.match(here.text, /Plugins What your bots can use outside GucciBot\./);
+    for (const name of ["T3 Code", "Notion", "Gmail", "Outlook", "ElevenLabs"]) assert.ok(here.text.includes(name), name);
+    assert.doesNotMatch(end, /What your bots can use outside GucciBot/);
+    assert.equal(focus, "Message");
+  });
+}
+
+test("the command palette finds Plugins by what they are, such as Gmail", { skip }, async () => {
+  const { end } = await visit(["Command palette", { search: "gmail" }, { press: "Enter" }], { page: null });
+  assert.match(end, /What your bots can use outside GucciBot/);
+});
+
+test("Outlook connects step by step, says what's wrong with an ID, and asks for one only once", { skip }, async () => {
+  const id = "1b2c3d4e-5f60-7a8b-9c0d-1e2f3a4b5c6d";
+  const it = await visit(["Connect Outlook", { read: "register" }, "Open Microsoft Entra", { read: "opened" }, "Next", { type: ["client", "not an id"] }, { read: "wrong" },
+    { type: ["client", ` ${id} `] }, "Next", { read: "access" }, { ends: "refuse" }, "Sign in with Microsoft", { read: "waiting" }, { see: "Microsoft refused" }, { read: "refused" },
+    "Sign in with Microsoft", { see: "Outlook is connected" }, { read: "done" }, "Manage", "Disconnect", { read: "sure" }, "Disconnect", "Connect", { read: "again" }]);
+  assert.match(it.register.text, /Step 1 of 4 Register an app at Microsoft .*GucciBot.*http:\/\/localhost/);
+  assert.equal(it.register.focus, "Open Microsoft Entra");
+  assert.equal(it.opened.focus, "Next");
+  assert.match(it.wrong.text, /That isn’t an ID/);
+  assert.deepEqual(it.wrong.disabled, ["Next"]);
+  assert.match(it.access.text, /Step 3 of 4 What may bots do\?/);
+  assert.match(it.waiting.text, /Step 4 of 4 Finish in your browser/);
+  assert.match(it.refused.text, /Step 3 of 4/);
+  assert.match(it.done.text, /signed in as you@outlook\.com.*Try: “What’s on my calendar/);
+  assert.match(it.sure.text, /can’t look in Outlook any more.*stay as they are/);
+  assert.match(it.again.text, /Step 1 of 2 What may bots do\?/);
+  assert.deepEqual(acts(it), [["connectOutlook", { client: id, access: "read" }], ["connectOutlook", { client: id, access: "read" }], ["disconnectMail", { service: "outlook" }]]);
+});
+
+test("Gmail shows one Google page at a time, takes another file after a wrong one, and closing keeps the sign-in", { skip }, async () => {
+  const it = await visit(["Connect Gmail", { read: "first" }, "Open Google Cloud", "Next", "Open Gmail API", "Next", "Open Google Auth", "Next", "Open Audience", "Next", "Open Clients", "Next",
+    { ends: "close" }, "Choose file", { wait: 300 }, { read: "closed" }, { ends: "fail" }, "Choose file", { see: "took too long" }, { read: "failed" },
+    { ends: "hold" }, "Choose another file", { see: "Finish in your browser" }, "Close", { read: "card" }, "Cancel Gmail", { see: "Google sign-in took too long" }, "Try again Gmail", { see: "you@example.com" }], { width: 400 });
+  assert.match(it.first.text, /Step 1 of 7 Make a Google project/);
+  assert.match(it.closed.text, /Step 6 of 7 Choose the file/);
+  assert.match(it.failed.text, /Step 6 of 7.*Choose another file/);
+  assert.match(it.card.text, /Finish signing in with Google in your browser\. Show steps Cancel/);
+  assert.deepEqual(it.calls.filter((call) => call.ask === "open_link").length, 5);
+  assert.deepEqual(acts(it), [["cancelMail", { service: "gmail" }], ["reconnectMail", { service: "gmail" }]]);
+});
+
+test("Notion checks a token where it's pasted, connects another bot in the browser, and disconnects one at a time", { skip }, async () => {
+  const it = await visit(["Connect Notion", { read: "which" }, "Next", "Next", { ends: "refuse" }, { type: ["token", "ntn_wrong"] }, "Connect", { see: "doesn’t accept this token" }, { read: "wrong" },
+    { type: ["token", "ntn_right"] }, "Connect", { see: "Notion is connected" }, { read: "done" }, "Manage",
+    "Connect…", "Whole Notion", "Sign in with Notion", { read: "waiting" }, { see: "Notion is connected" }, "Done", { read: "both" }, "Disconnect…", { read: "sure" }, "Disconnect", { see: "Potato Off" }], { width: 400 });
+  assert.match(it.which.text, /Step 1 of 3 Which bot is it for\?/);
+  assert.equal(it.wrong.focus, "token");
+  assert.match(it.done.text, /Potato can read the pages you picked in Acme\..*Try: “Find the launch plan/);
+  assert.match(it.waiting.text, /Connect Notion for Chef Step 2 of 2 Finish in your browser/);
+  assert.match(it.both.text, /Potato Selected pages · Acme.*Chef Whole Notion · Acme/);
+  assert.match(it.sure.text, /Disconnect Notion for Potato\?.*other bots keep their own connections/);
+  assert.deepEqual(it.calls.filter((call) => call.ask === "notion_connect").map(({ bot, mode, token }) => [bot, mode, token]),
+    [[potato, "selected", "ntn_wrong"], [potato, "selected", "ntn_right"], [chef, "whole", null], [potato, "off", null]]);
+});
+
+test("T3 Code connects with a code from the terminal, and disconnects", { skip }, async () => {
+  const it = await visit(["Connect T3 Code", { read: "code" }, { ends: "hold" }, "Open T3 Code", { read: "waiting" }, "Cancel", { ends: "refuse" }, "Open T3 Code", { see: "Pick Full access when it asks" },
+    "Try again", { see: "T3 Code is connected" }, "Manage", "Disconnect", { read: "sure" }, "Disconnect", { see: "Connect…" }]);
+  assert.match(it.code.text, /Step 1 of 2 Get a sign-in code.*t3 auth pairing create --ttl 5m/);
+  assert.match(it.waiting.text, /Step 2 of 2 Finish in your browser.*Full access/);
+  assert.match(it.sure.text, /Your threads, bots and linked computers stay/);
+  assert.deepEqual(acts(it).map(([name]) => name), ["connect", "cancelConnect", "connect", "connect", "disconnectT3"]);
+});
+
+test("a computer is linked with a code or an address, retried, and unlinked with word of who lives there", { skip }, async () => {
+  const it = await visit([{ read: "page" }, "Try again", { see: "31 ms" }, "Link a computer", { ends: "refuse" }, { type: ["code", "000000"] }, "Link", { see: "wrong or has run out" },
+    { type: ["code", "U68MPS"] }, "Link", { see: "Workstation is linked" }, "Done", "Link a computer", "Address and secret", { type: ["url", "http://192.168.1.9:3789/"] }, { type: ["secret", "top-secret"] }, "Link", { see: "is linked" }, "Done",
+    "Pair this computer", { read: "pairing" }, "Dismiss", "Unlink Mac Studio", { read: "sure" }, "Unlink"], { plugins: "connected", page: "plugins:t3code", width: 400 });
+  assert.match(it.page.text, /Mac Studio 14 ms.*Claude Code.*Codex.*Linux Box Can’t be reached/);
+  assert.match(it.pairing.text, /U68MPS Works once/);
+  assert.match(it.sure.text, /Chef lives there and moves back to this computer/);
+  assert.doesNotMatch(it.end, /Mac Studio/);
+  assert.deepEqual(it.calls.filter((call) => call.ask === "link_environment").map(({ ask, ...more }) => more), [
+    { name: "", url: "", secret: "", code: "000000" }, { name: "", url: "", secret: "", code: "U68MPS" }, { name: "", url: "http://192.168.1.9:3789", secret: "top-secret", code: null }]);
+  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "createPairingCode", "dismissPairingCode", "unlinkEnvironment"]);
+});
+
+test("a pairing code asks for the Connect server first when there's none", { skip }, async () => {
+  const it = await visit(["Pair this computer", { read: "asked" }, "Link a computer", { type: ["server", "https://connect.example.com/"] }, { type: ["code", "U68MPS"] }, "Link", { see: "is linked" }], { page: "plugins:t3code" });
+  assert.equal(it.asked.focus, "connectUrl");
+  assert.deepEqual(acts(it), [["setConnectUrl", { url: "https://connect.example.com" }]]);
+});
+
+test("ElevenLabs keeps a key out of the voice field, saves, turns off and forgets the key", { skip }, async () => {
+  const it = await visit(["Connect ElevenLabs", { type: ["voice", "sk_secret"] }, { read: "mixed" }, { type: ["voice", "21m00Tcm4TlvDq8ikWAM"] }, "Next", { ends: "fail" }, { type: ["key", "sk_secret"] }, "Save", { see: "secure storage" },
+    "Save", { see: "ElevenLabs is on" }, "Test voice", "Done", "Manage ElevenLabs", "Use ElevenLabs", { wait: 200 }, "All plugins", { see: "Turned off" }, "Turn on ElevenLabs", { see: "Voice 21m00" }, "Manage ElevenLabs", "Forget key", "Forget key", { see: "Connect…" }], { width: 400 });
+  assert.match(it.mixed.text, /That’s an API key/);
+  assert.deepEqual(it.mixed.disabled, ["Next"]);
+  assert.deepEqual(it.calls.filter((call) => call.ask).map(({ ask, enabled }) => [ask, enabled]),
+    [["set_elevenlabs", true], ["set_elevenlabs", true], ["set_elevenlabs", false], ["set_elevenlabs", true], ["forget_elevenlabs", undefined]]);
+});
+
+test("a plugin with trouble says why, and Reconnect asks for nothing it already has", { skip }, async () => {
+  const it = await visit([{ see: "usage limit" }, { read: "list" }, "Reconnect Gmail", { see: "you@example.com" }, "Reconnect Outlook", { see: "you@outlook.com" }, "Reconnect Notion", { see: "Couldn’t read this connection" },
+    "Manage Notion", "Forget connection", { read: "forget" }, "Forget", { see: "Chef Off" }, "All plugins", "Try again ElevenLabs", { see: "Voice 21m00" }], { plugins: "broken", width: 400 });
+  assert.match(it.list.text, /T3 Code isn’t running on this PC.*Potato: Notion ended this sign-in.*Google ended this sign-in.*Microsoft couldn’t be reached.*usage limit/);
+  assert.match(it.forget.text, /Forget Chef’s Notion connection\?.*may still have gone through/);
+  assert.deepEqual(acts(it), [["reconnectMail", { service: "gmail" }], ["reconnectMail", { service: "outlook" }]]);
+});
+
+test("each bot has its own switch for Gmail, and Outlook asks Microsoft again only for more", { skip }, async () => {
+  const mail = await visit([{ toggle: "Potato" }, { toggle: "Chef" }, "All plugins", "Manage Outlook", "Read, and send", { see: "Finish signing in" }, { wait: 300 }, "Read mail and calendar", { wait: 100 }], { plugins: "connected", page: "plugins:gmail" });
+  assert.deepEqual(acts(mail), [["letBotUseMail", { service: "gmail", bot: potato, on: false }], ["letBotUseMail", { service: "gmail", bot: chef, on: true }],
+    ["chooseMailAccess", { service: "outlook", access: "write" }], ["chooseMailAccess", { service: "outlook", access: "read" }]]);
+  const { end } = await visit([{ see: "Gmail Allowed" }], { plugins: "connected", page: "profile", width: 1240 });
+  assert.match(end, /Notion Whole Notion Manage Gmail Allowed Manage Outlook Allowed Manage/);
+});
+
+test("an event is added once, by a real click, after it settled", { skip }, async () => {
+  const it = await visit([{ read: "early" }, { wait: 800 }, { double: "Add" }, { read: "double" }, "Add", { see: "Added to your calendar" }], { plugins: "connected", page: null, cards: ["answer", "event"] });
+  assert.ok(it.early.disabled.includes("Add"));
+  assert.match(it.double.text, /From Outlook You have two things on Friday\..*1 email read 3 events read.*Add this to your calendar\? Title Project review with Anna.*Where Meeting room 2 Guests anna@example\.com/);
+  assert.equal(it.double.calls, 0);
+  assert.deepEqual(acts(it), [["addEvent", { id: "event" }]]);
+});
+
+test("an event can't be added before all of its notes were on the screen", { skip }, async () => {
+  const it = await visit([{ wait: 900 }, { read: "unseen" }, { scroll: ".mail pre" }, { wait: 100 }, { scroll: ".mail" }, { wait: 200 }, "Add", { see: "Added" }], { plugins: "connected", page: null, cards: ["long"], width: 400 });
+  assert.match(it.unseen.text, /Scroll through all of it to add/);
+  assert.ok(it.unseen.disabled.includes("Add"));
+  assert.equal(it.calls.length, 1);
 });

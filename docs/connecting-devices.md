@@ -88,9 +88,8 @@ This prints a one-time 6-character code (valid for 5 minutes) and automatically 
 
 ### 4. Pair inside GucciBot (Mac / Windows)
 
-1. Open **GucciBot → Settings → Environments**.
-2. Paste your Connect server URL (`https://guccibot-connect.<your-subdomain>.workers.dev`) into **Connect server** and click **Save** *(only needed once)*.
-3. Click **Link machine → Pairing code**, paste the 6-character code, and click **Link machine**.
+1. Open **Plugins → T3 Code → Manage**.
+2. Click **Link a computer…**, paste your Connect server URL (`https://guccibot-connect.<your-subdomain>.workers.dev`) *(only asked for once)* and the 6-character code, and click **Link**.
 
 Your remote machine appears with a **green online dot**, live **latency badge**, and its detected runners.
 
@@ -101,7 +100,7 @@ Your remote machine appears with a **green online dot**, live **latency badge**,
 Every bot has one **Home environment** so conversations and scheduled rounds never split-brain:
 
 1. Open **Bot settings → Bot Profile**.
-2. Choose **Home environment** (`This machine` or any linked machine such as `My Linux VM`).
+2. Choose **Home environment** (`This computer` or any linked machine such as `My Linux VM`).
 3. Changes to bot names, rules, rounds, and reasoning sync automatically within ~150ms over live SSE push events.
 
 ---
@@ -119,11 +118,11 @@ cargo run --manifest-path rust/Cargo.toml -p guccibot-node -- serve \
 cat /tmp/guccibot-test-node/node.json
 ```
 
-In **GucciBot → Settings → Environments → Link machine → Direct URL**, enter `http://127.0.0.1:3789` and the `"secret"` from `node.json`.
+In **Plugins → T3 Code → Manage → Link a computer… → Address and secret**, enter `http://127.0.0.1:3789` and the `"secret"` from `node.json`.
 
 ---
 
 ## Useful commands
 
 - **Check node status:** `guccibot-node status --data-dir "$HOME/.guccibot-node"`
-- **Unlink a machine:** Click **Unlink** in **Settings → Environments** (any bots homed on that machine automatically return to `This machine`).
+- **Unlink a machine:** Click the bin beside it in **Plugins → T3 Code → Manage** (any bots homed on that machine automatically return to `This computer`).
