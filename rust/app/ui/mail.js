@@ -1,14 +1,30 @@
-// The user's Gmail: what bots looked up or wrote, new mail, and the account in Settings. Strangers write mail, so all of
-// it is shown as plain text, never as Markdown, links or tags.
+// The user's mail and calendar in chat: what bots looked up or wrote, and new mail. Strangers write mail and invitations, so
+// all of it is shown as plain text, never as Markdown, links or tags.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, pickGmailClient } from "./app.js";
+import { act } from "./app.js";
 import { Icon } from "./icons.js";
-import { isMac, Shown, Spinner } from "./parts.js";
+import { Shown, Spinner } from "./parts.js";
+
+const services = {
+  gmail: { name: "Gmail", by: "Google", sent: "Look in Sent in Gmail" },
+  outlook: { name: "Outlook", by: "Microsoft", sent: "Look in Sent Items in Outlook" },
+};
 
 /** How long the buttons stay off after the cards changed or moved, so a click meant for another one can't send an email. */
 const settling = 600;
 
 const when = (at) => new Date(at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** When an event is, on this computer's clock. A day without a time is that day everywhere. */
+function span({ start, end, isAllDay }) {
+  const [from, to] = [start, end].map((it) => isAllDay ? new Date(`${it}T00:00`) : new Date(it));
+  if ([from, to].some((it) => Number.isNaN(it.getTime()))) return `${start} – ${end}`;
+  const thisYear = new Date().getFullYear(), isOneDay = from.toDateString() === to.toDateString();
+  const day = (it) => it.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", ...(it.getFullYear() !== thisYear && { year: "numeric" }) });
+  const time = (it) => it.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (isAllDay) return isOneDay ? `${day(from)}, all day` : `${day(from)} – ${day(to)}, all day`;
+  return isOneDay ? `${day(from)}, ${time(from)} – ${time(to)}` : `${day(from)}, ${time(from)} – ${day(to)}, ${time(to)}`;
+}
 
 /** The mail cards in this bot's chat. New mail is in every chat. */
 export function MailCards({ mail, bot }) {
@@ -45,11 +61,8 @@ export function MailCards({ mail, bot }) {
   }, [layout]);
   if (!cards.length && !mail.news.length) return null;
   return html`<div class="mail" ref=${place}>
-    ${mail.news.length > 0 && html`<section class="approval" aria-label="New mail">
-      <${Head} title="New mail" onClose=${() => act("dismissNewMail")} />
-      <${Letters} letters=${mail.news} />
-    </section>`}
-    ${cards.map((card) => html`<${Card} key=${card.id} card=${card} isReady=${settled === layout} />`)}
+    ${mail.news.length > 0 && html`<${News} news=${mail.news} />`}
+    ${cards.map((card) => html`<${Card} key=${card.id} card=${card} from=${mail[card.service]?.email} isReady=${settled === layout} />`)}
   </div>`;
 }
 
@@ -59,40 +72,63 @@ const Head = ({ title, icon = "mail", isBusy, onClose }) => html`<div class="ask
   ${onClose && html`<button class="tool" aria-label=${`Close: ${title}`} title="Close" onClick=${onClose}><${Icon} name="cross" size=${11} /></button>`}
 </div>`;
 
-const Letters = ({ letters }) => html`<ul class="letters">
-  ${letters.map((it) => html`<li key=${it.id}><span><${Shown} text=${it.from} /></span><time>${when(it.at)}</time><strong><${Shown} text=${it.subject || "No subject"} /></strong></li>`)}
-</ul>`;
-
-function Card({ card, isReady }) {
-  const { id, note } = card, close = () => act("dismissMail", { id });
-  if (note.is === "draft") return html`<${Draft} id=${id} note=${note} isReady=${isReady} onClose=${close} />`;
-  if (note.is === "looking") return html`<section class="approval" aria-label="Looking in Gmail">
-    <${Head} title="Looking in Gmail…" isBusy onClose=${close} />
-    <p><${Shown} text=${note.search} /></p>
-  </section>`;
-  if (note.is === "failed") return html`<section class="approval failed" aria-label="Gmail">
-    <${Head} title="Couldn’t look in your mail" icon="warning" onClose=${close} />
-    <p><${Shown} text=${note.why} /></p>
-  </section>`;
-  return html`<section class="approval" aria-label="From your mail">
-    <${Head} title="From your mail" onClose=${close} />
-    <p class="answer selectable"><${Shown} text=${note.text} /></p>
-    ${note.letters.length > 0 && html`<details>
-      <summary><${Icon} name="chevron" size=${11} />${note.letters.length === 1 ? "1 email read" : `${note.letters.length} emails read`}</summary>
-      <${Letters} letters=${note.letters} />
-    </details>`}
+/** Names the service once when it's all from one, and otherwise on each letter. */
+function News({ news }) {
+  const isOne = news.every((it) => it.service === news[0].service), title = isOne ? `New mail in ${services[news[0].service].name}` : "New mail";
+  return html`<section class="approval" aria-label=${title}>
+    <${Head} title=${title} onClose=${() => act("dismissNewMail")} />
+    <${Letters} letters=${news} isMixed=${!isOne} />
   </section>`;
 }
 
-const titles = { ready: "Send this email?", sending: "Sending…", sent: "Email sent", unsure: "This email may have been sent", failed: "Email not sent" };
+const Letters = ({ letters, isMixed }) => html`<ul class="letters">
+  ${letters.map((it) => html`<li key=${`${it.service} ${it.id}`}><span>${isMixed && `${services[it.service].name} · `}<${Shown} text=${it.from} /></span><time>${when(it.at)}</time><strong><${Shown} text=${it.subject || "No subject"} /></strong></li>`)}
+</ul>`;
 
+const Events = ({ events }) => html`<ul class="letters">
+  ${events.map((it) => html`<li key=${it.id}><span>${span(it)}</span><strong><${Shown} text=${it.title || "No title"} /></strong>
+    ${(it.place || it.who) && html`<small>${it.place && html`<${Shown} text=${it.place} />`}${it.place && it.who && " · "}${it.who && html`<${Shown} text=${it.who} />`}</small>`}</li>`)}
+</ul>`;
+
+/** What an answer came from, folded away. */
+const Read = ({ count, one, children }) => count > 0 && html`<details>
+  <summary><${Icon} name="chevron" size=${11} />${count === 1 ? `1 ${one} read` : `${count} ${one}s read`}</summary>
+  ${children}
+</details>`;
+
+function Card({ card, from, isReady }) {
+  const { id, service, note } = card, { name } = services[service], close = () => act("dismissMail", { id });
+  if (note.is === "draft") return html`<${Draft} id=${id} service=${service} from=${from} note=${note} isReady=${isReady} onClose=${close} />`;
+  if (note.is === "event") return html`<${Event} id=${id} service=${service} from=${from} note=${note} isReady=${isReady} onClose=${close} />`;
+  if (note.is === "looking") {
+    const place = note.what === "calendar" ? `your ${name} calendar` : name;
+    return html`<section class="approval" aria-label=${`Looking in ${place}`}>
+      <${Head} title=${`Looking in ${place}…`} icon=${note.what === "calendar" ? "calendar" : "mail"} isBusy onClose=${close} />
+      ${note.search && html`<p><${Shown} text=${note.search} /></p>`}
+    </section>`;
+  }
+  if (note.is === "failed") return html`<section class="approval failed" aria-label=${name}>
+    <${Head} title=${`Couldn’t look in ${name}`} icon="warning" onClose=${close} />
+    <p><${Shown} text=${note.why} /></p>
+  </section>`;
+  const { letters, events = [] } = note;
+  return html`<section class="approval" aria-label=${`From ${name}`}>
+    <${Head} title=${`From ${name}`} icon=${events.length && !letters.length ? "calendar" : "mail"} onClose=${close} />
+    <p class="answer selectable"><${Shown} text=${note.text} /></p>
+    <${Read} count=${letters.length} one="email"><${Letters} letters=${letters} /></${Read}>
+    <${Read} count=${events.length} one="event"><${Events} events=${events} /></${Read}>
+  </section>`;
+}
+
+const stages = {
+  email: { ready: "Send this email?", sending: "Sending…", sent: "Email sent", unsure: "This email may have been sent", failed: "Email not sent" },
+  event: { ready: "Add this to your calendar?", sending: "Adding…", sent: "Added to your calendar", unsure: "This event may have been added", failed: "Event not added" },
+};
 const icons = { sent: "check", unsure: "warning", failed: "warning" };
 
-/** Exactly what Send sends. Nothing but that button does. */
-function Draft({ id, note, isReady, onClose }) {
-  const { to, subject, body, stage } = note, place = useRef(), [isSeen, setSeen] = useState(false);
-  const canSend = stage.is === "ready" || stage.is === "failed";
-  // Nobody can send what hasn't been on the screen: each recipient, the subject and the end of the message.
+/** Whether everything that goes out has been on the screen: each `data-part`, and the end of the longest one. */
+function useSeen(place) {
+  const [isSeen, setSeen] = useState(false);
   useLayoutEffect(() => {
     const cards = place.current.parentElement, left = new Set(place.current.querySelectorAll(".envelope [data-part], .end"));
     const look = () => {
@@ -112,65 +148,57 @@ function Draft({ id, note, isReady, onClose }) {
       cards.removeEventListener("scroll", look, true);
     };
   }, []);
+  return isSeen;
+}
+
+/** Something that leaves this computer when the user clicks `verb`, and only then. It shows exactly what does. */
+function Outgoing({ titles, stage, unsure, verb, act: go, isReady, onClose, children }) {
+  const place = useRef(), isSeen = useSeen(place), canGo = stage.is === "ready" || stage.is === "failed";
   // The second click of a double-click was meant for what was here before, such as a dialog that closed.
-  const send = (event) => event.detail < 2 && act("sendMail", { id });
+  const press = (event) => event.detail < 2 && go();
   return html`<section class="approval" data-stage=${stage.is} ref=${place} aria-label=${titles[stage.is]}>
-    <${Head} title=${titles[stage.is]} icon=${icons[stage.is]} isBusy=${stage.is === "sending"} onClose=${!canSend && stage.is !== "sending" && onClose} />
-    ${stage.is === "failed" && html`<p class="trouble" role="alert">${stage.what}</p>`}
-    ${stage.is === "unsure" && html`<p class="trouble" role="alert">Google didn’t confirm it. Look in Sent in Gmail before you send it again.</p>`}
-    <dl class="envelope">
-      <dt>To</dt><dd class="people selectable">${to.map((it) => html`<div key=${it} data-part><${Shown} text=${it} /></div>`)}</dd>
-      <dt>Subject</dt><dd class="selectable" data-part>${subject ? html`<${Shown} text=${subject} />` : html`<i>No subject</i>`}</dd>
-    </dl>
-    <pre class="input selectable" tabindex="0" role="group" aria-label="Message"><${Shown} text=${body} /><span class="end" /></pre>
-    ${canSend && html`<div class="answers">
-      ${!isSeen && html`<small>Scroll through all of it to send</small>`}
+    <${Head} title=${titles[stage.is]} icon=${icons[stage.is] ?? (titles === stages.event ? "calendar" : "mail")} isBusy=${stage.is === "sending"} onClose=${!canGo && stage.is !== "sending" && onClose} />
+    ${stage.is === "failed" && html`<p class="trouble" role="alert"><${Shown} text=${stage.what} /></p>`}
+    ${stage.is === "unsure" && html`<p class="trouble" role="alert">${unsure}</p>`}
+    ${children}
+    ${canGo && html`<div class="answers">
+      ${!isSeen && html`<small>Scroll through all of it to ${verb.toLowerCase()}</small>`}
       <button type="button" class="push large" disabled=${!isReady} onClick=${onClose}>Discard</button>
-      <button type="button" class="push large default" disabled=${!isReady || !isSeen} onClick=${send}>${stage.is === "failed" ? "Try again" : "Send"}</button>
+      <button type="button" class="push large default" disabled=${!isReady || !isSeen} onClick=${press}>${stage.is === "failed" ? "Try again" : verb}</button>
     </div>`}
   </section>`;
 }
 
-const kinds = { important: "Important", primary: "Primary", updates: "Updates", promotions: "Promotions", social: "Social", forums: "Forums" };
+/** Whose account it goes out from. There can be two. */
+const From = ({ service, email }) => html`<dt>From</dt><dd class="selectable">${email && html`<${Shown} text=${email} /> · `}${services[service].name}</dd>`;
+const People = ({ people }) => html`<dd class="people selectable">${people.map((it) => html`<div key=${it} data-part><${Shown} text=${it} /></div>`)}</dd>`;
+const Words = ({ text, label }) => html`<pre class="input selectable" tabindex="0" role="group" aria-label=${label}><${Shown} text=${text} /><span class="end" /></pre>`;
 
-/** The account, and whose new mail the user wants to hear about, in Settings. */
-export function Gmail({ mail, children }) {
-  const { account, watches } = mail, [sender, setSender] = useState("");
-  const isOn = account.is === "connected", isWaiting = account.is === "connecting";
-  const senders = watches.filter((it) => it.from), other = Object.keys(kinds).filter((kind) => !watches.includes(kind));
-  const add = (event) => {
-    event.preventDefault();
-    if (!sender.trim()) return;
-    act("watchMail", { what: { from: sender } });
-    setSender("");
-  };
-  const watched = (what, name) => html`<div class="row" key=${name}><span class="selectable">${name}</span>
-    <button class="tool" aria-label=${`Stop watching ${name}`} title="Remove" onClick=${() => act("unwatchMail", { what })}><${Icon} name="cross" size=${11} /></button></div>`;
-  return html`
-    <section>
-      ${children}
-      <div class="row account"><span>Account</span>
-        ${isOn && html`<span class="connected selectable"><${Icon} name="done" size=${13} />${account.what}</span>`}
-        ${isOn || account.is === "broken" ? html`<button class="push" onClick=${() => act("disconnectGmail")}>Disconnect</button>` : null}
-        ${!isOn && html`<button class="push" onClick=${() => (isWaiting ? act("cancelGmail") : pickGmailClient())}>${isWaiting ? "Cancel" : "Connect…"}</button>`}
-      </div>
-      ${account.is === "broken" && html`<div class="row trouble" role="alert"><span>${account.what}</span></div>`}
-      <div class="row about">${isWaiting ? "Finish signing in with Google in your browser."
-        : isOn ? "Bots never see your mail. Claude Code reads it without any tools, and only you see the answer. Nothing is sent until you click Send."
-        : `Choose the client file from your own Google Cloud project. The sign-in is stored in ${isMac ? "Keychain" : "Windows Credential Manager"}.`}</div>
-      ${isOn && html`
-        <form class="row" onSubmit=${add}><span>Tell me about new mail from</span>
-          <input value=${sender} placeholder="anna@example.com" aria-label="Address or domain" maxlength="254" spellcheck="false" autocapitalize="off" onInput=${(event) => setSender(event.target.value)} />
-          <button class="push" disabled=${!sender.trim()}>Add</button>
-        </form>
-        ${senders.map((it) => watched(it, it.from))}
-        ${watches.filter((it) => kinds[it]).map((it) => watched(it, kinds[it]))}
-        ${other.length > 0 && html`<label class="row"><span>Or a kind of mail</span>
-          <span class="choice"><span>Choose…</span><i><${Icon} name="updown" size=${9.5} /></i>
-            <select aria-label="Kind of mail" value="" onChange=${(event) => { act("watchMail", { what: event.target.value }); event.target.value = ""; }}>
-              <option value="" disabled>Choose…</option>${other.map((kind) => html`<option value=${kind}>${kinds[kind]}</option>`)}
-            </select>
-          </span></label>`}
-        <div class="row about">GucciBot looks every few minutes while it runs, and only for what you add here.</div>`}
-    </section>`;
+function Draft({ id, service, from, note: { to, subject, body, stage }, isReady, onClose }) {
+  const { by, sent } = services[service];
+  return html`<${Outgoing} titles=${stages.email} stage=${stage} verb="Send" act=${() => act("sendMail", { id })} isReady=${isReady} onClose=${onClose}
+      unsure=${`${by} didn’t confirm it. ${sent} before you send it again.`}>
+    <dl class="envelope">
+      <${From} service=${service} email=${from} />
+      <dt>To</dt><${People} people=${to} />
+      <dt>Subject</dt><dd class="selectable" data-part>${subject ? html`<${Shown} text=${subject} />` : html`<i>No subject</i>`}</dd>
+    </dl>
+    <${Words} text=${body} label="Message" />
+  </${Outgoing}>`;
+}
+
+function Event({ id, service, from, note, isReady, onClose }) {
+  const { title, place, guests, notes, stage } = note, { name, by } = services[service];
+  return html`<${Outgoing} titles=${stages.event} stage=${stage} verb="Add" act=${() => act("addEvent", { id })} isReady=${isReady} onClose=${onClose}
+      unsure=${`${by} didn’t confirm it. Look in your calendar in ${name} before you add it again.`}>
+    <dl class="envelope">
+      <dt>Title</dt><dd class="selectable" data-part>${title ? html`<strong><${Shown} text=${title} /></strong>` : html`<i>No title</i>`}</dd>
+      <dt>When</dt><dd class="selectable" data-part>${span(note)}</dd>
+      ${place && html`<dt>Where</dt><dd class="selectable" data-part><${Shown} text=${place} /></dd>`}
+      ${guests.length > 0 && html`<dt>Guests</dt><${People} people=${guests} />`}
+      <dt>Calendar</dt><dd class="selectable">${from && html`<${Shown} text=${from} /> · `}${name}</dd>
+    </dl>
+    ${notes && html`<${Words} text=${notes} label="Notes" />`}
+    ${guests.length > 0 && stage.is === "ready" && html`<p>${by} sends ${guests.length === 1 ? "your guest" : "your guests"} an invitation when you add it.</p>`}
+  </${Outgoing}>`;
 }

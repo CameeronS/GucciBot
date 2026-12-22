@@ -10,6 +10,7 @@ export const isMac = navigator.platform.startsWith("Mac");
 export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code";
 /** The runners that can run tasks and skills. */
 export const taskRunners = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+export const runners = { t3Code: "T3 Code", ...taskRunners, antigravity: "Gemini (Antigravity)" };
 const computers = {
   fullAccess: ["Full access", "Runs commands without asking, including those that use linked secrets. It still asks before it publishes, releases, deploys, merges or force-pushes, and when an Ask first rule matches."],
   workspaceOnly: ["Workspace only", "Runs commands and edits inside this bot’s workspace and its attached folders without asking. Actions outside those folders still ask first."],
@@ -220,6 +221,14 @@ export const onArrows = (event) => {
   rows[(at + step + rows.length) % rows.length]?.focus();
   event.preventDefault();
 };
+
+export const Row = ({ label, title, help, children }) => html`
+  <div class="row" title=${title}><span>${label}${help && html`<small>${help}</small>`}</span>${children}</div>`;
+export const Switch = ({ label, help, isOn, onChange }) => html`
+  <label class="row">
+    <span>${label}${help && html`<small>${help}</small>`}</span>
+    <input type="checkbox" role="switch" checked=${isOn} onChange=${(event) => onChange(event.target.checked)} />
+  </label>`;
 
 /** A choice in a form. The system draws the menu. */
 export const Choice = ({ label, value, shown, onChange, children, disabled }) => html`

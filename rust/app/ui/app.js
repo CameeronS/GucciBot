@@ -32,7 +32,8 @@ export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? []
 export const pickImages = () => ask("pick_images");
 export const pickIcon = (bot) => ask("pick_icon", { bot });
 export const pickBotFolder = (bot) => ask("pick_bot_folder", { bot });
-/** Asks for the file Google gave the user for their own client, and signs in to Gmail with it. */
+/** Asks for the file Google gave the user for their own client, and signs in to Gmail with it. Done once there's a file
+ * or the user closed the choice. */
 export const pickGmailClient = () => ask("pick_gmail_client");
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
 export const pasteImage = async (file) => ask("paste_image", { name: file.name, data: [...new Uint8Array(await file.arrayBuffer())] });
@@ -134,19 +135,15 @@ export const revokeDestination = async (bot, id) => {
 export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
 /** Send with what the user picked, `{ options, other }`, or Cancel with null, on a bot's question. */
 export const answerQuestion = (bot, picked) => tauri ? tauri.core.invoke("answer_question", { bot, picked }) : Promise.reject("Questions can’t be answered in demos.");
-const pendingNotionChanges = new Map();
-export async function notionStatus(bot) {
-  if (!tauri) return "off";
-  await pendingNotionChanges.get(bot)?.catch(() => {});
-  return ask("notion_status", { bot });
-}
-export function notionConnect(bot, mode, token) {
-  if (!tauri) return Promise.reject("Open the desktop app to connect Notion.");
-  if (pendingNotionChanges.has(bot)) return Promise.reject("A Notion connection change is already in progress.");
-  const change = ask("notion_connect", { bot, mode, token }).finally(() => pendingNotionChanges.delete(bot));
-  pendingNotionChanges.set(bot, change);
-  return change;
-}
+/** What each bot may do in Notion, and where. */
+export const notionConnections = async () => tauri ? ask("notion_connections") : window.demo?.notion ?? [];
+export const notionConnect = (bot, mode, token) => tauri ? ask("notion_connect", { bot, mode, token })
+  : Promise.reject("Open the desktop app to connect Notion.");
+/** Gives up on the page in the browser. */
+export const notionCancel = () => ask("notion_cancel");
+/** Gives the name of the computer, or fails with what to do about it. */
+export const linkEnvironment = (computer) => tauri ? ask("link_environment", computer)
+  : Promise.reject("Open the desktop app to link a computer.");
 
 /** Where the updater is. Development builds never look for updates, so theirs stays at `development`. */
 export function useUpdate() {
