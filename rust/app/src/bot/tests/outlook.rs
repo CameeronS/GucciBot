@@ -91,7 +91,7 @@ async fn connecting_asks_to_read_and_changes_take_another_yes() {
     assert_eq!((outlook(&view).access, outlook(&view).is_set_up), (Access::Read, true));
     for ask in ["Write to Anna", "Plan lunch"] {
         world.say(ask).await;
-        world.until("the bot to hear", || world.last_sent().contains("The user can allow changes in Plugins.")).await;
+        world.until("the bot to hear", || world.last_sent().contains("Changes have to be allowed in Plugins.")).await;
     }
     assert!(world.view().mail.cards.is_empty());
 
@@ -216,8 +216,8 @@ async fn a_withheld_bot_is_refused_until_the_user_allows_it() {
     let looks = microsoft.looks();
     for ask in ["Look at what Anna wants", "Write to Anna"] {
         world.say(ask).await;
-        world.until("the bot to hear", || world.last_sent().contains("doesn't let this bot use Outlook")).await;
-        assert!(world.last_sent().contains("allow it in Plugins"));
+        world.until("the bot to hear", || world.last_sent().contains("This bot may not use Outlook")).await;
+        assert!(world.last_sent().contains("allowed in Plugins"));
     }
     // Their calendar is in Notion for this bot, with the words and the dates.
     let view = world.say("What's on today?").await;
@@ -287,7 +287,7 @@ async fn a_round_can_prepare_and_look_but_not_add() {
 
     world.act(Act::LetBotUseMail { service: SERVICE, bot: "first".into(), on: false });
     world.act(Act::RunRound { id: "first".into(), round: task.id });
-    let refused = |view: &View| view.roster.current().rounds[0].result.contains("doesn't let this bot use Outlook");
+    let refused = |view: &View| view.roster.current().rounds[0].result.contains("This bot may not use Outlook");
     world.wait("the refusal", refused).await;
 }
 

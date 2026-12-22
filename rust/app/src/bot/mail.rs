@@ -40,8 +40,8 @@ pub fn drawers() -> Both<Drawer> {
     Both { gmail: drawer("gmail"), outlook: drawer("outlook") }
 }
 
-const NEITHER: &str = "Neither Gmail nor Outlook is connected. The user can connect them in Plugins.";
-const READ_ONLY: &str = "GucciBot may only read Outlook. The user can allow changes in Plugins.";
+const NEITHER: &str = "Neither Gmail nor Outlook is connected. That happens in Plugins.";
+const READ_ONLY: &str = "GucciBot may only read Outlook. Changes have to be allowed in Plugins.";
 const TOO_MANY: &str = "There's too much waiting for the user already. They have to go through it first.";
 const NO_EMAIL: &str = "The email couldn't be prepared.";
 const NOTHING: &str = "No mail matches that search.";
@@ -685,10 +685,10 @@ impl Bots {
         let state = self.now();
         let mailbox = &state.mailboxes[service];
         if !mailbox.saved.is_connected {
-            return Err(format!("{service} isn't connected. The user can connect it in Plugins."));
+            return Err(format!("{service} isn't connected. That happens in Plugins."));
         }
         if !mailbox.lets(bot) {
-            return Err(format!("The user doesn't let this bot use {service}. They can allow it in Plugins."));
+            return Err(format!("This bot may not use {service}. It has to be allowed in Plugins."));
         }
         let not_yet = || format!("{service} isn't ready yet. Try again in a moment.");
         mailbox.account.clone().ok_or_else(|| mailbox.trouble.clone().unwrap_or_else(not_yet))
