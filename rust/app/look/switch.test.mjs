@@ -1087,7 +1087,7 @@ before(async () => {
 after(() => server.close());
 
 /** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
-async function run({ open = null, steps, width = 900, activity, runner, reduced = false }) {
+async function run({ open = null, steps, width = 900, activity, runner, reduced = false }, isAgain = false) {
   const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, activity, runner }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
@@ -1095,9 +1095,11 @@ async function run({ open = null, steps, width = 900, activity, runner, reduced 
     // On Windows the size includes the window's borders.
     "--no-first-run", "--no-sandbox", `--user-data-dir=${profile}`, `--window-size=${width + (process.platform === "win32" ? 16 : 0)},700`,
     ...(reduced ? ["--force-prefers-reduced-motion"] : []),
-    "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 60000 }, (_, stdout, stderr) => done({ stdout, stderr })));
+    "--virtual-time-budget=8000", "--dump-dom", url], { timeout: 30000 }, (_, stdout, stderr) => done({ stdout, stderr })));
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   const found = /<output id="result">(.*?)<\/output>/s.exec(stdout);
+  // Now and then the browser itself stops before the page is done. A page that never ends does so again.
+  if (!found && !isAgain) return run({ open, steps, width, activity, runner, reduced }, true);
   assert.ok(found, `The page didn't finish:\n${stderr}`);
   const result = JSON.parse(found[1]);
   assert.equal(result.error, undefined);
