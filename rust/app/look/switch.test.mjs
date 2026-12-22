@@ -28,6 +28,7 @@ function pretendApp() {
   let file;
   window.app = {
     calls, importError: "Invalid bot bundle JSON",
+    hearsDrops: () => heard.dropped?.size > 0,
     drop(error, text) {
       file = { error, text };
       heard.dropped?.forEach((tell) => tell({ payload: null }));
@@ -123,6 +124,8 @@ function drive(steps, activity) {
       });
       await wait("nav button.bot");
       if (steps[0] === "chat") {
+        // The page starts to listen only after it's drawn.
+        while (!window.app.hearsDrops()) await new Promise((done) => setTimeout(done, 20));
         drop();
         await settle();
         return form();
