@@ -173,7 +173,12 @@ jobs:
           app/windows/sherpa-onnx.sh
       - id: test
         run: cargo test
-      # Nothing is released for Linux, so what only a Mac or Windows uses would count as unused there.
+      # The home is what's released for Linux. In the app, what only a Mac or Windows uses would count as unused there.
+      - name: The home without a screen
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os == 'Linux' }}
+        run: |
+          cargo clippy -p guccibot-server -p guccibot-home --all-targets -- -D warnings
+          shellcheck server/*.sh
       - name: cargo clippy
         if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os != 'Linux' }}
         run: cargo clippy --all-targets -- -D warnings

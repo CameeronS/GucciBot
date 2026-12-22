@@ -123,9 +123,42 @@ jobs:
             GucciBot.app.tar.gz
           if-no-files-found: error
 
+  home-server:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    # The oldest system it's for. See rust/server/build.sh.
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          apt-get update -qq
+          apt-get install -qq -y --no-install-recommends build-essential ca-certificates curl git
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          # Both have the same job name, and rust-cache doesn't know about the container.
+          key: ubuntu-22.04-${{ matrix.arch }}
+          cache-on-failure: true
+      - run: rust/server/build.sh out
+        env:
+          GUCCIBOT_OUTLOOK_CLIENT_ID: ${{ vars.OUTLOOK_CLIENT_ID }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guccibot-server-${{ matrix.arch }}
+          path: out/guccibot-server-*
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows-tests, windows, mac]
+    needs: [windows-tests, windows, mac, home-server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -144,6 +177,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - run: cp rust/server/install-home.sh out/
       - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

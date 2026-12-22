@@ -41,6 +41,11 @@ explorer.exe "$env:LOCALAPPDATA\GucciBot\guccibot.exe"
 It installs for your user only, without administrator rights. The installer isn't signed, so if Windows says
 "Windows protected your PC", click **More info** and then **Run anyway**.
 
+## Linux
+
+There's no app for Linux, but your bots can live there, such as on a VM that's always on. See
+[A home on a VM](home-server.md).
+
 ## First start
 
 1. Choose a provider. GucciBot lists Claude Code and Codex, and Gemini (Antigravity) and T3 Code if they're set up. If you
