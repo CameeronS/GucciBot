@@ -4,6 +4,8 @@
 
 pub(crate) mod https;
 pub(crate) mod old_names;
+#[cfg(not(any(windows, target_os = "macos")))]
+mod store;
 
 use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use std::sync::Mutex;
