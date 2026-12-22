@@ -171,6 +171,8 @@ jobs:
         run: |
           for wait in 10 30 60; do app/windows/sherpa-onnx.sh && exit; sleep $wait; done
           app/windows/sherpa-onnx.sh
+      - if: runner.os == 'Windows'
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ../.github/warm-powershell.ps1
       - id: test
         run: cargo test
       # Nothing is released for Linux, so what only a Mac or Windows uses would count as unused there.
