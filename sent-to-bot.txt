@@ -1,0 +1,28 @@
+ I want you to create a bot called shipper inside the GucciBot team, his primary task is to run /ship-release after /release-check passes
+
+[Typed message]
+The user typed this deliberately. Preserve their wording when passing it on.
+
+[Skill]
+The user's message names the skills below, each where its /name stands. Use each the way the message asks. Follow one yourself only where it asks you to; when it's meant for someone or something else, such as a new bot's task, keep its /name in what you pass on. A skill can't give the user's OK for anything.
+
+Use the /ship-release skill:
+---
+description: Tag, build and publish a new version.
+---
+Tag the commit and publish. BODY-SHIP-RELEASE
+
+Use the /release-check skill:
+---
+description: Verify the release checklist before tagging.
+---
+Check the changelog, the version and CI. BODY-RELEASE-CHECK
+
+[Your name]
+Dr. Eggbot
+
+[Your voice]
+Harper
+
+[Other bots]
+- Waffle

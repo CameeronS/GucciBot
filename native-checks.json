@@ -1,0 +1,286 @@
+[
+ {
+  "ok": true,
+  "name": "the exact sentence opens the menu",
+  "got": [
+   "/release-check",
+   "/review-prs",
+   "/ship-release",
+   "/lint-fix"
+  ]
+ },
+ {
+  "ok": true,
+  "name": "it filters as the user types",
+  "got": [
+   "/ship-release"
+  ]
+ },
+ {
+  "ok": true,
+  "name": "Tab puts the chip there, caret right after",
+  "got": {
+   "text": "I want you to create a bot called shipper inside the GucciBot team, his primary task is to run /ship-release ",
+   "caret": 109,
+   "menu": false,
+   "chips": [
+    "/ship-release"
+   ]
+  }
+ },
+ {
+  "ok": true,
+  "name": "a second chip, picked with Enter, nothing sent yet",
+  "got": {
+   "text": "I want you to create a bot called shipper inside the GucciBot team, his primary task is to run /ship-release after /release-check passes",
+   "caret": 136,
+   "menu": false,
+   "chips": [
+    "/ship-release",
+    "/release-check"
+   ],
+   "sent": 0
+  }
+ },
+ {
+  "ok": true,
+  "name": "the bot gets the sentence as typed",
+  "got": true
+ },
+ {
+  "ok": true,
+  "name": "with both skills, told not to just run them",
+  "got": [
+   [
+    "RELEASE-CHECK",
+    "SHIP-RELEASE"
+   ],
+   false,
+   true
+  ]
+ },
+ {
+  "ok": true,
+  "name": "the chat shows it as typed",
+  "got": true
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: see a/b",
+  "got": [
+   "see a/b",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: open https://x.com/y",
+  "got": [
+   "open https://x.com/y",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: look in /usr/bin",
+  "got": [
+   "look in /usr/bin",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: read file.txt/other",
+  "got": [
+   "read file.txt/other",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: by 1/2",
+  "got": [
+   "by 1/2",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: and/or",
+  "got": [
+   "and/or",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: ~/notes",
+  "got": [
+   "~/notes",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: C:/work",
+  "got": [
+   "C:/work",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no menu or chip: 1 / 2 is a half",
+  "got": [
+   "1 / 2 is a half",
+   false,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "paths and links are sent as they are, with no skill",
+  "got": [
+   true,
+   []
+  ]
+ },
+ {
+  "ok": true,
+  "name": "a slash at the very start",
+  "got": {
+   "text": "/lint-fix now",
+   "caret": 13,
+   "menu": false,
+   "chips": [
+    "Lint Fix"
+   ]
+  }
+ },
+ {
+  "ok": true,
+  "name": "which the bot is told to run",
+  "got": [
+   [
+    "LINT-FIX"
+   ],
+   true
+  ]
+ },
+ {
+  "ok": true,
+  "name": "on the second line, before a comma, by mouse",
+  "got": {
+   "text": "First line\nrun /review-prs, then stop\nlast line",
+   "caret": 26,
+   "menu": false,
+   "chips": [
+    "/review-prs"
+   ]
+  }
+ },
+ {
+  "ok": true,
+  "name": "one Undo, one Redo",
+  "got": [
+   "First line\nrun /rev, then stop\nlast line",
+   "First line\nrun /review-prs, then stop\nlast line"
+  ]
+ },
+ {
+  "ok": true,
+  "name": "right before a word, which stays",
+  "got": {
+   "text": "run /review-prs tests",
+   "caret": 16,
+   "menu": false,
+   "chips": [
+    "/review-prs"
+   ]
+  }
+ },
+ {
+  "ok": true,
+  "name": "over a selection",
+  "got": {
+   "text": "please run /ship-release now",
+   "caret": 25,
+   "menu": false,
+   "chips": [
+    "/ship-release"
+   ]
+  }
+ },
+ {
+  "ok": true,
+  "name": "Escape closes it and typing on leaves it closed",
+  "got": [
+   false,
+   false,
+   "go to /l"
+  ]
+ },
+ {
+  "ok": true,
+  "name": "paste opens nothing",
+  "got": [
+   "then look at /li",
+   false
+  ]
+ },
+ {
+  "ok": true,
+  "name": "pasted commands get their chips",
+  "got": [
+   false,
+   [
+    "/lint-fix",
+    "/ship-release"
+   ]
+  ]
+ },
+ {
+  "ok": true,
+  "name": "composition isn't cut short, and picking works after it",
+  "got": [
+   "run /s",
+   "run /ship-release "
+  ]
+ },
+ {
+  "ok": true,
+  "name": "after Japanese text",
+  "got": "こんにちは /lint-fix "
+ },
+ {
+  "ok": true,
+  "name": "1000px wide: every character under its caret position",
+  "got": [
+   true,
+   5,
+   true
+  ]
+ },
+ {
+  "ok": true,
+  "name": "620px wide: every character under its caret position",
+  "got": [
+   true,
+   5,
+   true
+  ]
+ },
+ {
+  "ok": true,
+  "name": "no page errors",
+  "got": null
+ }
+]
