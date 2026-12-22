@@ -611,6 +611,8 @@ function drive(steps, activity) {
       return {
         label: row?.innerText.trim(),
         sidebar: document.querySelector("nav .bot-activity")?.innerText.trim(),
+        header: document.querySelector(".picker .who small")?.innerText.trim(),
+        greeting: document.querySelector(".greeting .hint")?.innerText.trim(),
         moving: !!row?.querySelector(".face").getAnimations().length,
         sweep: !!row?.lastElementChild.getAnimations().length,
         icon: row?.querySelector("img")?.getAttribute("src"),
@@ -806,15 +808,17 @@ before(async () => {
           live.current = live.bots[1].id;
           live.bots.forEach((bot, index) => { bot.icon = index + 1; });
         }
-        live.bots.find((bot) => bot.id === live.current).activity = open.live;
-        live.phase.is = "thinking";
-        live.currentStep = "Editing files";
+        const turn = open.done ? null : open.live, step = turn === "working" ? "Editing files" : null;
+        Object.assign(live.bots.find((bot) => bot.id === live.current), { activity: turn, turn, step });
+        if (!open.background) live.phase.is = "thinking";
+        else if (step) Object.assign(live, { mood: "thinking", status: step });
         live.canSteer = open.canSteer;
         live.draft.text = "Check the tests";
         live.lines.push({ id: 8, kind: { type: "activity", name: [
           { run: "r", id: "1", tool: "command", status: "failed" },
           { run: "r", id: "2", tool: "edit", status: "running" },
         ] } });
+        if (open.empty) live.lines = [];
       }
       if (open === "vault" || open?.team) {
         demo.view ??= structuredClone(view);
@@ -1148,6 +1152,22 @@ test("chat shows real outcomes, respects reduced motion and only offers supporte
   const waiting = await run({ open: { live: "waiting" }, steps: [".tool-activity button"] });
   assert.equal(waiting.label, undefined);
   assert.equal(waiting.sidebar, "Needs you");
+});
+
+test("a chat at rest shows the same work as the sidebar for a turn it didn't start", { skip }, async () => {
+  for (const reduced of [false, true]) {
+    const work = { working: ["Editing files", "Editing files"], typing: ["Typing…", "Typing"], speaking: ["Speaking…", "Speaking"] };
+    for (const [live, [label, sidebar]] of Object.entries(work)) {
+      const seen = await run({ open: { live, background: true }, reduced, steps: [".tool-activity button"] });
+      assert.deepEqual([seen.label, seen.sidebar, seen.moving, seen.sweep], [label, sidebar, !reduced, !reduced]);
+      assert.equal(seen.header, live === "working" ? "Editing files" : undefined);
+      assert.deepEqual([seen.chatAnimationsOutsideRow, seen.controls], [0, []]);
+    }
+  }
+  const idle = await run({ open: { live: "working", background: true, done: true }, steps: [".tool-activity button"] });
+  assert.deepEqual([idle.label, idle.sidebar, idle.header, idle.moving], [undefined, undefined, undefined, false]);
+  const empty = await run({ open: { live: "working", background: true, empty: true }, steps: [] });
+  assert.deepEqual([empty.greeting, empty.label], ["Editing files", undefined]);
 });
 
 test("the chat animates the selected bot's custom icon and keeps the sidebar separate", { skip }, async () => {

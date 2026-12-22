@@ -184,7 +184,7 @@ impl Threads {
                     status = reply.1;
                     runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
-                    if args["view"] == "activity" && message.starts_with("Check my build") {
+                    if args["view"] == "activity" && message.contains("Check my build") {
                         items.push(json!({"type":"reasoning","text":"HIDDEN","runId":run.to_string()}));
                         let step = json!({"type":"command_execution","runId":run.to_string(),"itemId":"command",
                             "status":status,"commandInput":"HIDDEN","commandOutput":"HIDDEN"});
