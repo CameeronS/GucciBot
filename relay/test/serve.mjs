@@ -1,11 +1,14 @@
 // Runs the relay on this computer, with its own wrangler.toml and without any account: `node test/serve.mjs`. It prints
 // its address and stops when its input ends, so it never outlives the test that started it.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 process.env.WRANGLER_SEND_METRICS = "false";
 process.env.WRANGLER_LOG ??= "error";
-// Whatever sign-in this computer has isn't ours to use.
+// Whatever sign-in this computer has isn't ours to use, and its settings aren't ours to change.
 delete process.env.CLOUDFLARE_API_TOKEN;
+process.env.XDG_CONFIG_HOME = join(tmpdir(), "guccibot-relay-test");
 const { unstable_startWorker } = await import("wrangler");
 
 export async function serve(vars = {}) {

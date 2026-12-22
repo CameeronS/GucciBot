@@ -22,7 +22,7 @@ use tokio_tungstenite::{
     },
 };
 
-/// It ends with this value, as its input does.
+/// It ends with this value, as its input does. Killing it would leave Cloudflare's runtime behind.
 pub struct Worker {
     pub relay: Relay,
     _node: Child,
@@ -33,7 +33,7 @@ impl Worker {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../relay");
         assert!(folder.join("node_modules/wrangler").exists(), "These tests run the real relay. First: cd relay && npm ci");
         let mut node = Command::new("node");
-        node.arg("test/serve.mjs").current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+        node.arg("test/serve.mjs").current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut node = node.spawn().expect("Node.js is installed");
         let mut lines = BufReader::new(node.stdout.take().unwrap()).lines();
         let address = super::within(super::SOON * 3, lines.next_line()).await.unwrap().expect("the relay starts");

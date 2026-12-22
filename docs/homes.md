@@ -53,17 +53,31 @@ A `Seat`'s `View` serializes to the JSON that the page reads today, so the page 
 
 `rust/link` (`guccibot-link`) carries messages between one device and one home. It knows nothing of bots.
 
-- Each side has a lasting X25519 key. The home keeps a list of the devices it let in. Removing one ends its link.
+- Each side has a lasting X25519 key, and a home also an Ed25519 key for the relay. The home keeps a list of the devices
+  it let in. Removing one ends its link at once, and the device is told. The holder saves the keys and the list.
 - **Joining.** The home shows a code of 8 characters without look-alikes, good once and for 5 minutes, and at most 5
   tries. Both sides run a password-authenticated key exchange with it (SPAKE2), so neither the relay nor anyone who
-  records it can guess the code afterwards. Its result is the pre-shared key of a Noise `XXpsk3` handshake, where they
-  learn each other's lasting keys and names. A QR code holds the same thing as a `guccibot://join/…` link.
-- **After that** every link is Noise `KK` with the keys they know. Messages are JSON, or bytes for pictures and sound.
+  records it can guess the code afterwards. Its result is the pre-shared key of a Noise `XXpsk0+psk3` handshake, where
+  they learn each other's lasting keys and names. With `psk3` alone, someone without the code would get the home's
+  lasting key first and fail after. `psk0` makes the first message fail already.
+- **The code has two parts.** The first 3 characters name the room where both meet at the relay. They're no secret. The
+  other 5 are one of 33,554,432. A hash of the whole code would give it away, as all codes can be tried in minutes. So
+  the relay itself, or anyone else, can only try to join, and 5 tries are a chance of 1 in 6.7 million for each code
+  that's shown. A relay that wants to pass for the home gets one more try each time the user types a code.
+- **A QR code** holds a `guccibot://join/…` link with the code, the home's addresses on its networks and its relay. So it
+  also works without a relay, on the same network, and a typed code doesn't. Any website can open such a link, so the
+  app asks before it joins with one that the user didn't scan or paste.
+- **After that** every link is Noise `KK` with the keys they know. Messages are JSON, or bytes for pictures and sound, of
+  up to 16 MB. Nobody can tell from outside which device it is.
 - **Ways there.** The device tries the home's addresses on the local network and the relay at once, and uses the first
-  that finishes a handshake. It comes back by itself after sleep or a lost network.
+  that finishes a handshake. It comes back by itself after sleep or a lost network, at once when the app says that
+  something changed (`wake`), and moves to the local way within 30 seconds of when that works. Each move is a new
+  `Link`: say hello again. What was sent on the one before still arrives, unless that takes longer than 5 seconds.
+- **The home's port** is picked at random at its first start, and kept, so devices find it after a restart without a
+  relay. It says nothing to anyone without a key or the code.
 - **The relay** (`relay/`, a Cloudflare Worker with Durable Objects, so it costs nothing to run) only lets the holder of
   a home's key take that home's place, limits tries and sizes, and keeps no messages. Its address is in one place in
-  `rust/link`, and the user can give another.
+  `rust/link`, and the user can give another. It knows which addresses talk to which home, when and how much.
 
 ```rust
 /// Both ends, once joined. Dropping it hangs up.

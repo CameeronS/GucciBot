@@ -2,7 +2,8 @@
 
 GucciBot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
 T3 Code, the bots and their messages, the sign-in. `home` runs the bots with it: their chats and Rounds, mail, Notion
-and the Vault. It has no window either. `app` is the app itself, made with Tauri. It has the windows, the microphone,
+and the Vault. It has no window either. `link` connects a device to a home on another computer, as
+[docs/homes.md](../docs/homes.md) says. `app` is the app itself, made with Tauri. It has the windows, the microphone,
 the speakers and the speech models, and hands `home` what the bots need of them. The app took over from
 the Swift app in `Sources`: on a Mac it keeps its bots in the same folder and has the same identifier, and the
 first time it starts it takes that app's settings from UserDefaults. It only reads them, so the Swift app still
@@ -12,7 +13,10 @@ works as before.
 cargo test                                             # in this folder
 ./parity/record.sh && cargo test --test parity         # after the Swift logic changed
 cargo run --example live -- /tmp/some-folder           # a short talk with the real T3 Code
+cargo run -p guccibot-link --example link              # a home and a device that joins it
 ```
+
+On Linux the tests of `link` run the relay too, which needs Node.js and once `npm ci` in `relay`.
 
 `parity/record.sh` runs the Swift code over written and made-up cases and saves its answers in
 `parity/golden.json`. Whatever then fails in Rust is what still has to be carried over.

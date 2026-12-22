@@ -21,7 +21,7 @@ use crate::{
     code::is_near,
     device::{Pause, WANTS_LINK, WANTS_TO_JOIN, within},
     keys::{Keys, PublicKey},
-    link::{self, Cord, Kind, Line, REMOVED, Route},
+    link::{self, Cord, Cut, Kind, Line, REMOVED, Route},
     noise::{Handshake, Pake, Side},
     pipe::Pipe,
     relay::{self, Left, Relay},
@@ -122,26 +122,35 @@ pub struct Seen {
     pub is_on: bool,
 }
 
-/// This computer as a home: it takes links from the devices it let in. Cheap to clone. Dropping the last one ends every
-/// link.
+/// This computer as a home: it takes links from the devices it let in. Cheap to clone. [`stop`](Self::stop) ends every
+/// link, and so does dropping the last one.
 #[derive(Clone)]
 pub struct Home {
     inside: Arc<Inside>,
     links: Arc<AsyncMutex<mpsc::UnboundedReceiver<Link>>>,
-    _running: Arc<Running>,
+    running: Arc<Running>,
 }
 
-/// Goes with the last [`Home`].
 struct Running {
     inside: Arc<Inside>,
-    _tasks: JoinSet<()>,
+    tasks: Mutex<JoinSet<()>>,
+}
+
+impl Running {
+    fn stop(&self) {
+        self.tasks.lock().unwrap().abort_all();
+        self.inside.change(|state| {
+            // With it, no more links come.
+            state.links = None;
+            state.invite = None;
+            state.here.clear();
+        });
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let mut state = self.inside.state();
-        state.invite = None;
-        state.here.clear();
+        self.stop();
     }
 }
 
@@ -151,17 +160,20 @@ struct Inside {
     save: SaveHome,
     state: Mutex<State>,
     here: watch::Sender<Here>,
-    links: mpsc::UnboundedSender<Link>,
     handshakes: Arc<Semaphore>,
     woken: watch::Sender<u64>,
 }
 
 struct State {
     name: String,
+    /// Nothing once the home stopped.
+    links: Option<mpsc::UnboundedSender<Link>>,
     record: HomeRecord,
     addresses: Vec<SocketAddr>,
     /// The devices that are here now, with a number, as one can come back before we notice that it left.
     here: HashMap<PublicKey, (u64, Cord)>,
+    /// For every device that was here since the start.
+    cuts: HashMap<PublicKey, Cut>,
     last_number: u64,
     invite: Option<Open>,
     listener_problem: Option<String>,
@@ -176,7 +188,7 @@ struct Open {
     ends: Instant,
     tries: u8,
     /// Goes with the code, and then its room at the relay does too.
-    _stay: watch::Sender<bool>,
+    _stay: watch::Sender<()>,
 }
 
 impl Open {
@@ -191,9 +203,11 @@ impl Home {
         let (links, to_take) = mpsc::unbounded_channel();
         let state = State {
             name: tidy(&name),
+            links: Some(links),
             record,
             addresses: vec![],
             here: HashMap::new(),
+            cuts: HashMap::new(),
             last_number: 0,
             invite: None,
             listener_problem: None,
@@ -207,7 +221,6 @@ impl Home {
             relay,
             save,
             state: Mutex::new(state),
-            links,
             handshakes: Arc::new(Semaphore::new(MOST_HANDSHAKES)),
             woken: watch::Sender::new(0),
         });
@@ -222,11 +235,17 @@ impl Home {
             tasks.spawn(stay_at_relay(inside.clone(), relay));
         }
         inside.change(|_| ());
-        let running = Running { inside: inside.clone(), _tasks: tasks };
-        Self { inside, links: Arc::new(AsyncMutex::new(to_take)), _running: Arc::new(running) }
+        let running = Running { inside: inside.clone(), tasks: Mutex::new(tasks) };
+        Self { inside, links: Arc::new(AsyncMutex::new(to_take)), running: Arc::new(running) }
     }
 
-    /// The next link from a device. One that comes back before we noticed that it left has two for a moment.
+    /// Isn't a home anymore: hangs up on every device, after what was sent, and takes no more of them.
+    pub fn stop(&self) {
+        self.running.stop();
+    }
+
+    /// The next link from a device, or nothing after [`stop`](Self::stop). A device that comes back before we noticed
+    /// that it left has two for a moment.
     pub async fn next(&self) -> Option<Link> {
         self.links.lock().await.recv().await
     }
@@ -239,16 +258,18 @@ impl Home {
     /// Shows a code for one more device, in place of the one before. It's good once, for 5 minutes and 5 tries.
     pub async fn invite(&self) -> Result<Invite> {
         self.cancel_invite();
-        let (stay, stays) = watch::channel(true);
+        let (stay, stays) = watch::channel(());
         let (code, hub) = self.find_room().await?;
         let until = Timestamp::now() + CODE_LASTS;
         let ends = Instant::now() + CODE_LASTS;
         let invite = self.inside.change(|state| {
+            // The home may have stopped meanwhile.
+            state.links.as_ref().ok_or(Error::Ended)?;
             let ticket = Ticket::new(code.clone(), self.inside.relay.clone(), &state.addresses);
             let shown = Invite { code: code.to_string(), qr: ticket.qr(), link: ticket.link(), until };
             state.invite = Some(Open { code: code.clone(), shown: shown.clone(), ends, tries: 0, _stay: stay });
-            shown
-        });
+            Ok(shown)
+        })?;
         tokio::spawn(keep_invite(self.inside.clone(), hub, code, ends, stays));
         Ok(invite)
     }
@@ -287,8 +308,11 @@ impl Home {
             state.record.removed.push(*id);
             let too_many = state.record.removed.len().saturating_sub(MOST_REMOVED);
             state.record.removed.drain(..too_many);
+            if let Some(cut) = state.cuts.remove(id) {
+                cut.set();
+            }
             if let Some((_, cord)) = state.here.remove(id) {
-                cord.remove();
+                cord.look();
             }
             (self.inside.save)(&state.record).map_err(Error::NotSaved)
         })
@@ -428,6 +452,7 @@ impl Inside {
         let (who, route) = (line.who, line.route);
         let (cards, _) = mpsc::unbounded_channel();
         let (number, end) = self.change(|state| {
+            let links = state.links.clone().ok_or(Error::Ended)?;
             // It may have been removed since the handshake began.
             let Some(device) = state.record.devices.iter_mut().find(|device| device.id == who) else {
                 line.say(Kind::Bye, REMOVED)?;
@@ -436,12 +461,12 @@ impl Inside {
             (device.name, device.platform, device.last_seen) = (me.name, me.platform, Timestamp::now());
             self.save(&state.record);
             line.say(Kind::Card, &self.card(state))?;
-            let (link, cord, end) = link::open(line, cards);
+            let (link, cord, end) = link::open(line, cards, state.cuts.entry(who).or_default().clone());
             debug!("A device connected: {route:?}.");
             state.last_number += 1;
             // The cord of its link before goes, so that one ends too.
             state.here.insert(who, (state.last_number, cord));
-            let _ = self.links.send(link);
+            let _ = links.send(link);
             Ok((state.last_number, end))
         })?;
         let inside = self.clone();
@@ -573,10 +598,14 @@ async fn watch_addresses(inside: Arc<Inside>) {
 async fn stay_at_relay(inside: Arc<Inside>, relay: Relay) {
     let mut pause = Pause::default();
     let mut woken = inside.woken.subscribe();
-    // Goes with this task, and then the hub leaves.
-    let stay = watch::Sender::new(true);
+    let stay = watch::Sender::new(());
     loop {
-        let left = match relay::as_home(&relay, &inside.keys).await {
+        let arrived = tokio::select! {
+            arrived = relay::as_home(&relay, &inside.keys) => arrived,
+            // What it's waiting for may be from before the sleep, and never come.
+            _ = woken.changed() => continue,
+        };
+        let left = match arrived {
             Ok(hub) => {
                 debug!("At the relay.");
                 inside.change(|state| state.relay_problem = None);
@@ -599,7 +628,7 @@ async fn stay_at_relay(inside: Arc<Inside>, relay: Relay) {
 }
 
 /// Ends the code when its time is over, or when its room is.
-async fn keep_invite(inside: Arc<Inside>, hub: Option<relay::Hub>, code: Code, ends: Instant, mut stay: watch::Receiver<bool>) {
+async fn keep_invite(inside: Arc<Inside>, hub: Option<relay::Hub>, code: Code, ends: Instant, mut stay: watch::Receiver<()>) {
     let room = async {
         match hub {
             Some(hub) => keep_room(&inside, hub, &code, stay).await,
@@ -619,7 +648,7 @@ async fn keep_invite(inside: Arc<Inside>, hub: Option<relay::Hub>, code: Code, e
 }
 
 /// Stays in the code's room, and comes back to it when the connection breaks, until the code is over.
-async fn keep_room(inside: &Arc<Inside>, mut hub: relay::Hub, code: &Code, stay: watch::Receiver<bool>) {
+async fn keep_room(inside: &Arc<Inside>, mut hub: relay::Hub, code: &Code, stay: watch::Receiver<()>) {
     let Some(relay) = &inside.relay else { return };
     loop {
         let arrive = |pipe| _ = tokio::spawn(inside.clone().meet(pipe, Route::Relay));

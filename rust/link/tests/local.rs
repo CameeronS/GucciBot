@@ -225,6 +225,40 @@ async fn a_removed_device_is_cut_off_at_once_and_told() {
     meet(&home.home, &back.device).await;
 }
 
+/// Also what came by a link that has ended since, but waits to be received.
+#[tokio::test]
+async fn nothing_of_a_removed_device_is_heard_later() {
+    let home = home(on_loopback(), None).await;
+    let device = home.with_device().await;
+    let (before, theirs) = meet(&home.home, &device.device).await;
+    theirs.send(Frame::Json(json!("one"))).await.unwrap();
+    theirs.send(Frame::Json(json!("two"))).await.unwrap();
+    let again = help::device(device.keys.clone(), device.saved.lock().unwrap().clone());
+    let _links = meet(&home.home, &again.device).await;
+    assert_eq!(soon(before.receive()).await, Some(Frame::Json(json!("one"))));
+    home.home.remove(&device.keys.public()).unwrap();
+    assert_eq!(soon(before.receive()).await, None);
+}
+
+#[tokio::test]
+async fn a_home_that_stops_hangs_up_and_is_gone() {
+    let home = home(on_loopback(), None).await;
+    let device = home.with_device().await;
+    let (ours, theirs) = meet(&home.home, &device.device).await;
+    let ticket = home.home.invite().await.unwrap().link.parse().unwrap();
+    ours.send(Frame::Json(json!("last words"))).await.unwrap();
+    home.home.stop();
+    assert_eq!(soon(theirs.receive()).await, Some(Frame::Json(json!("last words"))));
+    assert_eq!(soon(theirs.receive()).await, None);
+    assert!(soon(home.home.next()).await.is_none());
+    assert_eq!(home.home.invite().await, Err(Error::Ended));
+    assert_eq!(home.home.here().borrow().invite, None);
+    assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::Unreachable));
+    until(&mut device.device.standing(), SOON, |standing| matches!(standing, Standing::Offline { .. })).await;
+    // It's still let in, for when the home starts again.
+    assert_eq!(home.saved.lock().unwrap().devices.len(), 1);
+}
+
 // MARK: Frames
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

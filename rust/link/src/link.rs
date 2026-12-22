@@ -49,7 +49,22 @@ pub struct Link {
     inbox: Mutex<mpsc::UnboundedReceiver<Frame>>,
     /// Tells the task that a frame was received, so the other side may send more.
     taken: mpsc::UnboundedSender<()>,
-    cut: Arc<AtomicBool>,
+    cut: Cut,
+}
+
+/// Set when the home removes a device. All links of that device share it, also one that's just ending or whose last
+/// frames wait to be received, so nothing of a removed device is heard anymore.
+#[derive(Clone, Default)]
+pub struct Cut(Arc<AtomicBool>);
+
+impl Cut {
+    pub fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 impl fmt::Debug for Link {
@@ -62,7 +77,7 @@ impl Link {
     /// Returns once the frame is on its way, not once it's there.
     pub async fn send(&self, frame: Frame) -> Result<()> {
         let frame = frame.encode()?;
-        if self.cut.load(Ordering::SeqCst) {
+        if self.cut.is_set() {
             return Err(Error::Ended);
         }
         self.outbox.send(frame).await.map_err(|_| Error::Ended)
@@ -73,7 +88,7 @@ impl Link {
         let frame = self.inbox.lock().await.recv().await?;
         let _ = self.taken.send(());
         // Whoever was removed isn't heard anymore, even if it spoke before.
-        (!self.cut.load(Ordering::SeqCst)).then_some(frame)
+        (!self.cut.is_set()).then_some(frame)
     }
 
     pub fn who(&self) -> PublicKey {
@@ -145,13 +160,13 @@ impl Line {
 /// How a home or a device holds on to a link whose [`Link`] is elsewhere. Letting go ends it, after what was sent.
 pub struct Cord {
     orders: mpsc::UnboundedSender<Order>,
-    cut: Arc<AtomicBool>,
 }
 
 enum Order {
     Tell(Vec<u8>),
     Probe,
-    Remove,
+    /// To notice the [`Cut`] now rather than at the next message.
+    Look,
 }
 
 impl Cord {
@@ -164,10 +179,9 @@ impl Cord {
         let _ = self.orders.send(Order::Probe);
     }
 
-    /// Ends it now, and says why. Once this returns, nothing more is received.
-    pub fn remove(&self) {
-        self.cut.store(true, Ordering::SeqCst);
-        let _ = self.orders.send(Order::Remove);
+    /// Ends the link at once, after its [`Cut`] was set.
+    pub fn look(&self) {
+        let _ = self.orders.send(Order::Look);
     }
 }
 
@@ -181,13 +195,12 @@ pub enum End {
 }
 
 /// Turns the line into a link that keeps itself going. `cards` gets what a home says of itself.
-pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>) -> (Link, Cord, oneshot::Receiver<End>) {
+pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>, cut: Cut) -> (Link, Cord, oneshot::Receiver<End>) {
     let (outbox, to_send) = mpsc::channel(QUEUE);
     let (arrived, inbox) = mpsc::unbounded_channel();
     let (taken, was_taken) = mpsc::unbounded_channel();
     let (orders, ordered) = mpsc::unbounded_channel();
     let (ended, end) = oneshot::channel();
-    let cut = Arc::new(AtomicBool::new(false));
     let link = Link { who: line.who, route: line.route, outbox, inbox: Mutex::new(inbox), taken, cut: cut.clone() };
     let now = Instant::now();
     let keeper = Keeper {
@@ -198,6 +211,7 @@ pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>) -> (Link, Cord, o
         orders: ordered,
         held: true,
         cards,
+        cut,
         sending: None,
         window: WINDOW,
         owed: 0,
@@ -211,7 +225,7 @@ pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>) -> (Link, Cord, o
         let end = keeper.run().await;
         let _ = ended.send(end);
     });
-    (link, Cord { orders, cut }, end)
+    (link, Cord { orders }, end)
 }
 
 /// The task behind a [`Link`]. It never waits for one thing alone, so a slow app or a slow line can't stop it from
@@ -225,6 +239,7 @@ struct Keeper {
     /// Whether anyone still has the [`Cord`].
     held: bool,
     cards: mpsc::UnboundedSender<Vec<u8>>,
+    cut: Cut,
     /// The frame that's being sent, and how much of it was.
     sending: Option<(Vec<u8>, usize)>,
     /// How many more parts may be sent before the other side took some in.
@@ -248,6 +263,10 @@ struct Leaving {
 impl Keeper {
     async fn run(mut self) -> End {
         loop {
+            if self.cut.is_set() {
+                let _ = self.say(Kind::Bye, REMOVED);
+                return End::Removed;
+            }
             if self.leaving.as_ref().is_some_and(|leaving| leaving.said_bye && leaving.heard_bye) {
                 return End::Done;
             }
@@ -271,10 +290,7 @@ impl Keeper {
                     self.answer_by.get_or_insert(Instant::now() + ANSWER_WITHIN);
                     self.say(Kind::Ask, &[])?;
                 }
-                Some(Order::Remove) => {
-                    self.say(Kind::Bye, REMOVED)?;
-                    return Ok(Some(End::Removed));
-                }
+                Some(Order::Look) => {}
                 None => {
                     self.held = false;
                     self.leave();
@@ -400,9 +416,11 @@ mod tests {
         }
     }
 
+    type Attack = Box<dyn FnOnce(&mut Line)>;
+
     async fn end_after(attack: impl FnOnce(&mut Line)) -> (End, Option<Frame>) {
         let (mut bad, good) = pair();
-        let (link, _cord, end) = open(good, mpsc::unbounded_channel().0);
+        let (link, _cord, end) = open(good, mpsc::unbounded_channel().0, Cut::default());
         attack(&mut bad);
         let end = timeout(Duration::from_secs(5), end).await.expect("the link ends").unwrap();
         (end, link.receive().await)
@@ -410,7 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn bad_input_ends_the_link() {
-        let attacks: Vec<(&str, Box<dyn FnOnce(&mut Line)>)> = vec![
+        let attacks: Vec<(&str, Attack)> = vec![
             ("not encrypted", Box::new(|line| line.pipe.send(vec![1; 40]).unwrap())),
             ("empty", Box::new(|line| line.pipe.send(vec![]).unwrap())),
             (
@@ -458,7 +476,7 @@ mod tests {
     #[tokio::test]
     async fn a_frame_without_end_ends_the_link() {
         let (mut bad, good) = pair();
-        let (_link, _cord, mut end) = open(good, mpsc::unbounded_channel().0);
+        let (_link, _cord, mut end) = open(good, mpsc::unbounded_channel().0, Cut::default());
         let mut sent = 0;
         while end.try_recv().is_err() {
             assert!(sent <= MOST_IN_A_FRAME + 64 * PART, "it takes all of it");

@@ -247,9 +247,9 @@ impl Hub {
         Ok(Self { sink, stream })
     }
 
-    /// Hands over a pipe for each device that comes. When `stay` turns false or goes away, it takes no more of them and
-    /// leaves once the last one is gone. `woken` makes it find out whether the relay is still there.
-    pub async fn run(self, arrive: impl Fn(Pipe), mut stay: watch::Receiver<bool>, mut woken: watch::Receiver<u64>) -> Left {
+    /// Hands over a pipe for each device that comes. When the other end of `stay` goes away, it
+    /// leaves once the last of them is gone. `woken` makes it find out whether the relay is still there.
+    pub async fn run(self, arrive: impl Fn(Pipe), mut stay: watch::Receiver<()>, mut woken: watch::Receiver<u64>) -> Left {
         let Self { sink, mut stream } = self;
         let (out, outgoing) = mpsc::channel::<Outgoing>(256);
         let (pings, to_ping) = mpsc::channel(4);
@@ -306,7 +306,7 @@ impl Hub {
                     gone_at = gone_at.min(Instant::now() + ANSWER_WITHIN);
                     let _ = pings.try_send(());
                 }
-                _ = stay.wait_for(|stay| !stay), if leave_by.is_none() => leave_by = Some(Instant::now() + EMPTY_WITHIN),
+                Err(_) = stay.changed(), if leave_by.is_none() => leave_by = Some(Instant::now() + EMPTY_WITHIN),
                 () = sleep_until(look_again), if leave_by.is_some() => {}
                 _ = &mut writer => break Left::Lost,
             }

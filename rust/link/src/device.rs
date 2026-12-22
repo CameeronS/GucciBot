@@ -19,7 +19,7 @@ use crate::{
     Error, Link, Result, Ticket,
     about::{Card, KnownHome, Me},
     keys::{Keys, random},
-    link::{self, Cord, End, Kind, Line, REMOVED, Route},
+    link::{self, Cord, Cut, End, Kind, Line, REMOVED, Route},
     noise::{Handshake, Pake, Side},
     pipe::Pipe,
     relay::{self, Relay},
@@ -222,7 +222,7 @@ impl<S: Fn(&KnownHome) -> Result<(), String>> Runner<S> {
         self.learn(card);
         let route = line.route;
         debug!("Connected: {route:?}.");
-        let (link, cord, end) = link::open(line, self.cards.clone());
+        let (link, cord, end) = link::open(line, self.cards.clone(), Cut::default());
         let _ = self.links.send(link);
         self.standing.send_replace(Standing::Connected { route });
         Held { cord, end, route }
@@ -240,11 +240,12 @@ impl<S: Fn(&KnownHome) -> Result<(), String>> Runner<S> {
                 }
                 Ok(()) = self.woken.changed() => {
                     held.cord.probe();
-                    look_at = Instant::now();
+                    // One that began before knows nothing of the change, and would put off the next when it fails.
+                    (looking, look_at) = (None, Instant::now());
                 }
                 Some(card) = self.new_cards.recv() => {
                     self.learn(&card);
-                    look_at = Instant::now();
+                    (looking, look_at) = (None, Instant::now());
                 }
                 () = sleep_until(look_at), if held.route == Route::Relay && looking.is_none() => {
                     looking = Some(self.reach(Ways::Local));

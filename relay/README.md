@@ -50,7 +50,7 @@ from what it passes on. See "Joining" in [docs/homes.md](../docs/homes.md) for t
 
 | What | Limit |
 | --- | --- |
-| Connections from one address (for IPv6, one /64 network) | 60 a minute, of which 10 to join or to show a code |
+| Connections from one address (for IPv6, one /64 network) | 60 a minute, and 10 more to join or to show a code |
 | Connections to one home | 120 a minute, and 64 at a time |
 | Tries in one room | 10, and it closes after 5½ minutes. The home itself allows 5 tries in 5 minutes |
 | One message | 65,535 bytes, the most a Noise message can be |
