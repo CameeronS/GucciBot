@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, time::timeout};
 use url::Url;
 
+use crate::stand_in;
+
 // Pinned from https://mcp.notion.com/.well-known/oauth-authorization-server.
 const ISSUER: &str = "https://mcp.notion.com";
 const RESOURCE: &str = "https://mcp.notion.com/mcp";
@@ -36,7 +38,7 @@ impl Session {
     }
 
     pub(super) async fn refresh(&mut self) -> Result<(), String> {
-        self.refresh_at(ISSUER).await
+        self.refresh_at(&stand_in::address("notion", ISSUER)).await
     }
 
     async fn refresh_at(&mut self, issuer: &str) -> Result<(), String> {
@@ -88,7 +90,7 @@ fn random() -> Result<String, String> {
 }
 
 pub(super) async fn sign_in() -> Result<Session, String> {
-    authorize(ISSUER, |url| open::that_detached(url.as_str()).map_err(|_| "I couldn't open your browser.".into())).await
+    authorize(&stand_in::address("notion", ISSUER), |url| stand_in::open(url.as_str()).map_err(String::from)).await
 }
 
 async fn authorize(issuer: &str, open: impl FnOnce(Url) -> Result<(), String>) -> Result<Session, String> {

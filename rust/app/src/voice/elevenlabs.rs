@@ -33,7 +33,7 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(settings: Arc<ElevenLabs>) -> Self {
-        Self { settings, connection: None, endpoint: "https://api.elevenlabs.io".into() }
+        Self { settings, connection: None, endpoint: crate::stand_in::address("elevenlabs", "https://api.elevenlabs.io") }
     }
 
     #[cfg(test)]

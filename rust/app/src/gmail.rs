@@ -21,6 +21,8 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::stand_in;
+
 use self::letter::Message;
 pub use self::{
     draft::Draft,
@@ -58,12 +60,12 @@ pub struct Google {
 
 impl Google {
     pub fn real() -> Self {
-        let url = |text| Url::parse(text).expect("Google has web addresses");
+        let url = |name, real| Url::parse(&stand_in::address(name, real)).expect("Google has web addresses");
         Self {
-            sign_in: url("https://accounts.google.com/o/oauth2/v2/auth"),
-            token: url("https://oauth2.googleapis.com/token"),
-            revoke: url("https://oauth2.googleapis.com/revoke"),
-            mail: url("https://gmail.googleapis.com/gmail/v1/users/me/"),
+            sign_in: url("google/auth", "https://accounts.google.com/o/oauth2/v2/auth"),
+            token: url("google/token", "https://oauth2.googleapis.com/token"),
+            revoke: url("google/revoke", "https://oauth2.googleapis.com/revoke"),
+            mail: url("google/mail/", "https://gmail.googleapis.com/gmail/v1/users/me/"),
         }
     }
 }

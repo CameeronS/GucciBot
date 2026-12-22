@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     bot::Bot,
+    stand_in,
     vault::{System, Vault},
 };
 
@@ -52,7 +53,7 @@ fn vault(bot: &str) -> Result<System, String> {
     if bot != guccibot_core::roster::FIRST_ID && !Uuid::try_parse(bot).is_ok_and(|id| format!("{:X}", id.hyphenated()) == bot) {
         return Err(CHANGED.into());
     }
-    Ok(System { service: format!("dev.guccibot.app.notion.{bot}"), account: "connection", problem: STORE })
+    Ok(System { service: stand_in::secret(&format!("notion.{bot}")), account: "connection", problem: STORE })
 }
 
 fn load(store: &dyn Vault) -> Result<Option<Connection>, String> {
@@ -128,8 +129,8 @@ pub struct Place {
 impl Place {
     pub fn real() -> Self {
         Self {
-            mcp: "https://mcp.notion.com/mcp".into(),
-            rest: "https://api.notion.com/v1".into(),
+            mcp: stand_in::address("notion/mcp", "https://mcp.notion.com/mcp"),
+            rest: stand_in::address("notion/v1", "https://api.notion.com/v1"),
             #[cfg(test)]
             store: None,
         }

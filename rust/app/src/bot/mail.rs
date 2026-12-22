@@ -31,7 +31,7 @@ use crate::{
 /// Where the sign-in is.
 pub fn vault() -> vault::System {
     vault::System {
-        service: "dev.guccibot.app.gmail".into(),
+        service: crate::stand_in::secret("gmail"),
         account: "gmail",
         problem: "I couldn't reach this computer's password store.",
     }

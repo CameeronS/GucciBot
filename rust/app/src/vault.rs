@@ -75,7 +75,7 @@ pub struct BotVault {
 
 impl BotVault {
     pub fn system() -> Self {
-        Self::named("dev.guccibot.app.vault")
+        Self::named(&crate::stand_in::secret("vault"))
     }
 
     /// A Vault of its own, for tests.

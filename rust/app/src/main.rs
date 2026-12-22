@@ -18,6 +18,7 @@ mod notion;
 #[cfg(target_os = "macos")]
 mod old_name_mac;
 mod pictures;
+mod stand_in;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
@@ -190,7 +191,7 @@ fn open_link(address: String) {
     if let Ok(address) = Url::parse(&address)
         && matches!(address.scheme(), "https" | "http")
     {
-        _ = open::that_detached(address.as_str());
+        _ = stand_in::open(address.as_str());
     }
 }
 
@@ -439,7 +440,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             stay_on_time();
             // Before anything reads a secret.
-            vault::old_names::copy_over(&guccibot_core::place::support());
+            if !stand_in::is_on() {
+                vault::old_names::copy_over(&guccibot_core::place::support());
+            }
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = elevenlabs::start(app);
             app.manage(vault::BotVault::system());
