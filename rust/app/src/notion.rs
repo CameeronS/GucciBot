@@ -52,7 +52,7 @@ fn vault(bot: &str) -> Result<System, String> {
     if bot != guccibot_core::roster::FIRST_ID && !Uuid::try_parse(bot).is_ok_and(|id| format!("{:X}", id.hyphenated()) == bot) {
         return Err(CHANGED.into());
     }
-    Ok(System { service: format!("dev.t3bot.app.notion.{bot}"), account: "connection", problem: STORE })
+    Ok(System { service: format!("dev.guccibot.app.notion.{bot}"), account: "connection", problem: STORE })
 }
 
 fn load(store: &dyn Vault) -> Result<Option<Connection>, String> {

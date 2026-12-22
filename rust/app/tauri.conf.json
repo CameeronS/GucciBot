@@ -1,7 +1,7 @@
 {
   "productName": "GucciBot",
   "version": "0.9.6",
-  "identifier": "dev.t3bot.app",
+  "identifier": "dev.guccibot.app",
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,

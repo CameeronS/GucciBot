@@ -397,6 +397,8 @@ fn main() {
             journal::heed_signals(app);
             #[cfg(target_os = "macos")]
             journal::heed_quitting();
+            // Before anything reads a secret.
+            vault::old_names::copy_over(&guccibot_core::place::support());
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = elevenlabs::start(app);
             app.manage(vault::BotVault::system());

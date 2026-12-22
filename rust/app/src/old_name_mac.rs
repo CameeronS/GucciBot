@@ -1,6 +1,7 @@
 //! Before it was GucciBot, the app was T3Bot.app. The update from it swaps the new app into that bundle, which keeps the
 //! old name in Finder, Spotlight and Login Items. So the app gives its bundle the new name, once, and opens again from
-//! there. Microphone access and the Keychain go by the app's identifier and signature, which stay the same.
+//! there. The bundle's name
+//! isn't part of the app's identifier or signature.
 
 use std::{
     env, fs,

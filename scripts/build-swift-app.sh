@@ -19,6 +19,6 @@ iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$SIGN_IDENTITY" "$app"
 else
-  codesign --force --sign - --requirements '=designated => identifier "dev.t3bot.app"' "$app"
+  codesign --force --sign - --requirements '=designated => identifier "dev.guccibot.app"' "$app"
 fi
 echo "Built $PWD/$app"
