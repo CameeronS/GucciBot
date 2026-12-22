@@ -94,14 +94,21 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
   /** Clicks an element, given by name or as an expression in \`js:\`. */
   const click = async (name) => {
     const element = name.startsWith("js:") ? name.slice(3) : find(name);
+    let place;
+    // The page can draw it anew between two looks, so all of it happens in one.
     await until(`“${name}” to click`, `!!${element}`);
-    await js(`${element}.scrollIntoView({ block: "nearest", behavior: "instant" })`);
-    await sleep(120);
-    const [x, y, isOnTop] = await js(`(() => {
-      const it = ${element}, seen = it.getClientRects().length && getComputedStyle(it).opacity !== "0" ? it : it.closest("label") ?? it;
-      const box = seen.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2, top = document.elementFromPoint(x, y);
-      return [x, y, !!top && (seen.contains(top) || top.contains(seen))];
-    })()`);
+    for (const start = Date.now(); !place && Date.now() - start < 5000; await sleep(120)) {
+      place = await js(`(() => {
+        const it = ${element};
+        if (!it) return null;
+        it.scrollIntoView({ block: "nearest", behavior: "instant" });
+        const seen = it.getClientRects().length && getComputedStyle(it).opacity !== "0" ? it : it.closest("label") ?? it;
+        const box = seen.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2, top = document.elementFromPoint(x, y);
+        return [x, y, !!top && (seen.contains(top) || top.contains(seen))];
+      })()`);
+    }
+    if (!place) throw new Error(`“${name}” went away.`);
+    const [x, y, isOnTop] = place;
     if (!isOnTop) throw new Error(`Something covers “${name}”.`);
     await at(x, y);
     await sleep(250);

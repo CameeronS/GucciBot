@@ -40,6 +40,22 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 
 **On Windows,** run the script with `node` from PowerShell: `node .agents/skills/verify-guccibot/scripts/control-guccibot.mjs launch …`. It uses Edge, which every PC has. From Git Bash, Edge started by hand quits at once. Node 20.10 or newer is enough.
 
+### The real app on Windows
+
+`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs, T3 Code, a Connect server and two linked computers, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/app/src/stand_in.rs`) in a debug build.
+
+```sh
+export TAURI_CONFIG='{"identifier":"dev.guccibot.verify"}'   # or it brings the installed app forward and quits
+cargo build --manifest-path rust/Cargo.toml -p guccibot
+mkdir -p RUN/app && cp rust/target/debug/guccibot.exe rust/target/debug/*.dll RUN/app
+node --experimental-websocket .agents/skills/verify-guccibot/scripts/walk-plugins.mjs   --exe RUN/app/guccibot.exe --models MODELS --run RUN/data --proof RUN/proof [--ffmpeg ffmpeg.exe] [--before OLD/guccibot.exe]
+```
+
+- `MODELS` is a copy of the `models` folder in the app's data folder, about 700 MB, so nothing is downloaded.
+- The screenshots, `walk.json` with each check and what every stand-in was asked, and `plugins.mp4` with `--ffmpeg` end up in `--proof`.
+- `--before` takes an older debug build that has `stand_in.rs`. It connects everything its own way, and the walk checks that the new build still has all of it without a new sign-in.
+- Copy the DLLs next to the `.exe`. Otherwise Windows loads its own old `onnxruntime.dll`, and the app closes without a word.
+
 ## Doctor
 
 Run this read-only check before driving a feature and whenever anything looks off:
