@@ -96,7 +96,7 @@ function Setup({ app, options, onClose, onManage }) {
   const { bots, current } = app.view, asksBot = !options.bot && bots.length > 1;
   const [bot, setBot] = useState(options.bot ?? (bots.find((it) => it.id === current) ?? bots[0]).id);
   const [mode, setMode] = useState(options.mode ?? "selected"), [hasToken, setHasToken] = useState(false), [error, setError] = useState("");
-  const token = useRef(), chosen = bots.find((it) => it.id === bot), isWhole = mode === "whole";
+  const token = useRef(), chosen = bots.find((it) => it.id === bot) ?? bots[0], isWhole = mode === "whole";
   const [at, go] = useState(options.mode && !asksBot ? 1 : 0), isBusy = app.notion.changes.has(bot);
   // It can have begun before these steps were open, so what came of it is in what's known.
   const [before] = useState(app.notion.came), now = app.notion.came !== before && app.notion.came.bot === bot && app.notion.came, wasBusy = useRef(false);

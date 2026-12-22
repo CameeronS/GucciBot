@@ -3,8 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, linkEnvironment, openLink } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, Glide, isDirect, Row, runners, Shown } from "./parts.js";
-import { Command, Confirm, CopyButton, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn } from "./plugin-parts.js";
-import { Waits } from "./plugin-mail.js";
+import { Command, Confirm, CopyButton, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 /** How to set up the server for pairing codes and what runs on the other computer. */

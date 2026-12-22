@@ -76,6 +76,9 @@ export const Confirm = ({ title, stops, stays, label, onYes, onClose }) => html`
     </div>
   </${Dialog}>`;
 
+/** What the browser has to finish, on a plugin's own page. */
+export const Waits = ({ text, onCancel }) => html`<div class="row plugin-waits" role="status"><span>${text}</span><button class="push" onClick=${onCancel}>Cancel</button></div>`;
+
 /** Which bots may use a plugin. */
 export const BotAccess = ({ bots, withheld, onChange }) => html`
   <${Part} icon="robot" title="Bots that can use it">
@@ -127,8 +130,8 @@ export function useSignIn(account) {
 /** Connects a plugin, one small thing at a time.
  *
  * Each of `steps` has a `heading`, its `body` and what `next` does. One with `open` is about a page elsewhere, which is
- * the first thing to click there, and `then` what to do on it or bring back from it. With `browser` the last step is in the browser, and `waiting` is there meanwhile. `done`
- * is there at the end. */
+ * the first thing to click there, and `then` what to do on it or bring back from it. With `browser` the last step is in
+ * the browser, and `waiting` is there meanwhile. `done` is there at the end. */
 export function Onboarding({ id, title, steps, at, go, browser, waiting, done, onClose }) {
   const place = useRef(), [opened, setOpened] = useState([]);
   const step = done ? { heading: done.heading } : waiting ? { heading: waiting.heading ?? "Finish in your browser" } : steps[at];

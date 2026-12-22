@@ -114,8 +114,9 @@ function walk(steps) {
     return all.find((it) => words(it) === name) ?? all.find((it) => words(it).startsWith(name));
   }, name);
   /** Nothing may be cut off at the side. */
-  const tooWide = () => [document.querySelector(".scroll"), document.querySelector(".mail"), ...document.querySelectorAll("dialog[open]")].some((it) => it && it.scrollWidth > it.clientWidth) ||
-    [...top().querySelectorAll("button, input")].some((it) => it.getClientRects().length && it.getBoundingClientRect().right > innerWidth);
+  const tooWide = () => [...[document.querySelector(".scroll"), document.querySelector(".mail"), ...document.querySelectorAll("dialog[open]")].filter((it) => it && it.scrollWidth > it.clientWidth),
+    ...[...top().querySelectorAll("button, input")].filter((it) => it.getClientRects().length && it.getBoundingClientRect().right > innerWidth)]
+    .map((it) => `${it.className} ${words(it)}`.slice(0, 60) + ` ends at ${Math.round(it.getBoundingClientRect().right)} of ${innerWidth}`);
   (async () => {
     const kept = {}, overflows = [], { calls, state } = window.app;
     await until(() => document.querySelector(".window"), "window");
@@ -135,12 +136,19 @@ function walk(steps) {
       else if (step.press) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: step.press, bubbles: true, cancelable: true }));
       else if (step.double) (await control(step.double)).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
       else if (step.toggle) document.querySelector(`.plugins [role="switch"][aria-label="${step.toggle}"]`).click();
-      else if (step.scroll) document.querySelector(step.scroll).scrollTop = 99999;
+      else if (step.scroll) {
+        const place = document.querySelector(step.scroll);
+        place.scrollTop = 99999;
+        // The browser tells with the next frame, which can take forever without a screen.
+        place.dispatchEvent(new Event("scroll"));
+      }
       else if (step.wait) await pause(step.wait);
       else if (step.read) kept[step.read] = { text: text(), focus: words(document.activeElement) || document.activeElement.name,
         disabled: [...top().querySelectorAll("button:disabled")].map(words), calls: calls.length };
       await pause(60);
-      if (tooWide()) overflows.push(step);
+      // A panel that's still coming in is off to the side, and without a screen it can stay there. A spinner has no end.
+      for (const it of document.getAnimations()) if (it.effect.getComputedTiming().endTime < Infinity) it.finish();
+      overflows.push(...tooWide());
     }
     return { ...kept, end: text(), focus: words(document.activeElement), overflows, calls, open: !!document.querySelector("dialog[open]") };
   })().catch((error) => ({ error: error.message }))

@@ -5,7 +5,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 // What Rust does with the plugins, which the page tests use too.
@@ -162,7 +162,7 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
-Kills only the exact PIDs recorded in session.json and removes its run dir (guccibot-verify-<run-id> in the temp folder).
+Kills only the exact PIDs recorded in session.json, with their own helpers, and removes its run dir (guccibot-verify-<run-id> in the temp folder).
 Never removes evidence under build/verify-guccibot/<run-id>/. Use --dry-run to preview.`,
 };
 
@@ -1008,6 +1008,8 @@ async function runDaemon(flags) {
       "--disable-gpu",
       "--no-first-run",
       "--no-sandbox",
+      "--disable-component-update",
+      "--disable-background-networking",
       "--remote-debugging-port=0",
       "--remote-debugging-address=127.0.0.1",
       `--user-data-dir=${profileDir}`,
@@ -1814,6 +1816,18 @@ async function cmdNext(flags) {
   console.log(JSON.stringify({ ok: true, action: "next", ends: flags.ends }));
 }
 
+/** The browser's helpers that outlived it on Windows, where they keep the profile locked. Their command line names the run
+ * dir, so they're never the user's own. */
+function strandedHelpers(runDir) {
+  if (process.platform !== "win32") return [];
+  const list = `Get-CimInstance Win32_Process -Filter "name='msedge.exe' or name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${runDir}${sep}') } | ForEach-Object { $_.ProcessId }`;
+  try {
+    return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", list], { encoding: "utf8" }).split(/\s+/).filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+}
+
 async function cmdCleanup(flags) {
   const runId = flags["run-id"];
   if (!runId) throw new Error("--run-id is required. Example: `control-guccibot.mjs cleanup --run-id verify-1`.");
@@ -1851,6 +1865,8 @@ async function cmdCleanup(flags) {
   // Closing it takes its helpers along, which on Windows would live on and keep the profile locked.
   if (session && targets.some((t) => t.label === "chrome")) {
     try { await withCdp(session, (send) => Promise.race([send("Browser.close"), new Promise((r) => setTimeout(r, 1000))])); } catch {}
+    const closing = Date.now() + 5000;
+    while (pidAlive(session.chromePid) && Date.now() < closing) await new Promise((r) => setTimeout(r, 50));
   }
   const killed = [];
   for (const t of targets) {
@@ -1872,8 +1888,20 @@ async function cmdCleanup(flags) {
       try { process.kill(t.pid, "SIGKILL"); } catch {}
     }
   }
+  for (const pid of strandedHelpers(runDir)) {
+    try { process.kill(pid, "SIGKILL"); } catch {}
+  }
   if (existsSync(runDir)) {
-    rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
+    // The last helper can still hold a file for a moment.
+    for (let tries = 0; ; tries++) {
+      try {
+        rmSync(runDir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (tries >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
   }
   console.log(JSON.stringify({
     ok: true,

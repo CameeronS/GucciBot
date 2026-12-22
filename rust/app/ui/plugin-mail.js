@@ -3,7 +3,7 @@ import { html, useState } from "./preact.js";
 import { act, openLink, pickGmailClient } from "./app.js";
 import { Icon } from "./icons.js";
 import { Row, Shown } from "./parts.js";
-import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useSignIn, Values } from "./plugin-parts.js";
+import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useSignIn, Values, Waits } from "./plugin-parts.js";
 import { store } from "./vault.js";
 
 /** Where our own guide says more about registering an app at Microsoft. */
@@ -165,9 +165,6 @@ function ManageMail({ id, mail, bots, onSetup }) {
         stops=${`Bots can’t look in ${name} any more. Answers, new mail and drafts from it go away here.`}
         stays=${`${id === "outlook" ? "Your mail and calendar stay as they are" : "Your mail stays as it is"}. GucciBot remembers who you watch and which bots may use it.`} />`}`;
 }
-
-/** What the browser has to finish, on a plugin's own page. */
-export const Waits = ({ text, onCancel }) => html`<div class="row plugin-waits" role="status"><span>${text}</span><button class="push" onClick=${onCancel}>Cancel</button></div>`;
 
 /** Whose new mail the user wants to hear about. */
 function Watches({ id, watches }) {

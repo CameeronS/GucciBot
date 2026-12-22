@@ -119,7 +119,7 @@ dialog.onboarding { width: min(468px, 100vw - 16px); }
 .onboard-track [data-past] { background-size: 100% 100%, auto; }
 .onboard-track[data-done] i { background: var(--finished); }
 
-.onboard-step { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 20px 0 18px; line-height: 19px; }
+.onboard-step { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 20px 0 8px; line-height: 19px; }
 .onboard-step h3 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.018em; color: var(--strong); text-wrap: balance; overflow-wrap: anywhere; }
 .onboard-step h3 + p { margin-top: -6px; }
 .onboard-step p { color: var(--tool); text-wrap: pretty; }
@@ -160,14 +160,18 @@ dialog.onboarding { width: min(468px, 100vw - 16px); }
 .onboard-step .onboard-try { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; padding: 9px 13px; border-radius: 11px; text-align: left; color: var(--text); background: var(--selected); }
 .onboard-try .icon { margin-top: 2px; color: var(--accent); }
 
-.onboard-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* Always in reach, also where the window is too short for the step. */
+.onboard-foot { position: sticky; bottom: 0; flex: none; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0 -20px -16px; padding: 10px 20px 16px; background: var(--popover); }
 .onboard-foot .push { min-width: 76px; }
 .onboard-foot .push:first-child:not(:last-child) { margin-right: auto; }
 .onboard-foot .link { padding-inline: 4px; color: var(--tool); }
 .onboard-foot .link:first-child { margin-right: auto; }
 .onboard-foot .push + .link { margin-right: 4px; }
 
-@media (max-width: 420px) { .onboarding > form { padding-inline: 16px; } }
+@media (max-width: 420px) {
+  .onboarding > form { padding-inline: 16px; }
+  .onboard-foot { margin-inline: -16px; padding-inline: 16px; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .plugin-card { transition: box-shadow var(--mid); }

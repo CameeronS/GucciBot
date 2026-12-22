@@ -19,7 +19,7 @@ How to use each part of GucciBot. To install it, see the [installation guide](in
   ask the bot to save it as a skill. Review the instructions and click **Approve** to save it for that bot only.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
-  Images need a [direct connection](#make-it-fast) to T3 Code and a destination on this Mac.
+  Images need a [connection](#t3-code) to T3 Code and a destination on this Mac.
 - **Answer a bot's question** on the card above the message box when it asks you to choose. Click an option or press
   its number, write your own answer, or just type or say it. A bot asks one question at a time, and the card stays
   until you answer, even after a restart.
@@ -27,7 +27,8 @@ How to use each part of GucciBot. To install it, see the [installation guide](in
 ## Settings
 
 Open **Settings** with the gear at the bottom of the left sidebar, Command-comma on Mac or Ctrl-comma on Windows.
-This page has the voice controls, direct connection and menu bar or system tray option.
+This page has the voice controls, which agent runs your bots, and the menu bar or system tray option. What bots can use
+outside GucciBot is under [Plugins](#plugins), right above it.
 
 Open **Bot settings** in the chat header for **Bot Profile**, **Vault**, **Rules** and **Rounds**.
 In **Bot Profile**, edit the bot's skills, name, job, icon, brain and local voice. **Vault** lists the secrets your bots can use without seeing
@@ -59,51 +60,143 @@ Team bots can use **Read-only requests** to fetch an approved URL.
 See [Skills and routines](../rust/README.md#skills-and-routines) to schedule a bot's own skill or enable a private skill.
 See [Rounds](../rust/README.md#rounds) for skill folders, permissions, and read-only checks.
 
-## Use an ElevenLabs voice
+## Plugins
 
-Speech runs locally by default. In **Settings → Speech**, turn on **Use ElevenLabs**, enter
-your API key and voice ID, then choose **Save & enable**. Choose **Test voice** to hear a sample.
-All bots on this computer will use that voice. Text they speak, including thread announcements,
-goes to ElevenLabs and counts toward your usage there. Microphone audio stays on your computer.
+Everything your bots can use outside GucciBot is in one place. Click **Plugins** at the bottom of the left sidebar, or press
+Command-K (Ctrl-K on Windows) and type its name. In a narrow window, it's in **Settings**. Each plugin has one button:
 
-The default is Flash v2.5 with 44.1 kHz MP3 audio. To compare voices, choose **Multilingual v2**
-or **Eleven v3** under **ElevenLabs model**, then select **Test voice**. These models may take
-longer and use more credits. **Audio format** also offers uncompressed 24 kHz PCM.
+- **Connect** takes you through it, one step at a time.
+- **Manage** shows who it's connected as, which bots may use it and its options. **Disconnect** is there too.
+- **Reconnect** is there when something is wrong. The card says what. You don't have to set it up again.
 
-The key is stored in macOS Keychain or Windows Credential Manager. Turn off **Use ElevenLabs** to
-return to each bot's local voice. **Edit** lets you change the voice ID, replace the key or choose
-**Forget key**. If streaming fails, GucciBot uses local speech and shows the problem in Settings.
-Choose **Retry** to re-enable streaming.
+You can close the steps while your browser is open. The sign-in goes on, and the card shows how it went. Sign-ins and keys
+stay in macOS Keychain or Windows Credential Manager. To see what one bot may use, open **Bot settings → Bot Profile →
+Plugins**.
 
-## Use Gmail
+<a id="make-it-fast"></a>
+
+### T3 Code
+
+Optional. Connect it so your bots can start, follow and answer threads. It also makes replies faster when the bots themselves
+run in T3 Code, and lets you send them images.
+
+1. Click **Connect** beside **T3 Code**.
+2. Run `t3 auth pairing create --ttl 5m` in a terminal. It gives you a code that works for five minutes.
+3. Choose **Open T3 Code**. Paste the code on the page that opens and pick **Full access**, which GucciBot needs to write in its
+   own threads.
+
+The approval lasts 30 days. You can end it in T3 Code under **Settings → Sharing & access**.
+
+<a id="other-computers"></a>
+
+#### Your other computers
+
+**Manage** on the T3 Code card links GucciBot to another Mac, PC or Linux machine, so a bot can live there. Choose **Link a
+computer…** and type the code from the other computer, or its address and secret. Then pick it in **Bot settings → Bot Profile →
+Home environment**. This needs your own small server on Cloudflare and `guccibot-node` on the other computer, both set up from
+this repository. See [Connecting devices](connecting-devices.md).
+
+**Try again** looks for a computer that couldn't be reached. **Link again…** is for one that doesn't accept the link any more.
+When you unlink a computer, the bots that live there move back to this one.
+
+### Notion
+
+Each bot has a connection of its own, and none at first.
+
+1. Click **Connect** beside **Notion** and pick the bot.
+2. Choose how much it may see:
+   - [**Selected pages**](../rust/docs/notion/selected.png). It can search titles and read the pages you share with it, and their
+     subpages. It can't see calendars. **Open Notion integrations** takes you to where you create a
+     [read-only internal integration](https://developers.notion.com/guides/get-started/authorization). Pick the pages there,
+     and paste its token only in the password field.
+   - [**Whole Notion**](../rust/docs/notion/whole.png). You sign in through
+     [Notion MCP](https://developers.notion.com/guides/mcp/build-mcp-client) in your browser. The bot can use everything you can,
+     including [connected calendars](https://developers.notion.com/guides/mcp/tools-calendars-reference). GucciBot supports
+     search, reads, creating and renaming pages, listing calendars and events, and creating or editing one event at a time.
+     Event changes may send invitations. Delete, move and cancellation are off.
+
+Ask your bot by voice or type `/notion find project notes`. Reads run right away. For a change, check exactly what it writes and
+choose **Approve once** or **Cancel**. If GucciBot isn't sure a change went through, look in Notion before you ask again.
+
+GucciBot uses the selected provider's local CLI to plan requests, including when you run your bot through T3 Code. Choose a
+Codex, Gemini (Antigravity) or Claude Code model and sign in to that CLI. Codex and Gemini receive the request in a separate
+session, and GucciBot shows Notion's reply on this computer. Claude Code sums the reply up with its tools off. Keep secrets out
+of requests.
+
+**Manage** lists all bots, with **Connect**, **Change** and **Disconnect** for each. If macOS asks for Keychain access after an
+update, allow it and choose **Try again**. If a connection stays unreadable, **Forget connection** removes it so you can connect
+again. Look in Notion for changes that may have gone through first. You can also end the access in Notion. This only covers
+GucciBot's own connection. Commands, other bots, shared history, T3 threads and other agents can read or pass on data by
+themselves. They are not sandboxed.
+
+<a id="use-gmail"></a>
+
+### Gmail
 
 Your bots can look things up in your Gmail and write emails for you to send. Claude Code has to be installed and signed
 in, because it reads the mail. The mail it reads goes to Anthropic, under your Claude plan.
 
 **The sign-in hasn't been tried with a real Google account yet.** It's only been tested against a stand-in for Google.
 
-Make your own Google client first. You do this once:
+You need your own Google client, which is free. You make it once, and **Connect** opens each page for you:
 
 1. Create a project in the [Google Cloud console](https://console.cloud.google.com/projectcreate).
 2. Turn on the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) for that project.
 3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and choose **Get started**. Enter a name and
    your email address, and choose **External**.
-4. Under **Audience**, choose **Publish app**, so that it says **In production**. In **Testing**, Google ends the sign-in
-   after seven days.
-5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file. Keep that file to yourself,
-   and out of any repository.
-6. In GucciBot, open **Settings → Gmail**, choose **Connect…** and pick the file. Your browser opens.
+4. Under [**Audience**](https://console.cloud.google.com/auth/audience), choose **Publish app**, so that it says **In
+   production**. In **Testing**, Google ends the sign-in after seven days.
+5. Under [**Clients**](https://console.cloud.google.com/auth/clients/create), create a client of the type **Desktop app** and
+   download its JSON file. Keep that file to yourself, and out of any repository.
+6. Choose that file in GucciBot. Your browser opens. If you have the file already, **I have the client file** skips to this.
 7. Google warns that it hasn't verified the app, because it's your own. Choose **Advanced**, go on to it, and allow both
    reading and sending.
 
-GucciBot keeps the sign-in in macOS Keychain or Windows Credential Manager. It doesn't need the file again.
+GucciBot doesn't need the file again.
 
 Then ask a bot: "What did Anna write about Friday?" or "Tell Anna I'll be there at ten." The answer appears in the chat.
 An email appears there with its recipients, subject and message, and only goes out when you click **Send**. To change it, ask
 for another one. GucciBot can't archive, label or delete mail.
 
-To hear about new mail, add an address, a domain or a kind of mail under **Gmail** in Settings. GucciBot looks every four minutes
-while it runs, and only for what you added. Answers, unsent emails and new mail are gone when GucciBot stops.
+Under **Manage**, turn off the bots that may not use Gmail. To hear about new mail, add an address, a domain or a kind of mail
+there. GucciBot looks every four minutes while it runs, and only for what you added. Answers, unsent emails and new mail are gone
+when GucciBot stops.
+
+### Outlook
+
+Your bots can look things up in your Outlook mail and calendar. If you allow it, they also write emails and events for you to
+send or add. It works with personal Microsoft accounts and those from work or school, and Claude Code reads the mail as it does
+for Gmail.
+
+1. Click **Connect** beside **Outlook**. **Open Microsoft Entra** takes you to the form for registering your own app, with what
+   to fill in beside it. You do this once. [Connecting Outlook](outlook.md) has every step.
+2. Paste the **Application (client) ID** of your app.
+3. Choose what bots may do. **Read mail and calendar** can't send or add anything. **Read, and send or add when I click** lets
+   them write emails and events too.
+4. Sign in with Microsoft in your browser.
+
+Then ask a bot: "What's on my calendar on Friday?" or "Put lunch with Anna on Friday at noon." An event appears in the chat with
+its time, place, guests and notes, and is only added when you click **Add**. Guests get their invitation then.
+
+You can change what bots may do under **Manage**. To allow more, Microsoft asks you once more in your browser. New mail and the
+switch for each bot work as they do for Gmail.
+
+<a id="use-an-elevenlabs-voice"></a>
+
+### ElevenLabs
+
+Speech runs on your computer by default. To use a voice from your own ElevenLabs account, click **Connect** beside
+**ElevenLabs**, paste a voice ID, then your API key. **Test voice** plays a sample.
+
+All bots on this computer will use that voice. Text they speak, including thread announcements, goes to ElevenLabs and counts
+toward your usage there. Microphone audio stays on your computer.
+
+The default is Flash v2.5 with 44.1 kHz MP3 audio. To compare voices, choose **Multilingual v2** or **Eleven v3** under **Manage →
+ElevenLabs model**, then **Test voice**. These models may take longer and use more credits. **Audio format** also offers
+uncompressed 24 kHz PCM.
+
+Under **Manage**, turn off **Use ElevenLabs** to go back to each bot's local voice, or choose **Forget key** to remove it. If
+streaming fails, GucciBot uses local speech and the card says why. Choose **Try again** to turn streaming back on.
 
 ## Hands-free calls
 
@@ -132,7 +225,7 @@ straight on the Claude Code or Codex on this computer instead.
 
 - Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
 - You still need T3 Code. Threads your bots start run there, and the bots need the
-  [direct connection](#make-it-fast) to see and start them.
+  [connection](#t3-code) to see and start them.
 - When a command needs your OK, review the exact request and click **Deny** or **Allow once**.
   In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
   When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.
@@ -142,7 +235,7 @@ straight on the Claude Code or Codex on this computer instead.
   for unattended commands, or **Read-only** to block command and edit requests. You can override
   the default in a bot's **Rules** and override both settings in a task Round. See [Permissions](../rust/README.md#local-permissions).
 - Bots on Claude Code or Codex don't sync through T3 Code. To use them across computers, see
-  [Other computers](#other-computers).
+  [Your other computers](#your-other-computers).
 - Each bot keeps its current chat when you switch runners. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet.
 
@@ -164,7 +257,7 @@ or return to your bot. If you send a message with images to a thread, the images
 - **Alerts:** a bot with a new message, finished work or a question for you gets a dot in the sidebar and the
   tray menu until you open it, and the bot you're talking to mentions it. Bot alerts in settings can turn
   this off or keep it to the dots.
-- **Other machines:** threads on linked machines work the same way, once you've pressed Connect.
+- **Other machines:** threads on linked machines work the same way, once T3 Code is connected under **Plugins**.
 
 ## Make it yours
 
@@ -260,19 +353,13 @@ In **Bot settings → Bot Profile**:
 **Export bundle** in **Bot Profile** copies a bot's setup as JSON. To create a bot from one, choose **New Bot →
 Import bundle…**. Imported Rounds start paused. See [the bundle format](bot-bundles-and-tools.md).
 
-## Other computers
-
-**Settings → Environments** links GucciBot to another Mac, PC or Linux machine, so a bot can live there. Pick where
-in **Bot settings → Bot Profile → Home environment**. This needs your own small server on Cloudflare and
-`guccibot-node` on the other machine, both set up from this repository. See [Connecting devices](connecting-devices.md).
-
 ## Read older messages
 
 Scroll to the top of a chat and choose **Load earlier**. The message you were reading stays in place.
 When you return to a bot, GucciBot shows the latest page saved on this computer while it checks for new replies.
 The saved page includes text and image counts. It leaves out image previews.
 
-- **T3 Code** can read back to the start of the thread when connected through **Settings**.
+- **T3 Code** can read back to the start of the thread when connected under **Plugins**.
   The `t3` command alone can only return the latest messages.
 - **Claude Code and Codex** can show the history GucciBot saved locally when it ran them directly.
   While either runs the bot, the T3 Code portion is limited to the local copy, up to 400 messages.
@@ -280,48 +367,13 @@ The saved page includes text and image counts. It leaves out image previews.
 
 Reading older messages leaves the agent's context and compaction alone.
 
-## Make it fast
-
-For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
-`t3 auth pairing create --ttl 5m` and pick **Full access**, which GucciBot needs to message its own thread. It
-then talks to T3 Code directly instead of launching the `t3` command for every step, and checks all your
-linked machines while you're still talking. The approval lasts 30 days. You can remove it in T3 Code
-under Settings, Sharing & access. Local voice and text chat also work without it.
-
-## Connect a bot to Notion
-
-Open **Bot settings → Bot Profile → Notion** for a local bot. Access starts **Off** on each computer.
-
-- [**Selected pages**](../rust/docs/notion/selected.png). Create a [read-only internal connection](https://developers.notion.com/guides/get-started/authorization)
-  for this bot. Share only the intended pages with it, including their subpages. Paste its token only in
-  the password field. The bot can search titles and read pages. It has no Calendar access.
-- [**Whole Notion**](../rust/docs/notion/whole.png). Sign in through [Notion MCP](https://developers.notion.com/guides/mcp/build-mcp-client).
-  This grants your workspace access, including [connected calendars](https://developers.notion.com/guides/mcp/tools-calendars-reference).
-  GucciBot supports search, reads, creating and renaming pages, listing calendars and events, and creating or
-  editing one event at a time. Event changes may send invitations. Delete, move and cancellation are disabled.
-
-Ask your bot directly by voice or type `/notion find project notes`. Reads run automatically.
-For a write, review the exact change and choose **Approve once** or **Cancel**. If the result is uncertain,
-check Notion before asking again.
-
-GucciBot uses the selected provider's local CLI to plan requests, including when you run your bot through
-T3 Code. Choose a Codex, Gemini (Antigravity), or Claude Code model and sign in to that CLI.
-Codex and Gemini receive the request in a separate session. GucciBot formats the Notion reply locally.
-Claude Code uses a separate reader with tools disabled to summarize the reply. Keep secrets out of requests.
-
-If macOS asks for Keychain access after an update, allow it and choose **Retry**. If the connection
-remains unreadable, **Forget connection** lets you remove it and sign in again. Check Notion for
-unconfirmed writes first. **Disconnect** also removes the local credential. Revoke access
-in Notion too if needed. These controls cover GucciBot's connection only. Commands, other bots, shared history,
-T3 threads and external agents can independently access or relay data. They are not sandboxed.
-
 ## How it works
 
 | Part | What does it | Where it runs |
 |---|---|---|
 | Ears | Parakeet TDT 0.6B v2 and Silero VAD, through [FluidAudio](https://github.com/FluidInference/FluidAudio) on a Mac, and Parakeet TDT 0.6B v3 and Silero VAD, through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on Windows | Your computer |
 | Brain | A normal T3 Code thread, on any provider you've set up there | That provider |
-| Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) by default, or [ElevenLabs](#use-an-elevenlabs-voice) | Your computer, or ElevenLabs when enabled |
+| Mouth | [Phonon 31M](https://github.com/gradium-ai/xn-ptts) by default, or [ElevenLabs](#elevenlabs) | Your computer, or ElevenLabs when enabled |
 
 Speech recognition runs on your computer. The text of what you say or type and images you send go to
 the provider you picked and count toward that plan's limits. Recent image previews are kept in
