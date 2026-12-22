@@ -24,6 +24,11 @@ definitions:
       set -euo pipefail
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy
       echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+  # Before a download, Swift looks for a github.com login in the Keychain, also for public files. Here that needs someone to
+  # click Allow, and failing to ask fails the build. So this gets the packages without looking; the build finds them there.
+  packages: &packages
+    name: Get the public Swift packages
+    script: swift package --package-path rust/app/mac --scratch-path rust/target/swift --disable-keychain resolve
 
 workflows:
   # The Mac job of .github/workflows/check.yml.
@@ -34,6 +39,10 @@ workflows:
     max_build_duration: 30
     scripts:
       - *rust
+      - *packages
+      # The Vault's tests save made-up secrets, which needs a Keychain nobody has to unlock. This one is new and empty.
+      - name: Make a Keychain for the tests
+        script: keychain initialize
       - name: Tests and clippy
         script: scripts/check-mac.sh
 
@@ -44,6 +53,7 @@ workflows:
     max_build_duration: 45
     scripts:
       - *rust
+      - *packages
       - name: Build GucciBot.app
         script: |
           set -euo pipefail

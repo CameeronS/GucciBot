@@ -22,6 +22,10 @@ Only the owner of the repository can do this.
 3. Pick the repository and finish. Codemagic finds `codemagic.yaml` by itself.
 4. **Start new build**, choose the branch and **Mac checks (Codemagic)**.
 
+The first run, on b8315f2, got a Mac in 28 seconds and passed both clippy runs, but the tests never started: Swift couldn't
+look for a login in that Mac's Keychain (`-25308`). `codemagic.yaml` now gets the public packages without looking. A run
+since then still has to show that this works there, and that the tests pass with that Mac's Keychain and Xcode 26.6.
+
 ## Stay within the free minutes
 
 - Nothing starts by itself. After a few runs show what one costs, a schedule under **Scheduled builds** can run
