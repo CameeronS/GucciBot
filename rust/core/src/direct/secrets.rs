@@ -233,7 +233,7 @@ impl Run {
             "ComSpec",
             "PATHEXT",
             "ProgramFiles",
-            "PSModulePath",
+            "PSModuleAnalysisCachePath",
         ] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
