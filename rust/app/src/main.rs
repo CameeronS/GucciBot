@@ -6,13 +6,13 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
-#[cfg(feature = "direct")]
-mod gmail;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
 mod login;
+#[cfg(feature = "direct")]
+mod mail;
 mod menus;
 mod notion;
 #[cfg(target_os = "macos")]

@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, mem};
 
 #[cfg(feature = "direct")]
-use crate::gmail::Heading;
+use crate::mail::{Access, Appointment, Both, Heading, Service};
 #[cfg(feature = "direct")]
 use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
@@ -317,23 +317,39 @@ pub enum Answer {
     Deny,
 }
 
-/// The user's Gmail, as far as the screens go. Bots never see any of this.
+/// The user's mail and calendar, as far as the screens go. Bots never see any of this.
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Mail {
-    pub account: GmailAccount,
-    /// Whose or which new mail the user wants to hear about.
-    pub watches: Vec<Watched>,
-    /// What came for those since they last looked, the newest first.
-    pub news: Vec<Heading>,
+    #[serde(flatten)]
+    pub plugins: Both<MailPlugin>,
+    /// What came for the user's watches since they last looked, the newest first.
+    pub news: Vec<NewMail>,
     /// What bots looked up or wrote, the oldest first.
     pub cards: Vec<Card>,
+}
+
+/// One service, as Plugins shows it.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailPlugin {
+    pub account: MailAccount,
+    /// Whose sign-in there is, also while it needs another or is getting one.
+    pub email: Option<String>,
+    pub access: Access,
+    /// Whether the app knows as which client to sign in, so the user needn't give it.
+    pub is_set_up: bool,
+    /// Whose or which new mail the user wants to hear about.
+    pub watches: Vec<Watched>,
+    /// The bots that may not use it.
+    pub withheld: Vec<String>,
 }
 
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
-pub enum GmailAccount {
+pub enum MailAccount {
     #[default]
     Off,
     /// The user is in the browser.
@@ -341,6 +357,14 @@ pub enum GmailAccount {
     /// The address.
     Connected(String),
     Broken(String),
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewMail {
+    pub service: Service,
+    #[serde(flatten)]
+    pub heading: Heading,
 }
 
 /// Only these, so what's typed can't turn into another search.
@@ -364,20 +388,24 @@ pub struct Card {
     pub id: String,
     /// The bot that wanted it, whose chat it's in.
     pub bot: String,
+    pub service: Service,
     pub note: Note,
 }
 
 /// Anything in here can be a stranger's words, so the page shows it as plain text.
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "is", rename_all = "camelCase")]
+#[serde(tag = "is", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Note {
     Looking {
+        /// The search, or the days.
         search: String,
+        what: Looked,
     },
     Answer {
         text: String,
         letters: Vec<Heading>,
+        events: Vec<Appointment>,
     },
     Failed {
         why: String,
@@ -389,6 +417,26 @@ pub enum Note {
         body: String,
         stage: Stage,
     },
+    /// Exactly what's added when the user clicks Add. The times are as in an [`Appointment`].
+    Event {
+        title: String,
+        start: String,
+        end: String,
+        is_all_day: bool,
+        place: String,
+        guests: Vec<String>,
+        notes: String,
+        stage: Stage,
+    },
+}
+
+/// Where the app looks.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Looked {
+    Mail,
+    Calendar,
 }
 
 #[cfg(feature = "direct")]
@@ -398,9 +446,9 @@ pub enum Stage {
     Ready,
     Sending,
     Sent,
-    /// Google never said, so it may have arrived.
+    /// The service never said, so it may have arrived.
     Unsure,
-    /// It wasn't sent, so the user can try again.
+    /// It wasn't sent or added, so the user can try again.
     Failed(String),
 }
 
@@ -1232,19 +1280,47 @@ pub enum Act {
     ChooseComputer {
         computer: Computer,
     },
-    /// The user gave up on signing in to Gmail in the browser.
+    /// Signs in to Outlook in the browser. Without a client it's as the one the app knows.
     #[cfg(feature = "direct")]
-    CancelGmail,
-    /// Signs out of Gmail, here and at Google.
+    ConnectOutlook {
+        client: Option<String>,
+        access: Access,
+    },
+    /// Signs in again, as the client the app knows.
     #[cfg(feature = "direct")]
-    DisconnectGmail,
+    ReconnectMail {
+        service: Service,
+    },
+    /// The user gave up on signing in in the browser.
+    #[cfg(feature = "direct")]
+    CancelMail {
+        service: Service,
+    },
+    /// Signs out, here and at the service where it can be told.
+    #[cfg(feature = "direct")]
+    DisconnectMail {
+        service: Service,
+    },
+    #[cfg(feature = "direct")]
+    ChooseMailAccess {
+        service: Service,
+        access: Access,
+    },
+    #[cfg(feature = "direct")]
+    LetBotUseMail {
+        service: Service,
+        bot: String,
+        on: bool,
+    },
     /// Says so when there's new mail like this, from now on.
     #[cfg(feature = "direct")]
     WatchMail {
+        service: Service,
         what: Watched,
     },
     #[cfg(feature = "direct")]
     UnwatchMail {
+        service: Service,
         what: Watched,
     },
     #[cfg(feature = "direct")]
@@ -1255,6 +1331,11 @@ pub enum Act {
     /// Sends the draft on this card, just as it is.
     #[cfg(feature = "direct")]
     SendMail {
+        id: String,
+    },
+    /// Adds the event on this card, just as it is.
+    #[cfg(feature = "direct")]
+    AddEvent {
         id: String,
     },
     /// Closes a card. A draft on it is thrown away.
@@ -1399,6 +1480,78 @@ mod tests {
         let choose = json!({"do":"chooseComputer", "computer":"neverAllow"});
         assert_eq!(read(choose).unwrap(), Act::ChooseComputer { computer: Computer::NeverAllow });
         assert_eq!(json!(three().3)["agents"]["computer"], "askEveryTime");
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn the_page_connects_mail_and_sees_each_service() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        let connect = json!({"do": "connectOutlook", "client": null, "access": "read"});
+        assert_eq!(read(connect), Act::ConnectOutlook { client: None, access: Access::Read });
+        let (service, bot) = (Service::Outlook, String::from("chef"));
+        for (act, expected) in [
+            (json!({"do": "reconnectMail", "service": "gmail"}), Act::ReconnectMail { service: Service::Gmail }),
+            (json!({"do": "cancelMail", "service": "outlook"}), Act::CancelMail { service }),
+            (json!({"do": "disconnectMail", "service": "outlook"}), Act::DisconnectMail { service }),
+            (
+                json!({"do": "chooseMailAccess", "service": "outlook", "access": "write"}),
+                Act::ChooseMailAccess { service, access: Access::Write },
+            ),
+            (
+                json!({"do": "letBotUseMail", "service": "outlook", "bot": "chef", "on": false}),
+                Act::LetBotUseMail { service, bot: bot.clone(), on: false },
+            ),
+            (
+                json!({"do": "watchMail", "service": "outlook", "what": {"from": "a@x.com"}}),
+                Act::WatchMail { service, what: Watched::From("a@x.com".into()) },
+            ),
+            (
+                json!({"do": "unwatchMail", "service": "gmail", "what": "social"}),
+                Act::UnwatchMail { service: Service::Gmail, what: Watched::Social },
+            ),
+            (json!({"do": "addEvent", "id": "1"}), Act::AddEvent { id: "1".into() }),
+        ] {
+            assert_eq!(read(act), expected);
+        }
+
+        let mut view = three().3;
+        view.mail.plugins.outlook = MailPlugin {
+            account: MailAccount::Broken("Signed out.".into()),
+            email: Some("me@example.com".into()),
+            is_set_up: true,
+            watches: vec![Watched::Important],
+            withheld: vec![bot.clone()],
+            ..Default::default()
+        };
+        let heading = Heading { id: "1".into(), from: "Ann".into(), subject: "Hi".into(), at: 5 };
+        view.mail.news = vec![NewMail { service, heading }];
+        let event = Note::Event {
+            title: "Trip".into(),
+            start: "2026-12-24".into(),
+            end: "2026-12-26".into(),
+            is_all_day: true,
+            place: String::new(),
+            guests: vec![],
+            notes: String::new(),
+            stage: Stage::Ready,
+        };
+        let looking = Note::Looking { search: "2026-12-24".into(), what: Looked::Calendar };
+        let card = |id: &str, note| Card { id: id.into(), bot: bot.clone(), service, note };
+        view.mail.cards = vec![card("2", looking), card("3", event)];
+        let expected = json!({
+            "gmail": {"account": {"is": "off"}, "email": null, "access": "read", "isSetUp": false, "watches": [], "withheld": []},
+            "outlook": {"account": {"is": "broken", "what": "Signed out."}, "email": "me@example.com", "access": "read",
+                "isSetUp": true, "watches": ["important"], "withheld": ["chef"]},
+            "news": [{"service": "outlook", "id": "1", "from": "Ann", "subject": "Hi", "at": 5}],
+            "cards": [
+                {"id": "2", "bot": "chef", "service": "outlook",
+                    "note": {"is": "looking", "search": "2026-12-24", "what": "calendar"}},
+                {"id": "3", "bot": "chef", "service": "outlook",
+                    "note": {"is": "event", "title": "Trip", "start": "2026-12-24", "end": "2026-12-26", "isAllDay": true,
+                        "place": "", "guests": [], "notes": "", "stage": {"is": "ready"}}},
+            ],
+        });
+        assert_eq!(json!(view)["mail"], expected);
     }
 
     #[test]
