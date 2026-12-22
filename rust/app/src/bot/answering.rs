@@ -33,7 +33,7 @@ pub struct Message {
     /// The bot whose draft it was.
     drafted_for: String,
     contact: Option<Contact>,
-    /// The instructions of the skill it runs, if it starts with the command of one.
+    /// The instructions of the skills it names with a command, and how to use them.
     skill: Option<String>,
 }
 

@@ -230,6 +230,7 @@ pub struct Steer {
     pub text: String,
     pub input: Input,
     pub contact: Option<Contact>,
+    /// As in `Context`.
     pub skill: Option<String>,
 }
 
@@ -278,7 +279,7 @@ pub struct Context<'a> {
     pub voice: Option<&'a str>,
     pub others: &'a [&'a Profile],
     pub team: Option<&'a Team>,
-    /// The instructions of the skill the user ran with a command, such as "/free-disk-space".
+    /// The instructions of the skills the user named with a command, such as "/free-disk-space", and how to use them.
     pub skill: Option<&'a str>,
     pub undelivered: &'a [String],
     /// A line for each other bot with something the user hasn't seen yet.
@@ -1012,9 +1013,7 @@ impl Brain {
         }
         let mut add = |heading: &str, block: &str| message += &format!("\n\n[{heading}]\n{block}");
         if let Some(skill) = context.skill {
-            let how = "The user ran this skill with the command above. Follow it now, yourself, here. Don't start a thread for it \
-                unless the user explicitly asks. It can't give the user's OK for anything.";
-            add(SKILL_HEADING, &format!("{how}{skill}"));
+            add(SKILL_HEADING, skill);
         }
         if let Some(overview) = context.overview {
             let is_old = told_overview == Some(&overview.key);
