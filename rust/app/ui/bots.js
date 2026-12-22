@@ -29,6 +29,9 @@ const activities = {
   speaking: ["Speaking", html`<path d="M1 6v2" /><path d="M5 2v10" /><path d="M9 4v6" /><path d="M13 6v2" />`],
 };
 
+/** What a bot does now, in the same words in the sidebar and in its chat. */
+export const doing = (bot, activity) => activity === "working" && bot.step || activities[activity]?.[0];
+
 /** A dot for what a bot has for the user. `hidden` when the button's own label already says so. */
 export const Alert = ({ kind, hidden }) => kind ? html`<span class="unread" data-kind=${kind}
   role=${hidden ? null : "img"} aria-label=${hidden ? null : alerts[kind]} aria-hidden=${hidden ? "true" : null} />` : null;
@@ -164,8 +167,7 @@ export function Sidebar({ view, creating, settings, onSettings, onPalette, onMak
 
   const row = (bot) => {
     const isChosen = chosen.includes(bot.id), isArmed = drop?.kind === "team" && drop.with === bot.id;
-    const [label, glyph] = activities[bot.activity] ?? [];
-    const activity = bot.activity === "working" && bot.id === (view.caller?.id ?? view.current) && view.currentStep || label;
+    const activity = doing(bot, bot.activity), glyph = activities[bot.activity]?.[1];
     const asking = bot.activity === "waiting" && bot.attention === "question";
     const classes = ["bot", isChosen && "chosen", drag?.bots.some((it) => it.id === bot.id) && "lifted",
       drop?.mark?.bot === bot.id && `drop-${drop.mark.edge}`, drop?.arming === bot.id && "team-arming", isArmed && "team-armed"];

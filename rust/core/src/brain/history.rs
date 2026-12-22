@@ -108,7 +108,7 @@ impl Brain {
                     continue;
                 }
                 if !steps.is_empty() {
-                    let at = usize::from(matches!(lines[0].kind, Kind::User | Kind::News(_)));
+                    let at = usize::from(matches!(lines[0].kind, Kind::User | Kind::News(_) | Kind::Note));
                     lines.insert(
                         at,
                         Line {

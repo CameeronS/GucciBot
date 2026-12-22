@@ -1454,7 +1454,7 @@ async fn activity_is_spoken_once_and_stop_keeps_the_unfinished_reply_private_ord
     world.tell("Check my build.").await;
     world.hears("Running a command.").await;
     let live = world.see("partial reply", |view| last(view) == "I found **three**").await;
-    assert_eq!(json!(live)["currentStep"], "Running a command");
+    assert_eq!(json!(live)["bots"][0]["step"], "Running a command");
     assert_eq!(json!(live)["lines"][1]["kind"]["name"].as_array().unwrap().len(), 1);
     assert!(!json!(live).to_string().contains("HIDDEN"));
     world.act(Act::Stop);

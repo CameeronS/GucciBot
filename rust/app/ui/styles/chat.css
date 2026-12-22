@@ -164,11 +164,11 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .working > .face {
+  .working:not([data-activity]) > .face {
     transform-origin: 50% 70%;
     animation: chat-ponder 3s cubic-bezier(.42,0,.24,1) infinite;
   }
-  .working > .face .expression {
+  .working:not([data-activity]) > .face .expression {
     animation: chat-scan 3s cubic-bezier(.42,0,.24,1) infinite;
   }
   @keyframes chat-ponder {

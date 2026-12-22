@@ -23,6 +23,7 @@ mod notion;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
+mod progress;
 mod question;
 mod rounds;
 mod rules;
@@ -538,6 +539,11 @@ struct State {
     exchanges: usize,
     /// Held while a bot hears something from another one.
     hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
+    /// The bots with a turn that was going on already when their chat opened, until it ends. With how often the bot
+    /// had started over then.
+    followed: HashMap<String, Option<usize>>,
+    /// The steps so far of the turns that no chat started, by bot.
+    progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
     /// What the bots are on all the user's computers, as far as this one knows.
     ledger: Ledger,
     /// Linked environments for cross-machine sync and remote execution.
@@ -621,6 +627,8 @@ impl State {
             answers: Pending::default(),
             exchanges: 0,
             hearing: HashMap::new(),
+            followed: HashMap::new(),
+            progress: HashMap::new(),
             ledger: Ledger::default(),
             environments: vec![],
             connect_url: None,
@@ -689,17 +697,16 @@ impl State {
 
     /// Returns the new line's id.
     fn add_line(&mut self, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
+        let line = self.new_line(kind, text, images);
+        let id = line.id;
+        self.view.lines.push(line);
+        id
+    }
+
+    fn new_line(&mut self, kind: brain::Kind, text: &str, images: Vec<Picture>) -> Line {
         self.last_line += 1;
         let (id, image_count) = (self.last_line, images.len());
-        self.view.lines.push(Line {
-            created_at: Some(Timestamp::now().to_string()),
-            id,
-            kind,
-            text: text.into(),
-            images,
-            image_count,
-        });
-        id
+        Line { created_at: Some(Timestamp::now().to_string()), id, kind, text: text.into(), images, image_count }
     }
 
     /// Every name a label can have. A label stays the same when its bot gets another name or is deleted.
@@ -828,10 +835,8 @@ impl Bots {
                 let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
                 self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
                 let mut view = state.view.clone();
-                for (id, hearing) in &state.hearing {
-                    if hearing.try_lock().is_err() {
-                        view.activity.entry(id.clone()).or_insert(Activity::Working);
-                    }
+                for id in state.hearing.keys().chain(state.followed.keys()).filter(|id| state.is_followed(id)) {
+                    view.activity.entry(id.clone()).or_insert(Activity::Working);
                 }
                 if state.turn.as_ref().is_some_and(|turn| turn.is_typing && !turn.is_stopped.get()) {
                     let activity = view.activity.entry(state.current().into()).or_insert(Activity::Typing);
@@ -995,7 +1000,8 @@ impl Bots {
         if let Some(connection) = connection {
             self.watch(connection);
         }
-        let lines = self.history(&current.id, &brain).await;
+        // Before `get_ready`, whose message to wake the bot would start a turn of its own.
+        let (lines, turn) = tokio::join!(self.history(&current.id, &brain), brain.running());
         {
             let state = &mut *self.change();
             if let Some(lines) = lines {
@@ -1014,6 +1020,9 @@ impl Bots {
         self.start_hotkey().await;
         self.keep_ready();
         self.change().view.phase = Phase::Ready;
+        if let Some(turn) = turn {
+            self.follow(&current.id, &brain, turn);
+        }
         self.get_ready();
         self.shelve_all();
         self.watch_threads(brain);

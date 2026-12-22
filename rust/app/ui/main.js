@@ -3,7 +3,7 @@ import { createStickToBottom } from "./vendor/ui-sdk.js";
 import "./tooltips.js";
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
-import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
+import { Alert, BotMenu, DeleteBot, doing, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait, useTint } from "./face.js";
 import { ChatHistory } from "./history.js";
@@ -259,7 +259,7 @@ function UpdateButton({ sidebar }) {
 function Header({ view, bot, caller, compact, open, appearance, alert, onMake, onCancel, onSwitch, onDelete, onSidebar, onPalette, panel, covered, onPanel }) {
   const [menu, setMenu] = useState(null);
   const picker = useRef(), phase = view.phase.is;
-  const isIdle = phase === "ready" || phase === "opening" && !view.isHandsFree;
+  const isIdle = (phase === "ready" || phase === "opening" && !view.isHandsFree) && view.mood !== "thinking";
   const showsLevel = view.isHandsFree || phase === "dictating" || phase === "listening", isUnderName = compact && showsLevel && !caller;
   useEffect(() => { if (open === "bots") setMenu(picker.current); }, []);
   const choose = (event) => setMenu(event.currentTarget);
@@ -318,17 +318,18 @@ function useOpened(view) {
 
 function Messages({ view: latest, show }) {
   const view = useOpened(latest), bot = view.bots.find((it) => it.id === view.current);
-  const working = view.phase.is === "thinking" && !view.draft.isSending && bot.activity !== "waiting";
+  // A bot also works when its chat didn't start the turn, such as for another bot. Cards say what it waits for.
+  const working = view.isUsable && !view.draft.isSending && ["working", "typing", "speaking"].includes(bot.turn);
   const rounds = (bot.rounds ?? []).filter((round) => view.runningRounds?.includes(round.id));
   // The bot whose empty chat was here last, so its first message can move in like the ones after it.
   const welcomed = useRef();
-  if (view.lines.length || view.earlier || working || rounds.length) {
+  if (view.lines.length || view.earlier || working && view.phase.is === "thinking" || rounds.length) {
     return html`<${Transcript} key=${bot.id} view=${view} bot=${bot} working=${working} rounds=${rounds}
       isFirst=${welcomed.current === bot.id && view.lines.length === 1} />`;
   }
   if (view.isOpening) return html`<div class="opening"><span class="unseen" role="status">Opening chat…</span><i /><i /><i /><i /></div>`;
   welcomed.current = bot.id;
-  return html`<${Welcome} key=${bot.id} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} show=${show} />`;
+  return html`<${Welcome} key=${bot.id} view=${view} bot=${bot} isBroken=${view.phase.is === "broken"} working=${working} show=${show} />`;
 }
 
 /** What a new bot can be set up to do, each a shortcut to what's in the header or the message box. */
@@ -341,7 +342,7 @@ const talking = { icon: "voice", title: "Talk hands-free", about: "Speak, and it
 const keeping = { icon: "lock", title: "Save a secret", about: "Keys for its tools, in the Vault", page: "vault" };
 
 /** Shows as much as there's room for. */
-function Welcome({ view, bot, isBroken, show }) {
+function Welcome({ view, bot, isBroken, working, show }) {
   const place = useRef(), [height, setHeight] = useState(Infinity);
   const measure = () => {
     const room = place.current.clientHeight, cards = place.current.querySelector(".starters");
@@ -365,7 +366,7 @@ function Welcome({ view, bot, isBroken, show }) {
       <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
       ${ready ? html`<h1>Hi, I’m ${bot.name}</h1>
           <p class="lead" title=${bot.job || null}>${bot.job || "How can I help?"}</p>
-          <p class="hint">${!view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>
+          <p class="hint" role=${working ? "status" : null}>${working ? progress(bot) : !view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>
           <div class="starters">${[...starters, view.hasMicrophone ? talking : keeping].map(({ icon, title, about, page }) => html`
             <button key=${title} disabled=${!page && !view.isUsable} onClick=${() => page ? show(page) : act("startCall")}>
               <i><${Icon} name=${icon} size=${14} /></i><span><strong>${title}</strong><small>${about}</small></span>
@@ -426,7 +427,7 @@ function Transcript({ view, bot, working, rounds, isFirst }) {
         ${view.earlier === "loading" ? html`<${Turning} />Loading…` : view.earlier === "failed" ? "Retry loading earlier messages" : "Load earlier"}
       </button>`}
       ${view.lines.map((line, i) => html`<${Line} key=${line.id} line=${line} previous=${view.lines[i-1]} arrives=${arrived.has(line.id)} pause=${pause} bot=${bot} bots=${view.bots} />`)}
-      ${working && html`<${Working} bot=${bot} label=${view.currentStep || "Working…"} />`}
+      ${working && html`<${Working} bot=${bot} />`}
       ${rounds.map((round) => {
         const steps = view.roundActivity?.[round.id] ?? [];
         const current = steps.findLast((step) => step.status === "running");
@@ -454,8 +455,16 @@ function Transcript({ view, bot, working, rounds, isFirst }) {
   </div>`;
 }
 
-const Working = ({ bot, label }) => html`
-  <div class="working" role="status"><${Face} bot=${bot} size=${28} still lit /><span>${label}</span></div>`;
+function progress(bot) {
+  const label = doing(bot, bot.turn);
+  return label === bot.step ? label : `${label}…`;
+}
+
+/** The face moves as in the sidebar, apart from the chat's own way to show work. */
+const Working = ({ bot }) => html`
+  <div class="working" role="status" data-activity=${bot.turn === "working" ? null : bot.turn}>
+    <${Face} bot=${bot} mood=${bot.turn === "speaking" ? "speaking" : "awake"} size=${28} still lit /><span>${progress(bot)}</span>
+  </div>`;
 
 function Line({ line, previous, arrives, pause, bot, bots }) {
   const [open, setOpen] = useState(false);

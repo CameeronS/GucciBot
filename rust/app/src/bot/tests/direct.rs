@@ -2302,3 +2302,21 @@ async fn round_no_update_silences_scheduled_runs_and_report_failure_pauses_after
         assert_eq!(done.paused, attempt >= 3);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_turn_they_left_shows_when_they_come_back_until_it_ends() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let turn = |view: &View| json!(view)["bots"][0]["turn"].clone();
+    world.submit("Now dawdle");
+    world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
+    world.act(switch("z"));
+    let view = world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
+    assert_eq!(turn(&view), "working");
+    world.act(switch("first"));
+    let view = world.wait("the chat", |view| name(view) == "GucciBot" && view.can_submit()).await;
+    assert_eq!((turn(&view), json!(view)["mood"].clone()), (json!("working"), json!("thinking")));
+    world.act(Act::Stop);
+    let view = world.wait("the end", |view| turn(view).is_null()).await;
+    assert_eq!((json!(view)["bots"][0]["activity"].clone(), json!(view)["mood"].clone()), (Value::Null, json!("awake")));
+}
