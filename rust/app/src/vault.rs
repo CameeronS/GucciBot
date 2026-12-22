@@ -36,7 +36,7 @@ pub trait Vault: Send + Sync {
     fn delete(&self) -> Result<(), &'static str>;
 }
 
-/// An item in the system's store, by service and account on a Mac, and by service alone on Windows.
+/// An item in the system's store of any length, by service and account on a Mac, and by service alone on Windows.
 pub struct System {
     pub service: String,
     pub account: &'static str,
@@ -55,15 +55,15 @@ impl System {
 
 impl Vault for System {
     fn read(&self) -> Result<Vec<u8>, &'static str> {
-        store::read(&self.item()).map(Option::unwrap_or_default).map_err(|reason| self.problem(reason))
+        long::read(&self.item()).map(Option::unwrap_or_default).map_err(|reason| self.problem(reason))
     }
 
     fn write(&self, key: &[u8]) -> Result<(), &'static str> {
-        store::write(&self.item(), key).map_err(|reason| self.problem(reason))
+        long::write(&self.item(), key).map_err(|reason| self.problem(reason))
     }
 
     fn delete(&self) -> Result<(), &'static str> {
-        store::delete(&self.item()).map_err(|reason| self.problem(reason))
+        long::delete(&self.item()).map_err(|reason| self.problem(reason))
     }
 }
 
@@ -398,6 +398,87 @@ pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName,
 }
 
 #[cfg(target_os = "macos")]
+use store as long;
+
+/// Credential Manager keeps less in one item than Microsoft's tokens can need, so a longer secret goes in several. The
+/// item itself then only says which.
+#[cfg(windows)]
+mod long {
+    use serde::{Deserialize, Serialize};
+    use sha2::{Digest, Sha256};
+    use uuid::Uuid;
+
+    use super::{FAILED, Item, MOST, store};
+
+    /// What such an item starts with, and no secret does.
+    const MARK: &[u8] = b"GucciBot parts ";
+
+    #[derive(Serialize, Deserialize)]
+    struct Parts {
+        /// New each time, so parts of two secrets never mix.
+        id: String,
+        count: usize,
+        sum: Vec<u8>,
+    }
+
+    /// One under `item`, by the name that `store::accounts` gives it.
+    fn under(item: &Item, name: &str) -> Item {
+        Item { service: item.target.clone(), account: name.into(), target: format!("{}/{name}", item.target) }
+    }
+
+    pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
+        let Some(found) = store::read(item)? else { return Ok(None) };
+        let Some(parts) = found.strip_prefix(MARK) else { return Ok(Some(found)) };
+        let whole = match serde_json::from_slice(parts) {
+            Ok(parts) => joined(item, &parts)?,
+            Err(_) => None,
+        };
+        if whole.is_none() {
+            log::warn!("A saved secret isn't whole any more");
+        }
+        Ok(whole)
+    }
+
+    /// None when anything about it is wrong, so half a secret never passes for one.
+    fn joined(item: &Item, parts: &Parts) -> Result<Option<Vec<u8>>, &'static str> {
+        let mut whole = vec![];
+        for number in 0..parts.count {
+            let Some(part) = store::read(&under(item, &format!("{}-{number}", parts.id)))? else { return Ok(None) };
+            whole.extend(part);
+        }
+        Ok(Some(whole).filter(|whole| Sha256::digest(whole).as_slice() == parts.sum))
+    }
+
+    /// The old secret stays until the new one is all there.
+    pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
+        let old = store::accounts(&item.target)?;
+        if value.len() <= MOST && !value.starts_with(MARK) {
+            store::write(item, value)?;
+        } else {
+            let id = Uuid::new_v4().simple().to_string();
+            let parts = value.chunks(MOST).enumerate().map(|(number, part)| (under(item, &format!("{id}-{number}")), part));
+            let parts: Vec<_> = parts.collect();
+            let list = Parts { id, count: parts.len(), sum: Sha256::digest(value).to_vec() };
+            let list = [MARK, &serde_json::to_vec(&list).map_err(|_| FAILED)?].concat();
+            let written = parts.iter().try_for_each(|(item, part)| store::write(item, part));
+            if let Err(reason) = written.and_then(|()| store::write(item, &list)) {
+                parts.iter().for_each(|(item, _)| _ = store::delete(item));
+                return Err(reason);
+            }
+        }
+        // What can't be removed now goes with the next one.
+        old.iter().for_each(|name| _ = store::delete(&under(item, name)));
+        Ok(())
+    }
+
+    pub fn delete(item: &Item) -> Result<(), &'static str> {
+        let parts = store::accounts(&item.target)?;
+        let gone = parts.iter().map(|name| store::delete(&under(item, name)));
+        gone.fold(store::delete(item), Result::and)
+    }
+}
+
+#[cfg(target_os = "macos")]
 mod store {
     use core_foundation::{
         array::{CFArray, CFArrayRef},
@@ -497,7 +578,12 @@ mod store {
 
 #[cfg(windows)]
 mod store {
-    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr, slice};
+    use std::{
+        ffi::OsStr,
+        os::windows::ffi::OsStrExt,
+        ptr, slice,
+        sync::{Mutex, MutexGuard, PoisonError},
+    };
 
     use windows_sys::Win32::{
         Foundation::{ERROR_NOT_FOUND, GetLastError},
@@ -506,11 +592,18 @@ mod store {
 
     use super::{FAILED, Item};
 
+    /// Of two changes at once, Credential Manager can lose one while it says that both are fine.
+    fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn wide(text: &str) -> Vec<u16> {
         OsStr::new(text).encode_wide().chain([0]).collect()
     }
 
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
+        let _alone = alone();
         let (target, mut found) = (wide(&item.target), ptr::null_mut());
         // The returned blob belongs to the credential until CredFree, so it's copied, and wiped before that.
         unsafe {
@@ -534,6 +627,7 @@ mod store {
 
     /// Kept for this computer alone, so it never roams with the user's profile.
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
+        let _alone = alone();
         let target = wide(&item.target);
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -548,6 +642,7 @@ mod store {
     }
 
     pub fn delete(item: &Item) -> Result<(), &'static str> {
+        let _alone = alone();
         let target = wide(&item.target);
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 || GetLastError() == ERROR_NOT_FOUND } {
             Ok(())
@@ -558,6 +653,7 @@ mod store {
 
     /// What comes after "service/" in the targets that have it. Only the names are read.
     pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
+        let _alone = alone();
         let filter = wide(&format!("{service}/*"));
         let (mut count, mut found) = (0, ptr::null_mut());
         unsafe {
@@ -643,6 +739,55 @@ mod tests {
         item.delete().unwrap();
         assert_eq!(passwords::get_generic_password(&service, "TOKEN").unwrap_err().code(), -25300);
         assert_eq!(passwords::get_generic_password(&service, "OTHER").unwrap(), b"fake-other");
+    }
+
+    /// A sign-in with Microsoft can take more than Credential Manager has room for in one item.
+    #[test]
+    fn a_long_secret_goes_in_and_out_whole() {
+        let service = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
+        let item = System { service: service.clone(), account: "test", problem: "problem" };
+        let secret = |length: usize, seed: usize| (0..length).map(|it| (it * seed) as u8).collect::<Vec<u8>>();
+        let (long, longer) = (secret(MOST * 3 + 7, 3), secret(MOST * 5, 7));
+        let mut found = vec![];
+        for value in [&long, &longer, &long, &b"short".to_vec()] {
+            found.push(item.write(value).and_then(|()| item.read()));
+        }
+        #[cfg(windows)]
+        let left = store::accounts(&service);
+        item.write(&longer).unwrap();
+        #[cfg(windows)]
+        let parts = store::accounts(&service).unwrap();
+        item.delete().unwrap();
+        assert_eq!(found, [Ok(long.clone()), Ok(longer), Ok(long), Ok(b"short".to_vec())]);
+        assert_eq!(item.read(), Ok(vec![]));
+        #[cfg(windows)]
+        assert_eq!((left, parts.len(), store::accounts(&service)), (Ok(vec![]), 5, Ok(vec![])));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn half_a_secret_reads_as_none_and_one_item_from_before_as_it_is() {
+        let service = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
+        let item = System { service: service.clone(), account: "test", problem: "problem" };
+        let before: Vec<u8> = (0..MOST).map(|it| it as u8).collect();
+        store::write(&item.item(), &before).unwrap();
+        let read_before = item.read();
+
+        item.write(&vec![b'a'; MOST * 2]).unwrap();
+        let mut parts = store::accounts(&service).unwrap();
+        parts.sort();
+        let part = |name: &str| Item { service: service.clone(), account: name.into(), target: format!("{service}/{name}") };
+        store::write(&part(&parts[1]), b"another").unwrap();
+        let mixed = item.read();
+        store::delete(&part(&parts[1])).unwrap();
+        let missing = item.read();
+        // Nothing of a write that failed half way counts.
+        store::write(&part("half-0"), b"half").unwrap();
+        let written = item.write(b"new").and_then(|()| item.read());
+        let left = store::accounts(&service);
+        item.delete().unwrap();
+        assert_eq!((read_before, mixed, missing), (Ok(before), Ok(vec![]), Ok(vec![])));
+        assert_eq!((written, left), (Ok(b"new".to_vec()), Ok(vec![])));
     }
 
     #[test]
