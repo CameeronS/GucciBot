@@ -254,7 +254,7 @@ impl Bot {
             vault: crate::vault::BotVault::system(),
         };
         #[cfg(target_os = "macos")]
-        Settings::take_over(&setup.settings(), || crate::swift::saved());
+        Settings::take_over(&setup.settings(), crate::swift::saved);
         let bot = Self::open(setup, tell);
         if let Some(notice) = notice.map(String::from) {
             bot.run(|bots| bots.change().view.problem = Some(notice));
