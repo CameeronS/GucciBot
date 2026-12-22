@@ -13,6 +13,9 @@ const defaultAccess = { computer: null, publish: false, skipApproval: false, fol
 const sources = { activity: "Recent activity", watched: "Watched threads", pullRequests: "Pull requests", usage: "Plan usage" };
 const checks = { activity: "activity", watched: "threads", pullRequests: "pullRequest", usage: "usage" };
 const outcomes = { completed: "check", partial: "dots", blocked: "lock", failed: "cross", cancelled: "stop", unverified: "warning" };
+/** The messages of a run that goes as it should. Any other one shows as a problem. */
+const routine = new RegExp("^(?:.+ (?:requested|finished|exited with code 0(?: · output truncated.*)?)|Permission allowed|Approval granted"
+  + "|Continuing partial work .*|Marked quiet .*|Reported coverage: .*, 0 blocked, .*|Further diagnostics omitted\\.)$");
 const unavailableBuild = "Tasks require a version of GucciBot that supports local runners.";
 const timestamp = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const runTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -72,8 +75,8 @@ const Failures = ({ count }) => count > 0 && html`<span class="round-error">Fail
 function RunHistory({ history, failures }) {
   return html`<section class="round-result run-history" aria-label="Run history">
     <div class="result-head"><strong>Run history</strong><${Failures} count=${failures} /></div>
-    ${history.map(({ started, finished, outcome, report, diagnostics, steps, checkpoint }, index) => html`
-      <details key=${started} open=${index === 0} data-outcome=${outcome}>
+    ${history.map(({ started, finished, outcome, report, diagnostics, steps, checkpoint }) => html`
+      <details key=${started} data-outcome=${outcome}>
         <summary>
           <span class="run-mark"><${Icon} name=${outcomes[outcome] ?? "info"} size=${8.8} line=${2.6} /></span>
           <strong>${outcome}</strong>
@@ -82,7 +85,7 @@ function RunHistory({ history, failures }) {
           <${Icon} name="chevron" size=${10} />
         </summary>
         <div class="run-report">
-          ${diagnostics?.map((message) => html`<p class="selectable diagnostic">${message}</p>`)}
+          ${diagnostics?.map((message) => html`<p class=${`selectable diagnostic ${routine.test(message) ? "" : "problem"}`}>${message}</p>`)}
           ${report && html`<p class="selectable">${report}</p>`}
           ${checkpoint && html`<p class="selectable"><strong>Checkpoint</strong> · ${checkpoint}</p>`}
           ${!!steps?.length && html`<${Activity} steps=${steps} />`}

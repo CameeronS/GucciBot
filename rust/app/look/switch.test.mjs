@@ -505,12 +505,14 @@ function drive(steps, activity) {
         const panel = await wait(".run-history");
         const rows = [...panel.querySelectorAll("details")];
         const initial = rows.map((row) => row.open);
+        rows[0].querySelector("summary").click();
         rows[0].querySelector("button").click();
         rows[1].querySelector("summary").click();
         await settle();
         const card = panel.closest(".round-card");
         const enabled = [...card.querySelectorAll('[role="switch"], .round-tools button')].every((control) => !control.disabled);
-        return { initial, text: panel.innerText, enabled, warning: card.querySelector(".round-error")?.innerText ?? null };
+        const problems = [...rows[0].querySelectorAll(".diagnostic.problem")].map((line) => line.innerText);
+        return { initial, problems, text: panel.innerText, enabled, warning: card.querySelector(".round-error")?.innerText ?? null };
       }
       const toggle = await wait(".round-toggle input");
       const cadence = document.querySelector(".round-interval small").innerText;
@@ -734,7 +736,10 @@ before(async () => {
         if (steps?.[0] === "project") bot.rounds[0].source.task = "/maintain-verification-skill";
         if (open.permissions === "rounds") {
           bot.rounds[0].history = [
-            { started: 3000, finished: 4000, outcome: "blocked", report: "Stopped early", diagnostics: ["Missing folder"],
+            { started: 3000, finished: 4000, outcome: "blocked", report: "Stopped early", diagnostics: ["Missing folder", "Command requested",
+              "Permission allowed", "Permission denied", "Approval granted", "Command exited with code 0", "Command exited with code 1",
+              "Vault command exited with code 0 · output truncated at 64 KiB", "Command timed out", "Notebook finished", "Notebook failed",
+              "Reported coverage: 3/3 verified, 0 blocked, 0 pending.", "Reported coverage: 2/3 verified, 1 blocked, 0 pending."],
               steps: [{ run: "x", id: "1", tool: "read", status: "failed" }] },
             { started: 1000, finished: 2000, outcome: "partial", report: "Checked files", checkpoint: "Next file", steps: [], diagnostics: [] },
           ];
@@ -1213,9 +1218,11 @@ test("Settings offers all command modes and sends the selected default", { skip 
   });
 });
 
-test("task history shows the latest failure, steps and earlier checkpoints", { skip }, async () => {
-  const { initial, text } = await run({ open: { permissions: "rounds" } });
-  assert.deepEqual(initial, [true, false]);
+test("task history starts closed and opens to the latest failure, steps and earlier checkpoints", { skip }, async () => {
+  const { initial, problems, text } = await run({ open: { permissions: "rounds" } });
+  assert.deepEqual(initial, [false, false]);
+  assert.deepEqual(problems, ["Missing folder", "Permission denied", "Command exited with code 1", "Command timed out", "Notebook failed",
+    "Reported coverage: 2/3 verified, 1 blocked, 0 pending."]);
   assert.match(text, /blocked.*Missing folder.*Stopped early.*Read file.*Failed.*partial.*Checked files.*Next file/is);
 });
 test("chat history confirms the selected conversation and scopes each action to the shown bot", { skip }, async () => {
