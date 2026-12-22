@@ -32,8 +32,7 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
   const shown = isDictating ? text + space + draft.dictation : text;
 
   const projects = !contact && projectMention(text);
-  const choices = projects ? (view.localProjects ?? []).map((name, i) => ({ id: i, name, project: true }))
-    : view.bots.filter((it) => it.id !== bot.id);
+  const choices = projects ? (view.localProjects ?? []).map((name, i) => ({ id: i, name, project: true })) : view.bots;
   const tags = useTags({ field, bots: choices, botId: bot.id, groups: view.groups, projects: !!projects,
     isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
