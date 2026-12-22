@@ -526,6 +526,9 @@ struct State {
     parked: direct::Parked,
     #[cfg(feature = "direct")]
     signing_in: BTreeMap<crate::view::Runner, direct::SigningIn>,
+    /// Looks at what could run the bots. A new look stops it, so an older answer can't replace a newer one.
+    #[cfg(feature = "direct")]
+    checking: Option<AbortHandle>,
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
     kept: HashMap<String, Arc<guccibot_core::handoff::Kept>>,
@@ -629,6 +632,8 @@ impl State {
             parked: Default::default(),
             #[cfg(feature = "direct")]
             signing_in: BTreeMap::new(),
+            #[cfg(feature = "direct")]
+            checking: None,
             #[cfg(feature = "direct")]
             kept: HashMap::new(),
             #[cfg(feature = "direct")]
