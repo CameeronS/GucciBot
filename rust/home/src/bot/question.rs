@@ -50,30 +50,28 @@ impl Bots {
             let state = &mut *self.change();
             state.view.question = None;
             if state.current() == bot {
-                state.add_line(Kind::Note, &note, vec![]);
+                state.add_line(bot, Kind::Note, &note, vec![]);
             }
             state.answers.add(Answer { to: bot.clone(), from: "GucciBot".into(), text, heard: Heard::Question });
         }
         self.save();
     }
 
-    pub(super) fn reply_to_provider(self: &Rc<Self>, request: &str, picked: Option<Picked>) {
+    pub(super) fn reply_to_provider(self: &Rc<Self>, bot: &str, request: &str, picked: Option<Picked>) {
         let state = &mut *self.change();
-        let Some(card) =
-            state.view.provider_question.as_ref().filter(|card| card.request == request && card.bot == state.current())
-        else {
-            return;
-        };
+        let connection = state.connection();
+        let chat = state.chat(bot);
+        let Some(card) = chat.provider_question.as_ref().filter(|card| card.request == request) else { return };
         let Some(picked) = picked else {
-            state.view.provider_question = None;
+            chat.provider_question = None;
             state.view.problem = Some("The question is still open in T3 Code.".into());
             return;
         };
         let Ok(picked) = card.question.check(picked) else { return };
         let answer = picked.other.unwrap_or_else(|| card.question.options[picked.options[0]].clone());
-        let Some((thread, _)) = state.turn.as_ref().and_then(|turn| turn.following.clone()) else { return };
-        let Some(connection) = state.connection() else { return };
-        let card = state.view.provider_question.take().unwrap();
+        let Some((thread, _)) = chat.turn.as_ref().and_then(|turn| turn.following.clone()) else { return };
+        let Some(connection) = connection else { return };
+        let card = chat.provider_question.take().unwrap();
         let this = self.clone();
         self.spawn(async move {
             if connection.answer(&thread, &card.request, &card.id, &answer).await.is_err() && this.now().current() == card.bot {

@@ -13,7 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use guccibot_core::{Error, Result, brain::Interruption, manners, tag};
+use guccibot_core::{
+    Error, Result,
+    brain::{Interruption, Kind},
+    manners, tag,
+};
 use jiff::{SignedDuration, Timestamp};
 use tokio::{
     sync::{Notify, mpsc as queue, oneshot},
@@ -264,7 +268,7 @@ impl Bots {
             let state = self.now();
             let (view, is_call) = (&state.view, state.call.is_some());
             let is_recording = view.phase == Phase::Listening && !is_call;
-            if !view.is_open() || view.is_dictating() || is_recording || state.brain.is_none() {
+            if !view.is_open() || view.is_dictating() || is_recording {
                 return;
             }
             is_call
@@ -287,7 +291,7 @@ impl Bots {
         self.get_ready();
         let is_second = self.microphone.tapped.take().is_some_and(|at| at.elapsed() <= self.setup.second * 3 / 10);
         let recording = self.microphone.begin(is_second);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             let (sound, all) = (this.microphone.open(false, recording).await?, RefCell::default());
             if !this.record(sound, &all, |_| ()).await {
                 return Err(Error::new(LOST));
@@ -323,7 +327,7 @@ impl Bots {
 
     pub(super) fn cancel_recording(self: &Rc<Self>) {
         if self.now().view.is_recording() {
-            self.stop_turn();
+            self.stop_doing();
             self.close_microphone();
             self.settle();
         }
@@ -334,24 +338,22 @@ impl Bots {
         let heard = self.heard_of_reply();
         {
             let state = &mut *self.change();
-            let last = state.view.lines.last_mut();
-            match state.view.phase {
-                Phase::Thinking
-                    if last
-                        .as_ref()
-                        .is_some_and(|line| line.kind == guccibot_core::brain::Kind::User && state.spoken == Some(line.id)) =>
-                {
-                    state.interruption = Some(Interruption::StillTalking);
+            let (phase, current) = (state.view.phase.clone(), state.current().to_string());
+            let chat = state.chat(&current);
+            let last = chat.lines.iter_mut().flatten().last();
+            match phase {
+                Phase::Thinking if last.as_ref().is_some_and(|line| line.kind == Kind::User && chat.spoken == Some(line.id)) => {
+                    chat.interruption = Some(Interruption::StillTalking);
                 }
                 Phase::Thinking | Phase::Speaking => {
                     if trim_to_heard
-                        && let Some(line) = last.filter(|line| line.kind != guccibot_core::brain::Kind::User && !heard.is_empty())
+                        && let Some(line) = last.filter(|line| line.kind != Kind::User && !heard.is_empty())
                         && line.text.len() > heard.len()
                         && line.text.starts_with(&heard)
                     {
                         line.text = format!("{heard} …");
                     }
-                    state.interruption = Some(Interruption::TalkedOver { heard });
+                    chat.interruption = Some(Interruption::TalkedOver { heard });
                 }
                 _ => {}
             }
@@ -416,7 +418,7 @@ impl Bots {
             (draft.problem, draft.dictation) = (None, Some(String::new()));
         }
         let recording = self.microphone.begin(false);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             match this.microphone.open(false, recording).await {
                 Ok(sound) => {
                     let result = this.take_down(sound, ears).await;
@@ -500,7 +502,7 @@ impl Bots {
     }
 
     pub(super) fn discard_dictation(&self) {
-        self.stop_turn();
+        self.stop_doing();
         self.close_microphone();
         self.change().view.draft.dictation = None;
     }
@@ -510,7 +512,7 @@ impl Bots {
     pub(super) fn set_hands_free(self: &Rc<Self>, on: bool) {
         {
             let state = self.now();
-            if state.view.is_dictating() || state.brain.is_none() || on == state.view.is_hands_free {
+            if state.view.is_dictating() || !state.is_up() || on == state.view.is_hands_free {
                 return;
             }
         }

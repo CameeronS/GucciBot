@@ -21,7 +21,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use super::{Bot, Bots, Doing, Work, elsewhere, icon, settings::write_whole};
+use super::{Bot, Bots, Work, chat::Chat, elsewhere, icon, settings::write_whole};
 
 impl Bot {
     pub async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
@@ -244,10 +244,11 @@ impl Bots {
                 return;
             }
             if let Some(old) = state.view.glance.take() {
-                state.pages.remove(&old.bot);
+                state.chat(&old.bot).close();
             }
             if state.current() != id {
-                state.view.glance = Some(Glance { bot: id.into(), lines: state.saved_lines(&self.setup, &bot) });
+                state.chat(id).lines = state.saved_lines(&self.setup, &bot);
+                state.view.glance = Some(Glance { bot: id.into(), lines: None });
             }
             state.view.read(id);
         }
@@ -273,8 +274,8 @@ impl Bots {
             };
             let state = &mut *this.change();
             let Some(mut lines) = lines else {
-                if let Some(glance) = state.view.glance.as_mut().filter(|g| g.bot == bot.id) {
-                    glance.lines.get_or_insert_default();
+                if state.shows(&bot.id) {
+                    state.chat(&bot.id).lines.get_or_insert_default();
                 }
                 return;
             };
@@ -296,7 +297,7 @@ impl Bots {
                     image_count: 0,
                 });
             }
-            state.view.show_lines(&bot.id, lines);
+            state.show_lines(&bot.id, lines);
         });
     }
 
@@ -305,14 +306,15 @@ impl Bots {
     pub(super) fn switch_to(self: &Rc<Self>, id: &str) {
         {
             let state = self.now();
-            if state.brain.is_none() || id == state.current() || state.view.roster.get(id).is_none() {
+            if state.brain(state.current()).is_none() || id == state.current() || state.view.roster.get(id).is_none() {
                 return;
             }
         }
         self.interrupt();
-        self.change().does(Doing::Opening);
         let (id, brain) = (id.to_string(), self.choose(id));
-        self.start_turn(async move |this| {
+        let current = self.now().current().to_string();
+        self.change().works(&current, Work::Opening);
+        self.start_turn(&current, async move |this| {
             this.recall(&id, &brain?).await;
             this.settle();
             Ok(())
@@ -334,20 +336,20 @@ impl Bots {
             // Remember which thread a draft is for, but don't go back to one without a draft.
             let destination = before.filter(|_| !draft.is_empty() || draft.is_importing);
             state.drafts.insert(old, (draft, destination));
-            (state.interruption, state.put_through, state.view.problem) = (None, None, None);
+            (state.put_through, state.view.problem) = (None, None);
             state.view.glance = None;
             #[cfg(feature = "direct")]
             {
-                state.view.notion.take();
-                state.notion_request = None;
+                state.view.notion = None;
             }
+            state.chats.values_mut().for_each(Chat::close);
             state.view.roster.choose(id);
             state.try_news_again(id);
             state.view.read(id);
             state.tune();
-            state.pages.clear();
-            state.brain = Some(brain.clone());
-            state.view.lines = state.saved_lines(&self.setup, &next).unwrap_or_default();
+            let lines = state.saved_lines(&self.setup, &next).unwrap_or_default();
+            let chat = state.chat(id);
+            (chat.brain, chat.lines) = (Some(brain.clone()), Some(lines));
             if let Some(model) = state.model_for(&next).map(|model| model.id()) {
                 state.choose_model(model);
             }
@@ -380,7 +382,7 @@ impl Bots {
             if this.now().recalls == recalls
                 && let Some(before) = before
             {
-                this.change().view.show_lines(&id, before);
+                this.change().show_lines(&id, before);
             }
             if let Some(turn) = turn {
                 this.follow(&id, &brain, turn);
@@ -429,7 +431,7 @@ impl Bots {
         let connection = {
             let state = &mut *self.change();
             state.brains.remove(id);
-            state.pages.remove(id);
+            state.chats.remove(id);
             self.setup.forget_page(id);
             for chat in &bot.archived_chats {
                 _ = std::fs::remove_file(self.setup.archive(id, &chat.thread));
@@ -526,7 +528,7 @@ impl Bots {
         let job = job.trim().to_string();
         let Some(bot) = self.now().view.roster.get(id).filter(|bot| bot.job != job).cloned() else { return };
         self.edit(id, |bot| bot.job = job.clone());
-        let here = self.now().brain.clone().filter(|_| id == self.now().current() && self.now().view.is_open());
+        let here = self.now().brain(id).cloned().filter(|_| id == self.now().current() && self.now().view.is_open());
         let Some(brain) = here else {
             // It hears about it the next time the user talks to it.
             if let Some(brain) = self.now().brains.get(id) {
@@ -535,9 +537,9 @@ impl Bots {
             return;
         };
         self.interrupt();
-        self.change().works(Work::Loading(format!("Telling {}…", bot.name)));
+        self.change().works(id, Work::Loading(format!("Telling {}…", bot.name)));
         brain.change_job(&job, false);
-        self.start_turn(async move |this| {
+        self.start_turn(id, async move |this| {
             this.wake(&bot.id, &brain).await?;
             this.settle();
             Ok(())
@@ -546,23 +548,23 @@ impl Bots {
 
     pub(super) fn new_conversation(self: &Rc<Self>) {
         // They'd lose the one they're talking in while they look at another.
-        let Some(brain) = self.now().brain.clone().filter(|_| self.now().view.glance.is_none()) else { return };
-        let current = self.now().current().to_string();
-        if let Some(home) = self.away(&current) {
+        let id = self.now().current().to_string();
+        let Some(brain) = self.now().brain(&id).cloned().filter(|_| self.now().view.glance.is_none()) else { return };
+        if let Some(home) = self.away(&id) {
             let name = self.now().view.roster.current().name.clone();
             self.change().view.problem = Some(format!("{name}'s conversation lives on {home}, so start a new one there."));
             return;
         }
         self.set_asked(None);
         self.interrupt();
-        let id = {
+        {
             let state = &mut *self.change();
-            (state.view.contact, state.view.problem, state.view.lines) = (None, None, vec![]);
-            state.works(Work::Loading("Starting a new conversation…".into()));
+            (state.view.contact, state.view.problem, state.put_through) = (None, None, None);
             // Nothing of the old conversation belongs in the new one.
-            let id = state.current().to_string();
-            (state.interruption, state.put_through) = (None, None);
-            state.pages.remove(&id);
+            let chat = state.chat(&id);
+            chat.close();
+            (chat.brain, chat.lines) = (Some(brain.clone()), Some(vec![]));
+            state.works(&id, Work::Loading("Starting a new conversation…".into()));
             self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.forget_progress(&id);
@@ -573,10 +575,8 @@ impl Bots {
             {
                 state.forget_mail_talk(&id);
                 state.view.notion = None;
-                state.notion_request = None;
             }
-            id
-        };
+        }
         #[cfg(feature = "direct")]
         {
             if let Some(direct) = self.now().direct.clone() {
@@ -586,7 +586,7 @@ impl Bots {
         }
         #[cfg(not(feature = "direct"))]
         self.save();
-        self.start_turn(async move |this| {
+        self.start_turn(&id.clone(), async move |this| {
             let bots = this.clone();
             let start = async move {
                 brain.forget_conversation().await;

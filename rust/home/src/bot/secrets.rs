@@ -130,7 +130,7 @@ impl Bots {
             let state = &mut *self.change();
             state.view.secret = None;
             if state.current() == bot {
-                state.add_line(Kind::Note, &outcome, vec![]);
+                state.add_line(bot, Kind::Note, &outcome, vec![]);
             }
             if notify_bot {
                 state.answers.add(Answer { to: bot.into(), from: "GucciBot".into(), text: outcome, heard: Heard::Vault });

@@ -146,15 +146,14 @@ impl Bots {
                 || state.asked.is_some()
                 || state.is_asking()
                 || state.put_through.is_some()
-                || !view.draft.queued.is_empty()
-                || view.provider_question.is_some()
+                || state.chats.get(&bot.id).is_some_and(|chat| !chat.queue.waiting.is_empty() || chat.provider_question.is_some())
                 || self.away(&bot.id).is_some()
             {
                 return false;
             }
             let mut turns = 0;
             let mut bytes = 0;
-            for line in &view.lines {
+            for line in state.lines(&bot.id) {
                 if line.kind == Kind::User {
                     turns += 1;
                 }
@@ -200,10 +199,10 @@ impl Bots {
         if self.away(bot).is_some() {
             return self.new_conversation();
         }
-        let Some(brain) = self.now().brain.clone() else { return };
+        let Some(brain) = self.now().brain(bot).cloned() else { return };
         let (bot, thread) = (bot.to_owned(), thread.to_owned());
-        self.change().works(Work::Loading("Saving chat…".into()));
-        self.start_turn(async move |this| {
+        self.change().works(&bot, Work::Loading("Saving chat…".into()));
+        self.start_turn(&bot.clone(), async move |this| {
             let chat = if change == Change::Delete {
                 None
             } else {

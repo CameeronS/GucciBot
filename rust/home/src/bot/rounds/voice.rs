@@ -70,7 +70,12 @@ impl Bots {
             _ => self.propose_round(&proposal.words).and_then(|(_, p)| p).as_ref() == Some(proposal),
         };
         if !current {
-            self.change().add_line(Kind::Reply, "The bot or round changed. I made no changes. Please ask again.", vec![]);
+            self.change().add_line(
+                &proposal.speaker,
+                Kind::Reply,
+                "The bot or round changed. I made no changes. Please ask again.",
+                vec![],
+            );
             return;
         }
         match &proposal.command {
@@ -211,16 +216,16 @@ impl Bots {
             }
             None => return false,
         };
-        let words = words.to_owned();
+        let (words, bot) = (words.to_owned(), self.now().current().to_string());
         {
             let mut state = self.change();
-            state.add_line(Kind::User, &words, vec![]);
-            state.works(Work::Thinking);
-            if !spoken && state.view.draft.pending.take().is_none() {
-                state.view.draft.clear();
+            state.add_line(&bot, Kind::User, &words, vec![]);
+            state.works(&bot, Work::Thinking);
+            if !spoken {
+                state.arrived(&bot);
             }
         }
-        self.start_turn(async move |this| {
+        self.start_turn(&bot.clone(), async move |this| {
             let (text, proposal) = match request {
                 Request::Spoken(text, proposal) => (text, proposal),
                 Request::Weekly(skill) => match this.weekly_proposal(&words, skill).await {
@@ -235,7 +240,7 @@ impl Bots {
             if let Some(proposal) = proposal {
                 this.ask_about(Asked::Round(proposal), &[text], aloud);
             } else {
-                this.change().add_line(Kind::Reply, &text, vec![]);
+                this.change().add_line(&bot, Kind::Reply, &text, vec![]);
                 if aloud {
                     this.change().does(Doing::Speaking);
                     this.say_aloud(&text);

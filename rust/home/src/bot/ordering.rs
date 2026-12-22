@@ -62,7 +62,8 @@ impl Bots {
         self: &Rc<Self>, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input, aloud: bool,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
-        let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
+        let owner = self.now().chats.get(&speaker).and_then(|chat| chat.turn.clone());
+        let before = self.restarts_of(&speaker);
         // The turn may also give it another name, but this is the one that started the threads.
         let name = self.now().view.roster.get(&speaker).map(|bot| bot.name.clone());
         let orders = self.find_calendar(&speaker, orders);
@@ -347,7 +348,7 @@ impl Bots {
                             continue;
                         }
                         if is_still_here() {
-                            this.change().add_line(Kind::Sent(to.name.clone()), &message, vec![]);
+                            this.change().add_line(&speaker, Kind::Sent(to.name.clone()), &message, vec![]);
                             confirm(&format!("Sent to {}.", to.name));
                         }
                         this.send(message, sender, to, input.clone());
@@ -402,7 +403,7 @@ impl Bots {
                             {
                                 let state = &mut *this.change();
                                 (state.view.contact, state.last_passed_on) = (to.or(Some(contact)), Timestamp::now());
-                                state.add_line(Kind::SentThread(name.clone()), &message, vec![]);
+                                state.add_line(&speaker, Kind::SentThread(name.clone()), &message, vec![]);
                             }
                             confirm(&if is_same { "Sent.".into() } else { format!("Sent to {name}.") });
                         }

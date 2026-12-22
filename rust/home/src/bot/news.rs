@@ -66,7 +66,7 @@ impl Bots {
     /// Tells the other bots their news in their own chats, while the user carries on with this one.
     pub(super) fn pass_on_news(self: &Rc<Self>) {
         // Until it has started, it can't reach them.
-        while self.now().brain.is_some() {
+        while self.now().is_up() {
             let next = {
                 let state = self.now();
                 state.view.roster.others().into_iter().find_map(|bot| Some((bot.clone(), state.news_for(&bot.id)?.clone())))
@@ -217,7 +217,7 @@ impl Bots {
             state.mentions.remove(0).1
         };
         self.change().does(Doing::Speaking);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();
             }

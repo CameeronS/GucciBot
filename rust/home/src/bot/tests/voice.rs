@@ -19,7 +19,7 @@ impl World {
     /// The view as it is right now. The screens get it a moment later.
     async fn now(&self) -> View {
         let (tell, told) = tokio::sync::oneshot::channel();
-        self.bot().run(move |bots| _ = tell.send(bots.now().view.clone()));
+        self.bot().run(move |bots| _ = tell.send(bots.draw()));
         told.await.unwrap()
     }
 

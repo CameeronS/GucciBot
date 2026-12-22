@@ -1285,7 +1285,10 @@ async fn without_a_brain_it_says_so_until_there_is_one() {
 async fn a_panic_is_not_a_dead_window() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.act(Act::Type { bot: "first".into(), text: "Keep this".into() });
-    world.bot().run(|bots| bots.start_turn(async |_| panic!("on purpose, in a reply")));
+    world.bot().run(|bots| {
+        let current = bots.now().current().to_string();
+        bots.start_turn(&current, async |_| panic!("on purpose, in a reply"));
+    });
     let view = world.wait("the trouble", |view| matches!(view.phase, Phase::Broken(_))).await;
     assert_eq!(view.draft.text, "Keep this");
     world.act(Act::TryAgain);

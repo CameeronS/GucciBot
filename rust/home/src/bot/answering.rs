@@ -113,7 +113,7 @@ impl Asked {
 }
 
 impl State {
-    fn finish_segment(&mut self, answer: Option<u64>, shown: &[brain::Line], rows: &[brain::Line]) {
+    fn finish_segment(&mut self, bot: &str, answer: Option<u64>, shown: &[brain::Line], rows: &[brain::Line]) {
         let mut rows = rows.iter().enumerate().filter_map(|(i, row)| {
             let text = match shown.get(i).and_then(|line| row.text.strip_prefix(&line.text)) {
                 Some(rest) => rest.trim_start(),
@@ -122,16 +122,24 @@ impl State {
             (!text.is_empty()).then_some((&row.kind, text))
         });
 
-        if let Some(line) = self.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
+        if let Some(lines) = self.open_lines(bot)
+            && let Some(line) = lines.iter_mut().find(|line| Some(line.id) == answer)
+        {
             if let Some((kind, text)) = rows.next() {
                 line.text = text.to_string();
                 line.kind.clone_from(kind);
             } else {
-                self.view.lines.retain(|line| Some(line.id) != answer);
+                lines.retain(|line| Some(line.id) != answer);
             }
         }
         for (kind, text) in rows {
-            self.add_line(kind.clone(), text, vec![]);
+            self.add_line(bot, kind.clone(), text, vec![]);
+        }
+    }
+
+    fn take_line_back(&mut self, bot: &str, id: Option<u64>) {
+        if let Some(lines) = self.open_lines(bot) {
+            lines.retain(|line| Some(line.id) != id);
         }
     }
 }
@@ -140,7 +148,7 @@ impl Bots {
     fn typed(&self, state: &State, text: &str, pictures: &[Picture], contact: &Option<Contact>) -> Result<Message> {
         let bot = state.view.roster.current();
         if !pictures.is_empty() {
-            if !state.brain.as_ref().is_some_and(|brain| brain.can().images) {
+            if !state.brain(&bot.id).is_some_and(|brain| brain.can().images) {
                 return Err(Error::new("Connect to T3 Code in Plugins to send images."));
             }
             if contact.as_ref().is_some_and(|contact| contact.thread.environment.is_some()) {
@@ -176,12 +184,13 @@ impl Bots {
 
     pub(super) fn steer(&self, id: &str) {
         let state = &mut *self.change();
-        let view = &state.view;
-        if !view.can_steer || !view.can_queue() || view.draft.steering.is_some() {
+        let current = state.current().to_string();
+        let Some(chat) = state.chats.get(&current) else { return };
+        if !chat.can_steer || !state.view.can_queue() || chat.queue.steering.is_some() {
             return;
         }
-        let Some(sender) = state.turn.as_ref().and_then(|turn| turn.steer.as_ref()) else { return };
-        let Some(item) = view.draft.queued.iter().find(|item| item.id == id) else { return };
+        let Some(sender) = chat.turn.as_ref().and_then(|turn| turn.steer.as_ref()) else { return };
+        let Some(item) = chat.queue.waiting.iter().find(|item| item.id == id) else { return };
         if item.text.trim().starts_with("/notion ") {
             state.view.problem = Some("Send Notion requests as separate messages.".into());
             return;
@@ -190,12 +199,12 @@ impl Bots {
             Ok(Message { text, input, contact, skill, .. }) => {
                 #[cfg(feature = "direct")]
                 let heard = text.clone();
-                if state.brain.as_ref().is_some_and(|brain| brain.can_steer(&input))
+                if chat.brain.as_ref().is_some_and(|brain| brain.can_steer(&input))
                     && sender.send(Steer { id: id.into(), text, input, contact, skill }).is_ok()
                 {
-                    state.view.draft.steering = Some(Steering::Requested(id.into()));
+                    state.chat(&current).queue.steering = Some(Steering::Requested(id.into()));
                     #[cfg(feature = "direct")]
-                    state.policy.lock().unwrap().heard(state.current(), heard);
+                    state.policy.lock().unwrap().heard(&current, heard);
                 }
             }
             Err(error) => state.view.problem = Some(error.to_string()),
@@ -207,11 +216,7 @@ impl Bots {
             let mut change = self.change();
             let state = &mut *change;
             let view = &state.view;
-            if state.brain.is_none()
-                || view.glance.is_some()
-                || !view.draft.can_send()
-                || !(view.can_submit() || view.can_queue())
-            {
+            if view.glance.is_some() || !view.draft.can_send() || !(view.can_submit() || view.can_queue()) {
                 return;
             }
             let message = match self.typed(state, &view.draft.text, &view.draft.images, &view.contact) {
@@ -223,22 +228,19 @@ impl Bots {
             };
             // An answer to the bot's question needn't wait for it to finish talking.
             let answers = state.is_asking() && message.pictures.is_empty();
-            let view = &mut state.view;
-            if (view.can_queue() || steer) && !answers {
+            let (can_queue, current) = (state.view.can_queue(), state.current().to_string());
+            let is_opening = state.work_of(&current) == Some(&Work::Opening);
+            let is_asked = state.asked.is_some();
+            let (draft, queue) = (&mut state.view.draft, &mut state.chats.entry(current).or_default().queue);
+            if (can_queue || steer) && !answers {
                 let id = uuid::Uuid::new_v4().to_string();
                 // It goes before the ones that were stopped, as it does once the chat is there.
-                let resumes = view.phase == Phase::Opening && mem::take(&mut view.draft.is_paused);
-                let at = if resumes { 0 } else { view.draft.queued.len() };
-                view.draft.queued.insert(
-                    at,
-                    Queued {
-                        id: id.clone(),
-                        text: std::mem::take(&mut view.draft.text),
-                        images: message.pictures,
-                        contact: message.contact,
-                    },
-                );
-                view.draft.clear();
+                let resumes = is_opening && mem::take(&mut queue.is_paused);
+                let at = if resumes { 0 } else { queue.waiting.len() };
+                let text = mem::take(&mut draft.text);
+                let (images, contact) = (message.pictures, message.contact);
+                queue.waiting.insert(at, Queued { id: id.clone(), text, images, contact });
+                draft.clear();
                 if steer {
                     drop(change);
                     self.steer(&id);
@@ -246,9 +248,9 @@ impl Bots {
                 }
                 return;
             }
-            view.draft.is_sending = true;
-            if state.asked.is_none() {
-                view.draft.is_paused = false;
+            draft.is_sending = true;
+            if !is_asked {
+                queue.is_paused = false;
             }
             message
         };
@@ -258,10 +260,11 @@ impl Bots {
     pub(super) fn resume_queue(self: &Rc<Self>) {
         {
             let state = &mut *self.change();
-            if state.asked.is_some() || state.view.glance.is_some() || !state.view.draft.is_paused {
+            let current = state.current().to_string();
+            if state.asked.is_some() || state.view.glance.is_some() || !state.chat(&current).queue.is_paused {
                 return;
             }
-            state.view.draft.is_paused = false;
+            state.chat(&current).queue.is_paused = false;
         }
         self.speak_up_when_quiet();
     }
@@ -269,22 +272,23 @@ impl Bots {
     fn send_next(self: &Rc<Self>) {
         let message = {
             let state = &mut *self.change();
-            let draft = &state.view.draft;
-            let Some(next) = draft.queued.first() else { return };
+            let current = state.current().to_string();
+            let Some(chat) = state.chats.get(&current) else { return };
+            let Some(next) = chat.queue.waiting.first() else { return };
             // What waited from before the question would count as the answer.
-            if draft.is_paused || state.brain.is_none() || state.is_asking() {
+            if chat.queue.is_paused || chat.brain.is_none() || state.is_asking() {
                 return;
             }
             let message = match self.typed(state, &next.text, &next.images, &next.contact) {
                 Ok(message) => message,
                 Err(error) => {
                     state.view.problem = Some(error.to_string());
-                    state.view.draft.pause_queue();
+                    state.pause_queue(&current);
                     return;
                 }
             };
-            let draft = &mut state.view.draft;
-            draft.pending = Some(draft.queued.remove(0));
+            let queue = &mut state.chat(&current).queue;
+            queue.pending = Some(queue.waiting.remove(0));
             message
         };
         self.reply(message);
@@ -302,8 +306,9 @@ impl Bots {
         self.call_off("The user didn't say yes.");
         if declined {
             let mut state = self.change();
-            state.add_line(Kind::User, &message.text, vec![]);
-            state.add_line(Kind::Reply, "Okay, no changes.", vec![]);
+            let current = state.current().to_string();
+            state.add_line(&current, Kind::User, &message.text, vec![]);
+            state.add_line(&current, Kind::Reply, "Okay, no changes.", vec![]);
             if !message.is_spoken() {
                 state.view.draft.clear();
             }
@@ -317,28 +322,34 @@ impl Bots {
         {
             return;
         }
+        // They answered before the last bot had put them through.
+        let next = {
+            let state = self.now();
+            state.put_through.clone().filter(|id| id != state.current() && state.view.roster.get(id).is_some())
+        };
+        let opened = next.map(|id| self.choose(&id));
+        let bot = self.now().current().to_string();
         {
             let state = &mut *self.change();
-            state.works(Work::Thinking);
+            state.works(&bot, Work::Thinking);
             state.view.problem = None;
         }
         if message.is_spoken() {
             (self.tell)(Change::Heard);
         }
-        self.start_turn(async move |this| {
-            let result = this.converse(&mut message).await;
+        self.start_turn(&bot.clone(), async move |this| {
+            let result = this.converse(&bot, opened, &mut message).await;
             #[cfg(feature = "direct")]
-            this.dropped_notion();
+            this.dropped_notion(&bot);
             if let Err(error) = result {
-                let current = this.now().current().to_string();
-                let error = this.explain(&current, error);
+                let error = this.explain(&bot, error);
                 if message.is_spoken() {
                     return Err(error);
                 }
                 let state = &mut *this.change();
                 if let Some(draft) = state.draft_of(&message.drafted_for) {
                     draft.is_sending = false;
-                    draft.pause_queue();
+                    state.pause_queue(&message.drafted_for);
                 }
                 state.view.problem = Some(error.to_string());
             } else {
@@ -362,21 +373,20 @@ impl Bots {
         Ok(())
     }
 
-    async fn converse(self: &Rc<Self>, message: &mut Message) -> Result<Option<Ending>> {
-        // They answered before the last bot had put them through.
-        let next = {
-            let state = self.now();
-            state.put_through.clone().filter(|id| id != state.current() && state.view.roster.get(id).is_some())
-        };
-        if let Some(id) = next {
-            let brain = self.choose(&id)?;
-            self.recall(&id, &brain).await;
+    /// `opened` is the brain of the bot when its chat has just been opened for this.
+    async fn converse(
+        self: &Rc<Self>, bot: &str, opened: Option<Result<Brain>>, message: &mut Message,
+    ) -> Result<Option<Ending>> {
+        if let Some(brain) = opened {
+            self.recall(bot, &brain?).await;
         }
         let (brain, speaker, voice, others, team, waiting, contact, overview, undelivered, interruption) = {
             let state = &mut *self.state.borrow_mut();
-            (state.exchanges, state.has_retried) = (0, false);
-            state.view.roster.current_mut().last_activity_at = Some(jiff::Timestamp::now().as_millisecond());
-            let speaker = state.view.roster.current().clone();
+            state.exchanges = 0;
+            state.chat(bot).has_retried = false;
+            let speaker = state.view.roster.get_mut(bot).ok_or_else(|| Error::new("That bot is gone."))?;
+            speaker.last_activity_at = Some(jiff::Timestamp::now().as_millisecond());
+            let speaker = speaker.clone();
             // So "a bit faster" goes on from where it is.
             let voice = match state.view.speed_of(&speaker) {
                 Speed::NORMAL => speaker.voice.clone(),
@@ -387,16 +397,17 @@ impl Bots {
             let waiting = state.view.waiting(&speaker.id);
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker.id);
             let failed: Vec<String> = failed.map(|order| order.why).collect();
-            let brain = state.brain.clone().ok_or_else(|| Error::new("That bot is gone."))?;
-            let interruption = state.interruption.take();
+            let brain = state.brain(bot).cloned().ok_or_else(|| Error::new("That bot is gone."))?;
+            let interruption = state.chat(bot).interruption.take();
             if message.is_spoken() {
                 if interruption == Some(Interruption::StillTalking)
-                    && state.view.lines.last().is_some_and(|line| line.kind == Kind::User)
-                    && let Some(before) = state.view.lines.pop()
+                    && let Some(lines) = state.open_lines(bot)
+                    && let Some(before) = lines.pop_if(|line| line.kind == Kind::User)
                 {
                     message.text = format!("{} {}", before.text, message.text);
                 }
-                state.spoken = Some(state.add_line(Kind::User, &message.text, vec![]));
+                let said = state.add_line(bot, Kind::User, &message.text, vec![]);
+                state.chat(bot).spoken = Some(said);
                 // After a long break they've likely forgotten whom they were talking to.
                 if self.has_passed(state.last_passed_on, 15 * 60) {
                     state.view.contact = None;
@@ -426,7 +437,7 @@ impl Bots {
                 return Err(Error::new("Ask a local bot directly for Notion access, outside a thread."));
             }
             let request = if retry {
-                match self.change().notion_request.take() {
+                match self.change().chat(bot).notion_request.take() {
                     Some(Request::Dropped(request)) => Some(request),
                     _ => None,
                 }
@@ -435,10 +446,8 @@ impl Bots {
             };
             if !message.is_spoken() && !matches!(request, Some(Retry::Voice(_))) {
                 let state = &mut *self.change();
-                state.add_line(Kind::User, text, message.pictures.clone());
-                if state.view.draft.pending.take().is_none() {
-                    state.view.draft.clear();
-                }
+                state.add_line(bot, Kind::User, text, message.pictures.clone());
+                state.arrived(bot);
             }
             match request {
                 Some(Retry::Voice(words)) => Some(words),
@@ -460,7 +469,8 @@ impl Bots {
         };
         #[cfg(feature = "direct")]
         if local && (retry || message.is_spoken() && wants_change(text)) {
-            self.change().notion_request = Some(Request::Pending(Retry::Voice(original.as_ref().unwrap_or(text).clone())));
+            let words = original.as_ref().unwrap_or(text).clone();
+            self.change().chat(bot).notion_request = Some(Request::Pending(Retry::Voice(words)));
         }
         #[cfg(feature = "direct")]
         let repeat = original.map(|words| format!("Retry only the Notion part of this request. Return one (notion) order with the full content. Do not repeat other actions.\n{words}"));
@@ -489,11 +499,11 @@ impl Bots {
                 interruption,
             };
             let informed = Context { overview: report.as_ref(), ..context.clone() };
-            if self.now().view.draft.pending.is_some() {
+            if self.now().chats.get(bot).is_some_and(|chat| chat.queue.pending.is_some()) {
                 Self::check_queue(&brain).await?;
             }
             let (send, mut steers) = mpsc::unbounded_channel();
-            if let Some(turn) = &mut self.change().turn {
+            if let Some(turn) = &mut self.change().chat(bot).turn {
                 turn.steer = Some(send);
             }
             match brain.ask_steerable(text, input, informed, &mut steers, |event| _ = events.send(event)).await {
@@ -507,7 +517,7 @@ impl Bots {
                 outcome => outcome,
             }
         };
-        let said = self.say(aloud, Some(message), || (), ask).await;
+        let said = self.say(bot, aloud, Some(message), || (), ask).await;
         self.remember_told_rules(&speaker.id, &brain);
         let (mut outcome, delivered) = said?;
         outcome.orders = self.find_calendar(&speaker.id, outcome.orders);
@@ -521,7 +531,7 @@ impl Bots {
         }
         if outcome.orders.iter().any(|order| matches!(order, Order::Notion(_))) {
             #[cfg(feature = "direct")]
-            self.change().notion_request.take();
+            self.change().chat(bot).notion_request.take();
             if self.now().current() != speaker.id {
                 return Ok(None);
             }
@@ -543,7 +553,7 @@ impl Bots {
             return Ok(None);
         }
         #[cfg(feature = "direct")]
-        self.dropped_notion();
+        self.dropped_notion(bot);
         #[cfg(feature = "direct")]
         if retry {
             return Ok(None);
@@ -563,11 +573,9 @@ impl Bots {
     /// Shows and speaks each sentence of the brain's reply as soon as it is written. `unasked` is for what the user didn't just
     /// ask about, and runs once they've been told.
     async fn say(
-        &self, aloud: bool, message: Option<&Message>, unasked: impl FnOnce(),
+        &self, speaker: &str, aloud: bool, message: Option<&Message>, unasked: impl FnOnce(),
         ask: impl AsyncFnOnce(mpsc::UnboundedSender<Event>) -> Result<Outcome>,
     ) -> Result<(Outcome, Input)> {
-        // The user may move on to another bot while this one answers.
-        let speaker = self.now().current().to_string();
         let (feed, mut events) = mpsc::unbounded_channel();
         let mut unasked = Some(unasked);
         let mut tell = || {
@@ -601,7 +609,7 @@ impl Bots {
                 if !matches!(event, Event::Following(..) | Event::CanSteer(_) | Event::Preview(_)) {
                     is_waiting = false;
                 }
-                if let Some(turn) = &mut self.state.borrow_mut().turn {
+                if let Some(turn) = &mut self.state.borrow_mut().chat(speaker).turn {
                     let was_typing = turn.is_typing;
                     match event {
                         Event::Preview(_) | Event::Sentence(_) => turn.is_typing = true,
@@ -617,7 +625,7 @@ impl Bots {
                         let card = question.and_then(|mut request| {
                             let asked = request.asked.pop()?;
                             Some(crate::view::ProviderQuestion {
-                                bot: speaker.clone(),
+                                bot: speaker.into(),
                                 request: request.request,
                                 id: asked.id,
                                 question: guccibot_core::question::Question {
@@ -631,69 +639,66 @@ impl Bots {
                             if aloud {
                                 self.say_aloud("I need your answer in GucciBot.");
                             }
-                            self.notice(&speaker, Attention::Question);
+                            self.notice(speaker, Attention::Question);
                         }
-                        self.change().view.provider_question = card;
+                        self.change().chat(speaker).provider_question = card;
                     }
                     Event::Following(thread, run) => {
-                        if let Some(turn) = &mut self.change().turn {
+                        if let Some(turn) = &mut self.change().chat(speaker).turn {
                             turn.following = Some((thread, run));
                         }
                     }
-                    Event::CanSteer(can) => self.change().view.can_steer = can,
+                    Event::CanSteer(can) => self.change().chat(speaker).can_steer = can,
                     Event::SteerQueued(id) => {
-                        let draft = &mut self.change().view.draft;
-                        draft.steering.take_if(|pending| pending.id() == id);
+                        self.change().chat(speaker).queue.steering.take_if(|pending| pending.id() == id);
                     }
                     Event::Steering(id) => {
-                        let draft = &mut self.change().view.draft;
-                        draft.steering = Some(Steering::Sending(id));
+                        self.change().chat(speaker).queue.steering = Some(Steering::Sending(id));
                     }
                     Event::SteerFailed(id, error) => {
-                        let draft = &mut self.change().view.draft;
-                        if draft.steering.take_if(|pending| pending.id() == id).is_some() {
-                            draft.remove_queued(&id);
-                            draft.problem = Some(format!("The message may have arrived. Check before sending it again. {error}"));
+                        let state = &mut *self.change();
+                        let queue = &mut state.chat(speaker).queue;
+                        if queue.steering.take_if(|pending| pending.id() == id).is_some() {
+                            queue.remove(&id);
+                            let problem = format!("The message may have arrived. Check before sending it again. {error}");
+                            state.tell_in_draft(speaker, Some(&problem));
                         }
                     }
                     Event::Steered(id, rows, input) => {
                         delivered = Input::Typed([delivered.images(), input.images()].concat());
                         let state = &mut *self.change();
-                        let draft = &mut state.view.draft;
-                        draft.steering = None;
-                        if let Some(item) = draft.remove_queued(&id) {
-                            state.finish_segment(answer.take(), &shown, &rows);
+                        let queue = &mut state.chat(speaker).queue;
+                        queue.steering = None;
+                        if let Some(item) = queue.remove(&id) {
+                            state.finish_segment(speaker, answer.take(), &shown, &rows);
                             shown = rows;
-                            state.add_line(Kind::User, item.text.trim(), item.images);
+                            state.add_line(speaker, Kind::User, item.text.trim(), item.images);
                         }
                     }
                     Event::Submitted => {
                         let Some(message) = message else { continue };
                         let state = &mut *self.change();
-                        state.add_line(Kind::User, &message.text, message.pictures.clone());
-                        if let Some(draft) = state.draft_of(&message.drafted_for)
-                            && draft.pending.take().is_none()
-                        {
-                            draft.clear();
-                        }
+                        state.add_line(speaker, Kind::User, &message.text, message.pictures.clone());
+                        state.arrived(&message.drafted_for);
                     }
                     Event::Sentence(sentence) if message.is_some() && sentence.starts_with(NOT_FOR_ME) => {
                         if message.is_some_and(Message::is_spoken) {
                             let state = &mut *self.change();
-                            let said = state.spoken;
-                            state.view.lines.retain(|line| Some(line.id) != said);
+                            let said = state.chat(speaker).spoken;
+                            state.take_line_back(speaker, said);
                         }
                         break;
                     }
                     Event::Preview(text) => {
                         let state = &mut *self.change();
                         if text.is_empty() {
-                            state.view.lines.retain(|line| Some(line.id) != answer);
-                            answer = None;
-                        } else if let Some(line) = state.view.lines.iter_mut().find(|line| Some(line.id) == answer) {
+                            state.take_line_back(speaker, answer.take());
+                        } else if let Some(lines) = state.open_lines(speaker)
+                            && let Some(line) = lines.iter_mut().find(|line| Some(line.id) == answer)
+                        {
                             line.text = text;
                         } else {
-                            answer = Some(state.add_line(Kind::Reply, &text, vec![]));
+                            answer = Some(state.add_line(speaker, Kind::Reply, &text, vec![]));
                         }
                     }
                     Event::Sentence(sentence) => {
@@ -705,7 +710,7 @@ impl Bots {
                     }
                     Event::Activity(steps) => {
                         let current = label(&steps);
-                        let announce = aloud && self.now().view.provider_question.is_none();
+                        let announce = aloud && self.change().chat(speaker).provider_question.is_none();
                         if announce && !warned && steps.iter().any(|step| step.status == Status::Failed) {
                             self.say_aloud("A tool failed. You can check the activity in chat.");
                             warned = true;
@@ -717,15 +722,15 @@ impl Bots {
                             announced = true;
                         }
                         let state = &mut *self.change();
-                        state.view.current_step = current;
-                        state.show_steps(&speaker, steps);
+                        state.chat(speaker).step = current;
+                        state.show_steps(speaker, steps);
                     }
                     Event::PassingOn => {}
                     Event::Asking => {
                         if aloud {
                             self.say_aloud("I need your OK in GucciBot's window before I can carry on.");
                         }
-                        self.notice(&speaker, Attention::Question);
+                        self.notice(speaker, Attention::Question);
                     }
                 }
             }
@@ -733,29 +738,24 @@ impl Bots {
         };
         let (outcome, (answer, shown, delivered)) = tokio::join!(ask(feed), show);
         {
-            let view = &mut self.change().view;
-            view.current_step = None;
-            view.provider_question = None;
-        }
-        if let Some(turn) = &mut self.change().turn {
-            turn.following = None;
-            turn.is_typing = false;
-        }
-        if message.is_some() {
-            let view = &mut self.change().view;
-            view.can_steer = false;
-            view.draft.finish_steering();
+            let state = &mut *self.change();
+            let chat = state.chat(speaker);
+            (chat.step, chat.provider_question) = (None, None);
+            if let Some(turn) = &mut chat.turn {
+                (turn.following, turn.is_typing) = (None, false);
+            }
+            if message.is_some() {
+                chat.can_steer = false;
+                state.finish_steering(speaker);
+            }
         }
         let outcome = outcome?;
         let wrote = !outcome.display.is_empty();
-        if self.now().current() == speaker {
-            let state = &mut *self.change();
-            state.finish_segment(answer, &shown, &outcome.display);
-        }
+        self.change().finish_segment(speaker, answer, &shown, &outcome.display);
         match outcome.ending {
             Ending::Finished | Ending::Working => {}
             Ending::Asking => {
-                self.change().view.draft.pause_queue();
+                self.change().pause_queue(speaker);
                 let request = "I need your answer in T3 Code before I can carry on.";
                 if aloud { self.say_aloud(request) } else { self.change().view.problem = Some(request.into()) }
             }
@@ -765,11 +765,11 @@ impl Bots {
             }
         }
         if outcome.ending == Ending::Asking {
-            self.notice(&speaker, Attention::Question);
+            self.notice(speaker, Attention::Question);
         } else if wrote {
-            self.notice(&speaker, Attention::Message);
+            self.notice(speaker, Attention::Message);
         }
-        self.save_reply(&speaker);
+        self.save_reply(speaker);
         tell();
         Ok((outcome, delivered))
     }
@@ -777,26 +777,26 @@ impl Bots {
     // MARK: Stopping
 
     pub(super) fn stop(self: &Rc<Self>) {
-        if self.now().brain.is_none() {
+        let bot = self.now().current().to_string();
+        if self.now().brain(&bot).is_none() {
             return;
         }
         #[cfg(feature = "direct")]
         {
             let state = self.now();
             if state.is_direct()
-                && let (Some(direct), Some(thread)) = (&state.direct, state.brain.as_ref().and_then(|brain| brain.thread()))
+                && let (Some(direct), Some(thread)) = (&state.direct, state.brain(&bot).and_then(|brain| brain.thread()))
             {
                 direct.interrupt(&thread.id);
             }
         }
-        let following = self.change().turn.as_mut().and_then(|turn| turn.following.take());
+        let following = self.change().chat(&bot).turn.as_mut().and_then(|turn| turn.following.take());
         if let Some((thread, run)) = following {
             let state = self.now();
             if !state.is_direct()
                 && let Some(connection) = state.connection()
             {
-                let this = self.clone();
-                let bot = state.current().to_string();
+                let (this, bot) = (self.clone(), bot.clone());
                 self.spawn(async move {
                     if connection.interrupt(&thread, &run).await.is_err() && this.now().current() == bot {
                         this.change().view.problem =
@@ -808,12 +808,13 @@ impl Bots {
         // They asked for quiet and can read it, so don't start over.
         self.told_everything();
         self.cut_in(false);
-        self.save_reply(self.now().current());
+        self.save_reply(&bot);
         {
             // Whatever comes next is a new thought.
             let state = &mut *self.state.borrow_mut();
-            if state.interruption == Some(Interruption::StillTalking) {
-                state.interruption = Some(Interruption::TalkedOver { heard: String::new() });
+            let chat = state.chat(&bot);
+            if chat.interruption == Some(Interruption::StillTalking) {
+                chat.interruption = Some(Interruption::TalkedOver { heard: String::new() });
             }
         }
         self.settle();
@@ -823,12 +824,15 @@ impl Bots {
         if self.now().view.is_dictating() {
             self.discard_dictation();
         }
-        self.stop_turn();
+        let bot = self.now().current().to_string();
+        self.stop_doing();
+        self.stop_turn(&bot);
         {
             let state = &mut *self.change();
-            state.view.provider_question = None;
-            if state.view.current_step.take().is_some()
-                && let Some(steps) = state.view.lines.iter_mut().rev().find_map(|line| match &mut line.kind {
+            let chat = state.chat(&bot);
+            chat.provider_question = None;
+            if chat.step.take().is_some()
+                && let Some(steps) = chat.lines.iter_mut().flatten().rev().find_map(|line| match &mut line.kind {
                     Kind::Activity(steps) => Some(steps),
                     _ => None,
                 })
@@ -854,8 +858,8 @@ impl Bots {
         }
         let state = &mut *self.change();
         state.view.is_hearing_speech = false;
-        state.view.can_steer = false;
-        state.view.draft.pause_queue();
+        state.chat(&bot).can_steer = false;
+        state.pause_queue(&bot);
         state.all_drafts().for_each(|draft| draft.is_sending = false);
     }
 
@@ -871,13 +875,13 @@ impl Bots {
 
     /// Nothing is going on: wait for the user, or bring up what has been waiting for them.
     pub(super) fn settle(self: &Rc<Self>) {
+        let bot = self.now().current().to_string();
         self.pass_on_news();
         {
             let state = &mut *self.change();
             state.view.is_hearing_speech = false;
             state.rests();
-            let current = state.current().to_string();
-            state.show_progress_of(&current);
+            state.show_progress_of(&bot);
         }
         let glanced = {
             let view = &mut self.change().view;
@@ -892,7 +896,7 @@ impl Bots {
         }
         // Anything else said now could make their yes mean something else.
         if self.now().asked.is_some() {
-            self.change().view.draft.pause_queue();
+            self.change().pause_queue(&bot);
             return self.wait_for_answer();
         }
         let next = self.change().put_through.take();
@@ -903,11 +907,12 @@ impl Bots {
         }
         let (can_retry, has_answer, has_news) = {
             let state = self.now();
-            let is_failed = |order: &Undelivered| order.to == state.current() && order.can_retry;
+            let is_failed = |order: &Undelivered| order.to == bot && order.can_retry;
+            let has_retried = state.chats.get(&bot).is_some_and(|chat| chat.has_retried);
             (
-                !state.has_retried && state.undelivered.iter().any(is_failed),
-                state.answers.waiting().iter().any(|answer| answer.to == state.current()),
-                state.news_for(state.current()).is_some(),
+                !has_retried && state.undelivered.iter().any(is_failed),
+                state.answers.waiting().iter().any(|answer| answer.to == bot),
+                state.news_for(&bot).is_some(),
             )
         };
         if can_retry {
@@ -943,8 +948,8 @@ impl Bots {
 
     /// Says something in the app's own words, such as the question whether to delete these bots.
     pub(super) fn ask_about(&self, asked: Asked, sentences: &[String], aloud: bool) {
+        self.change().add_line(asked.speaker(), Kind::Reply, &sentences.join(" "), vec![]);
         self.set_asked(Some(asked));
-        self.change().add_line(Kind::Reply, &sentences.join(" "), vec![]);
         if aloud {
             self.change().does(Doing::Speaking);
             sentences.iter().for_each(|sentence| self.say_aloud(sentence));
@@ -1003,7 +1008,7 @@ impl Bots {
                     self.change().view.problem = Some(why);
                 } else {
                     let message = proposal.saved(&self.now());
-                    self.change().add_line(Kind::Reply, &message, vec![]);
+                    self.change().add_line(&proposal.speaker, Kind::Reply, &message, vec![]);
                 }
                 None
             }
@@ -1033,19 +1038,20 @@ impl Bots {
         if answer == deletion::Answer::Other {
             return false;
         }
+        let bot = asked.speaker().to_string();
         let aloud = {
             let state = &mut *self.change();
-            state.works(Work::Thinking);
+            state.works(&bot, Work::Thinking);
             state.view.problem = None;
-            let line = state.add_line(Kind::User, &message.text, vec![]);
+            let line = state.add_line(&bot, Kind::User, &message.text, vec![]);
             if message.is_spoken() {
-                state.spoken = Some(line);
+                state.chat(&bot).spoken = Some(line);
             } else {
                 state.view.draft.clear();
             }
             state.view.is_hands_free
         };
-        self.start_turn(async move |this| {
+        self.start_turn(&bot, async move |this| {
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();
             }
@@ -1074,9 +1080,9 @@ impl Bots {
         let Some(asking) = asking else { return false };
         {
             let state = &mut *self.change();
-            let line = state.add_line(Kind::User, &message.text, vec![]);
+            let line = state.add_line(&asking.bot, Kind::User, &message.text, vec![]);
             if message.is_spoken() {
-                state.spoken = Some(line);
+                state.chat(&asking.bot).spoken = Some(line);
             } else {
                 state.view.draft.clear();
             }
@@ -1096,7 +1102,7 @@ impl Bots {
         let Some(asked @ (Asked::Rules(_) | Asked::Skill(_))) = self.now().asked.clone() else { return };
         self.set_asked(None);
         if is_yes {
-            self.change().add_line(Kind::Reply, &asked.reply(true), vec![]);
+            self.change().add_line(asked.speaker(), Kind::Reply, &asked.reply(true), vec![]);
             if let Some((id, _)) = self.grant(&asked) {
                 self.tell_rules(&id);
                 return;
@@ -1104,7 +1110,7 @@ impl Bots {
         } else {
             let reply =
                 if matches!(asked, Asked::Skill(_)) { "Okay, no changes." } else { "Okay, I'll leave my rules as they are." };
-            self.change().add_line(Kind::Reply, reply, vec![]);
+            self.change().add_line(asked.speaker(), Kind::Reply, reply, vec![]);
             self.report(&asked, "The user said no.");
         }
         self.speak_up_when_quiet();
@@ -1129,17 +1135,17 @@ impl Bots {
     fn announce(self: &Rc<Self>) {
         let current = self.now().current().to_string();
         let item = self.now().news_for(&current).cloned();
-        let Some((brain, item)) = self.now().brain.clone().zip(item) else { return };
-        self.change().works(Work::Thinking);
+        let Some((brain, item)) = self.now().brain(&current).cloned().zip(item) else { return };
+        self.change().works(&current, Work::Thinking);
         self.notice(&current, if item.needs_answer { Attention::Question } else { Attention::Finished });
-        self.start_turn(async move |this| {
+        self.start_turn(&current.clone(), async move |this| {
             let aloud = {
                 let state = this.now();
                 state.view.speaks_up && state.view.is_hands_free && state.mouth.is_ok()
             };
             let written = || this.state.borrow_mut().news.written(aloud, |news| *news == item);
             let ask = async |events| this.deliver(&current, Ok(brain.clone()), item.clone(), Some(events)).await;
-            let said = this.say(aloud, None, written, ask).await;
+            let said = this.say(&current, aloud, None, written, ask).await;
             this.remember_told_rules(&current, &brain);
             let (outcome, _) = said?;
             this.save();
@@ -1155,18 +1161,18 @@ impl Bots {
         let (speaker, brain, answer) = {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == state.current());
-            let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
+            let Some((brain, answer)) = state.brain(state.current()).cloned().zip(answer) else { return };
             (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard))
         };
-        self.change().works(Work::Thinking);
-        self.start_turn(async move |this| {
+        self.change().works(&speaker, Work::Thinking);
+        self.start_turn(&speaker.clone(), async move |this| {
             let (text, from, heard) = answer;
             let aloud = this.now().view.is_hands_free;
             let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
             let ask = async |events: mpsc::UnboundedSender<Event>| {
                 brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
             };
-            let said = this.say(aloud, None, written, ask).await;
+            let said = this.say(&speaker, aloud, None, written, ask).await;
             this.remember_told_rules(&speaker, &brain);
             match said {
                 Ok((outcome, _)) => {
@@ -1189,19 +1195,19 @@ impl Bots {
     fn retry(self: &Rc<Self>) {
         let (speaker, brain, failed) = {
             let state = &mut *self.change();
-            let Some(brain) = state.brain.clone() else { return };
             let speaker = state.current().to_string();
+            let Some(brain) = state.brain(&speaker).cloned() else { return };
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker && order.can_retry);
             let failed: Vec<_> = failed.collect();
-            state.has_retried = true;
-            state.works(Work::Thinking);
+            state.chat(&speaker).has_retried = true;
+            state.works(&speaker, Work::Thinking);
             (speaker, brain, failed)
         };
-        self.start_turn(async move |this| {
+        self.start_turn(&speaker.clone(), async move |this| {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
             let aloud = this.now().view.is_hands_free;
-            let said = this.say(aloud, None, || (), ask).await;
+            let said = this.say(&speaker, aloud, None, || (), ask).await;
             this.remember_told_rules(&speaker, &brain);
             let (outcome, _) = said?;
             // It's still the same request, so images go with whatever it sends now.

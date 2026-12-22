@@ -494,15 +494,15 @@ impl Bots {
         let bot = {
             let state = &mut *self.change();
             state.brains.remove(&id);
-            state.pages.remove(&id);
+            state.chat(&id).pages = Default::default();
             self.setup.forget_page(&id);
             state.looks.remove(&id);
-            let is_current = state.current() == id && state.brain.is_some();
-            state.view.roster.get(&id).cloned().filter(|_| is_current)
+            let is_open = state.brain(&id).is_some();
+            state.view.roster.get(&id).cloned().filter(|_| is_open)
         };
         let Some(bot) = bot else { return };
         let Ok(brain) = self.brain_of(&bot) else { return };
-        self.change().brain = Some(brain.clone());
+        self.change().chat(&id).brain = Some(brain.clone());
         // A reply under way finishes with the old one. Otherwise the user sees the conversation it moved to.
         if self.is_quiet() {
             let this = self.clone();

@@ -54,7 +54,7 @@ impl Bots {
             return None;
         }
         let bot = state.view.roster.get(id)?;
-        let brain = state.brain.clone()?;
+        let brain = state.brain(id).cloned()?;
         if bot.thread.is_none() && brain.thread().is_none() {
             return None;
         }
@@ -64,10 +64,10 @@ impl Bots {
     pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
         let Some(brain) = self.rules_target(id) else { return };
         self.interrupt();
-        self.change().works(Work::Thinking);
-        let id = id.to_string();
-        self.start_turn(async move |this| {
-            this.sync_rules_now(&id, &brain).await?;
+        self.change().works(id, Work::Thinking);
+        let bot = id.to_string();
+        self.start_turn(id, async move |this| {
+            this.sync_rules_now(&bot, &brain).await?;
             this.settle();
             Ok(())
         });

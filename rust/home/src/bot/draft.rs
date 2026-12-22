@@ -8,7 +8,7 @@ use guccibot_core::{
 };
 
 use super::{Attachment, Bots, elsewhere};
-use crate::view::{Draft, Queued, Steering};
+use crate::view::Draft;
 
 impl Draft {
     pub(super) fn is_empty(&self) -> bool {
@@ -26,48 +26,24 @@ impl Draft {
         self.is_sending = false;
         self.revision += 1;
     }
-
-    pub(super) fn finish_steering(&mut self) {
-        if let Some(Steering::Sending(id)) = self.steering.take() {
-            self.remove_queued(&id);
-            self.problem = Some("The message may have arrived. Check the conversation before sending it again.".into());
-        }
-    }
-
-    pub(super) fn pause_queue(&mut self) {
-        self.finish_steering();
-        if let Some(message) = self.pending.take() {
-            self.queued.insert(0, message);
-        }
-        self.is_paused = !self.queued.is_empty();
-    }
-
-    pub(super) fn remove_queued(&mut self, id: &str) -> Option<Queued> {
-        if self.steering.as_ref().is_some_and(|steer| steer.id() == id) {
-            return None;
-        }
-        let index = self.queued.iter().position(|message| message.id == id)?;
-        let message = self.queued.remove(index);
-        if self.queued.is_empty() {
-            self.is_paused = false;
-        }
-        Some(message)
-    }
 }
 
 impl Bots {
     pub(super) fn edit_queued(&self, id: &str) {
-        let view = &mut self.change().view;
-        let draft = &mut view.draft;
-        if view.glance.is_some() || !draft.is_empty() || draft.is_importing || draft.is_sending || draft.dictation.is_some() {
+        let state = &mut *self.change();
+        let draft = &state.view.draft;
+        let is_busy = draft.is_importing || draft.is_sending || draft.dictation.is_some();
+        if state.view.glance.is_some() || !draft.is_empty() || is_busy {
             return;
         }
-        if let Some(message) = draft.remove_queued(id) {
+        let current = state.current().to_string();
+        if let Some(message) = state.chat(&current).queue.remove(id) {
+            let draft = &mut state.view.draft;
             draft.text = message.text;
             draft.images = message.images;
             draft.problem = None;
             draft.revision += 1;
-            view.contact = message.contact;
+            state.view.contact = message.contact;
         }
     }
 

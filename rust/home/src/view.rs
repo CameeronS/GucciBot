@@ -1,7 +1,7 @@
 //! What the screens show and what the user can do on them. The screens only draw a `View` and send `Act`s
 //! back, so everything the app knows lives in Rust.
 
-use std::{collections::BTreeMap, mem};
+use std::collections::BTreeMap;
 
 #[cfg(feature = "direct")]
 use crate::mail::{Access, Appointment, Both, Heading, Service};
@@ -194,9 +194,6 @@ pub struct Draft {
     pub queued: Vec<Queued>,
     pub is_paused: bool,
     pub steering: Option<Steering>,
-    /// Held until the thread accepts it, so a failed send can put it back.
-    #[serde(skip)]
-    pub pending: Option<Queued>,
 }
 
 /// A rule or skill waiting for the user’s approval.
@@ -601,20 +598,6 @@ pub struct View {
     pub is_looking: bool,
 }
 
-/// The lines of a chat that was read again, where the ones the page has already keep their ids. With new ones it would
-/// build the whole chat anew.
-fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
-    let mut before = &before[..];
-    for line in &mut now {
-        let is_same = |old: &Line| (&old.kind, &old.text, &old.images) == (&line.kind, &line.text, &line.images);
-        if let Some(at) = before.iter().position(is_same) {
-            line.id = before[at].id;
-            before = &before[at + 1..];
-        }
-    }
-    now
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Earlier {
@@ -624,11 +607,11 @@ pub enum Earlier {
 }
 
 impl View {
-    pub fn lines_for(&mut self, id: &str) -> Option<&mut Vec<Line>> {
+    /// The lines of the chat the window shows, once they're known.
+    pub fn shown_lines(&mut self) -> Option<&mut Vec<Line>> {
         match &mut self.glance {
-            Some(glance) if glance.bot == id => glance.lines.as_mut(),
-            _ if self.roster.current().id == id => Some(&mut self.lines),
-            _ => None,
+            Some(glance) if self.roster.get(&glance.bot).is_some() => glance.lines.as_mut(),
+            _ => Some(&mut self.lines),
         }
     }
 
@@ -738,14 +721,6 @@ impl View {
             && matches!(self.turn_of(self.roster.current()), Some(Activity::Working | Activity::Typing))
     }
 
-    /// Whether the window shows this bot's chat without a turn of the chat's own in it.
-    pub fn shows_at_rest(&self, bot: &str) -> bool {
-        match &self.glance {
-            Some(glance) if glance.bot == bot => true,
-            _ => self.roster.current().id == bot && matches!(self.phase, Phase::Opening | Phase::Ready | Phase::Listening),
-        }
-    }
-
     fn is_waiting(&self, bot: &Profile) -> bool {
         if self.activity_of(bot) == Some(Activity::Waiting) {
             return true;
@@ -755,18 +730,6 @@ impl View {
             return true;
         }
         false
-    }
-
-    /// Puts a bot's conversation in the window, unless the user has moved on to another one.
-    pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
-        match &mut self.glance {
-            Some(glance) if glance.bot == bot => {
-                let before = glance.lines.take().unwrap_or_default();
-                glance.lines = Some(kept(before, lines));
-            }
-            _ if self.roster.current().id == bot => self.lines = kept(mem::take(&mut self.lines), lines),
-            _ => {}
-        }
     }
 
     /// How fast this bot talks: at its own speed, or everyone's.
@@ -1678,29 +1641,6 @@ mod tests {
         let coach = roster.add("Coach", "", None, &[]).id.clone();
         let view = View::new(roster);
         (view.roster.current().id.clone(), chef, coach, view)
-    }
-
-    fn line(id: u64, text: &str, images: &[&str]) -> Line {
-        let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
-        let (kind, image_count) = (guccibot_core::brain::Kind::User, images.len());
-        Line { created_at: None, id, kind, text: text.into(), images, image_count }
-    }
-
-    #[test]
-    fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
-        let (max, chef, _, mut view) = three();
-        let again = || vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
-        let shown = |lines: &[Line]| lines.iter().map(|it| it.id).collect::<Vec<_>>();
-        let before = [line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
-        let kept = [2, 3, 4, 10];
-        view.show_lines(&max, before.to_vec());
-        view.show_lines(&max, again());
-        assert_eq!(shown(&view.lines), kept);
-
-        view.glance = Some(Glance { bot: chef.clone(), lines: None });
-        view.show_lines(&chef, before.to_vec());
-        view.show_lines(&chef, again());
-        assert_eq!(shown(view.glance.unwrap().lines.as_ref().unwrap()), kept);
     }
 
     /// What the page shows for each bot, in order.

@@ -41,7 +41,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Bots, Change, Start, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
+use super::{Bots, Change, Start, State, chat::Chat, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
 use crate::view::{Activity, Approval, Attention, Phase, Runner, Standing};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -248,16 +248,17 @@ impl Bots {
         {
             let state = &mut *self.change();
             (state.view.is_hands_free, state.view.is_muted, state.view.is_connected) = (false, false, false);
-            (state.view.contact, state.view.contacts, state.view.lines, state.view.glance) = (None, vec![], vec![], None);
+            (state.view.contact, state.view.contacts, state.view.glance) = (None, vec![], None);
             state.view.problem = None;
             state.view.attention.clear();
             state.drafts.values_mut().for_each(|(_, contact)| *contact = None);
-            (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
-            (state.interruption, state.put_through) = (None, None);
+            (state.client, state.overview, state.watcher, state.put_through) = (None, None, None, None);
+            state.chats.values_mut().for_each(Chat::close);
+            let current = state.current().to_string();
+            state.chat(&current).lines = Some(vec![]);
             state.brains.clear();
             state.progress.clear();
             state.view.steps.clear();
-            state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
             state.view.question = None;

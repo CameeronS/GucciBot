@@ -60,28 +60,29 @@ impl Bots {
         self.now().notion_model(bot).is_some_and(|model| model.provider == provider)
     }
 
-    fn keep_notion_for_retry(&self) -> bool {
-        let mut state = self.state.borrow_mut();
-        let Some(Request::Pending(ask)) = &state.notion_request else { return false };
-        state.notion_request = Some(Request::Dropped(ask.clone()));
+    fn keep_notion_for_retry(&self, bot: &str) -> bool {
+        let state = &mut *self.state.borrow_mut();
+        let Some(request) = state.chats.get_mut(bot).and_then(|chat| chat.notion_request.as_mut()) else { return false };
+        let Request::Pending(ask) = request else { return false };
+        *request = Request::Dropped(ask.clone());
         true
     }
 
-    pub(super) fn dropped_notion(&self) {
-        if self.keep_notion_for_retry() {
+    pub(super) fn dropped_notion(&self, bot: &str) {
+        if self.keep_notion_for_retry(bot) {
             let notice = format!("Notion request stopped before it was sent. {RETRY}");
-            self.change().add_line(Kind::Found, &notice, vec![]);
+            self.change().add_line(bot, Kind::Found, &notice, vec![]);
         }
     }
 
-    fn notion_ask_with_context(&self, ask: &str) -> String {
+    fn notion_ask_with_context(&self, bot: &str, ask: &str) -> String {
         const MAX_LINES: usize = 4;
         const MAX_CHARS: usize = 12_000;
         let state = self.now();
         let trimmed_ask = ask.trim();
         let mut selected: Vec<(&'static str, &str)> = Vec::new();
         let mut total_chars = 0usize;
-        for line in state.view.lines.iter().rev() {
+        for line in state.lines(bot).iter().rev() {
             if selected.len() >= MAX_LINES {
                 break;
             }
@@ -132,16 +133,16 @@ impl Bots {
             self.notion_answer(bot, "Approve or cancel the pending Notion change before asking again.", aloud);
             return;
         }
-        self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
-        self.change().works(Work::Thinking);
-        let planner_ask = self.notion_ask_with_context(ask);
+        self.change().chat(bot).notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
+        self.change().works(bot, Work::Thinking);
+        let planner_ask = self.notion_ask_with_context(bot, ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;
             let proposal = Proposal::prepare(&self.setup.notion, bot, &planner_ask, &reader).await?;
             if !self.notion_current(bot, proposal.provider) {
                 return Err(CHANGED.into());
             }
-            self.change().notion_request = None;
+            self.change().chat(bot).notion_request = None;
             if proposal.is_write() {
                 self.change().view.notion = Some(proposal);
                 self.notice(bot, Attention::Question);
@@ -150,7 +151,7 @@ impl Bots {
             proposal.execute(&self.setup.notion, &reader, || self.notion_current(bot, reader.provider())).await
         };
         let answer = match run.await {
-            Err(why) if self.keep_notion_for_retry() => format!("{why} {RETRY}"),
+            Err(why) if self.keep_notion_for_retry(bot) => format!("{why} {RETRY}"),
             Ok(answer) | Err(answer) => answer,
         };
         self.notion_answer(bot, &answer, aloud);
@@ -191,7 +192,7 @@ impl Bots {
         if self.now().current() != bot {
             return;
         }
-        self.change().add_line(Kind::Found, words, vec![]);
+        self.change().add_line(bot, Kind::Found, words, vec![]);
         if aloud && self.now().view.is_hands_free {
             self.say_private(words);
         }

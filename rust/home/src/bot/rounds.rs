@@ -288,7 +288,7 @@ impl Bots {
             text
         };
         self.change().does(Doing::Speaking);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();
             }

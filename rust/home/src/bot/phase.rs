@@ -20,6 +20,8 @@ pub(super) enum Start {
 pub(super) enum Work {
     /// Such as starting over. Nobody can talk to it meanwhile.
     Loading(String),
+    /// Its chat is being read. Everything else goes on as usual.
+    Opening,
     Thinking,
 }
 
@@ -28,8 +30,6 @@ pub(super) enum Work {
 pub(super) enum Doing {
     /// Getting its voice or ears.
     Loading(String),
-    /// Reading the chat. Everything else goes on as usual.
-    Opening,
     /// For the bot, with the hotkey. A call only listens.
     Recording,
     /// Turning the recording into words.
@@ -42,12 +42,18 @@ pub(super) enum Doing {
 
 impl State {
     pub(super) fn starts(&mut self, start: Start) {
-        (self.start, self.work, self.doing, self.is_on_the_line) = (start, None, None, false);
+        self.chats.values_mut().for_each(|chat| chat.work = None);
+        (self.start, self.doing, self.is_on_the_line) = (start, None, false);
         self.see_phase();
     }
 
-    pub(super) fn works(&mut self, work: Work) {
-        (self.work, self.doing) = (Some(work), None);
+    pub(super) fn is_up(&self) -> bool {
+        self.start == Start::Done
+    }
+
+    pub(super) fn works(&mut self, bot: &str, work: Work) {
+        self.chat(bot).work = Some(work);
+        self.doing = None;
         self.see_phase();
     }
 
@@ -58,12 +64,18 @@ impl State {
 
     /// Nothing is going on, apart from a call.
     pub(super) fn rests(&mut self) {
-        (self.work, self.doing, self.is_on_the_line) = (None, None, self.call.is_some());
+        let current = self.current().to_string();
+        self.chat(&current).work = None;
+        (self.doing, self.is_on_the_line) = (None, self.call.is_some());
         self.see_phase();
     }
 
+    pub(super) fn work_of(&self, bot: &str) -> Option<&Work> {
+        self.chats.get(bot)?.work.as_ref()
+    }
+
     fn see_phase(&mut self) {
-        self.view.phase = seen(&self.start, self.work.as_ref(), self.doing.as_ref(), self.is_on_the_line);
+        self.view.phase = seen(&self.start, self.work_of(self.current()), self.doing.as_ref(), self.is_on_the_line);
     }
 }
 
@@ -73,13 +85,13 @@ fn seen(start: &Start, work: Option<&Work>, doing: Option<&Doing>, is_on_the_lin
         (Start::Choosing, ..) => Phase::Choosing,
         // The device gets its voice while the home starts, and that takes longest.
         (_, Some(Doing::Loading(what)), _) | (Start::Loading(what), ..) => Phase::Loading(what.clone()),
-        (Start::Done, Some(Doing::Opening), _) => Phase::Opening,
         (Start::Done, Some(Doing::Recording), _) => Phase::Listening,
         (Start::Done, Some(Doing::Dictating), _) => Phase::Dictating,
         (Start::Done, Some(Doing::Transcribing), _) => Phase::Transcribing,
         (Start::Done, Some(Doing::Speaking), _) => Phase::Speaking,
         (Start::Done, Some(Doing::MakingOut), _) | (Start::Done, None, Some(Work::Thinking)) => Phase::Thinking,
         (Start::Done, None, Some(Work::Loading(what))) => Phase::Loading(what.clone()),
+        (Start::Done, None, Some(Work::Opening)) => Phase::Opening,
         (Start::Done, None, None) if is_on_the_line => Phase::Listening,
         (Start::Done, None, None) => Phase::Ready,
     }
@@ -103,9 +115,9 @@ mod tests {
         assert_eq!(done(None, None, false), Phase::Ready);
         assert_eq!(done(None, None, true), Phase::Listening);
         assert_eq!(done(Some(&Work::Thinking), None, true), Phase::Thinking);
-        // The bot goes on with its turn while it says the first sentences, or while someone opens its chat.
+        // The bot goes on with its turn while it says the first sentences.
         assert_eq!(done(Some(&Work::Thinking), Some(&Doing::Speaking), true), Phase::Speaking);
-        assert_eq!(done(Some(&Work::Thinking), Some(&Doing::Opening), false), Phase::Opening);
+        assert_eq!(done(Some(&Work::Opening), None, true), Phase::Opening);
         assert_eq!(done(None, Some(&Doing::MakingOut), false), Phase::Thinking);
     }
 }

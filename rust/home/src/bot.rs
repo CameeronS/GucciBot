@@ -6,6 +6,7 @@
 mod answering;
 mod archive;
 mod bots;
+mod chat;
 #[cfg(feature = "direct")]
 mod direct;
 mod draft;
@@ -42,7 +43,7 @@ mod tests;
 pub use skills::Connections;
 
 use std::{
-    cell::{Cell, Ref, RefCell, RefMut},
+    cell::{Ref, RefCell, RefMut},
     collections::{BTreeMap, HashMap},
     mem,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -56,7 +57,7 @@ use std::{
 use futures_util::FutureExt;
 use guccibot_core::{
     Error, Result,
-    brain::{self, Brain, Heard, Interruption},
+    brain::{self, Brain, Heard},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::T3Client,
@@ -91,6 +92,7 @@ pub(crate) use self::settings::write_whole;
 use self::{
     answering::Asked,
     bots::tidy,
+    chat::{Chat, Turn},
     listening::Microphone,
     mouth::Mouth,
     ordering::Undelivered,
@@ -353,7 +355,7 @@ impl Bot {
             #[cfg(feature = "direct")]
             state.restore_mail(saved.gmail.unwrap_or_default(), saved.outlook.unwrap_or_default(), &setup.microsoft);
             let current = state.view.roster.current().clone();
-            state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
+            state.chat(&current.id).lines = Some(state.saved_lines(&setup, &current).unwrap_or_default());
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
             let bots = Rc::new(Bots {
                 microphone: Microphone::new(setup.senses.line.clone()),
@@ -505,20 +507,11 @@ struct Answer {
     heard: Heard,
 }
 
-/// What the bot is doing for the user right now.
-#[derive(Clone)]
-struct Turn {
-    following: Option<(guccibot_core::orders::ThreadRef, String)>,
-    steer: Option<mpsc::UnboundedSender<brain::Steer>>,
-    is_typing: bool,
-    task: AbortHandle,
-    is_stopped: Rc<Cell<bool>>,
-}
-
 struct State {
-    pages: HashMap<String, history::Pages>,
-    /// What the screens show. The draft in it is the current bot's.
+    /// What the screens show, apart from the chats. The draft in it is the current bot's.
     view: View,
+    /// The bots' conversations, by bot.
+    chats: HashMap<String, Chat>,
     /// The other bots' unsent messages, and the threads they're for.
     drafts: HashMap<String, (Draft, Option<Contact>)>,
     shortcut: String,
@@ -549,8 +542,6 @@ struct State {
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
     brains: HashMap<String, Brain>,
-    /// The current bot's, once the app has started.
-    brain: Option<Brain>,
     /// Or why there's none. The same goes for the mouth.
     ears: Result<Arc<dyn Ears>>,
     mouth: Result<Rc<Mouth>>,
@@ -597,40 +588,32 @@ struct State {
     undelivered: Vec<Undelivered>,
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
-    /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't go
-    /// round in circles. After that it hears what failed along with the user's next words.
-    has_retried: bool,
     /// What the app has asked the user to say yes to.
     asked: Option<Asked>,
     waiting_for_answer: Option<AbortHandle>,
-    turn: Option<Turn>,
-    /// These three and the call make up the phase. See `phase`.
+    /// These two, the bot's work and the call make up the phase. See `phase`.
     start: Start,
-    work: Option<Work>,
     doing: Option<Doing>,
+    /// What the user records or listens to. A turn is its bot's.
+    task: Option<AbortHandle>,
     /// Listens for as long as a call goes on, alongside every reply.
     call: Option<AbortHandle>,
     /// Whether that has the microphone, so they can start talking.
     is_on_the_line: bool,
-    interruption: Option<Interruption>,
     #[cfg(feature = "direct")]
     writing_notion: bool,
-    #[cfg(feature = "direct")]
-    notion_request: Option<notion::Request>,
     /// When the user last picked whom they talk to.
     last_passed_on: Timestamp,
     last_line: u64,
     /// How many chats were read to open them.
     recalls: usize,
-    /// The last line that the user said rather than typed.
-    spoken: Option<u64>,
 }
 
 impl State {
     fn new(view: View) -> Self {
         Self {
             view,
-            pages: HashMap::new(),
+            chats: HashMap::new(),
             drafts: HashMap::new(),
             shortcut: String::new(),
             watches: None,
@@ -654,7 +637,6 @@ impl State {
             skills: Default::default(),
             models: vec![],
             brains: HashMap::new(),
-            brain: None,
             ears: Err(Error::new(NOT_READY)),
             mouth: Err(Error::new(NOT_READY)),
             looks: HashMap::new(),
@@ -682,24 +664,18 @@ impl State {
             conversations: BTreeMap::new(),
             undelivered: vec![],
             restarts: HashMap::new(),
-            has_retried: false,
             asked: None,
             waiting_for_answer: None,
-            turn: None,
             start: Start::Loading("Starting up…".into()),
-            work: None,
             doing: None,
+            task: None,
             call: None,
             is_on_the_line: false,
-            interruption: None,
             #[cfg(feature = "direct")]
             writing_notion: false,
-            #[cfg(feature = "direct")]
-            notion_request: None,
             last_passed_on: Timestamp::MIN,
             last_line: 0,
             recalls: 0,
-            spoken: None,
         }
     }
 
@@ -742,10 +718,12 @@ impl State {
     }
 
     /// Returns the new line's id.
-    fn add_line(&mut self, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
+    fn add_line(&mut self, bot: &str, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
         let line = self.new_line(kind, text, images);
         let id = line.id;
-        self.view.lines.push(line);
+        if let Some(lines) = self.open_lines(bot) {
+            lines.push(line);
+        }
         id
     }
 
@@ -877,34 +855,8 @@ impl Bots {
     async fn publish(&self) {
         loop {
             self.changed.notified().await;
-            let view = {
-                let mut state = self.state.borrow_mut();
-                let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
-                let glanced = state.view.glance.iter().flat_map(|glance| &glance.lines).flatten();
-                let unsent = drafts.flat_map(|draft| {
-                    let queued = draft.queued.iter().chain(&draft.pending).map(|message| &message.images);
-                    std::iter::once(&draft.images).chain(queued)
-                });
-                let pictures = state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(unsent);
-                let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
-                self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
-                let mut view = state.view.clone();
-                for id in state.hearing.keys().chain(state.followed.keys()).filter(|id| state.is_followed(id)) {
-                    view.activity.entry(id.clone()).or_insert(Activity::Working);
-                }
-                if state.turn.as_ref().is_some_and(|turn| turn.is_typing && !turn.is_stopped.get()) {
-                    let activity = view.activity.entry(state.current().into()).or_insert(Activity::Typing);
-                    *activity = (*activity).max(Activity::Typing);
-                }
-                if let Some(asked) = &state.asked {
-                    view.activity.insert(asked.speaker().into(), Activity::Waiting);
-                }
-                state.show_reports(&self.setup, &mut view);
-                view.earlier = state.earlier();
-                view.remote_bots =
-                    view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
-                view
-            };
+            self.forget_pictures();
+            let view = self.draw();
             let before = mem::replace(&mut *self.shown.view.lock().unwrap(), view.clone());
             if view == before {
                 continue;
@@ -913,6 +865,37 @@ impl Bots {
             (self.tell)(Change::View(Box::new(view)));
             sleep(FRAME).await;
         }
+    }
+
+    /// What the screens should show now.
+    fn draw(&self) -> View {
+        let state = &mut *self.state.borrow_mut();
+        let mut view = state.view.clone();
+        state.show_chats(&mut view);
+        for id in state.hearing.keys().chain(state.followed.keys()).filter(|id| state.is_followed(id)) {
+            view.activity.entry(id.clone()).or_insert(Activity::Working);
+        }
+        if state.chats.get(state.current()).is_some_and(Chat::is_typing) {
+            let activity = view.activity.entry(state.current().into()).or_insert(Activity::Typing);
+            *activity = (*activity).max(Activity::Typing);
+        }
+        if let Some(asked) = &state.asked {
+            view.activity.insert(asked.speaker().into(), Activity::Waiting);
+        }
+        state.show_reports(&self.setup, &mut view);
+        view.earlier = state.earlier();
+        let bots = view.roster.bots().iter().filter(|bot| state.ledger.home(&bot.id).is_some());
+        view.remote_bots = bots.map(|bot| bot.id.clone()).collect();
+        view
+    }
+
+    /// Lets go of the pictures that are in no message or draft any more.
+    fn forget_pictures(&self) {
+        let state = self.now();
+        let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
+        let pictures = state.chats.values().flat_map(Chat::pictures).chain(drafts.flat_map(|draft| &draft.images));
+        let used: Vec<_> = pictures.map(|picture| picture.id.as_str()).collect();
+        self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
     }
 
     // MARK: Tasks
@@ -939,40 +922,59 @@ impl Bots {
     }
 
     /// Has the bot do this until it's done or the user cuts in.
-    fn start_turn(self: &Rc<Self>, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) {
+    fn start_turn(self: &Rc<Self>, bot: &str, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) {
+        let task = self.attempt(work);
+        self.change().chat(bot).turn = Some(Turn::new(task));
+    }
+
+    fn stop_turn(&self, bot: &str) {
+        #[cfg(feature = "direct")]
+        self.dropped_notion(bot);
+        if let Some(turn) = self.now().chats.get(bot).and_then(|chat| chat.turn.as_ref()) {
+            turn.stop();
+        }
+    }
+
+    /// Lets the user record or listen to something, without the bot.
+    fn start_doing(self: &Rc<Self>, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) {
+        let task = self.attempt(work);
+        self.change().task = Some(task);
+    }
+
+    fn stop_doing(&self) {
+        if let Some(task) = &self.now().task {
+            task.abort();
+        }
+    }
+
+    fn attempt(self: &Rc<Self>, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) -> AbortHandle {
         let this = self.clone();
-        let task = self.spawn(async move {
+        self.spawn(async move {
             if let Err(error) = work(&this).await {
                 this.fail(error);
             }
-        });
-        self.change().turn = Some(Turn { following: None, steer: None, is_typing: false, task, is_stopped: Rc::default() });
-    }
-
-    fn stop_turn(&self) {
-        #[cfg(feature = "direct")]
-        self.dropped_notion();
-        if let Some(turn) = &self.now().turn {
-            turn.is_stopped.set(true);
-            turn.task.abort();
-        }
+        })
     }
 
     /// Something panicked, so what's left can't be trusted. Say so, and let them start over.
     fn break_down(&self) {
-        self.stop_turn();
+        let bots: Vec<_> = self.now().chats.keys().cloned().collect();
+        bots.iter().for_each(|bot| self.stop_turn(bot));
+        self.stop_doing();
         self.leave_call();
         self.set_asked(None);
         let state = &mut *self.change();
         if let Ok(mouth) = &state.mouth {
             mouth.stop();
         }
-        state.brain = None;
         state.holds.clear();
-        state.view.can_steer = false;
+        for bot in &bots {
+            state.pause_queue(bot);
+            let chat = state.chat(bot);
+            (chat.brain, chat.can_steer) = (None, false);
+        }
         for draft in state.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
-            draft.pause_queue();
         }
         (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
         state.starts(Start::Broken("Something went wrong inside GucciBot. Try again to start over.".into()));
@@ -989,7 +991,7 @@ impl Bots {
             }
         }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
-        self.change().works(Work::Thinking);
+        self.change().works(&current, Work::Thinking);
         self.set_hands_free(false);
         self.settle();
     }
@@ -1079,9 +1081,9 @@ impl Bots {
         {
             let state = &mut *self.change();
             if let Some(lines) = lines {
-                state.view.show_lines(&current.id, lines);
+                state.show_lines(&current.id, lines);
             }
-            state.brain = Some(brain.clone());
+            state.chat(&current.id).brain = Some(brain.clone());
             let missing = [state.mouth.as_ref().err(), state.ears.as_ref().err().filter(|_| state.view.has_microphone)];
             let missing: Vec<_> = missing.into_iter().flatten().map(Error::to_string).collect();
             if !missing.is_empty() {
@@ -1246,7 +1248,7 @@ impl Bots {
         if self.now().view.is_connecting {
             return;
         }
-        if self.now().brain.is_none() {
+        if !self.now().is_up() {
             self.change().view.connection_problem = Some("GucciBot isn't ready yet. Try again once it has started.".into());
             return;
         }
@@ -1288,7 +1290,7 @@ impl Bots {
             loop {
                 sleep(this.setup.second * 5).await;
                 let is_done = this.now().connection().is_some() || T3Credential::load(&this.setup.sign_in()).is_none();
-                if is_done || !this.now().view.is_connecting && this.now().brain.is_some() && this.connect_with_saved() {
+                if is_done || !this.now().view.is_connecting && this.now().is_up() && this.connect_with_saved() {
                     return;
                 }
             }
@@ -1372,7 +1374,10 @@ impl Bots {
 
     /// Uses the time before the user's next words to wake the brain and look at every machine.
     fn get_ready(self: &Rc<Self>) {
-        let (overview, brain) = (self.now().overview.clone(), self.now().brain.clone());
+        let (overview, brain) = {
+            let state = self.now();
+            (state.overview.clone(), state.brain(state.current()).cloned())
+        };
         if let Some(overview) = overview {
             let this = self.clone();
             self.spawn(async move {
@@ -1456,7 +1461,7 @@ impl Bots {
             }
             Act::ReplyToProvider { bot, request, picked } => {
                 if bot == current {
-                    self.reply_to_provider(&request, picked);
+                    self.reply_to_provider(&bot, &request, picked);
                 }
             }
             Act::Submit { bot } => {
@@ -1474,7 +1479,7 @@ impl Bots {
             }
             Act::EditQueued { id } => self.edit_queued(&id),
             Act::RemoveQueued { id } => {
-                self.change().view.draft.remove_queued(&id);
+                self.change().chat(&current).queue.remove(&id);
             }
             Act::ResumeQueue { bot } => {
                 if bot == current {
@@ -1729,12 +1734,12 @@ impl Bots {
         }
         self.edit(&bot.id, |bot| bot.voice = name.clone());
         let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() || !self.now().view.is_open() {
+        if !self.now().view.is_open() {
             return self.now().tune();
         }
         self.interrupt();
         self.change().does(Doing::Speaking);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             this.now().tune();
             mouth.preview_local(&name);
             mouth.finish().await;
@@ -1746,12 +1751,12 @@ impl Bots {
     /// Lets the user hear the current bot at its new speed, in the voice it really speaks with.
     fn try_out_speed(self: &Rc<Self>) {
         let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() || !self.now().view.is_open() {
+        if !self.now().view.is_open() {
             return self.now().tune();
         }
         self.interrupt();
         self.change().does(Doing::Speaking);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             this.now().tune();
             if !mouth.preview_elevenlabs() {
                 mouth.preview_local(&this.now().view.roster.current().voice);
@@ -1774,7 +1779,7 @@ impl Bots {
             return;
         }
         self.change().does(Doing::Speaking);
-        self.start_turn(async move |this| {
+        self.start_doing(async move |this| {
             mouth.finish().await;
             this.settle();
             Ok(())
@@ -1797,7 +1802,7 @@ impl Bots {
                     model.fast_option = Some(format!("{key}={level}"));
                 }
             }
-            model.zip(state.brain.clone())
+            model.zip(state.brain(state.current()).cloned())
         };
         let Some((model, brain)) = found else { return };
         let current = self.now().current().to_string();
@@ -1840,7 +1845,7 @@ impl Bots {
         let next = {
             let state = self.now();
             let bot = state.view.roster.current();
-            state.model_for(bot).zip(state.brain.clone())
+            state.model_for(bot).zip(state.brain(&bot.id).cloned())
         };
         let Some((model, brain)) = next else { return };
         let this = self.clone();

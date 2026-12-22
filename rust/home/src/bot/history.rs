@@ -9,7 +9,7 @@ use guccibot_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Bots, Setup, State, write_whole};
+use super::{Bots, Setup, State, chat::Chat, write_whole};
 use crate::view::{Earlier, Line};
 
 #[derive(Default)]
@@ -88,7 +88,7 @@ impl State {
     }
 
     pub(super) fn earlier(&self) -> Option<Earlier> {
-        let pages = self.pages.get(&self.view.shown().id)?;
+        let pages = &self.chats.get(&self.view.shown().id)?.pages;
         pages.earlier.as_ref().map(|(_, status)| *status).or_else(|| pages.reports.as_ref()?.earlier())
     }
 }
@@ -96,12 +96,9 @@ impl State {
 impl Bots {
     pub(super) fn save_reply(&self, id: &str) {
         let state = self.now();
-        if state.current() != id {
-            return;
-        }
-        let Some(thread) = state.brain.as_ref().and_then(Brain::thread) else { return };
-        let start = state.pages.get(id).map_or(0, |pages| pages.prepended);
-        let lines = &state.view.lines[start..];
+        let Some(chat) = state.chats.get(id) else { return };
+        let Some((thread, lines)) = chat.brain.as_ref().and_then(Brain::thread).zip(chat.lines.as_ref()) else { return };
+        let lines = &lines[chat.pages.prepended..];
         let (mut from, mut bytes, mut turns) = (lines.len(), 0, 0);
         for (i, line) in lines.iter().enumerate().rev() {
             bytes += line.text.len();
@@ -122,15 +119,15 @@ impl Bots {
         let read = Rc::new(());
         {
             let state = &mut *self.state.borrow_mut();
-            if state.current() != id && state.view.shown().id != id {
+            if !state.shows(id) {
                 return None;
             }
-            state.pages.entry(id.into()).or_default().read = read.clone();
+            state.chat(id).pages.read = read.clone();
         }
         let page = brain.history_page().await.ok()?;
         let mut lines = self.display(page.lines);
         let state = &mut *self.change();
-        let pages = state.pages.get_mut(id)?;
+        let Chat { pages, lines: previous, .. } = state.chats.get_mut(id)?;
         if !Rc::ptr_eq(&read, &pages.read) || !state.brains.get(id).is_some_and(|known| known.is_same(brain)) {
             return None;
         }
@@ -138,7 +135,7 @@ impl Bots {
             self.setup.save_page(id, thread, &lines);
         }
         if pages.prepended > 0
-            && let Some(previous) = state.view.lines_for(id)
+            && let Some(previous) = previous
             && let Some(join) = (pages.prepended..previous.len()).find(|&at| {
                 let tail = &previous[at..];
                 tail.len() <= lines.len()
@@ -163,11 +160,11 @@ impl Bots {
             if state.view.shown().id != id {
                 return;
             }
-            if let Some(reports) = state.pages.get_mut(&id).and_then(|pages| pages.reports.as_mut()) {
+            if let Some(reports) = state.chats.get_mut(&id).and_then(|chat| chat.pages.reports.as_mut()) {
                 reports.load_earlier(&self.setup, &id, &mut state.last_line);
             }
             let Some(brain) = state.brains.get(&id).cloned() else { return };
-            let Some((cursor, status)) = state.pages.get_mut(&id).and_then(|pages| pages.earlier.as_mut()) else { return };
+            let Some((cursor, status)) = state.chats.get_mut(&id).and_then(|chat| chat.pages.earlier.as_mut()) else { return };
             if *status == Earlier::Loading {
                 return;
             }
@@ -179,7 +176,7 @@ impl Bots {
             let result = brain.earlier(&cursor).await;
             let lines = result.map(|page| (this.display(page.lines), page.earlier));
             let state = &mut *this.change();
-            let Some(pages) = state.pages.get_mut(&id) else { return };
+            let Some(Chat { pages, lines: shown, .. }) = state.chats.get_mut(&id) else { return };
             let Some((current, status)) = &mut pages.earlier else { return };
             if !Rc::ptr_eq(current, &cursor) {
                 return;
@@ -188,9 +185,9 @@ impl Bots {
                 *status = Earlier::Failed;
                 return;
             };
-            let Some(lines) = state.view.lines_for(&id) else { return };
+            let Some(shown) = shown else { return };
             pages.prepended += older.len();
-            lines.splice(..0, older);
+            shown.splice(..0, older);
             pages.earlier = next.map(|cursor| (Rc::new(cursor), Earlier::Ready));
         });
     }

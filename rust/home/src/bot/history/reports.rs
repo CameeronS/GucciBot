@@ -152,7 +152,7 @@ impl Bots {
         if let Err(error) = self.setup.append_report(id, &report) {
             state.view.problem = Some(format!("Couldn’t save the round report in chat. {error}"));
         }
-        if let Some(reports) = state.pages.get_mut(id).and_then(|pages| pages.reports.as_mut()) {
+        if let Some(reports) = state.chats.get_mut(id).and_then(|chat| chat.pages.reports.as_mut()) {
             reports.lines.push(report.line(&mut state.last_line));
         }
     }
@@ -208,8 +208,8 @@ impl Reports {
 impl State {
     pub(in crate::bot) fn show_reports(&mut self, setup: &Setup, view: &mut View) {
         let id = view.shown().id.clone();
-        let Some(lines) = view.lines_for(&id) else { return };
-        let reports = self.pages.entry(id.clone()).or_default().reports.get_or_insert_with(|| {
+        let Some(lines) = view.shown_lines() else { return };
+        let reports = self.chats.entry(id.clone()).or_default().pages.reports.get_or_insert_with(|| {
             let mut reports = Reports::default();
             if let Err(error) = reports.read(setup, &id, &mut self.last_line, None)
                 && error.kind() != io::ErrorKind::NotFound
