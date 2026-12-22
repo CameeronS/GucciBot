@@ -288,6 +288,13 @@ function computer(name, { method, path, request, text }) {
 const services = { google, microsoft, graph, notion, elevenlabs, connect, studio: (it) => computer("studio", it), laptop: (it) => computer("laptop", it) };
 const streams = new Set();
 
+/** Changes `modes`. A computer that goes away takes its open connections along. */
+export function set(changes) {
+  Object.assign(modes, changes);
+  for (const it of streams) if (modes[it.name] !== "ok") it.response.destroy();
+  note("control", { modes: { ...modes } });
+}
+
 async function answer(request, origin) {
   const url = new URL(request.url, origin), chunks = [];
   for await (const chunk of request) chunks.push(chunk);
@@ -297,10 +304,7 @@ async function answer(request, origin) {
   if (name === "log") return { status: 200, body: log };
   if (name === "things") return { status: 200, body: things };
   if (name === "control") {
-    Object.assign(modes, JSON.parse(text));
-    // A computer that goes away takes its open connections along.
-    for (const it of streams) if (modes[it.name] !== "ok") it.response.destroy();
-    note("control", { modes: { ...modes } });
+    set(JSON.parse(text));
     return { status: 200, body: modes };
   }
   if (name === "browser") {
