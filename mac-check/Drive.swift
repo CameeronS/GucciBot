@@ -120,7 +120,7 @@ final class Files: NSObject, WKURLSchemeHandler {
             const kept = mirror.innerHTML; mirror.textContent = f.value;
             const plain = widths.map((w) => { place.style.width = w + 'px'; return spots(); });
             const off = Math.max(...drawn.flatMap((all, w) => all.map(([x, y], i) => Math.max(Math.abs(x - plain[w][i][0]), Math.abs(y - plain[w][i][1])))));
-            place.style.width = ''; mirror.innerHTML = kept; window.off = off; return off <= 1; // WebKit gives letters whole pixels.
+            place.style.width = ''; mirror.innerHTML = kept; window.off = off; return off <= 1; /* WebKit gives letters whole pixels. */
             """), "true")
         print("worst offset px", await js("return window.off"))
     }
