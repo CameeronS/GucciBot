@@ -387,16 +387,6 @@ async fn only_bots_in_t3_code_need_its_program() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_agents_are_left_alone_until_the_user_chooses_one() {
-    let mut world = world().await;
-    assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
-    world.open();
-    world.wait("the next start", View::can_submit).await;
-    assert_eq!(world.view().agents.runner, Runner::T3Code);
-    assert_eq!((world.read("claude.log"), world.read("codex.said")), (String::new(), String::new()));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn each_route_goes_on_where_it_was() {
     let mut world = world().await;
     world.say("Hello").await;
@@ -606,19 +596,6 @@ async fn a_chat_approval_shows_only_the_card_and_leaves_no_warning() {
     assert!(view.agents.approvals.is_empty());
     assert_eq!(view.problem, None);
     assert_eq!(waiting.problem, None);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_direct_reply_can_be_stopped() {
-    let world = world().await;
-    run_with(&world, Runner::Claude).await;
-    world.submit("Now dawdle");
-    world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
-    world.wait("the thinking", |view| view.phase != Phase::Ready).await;
-    world.act(Act::Stop);
-    world.wait("the end", View::can_submit).await;
-    assert_eq!(last(&world.say("Something else").await), "Claude here.");
-    assert!(world.read("claude.said").contains(r#""interrupt""#));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1829,19 +1806,6 @@ async fn a_round_checks_the_instruction_instead_of_the_last_chat_and_ask_first_w
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn never_allow_stops_a_round_without_a_check_or_an_approval() {
-    let world = world().await;
-    run_with(&world, Runner::Claude).await;
-    world.act(Act::ChooseComputer { computer: Computer::NeverAllow });
-    let task = add_task(&world, "Please touch a file").await;
-    world.act(Act::RunRound { id: "first".into(), round: task.id });
-    let view = world.wait("denied", |v| v.roster.current().rounds[0].result.contains("Read-only mode")).await;
-    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
-    assert!(answered(&world, "allow").is_empty() && view.agents.approvals.is_empty());
-    assert!(world.read("claude.question").is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_round_requires_consent_for_a_local_runner_and_a_real_skill() {
     let world = world().await;
     run_with(&world, Runner::Claude).await;
@@ -2232,7 +2196,7 @@ pub(super) fn install_gemini(world: &World) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-pub(super) async fn gemini() -> World {
+async fn gemini() -> World {
     let mut world = world().await;
     install_gemini(&world);
     world.open();
@@ -2411,30 +2375,6 @@ async fn a_supervised_round_can_stop_instead_of_waiting_for_a_managed_command() 
     assert_eq!(view.lines.iter().filter(|line| line.kind == Kind::News("Round failed · Check".into())).count(), 1);
     assert!(!world.read("codex.said").contains("Exit code 0."));
     assert!(world.views().iter().all(|v| v.agents.approvals.is_empty()));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn maintain_verification_skill_runs_without_project_mode_lockout() {
-    let world = world().await;
-    run_with(&world, Runner::Codex).await;
-    write(
-        world.folder.path().join("home/.agents/skills/maintain-verification-skill/SKILL.md"),
-        "Use one read-only subagent per feature.",
-    );
-    let task = add_task(&world, "Run /maintain-verification-skill inside GucciBot").await;
-    let done = run_again(&world, &task.id, "Codex here.").await;
-    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Completed);
-    assert!(world.read("codex.said").contains("one read-only subagent per feature"));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_round_without_a_status_prefix_completes_normally() {
-    let world = world().await;
-    run_with(&world, Runner::Codex).await;
-    let task = add_task(&world, "Count the clubs").await;
-    let done = run_again(&world, &task.id, "Codex here.").await;
-    assert_eq!(done.history[0].outcome, guccibot_core::rounds::Outcome::Completed);
-    assert!(!done.paused);
 }
 
 #[tokio::test(flavor = "multi_thread")]

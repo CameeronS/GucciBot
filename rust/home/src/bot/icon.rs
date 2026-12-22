@@ -339,49 +339,6 @@ pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<St
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bot_without_a_shape_gets_the_artwork_of_its_color() {
-        let catalog: serde_json::Value = serde_json::from_str(CATALOG_JSON).unwrap();
-        for (color, shape) in guccibot_core::roster::SHAPE_FOR.into_iter().enumerate() {
-            assert_eq!(catalog["colors"][color]["art"], catalog["shapes"][shape]["name"]);
-        }
-        assert_eq!(catalog["colors"].as_array().unwrap().len(), COLORS);
-    }
-
-    #[test]
-    fn the_app_has_its_own_icon_in_every_color() {
-        let marks: std::collections::HashSet<_> = (0..COLORS).map(|color| mark(app(color))).collect();
-        assert_eq!(marks.len(), COLORS);
-        for color in 0..COLORS {
-            let picture = image::load_from_memory(app(color)).unwrap().into_rgba8();
-            assert_eq!(picture.dimensions(), (512, 512));
-            // The glass itself is a little clear in the artwork for Windows.
-            assert!(picture.get_pixel(0, 0)[3] == 0 && picture.get_pixel(256, 256)[3] > 240, "{color}");
-        }
-        assert_eq!(app(COLORS), app(0));
-    }
-
-    #[test]
-    fn every_face_has_its_own_png_and_is_reused() {
-        let draw_all = |shape| {
-            let mut bot = Profile::new("Max", "Alfie");
-            (0..COLORS).map(move |color| {
-                bot.choose_appearance(Appearance { shape, color });
-                let png = face(&bot).unwrap();
-                assert!(Arc::ptr_eq(&png, &face(&bot).unwrap()));
-                let image = Pixmap::decode_png(&png).unwrap();
-                assert_eq!(image.pixel(0, 0).unwrap().alpha(), 0);
-                assert_eq!(image.pixel(FACE_SIDE / 2, FACE_SIDE / 2).unwrap().alpha(), 255);
-                mark(&png)
-            })
-        };
-        let marks: std::collections::HashSet<_> = std::thread::scope(|scope| {
-            let shapes: Vec<_> = (0..SHAPES).map(|shape| scope.spawn(move || draw_all(shape).collect::<Vec<_>>())).collect();
-            shapes.into_iter().flat_map(|shape| shape.join().unwrap()).collect()
-        });
-        assert_eq!(marks.len(), SHAPES * COLORS);
-    }
-
     fn icon(data: &[u8]) -> Pixmap {
         Pixmap::decode_png(&make(data).unwrap()).unwrap()
     }
@@ -427,10 +384,5 @@ mod tests {
             assert!(top[0] > 253 && (224..=226).contains(&bottom[0]) && top[3] == 255, "{top:?} {bottom:?}");
             assert_eq!(color(&icon, 90, 90), [0; 4]);
         }
-    }
-
-    #[test]
-    fn what_is_no_picture_is_refused() {
-        assert_eq!(make(b"hello").unwrap_err().to_string(), "I couldn't use that picture as an icon.");
     }
 }

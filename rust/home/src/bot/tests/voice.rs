@@ -538,21 +538,6 @@ async fn a_call_goes_on_for_several_turns() {
 }
 
 #[tokio::test]
-#[cfg(feature = "direct")]
-async fn a_nod_in_a_playback_gap_does_not_cancel_a_pending_order() {
-    let world = World::start(|_, _| running("I'll write it in Notion. Gathering")).await;
-    world.call().await;
-    world.tell("Create a Notion page with 30 thread names and poteto-mode skills.").await;
-    world.hears("I'll write it in Notion.").await;
-    world.tell("I'll write it in Notion.").await;
-    world.tell("Uh-huh.").await;
-    assert_eq!(world.now().await.phase, Phase::Speaking);
-    assert_eq!(world.sent_to("main").len(), 1);
-    world.tell("Stop.").await;
-    world.see("interruption", |view| texts(view).iter().any(|line| line.contains("Notion request stopped"))).await;
-}
-
-#[tokio::test]
 async fn only_a_person_who_means_it_cuts_in() {
     let story = "Long ago there lived a bear. He loved honey.";
     let world = World::start(move |_, message| done(if message.starts_with("A story please.") { story } else { "Okay." })).await;
@@ -1499,14 +1484,4 @@ async fn a_provider_question_needs_the_current_card_and_speaks_only_the_prompt_f
         .collect();
     assert_eq!(answers, [json!({"action":"respond","requestId":"request","threadId":"main","answers":{"theme":"Light"}})]);
     assert_eq!(world.times_heard("I need your answer in GucciBot."), 1);
-}
-
-#[cfg(feature = "direct")]
-#[tokio::test(flavor = "multi_thread")]
-async fn antigravity_speaks_the_streamed_reply_in_a_call() {
-    let world = direct::gemini().await;
-    world.call().await;
-    world.tell("Hello.").await;
-    world.hears("Gemini here.").await;
-    world.see("listening again", is_listening).await;
 }

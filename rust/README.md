@@ -664,8 +664,10 @@ it go.
 
 ## Checks
 
-`.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
-where a warning fails. Changes to only documents or the older Swift app skip all of that.
+`.github/workflows/check.yml` tests every pull request on Linux and Windows, checks the format and runs clippy on
+Windows, where a warning fails. GitHub's Macs can take an hour to start, so a pull request only waits for one when it
+changes what only a Mac builds; `main` runs the tests and clippy on one after every merge. Linux is only for the tests:
+`app/src/vault/store.rs` stands in for its store. Changes to only documents or the older Swift app skip all of that.
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
 None of it builds the installer or `GucciBot.app`: after changing how those are made, run "Build" by hand on the branch.
 

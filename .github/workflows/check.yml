@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
+      systems: ${{ steps.changes.outputs.systems }}
       verify: ${{ steps.changes.outputs.verify }}
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +52,15 @@ jobs:
           this='^\.github/workflows/check\.yml$'
           # Anything that isn't known to be something else counts as Rust.
           if grep -qvE "$docs|$old" <<<"$files" || grep -qE "$this" <<<"$files"; then echo rust=true; fi >> "$GITHUB_OUTPUT"
+          # GitHub has too few Macs: a job can wait an hour for one, or never get it. Linux runs the same tests, so a pull
+          # request only waits for a Mac when it changes something only a Mac builds. Main always tries one.
+          systems='{"name":"Linux","os":"ubuntu-24.04"},{"name":"Windows","os":"windows-latest"}'
+          mac='^rust/app/mac/|_mac\.rs$|^rust/app/(build\.rs|Info\.plist)$|^rust/\.cargo/'
+          if [ "$GITHUB_EVENT_NAME" = push ] || grep -qE "$mac|$this" <<<"$files" ||
+            git diff --no-renames "$base" HEAD -- 'rust/*.rs' 'rust/*Cargo.toml' | grep '^[ +-]' | grep -iE 'macos|objc2'; then
+            systems+=',{"name":"Mac","os":"macos-26"}'
+          fi
+          echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
           if grep -qE '^rust/app/ui/|^\.agents/skills/verify-guccibot/|^\.github/workflows/check\.yml$' <<<"$files"; then echo verify=true; fi >> "$GITHUB_OUTPUT"
 
   format:
@@ -119,9 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Mac, os: macos-26 }
-          - { name: Windows, os: windows-latest }
+        include: ${{ fromJSON(needs.changes.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -141,6 +149,10 @@ jobs:
           cache-on-failure: true
           # Pull requests can read main's cache but not each other's, so theirs would only push it out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends libwebkit2gtk-4.1-dev libasound2-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
       # The Swift part of the Mac app takes minutes and rarely changes, and rust-cache leaves it out.
       - if: runner.os == 'macOS'
         id: xcode
@@ -159,12 +171,13 @@ jobs:
           app/windows/sherpa-onnx.sh
       - id: test
         run: cargo test
+      # Nothing is released for Linux, so what only a Mac or Windows uses would count as unused there.
       - name: cargo clippy
-        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os != 'Linux' }}
         run: cargo clippy --all-targets -- -D warnings
       # The release leaves out the demos, so code can be unused or missing only there.
       - name: cargo clippy as released
-        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os != 'Linux' }}
         run: cargo clippy --config profile.dev.package.guccibot.debug-assertions=false --config profile.dev.package.guccibot-home.debug-assertions=false -- -D warnings
       # Before rust-cache, which runs last, clears it away.
       - if: ${{ !cancelled() && steps.test.conclusion == 'success' && runner.os == 'macOS' && steps.ears.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}

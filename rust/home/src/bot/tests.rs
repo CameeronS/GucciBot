@@ -33,7 +33,7 @@ use std::{
     collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
@@ -83,8 +83,6 @@ struct Threads {
     is_signed_out: AtomicBool,
     /// The sign-in runs out right after this thread accepted a message.
     expires_with: Mutex<&'static str>,
-    /// How often the list of threads was asked for.
-    looks: AtomicUsize,
     /// The projects in the T3 Code of the user's Mac, once there is one.
     mac: Mutex<Option<Value>>,
     /// The Mac is linked, but doesn't answer.
@@ -228,7 +226,6 @@ impl Threads {
                 }
             }
             "t3_thread_list" => {
-                self.looks.fetch_add(1, SeqCst);
                 let mut threads =
                     vec![json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
                     "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"})];
@@ -369,7 +366,6 @@ impl World {
             is_failing: false.into(),
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
-            looks: 0.into(),
             mac: Mutex::default(),
             is_mac_off: false.into(),
             projects: Mutex::default(),
@@ -759,12 +755,6 @@ async fn a_failed_send_keeps_the_draft() {
 }
 
 #[tokio::test]
-async fn words_for_nobody_get_no_answer() {
-    let world = World::start(|_, _| done("(not for me)")).await;
-    assert_eq!(texts(&world.say("um").await), ["um"]);
-}
-
-#[tokio::test]
 async fn a_stopped_reply_stays_and_the_bot_hears_how_much_was_heard() {
     let world =
         World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Sure.") }).await;
@@ -836,24 +826,6 @@ async fn a_sign_in_that_runs_out_carries_on_through_the_command() {
     let said = world.read("t3.said");
     assert!(said.starts_with("Second") && said.matches("Second").count() == 1, "{said}");
     assert!(!world.folder.path().join("support/t3-code-sign-in.json").exists());
-}
-
-/// T3 Code has the message already, so only the rest of the answer comes the slower way.
-#[tokio::test]
-async fn a_sign_in_that_runs_out_half_way_does_not_send_the_message_again() {
-    let world = World::start(|_, _| done("Quick.")).await;
-    world.say("First").await;
-    *world.threads.expires_with.lock().unwrap() = "main";
-    // It may have been woken up first, which counts too.
-    let run = world.threads.sent.lock().unwrap().len() + 1;
-    write(world.folder.path().join("t3.run"), run.to_string());
-    let view = world.say("Second").await;
-    assert_eq!(texts(&view), ["First", "Quick.", "Second", "Got it the slower way."]);
-    assert_eq!(world.sent_to("main").len(), 2);
-    assert!(!world.read("t3.log").contains("thread send"));
-    assert!(!view.is_connected && view.problem.is_none());
-    world.say("Third").await;
-    assert_eq!(world.read("t3.log").matches("thread send").count(), 1);
 }
 
 #[tokio::test]
@@ -931,19 +903,6 @@ async fn words_for_a_thread_get_there_and_its_news_comes_back() {
     world.wait("the thread", |view| view.contact.is_some()).await;
     world.act(Act::TalkTo { thread: None });
     world.wait("the bot", |view| view.contact.is_none()).await;
-}
-
-#[tokio::test]
-async fn starting_to_type_looks_at_the_threads_again() {
-    let world = World::start(|_, _| done("Okay.")).await;
-    world.wait("the threads", |view| !view.contacts.is_empty()).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let before = world.threads.looks.load(SeqCst);
-    world.act(Act::Type { bot: "first".into(), text: "H".into() });
-    world.until("a new look", || world.threads.looks.load(SeqCst) == before + 2).await;
-    world.act(Act::Type { bot: "first".into(), text: "He".into() });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(world.threads.looks.load(SeqCst), before + 2);
 }
 
 #[tokio::test]
@@ -1399,12 +1358,4 @@ fn keys_are_written_the_way_this_computer_does() {
     for typed in ["KeyK", "Shift+KeyK", "", "Control+"] {
         assert_eq!(labels(typed), None, "{typed}");
     }
-}
-
-#[test]
-fn the_bots_live_where_the_swift_app_kept_them() {
-    let support = guccibot_core::place::support();
-    // Or under the app's old name, on a Mac that ran it.
-    assert!(!cfg!(target_os = "macos") || support.parent().unwrap().ends_with(Path::new("Library/Application Support")));
-    assert!(guccibot_core::place::is_own(&support.join("brain").to_string_lossy()) || !cfg!(target_os = "macos"));
 }

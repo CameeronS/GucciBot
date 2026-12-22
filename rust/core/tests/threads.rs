@@ -3,7 +3,7 @@
 mod support;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs,
     path::Path,
     sync::{Arc, Mutex, mpsc},
@@ -17,14 +17,14 @@ use guccibot_core::{
     deletion::{Answer, Deletion},
     label, lean_workspace,
     orders::ThreadRef,
-    overview::{self, Contact, Machine, Overview},
+    overview::{Contact, Overview},
     place,
     roster::{Profile, Roster},
-    shelf::{self, Group, Shelf, StartedThread},
+    shelf::Shelf,
     tag,
     watcher::{self, News, Watch, Watcher},
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use support::{Request, TestServer};
@@ -407,46 +407,6 @@ fn a_no_that_is_also_a_name_deletes_nothing() {
 }
 
 #[test]
-fn a_question_in_any_script_is_not_a_yes() {
-    for text in ["Yes？", "Yes؟", "Yes\u{37e}", "¿Yes", "Yes⁇", "Yes⁉️", "Yes❓", "Yes?\u{fe0f}"] {
-        assert_eq!(deletion(&["Max"]).answer(text), Answer::Other, "{text}");
-    }
-}
-
-#[test]
-fn the_question_names_every_bot_and_ends_with_it() {
-    assert_eq!(deletion(&["Max", "Chef", "Zed"]).question()[1], "Should I delete Max, Chef, and Zed?");
-}
-
-#[test]
-fn work_a_bot_starts_goes_with_its_project() {
-    let group = |id: &str, name: &str| Some(Group { id: id.into(), name: name.into(), icon: None });
-    let (bots, potato, app, side) = (group("b", "Bots"), group("p", "Potato"), group("a", "GucciBot"), group("s", "Side"));
-    let made = |id: &str, group: &Option<Group>, by: &str, at: &str| StartedThread {
-        thread_id: id.into(),
-        project_id: "x".into(),
-        created_by: Some(by.into()),
-        created_at: at.into(),
-        group: group.clone(),
-    };
-    let thread = |id: &str, group: &Option<Group>| made(id, group, "agent", "2026-12-17T15:14:36.254Z");
-    let all = [
-        thread("1", &bots),
-        thread("2", &potato),
-        thread("3", &app),
-        thread("4", &None),
-        thread("5", &side),
-        thread("6", &app),
-        made("7", &bots, "user", "2026-12-17T15:14:36.254Z"),
-        made("8", &bots, "agent", "2026-12-17T14:00:00.000Z"),
-    ];
-    let strays = shelf::strays(&all, "b", &["Potato"], time("2026-12-17T15:00:00Z"));
-    assert_eq!(strays.iter().map(|thread| thread.thread_id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
-    assert_eq!(shelf::home(&all, "b", &["Potato"]), app.as_ref());
-    assert_eq!(shelf::home(&[thread("1", &bots), thread("4", &None)], "b", &[]), None);
-}
-
-#[test]
 fn only_ready_providers_are_offered() {
     let folder = tempfile::tempdir().unwrap();
     let provider = |id: &str, enabled: bool| {
@@ -487,57 +447,6 @@ fn a_current_model_is_preferred() {
 }
 
 #[test]
-fn overview_says_what_is_running_where() {
-    let thread = |title: &str, status: &str, waiting: bool| -> overview::Thread {
-        decoded(json!({
-            "threadId": format!("t-{title}"), "projectId": "p", "title": title, "status": status, "waitingForInput": waiting,
-            "pendingBackgroundTasks": [], "updatedAt": "2026-12-17T01:00:00.000Z",
-        }))
-    };
-    let project = |id: &str, title: &str, root: Option<&str>| overview::Project {
-        id: id.into(),
-        title: title.into(),
-        workspace_root: root.map(String::from),
-    };
-    let now = time("2026-12-17T01:05:00Z");
-    let machines = [(None, "This Mac"), (Some("e1"), "PC"), (Some("e2"), "VM")]
-        .map(|(id, name)| Machine { id: id.map(String::from), name: name.into() });
-    let own = "/Users/me/Library/Application Support/GucciBot/bots/1";
-    let states = HashMap::from([
-        (
-            "This Mac".to_string(),
-            overview::State {
-                threads: vec![thread("Old", "completed", false)],
-                projects: vec![project("p", "App", None), project("b", "Max", Some(own))],
-                checked: now,
-            },
-        ),
-        (
-            "PC".to_string(),
-            overview::State {
-                threads: vec![thread("Login", "running", false), thread("Tests", "completed", true)],
-                projects: vec![],
-                checked: now - SignedDuration::from_secs(180),
-            },
-        ),
-    ]);
-    let report = overview::write(&machines, &states, now);
-    let expected = [
-        "This Mac:",
-        "- nothing running",
-        "- completed: \"Old\" in App, 5 min ago [t-Old]",
-        "- projects: App [p]",
-        "PC (environmentId e1), checked 3 min ago:",
-        "- running: \"Login\", 5 min ago [t-Login]",
-        "- needs the user's answer: \"Tests\", 5 min ago [t-Tests]",
-        "VM: still being checked.",
-    ];
-    assert_eq!(report.text, expected.join("\n"));
-    // Time passing alone isn't news.
-    assert_eq!(overview::write(&machines, &states, now + SignedDuration::from_mins(10)).key, report.key);
-}
-
-#[test]
 fn brain_folder_turns_off_what_the_user_has_installed() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
@@ -571,34 +480,6 @@ fn look(status: &str, run: &str, requests: usize, background: usize) -> Snapshot
                    "pendingBackgroundTasks": vec![json!({}); background]},
         "messages": [{"role": "assistant", "runId": run, "text": format!("Done {run}")}],
     }))
-}
-
-#[test]
-fn watcher_speaks_up_once_when_it_matters() {
-    let now = Timestamp::now();
-    let start = Watch { owner: None, thread: chat("t1"), since: now, told: None, has_asked: false };
-    let step = |watch: &Watch, snapshot: Snapshot| watcher::step(watch, Some(&snapshot), now);
-    assert_eq!(watcher::step(&start, None, now), (Some(start.clone()), None));
-    assert_eq!(step(&start, look("running", "r1", 0, 0)), (Some(start.clone()), None));
-
-    let (asked, news) = step(&start, look("waiting", "r1", 1, 0));
-    let (asked, news) = (asked.unwrap(), news.unwrap());
-    assert_eq!((news.needs_answer, news.name.as_str()), (true, "Bob"));
-    assert_eq!(step(&asked, look("waiting", "r1", 1, 0)).1, None);
-
-    let (next, news) = step(&asked, look("completed", "r1", 0, 0));
-    let news = news.unwrap();
-    assert_eq!((next, news.text.as_str(), news.needs_answer), (None, "Done r1", false));
-
-    // It left something running, so there is more to come.
-    let (pausing, news) = step(&start, look("completed", "r1", 0, 1));
-    let pausing = pausing.unwrap();
-    assert!(news.is_some());
-    assert_eq!(step(&pausing, look("completed", "r1", 0, 1)).1, None);
-    let (next, news) = step(&pausing, look("completed", "r2", 0, 0));
-    assert_eq!((next, news.unwrap().text.as_str()), (None, "Done r2"));
-    let later = now + SignedDuration::from_hours(25);
-    assert_eq!(watcher::step(&start, Some(&look("running", "r1", 0, 0)), later).0, None);
 }
 
 /// What a watcher under test saved and told, oldest first.

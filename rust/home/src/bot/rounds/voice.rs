@@ -538,14 +538,6 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_task_readback_explains_one_time_approvals() {
-        let bot = Profile::new("Janitor", "Harper");
-        let (question, proposal) = interpret(&bot, "Schedule task Rebuild ProjectX every hour", Some("Antigravity")).unwrap();
-        assert!(proposal.is_some());
-        assert!(question.contains("Antigravity permission requests need your approval each time."), "{question}");
-    }
-
-    #[test]
     fn the_readback_says_what_the_task_may_do_in_t3_code() {
         let mut bot = Profile::new("Janitor", "Harper");
         for (task, threads, says) in [

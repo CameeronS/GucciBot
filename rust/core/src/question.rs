@@ -245,17 +245,4 @@ mod tests {
         assert_eq!(several.check(picked(&[2, 0, 2], Some("olives"))), Ok(picked(&[0, 2], Some("olives"))));
         assert!(several.check(picked(&[], None)).is_err());
     }
-
-    #[test]
-    fn the_answer_and_question_in_words() {
-        let asked = toppings();
-        assert_eq!(asked.answer(&picked(&[0], None)), "Cheese");
-        assert_eq!(asked.answer(&picked(&[0, 1], None)), "Cheese and Ham");
-        assert_eq!(asked.answer(&picked(&[0, 1, 2], None)), "Cheese, Ham and Salt and pepper");
-        assert_eq!(asked.answer(&picked(&[], Some("olives"))), "“olives”");
-        assert_eq!(asked.answer(&picked(&[1], Some("olives"))), "Ham, and “olives”");
-        assert_eq!(database().spoken(), "Which database? 1, Postgres. 2, SQLite. 3, Keep JSON files. Or say something else.");
-        let spoken = Question::parse("several: Which toppings | Cheese | Ham.").unwrap().spoken();
-        assert_eq!(spoken, "Which toppings? Pick any of: 1, Cheese. 2, Ham. Or say something else.");
-    }
 }

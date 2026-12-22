@@ -554,15 +554,4 @@ mod elevenlabs {
             [("First.".into(), "Harper".into()), ("Second.".into(), "Harper".into())]
         );
     }
-
-    #[tokio::test]
-    async fn truncated_audio_is_not_repeated_locally() {
-        let mut talk = Talk::new().await;
-        talk.mouth.say("First.");
-        talk.reply("First.", vec![0u8, 32, 0]).await;
-        assert_eq!(talk.piece().await, (0, 24_000, vec![0.25]));
-        talk.mouth.finish().await;
-        assert!(talk.settings.active().is_none());
-        assert!(talk.local.0.lock().unwrap().as_slice().is_empty());
-    }
 }

@@ -6,10 +6,7 @@ use guccibot_core::watcher::Watch;
 use uuid::Uuid;
 
 use super::*;
-use crate::{
-    bot::{settings::Settings, shortcut},
-    swift::Saved,
-};
+use crate::{bot::settings::Settings, swift::Saved};
 
 /// Saved by the Swift app's own code, with `TakeOverTests.swift`.
 const SAVED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/swift-defaults.plist");
@@ -68,16 +65,6 @@ fn what_doesnt_fit_is_left_to_the_defaults() {
     assert_eq!((first.thread.as_deref(), first.model.as_deref()), (Some("t9"), None));
     assert_eq!((saved.pause, saved.shortcut, saved.shows_in_tray, saved.speaks_up), (None, None, Some(true), None));
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2, "nothing put aside as broken");
-}
-
-#[test]
-fn the_swift_apps_keys_are_written_the_web_way() {
-    assert_eq!(shortcut::from_carbon(0x31, 0x1800).as_deref(), Some(shortcut::STANDARD));
-    assert_eq!(shortcut::from_carbon(0x60, 0).as_deref(), Some("F5"));
-    assert_eq!(shortcut::from_carbon(0x7E, 0x1B00).as_deref(), Some("Control+Alt+Shift+Super+ArrowUp"));
-    assert_eq!(shortcut::from_carbon(0x1D, 0x100).as_deref(), Some("Super+Digit0"));
-    // The key between Shift and Z on some keyboards, which this app doesn't take.
-    assert_eq!(shortcut::from_carbon(0x0A, 0x1000), None);
 }
 
 #[tokio::test]

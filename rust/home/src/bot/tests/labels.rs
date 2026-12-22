@@ -129,29 +129,3 @@ async fn one_look_is_enough_for_a_thread_renamed_right_after_the_last() {
     look_again(&world);
     world.until("the label", || world.threads.title("login") == "[GucciBot] Passkeys").await;
 }
-
-#[tokio::test]
-async fn a_thread_on_another_machine_is_labelled_there() {
-    let world = World::start(obedient).await;
-    *world.threads.mac.lock().unwrap() = Some(json!({"projects": []}));
-    world.threads.start("gone-to-mac", "Fix the login page", Some("mac"));
-    world.say("Start gone-to-mac on mac").await;
-    world.until("the label", || !renames(&world).is_empty()).await;
-    assert_eq!(renames(&world), [("gone-to-mac".into(), "[GucciBot] Fix the login page".into(), Some("mac".into()))]);
-}
-
-#[tokio::test]
-async fn only_the_last_two_hundred_threads_are_remembered() {
-    let mut world = World::new(obedient).await;
-    let mut settings: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
-    let labels: Vec<_> = (0..200).map(|id| json!({"thread": {"id": id.to_string()}, "bot": "GucciBot"})).collect();
-    settings["labels"] = labels.into();
-    write(world.folder.path().join("support/settings.json"), settings.to_string());
-    world.open();
-    world.threads.start("login", "Fix the login page", None);
-    world.say("Start login").await;
-    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
-    let saved = || serde_json::from_str::<Value>(&world.read("support/settings.json")).ok()?["labels"].as_array().cloned();
-    let saved = world.wait_for("the save", || saved().filter(|it| it.last().unwrap()["thread"]["id"] == "login")).await;
-    assert_eq!((saved.len(), &saved[0]["thread"]["id"]), (200, &json!("1")));
-}

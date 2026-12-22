@@ -4,6 +4,8 @@
 
 pub(crate) mod https;
 pub(crate) mod old_names;
+#[cfg(not(any(windows, target_os = "macos")))]
+mod store;
 
 use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use std::sync::Mutex;
@@ -284,7 +286,7 @@ impl BotVault {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 use store as long;
 
 /// Credential Manager keeps less in one item than Microsoft's tokens can need, so a longer secret goes in several. The
