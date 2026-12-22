@@ -5,8 +5,8 @@ pub(super) use voice::Proposal;
 
 use std::{rc::Rc, time::Duration};
 
-use super::Bots;
-use crate::view::{Attention, Phase};
+use super::{Bots, Doing};
+use crate::view::Attention;
 use guccibot_core::{
     orders::ThreadRef,
     rounds::{Round, RoundAccess, RunPlace, Schedule, Source, Threads},
@@ -287,7 +287,7 @@ impl Bots {
             }
             text
         };
-        self.change().view.phase = Phase::Speaking;
+        self.change().does(Doing::Speaking);
         self.start_turn(async move |this| {
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();

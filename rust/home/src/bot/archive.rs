@@ -8,7 +8,7 @@ use guccibot_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Bots, Setup, write_whole};
+use super::{Bots, Setup, Work, write_whole};
 use crate::view::Phase;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,7 +202,7 @@ impl Bots {
         }
         let Some(brain) = self.now().brain.clone() else { return };
         let (bot, thread) = (bot.to_owned(), thread.to_owned());
-        self.change().view.phase = Phase::Loading("Saving chat…".into());
+        self.change().works(Work::Loading("Saving chat…".into()));
         self.start_turn(async move |this| {
             let chat = if change == Change::Delete {
                 None

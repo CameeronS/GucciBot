@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
-use super::super::{Asked, Bots};
-use crate::view::Phase;
+use super::super::{Asked, Bots, Doing, Work};
 use guccibot_core::{
     brain::Kind,
     roster::Profile,
@@ -216,7 +215,7 @@ impl Bots {
         {
             let mut state = self.change();
             state.add_line(Kind::User, &words, vec![]);
-            state.view.phase = Phase::Thinking;
+            state.works(Work::Thinking);
             if !spoken && state.view.draft.pending.take().is_none() {
                 state.view.draft.clear();
             }
@@ -238,7 +237,7 @@ impl Bots {
             } else {
                 this.change().add_line(Kind::Reply, &text, vec![]);
                 if aloud {
-                    this.change().view.phase = Phase::Speaking;
+                    this.change().does(Doing::Speaking);
                     this.say_aloud(&text);
                 }
             }

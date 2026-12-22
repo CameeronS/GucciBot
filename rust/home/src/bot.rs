@@ -23,6 +23,7 @@ mod notion;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
+mod phase;
 mod progress;
 mod question;
 mod rounds;
@@ -87,7 +88,15 @@ use tokio::{
 use uuid::Uuid;
 
 pub(crate) use self::settings::write_whole;
-use self::{answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, settings::Settings};
+use self::{
+    answering::Asked,
+    bots::tidy,
+    listening::Microphone,
+    mouth::Mouth,
+    ordering::Undelivered,
+    phase::{Doing, Start, Work},
+    settings::Settings,
+};
 pub use self::{senses::Senses, shortcut::joined};
 use crate::{
     view::{Act, Activity, Alerts, AppIcon, Attention, Draft, Line, Model, Phase, Picture, View},
@@ -595,8 +604,14 @@ struct State {
     asked: Option<Asked>,
     waiting_for_answer: Option<AbortHandle>,
     turn: Option<Turn>,
+    /// These three and the call make up the phase. See `phase`.
+    start: Start,
+    work: Option<Work>,
+    doing: Option<Doing>,
     /// Listens for as long as a call goes on, alongside every reply.
     call: Option<AbortHandle>,
+    /// Whether that has the microphone, so they can start talking.
+    is_on_the_line: bool,
     interruption: Option<Interruption>,
     #[cfg(feature = "direct")]
     writing_notion: bool,
@@ -671,7 +686,11 @@ impl State {
             asked: None,
             waiting_for_answer: None,
             turn: None,
+            start: Start::Loading("Starting up…".into()),
+            work: None,
+            doing: None,
             call: None,
+            is_on_the_line: false,
             interruption: None,
             #[cfg(feature = "direct")]
             writing_notion: false,
@@ -956,7 +975,7 @@ impl Bots {
             draft.pause_queue();
         }
         (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
-        state.view.phase = Phase::Broken("Something went wrong inside GucciBot. Try again to start over.".into());
+        state.starts(Start::Broken("Something went wrong inside GucciBot. Try again to start over.".into()));
     }
 
     fn fail(self: &Rc<Self>, error: Error) {
@@ -970,7 +989,7 @@ impl Bots {
             }
         }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
-        self.change().view.phase = Phase::Thinking;
+        self.change().works(Work::Thinking);
         self.set_hands_free(false);
         self.settle();
     }
@@ -980,11 +999,11 @@ impl Bots {
     fn load(self: &Rc<Self>) {
         #[cfg(feature = "direct")]
         self.stop_signing_in();
-        self.change().view.phase = Phase::Loading("Starting up…".into());
+        self.change().starts(Start::Loading("Starting up…".into()));
         let this = self.clone();
         self.spawn(async move {
             if let Err(error) = this.wake_up().await {
-                this.change().view.phase = Phase::Broken(error.to_string());
+                this.change().starts(Start::Broken(error.to_string()));
             }
         });
     }
@@ -1039,7 +1058,7 @@ impl Bots {
         }
         self.load_voice().await;
         self.load_ears().await;
-        self.change().view.phase = Phase::Loading("Waking up the brain…".into());
+        self.change().starts(Start::Loading("Waking up the brain…".into()));
         // Whose home is where comes from the ledger, so it has to be up to date first.
         self.observe();
         let brain = self.brain_of(&current)?;
@@ -1074,7 +1093,7 @@ impl Bots {
         }
         self.start_hotkey().await;
         self.keep_ready();
-        self.change().view.phase = Phase::Ready;
+        self.change().starts(Start::Done);
         if let Some(turn) = turn {
             self.follow(&current.id, &brain, turn);
         }
@@ -1091,7 +1110,7 @@ impl Bots {
         if self.now().mouth.is_ok() {
             return;
         }
-        self.change().view.phase = Phase::Loading("Getting the voice ready…".into());
+        self.change().does(Doing::Loading("Getting the voice ready…".into()));
         let (load, models) = (self.setup.senses.load_voice.clone(), self.setup.models());
         let voice = elsewhere(move || load(&models)).await.map_err(Error::new);
         let state = &mut *self.change();
@@ -1111,19 +1130,19 @@ impl Bots {
         if !may_listen || self.now().ears.is_ok() {
             return;
         }
-        self.change().view.phase = Phase::Loading("Getting speech recognition ready…".into());
+        self.change().does(Doing::Loading("Getting speech recognition ready…".into()));
         let (load, models, later) = (self.setup.senses.load_ears.clone(), self.setup.models(), self.later.clone());
         let progress = move |Progress { part, bytes }| {
             let show = move |bots: &Rc<Bots>| {
                 // One that comes late must not bring this back.
-                if part < 1.0 && bots.now().ears.is_err() && matches!(bots.now().view.phase, Phase::Loading(_)) {
+                if part < 1.0 && bots.now().ears.is_err() && matches!(bots.now().doing, Some(Doing::Loading(_))) {
                     let percent = (part * 100.0) as u32;
                     // Short enough for one line in the smallest window, with the size kept together.
                     let what = match bytes {
                         Some(it) => format!("Getting speech recognition… {percent}% of {}\u{a0}MB", (it as f64 / 1e6).round()),
                         None => format!("Getting speech recognition ready… {percent}%"),
                     };
-                    bots.change().view.phase = Phase::Loading(what);
+                    bots.change().does(Doing::Loading(what));
                 }
             };
             if let Some(later) = later.upgrade() {
@@ -1714,7 +1733,7 @@ impl Bots {
             return self.now().tune();
         }
         self.interrupt();
-        self.change().view.phase = Phase::Speaking;
+        self.change().does(Doing::Speaking);
         self.start_turn(async move |this| {
             this.now().tune();
             mouth.preview_local(&name);
@@ -1731,7 +1750,7 @@ impl Bots {
             return self.now().tune();
         }
         self.interrupt();
-        self.change().view.phase = Phase::Speaking;
+        self.change().does(Doing::Speaking);
         self.start_turn(async move |this| {
             this.now().tune();
             if !mouth.preview_elevenlabs() {
@@ -1754,7 +1773,7 @@ impl Bots {
         if !mouth.preview_elevenlabs() {
             return;
         }
-        self.change().view.phase = Phase::Speaking;
+        self.change().does(Doing::Speaking);
         self.start_turn(async move |this| {
             mouth.finish().await;
             this.settle();

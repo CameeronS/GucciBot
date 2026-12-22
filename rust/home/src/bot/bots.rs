@@ -21,7 +21,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use super::{Bot, Bots, elsewhere, icon, settings::write_whole};
+use super::{Bot, Bots, Doing, Work, elsewhere, icon, settings::write_whole};
 
 impl Bot {
     pub async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
@@ -42,7 +42,7 @@ pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec
         None => Ok(()),
     }
 }
-use crate::view::{Glance, Icon, Line, Phase};
+use crate::view::{Glance, Icon, Line};
 
 const GROUP_NAME: &str = "Bots";
 /// How many threads keep their label.
@@ -310,7 +310,7 @@ impl Bots {
             }
         }
         self.interrupt();
-        self.change().view.phase = Phase::Opening;
+        self.change().does(Doing::Opening);
         let (id, brain) = (id.to_string(), self.choose(id));
         self.start_turn(async move |this| {
             this.recall(&id, &brain?).await;
@@ -535,7 +535,7 @@ impl Bots {
             return;
         };
         self.interrupt();
-        self.change().view.phase = Phase::Loading(format!("Telling {}…", bot.name));
+        self.change().works(Work::Loading(format!("Telling {}…", bot.name)));
         brain.change_job(&job, false);
         self.start_turn(async move |this| {
             this.wake(&bot.id, &brain).await?;
@@ -558,7 +558,7 @@ impl Bots {
         let id = {
             let state = &mut *self.change();
             (state.view.contact, state.view.problem, state.view.lines) = (None, None, vec![]);
-            state.view.phase = Phase::Loading("Starting a new conversation…".into());
+            state.works(Work::Loading("Starting a new conversation…".into()));
             // Nothing of the old conversation belongs in the new one.
             let id = state.current().to_string();
             (state.interruption, state.put_through) = (None, None);

@@ -1,4 +1,4 @@
-use super::{Bots, State};
+use super::{Bots, State, Work};
 use crate::{
     notion::{Proposal, Reader},
     view::{Attention, Phase},
@@ -133,7 +133,7 @@ impl Bots {
             return;
         }
         self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
-        self.change().view.phase = Phase::Thinking;
+        self.change().works(Work::Thinking);
         let planner_ask = self.notion_ask_with_context(ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;

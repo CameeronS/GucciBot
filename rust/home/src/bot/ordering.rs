@@ -20,7 +20,7 @@ use guccibot_core::{
 use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
+use super::{Answer, Asked, Bots, Doing, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
@@ -83,7 +83,7 @@ impl Bots {
             };
             let confirm = |words: &str| {
                 if aloud {
-                    this.change().view.phase = Phase::Speaking;
+                    this.change().does(Doing::Speaking);
                     this.say_aloud(words);
                 }
             };

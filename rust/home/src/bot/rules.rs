@@ -9,8 +9,7 @@ use guccibot_core::{
 };
 use jiff::Timestamp;
 
-use super::Bots;
-use crate::view::Phase;
+use super::{Bots, Work};
 
 impl Bots {
     /// Changes a bot's rules, and returns whether the rules visible to its brain changed.
@@ -65,7 +64,7 @@ impl Bots {
     pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
         let Some(brain) = self.rules_target(id) else { return };
         self.interrupt();
-        self.change().view.phase = Phase::Thinking;
+        self.change().works(Work::Thinking);
         let id = id.to_string();
         self.start_turn(async move |this| {
             this.sync_rules_now(&id, &brain).await?;

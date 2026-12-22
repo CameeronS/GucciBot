@@ -20,7 +20,7 @@ use tokio::{
     time::{sleep, timeout, timeout_at},
 };
 
-use super::{Bots, Change, answering::Message, elsewhere, mouth::Mouth};
+use super::{Bots, Change, Doing, answering::Message, elsewhere, mouth::Mouth};
 use crate::{
     view::{Pause, Phase},
     voice::{BLOCK, ENOUGH_VOICE, Ears, Heard, Line, RATE, Step, TurnDetector, is_complete, level, words},
@@ -258,7 +258,7 @@ impl Bots {
         let recording = self.microphone.now();
         if self.now().view.phase == Phase::Thinking && recording.is_open.get() && recording.let_go.take().is_some() {
             // They go on before the last recording was over.
-            return self.change().view.phase = Phase::Listening;
+            return self.change().does(Doing::Recording);
         }
         let is_call = {
             let state = self.now();
@@ -280,8 +280,9 @@ impl Bots {
         }
         self.cut_in(true);
         {
-            let view = &mut self.change().view;
-            (view.phase, view.problem) = (Phase::Listening, None);
+            let state = &mut *self.change();
+            state.does(Doing::Recording);
+            state.view.problem = None;
         }
         self.get_ready();
         let is_second = self.microphone.tapped.take().is_some_and(|at| at.elapsed() <= self.setup.second * 3 / 10);
@@ -308,8 +309,9 @@ impl Bots {
         }
         let recording = self.microphone.now();
         if self.now().view.is_locked || !recording.is_tap(self.setup.second) {
-            let view = &mut self.change().view;
-            (view.phase, view.is_locked) = (Phase::Thinking, false);
+            let state = &mut *self.change();
+            state.does(Doing::MakingOut);
+            state.view.is_locked = false;
             self.microphone.let_go();
         } else if recording.is_second {
             self.change().view.is_locked = true;
@@ -408,9 +410,10 @@ impl Bots {
             Err(why) => return self.change().view.problem = Some(why.to_string()),
         };
         {
-            let view = &mut self.change().view;
-            view.phase = Phase::Dictating;
-            (view.draft.problem, view.draft.dictation) = (None, Some(String::new()));
+            let state = &mut *self.change();
+            state.does(Doing::Dictating);
+            let draft = &mut state.view.draft;
+            (draft.problem, draft.dictation) = (None, Some(String::new()));
         }
         let recording = self.microphone.begin(false);
         self.start_turn(async move |this| {
@@ -453,7 +456,7 @@ impl Bots {
             _ = record => {}
             () = preview => {}
         }
-        self.change().view.phase = Phase::Transcribing;
+        self.change().does(Doing::Transcribing);
         let all = all.take();
         if all.len() <= TOO_SHORT { Ok(String::new()) } else { make_out(&ears, all).await.map(|words| self.tag(&words)) }
     }
@@ -484,7 +487,7 @@ impl Bots {
 
     pub(super) fn finish_dictation(&self) {
         if self.now().view.phase == Phase::Dictating {
-            self.change().view.phase = Phase::Transcribing;
+            self.change().does(Doing::Transcribing);
             self.microphone.let_go();
         }
     }
@@ -667,8 +670,9 @@ impl Bots {
                     }
                     self.cut_in(true);
                     {
-                        let view = &mut self.change().view;
-                        (view.phase, view.problem, view.is_hearing_speech) = (Phase::Listening, None, true);
+                        let state = &mut *self.change();
+                        state.rests();
+                        (state.view.problem, state.view.is_hearing_speech) = (None, true);
                     }
                     self.get_ready();
                 }

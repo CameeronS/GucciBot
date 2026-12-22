@@ -18,7 +18,7 @@ use tokio::{sync::mpsc, time::sleep};
 
 #[cfg(feature = "direct")]
 use super::notion::{Request, Retry, wants_change};
-use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, progress::label, rules};
+use super::{Bots, Change, Doing, ORIGINAL_NAME, State, Work, ordering::Undelivered, progress::label, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -318,8 +318,9 @@ impl Bots {
             return;
         }
         {
-            let view = &mut self.change().view;
-            (view.phase, view.problem) = (Phase::Thinking, None);
+            let state = &mut *self.change();
+            state.works(Work::Thinking);
+            state.view.problem = None;
         }
         if message.is_spoken() {
             (self.tell)(Change::Heard);
@@ -698,7 +699,7 @@ impl Bots {
                     Event::Sentence(sentence) => {
                         tell();
                         if aloud {
-                            self.change().view.phase = Phase::Speaking;
+                            self.change().does(Doing::Speaking);
                             self.say_aloud(&sentence);
                         }
                     }
@@ -874,7 +875,7 @@ impl Bots {
         {
             let state = &mut *self.change();
             state.view.is_hearing_speech = false;
-            state.view.phase = if state.call.is_some() { Phase::Listening } else { Phase::Ready };
+            state.rests();
             let current = state.current().to_string();
             state.show_progress_of(&current);
         }
@@ -945,7 +946,7 @@ impl Bots {
         self.set_asked(Some(asked));
         self.change().add_line(Kind::Reply, &sentences.join(" "), vec![]);
         if aloud {
-            self.change().view.phase = Phase::Speaking;
+            self.change().does(Doing::Speaking);
             sentences.iter().for_each(|sentence| self.say_aloud(sentence));
         }
     }
@@ -1034,7 +1035,8 @@ impl Bots {
         }
         let aloud = {
             let state = &mut *self.change();
-            (state.view.phase, state.view.problem) = (Phase::Thinking, None);
+            state.works(Work::Thinking);
+            state.view.problem = None;
             let line = state.add_line(Kind::User, &message.text, vec![]);
             if message.is_spoken() {
                 state.spoken = Some(line);
@@ -1128,7 +1130,7 @@ impl Bots {
         let current = self.now().current().to_string();
         let item = self.now().news_for(&current).cloned();
         let Some((brain, item)) = self.now().brain.clone().zip(item) else { return };
-        self.change().view.phase = Phase::Thinking;
+        self.change().works(Work::Thinking);
         self.notice(&current, if item.needs_answer { Attention::Question } else { Attention::Finished });
         self.start_turn(async move |this| {
             let aloud = {
@@ -1156,7 +1158,7 @@ impl Bots {
             let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
             (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard))
         };
-        self.change().view.phase = Phase::Thinking;
+        self.change().works(Work::Thinking);
         self.start_turn(async move |this| {
             let (text, from, heard) = answer;
             let aloud = this.now().view.is_hands_free;
@@ -1191,7 +1193,8 @@ impl Bots {
             let speaker = state.current().to_string();
             let failed = state.undelivered.extract_if(.., |order| order.to == speaker && order.can_retry);
             let failed: Vec<_> = failed.collect();
-            (state.has_retried, state.view.phase) = (true, Phase::Thinking);
+            state.has_retried = true;
+            state.works(Work::Thinking);
             (speaker, brain, failed)
         };
         self.start_turn(async move |this| {

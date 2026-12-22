@@ -41,7 +41,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Bots, Change, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
+use super::{Bots, Change, Start, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
 use crate::view::{Activity, Approval, Attention, Phase, Runner, Standing};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -329,8 +329,9 @@ impl Bots {
     /// Shows what could run the bots, each as soon as that's known, for the user to choose from.
     pub(super) fn offer_providers(self: &Rc<Self>) {
         {
-            let view = &mut self.change().view;
-            view.phase = Phase::Choosing;
+            let state = &mut *self.change();
+            state.starts(Start::Choosing);
+            let view = &mut state.view;
             for runner in [Runner::Claude, Runner::Codex] {
                 if !matches!(view.agents.standing(runner), Some(Standing::Ready { .. } | Standing::SigningIn { .. })) {
                     view.agents.stand(runner, Standing::Checking);

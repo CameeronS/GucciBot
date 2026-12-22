@@ -17,7 +17,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use super::{Bots, State};
+use super::{Bots, Doing, State};
 use crate::view::{Attention, Phase};
 
 /// How many seconds until a bot whose home couldn't be reached is told again.
@@ -216,7 +216,7 @@ impl Bots {
             }
             state.mentions.remove(0).1
         };
-        self.change().view.phase = Phase::Speaking;
+        self.change().does(Doing::Speaking);
         self.start_turn(async move |this| {
             if let Ok(mouth) = &this.now().mouth {
                 mouth.start_reply();
