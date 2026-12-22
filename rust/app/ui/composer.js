@@ -167,25 +167,17 @@ export const Approvals = ({ approvals }) => html`
 const settling = 600;
 
 function Approval({ approval, more }) {
-  const place = useRef(), written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
+  const written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
   const { thread, request, title, tool, input, about, note, always } = approval;
   const caption = `approval-always-${request}`;
   useLayoutEffect(() => {
     setLong(written.current.scrollHeight > written.current.clientHeight);
     const wait = setTimeout(() => setReady(true), settling);
-    return () => {
-      clearTimeout(wait);
-      // Focus goes nowhere when its button does. The next card itself takes it, where Enter or Space does nothing.
-      if (!place.current.contains(document.activeElement)) return;
-      setTimeout(() => {
-        if (document.activeElement && document.activeElement !== document.body) return;
-        (document.querySelector(".approval[tabindex]") ?? document.querySelector("main textarea"))?.focus({ preventScroll: true });
-      });
-    };
+    return () => clearTimeout(wait);
   }, []);
   // Always this card's own request. Answering one that's no longer open does nothing.
   const decide = (answer) => act("decide", { thread, request, answer });
-  return html`<section class="approval permission" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
+  return html`<section class="approval permission" tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
     <${PromptLabel} icon="lock">Permission requested<//>
     <div class="asking" role="alert">
       <span><strong><${Shown} text=${title} /></strong> asks to use <strong><${Shown} text=${tool} /></strong></span>

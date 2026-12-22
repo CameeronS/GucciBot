@@ -89,6 +89,7 @@
 .mail[data-above] { mask-image: linear-gradient(transparent, #000 18px); }
 .mail[data-below]::after { content: ""; display: block; position: sticky; bottom: 0; height: 1px; margin: -1px 20px 0; background: var(--card-edge); }
 .mail .approval { --tile: 30px; }
+.mail .approval:focus-visible { outline-offset: -2px; }
 .mail .asking { position: relative; align-items: center; min-height: var(--tile); padding-left: calc(var(--tile) + 11px); }
 .mail .asking .tile { display: grid; place-items: center; padding: 0; border-radius: 9px; }
 .mail .asking .tool { width: 28px; height: 28px; margin: 0 -4px 0 0; }
