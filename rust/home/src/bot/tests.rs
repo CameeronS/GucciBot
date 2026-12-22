@@ -435,7 +435,8 @@ impl World {
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
-        self.changes.lock().unwrap().clear();
+        // The one from before may still have something to say.
+        self.changes = Arc::default();
         let folder = |name: &str| self.folder.path().join(name);
         let keys = self.keys.clone();
         let setup = Setup {
