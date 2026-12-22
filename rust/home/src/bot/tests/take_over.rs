@@ -12,7 +12,7 @@ use crate::{bot::settings::Settings, swift::Saved};
 const SAVED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/swift-defaults.plist");
 
 fn take_over(file: &Path, swift: &Path) {
-    Settings::take_over(file, || Saved::open(swift));
+    Settings::take_over(file, || Saved::open(swift).map(|it| it.settings()));
 }
 
 #[test]
@@ -43,7 +43,8 @@ fn the_swift_apps_settings_carry_over() {
 fn what_doesnt_fit_is_left_to_the_defaults() {
     let folder = tempfile::tempdir().unwrap();
     let (file, swift) = (folder.path().join("settings.json"), folder.path().join("swift.plist"));
-    Settings::take_over(&file, || Saved::read(&format!("dev.guccibot.test-{}", Uuid::new_v4())));
+    let saved = || Saved::read(&format!("dev.guccibot.test-{}", Uuid::new_v4())).map(|it| it.settings());
+    Settings::take_over(&file, saved);
     assert!(!file.exists(), "nothing to take over");
 
     let plutil = |args: &[&str]| assert!(Command::new("plutil").args(args).arg(&swift).status().unwrap().success(), "{args:?}");

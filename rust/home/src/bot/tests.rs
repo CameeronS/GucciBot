@@ -18,7 +18,6 @@ mod opening;
 mod outlook;
 mod pretend;
 mod queue;
-mod rehearsal;
 mod rounds;
 mod rules;
 mod skills;
@@ -436,7 +435,8 @@ impl World {
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
-        self.changes.lock().unwrap().clear();
+        // The one from before may still have something to say.
+        self.changes = Arc::default();
         let folder = |name: &str| self.folder.path().join(name);
         let keys = self.keys.clone();
         let setup = Setup {
@@ -468,6 +468,8 @@ impl World {
                 keys.0 = new.map(String::from).filter(|new| *new != keys.1);
                 new.is_none() || keys.0.is_some()
             }),
+            copy: |_| Ok(()),
+            launch_at_login: None,
             second: self.second,
             sync_every: self.sync_every,
             vault: self.vault.clone(),

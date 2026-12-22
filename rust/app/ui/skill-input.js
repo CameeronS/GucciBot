@@ -12,7 +12,7 @@ export function projectMention(text) {
   return !!prefix && /^\/[\w-]+\s+on\s+@[^@\n]*$/i.test(text.slice(prefix[0].length));
 }
 
-// A command is a word of its own, so paths, links and dates never match. app/src/bot/skills.rs finds the same ones.
+// A command is a word of its own, so paths, links and dates never match. home/src/bot/skills.rs finds the same ones.
 const closing = /[.,:;!?)"']/, wordEnd = `(?=${closing.source}*(?:\\s|$))`;
 const commands = new RegExp(`(?<=^|\\s)/([\\w-]+)${wordEnd}`, "g"), restOfWord = new RegExp(`^[\\w-]*${wordEnd}`);
 

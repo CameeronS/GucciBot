@@ -790,7 +790,7 @@ async fn quitting_ends_the_programs() {
 
 /// Conversations with the real Claude Code and Codex, which take a few minutes and some of the user's allowance:
 ///
-///     cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
+///     cargo test -p guccibot-home direct::live -- --ignored --nocapture --test-threads 1
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the real Claude Code"]
 async fn live_claude() {

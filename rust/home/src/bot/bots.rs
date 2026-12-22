@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{Bot, Bots, elsewhere, icon, settings::write_whole};
 
 impl Bot {
-    pub(crate) async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
+    pub async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
         let bundle = BotBundle::parse(&json)?;
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| _ = send.send(bots.install_bundle(bundle)));
@@ -227,10 +227,7 @@ impl Bots {
     }
 
     pub(super) fn copy_bundle(&self, id: &str) {
-        let result = self.export_bundle(id).and_then(|json| {
-            arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(json)).map_err(|error| error.to_string())
-        });
-        if let Err(error) = result {
+        if let Err(error) = self.export_bundle(id).and_then(self.setup.copy) {
             self.change().view.problem = Some(error);
         }
     }

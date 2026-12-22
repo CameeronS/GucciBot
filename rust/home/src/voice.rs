@@ -2,13 +2,7 @@
 //! the `Voice`. Everything else works the same on top of them, also with made-up ones in the tests.
 //! All sound that's heard is one channel of 16,000 samples a second, which is what the speech models expect.
 
-pub mod ears;
-pub mod elevenlabs;
-pub mod line;
-#[cfg(test)]
-mod measure;
-pub mod models;
-pub mod speech;
+pub(crate) mod elevenlabs;
 pub mod stretch;
 
 use std::{ops::Range, sync::Arc};
@@ -189,6 +183,7 @@ impl TurnDetector {
     }
 
     /// Looks at the next quarter second, or returns None when it needs more sound first.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Step> {
         if self.pending.len() < BLOCK {
             return None;

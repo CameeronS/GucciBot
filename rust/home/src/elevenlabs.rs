@@ -10,10 +10,9 @@ use std::{
 
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 const STORE: &str = "Couldn't access the ElevenLabs key in secure storage. Check your permissions and try again.";
-const SAVE: &str = "Couldn't save ElevenLabs settings on this computer.";
+pub const SAVE: &str = "Couldn't save ElevenLabs settings on this computer.";
 const KEY: &str = "Enter a valid ElevenLabs API key.";
 const VOICE: &str = "Enter an ElevenLabs voice ID using letters, numbers, underscores or hyphens.";
 
@@ -80,21 +79,6 @@ pub struct ElevenLabs {
     notify: Box<dyn Fn(&Status) + Send + Sync>,
 }
 
-pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
-    let events = app.clone();
-    let service = Arc::new(ElevenLabs {
-        file: guccibot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(System { service: crate::stand_in::secret("elevenlabs"), account: "api-key", problem: STORE }),
-        writes: Mutex::new(()),
-        current: Mutex::default(),
-        notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),
-    });
-    app.manage(service.clone());
-    let load = service.clone();
-    tauri::async_runtime::spawn_blocking(move || load.load());
-    service
-}
-
 fn header(key: &[u8]) -> Result<HeaderValue, &'static str> {
     if key.is_empty() || key.len() > 1024 || !key.iter().all(u8::is_ascii_graphic) {
         return Err(KEY);
@@ -121,6 +105,21 @@ impl Preferences {
 }
 
 impl ElevenLabs {
+    /// Knows nothing until it's loaded. `notify` hears of every change.
+    pub fn new(notify: impl Fn(&Status) + Send + Sync + 'static) -> Self {
+        Self {
+            file: guccibot_core::place::support().join("elevenlabs.json"),
+            vault: Box::new(System { service: crate::stand_in::secret("elevenlabs"), account: "api-key", problem: STORE }),
+            writes: Mutex::new(()),
+            current: Mutex::default(),
+            notify: Box::new(notify),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.current.lock().unwrap().status.clone()
+    }
+
     pub fn active(&self) -> Option<Arc<Credentials>> {
         self.current.lock().unwrap().active.clone()
     }
@@ -145,7 +144,7 @@ impl ElevenLabs {
         status
     }
 
-    fn load(&self) {
+    pub fn load(&self) {
         let _guard = self.writes.lock().unwrap();
         let data = match fs::read(&self.file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -166,7 +165,7 @@ impl ElevenLabs {
         crate::bot::write_whole(&self.file, &serde_json::to_vec(prefs).map_err(|_| SAVE)?).map_err(|_| SAVE)
     }
 
-    fn set(
+    pub fn set(
         &self, enabled: bool, api_key: Option<String>, voice_id: String, playback: Option<Playback>,
     ) -> Result<Status, &'static str> {
         let _guard = self.writes.lock().unwrap();
@@ -209,40 +208,13 @@ impl ElevenLabs {
         Ok(self.publish(prefs, key.filter(|_| enabled), None))
     }
 
-    fn forget(&self) -> Result<Status, &'static str> {
+    pub fn forget(&self) -> Result<Status, &'static str> {
         let _guard = self.writes.lock().unwrap();
         self.vault.delete()?;
         let status = self.publish(Preferences::default(), None, None);
         self.persist(&status.preferences)?;
         Ok(status)
     }
-}
-
-#[tauri::command]
-pub fn elevenlabs_settings(app: AppHandle) -> Status {
-    app.try_state::<Arc<ElevenLabs>>().map(|it| it.current.lock().unwrap().status.clone()).unwrap_or_default()
-}
-
-async fn change(
-    window: WebviewWindow, update: impl FnOnce(&ElevenLabs) -> Result<Status, &'static str> + Send + 'static,
-) -> Result<Status, String> {
-    if window.label() != "main" {
-        return Err("Open Plugins to change ElevenLabs.".into());
-    }
-    let service = window.try_state::<Arc<ElevenLabs>>().ok_or("ElevenLabs is unavailable in demos.")?.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || update(&service)).await.map_err(|_| SAVE)??)
-}
-
-#[tauri::command]
-pub async fn set_elevenlabs(
-    window: WebviewWindow, enabled: bool, api_key: Option<String>, voice_id: String, playback: Option<Playback>,
-) -> Result<Status, String> {
-    change(window, move |it| it.set(enabled, api_key, voice_id, playback)).await
-}
-
-#[tauri::command]
-pub async fn forget_elevenlabs(window: WebviewWindow) -> Result<Status, String> {
-    change(window, ElevenLabs::forget).await
 }
 
 #[cfg(test)]

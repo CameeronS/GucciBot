@@ -1,10 +1,10 @@
-//! What the app hears and speaks with. This is the one place where the real ones come from.
+//! What the app hears and speaks with.
 
 use std::{path::Path, sync::Arc};
 
-use futures_util::{FutureExt, future::LocalBoxFuture};
+use futures_util::future::LocalBoxFuture;
 
-use crate::voice::{Ears, Line, Progress, Voice, ears, line, speech};
+use crate::voice::{Ears, Line, Progress, Voice};
 
 pub struct Senses {
     pub elevenlabs: Option<Arc<crate::elevenlabs::ElevenLabs>>,
@@ -19,15 +19,3 @@ pub struct Senses {
 pub type LoadVoice = Arc<dyn Fn(&Path) -> Result<Arc<dyn Voice>, String> + Send + Sync>;
 /// The same for the ears, and tells how far along it is.
 pub type LoadEars = Arc<dyn Fn(&Path, &(dyn Fn(Progress) + Sync)) -> Result<Arc<dyn Ears>, String> + Send + Sync>;
-
-impl Senses {
-    pub fn real() -> Self {
-        Self {
-            elevenlabs: None,
-            line: Arc::new(line::DeviceLine::new()),
-            may_listen: || line::may_listen().boxed_local(),
-            load_voice: Arc::new(|models| speech::load(models, |_| ())),
-            load_ears: Arc::new(|models, progress| ears::load(models, progress)),
-        }
-    }
-}

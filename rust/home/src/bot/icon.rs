@@ -41,7 +41,7 @@ struct Features {
     radius: f32,
 }
 
-const CATALOG_JSON: &str = include_str!("../../ui/faces.json");
+const CATALOG_JSON: &str = include_str!("../../../app/ui/faces.json");
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| serde_json::from_str(CATALOG_JSON).expect("invalid face catalog"));
 
 /// The bodies that look/faces.mjs made, in the order of the shapes and then of the colors.
@@ -51,7 +51,7 @@ static BODIES: [[&[u8]; COLORS]; SHAPES] = {
     }
     macro_rules! in_colors {
         ($shape:literal, $($color:literal)*) => {
-            [$(include_bytes!(concat!("../../ui/faces/", $shape, "-", $color, ".webp"))),*]
+            [$(include_bytes!(concat!("../../../app/ui/faces/", $shape, "-", $color, ".webp"))),*]
         };
     }
     bodies!(0 1 2 3 4 5 6 7 8 9 10 11)
@@ -62,13 +62,13 @@ static APP_ICONS: [&[u8]; COLORS] = {
     #[cfg(windows)]
     macro_rules! icon {
         ($color:literal) => {
-            include_bytes!(concat!("../../ui/app-icons/windows-", $color, ".webp"))
+            include_bytes!(concat!("../../../app/ui/app-icons/windows-", $color, ".webp"))
         };
     }
     #[cfg(not(windows))]
     macro_rules! icon {
         ($color:literal) => {
-            include_bytes!(concat!("../../ui/app-icons/mac-", $color, ".webp"))
+            include_bytes!(concat!("../../../app/ui/app-icons/mac-", $color, ".webp"))
         };
     }
     macro_rules! icons {

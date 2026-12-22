@@ -1,7 +1,9 @@
 # GucciBot in Rust
 
 GucciBot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
-T3 Code, the bots and their messages, the sign-in. `app` is the app itself, made with Tauri. It took over from
+T3 Code, the bots and their messages, the sign-in. `home` runs the bots with it: their chats and Rounds, mail, Notion
+and the Vault. It has no window either. `app` is the app itself, made with Tauri. It has the windows, the microphone,
+the speakers and the speech models, and hands `home` what the bots need of them. The app took over from
 the Swift app in `Sources`: on a Mac it keeps its bots in the same folder and has the same identifier, and the
 first time it starts it takes that app's settings from UserDefaults. It only reads them, so the Swift app still
 works as before.
@@ -44,10 +46,11 @@ to the front.
 
 - `src/main.rs` starts everything and has the commands the pages can call.
 - `src/windows.rs` opens the main window and the call bar, and `src/menus.rs` builds the tray and the menu bar.
-- `src/voice.rs` is about sound: the microphone and speakers, the ears and the voice. `src/bot/senses.rs` is where the
-  bots get the real ones from.
-- `src/bot.rs` has the bots, and `src/view.rs` what the pages show and what the user can do there.
-- `src/voice.rs` has hearing and speaking, and `src/voice` the speech models and their downloads.
+- `src/commands.rs` has the commands for the connections and the Vault.
+- `src/voice` has the microphone and speakers, the speech models and their downloads. `src/senses.rs` is where the bots
+  get them from.
+- `../home/src/bot.rs` has the bots. Its `Setup` is all they get from the device they run on. `../home/src/view.rs` says
+  what the pages show and what the user can do there, and `../home/src/voice.rs` what ears, a voice and a line are.
 - `mac` has the only Swift: FluidAudio's speech to text as a few C functions.
 - `ui` has the pages. They only get the permissions in `capabilities`.
 
@@ -68,12 +71,12 @@ them:
   `claude`, `codex`, and Antigravity programs as they start and end.
 
 It leaves out messages, drafts, rules, jobs and keys. A problem the user was shown is there word for word, so it can name a
-bot or a thread. Write to it with `log::info!`, `log::warn!` and `log::error!`, also from `core`, and keep to that.
+bot or a thread. Write to it with `log::info!`, `log::warn!` and `log::error!`, also from `core` and `home`, and keep to that.
 
 While the app runs there's a `running.json` next to them, touched every minute. If it's still there at the next start, the
 app didn't close by itself. The log then says when it was last alive and where macOS's crash report is, and the user
 gets a notice. It doesn't count when the whole computer stopped. `app/src/journal.rs` has all this, and
-`app/src/bot/trace.rs` what the bots add.
+`home/src/bot/trace.rs` what the bots add.
 
 ## Bots outside T3 Code
 
@@ -82,7 +85,7 @@ conversation that GucciBot runs, and the threads it starts are still ordinary T3
 made-up `claude`, `codex`, and `agy`. To try it with the real ones:
 
 ```sh
-cargo test -p guccibot direct::live -- --ignored --nocapture --test-threads 1
+cargo test -p guccibot-home direct::live -- --ignored --nocapture --test-threads 1
 ```
 
 It's the `direct` feature, which is on by default, also in the releases. To release without it, take it out of `default`
@@ -169,7 +172,7 @@ first bot. If another chat is open, the bot is told in the background and gets a
 another bot, the one on the line says in a few words who has news, unless the user turned that off.
 
 News a bot couldn't be told is kept in `settings.json`. The app tries again when the user opens that bot's chat and after
-a restart, and every two minutes while the bot's home computer can't be reached. `app/src/bot/news.rs` does this.
+a restart, and every two minutes while the bot's home computer can't be reached. `home/src/bot/news.rs` does this.
 
 ## Tagging bots
 
@@ -191,7 +194,7 @@ when another bot asks it something. The user isn't asked first. A rule can tell 
 
 A bot that another one asked can ask others too. The app brings it all their answers in one message, and the one
 that asked first gets a single answer with everything in it. A message for a bot that already waits for that answer isn't
-sent, and after six messages between bots they stop until the user says something. `app/src/bot/ordering.rs` carries them.
+sent, and after six messages between bots they stop until the user says something. `home/src/bot/ordering.rs` carries them.
 
 Every message the app sends a bot's thread is one more reply on the plan that runs the bot. The app counts them by day,
 to the user and to other bots, and Bot Profile in Bot settings shows today and the last 30 days. Getting a bot ready and waking
@@ -232,7 +235,7 @@ changes to Rounds still need the user's own yes.
 The user can also ask the bot, by voice or typing. It only proposes the change with a `(rule …)` line, and the app asks
 the user itself, out loud and with **Approve** and **Decline**. Only the user's own yes or a click carries it out, as
 with deleting bots. A bot can't start a change while it answers another bot, and nothing another bot says answers the
-question. `core/src/rules.rs` has the rules, and `app/src/bot/rules.rs` carries out the changes.
+question. `core/src/rules.rs` has the rules, and `home/src/bot/rules.rs` carries out the changes.
 
 A bot on Claude Code or Codex may also have the user's **Always allow** entries among its rules. The Rules panel lists
 them under Allow automatically, to switch off or remove. They aren't sent to the bot, can't be edited or moved, and
@@ -256,7 +259,7 @@ Open **Activity** to see a turn's tool calls and outcomes. **Unknown** means the
 **Stop** preserves the visible reply and pauses the queue. The chat animation runs only while the bot works.
 The sidebar and the chat read the same `turn` and `step` of a bot, so they always agree. That includes turns the chat
 didn't start: a message from another bot, news from a thread, and a turn the user left by opening another chat or
-restarting GucciBot. `app/src/bot/progress.rs` follows those and puts their steps in the chat.
+restarting GucciBot. `home/src/bot/progress.rs` follows those and puts their steps in the chat.
 
 The timeline stores run and step identifiers, a tool category, and a status. It excludes reasoning, tool names,
 arguments, output, and error details. An approval card still shows the action the user needs to review.
@@ -271,7 +274,7 @@ option itself picks that option, and anything else reaches the bot as their own 
 that they cancelled, in a message headed "The user's answer", and the chat keeps a short note. One question is open
 at a time across all bots, and it's saved with the settings until it's answered. A bot can't ask while it answers
 another bot, and a Round's report never opens the card. `core/src/question.rs` has the question and how words are
-understood, and `app/src/bot/question.rs` the card.
+understood, and `home/src/bot/question.rs` the card.
 
 ## The Vault
 
@@ -311,7 +314,7 @@ again: no command gives one back.
   generic credential `dev.guccibot.app.vault/NAME` in Credential Manager. Links and destination approvals live in separate
   records in the same system store. Neither secrets nor approvals sync.
 - At startup the app copies what was saved under the old `dev.t3bot.app` names to these, once, and leaves the old
-  items where they are. That's `app/src/vault/old_names.rs`.
+  items where they are. That's `home/src/vault/old_names.rs`.
 - The log may say a secret was asked for, saved or used, by its name.
 
 What it doesn't do:
@@ -320,8 +323,8 @@ What it doesn't do:
 - Hide a value a command or service transforms, such as into base64. The app redacts literal echoes.
 - Keep the value from other programs that run as the user, which can read the store, as with the ElevenLabs key.
 
-`core/src/vault.rs` has the names, values and hiding, `core/src/direct/secrets.rs` the tool, `app/src/vault.rs` the
-store and `app/src/bot/secrets.rs` the card.
+`core/src/vault.rs` has the names, values and hiding, `core/src/direct/secrets.rs` the tool, `home/src/vault.rs` the
+store and `home/src/bot/secrets.rs` the card.
 
 ## Plan usage
 
@@ -566,27 +569,27 @@ Changes and problems can be spoken during a call when the line is quiet.
 
 The user connects everything in **Plugins**. When a connection stops working, it says why there and offers to connect again.
 
-- **T3 Code**: `core/src/sign_in.rs` asks for approval in the browser and `app/src/bot.rs` keeps it, for 30 days, in
+- **T3 Code**: `core/src/sign_in.rs` asks for approval in the browser and `home/src/bot.rs` keeps it, for 30 days, in
   `t3-code-sign-in.json` in the app's folder. Without it, bots in T3 Code go on through the `t3` command. The view's
   `connectionProblem` says why it's gone: refused, ran out or taken back, or T3 Code isn't running.
-- **Notion**: one connection for each bot, in `app/src/notion.rs`. Each is an item of its own in the Keychain or
+- **Notion**: one connection for each bot, in `home/src/notion.rs`. Each is an item of its own in the Keychain or
   Credential Manager, `dev.guccibot.app.notion.BOT`. It's either the token of an internal connection, which Notion has to
   accept before it's saved, or a sign-in for the whole workspace. A 401 from Notion, or a refresh it refuses, marks the
   connection as ended until the user connects again. An outage doesn't. A new connection takes the place of the old one, but
   keeps the change Notion didn't confirm, so nobody makes it twice.
 - **Linked computers**: the ones with `guccibot-node`, by address and secret or by a code from a Connect server.
-  `core/src/remote.rs` talks to them, signing each request with the secret, and `app/src/bot/sync.rs` keeps the links. Each
+  `core/src/remote.rs` talks to them, signing each request with the secret, and `home/src/bot/sync.rs` keeps the links. Each
   says whether it's `unreachable` or `refused`, which is when it doesn't accept the secret. The app looks again every few
   seconds by itself. The app can't be reached from other computers itself, so only they give codes.
 
-The tests have stand-ins for all of them. `app/src/bot/tests/connecting.rs` has the app's side of T3 Code and of linked
+The tests have stand-ins for all of them. `home/src/bot/tests/connecting.rs` has the app's side of T3 Code and of linked
 computers.
 
 ## Gmail and Outlook
 
-[Use Gmail](../docs/guide.md#use-gmail) and [Use Outlook](../docs/outlook.md) have the setup. `app/src/mail` talks to Google,
+[Use Gmail](../docs/guide.md#use-gmail) and [Use Outlook](../docs/outlook.md) have the setup. `home/src/mail` talks to Google,
 with the scopes `gmail.readonly` and `gmail.send`, and to Microsoft, which also has the calendar. What both share is in
-`app/src/mail.rs` and next to it. `app/src/bot/mail.rs` decides what happens with the mail and the events. Anyone can write to
+`home/src/mail.rs` and next to it. `home/src/bot/mail.rs` decides what happens with the mail and the events. Anyone can write to
 the user and invite them, so:
 
 - **Bots never get mail or events.** A bot orders a look with `(mail SEARCH)` for Gmail, `(outlook SEARCH)` or
@@ -609,10 +612,10 @@ the user and invite them, so:
 A bot that can't use Outlook has its calendar orders carried out by Notion, under the same rules as `(notion)`.
 
 A sign-in is kept in the system's store and nowhere else. Microsoft replaces its refresh token with every use, so
-`app/src/mail/drawer.rs` makes sure that only the sign-in in use writes there. Its tokens can be longer than Credential Manager
-takes in one item, so `app/src/vault.rs` spreads those over several.
+`home/src/mail/drawer.rs` makes sure that only the sign-in in use writes there. Its tokens can be longer than Credential Manager
+takes in one item, so `home/src/vault.rs` spreads those over several.
 
-Tests use the Google in `app/src/mail/gmail/fake.rs` and the Microsoft in `app/src/mail/outlook/fake.rs`.
+Tests use the Google in `home/src/mail/gmail/fake.rs` and the Microsoft in `home/src/mail/outlook/fake.rs`.
 
 ## The same bots on every computer
 
@@ -657,7 +660,7 @@ new one. Choosing its brain and sending pictures only work on its home, as T3 Co
 pictures to another machine. Deleting a bot archives its thread and project on its home; the other computers only let
 it go.
 
-`core/src/sync.rs` has the rules, `app/src/bot/sync.rs` what the app does with them.
+`core/src/sync.rs` has the rules, `home/src/bot/sync.rs` what the app does with them.
 
 ## Checks
 
@@ -746,7 +749,7 @@ with loud noise it drops two thirds of the words that Silero gets right.
 
 Bots can talk from 0.7 to 1.5 times as fast as usual, in six steps. Settings has a speed for all bots, a bot's
 profile can have its own, and a bot changes its own with `(speed N)`. ElevenLabs makes speech at up to 0.7 to
-1.2 times its pace itself. Whatever is left, and all of it for Phonon, goes through `src/voice/stretch.rs`, which
+1.2 times its pace itself. Whatever is left, and all of it for Phonon, goes through `home/src/voice/stretch.rs`, which
 stretches or squeezes the sound without changing its pitch while it streams. At normal speed nothing is changed.
 To hear and measure it with the real voice, which saves WAV clips and prints their length, pitch, peaks and clicks:
 
@@ -756,7 +759,7 @@ GUCCIBOT_MODELS=/tmp/models GUCCIBOT_CLIPS=/tmp/clips cargo test -p guccibot spe
 
 A Mac hears with FluidAudio, which keeps its models in its own folder, shared with
 the Swift app. Windows hears with Parakeet TDT 0.6B v3 through sherpa-onnx, and with Silero written out in
-`src/voice/ears/silero.rs`. A PC that still has Parakeet 110M from an earlier version hears with that while v3
+`app/src/voice/ears/silero.rs`. A PC that still has Parakeet 110M from an earlier version hears with that while v3
 downloads in the background, changes over once v3 has loaded, and then deletes 110M. Without internet or room on the
 disk it stays with 110M and tries again ten minutes later. To try the real models without a microphone or any sound
 you can hear:

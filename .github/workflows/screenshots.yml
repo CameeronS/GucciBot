@@ -24,7 +24,7 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
         run: |
-          screens='^rust/app/(ui|icons)/|^rust/app/src/(windows|menus|bot/icon)\.rs$'
+          screens='^rust/app/(ui|icons)/|^rust/app/src/(windows|menus)\.rs$|^rust/home/src/bot/icon\.rs$'
           changed=$(gh api --paginate "$FILES" --jq '.[].filename')
           changed=$(grep -E "$screens" <<<"$changed" || true)
           if [ -z "$changed" ]; then echo "No screens changed."; exit; fi

@@ -8,8 +8,6 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-#[cfg(target_os = "macos")]
-use crate::swift::Saved;
 use crate::view::{Alerts, AppIcon, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
@@ -135,7 +133,7 @@ pub fn write_whole(file: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 impl Settings {
     /// Starts from the Swift app's settings while this app has none of its own.
-    pub fn take_over(file: &Path, swift: impl FnOnce() -> Option<Saved>) {
+    pub fn take_over(file: &Path, swift: impl FnOnce() -> Option<Map<String, Value>>) {
         if file.exists() {
             return;
         }
@@ -146,7 +144,7 @@ impl Settings {
     }
 
     /// What doesn't fit is left to the defaults, as the Swift app would have done.
-    fn from_swift(saved: &Saved) -> Self {
+    fn from_swift(saved: &Map<String, Value>) -> Self {
         use guccibot_core::roster::Profile;
 
         #[derive(serde::Deserialize)]
@@ -155,26 +153,28 @@ impl Settings {
             key_code: u32,
             modifiers: u32,
         }
-        fn json<T: DeserializeOwned>(saved: &Saved, key: &str) -> Option<T> {
-            serde_json::from_slice(&saved.data(key)?).ok()
+        fn json<T: DeserializeOwned>(saved: &Map<String, Value>, key: &str) -> Option<T> {
+            serde_json::from_value(saved.get(key)?.clone()).ok()
         }
+        let text = |key: &str| Some(saved.get(key)?.as_str()?.to_string());
+        let number = |key: &str| saved.get(key)?.as_f64();
         // Before there could be several bots, the only one was saved under keys of its own.
         let first = || {
-            let name = saved.text("name").unwrap_or(super::ORIGINAL_NAME.into());
-            let voice = saved.text("voice").unwrap_or(super::DEFAULT_VOICE.into());
-            let (model, thread) = (saved.text("model"), saved.text("thread"));
+            let name = text("name").unwrap_or(super::ORIGINAL_NAME.into());
+            let voice = text("voice").unwrap_or(super::DEFAULT_VOICE.into());
+            let (model, thread) = (text("model"), text("thread"));
             Roster::new(Profile { id: super::FIRST_ID.into(), model, thread, ..Profile::new(&name, &voice) })
         };
         let pauses = [(0.75, Pause::Short), (1., Pause::Normal), (2., Pause::Long)];
-        let seconds = saved.number("replyPause");
+        let seconds = number("replyPause");
         Self {
             bots: Some(json(saved, "bots").unwrap_or_else(first)),
             skills: None,
             app_icon: None,
             pause: pauses.into_iter().find(|(known, _)| Some(*known) == seconds).map(|(_, pause)| pause),
             speed: None,
-            speaks_up: saved.number("speaksUp").map(|yes| yes != 0.),
-            shows_in_tray: saved.number("showInMenuBar").map(|yes| yes != 0.),
+            speaks_up: number("speaksUp").map(|yes| yes != 0.),
+            shows_in_tray: number("showInMenuBar").map(|yes| yes != 0.),
             theme: None,
             keeps_ready: None,
             alerts: None,
@@ -185,7 +185,7 @@ impl Settings {
             question: None,
             replies: None,
             labels: None,
-            group: saved.text("group"),
+            group: text("group"),
             sync: None,
             environments: None,
             connect_url: None,

@@ -34,4 +34,4 @@ Preconditions:
 - Past the start of the message, only typing `/` (or Undo, a click or an arrow key next to one) opens the picker. Pasted text and typing on after Escape don't, and it hides when no skill matches.
 - Only a skill at the start of the message is run right away. The bot uses one named further on the way the message asks.
 - `Import SKILL.md…` opens a native OS file dialog (`rfd::AsyncFileDialog`), which is not interactive in the Chromium stand-in.
-- In the Chromium stand-in, `skill_connections` and `round_skills` are served from local bridge state; live filesystem discovery of `SKILL.md` files is exercised in `cargo test -p guccibot` on macOS/Windows.
+- In the Chromium stand-in, `skill_connections` and `round_skills` are served from local bridge state; live filesystem discovery of `SKILL.md` files is exercised in `cargo test -p guccibot-home`.

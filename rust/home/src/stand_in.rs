@@ -40,6 +40,9 @@ pub fn open(page: &str) -> Result<(), &'static str> {
     let Some(mut visit) = origin() else { return open::that_detached(page).map_err(|_| FAILED) };
     visit.set_path("browser");
     visit.query_pairs_mut().append_pair("page", page);
-    std::thread::spawn(move || tauri::async_runtime::block_on(async { _ = reqwest::get(visit).await }));
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async { _ = reqwest::get(visit).await })
+    });
     Ok(())
 }

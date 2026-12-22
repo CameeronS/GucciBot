@@ -1,6 +1,5 @@
 use std::{fs, io, path::Path};
 
-use guccibot_core::place;
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,12 +23,7 @@ struct Window {
     resets_at: Option<Timestamp>,
 }
 
-#[tauri::command]
-pub async fn usage() -> Result<Vec<Provider>, &'static str> {
-    reports(&place::t3_home()).await
-}
-
-async fn reports(home: &Path) -> Result<Vec<Provider>, &'static str> {
+pub async fn reports(home: &Path) -> Result<Vec<Provider>, &'static str> {
     const ERROR: &str = "Couldn’t read T3 Code usage.";
     let folder = home.join("caches");
     tokio::task::spawn_blocking(move || read(&folder)).await.map_err(|_| ERROR)?.map_err(|_| ERROR)

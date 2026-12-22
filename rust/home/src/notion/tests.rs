@@ -212,7 +212,7 @@ async fn a_change_is_only_left_to_check_when_it_may_have_arrived() {
 async fn giving_up_on_the_browser_ends_the_wait() {
     let waiting = tokio::spawn(unless_cancelled(std::future::pending::<Result<(), String>>()));
     tokio::task::yield_now().await;
-    notion_cancel();
+    cancel();
     assert_eq!(waiting.await.unwrap(), Err("Cancelled.".into()));
     assert_eq!(unless_cancelled(async { Ok(1) }).await, Ok(1), "only what was waiting then");
 }

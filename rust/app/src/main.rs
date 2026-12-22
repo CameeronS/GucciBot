@@ -2,33 +2,39 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod bot;
+mod commands;
 #[cfg(debug_assertions)]
 mod demo;
-mod elevenlabs;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
 mod login;
-#[cfg(feature = "direct")]
-mod mail;
 mod menus;
-mod notion;
 #[cfg(target_os = "macos")]
 mod old_name_mac;
 mod pictures;
-mod stand_in;
+#[cfg(test)]
+mod rehearsal;
+mod senses;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
-mod usage;
-mod vault;
 #[cfg(debug_assertions)]
 mod verify;
-mod view;
-mod voice;
 mod windows;
+
+/// The devices and the speech models. What works on top of them is in `guccibot_home`.
+mod voice {
+    pub mod ears;
+    pub mod line;
+    #[cfg(test)]
+    mod measure;
+    pub mod models;
+    pub mod speech;
+
+    use guccibot_home::voice::*;
+}
 
 use std::{
     fs,
@@ -40,12 +46,15 @@ use std::{
 };
 
 use guccibot_core::question::Picked;
+#[cfg(all(debug_assertions, feature = "direct"))]
+use guccibot_home::mail;
+use guccibot_home::{bot, elevenlabs, notion, stand_in, usage, vault, view};
 use rfd::AsyncFileDialog;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    bot::{Attachment, Bot, Change},
+    bot::{Attachment, Bot, Change, Setup},
     view::{Act, View},
 };
 
@@ -416,22 +425,22 @@ fn main() {
             show_logs,
             open_microphone_settings,
             show_microphone_modes,
-            notion::notion_connections,
-            notion::notion_connect,
-            notion::notion_cancel,
-            elevenlabs::elevenlabs_settings,
-            elevenlabs::set_elevenlabs,
-            elevenlabs::forget_elevenlabs,
-            vault::vault_names,
-            vault::vault_links,
-            vault::set_vault_link,
-            vault::vault_grants,
-            vault::grant_destination,
-            vault::revoke_destination,
-            vault::save_secret,
-            vault::forget_secret,
-            vault::answer_secret,
-            usage::usage,
+            commands::notion::notion_connections,
+            commands::notion::notion_connect,
+            commands::notion::notion_cancel,
+            commands::elevenlabs::elevenlabs_settings,
+            commands::elevenlabs::set_elevenlabs,
+            commands::elevenlabs::forget_elevenlabs,
+            commands::vault::vault_names,
+            commands::vault::vault_links,
+            commands::vault::set_vault_link,
+            commands::vault::vault_grants,
+            commands::vault::grant_destination,
+            commands::vault::revoke_destination,
+            commands::vault::save_secret,
+            commands::vault::forget_secret,
+            commands::vault::answer_secret,
+            commands::usage,
             update::update_state,
             update::check_update,
             update::install_update
@@ -455,13 +464,20 @@ fn main() {
             stay_on_time();
             // Before anything reads a secret.
             if !stand_in::is_on() {
-                vault::old_names::copy_over(&guccibot_core::place::support());
+                vault::copy_over(&guccibot_core::place::support());
             }
             let (to, system) = (app.clone(), app.clone());
-            let elevenlabs = elevenlabs::start(app);
+            let elevenlabs = commands::elevenlabs::start(app);
             app.manage(vault::BotVault::system());
-            let bot =
-                Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs, notice);
+            #[cfg(any(windows, target_os = "macos"))]
+            let launch_at_login = Some(bot::LaunchAtLogin { is_on: login::enabled, set: login::set });
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let launch_at_login = None;
+            let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
+            let setup = Setup::real(senses::real(Some(elevenlabs)), hotkey, copy, launch_at_login);
+            #[cfg(target_os = "macos")]
+            setup.take_over(|| swift::saved().map(|it| it.settings()));
+            let bot = Bot::start(setup, move |change| react(&to, change), notice);
             let view = bot.view();
             app.manage(bot);
             #[cfg(debug_assertions)]

@@ -9,14 +9,12 @@ mod token;
 pub use reader::Reader;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{Manager, WebviewWindow};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
-    bot::Bot,
     stand_in,
-    vault::{BotVault, System, Vault},
+    vault::{System, Vault},
 };
 
 const STORE: &str =
@@ -127,6 +125,10 @@ pub struct Access {
 }
 
 impl Access {
+    pub fn off(bot: String) -> Self {
+        Self::new(bot, Ok(None))
+    }
+
     fn new(bot: String, saved: Result<Option<Connection>, String>) -> Self {
         let (access, workspace, problem) = match saved {
             Ok(None) => ("off", None, None),
@@ -147,25 +149,6 @@ pub enum Mode {
 
 static CREDENTIAL_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static CANCELLED: Notify = Notify::const_new();
-
-/// The bots in a demo are made up, but the first one has the same id as the user's own.
-fn is_demo(window: &WebviewWindow) -> bool {
-    window.try_state::<BotVault>().is_none()
-}
-
-/// Only for the main window, and only for a bot that's there.
-fn check(window: &WebviewWindow, bot: &str) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Open Plugins to change Notion.".into());
-    }
-    if is_demo(window) {
-        return Err("Demos can't connect to Notion.".into());
-    }
-    match window.state::<Bot>().view().roster.get(bot) {
-        Some(_) => Ok(()),
-        None => Err("That bot is gone.".into()),
-    }
-}
 
 /// Away from the window, as the system may ask the user something first.
 async fn away<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -193,20 +176,19 @@ async fn with_token(rest: &str, token: Option<String>) -> Result<(Credential, Op
     Ok((Credential::Selected(token), workspace))
 }
 
-#[tauri::command]
-pub async fn notion_connections(window: WebviewWindow) -> Result<Vec<Access>, String> {
-    let bots: Vec<_> = window.state::<Bot>().view().roster.bots().iter().map(|bot| bot.id.clone()).collect();
-    let is_demo = is_demo(&window);
-    let look = move |bot: String| {
-        let saved = if is_demo { Ok(None) } else { vault(&bot).and_then(|store| load(&store)) };
+pub async fn connections(bots: Vec<String>) -> Result<Vec<Access>, String> {
+    let look = |bot: String| {
+        let saved = vault(&bot).and_then(|store| load(&store));
         Access::new(bot, saved)
     };
     away(move || bots.into_iter().map(look).collect()).await
 }
 
-#[tauri::command]
-pub async fn notion_connect(window: WebviewWindow, bot: String, mode: Mode, token: Option<String>) -> Result<Access, String> {
-    check(&window, &bot)?;
+/// `check` says whether the user may still change this bot.
+pub async fn connect(
+    bot: String, mode: Mode, token: Option<String>, check: impl Fn(&str) -> Result<(), String>,
+) -> Result<Access, String> {
+    check(&bot)?;
     let new = match mode {
         Mode::Off => None,
         Mode::Selected => Some(unless_cancelled(with_token(&rest(), token)).await?),
@@ -217,7 +199,7 @@ pub async fn notion_connect(window: WebviewWindow, bot: String, mode: Mode, toke
     };
     let _guard = CREDENTIAL_CHANGES.lock().await;
     // It may have been deleted while the user was in the browser.
-    check(&window, &bot)?;
+    check(&bot)?;
     away(move || {
         let store = vault(&bot)?;
         let saved = match new {
@@ -230,8 +212,7 @@ pub async fn notion_connect(window: WebviewWindow, bot: String, mode: Mode, toke
 }
 
 /// The user gave up on the browser.
-#[tauri::command]
-pub fn notion_cancel() {
+pub fn cancel() {
     CANCELLED.notify_waiters();
 }
 

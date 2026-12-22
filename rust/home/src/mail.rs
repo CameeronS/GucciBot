@@ -5,9 +5,9 @@ mod browser;
 mod draft;
 mod drawer;
 mod event;
-pub mod gmail;
+pub(crate) mod gmail;
 mod letter;
-pub mod outlook;
+pub(crate) mod outlook;
 mod web;
 
 use std::ops::{Index, IndexMut};
