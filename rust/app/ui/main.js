@@ -223,6 +223,7 @@ function UpdateButton({ sidebar }) {
   const update = useUpdate();
   if (!update) return null;
   const { stage, version, percent, error } = update;
+  if (stage === "development") return sidebar && html`<div class="update"><span class="dev-build" title="This is a development build. It doesn’t get updates.">Dev build</span></div>`;
   const ready = stage === "ready";
   const quiet = stage === "idle" || stage === "current";
   if (!sidebar && quiet) return null;

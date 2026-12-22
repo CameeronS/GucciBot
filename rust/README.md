@@ -618,6 +618,7 @@ For each release, `app/updates.sh` signs the downloads with the `TAURI_SIGNING_P
 `latest.json`. Release builds check the stable feed at startup, every minute while online, and when the window regains
 focus or the computer wakes. Checks back off on errors and respect GitHub's `Retry-After`. The sidebar also has
 **Check for updates**. The app downloads in the background and enables **Update & restart** after it verifies the signature.
+Debug builds never check. They show **Dev build** in the button's place, and next to the version in Settings.
 Keep a copy of the key outside GitHub. If you lose it, everyone has to install the next version by hand.
 
 ## Windows

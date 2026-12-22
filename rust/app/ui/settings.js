@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, botNotes, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useVersion } from "./app.js";
+import { act, botNotes, copy, notionConnect, notionStatus, openMicrophoneSettings, pickBotFolder, pickIcon, saveElevenLabs, showLogs, showMicrophoneModes, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Icon } from "./icons.js";
 import { Gmail } from "./mail.js";
@@ -248,17 +248,20 @@ function AppIcon({ icon, bot, onChange }) {
   </div>`;
 }
 
-const AppPreferences = ({ view, version }) => html`
-  <${Section} icon="palette">
-    ${view.canLaunchAtLogin && html`<${Switch} label="Launch GucciBot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
-    <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
-      ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
-    </${Choice}>
-    <${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />
-    ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}</span></${Row}>`}
-    <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
-    <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
-  </${Section}>`;
+function AppPreferences({ view, version }) {
+  const isDevelopment = useUpdate()?.stage === "development";
+  return html`
+    <${Section} icon="palette">
+      ${view.canLaunchAtLogin && html`<${Switch} label="Launch GucciBot at login" isOn=${view.launchAtLogin} onChange=${(enabled) => act("launchAtLogin", { enabled })} />`}
+      <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
+        ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
+      </${Choice}>
+      <${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />
+      ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}${isDevelopment && " (dev build)"}</span></${Row}>`}
+      <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
+      <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
+    </${Section}>`;
+}
 
 /** Linked machines, pairing code generation, and direct URL linking. */
 function Environments({ view }) {
