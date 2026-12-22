@@ -2,7 +2,7 @@
 import { createStickToBottom } from "./vendor/ui-sdk.js";
 import "./tooltips.js";
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, answerQuestion, checkUpdate, installUpdate, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
+import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait, useTint } from "./face.js";
@@ -138,6 +138,13 @@ function Main({ view: now, open }) {
     const stop = onMenu((name) => fromMenu.current(name));
     return () => stop?.then((it) => it());
   }, []);
+
+  // New Bot takes what's dropped while it's open.
+  useEffect(() => {
+    if (isMaking) return;
+    const stop = onDropped(attachDropped);
+    return () => stop?.then((it) => it());
+  }, [isMaking]);
 
   useLayoutEffect(() => {
     if (!active && !isMaking) document.querySelector(".writing textarea")?.focus({ preventScroll: true });

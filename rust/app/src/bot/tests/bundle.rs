@@ -48,7 +48,7 @@ fn sample_bundle(name: &str, skill_name: &str) -> BotBundle {
 async fn importing_a_bundle_creates_the_bot_with_owned_skills_and_paused_rounds_and_switches() {
     let world = World::start(|_, _| done("Okay.")).await;
     let json = sample_bundle("Bot Builder", "draft-bundle").to_json().unwrap();
-    world.act(Act::ImportBundle { json });
+    world.bot().import_bundle(json).await.unwrap();
 
     let view = world.wait("Bot Builder selected", |v| v.roster.current().name == "Bot Builder" && v.can_submit()).await;
     let bot = view.roster.current();
@@ -70,37 +70,32 @@ async fn importing_a_bundle_creates_the_bot_with_owned_skills_and_paused_rounds_
 }
 
 #[tokio::test]
-async fn duplicate_name_or_skill_collision_leaves_roster_untouched_and_sets_problem() {
+async fn a_bundle_that_fails_tells_only_who_imported_it() {
     let world = World::start(|_, _| done("Okay.")).await;
-    let before_view = world.view();
-    let before = names(&before_view);
+    let import = |json: String| world.bot().import_bundle(json);
+    let bundle = |name, skill| sample_bundle(name, skill).to_json().unwrap();
+    import(bundle("Bot Builder", "shared-skill")).await.unwrap();
+    let view = world.wait("imported", |v| v.roster.current().name == "Bot Builder" && v.can_submit()).await;
+    let before = names(&view);
 
-    let duplicate_bot = sample_bundle("Waffle", "fresh-skill").to_json().unwrap();
-    world.act(Act::ImportBundle { json: duplicate_bot });
-    let view = world.wait("duplicate problem", |v| v.problem.is_some()).await;
-    assert_eq!(names(&view), before);
-    assert!(view.problem.as_deref().unwrap().contains("Waffle"));
-    world.act(Act::DismissProblem);
-    world.wait("dismissed", |v| v.problem.is_none()).await;
-
-    let first = sample_bundle("Bot Builder", "shared-skill").to_json().unwrap();
-    world.act(Act::ImportBundle { json: first });
-    world.wait("first imported", |v| v.roster.current().name == "Bot Builder" && v.can_submit()).await;
-    let after_first_view = world.view();
-    let after_first = names(&after_first_view);
-
-    let colliding_skill = sample_bundle("Scout Two", "shared-skill").to_json().unwrap();
-    world.act(Act::ImportBundle { json: colliding_skill });
-    let view = world.wait("skill collision problem", |v| v.problem.is_some()).await;
-    assert_eq!(names(&view), after_first);
-    assert!(view.problem.as_deref().unwrap().contains("shared-skill"));
+    for (json, reason) in [
+        ("{broken".into(), "Invalid bot bundle JSON"),
+        (bundle("Waffle", "fresh-skill"), "Waffle"),
+        (bundle("Scout Two", "shared-skill"), "shared-skill"),
+    ] {
+        let error = import(json).await.unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        let view = world.view();
+        assert_eq!(names(&view), before);
+        assert_eq!(view.problem, None);
+    }
 }
 
 #[tokio::test]
 async fn export_bundle_excludes_allowances_and_includes_only_owned_skills() {
     let world = World::start(|_, _| done("Okay.")).await;
     let json = sample_bundle("Bot Builder", "builder-skill").to_json().unwrap();
-    world.act(Act::ImportBundle { json });
+    world.bot().import_bundle(json).await.unwrap();
     let view = world.wait("imported", |v| v.roster.current().name == "Bot Builder" && v.can_submit()).await;
     let id = view.roster.current().id.clone();
 

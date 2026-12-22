@@ -1,6 +1,6 @@
 // The bots: in the sidebar, in the menu under the title, in groups and teams, making one and deleting one.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act } from "./app.js";
+import { act, importBundle, onDropped, onDropping, readDropped } from "./app.js";
 import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, faceColor, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
@@ -446,13 +446,22 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const place = useRef(), { wide, count } = useRoom(place);
   const nameField = useRef(), [name, setName] = useState(""), [job, setJob] = useState(""), [voice, setVoice] = useState("");
   const [opened, setDetails] = useState(false), [page, setPage] = useState(0), details = wide || opened;
-  const [importing, setImporting] = useState(false), [bundle, setBundle] = useState("");
+  const [importing, setImporting] = useState(false), [bundle, setBundle] = useState({ json: "", error: "" });
+  const load = (text) => text.then((json) => setBundle({ json, error: "" }),
+    (reason) => setBundle(({ json }) => ({ json, error: typeof reason === "string" ? reason : "Couldn’t read that file." })));
   const isTaken = taken(view.bots, name);
   const canMake = view.isUsable && tidy(name) && !isTaken;
   const voiceLabel = speech?.enabled ? "Local voice" : "Voice";
   useLayoutEffect(() => {
     if (!importing) nameField.current?.focus({ preventScroll: true });
   }, [importing]);
+  useEffect(() => {
+    const stop = onDropped(() => {
+      setImporting(true);
+      load(readDropped());
+    });
+    return () => stop?.then((it) => it());
+  }, []);
 
   const make = (event) => {
     event.preventDefault();
@@ -476,7 +485,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const shown = Array.from({ length: count }, (_, i) => suggestions[(page + i) % suggestions.length]);
 
   const classes = ["creator", wide && "wide", details && !wide && "expanded"].filter(Boolean).join(" ");
-  if (importing) return html`<div class=${classes} ref=${place}><${ImportBot} view=${view} json=${bundle} setJson=${setBundle} onBack=${() => setImporting(false)} onClose=${onClose} /></div>`;
+  if (importing) return html`<div class=${classes} ref=${place}><${ImportBot} view=${view} ...${bundle} setBundle=${setBundle} onFile=${(file) => load(file.text())} onBack=${() => setImporting(false)} onClose=${onClose} /></div>`;
 
   return html`<div class=${classes} ref=${place}>
     <form class="setup" aria-label="New Bot" onSubmit=${make} onKeyDown=${press}>
@@ -547,33 +556,31 @@ function readBundle(json) {
   }
 }
 
-function ImportBot({ view, json, setJson, onBack, onClose }) {
-  const [error, setError] = useState("");
+function ImportBot({ view, json, error, setBundle, onFile, onBack, onClose }) {
+  const [isDropping, setDropping] = useState(false);
   const canImport = view.isUsable && json.trim(), bundle = readBundle(json);
-  const importBundle = (event) => {
+  useEffect(() => {
+    const stop = onDropping(setDropping);
+    return () => stop?.then((it) => it());
+  }, []);
+  const submit = (event) => {
     event.preventDefault();
-    if (!canImport) return;
-    act("importBundle", { json });
-    onClose();
+    if (canImport) importBundle(json).then(onClose, (reason) => setBundle({ json, error: String(reason) }));
   };
   const pickFile = (event) => {
     const file = event.target.files?.[0];
-    if (!file) return;
-    file.text().then((text) => {
-      setJson(text);
-      setError("");
-    }).catch(() => setError("Couldn't read that file."));
+    if (file) onFile(file);
   };
-  return html`<form class="bundle-import" aria-label="Import bot bundle" onSubmit=${importBundle}>
+  return html`<form class=${`bundle-import ${isDropping ? "dropping" : ""}`} aria-label="Import bot bundle" onSubmit=${submit}>
     <div class="bundle-title">
       <h2>Import a bot</h2>
       <p>A bundle has a bot’s name, look, rules, skills and rounds. You can export one from any bot’s profile.</p>
     </div>
     <label class="entry">Bot bundle JSON
       <textarea rows="8" placeholder='{"version": 1, "name": "Bot Builder", ...}' value=${json} spellcheck="false"
-        onInput=${(event) => { setJson(event.target.value); setError(""); }} />
+        onInput=${(event) => setBundle({ json: event.target.value, error: "" })} />
     </label>
-    <label class="entry bundle-file">Or choose a .json file
+    <label class="entry bundle-file">Or choose a .json file, or drop it here
       <input type="file" accept=".json,application/json" onChange=${pickFile} />
     </label>
     ${error && html`<p class="problem" role="alert"><${Icon} name="warning" size=${10.5} />${error}</p>`}

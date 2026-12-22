@@ -21,7 +21,16 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use super::{Bots, elsewhere, icon, settings::write_whole};
+use super::{Bot, Bots, elsewhere, icon, settings::write_whole};
+
+impl Bot {
+    pub(crate) async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
+        let bundle = BotBundle::parse(&json)?;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.run(move |bots| _ = send.send(bots.install_bundle(bundle)));
+        receive.await.map_err(|_| "GucciBot isn’t ready yet.")?.map(drop)
+    }
+}
 
 /// Archives what `leftovers` found.
 pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec<String>, Option<PathBuf>)) -> Result<()> {
@@ -209,12 +218,6 @@ impl Bots {
             self.open_chat(&id);
         }
         Ok(id)
-    }
-
-    pub(super) fn import_bundle(self: &Rc<Self>, json: &str) {
-        if let Err(error) = BotBundle::parse(json).and_then(|bundle| self.install_bundle(bundle)) {
-            self.change().view.problem = Some(error);
-        }
     }
 
     pub(super) fn export_bundle(&self, id: &str) -> std::result::Result<String, String> {

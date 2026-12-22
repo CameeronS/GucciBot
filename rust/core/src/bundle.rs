@@ -81,9 +81,20 @@ pub struct BundleRound {
     pub run_in: rounds::RunPlace,
 }
 
+/// Says what's wrong with the JSON and shows where, as nothing counts its lines for the user.
+fn explain(json: &str, error: &serde_json::Error) -> String {
+    let line = json.lines().nth(error.line().saturating_sub(1)).unwrap_or_default();
+    let before = line.char_indices().take_while(|(at, _)| at + 1 < error.column()).count();
+    let near: String = line.chars().skip(before.saturating_sub(30)).take(60).collect();
+    match near.trim() {
+        "" => format!("Invalid bot bundle JSON: {error}"),
+        near => format!("Invalid bot bundle JSON: {error}. Look near: {near}"),
+    }
+}
+
 impl BotBundle {
     pub fn parse(json: &str) -> std::result::Result<Self, String> {
-        let bundle: Self = serde_json::from_str(json).map_err(|error| format!("Invalid bot bundle JSON: {error}"))?;
+        let bundle: Self = serde_json::from_str(json).map_err(|error| explain(json, &error))?;
         if bundle.version != BUNDLE_VERSION {
             return Err(format!("Unsupported bot bundle version {}. Expected {BUNDLE_VERSION}.", bundle.version));
         }
