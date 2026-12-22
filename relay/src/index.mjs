@@ -1,8 +1,12 @@
 // Passes messages between a home and its devices. They're encrypted from end to end, so all it sees is who talks to
 // whom, when, and how much. It stores and logs nothing: what it has to remember is attached to the open sockets, and
-// they let the object sleep, so a home without devices costs nothing.
+// they let the object sleep, so a home without devices costs nothing. Signing in is apart from that, in account.mjs.
 import { DurableObject } from "cloudflare:workers";
+import { answerAccount } from "./account.mjs";
 import { network } from "./network.mjs";
+import { isSigned } from "./proof.mjs";
+
+export { Account, Sender } from "./account.mjs";
 
 /** The most a Noise message can be. */
 const MOST = 65535;
@@ -31,7 +35,9 @@ const TOO_MANY_TRIES = 4029;
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (/^\/v1\/account(\/|$)/.test(pathname)) return answerAccount(request, env, url);
     if (pathname === "/") return new Response("This is a GucciBot relay.\n");
     const home = /^\/v1\/(?:home|device)\/([0-9a-f]{64})$/.exec(pathname);
     const room = /^\/v1\/(?:host|join)\/([A-HJ-NP-Z2-9]{3})$/.exec(pathname);
@@ -201,7 +207,7 @@ export class Home extends Hub {
       typeof message !== "string" &&
       message.byteLength === 96 &&
       Date.now() - since <= PROOF_MS &&
-      (await isSigned(id, address, challenge, new Uint8Array(message)));
+      (await isSigned(id, said(address, challenge), new Uint8Array(message)));
     if (!proven) return this.dismiss(ws, UNPROVEN, "That's not this home's key.");
     // The home restarted, or lost its network and we haven't noticed.
     const before = this.host();
@@ -212,19 +218,7 @@ export class Home extends Hub {
   }
 }
 
-async function isSigned(id, address, challenge, proof) {
-  const [key, signature] = [proof.slice(0, 32), proof.slice(32)];
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
-  if (Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("") !== id) return false;
-  const said = new TextEncoder().encode(`guccibot-relay 1 home ${address}\n`);
-  const signed = new Uint8Array([...said, ...challenge]);
-  try {
-    const verifier = await crypto.subtle.importKey("raw", key, "Ed25519", false, ["verify"]);
-    return await crypto.subtle.verify("Ed25519", verifier, signature, signed);
-  } catch {
-    return false;
-  }
-}
+const said = (address, challenge) => new Uint8Array([...new TextEncoder().encode(`guccibot-relay 1 home ${address}\n`), ...challenge]);
 
 /**
  * Where a home waits for whoever types its code. The room is named after the first 3 of the code's 8 characters, which

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Passes the encrypted link between a GucciBot home and its devices along, and can't read it",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var MAIL_URL:console",
     "test": "node --test --test-reporter=spec test/*.test.mjs",
     "deploy": "wrangler deploy"
   },
