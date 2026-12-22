@@ -821,7 +821,14 @@ impl Direct {
 
     /// Reaches T3 Code over this connection from now on, or without one.
     pub fn use_connection(&self, connection: Option<T3Connection>) {
-        self.t3.lock().unwrap().connection = connection;
+        let mut t3 = self.t3();
+        t3.connection = connection;
+        self.use_t3(t3);
+    }
+
+    /// The same, with the `t3` command as it was found now.
+    pub fn use_t3(&self, t3: T3Client) {
+        *self.t3.lock().unwrap() = t3;
         // The next message opens these again, now with T3 Code's tools.
         for thread in self.lock().threads.values_mut().filter(|thread| thread.lacks_tools && thread.idle_since().is_some()) {
             thread.program = Program::Closed;

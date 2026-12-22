@@ -761,6 +761,9 @@ async fn one_tool_stands_in_for_those_a_conversation_began_without() {
     assert_eq!(names(&program), ["t3_code", "run_command", "save_note", "find_notes", "remove_note"]);
     let error = tools.call("t3_code", json!({})).await.unwrap_err();
     assert!(error.to_string().contains("can't reach T3 Code"), "{error}");
+    setup.direct.use_t3(T3Client::absent());
+    let error = tools.call("t3_code", json!({})).await.unwrap_err();
+    assert!(error.to_string().contains("Do the work yourself"), "{error}");
 
     setup.direct.use_connection(Some(server.connection()));
     let listed = tools.call("t3_code", json!({})).await.unwrap();

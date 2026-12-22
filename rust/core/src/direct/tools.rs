@@ -8,6 +8,9 @@ use crate::{Error, Result};
 
 const OUT_OF_REACH: &str = "GucciBot can't reach T3 Code right now, so you can't see or start threads. Tell the user to open \
     T3 Code and, if Settings doesn't say Connected, to press Connect there.";
+/// The same where there's no T3 Code at all.
+const NOT_SET_UP: &str = "T3 Code isn't set up here, and you don't need it. Do the work yourself with your own tools. Don't \
+    bring T3 Code up unless the user asks about threads.";
 
 /// What a bot's instructions have it do: list projects, and start, read, rename and check on threads.
 const USUAL: [&str; 6] =
@@ -91,8 +94,9 @@ impl Tools for T3Tools {
                     _ => {}
                 }
             }
-            let connection = self.direct.upgrade().and_then(|direct| direct.t3().connection);
-            let connection = connection.ok_or_else(|| Error::new(OUT_OF_REACH))?;
+            let t3 = direct()?.t3();
+            let why = if t3.is_installed() { OUT_OF_REACH } else { NOT_SET_UP };
+            let connection = t3.connection.ok_or_else(|| Error::new(why))?;
             match (name, arguments["tool"].as_str()) {
                 (ANY, Some(tool)) => {
                     let arguments = Some(arguments["arguments"].clone()).filter(Value::is_object);
