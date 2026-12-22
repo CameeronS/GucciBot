@@ -228,6 +228,7 @@
   "agents": {
     "runner": "t3Code",
     "isUndecided": false,
+    "providers": [],
     "hasT3Code": true,
     "switchBlocked": false,
     "found": null,

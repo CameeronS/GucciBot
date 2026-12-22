@@ -25,5 +25,6 @@
 @import "./styles/vault.css";
 @import "./styles/settings.css";
 @import "./styles/plugins.css";
+@import "./styles/providers.css";
 @import "./styles/bar.css";
 @import "./styles/window-buttons.css";

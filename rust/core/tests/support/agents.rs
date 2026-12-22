@@ -19,6 +19,7 @@ use tokio::{sync::Notify, time::timeout};
 /// `! ` runs a command, for what can't be recorded.
 pub const REPLAY: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
+if [ "$2" = login ]; then echo $$ > pid; . ./login; exit; fi
 if [ "$1" = auth ]; then cat status; exit; fi
 echo $$ > pid
 printf '%s\n' "$@" > arguments

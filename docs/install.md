@@ -3,8 +3,8 @@
 ## What you need
 
 - An Apple silicon Mac with macOS 15 or later, or a 64-bit Windows 10 or 11 PC.
-- [Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex), installed and
-  signed in. Your bots run on it. Check with `claude --version` or `codex --version`.
+- [Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex). Your bots run on it. Check
+  with `claude --version` or `codex --version`. You can sign in to it from GucciBot.
 - [T3 Code](https://github.com/pingdotgg/t3code) is optional. Connected, it lets your bots start, follow and answer
   threads. It can also run the bots itself, in place of Claude Code and Codex, once it has a provider set up.
 
@@ -43,10 +43,12 @@ It installs for your user only, without administrator rights. The installer isn'
 
 ## First start
 
-1. GucciBot downloads about 550 MB of speech models.
-2. Allow the microphone when asked. Without it you can still type.
-3. GucciBot runs your bots with the first of these that's ready: Claude Code, Codex, Gemini (Antigravity) or T3 Code. If
-   none is, it says what's missing. Change it any time under **Settings → Run bots with**.
+1. Choose a provider. GucciBot lists Claude Code and Codex, and Gemini (Antigravity) and T3 Code if they're set up. If you
+   aren't signed in to one, press **Sign in** and finish in your browser. If you've just installed one, press
+   **Check again**.
+2. Pick the starting model and press **Start**. Change the provider any time under **Settings → Run bots with**, and a
+   bot's model under **Brain** in its **Bot Profile**.
+3. GucciBot downloads about 550 MB of speech models. Allow the microphone when asked. Without it you can still type.
 4. Hold **Control-Option-Space** (Mac) or **Ctrl+Alt+Space** (Windows) to talk, and release to send.
 5. If you use T3 Code, open **Plugins** and choose **Connect** beside **T3 Code**. It takes you through it.
 
@@ -79,9 +81,9 @@ anything, and never click, type or approve anything in my place: tell me what to
 1. Check this computer: GucciBot runs on an Apple silicon Mac with macOS 15 or later, and on 64-bit Windows 10 or 11.
    If it's neither, stop and tell me.
 2. Check that Claude Code or Codex is installed (`claude --version`, `codex --version`). GucciBot runs its bots on
-   either, with the sign-in it already has. If neither is there, check for T3 Code (`t3 --version`; on a Mac it may be in
+   either, and can sign me in to it. If neither is there, check for T3 Code (`t3 --version`; on a Mac it may be in
    ~/.t3/bin), which works too once it has a provider set up. If there's none of the three, stop and tell me to install
-   Claude Code or Codex and to sign in to it in a terminal first. Don't ask me to install T3 Code: it's optional.
+   Claude Code or Codex first. Don't ask me to install T3 Code: it's optional.
 3. Find the newest release at https://api.github.com/repos/CameeronS/GucciBot/releases/latest: its version is
    `tag_name`, and its files are under `assets`. No GitHub account is needed. Tell me which version you'll install
    and where, and wait for my OK. If GucciBot is running, ask me to quit it: on a Mac
@@ -99,8 +101,8 @@ anything, and never click, type or approve anything in my place: tell me what to
      administrator rights. If Windows shows "Windows protected your PC", tell me to click "More info" and then
      "Run anyway", because the installer isn't signed yet. Then start GucciBot through Explorer, so it stays open
      after your command ends: explorer.exe "$env:LOCALAPPDATA\GucciBot\guccibot.exe"
-6. Delete the downloaded files, then tell me what to expect: the first start downloads a few hundred MB of speech
-   models, then GucciBot asks for the microphone (I should allow it) and says how to hold the hotkey to talk
+6. Delete the downloaded files, then tell me what to expect: at the first start I choose Claude Code or Codex, signing in
+   if I have to, and a model. Then GucciBot downloads a few hundred MB of speech models, asks for the microphone (I should allow it) and says how to hold the hotkey to talk
    (Control-Option-Space on a Mac, Ctrl+Alt+Space on Windows). Typing works without a microphone.
 ```
 

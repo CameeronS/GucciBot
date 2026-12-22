@@ -158,7 +158,7 @@ Captures CDP Performance.getMetrics + Chrome trace events (loadable in chrome://
   state: `Usage: control-guccibot.mjs state --run-id <id> [--out <path>]`,
   act: `Usage: control-guccibot.mjs act --run-id <id> --json '{"do":"chooseTheme","theme":"light"}'
 Dispatches a real Act payload to either the Chromium IPC bridge or a --native debug desktop instance.`,
-  next: `Usage: control-guccibot.mjs next --run-id <id> --ends <fail|refuse|hold|close|work>
+  next: `Usage: control-guccibot.mjs next --run-id <id> --ends <fail|decline|refuse|hold|close|work>
 Chooses how the next sign-in, link, send or add ends, once. Without it they work after about a second.
   fail     It takes too long, or the other side can't be reached
   refuse   The other side says no
@@ -258,6 +258,7 @@ function applyScenario(view, scenario) {
     view.agents = {
       runner: "claude",
       switchBlocked: false,
+      providers: [],
       found: "Claude Code 2.1.352",
       problem: null,
       computer: "askEveryTime",
@@ -1830,7 +1831,7 @@ async function cmdAct(flags) {
 
 async function cmdNext(flags) {
   const session = loadSession(flags["run-id"]);
-  const ways = ["fail", "refuse", "hold", "close", "work"];
+  const ways = ["fail", "decline", "refuse", "hold", "close", "work"];
   if (!ways.includes(flags.ends)) throw new Error(`--ends takes one of ${ways.join(", ")}.`);
   await fetch(`http://127.0.0.1:${session.httpPort}/__next?ends=${flags.ends}`, { method: "POST" });
   console.log(JSON.stringify({ ok: true, action: "next", ends: flags.ends }));

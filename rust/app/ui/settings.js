@@ -2,8 +2,9 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, botNotes, openMicrophoneSettings, pickBotFolder, pickIcon, showLogs, showMicrophoneModes, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Icon } from "./icons.js";
-import { Choice, ComputerChoice, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch } from "./parts.js";
+import { Choice, ComputerChoice, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning } from "./parts.js";
 import { BotPlugins, PluginsEntry, PluginsPage, pluginStatus } from "./plugins.js";
+import { SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { SkillConnections } from "./skill-connections.js";
 import { SearchChoice } from "./search-choice.js";
 import { VaultSettings } from "./vault.js";
@@ -172,13 +173,13 @@ const General = ({ view, version, plugins }) => html`
     ${view.agents && html`
       <${Section} icon="monitor">
         <${Choice} label="Run bots with" value=${view.agents.isUndecided ? "" : view.agents.runner}
-          shown=${view.agents.isUndecided ? "Choose…" : runners[view.agents.runner]}
-          disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
-          ${view.agents.isUndecided && html`<option value="" disabled>Choose…</option>`}
+          shown=${view.agents.isUndecided ? "Not chosen yet" : runners[view.agents.runner]}
+          disabled=${view.phase.is === "loading" || view.agents.isUndecided} onChange=${(runner) => act("runWith", { runner })}>
+          ${view.agents.isUndecided && html`<option value="">Not chosen yet</option>`}
           ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
         </${Choice}>
         ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
-        ${isDirect(view) && html`<${Direct} agents=${view.agents} isConnected=${view.isConnected} />`}
+        ${isDirect(view) && html`<${Direct} agents=${view.agents} provider=${signInOf(view)} isConnected=${view.isConnected} />`}
         <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
           onChange=${(computer) => act("chooseComputer", { computer })} />
       </${Section}>`}
@@ -231,14 +232,19 @@ function AppPreferences({ view, version }) {
 }
 
 /** The agent that was found, or why there's none. */
-const Direct = ({ agents, isConnected }) => {
+const Direct = ({ agents, provider, isConnected }) => {
   const about = [
     agents.runner === "antigravity" && "Gemini runs through Antigravity\u00a0ACP.",
     !isConnected && "To let bots start threads, connect T3\u00a0Code.",
     agents.runner === "codex" && "Codex runs commands through\u00a0GucciBot.",
   ].filter(Boolean).join(" ");
   return html`
-  ${agents.problem ? html`
+  ${provider?.is === "signingIn" ? html`
+    <div class="row signing-in-row"><span role="status"><${Turning} />Continue in your browser.</span><${SignInButton} provider=${provider} /></div>
+    <${SignInHelp} provider=${provider} />`
+    : provider ? html`
+    <div class="row trouble" role="alert"><span>${provider.problem ?? agents.problem}</span><${SignInButton} provider=${provider} /></div>`
+    : agents.problem ? html`
     <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`

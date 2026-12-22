@@ -266,7 +266,8 @@ async fn the_window_changes_rules_and_the_next_message_carries_them() {
     world.wait("the start", View::can_submit).await;
     world.act(switch("w"));
     world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
-    assert!(world.read("t3.said").contains("1. Be brief"), "rules go with the initial thread start");
+    // The chat opens before its thread has started.
+    world.until("the rules in the thread start", || world.read("t3.said").contains("1. Be brief")).await;
     world.say("Hi Waffle").await;
     assert!(!world.sent_to("new-1").last().unwrap().contains("[Your rules]"));
 }

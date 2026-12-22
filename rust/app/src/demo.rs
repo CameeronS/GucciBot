@@ -13,7 +13,9 @@ use crate::view::{Asking, Attention, Glance, Line, Model, Phase, Picture, Propos
 #[cfg(feature = "direct")]
 use crate::{
     mail::{Access, Appointment, Both, Heading, Service},
-    view::{Agents, Approval, Card, Looked, Mail, MailAccount, MailPlugin, NewMail, Note, Runner, Stage, Watched},
+    view::{
+        Agents, Approval, Card, Looked, Mail, MailAccount, MailPlugin, NewMail, Note, Provider, Runner, Stage, Standing, Watched,
+    },
 };
 use guccibot_core::brain::Kind;
 
@@ -441,7 +443,8 @@ pub fn shots() -> Vec<Shot> {
 
         // Tall enough for all of General.
         const TALL: (u32, u32) = (640, 1400);
-        let problem = "Claude Code isn’t signed in. Run claude in Terminal to sign in, then try again.";
+        let problem = "Claude Code isn’t signed in.";
+        let signed_out = || Provider { runner: Runner::Claude, standing: Standing::SignedOut { problem: None } };
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
             agents: Agents {
                 runner: Runner::Claude,
@@ -451,6 +454,7 @@ pub fn shots() -> Vec<Shot> {
                 approvals,
                 computer: Computer::AskEveryTime,
                 is_undecided: false,
+                providers: problem.map(|_| signed_out()).into_iter().collect(),
                 has_t3_code: true,
             },
             ..view
@@ -597,6 +601,29 @@ pub fn shots() -> Vec<Shot> {
         shot("one-chat", "main", USUAL, true, None, one.clone());
         shot("one-chat-dark", "main", SMALL, false, None, one);
         shot("direct-broken", "main", SMALL, true, None, direct(broken(), None, Some(problem), vec![]));
+        // The first start, before the user has chosen what runs the bots.
+        let choosing = |providers: Vec<(Runner, Standing)>| {
+            let mut view = demo(Phase::Choosing, vec![], "GucciBot", &[]);
+            view.agents.is_undecided = true;
+            providers.into_iter().for_each(|(runner, standing)| view.agents.stand(runner, standing));
+            view
+        };
+        let installed = |name: &str, provider: &str, models: &[&str]| {
+            let model = |name: &&str| Model { id: name.to_lowercase(), name: name.to_string(), provider: provider.into() };
+            Standing::Ready { name: name.into(), models: models.iter().map(model).collect(), model: models[0].to_lowercase() }
+        };
+        let claude = || installed("Claude Code 2.1.352", "Claude", &["Sonnet 5.5", "Opus 5.5"]);
+        let codex = || installed("Codex 0.179.0", "Codex", &["GPT-6.3-Astra", "GPT-6.2-Sol"]);
+        let both = || choosing(vec![(Runner::Claude, claude()), (Runner::Codex, codex())]);
+        shot("first-start", "main", USUAL, true, None, both());
+        shot("first-start-dark", "main", USUAL, false, None, both());
+        let signed_out = vec![(Runner::Claude, Standing::SignedOut { problem: None }), (Runner::Codex, codex())];
+        shot("first-start-signed-out", "main", USUAL, true, None, choosing(signed_out));
+        let page = Some("https://claude.ai/oauth/authorize".into());
+        let signing_in = vec![(Runner::Claude, Standing::SigningIn { page, takes_code: true }), (Runner::Codex, codex())];
+        shot("first-start-signing-in", "main", SMALL, false, Some("signInHelp"), choosing(signing_in));
+        let missing = vec![(Runner::Claude, Standing::Missing), (Runner::Codex, Standing::Missing)];
+        shot("first-start-nothing", "main", SMALL, true, None, choosing(missing));
 
         let heading = |id: &str, from: &str, subject: &str, at: i64| Heading {
             id: id.into(),

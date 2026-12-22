@@ -18,18 +18,23 @@ mod tools;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender},
+    time::timeout,
+};
+use url::Url;
 
 pub use program::search_path;
 pub use secrets::{REQUEST_SECRET, RUN_WITH_SECRETS};
 
 use crate::{
-    Result,
+    Error, Result,
     brain_model::BrainModel,
     chat_image::ChatImage,
     permissions::Screened,
@@ -46,8 +51,8 @@ pub fn known_as(provider: &str) -> &str {
     }
 }
 
-/// A command-line coding agent the user installed and signed in to themselves. GucciBot starts it as it is, and never
-/// signs in for them, or reads, passes on or keeps a login.
+/// A command-line coding agent the user installed. GucciBot starts it as it is, and has it sign the user in when they ask
+/// for that. It never signs in for them, or reads, passes on or keeps a login.
 pub trait Agent: Send + Sync {
     /// What its models have as their `provider`.
     fn provider(&self) -> &'static str;
@@ -56,11 +61,49 @@ pub trait Agent: Send + Sync {
     /// The error says what's wrong in words the user can act on.
     fn check(&self) -> BoxFuture<'_, Result<Found>>;
 
+    /// Has it begin to sign the user in, in their browser. None for one that has to be signed in to elsewhere.
+    fn sign_in(&self) -> Option<BoxFuture<'_, Result<SignIn>>> {
+        None
+    }
+
     /// Starts its program for one conversation. An error that comes later ends the session instead.
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>>;
 
     /// Answers one question with JSON in the shape of `schema`, quickly and with no tools, keeping nothing.
     fn judge(&self, question: String, schema: Value) -> BoxFuture<'_, Result<Value>>;
+}
+
+/// A sign-in that waits for the user. Dropping it gives up and ends the agent's program.
+pub struct SignIn {
+    /// Where they sign in. It's theirs alone, so it doesn't belong in a log.
+    pub page: Url,
+    /// Whether the agent opens the page itself.
+    pub opens_itself: bool,
+    /// Takes the code that this page can give the user, for an agent that has a use for it.
+    pub codes: Option<UnboundedSender<String>>,
+    done: BoxFuture<'static, Result<()>>,
+}
+
+impl SignIn {
+    /// Waits until the user is signed in.
+    pub async fn done(self) -> Result<()> {
+        const PATIENCE: Duration = Duration::from_secs(600);
+        let too_late = |_| Error::no_answer("Signing in took too long. Try again.");
+        timeout(PATIENCE, self.done).await.map_err(too_late)?
+    }
+}
+
+/// The address of a sign-in page, as an agent wrote it.
+fn page(address: &str) -> Option<Url> {
+    Url::parse(address).ok().filter(|page| page.scheme() == "https")
+}
+
+/// Why a sign-in failed, in the agent's words unless they hold an address.
+fn not_signed_in(name: &str, said: &str) -> Error {
+    match said.lines().next_back().unwrap_or_default().trim() {
+        said if said.is_empty() || said.contains("://") => Error::new(format!("{name} didn't sign you in. Try again.")),
+        said => Error::new(said),
+    }
 }
 
 /// Sandbox write boundaries for a bot's provider session.
