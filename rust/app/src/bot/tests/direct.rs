@@ -7,7 +7,7 @@ use guccibot_core::{
     rules::{Author, always_allow},
 };
 
-use crate::view::{Alerts, Answer, Runner};
+use crate::view::{Alerts, Answer, Runner, Standing};
 
 /// Answers anything, asks before it touches a file or ships a release, asks for a secret and then deploys with it, looks at
 /// its skills as `skill.args` says, and takes for ever when told to dawdle. Asked to check something,
@@ -16,6 +16,15 @@ use crate::view::{Alerts, Answer, Runner};
 const CLAUDE: &str = r#"#!/bin/sh
 cd "$(dirname "$0")"
 echo "$@" >> claude.log
+if [ "$2" = login ]; then
+    echo $$ > claude.pid
+    echo 'https://claude.ai/oauth/authorize?state=claude'
+    IFS= read -r code
+    echo "$code" > claude.code
+    if [ "$code" = 'wrong#code' ]; then echo "That code wasn't accepted." >&2; exit 1; fi
+    echo '{"loggedIn": true}' > claude.status
+    exit
+fi
 if [ "$1" = auth ]; then cat claude.status; exit; fi
 case "$*" in *--json-schema*) cat > claude.question; cat claude.judgment; exit ;; esac
 says() { sed -n 's/^< //p'; }
@@ -122,6 +131,11 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*) answers 'Codex here.' ;;
     *'"decision":"decline"'*) sed '1,/"decision"/d' "$RECORDINGS/codex/declined.ndjson" | says ;;
     *'"method":"account/read"'*) cat codex.status; echo ;;
+    *'"method":"account/login/start"'*)
+        echo '{"id":"account/login/start","result":{"type":"chatgpt","loginId":"1","authUrl":"https://auth.openai.com/oauth/authorize?state=codex"}}'
+        while [ ! -f codex.approved ]; do sleep 0.02; done
+        echo '{"id":"account/read","result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}' > codex.status
+        echo '{"method":"account/login/completed","params":{"loginId":"1","success":true,"error":null}}' ;;
     *'"method":"'*'"id":'*|*'"id":"'*'"method":'*) method=$(printf '%s' "$line" | sed 's/.*"method":"\([^"]*\)".*/\1/')
         cat "$RECORDINGS"/codex/check.ndjson "$RECORDINGS"/codex/open.ndjson "$RECORDINGS"/codex/resume.ndjson | says | grep -F "\"id\":\"$method\"" | head -1 ;;
     esac
@@ -156,6 +170,11 @@ fn saved(world: &World) -> Value {
     serde_json::from_str(&world.read("support/settings.json")).unwrap()
 }
 
+/// Nothing until the user has chosen.
+fn saved_runner(world: &World) -> Option<String> {
+    saved(world)["direct"].get("runner").map(|runner| runner.as_str().unwrap().into())
+}
+
 fn without_t3_code(world: &World) {
     for file in ["t3", "support/t3-code-sign-in.json"] {
         fs::remove_file(world.folder.path().join(file)).unwrap();
@@ -174,67 +193,172 @@ async fn trouble(world: &World, words: &str) -> View {
     world.wait(words, |view| matches!(&view.phase, Phase::Broken(why) if why.contains(words))).await
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_install_runs_its_bots_on_claude() {
-    let mut world = new_install().await;
-    install(&world);
-    world.open();
-    let view = world.wait("the start", View::can_submit).await;
-    assert_eq!((view.agents.runner, view.agents.has_t3_code, view.problem), (Runner::Claude, false, None));
-    assert_eq!(last(&world.say("Hello").await), "Claude here.");
-    assert_eq!(saved(&world)["direct"]["runner"], "claude");
-    assert_eq!(world.read("codex.said"), "", "nobody asked Codex");
+fn stands(view: &View, runner: Runner) -> &Standing {
+    view.agents.standing(runner).unwrap_or(&Standing::Missing)
+}
 
-    // It stays that one, also when it's gone and another is there.
-    fs::remove_file(world.folder.path().join("claude")).unwrap();
-    world.open();
-    trouble(&world, "I can't find the claude command").await;
-    assert_eq!(saved(&world)["direct"]["runner"], "claude");
+fn is_ready(view: &View, runner: Runner) -> bool {
+    matches!(stands(view, runner), Standing::Ready { .. })
+}
+
+const SIGNED_OUT: Standing = Standing::SignedOut { problem: None };
+
+fn sign_out(world: &World) {
+    let file = |name: &str| world.folder.path().join(name);
+    write(file("claude.status"), r#"{"loggedIn": false}"#);
+    write(file("codex.status"), r#"{"id":"account/read","result":{"account":null,"requiresOpenaiAuth":true}}"#);
+}
+
+/// Begins to sign in to Claude, and waits for its page.
+async fn sign_in_to_claude(world: &World) {
+    world.act(Act::SignIn { runner: Runner::Claude });
+    let has_page = |view: &View| matches!(stands(view, Runner::Claude), Standing::SigningIn { page: Some(_), .. });
+    let view = world.wait("Claude's page", has_page).await;
+    let page = Some("https://claude.ai/oauth/authorize?state=claude".into());
+    assert_eq!(stands(&view, Runner::Claude), &Standing::SigningIn { page, takes_code: true });
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_install_says_what_it_needs_until_it_is_there() {
+async fn a_new_install_starts_with_what_the_user_chooses() {
     let mut world = new_install().await;
+    install(&world);
     world.open();
-    trouble(&world, "Install one of them").await;
+    let view = world.wait("both", |view| is_ready(view, Runner::Claude) && is_ready(view, Runner::Codex)).await;
+    assert_eq!((&view.phase, view.agents.is_undecided, view.agents.has_t3_code), (&Phase::Choosing, true, false));
+    assert_eq!(view.agents.providers.len(), 2, "nothing about Antigravity or T3 Code, which aren't here");
+    let Standing::Ready { name, models, model } = stands(&view, Runner::Codex) else { unreachable!() };
+    assert_eq!((name.as_str(), model.as_str()), ("Codex 0.179.0", "codex/gpt-6.3-astra"));
+    let other = models[2].id.clone();
+
+    // Only what's offered can start.
+    world.act(Act::StartWith { runner: Runner::Claude, model: other.clone() });
+    world.act(Act::StartWith { runner: Runner::T3Code, model: other.clone() });
+    world.act(Act::StartWith { runner: Runner::Codex, model: other.clone() });
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!((view.agents.runner, &view.model, view.problem), (Runner::Codex, &other, None));
+    assert_eq!(last(&world.say("Hello").await), "Codex here.");
+    let slug = other.strip_prefix("codex/").unwrap();
+    assert!(world.read("codex.said").lines().any(|line| line.contains("turn/start") && line.contains(slug)));
+
+    // It stays that one, also when it's gone and another is there.
+    world.open();
+    assert_eq!(world.wait("the next start", View::can_submit).await.model, other);
+    assert!(world.views().iter().all(|view| view.phase != Phase::Choosing));
+    fs::remove_file(world.folder.path().join("codex")).unwrap();
+    world.open();
+    trouble(&world, "I can't find the codex command").await;
+    assert_eq!(saved_runner(&world).as_deref(), Some("codex"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_signs_in_to_both_at_once() {
+    let mut world = new_install().await;
+    install(&world);
+    sign_out(&world);
+    world.open();
+    let is_out = |view: &View, runner| stands(view, runner) == &SIGNED_OUT;
+    world.wait("both", |view| is_out(view, Runner::Claude) && is_out(view, Runner::Codex)).await;
+
+    sign_in_to_claude(&world).await;
+    world.act(Act::SignIn { runner: Runner::Codex });
+    let opened = || {
+        let changes = world.changes.lock().unwrap();
+        changes.iter().filter_map(|it| if let Change::Open(page) = it { Some(page.clone()) } else { None }).collect::<Vec<_>>()
+    };
+    world.until("Codex's page", || !opened().is_empty()).await;
+    assert_eq!(opened(), ["https://auth.openai.com/oauth/authorize?state=codex"], "Claude Code opens its own");
+    write(world.folder.path().join("codex.approved"), "");
+    let view = world.wait("Codex", |view| is_ready(view, Runner::Codex)).await;
+    assert!(matches!(stands(&view, Runner::Claude), Standing::SigningIn { .. }));
+
+    world.act(Act::GiveCode { runner: Runner::Claude, code: " abc#def\n".into() });
+    world.wait("Claude", |view| is_ready(view, Runner::Claude)).await;
+    assert_eq!(world.read("claude.code"), "abc#def\n");
+    world.act(Act::StartWith { runner: Runner::Claude, model: "claudeAgent/claude-sonnet-5-5".into() });
+    world.wait("the start", View::can_submit).await;
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
+    let settings = world.read("support/settings.json");
+    assert!(!settings.contains("abc#def") && !settings.contains("oauth"), "{settings}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_can_fail_or_be_given_up() {
+    let mut world = new_install().await;
+    install(&world);
+    sign_out(&world);
+    world.open();
+    world.wait("Claude", |view| stands(view, Runner::Claude) == &SIGNED_OUT).await;
+    sign_in_to_claude(&world).await;
+    world.act(Act::GiveCode { runner: Runner::Claude, code: "wrong#code".into() });
+    let failed = Standing::SignedOut { problem: Some("That code wasn't accepted.".into()) };
+    world.wait("the problem", |view| stands(view, Runner::Claude) == &failed).await;
+
+    let is_running = || {
+        let process = world.read("claude.pid");
+        std::process::Command::new("kill").args(["-0", process.trim()]).output().unwrap().status.success()
+    };
+    sign_in_to_claude(&world).await;
+    assert!(is_running());
+    world.act(Act::CancelSignIn { runner: Runner::Claude });
+    world.wait("the end of it", |view| stands(view, Runner::Claude) == &SIGNED_OUT).await;
+    world.until("the end of its program", || !is_running()).await;
+
+    // Quitting ends one, too.
+    sign_in_to_claude(&world).await;
+    world.bot().quit();
+    world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
+    world.until("the end of its program", || !is_running()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_waits_until_there_is_something_to_choose() {
+    let mut world = new_install().await;
+    let is_missing =
+        |view: &View| [Runner::Claude, Runner::Codex].iter().all(|it| view.agents.standing(*it) == Some(&Standing::Missing));
+    world.open();
+    world.wait("nothing", is_missing).await;
     // Saving something else doesn't choose for the user.
     world.act(Act::ShowInTray { on: false });
     world.until("the save", || world.read("support/settings.json").contains("\"showsInTray\": false")).await;
-    assert_eq!(saved(&world)["direct"].get("runner"), None);
+    assert_eq!(saved_runner(&world), None);
     world.open();
-    trouble(&world, "Install one of them").await;
+    world.wait("still nothing", is_missing).await;
 
     install(&world);
-    world.act(Act::TryAgain);
+    world.act(Act::CheckAgents);
+    world.wait("Claude", |view| is_ready(view, Runner::Claude)).await;
+    world.act(Act::StartWith { runner: Runner::Claude, model: "claudeAgent/claude-sonnet-5-5".into() });
     let view = world.wait("the start", View::can_submit).await;
     assert_eq!((view.agents.runner, view.shows_in_tray), (Runner::Claude, false));
-    assert_eq!(saved(&world)["direct"]["runner"], "claude");
+    assert_eq!(saved_runner(&world).as_deref(), Some("claude"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_install_passes_over_an_agent_that_is_signed_out() {
-    let mut world = new_install().await;
-    install(&world);
-    let file = |name: &str| world.folder.path().join(name);
-    write(file("claude.status"), r#"{"loggedIn": false}"#);
-    let signed_in = world.read("codex.status");
-    write(file("codex.status"), r#"{"id":"account/read","result":{"account":null,"requiresOpenaiAuth":true}}"#);
-    let status = file("codex.status");
-    world.open();
-    trouble(&world, "Claude Code isn't signed in").await;
-    write(status, signed_in);
-    world.act(Act::TryAgain);
-    assert_eq!(world.wait("the start", View::can_submit).await.agents.runner, Runner::Codex);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_install_with_only_t3_code_uses_that() {
+async fn a_new_install_can_choose_t3_code_where_it_is_set_up() {
     let mut world = World::new(|_, _| done("T3 Code here.")).await;
     fs::remove_file(world.folder.path().join("support/settings.json")).unwrap();
     world.open();
+    world.wait("T3 Code", |view| is_ready(view, Runner::T3Code)).await;
+    world.act(Act::StartWith { runner: Runner::T3Code, model: "claudeAgent/claude-opus-5-5".into() });
     let view = world.wait("the start", View::can_submit).await;
     assert_eq!((view.agents.runner, view.agents.is_undecided), (Runner::T3Code, false));
-    assert_eq!(saved(&world)["direct"]["runner"], "t3Code");
+    assert_eq!(view.model, "claudeAgent/claude-opus-5-5");
+    assert_eq!(saved_runner(&world).as_deref(), Some("t3Code"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_agent_that_is_signed_out_starts_once_the_user_signed_in() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    sign_out(&world);
+    world.open();
+    let view = trouble(&world, "Claude Code isn't signed in").await;
+    assert_eq!(stands(&view, Runner::Claude), &SIGNED_OUT);
+    sign_in_to_claude(&world).await;
+    world.act(Act::GiveCode { runner: Runner::Claude, code: "abc#def".into() });
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!((view.agents.runner, view.agents.providers.len()), (Runner::Claude, 0));
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -246,6 +370,7 @@ async fn bots_from_before_there_was_a_choice_stay_in_t3_code() {
     assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
     assert_eq!((world.view().agents.runner, saved(&world)["direct"]["runner"].as_str()), (Runner::T3Code, Some("t3Code")));
     assert_eq!(world.read("claude.log"), "", "nobody asked Claude Code");
+    assert!(world.views().iter().all(|view| view.phase != Phase::Choosing && view.agents.providers.is_empty()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

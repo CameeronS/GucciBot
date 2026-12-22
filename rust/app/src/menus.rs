@@ -253,7 +253,7 @@ type Drawing = [(f32, &'static [(f32, f32)])];
 
 fn drawing(view: &View) -> &'static Drawing {
     match view.seen_phase() {
-        Phase::Loading(_) => DOTS,
+        Phase::Loading(_) | Phase::Choosing => DOTS,
         Phase::Opening | Phase::Ready => WAVES,
         Phase::Listening | Phase::Dictating if view.is_muted => MUTED,
         Phase::Listening | Phase::Dictating => MICROPHONE,

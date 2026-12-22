@@ -158,11 +158,46 @@ async fn check_says_what_the_user_has_to_do() {
     let signed_out = account(r#"{"account": null, "requiresOpenaiAuth": true}"#);
     let check = async |parts: &[&str]| Fake::new(parts).codex.check().await.unwrap_err();
     let error = check(&["> hello", greeting, "> hello again", "> who", &signed_out]).await;
-    assert_eq!(error, Error::new("Codex isn't signed in. Sign in with it in a terminal, then try again."));
+    assert_eq!(error, Error::NotSignedIn("Codex"));
     let error = check(&["> hello", greeting, "> hello again", "> who", &account("{}")]).await;
     assert!(error.to_string().starts_with("This version of Codex"), "{error}");
     let error = check(&["! echo 'Error: Unknown feature flag: goals' >&2; exit 1"]).await;
     assert_eq!(error, Error::new("Codex stopped. It said: Error: Unknown feature flag: goals"));
+}
+
+#[tokio::test]
+async fn it_signs_the_user_in_with_a_page_the_app_opens() {
+    let greeting = r#"< {"id": "initialize", "result": {"userAgent": "guccibot/0.179.0 (x)"}}"#;
+    let begins = |page: &str| {
+        let result = json!({"type": "chatgpt", "loginId": "1", "authUrl": page});
+        format!("< {}", json!({"id": "account/login/start", "result": result}))
+    };
+    let ends = |success: bool, error: Value| {
+        codex_says("account/login/completed", json!({"loginId": "1", "success": success, "error": error}))
+    };
+    let page = "https://auth.openai.com/oauth/authorize?state=1";
+    let sign_in = async |page: &str, end: &str| {
+        let fake = Fake::new(&["> hello", greeting, "> hello again", "> sign in", &begins(page), end]);
+        let sign_in = fake.codex.sign_in().unwrap().await;
+        assert_eq!(fake.got("account/login/start"), [json!({"type": "chatgpt"})]);
+        (fake, sign_in)
+    };
+
+    let (_fake, begun) = sign_in(page, &ends(true, Value::Null)).await;
+    let begun = begun.unwrap();
+    assert_eq!((begun.page.as_str(), begun.opens_itself, begun.codes.is_none()), (page, false, true));
+    begun.done().await.unwrap();
+    for (end, words) in [
+        (ends(false, "This workspace can't use Codex.".into()), "This workspace can't use Codex."),
+        (ends(false, format!("No answer from {page}").into()), "Codex didn't sign you in. Try again."),
+        ("! exit 1".into(), "Codex stopped unexpectedly."),
+    ] {
+        let (_fake, begun) = sign_in(page, &end).await;
+        assert_eq!(begun.unwrap().done().await.unwrap_err(), Error::new(words));
+    }
+    let (_fake, begun) = sign_in("http://auth.openai.com/oauth/authorize", &ends(true, Value::Null)).await;
+    let error = begun.map(drop).unwrap_err();
+    assert!(error.to_string().starts_with("This version of Codex"), "{error}");
 }
 
 // MARK: Opening
