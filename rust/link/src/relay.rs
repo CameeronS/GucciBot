@@ -7,18 +7,23 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{Method, Request, StatusCode, body::Bytes, client::conn::http1, header};
+use hyper_util::rt::TokioIo;
 use log::debug;
-use rustls::{ClientConfig, RootCertStore, crypto::ring};
+use rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::ServerName};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::{mpsc, watch},
     time::{Instant, sleep_until, timeout},
 };
+use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
-    tungstenite::{self, Message, protocol::WebSocketConfig},
+    tungstenite::{self, Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 use url::{Host, Url};
 
@@ -43,8 +48,12 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// Once a code is used, the device still gets the answer that waits for it.
 const EMPTY_WITHIN: Duration = Duration::from_secs(10);
 
+/// A mail may have to be sent for the answer.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
+const MOST_IN_AN_ANSWER: usize = 256 * 1024;
+
 /// Why the relay closes a home's socket, as in `relay/src/index.mjs`.
-const REPLACED: u16 = 4001;
+pub const REPLACED: u16 = 4001;
 const TOO_MANY_TRIES: u16 = 4029;
 
 /// The address of a relay: `https://…`, or `http://` for one on this computer.
@@ -67,7 +76,7 @@ impl Relay {
     }
 
     /// The host, and the port when it isn't the usual one, which is what the relay sees itself called.
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.0[url::Position::BeforeHost..url::Position::AfterPort]
     }
 }
@@ -114,22 +123,22 @@ impl fmt::Debug for Relay {
     }
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// To a home. Whether it's really that one only shows in the handshake.
 pub async fn to_home(relay: &Relay, home: &HomeId) -> Result<Pipe> {
-    Ok(pipe(dial(relay, &format!("/v1/device/{home}")).await?))
+    Ok(pipe(dial(relay, &format!("/v1/device/{home}"), None).await?))
 }
 
 /// To whoever shows a code.
 pub async fn to_room(relay: &Relay, room: &str) -> Result<Pipe> {
-    let socket = dial(relay, &format!("/v1/join/{room}")).await;
+    let socket = dial(relay, &format!("/v1/join/{room}"), None).await;
     Ok(pipe(socket.map_err(|error| if error == Error::Unreachable { Error::NoSuchCode } else { error })?))
 }
 
 /// Takes the home's place, for which the relay wants proof that we have its key.
 pub async fn as_home(relay: &Relay, keys: &Keys) -> Result<Hub> {
-    let mut socket = dial(relay, &format!("/v1/home/{}", keys.home_id())).await?;
+    let mut socket = dial(relay, &format!("/v1/home/{}", keys.home_id()), None).await?;
     let prove = async {
         let challenge = loop {
             match socket.next().await {
@@ -148,23 +157,27 @@ pub async fn as_home(relay: &Relay, keys: &Keys) -> Result<Hub> {
 
 /// Waits in a code's room. Nothing when another home has it, which calls for another code.
 pub async fn in_room(relay: &Relay, room: &str) -> Result<Option<Hub>> {
-    match dial(relay, &format!("/v1/host/{room}")).await {
+    match dial(relay, &format!("/v1/host/{room}"), None).await {
         Ok(socket) => Hub::ready(socket).await.map(Some),
         Err(Error::CodeOver) => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-async fn dial(relay: &Relay, path: &str) -> Result<Socket> {
+pub async fn dial(relay: &Relay, path: &str, token: Option<&str>) -> Result<Socket> {
     // The relay can't make us keep more than a message of the size it may pass on.
     let most = MOST + 4;
     let config = WebSocketConfig::default().max_message_size(Some(most)).max_frame_size(Some(most));
     let connector = Connector::Rustls(tls());
-    let url = relay.socket(path);
-    let connecting = connect_async_tls_with_config(url.as_str(), Some(config), true, Some(connector));
+    let mut request = relay.socket(path).as_str().into_client_request().map_err(|_| Error::RelayUnreachable)?;
+    if let Some(token) = token {
+        request.headers_mut().insert(header::AUTHORIZATION, bearer(token)?);
+    }
+    let connecting = connect_async_tls_with_config(request, Some(config), true, Some(connector));
     match timeout(DIAL_TIMEOUT, connecting).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(tungstenite::Error::Http(answer))) => Err(match answer.status().as_u16() {
+            401 => Error::SignedOut,
             404 => Error::Unreachable,
             409 => Error::CodeOver,
             429 => Error::TooManyTries,
@@ -172,6 +185,54 @@ async fn dial(relay: &Relay, path: &str) -> Result<Socket> {
         }),
         _ => Err(Error::RelayUnreachable),
     }
+}
+
+fn bearer(token: &str) -> Result<header::HeaderValue> {
+    let mut value = header::HeaderValue::try_from(format!("Bearer {token}")).map_err(|_| Error::SignedOut)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Asks the relay's account part something. Nothing when the answer isn't JSON, as from a relay without one.
+pub async fn ask(relay: &Relay, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> Result<Option<Value>> {
+    let mut request = Request::builder().method(method).uri(path).header(header::HOST, relay.name());
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, bearer(token)?);
+    }
+    if body.is_some() {
+        request = request.header(header::CONTENT_TYPE, "application/json");
+    }
+    let body = body.map(|body| Bytes::from(body.to_string())).unwrap_or_default();
+    let request = request.body(Full::new(body)).map_err(|_| Error::AccountUnreachable)?;
+    let answer = async {
+        let url = &relay.0;
+        let host = url.host_str()?.trim_matches(['[', ']']);
+        let socket = TcpStream::connect((host, url.port_or_known_default()?)).await.ok()?;
+        if url.scheme() == "https" {
+            let name = ServerName::try_from(host.to_string()).ok()?;
+            exchange(TlsConnector::from(tls()).connect(name, socket).await.ok()?, request).await
+        } else {
+            exchange(socket, request).await
+        }
+    };
+    let (status, body) = timeout(ANSWER_TIMEOUT, answer).await.ok().flatten().ok_or(Error::AccountUnreachable)?;
+    if status.is_server_error() && body.is_none() { Err(Error::AccountUnreachable) } else { Ok(body) }
+}
+
+async fn exchange(
+    socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static, request: Request<Full<Bytes>>,
+) -> Option<(StatusCode, Option<Value>)> {
+    let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.ok()?;
+    let connection = tokio::spawn(connection);
+    let answer = async {
+        let answer = sender.send_request(request).await.ok()?;
+        let status = answer.status();
+        let body = Limited::new(answer.into_body(), MOST_IN_AN_ANSWER).collect().await.ok()?.to_bytes();
+        Some((status, serde_json::from_slice(&body).ok()))
+    };
+    let answer = answer.await;
+    connection.abort();
+    answer
 }
 
 /// Chosen here, as the app has another library for TLS too and rustls won't pick one.
