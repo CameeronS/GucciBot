@@ -46,6 +46,11 @@ const TOO_MANY: &str = "There's too much waiting for the user already. They have
 const NO_EMAIL: &str = "The email couldn't be prepared.";
 const NOTHING: &str = "No mail matches that search.";
 const NOTHING_ON: &str = "There's nothing on your calendar then.";
+/// In Plugins, next to the button for it.
+fn signed_out(service: Service) -> String {
+    format!("{service} is signed out. Sign in again to go on.")
+}
+
 /// All that's ever said aloud about mail and the calendar.
 const ANSWERED: &str = "What you wanted to know about your mail is in the chat.";
 const CALENDAR_ANSWERED: &str = "What you wanted to know about your calendar is in the chat.";
@@ -522,7 +527,7 @@ impl Bots {
             }
             // There was a sign-in that couldn't be read any more, and still isn't.
             if mailbox.saved.is_connected && mailbox.account.is_none() && mailbox.trouble.is_none() {
-                mailbox.trouble = Some(Trouble::SignedOut.words(service));
+                mailbox.trouble = Some(signed_out(service));
             }
         });
     }
@@ -613,7 +618,7 @@ impl Bots {
         if matches!(outcome, Err(Trouble::SignedOut)) {
             self.change().change_mail(service, |mailbox| {
                 if mailbox.account.as_ref().is_some_and(|it| it.id() == account.id()) {
-                    mailbox.trouble = Some(Trouble::SignedOut.words(service));
+                    mailbox.trouble = Some(signed_out(service));
                 }
             });
         }
@@ -657,7 +662,7 @@ impl Bots {
         });
         let (trouble, is_shut) = match account {
             Ok(Some(account)) => return self.use_account(service, account),
-            Ok(None) => (Trouble::SignedOut.words(service), false),
+            Ok(None) => (signed_out(service), false),
             Err(why) => (why.into(), true),
         };
         self.change().change_mail(service, |mailbox| (mailbox.trouble, mailbox.is_shut) = (Some(trouble), is_shut));

@@ -735,7 +735,7 @@ pub fn shots() -> Vec<Shot> {
         plugins.mail.plugins.outlook = MailPlugin::default();
         shot("plugins", "main", (640, 1800), true, Some("plugins"), plugins.clone());
         shot("plugins-dark", "main", (640, 1800), false, Some("plugins"), plugins.clone());
-        let signed_out = "Outlook is signed out. Choose Reconnect in Plugins.";
+        let signed_out = "Outlook is signed out. Sign in again to go on.";
         plugins.mail.plugins.outlook = MailPlugin {
             account: MailAccount::Broken(signed_out.into()),
             ..account("you@work.example", Access::Read, vec![Watched::Primary])

@@ -299,7 +299,7 @@ async fn a_lost_sign_in_is_mended_with_reconnect_and_another_account_starts_over
     microsoft.sign_out();
     world.say("Look at what Anna wants").await;
     let view = world.wait("the failure", |view| notes(view).iter().any(|note| matches!(note, Note::Failed { .. }))).await;
-    let broken = MailAccount::Broken("Outlook is signed out. Choose Reconnect in Plugins.".into());
+    let broken = MailAccount::Broken("Outlook is signed out. Sign in again to go on.".into());
     assert_eq!((&outlook(&view).account, outlook(&view).email.as_deref()), (&broken, Some(EMAIL)));
 
     world.act(Act::ReconnectMail { service: SERVICE });

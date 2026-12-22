@@ -72,6 +72,16 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
       send("Page.screencastFrameAck", { sessionId: said.params.sessionId });
     }
   });
+  let isClosing = false;
+  // Nothing would ever answer any more, and node would end without a word.
+  socket.addEventListener("close", () => {
+    if (isClosing) return;
+    console.log(`The app's page went away. The app ${app.exitCode == null && !app.signalCode ? "still runs" : `ended with ${app.exitCode ?? app.signalCode}`}. Its log:`);
+    console.log(readFileSync(join(folder, "roaming/GucciBot/logs/guccibot.log"), "utf8").split("
+").slice(-40).join("
+"));
+    process.exit(2);
+  });
   const js = async (expression) => {
     const { result, exceptionDetails: wrong } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (wrong) throw new Error(wrong.exception?.description ?? wrong.text);
@@ -163,6 +173,7 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
       return frames.length;
     },
     close: async () => {
+      isClosing = true;
       await bridge("/quit", {}).catch(() => {});
       for (let i = 0; i < 20 && app.exitCode == null; i++) await sleep(250);
       if (app.exitCode == null) app.kill();

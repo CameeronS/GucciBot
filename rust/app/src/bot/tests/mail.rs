@@ -385,7 +385,7 @@ async fn the_sign_in_is_only_in_the_vault_and_goes_away_with_disconnect() {
     world.say("Look at what Anna wants").await;
     let view = world.wait("the failure", |view| matches!(notes(view)[..], [Note::Failed { .. }])).await;
     let gmail = &view.mail.plugins.gmail;
-    assert_eq!(gmail.account, MailAccount::Broken("Gmail is signed out. Choose Reconnect in Plugins.".into()));
+    assert_eq!(gmail.account, MailAccount::Broken("Gmail is signed out. Sign in again to go on.".into()));
     assert!(gmail.is_set_up && gmail.email.as_deref() == Some(EMAIL));
 
     world.act(Act::DisconnectMail { service: Service::Gmail });
