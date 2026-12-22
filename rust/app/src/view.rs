@@ -319,7 +319,7 @@ pub enum Answer {
 
 /// The user's mail and calendar, as far as the screens go. Bots never see any of this.
 #[cfg(feature = "direct")]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Mail {
     #[serde(flatten)]
     pub plugins: Both<MailPlugin>,
@@ -327,6 +327,15 @@ pub struct Mail {
     pub news: Vec<NewMail>,
     /// What bots looked up or wrote, the oldest first.
     pub cards: Vec<Card>,
+}
+
+#[cfg(feature = "direct")]
+impl Default for Mail {
+    fn default() -> Self {
+        // Only Outlook has a choice.
+        let gmail = MailPlugin { access: Access::Write, ..Default::default() };
+        Self { plugins: Both { gmail, outlook: MailPlugin::default() }, news: vec![], cards: vec![] }
+    }
 }
 
 /// One service, as Plugins shows it.
@@ -1539,7 +1548,7 @@ mod tests {
         let card = |id: &str, note| Card { id: id.into(), bot: bot.clone(), service, note };
         view.mail.cards = vec![card("2", looking), card("3", event)];
         let expected = json!({
-            "gmail": {"account": {"is": "off"}, "email": null, "access": "read", "isSetUp": false, "watches": [], "withheld": []},
+            "gmail": {"account": {"is": "off"}, "email": null, "access": "write", "isSetUp": false, "watches": [], "withheld": []},
             "outlook": {"account": {"is": "broken", "what": "Signed out."}, "email": "me@example.com", "access": "read",
                 "isSetUp": true, "watches": ["important"], "withheld": ["chef"]},
             "news": [{"service": "outlook", "id": "1", "from": "Ann", "subject": "Hi", "at": 5}],
