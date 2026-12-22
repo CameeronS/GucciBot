@@ -57,9 +57,10 @@ function pretendApp() {
 }
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. */
-function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, page }) {
+function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, page, longNames }) {
   const heard = {}, calls = [], { view } = window.demo;
   const state = seed(view, how);
+  if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
   if (cards) {
     view.mail.cards = outlookCards(view.current).filter((it) => cards.includes(it.id));
     if (cards.includes("long")) view.mail.cards.push({ ...outlookCards(view.current).at(-1), id: "long" });
@@ -94,7 +95,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, 
 
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
- * `{ search: text }` in the palette, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
+ * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
  * switch of a bot, `{ scroll }` or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
@@ -114,7 +115,7 @@ function walk(steps) {
     return all.find((it) => words(it) === name) ?? all.find((it) => words(it).startsWith(name));
   }, name);
   /** Nothing may be cut off at the side. */
-  const tooWide = () => [...[document.querySelector(".scroll"), document.querySelector(".mail"), ...document.querySelectorAll("dialog[open]")].filter((it) => it && it.scrollWidth > it.clientWidth),
+  const tooWide = () => [...[document.querySelector(".scroll"), document.querySelector(".mail"), ...document.querySelectorAll("dialog[open], .env-meta, .option")].filter((it) => it && it.scrollWidth > it.clientWidth),
     ...[...top().querySelectorAll("button, input")].filter((it) => it.getClientRects().length && it.getBoundingClientRect().right > innerWidth)]
     .map((it) => `${it.className} ${words(it)}`.slice(0, 60) + ` ends at ${Math.round(it.getBoundingClientRect().right)} of ${innerWidth}`);
   (async () => {
@@ -122,7 +123,11 @@ function walk(steps) {
     await until(() => document.querySelector(".window"), "window");
     for (const step of steps) {
       if (typeof step === "string") (await control(step)).click();
-      else if (step.type) {
+      else if (step.enter) {
+        const button = await control(step.enter);
+        button.focus();
+        button.click();
+      } else if (step.type) {
         const field = await until(() => top().querySelector(`[name="${step.type[0]}"]`), step.type[0]);
         field.focus();
         field.value = step.type[1];
@@ -143,7 +148,8 @@ function walk(steps) {
         place.dispatchEvent(new Event("scroll"));
       }
       else if (step.wait) await pause(step.wait);
-      else if (step.read) kept[step.read] = { text: text(), focus: words(document.activeElement) || document.activeElement.name,
+      else if (step.read) kept[step.read] = { text: text(), focus: document.activeElement === document.body ? "nowhere" : words(document.activeElement) || document.activeElement.name,
+        fields: Object.fromEntries([...top().querySelectorAll("input[name]:not([type=radio])")].map((it) => [it.name, it.value])),
         disabled: [...top().querySelectorAll("button:disabled")].map(words), calls: calls.length };
       await pause(60);
       // A panel that's still coming in is off to the side, and without a screen it can stay there. A spinner has no end.
@@ -1556,8 +1562,8 @@ test("a bot can live on a linked computer, and Bot Profile is where to pick it",
 });
 
 /** Walks through the pages with everything the plugins do behind them, and nothing cut off at the side. */
-async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards } = {}) {
-  const result = await run({ open: { plugins, page, cards }, steps, width });
+async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards, longNames } = {}) {
+  const result = await run({ open: { plugins, page, cards, longNames }, steps, width });
   assert.deepEqual(result.overflows, []);
   return result;
 }
@@ -1603,24 +1609,28 @@ test("Outlook connects step by step, says what's wrong with an ID, and asks for 
   assert.deepEqual(acts(it), [["connectOutlook", { client: id, access: "read" }], ["connectOutlook", { client: id, access: "read" }], ["disconnectMail", { service: "outlook" }]]);
 });
 
-test("Gmail shows one Google page at a time, takes another file after a wrong one, and closing keeps the sign-in", { skip }, async () => {
+test("Gmail shows one Google page at a time, takes a file again until Google knows it, and closing keeps the sign-in", { skip }, async () => {
   const it = await visit(["Connect Gmail", { read: "first" }, "Open Google Cloud", "Next", "Open Gmail API", "Next", "Open Google Auth", "Next", "Open Audience", "Next", "Open Clients", "Next",
     { ends: "close" }, "Choose file", { wait: 300 }, { read: "closed" }, { ends: "fail" }, "Choose file", { see: "took too long" }, { read: "failed" },
-    { ends: "hold" }, "Choose another file", { see: "Finish in your browser" }, "Close", { read: "card" }, "Cancel Gmail", { see: "Google sign-in took too long" }, "Try again Gmail", { see: "you@example.com" }], { width: 400 });
+    { ends: "hold" }, "Choose file", { see: "Finish in your browser" }, "Close", { read: "card" }, "Cancel Gmail", "Connect Gmail", { ends: "decline" }, "Choose file", { see: "didn't let" }, { read: "declined" },
+    "Sign in", { see: "Gmail is connected" }, "Manage", "Disconnect", { read: "sure" }, "Disconnect", "Connect", { read: "again" }], { width: 400 });
   assert.match(it.first.text, /Step 1 of 7 Make a Google project/);
   assert.match(it.closed.text, /Step 6 of 7 Choose the file/);
-  assert.match(it.failed.text, /Step 6 of 7.*Choose another file/);
+  assert.match(it.failed.text, /Step 6 of 7.*Choose file…$/);
+  assert.match(it.declined.text, /Sign in with Google GucciBot still knows your Google client/);
+  assert.match(it.sure.text, /you need your client file from Google/);
+  assert.match(it.again.text, /Step 1 of 7/);
   assert.match(it.card.text, /Finish signing in with Google in your browser\. Show steps Cancel/);
   assert.deepEqual(it.calls.filter((call) => call.ask === "open_link").length, 5);
-  assert.deepEqual(acts(it), [["cancelMail", { service: "gmail" }], ["reconnectMail", { service: "gmail" }]]);
+  assert.deepEqual(acts(it), [["cancelMail", { service: "gmail" }], ["reconnectMail", { service: "gmail" }], ["disconnectMail", { service: "gmail" }]]);
 });
 
 test("Notion checks a token where it's pasted, connects another bot in the browser, and disconnects one at a time", { skip }, async () => {
-  const it = await visit(["Connect Notion", { read: "which" }, "Next", "Next", { ends: "refuse" }, { type: ["token", "ntn_wrong"] }, "Connect", { see: "doesn’t accept this token" }, { read: "wrong" },
+  const it = await visit(["Connect Notion", { read: "which" }, "Next", "Next", { ends: "refuse" }, { type: ["token", "ntn_wrong"] }, { enter: "Connect" }, { read: "checking" }, { see: "doesn’t accept this token" }, { read: "wrong" },
     { type: ["token", "ntn_right"] }, "Connect", { see: "Notion is connected" }, { read: "done" }, "Manage",
     "Connect…", "Whole Notion", "Sign in with Notion", { read: "waiting" }, { see: "Notion is connected" }, "Done", { read: "both" }, "Disconnect…", { read: "sure" }, "Disconnect", { see: "Potato Off" }], { width: 400 });
   assert.match(it.which.text, /Step 1 of 3 Which bot is it for\?/);
-  assert.equal(it.wrong.focus, "token");
+  assert.deepEqual([it.checking.focus, it.wrong.focus], ["Connect Notion", "token"]);
   assert.match(it.done.text, /Potato can read the pages you picked in Acme\..*Try: “Find the launch plan/);
   assert.match(it.waiting.text, /Connect Notion for Chef Step 2 of 2 Finish in your browser/);
   assert.match(it.both.text, /Potato Selected pages · Acme.*Chef Whole Notion · Acme/);
@@ -1639,15 +1649,19 @@ test("T3 Code connects with a code from the terminal, and disconnects", { skip }
 });
 
 test("a computer is linked with a code or an address, retried, and unlinked with word of who lives there", { skip }, async () => {
-  const it = await visit([{ read: "page" }, "Try again", { see: "31 ms" }, "Link a computer", { ends: "refuse" }, { type: ["code", "000000"] }, "Link", { see: "wrong or has run out" },
+  const it = await visit([{ read: "page" }, { ends: "fail" }, { enter: "Try again" }, { read: "trying" }, { see: "Can’t be reached" }, { read: "tried" }, { enter: "Try again" }, { see: "31 ms" }, { read: "answered" }, "Link a computer", { ends: "refuse" }, { type: ["code", "000000"] }, "Link", { see: "wrong or has run out" },
     { type: ["code", "U68MPS"] }, "Link", { see: "Workstation is linked" }, "Done", "Link a computer", "Address and secret", { type: ["url", "http://192.168.1.9:3789/"] }, { type: ["secret", "top-secret"] }, "Link", { see: "is linked" }, "Done",
     "Unlink Mac Studio", { read: "sure" }, "Unlink"], { plugins: "connected", page: "plugins:t3code", width: 400 });
   assert.match(it.page.text, /Mac Studio 14 ms.*Claude Code.*Codex.*Linux Box Can’t be reached/);
+  assert.match(it.trying.text, /Linux Box Trying again… Try again/);
+  assert.ok(it.trying.disabled.includes("Try again"));
+  assert.doesNotMatch(it.tried.text, /Trying again/);
+  assert.deepEqual([it.trying.focus, it.tried.focus, it.answered.focus], ["T3 Code", "Try again", "T3 Code"]);
   assert.match(it.sure.text, /Chef lives there and moves back to this computer/);
   assert.doesNotMatch(it.end, /Mac Studio/);
   assert.deepEqual(it.calls.filter((call) => call.ask === "link_environment").map(({ ask, ...more }) => more), [
     { name: "", url: "", secret: "", code: "000000" }, { name: "", url: "", secret: "", code: "U68MPS" }, { name: "", url: "http://192.168.1.9:3789", secret: "top-secret", code: null }]);
-  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "unlinkEnvironment"]);
+  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "retryEnvironment", "unlinkEnvironment"]);
 });
 
 test("a pairing code asks for the Connect server first when there's none", { skip }, async () => {
@@ -1679,6 +1693,8 @@ test("each bot has its own switch for Gmail, and Outlook asks Microsoft again on
     ["chooseMailAccess", { service: "outlook", access: "write" }], ["chooseMailAccess", { service: "outlook", access: "read" }]]);
   const { end } = await visit([{ see: "Gmail Allowed" }], { plugins: "connected", page: "profile", width: 1240 });
   assert.match(end, /Notion Whole Notion Manage Gmail Allowed Manage Outlook Allowed Manage/);
+  const broken = await visit([{ see: "Gmail" }], { plugins: "broken", page: "profile", width: 1240 });
+  assert.match(broken.end, /Gmail Needs a look Manage Outlook Needs a look Manage/);
 });
 
 test("an event is added once, by a real click, after it settled", { skip }, async () => {
@@ -1694,4 +1710,77 @@ test("an event can't be added before all of its notes were on the screen", { ski
   assert.match(it.unseen.text, /Scroll through all of it to add/);
   assert.ok(it.unseen.disabled.includes("Add"));
   assert.equal(it.calls.length, 1);
+});
+
+for (const [page, steps, focus] of [
+  ["t3code", [{ enter: "Disconnect" }, { enter: "Disconnect" }], "T3 Code"],
+  ["t3code", [{ enter: "Unlink Linux Box" }, { enter: "Unlink" }], "T3 Code"],
+  ["gmail", [{ enter: "Disconnect" }, { enter: "Disconnect" }], "Gmail"],
+  ["gmail", [{ enter: "Stop watching Important" }], "Gmail"],
+  ["notion", [{ enter: "Disconnect" }, { enter: "Disconnect" }, { see: "Potato Off" }], "Notion"],
+  ["elevenlabs", [{ enter: "Forget key" }, { enter: "Forget key" }, { see: "Connect…" }], "ElevenLabs"],
+]) {
+  test(`${steps[0].enter} on the page of ${focus} leaves the focus on that page`, { skip }, async () => {
+    const it = await visit([...steps, { read: "after" }], { plugins: "connected", page: `plugins:${page}` });
+    assert.equal(it.after.focus, focus);
+  });
+}
+
+test("Reconnect and Cancel on a page keep the focus there, and a refused change says why", { skip }, async () => {
+  const it = await visit([{ enter: "Reconnect" }, { read: "waiting" }, { enter: "Cancel" }, { read: "cancelled" }, "Reconnect", { see: "Read, and send" }, { wait: 300 },
+    { ends: "refuse" }, "Read, and send", { see: "Microsoft refused" }], { plugins: "broken", page: "plugins:outlook" });
+  assert.deepEqual([it.waiting.focus, it.cancelled.focus], ["Outlook", "Outlook"]);
+  assert.match(it.end, /Microsoft refused the sign-in.*Connected as you@outlook\.com/);
+});
+
+test("a card in chat keeps the focus from the click to how it went, and closing it goes back to the message", { skip }, async () => {
+  const open = { plugins: "connected", page: null, cards: ["event"] };
+  // Its buttons only come back on with a new frame, which can take forever without a screen. So each try is on its own.
+  const refused = await visit([{ wait: 800 }, { ends: "refuse" }, { enter: "Add" }, { see: "Event not added" }, { read: "now" }], open);
+  assert.equal(refused.now.focus, "Event not added");
+  const it = await visit([{ wait: 800 }, { enter: "Add" }, { read: "adding" }, { see: "Added to your calendar" }, { read: "added" }, { enter: "Close: Added" }, { read: "closed" }], open);
+  assert.deepEqual([it.adding.focus, it.added.focus, it.closed.focus], ["Adding…", "Added to your calendar", "Message"]);
+});
+
+test("T3 Code stays connected when its sign-in can't be removed, and says so", { skip }, async () => {
+  const { end } = await visit([{ ends: "fail" }, "Disconnect", "Disconnect", { see: "couldn't remove" }], { plugins: "connected", page: "plugins:t3code" });
+  assert.match(end, /T3 Code Connected I couldn't remove the T3 Code sign-in\. Try again\./);
+});
+
+test("a wrong address to watch stays there with what to type instead", { skip }, async () => {
+  const it = await visit([{ type: ["sender", "anna"] }, { enter: "Add" }, { read: "wrong" }, { type: ["sender", "@Example.org"] }, { enter: "Add" }, { read: "added" }], { plugins: "connected", page: "plugins:gmail", width: 400 });
+  assert.match(it.wrong.text, /Type a whole address, such as anna@example\.com, or a domain/);
+  assert.deepEqual([it.wrong.fields.sender, it.wrong.focus, it.wrong.calls], ["anna", "Address or domain", 0]);
+  assert.doesNotMatch(it.added.text, /Type a whole address/);
+  assert.match(it.added.text, /example\.org/);
+  assert.equal(it.added.fields.sender, "");
+});
+
+test("steps closed halfway go on where they were, with the ID but never a token or key", { skip }, async () => {
+  const id = "1b2c3d4e-5f60-7a8b-9c0d-1e2f3a4b5c6d";
+  const it = await visit(["Connect Outlook", "I have an app", { type: ["client", id] }, "Close", "Connect Outlook", { read: "outlook" }, { type: ["client", "Xy7~secret"] }, "Close", "Connect Outlook", { read: "secret" },
+    { type: ["client", id] }, "Next", "Sign in with Microsoft", { see: "Outlook is connected" }, "Done", "Connect Notion", "Next", "Next", { type: ["token", "ntn_1"] }, "Close", "Connect Notion", { read: "notion" }, "Close",
+    "Connect ElevenLabs", { type: ["voice", "abc"] }, "Next", { type: ["key", "sk_1"] }, "Close", "Connect ElevenLabs", { read: "key" }, "Back", { read: "voice" }]);
+  assert.match(it.outlook.text, /Step 2 of 4/);
+  assert.equal(it.outlook.fields.client, id);
+  assert.equal(it.secret.fields.client, "");
+  assert.match(it.notion.text, /Step 3 of 3/);
+  assert.equal(it.notion.fields.token, "");
+  assert.match(it.key.text, /Step 2 of 2/);
+  assert.equal(it.key.fields.key, "");
+  assert.equal(it.voice.fields.voice, "abc");
+});
+
+test("another voice for ElevenLabs doesn't turn on what the user turned off", { skip }, async () => {
+  const it = await visit(["Use ElevenLabs", { wait: 200 }, "Change voice or key", { type: ["voice", "abc"] }, "Next", "Save", { see: "still off" }, { read: "saved" }, "Done", { see: "Voice ID abc" }], { plugins: "connected", page: "plugins:elevenlabs" });
+  assert.match(it.saved.text, /Change the voice or key.*Turn on ElevenLabs when you want them to speak with the voice abc/);
+  assert.doesNotMatch(it.saved.text, /Test voice/);
+  assert.deepEqual(it.calls.filter((call) => call.ask).map(({ enabled }) => enabled), [false, false]);
+});
+
+test("long names of computers and bots stay in their place", { skip }, async () => {
+  for (const width of [400, 700]) {
+    await visit([{ see: "Chef-in" }, "Unlink Chef-in", "Cancel"], { plugins: "connected", page: "plugins:t3code", width, longNames: true });
+    await visit(["Connect Notion", { see: "Which bot" }, "Chef-in", "Next", { read: "mode" }, "Next"], { page: "plugins", width, longNames: true, plugins: "nothing" });
+  }
 });

@@ -38,35 +38,49 @@ export function seed(view, how = "nothing") {
 }
 
 /** What happens to `state`. `changed(what)` is told when it does by itself, and a sign-in takes `wait` milliseconds. Set
- * `state.next` to have the next one `fail`, be `refuse`d or `hold` until it's cancelled. */
+ * `state.next` to have the next one `fail`, be `refuse`d, be `decline`d by the user or `hold` until it's cancelled. */
 export function standIn(state, { changed, wait = 1000 }) {
-  const { view } = state, timers = {};
+  const { view } = state, timers = {}, before = {};
   const cancelNotion = { now: null };
   const take = () => [state.next, state.next = null][0];
-  /** Ends in `done(why)` unless it's cancelled, with nothing or what went wrong. */
+  /** Ends in `done(why, how)` unless it's cancelled, with nothing or what went wrong. */
   const signIn = (key, words, done) => {
     const how = take();
     clearTimeout(timers[key]);
     if (how !== "hold") timers[key] = setTimeout(() => {
-      done(how && words[how]);
+      done(how && (words[how] ?? words.refuse), how);
       changed("view");
     }, wait);
   };
   const signInMail = (service, work = () => {}) => {
-    const mail = view.mail[service], before = mail.account;
+    const mail = view.mail[service];
+    if (mail.account.is === "connecting") return;
+    before[service] = mail.account;
     mail.account = { is: "connecting" };
-    timers[`${service} before`] = before;
     signIn(service, {
       fail: `The ${by[service]} sign-in took too long. Try again.`,
       refuse: service === "gmail" ? "Google refused the sign-in. Check that the Gmail API is on in your Google Cloud project."
         : "Microsoft refused the sign-in. Check the ID, and that http://localhost is a redirect address of your app.",
-    }, (why) => {
-      mail.isSetUp = true;
+      decline: `You didn't let GucciBot use ${service === "gmail" ? "Gmail" : "Outlook"}.`,
+    }, (why, how) => {
+      // The service only asks the user when it knows the app.
+      if (!why || how === "decline") mail.isSetUp = true;
+      if (why && before[service].is === "connected") return Object.assign(mail, { account: before[service] }), view.problem = why;
       if (why) return mail.account = { is: "broken", what: why };
       work(mail);
       mail.email = accounts[service];
       mail.account = { is: "connected", what: mail.email };
     });
+  };
+  const cancelMail = (service) => {
+    const mail = view.mail[service];
+    clearTimeout(timers[service]);
+    if (mail.account.is === "connecting") mail.account = mail.email ? before[service] : { is: "off" };
+  };
+  /** An address, or a domain for everyone there. */
+  const senderOf = (typed) => {
+    const sender = typed.trim().replace(/^@+/, "").toLowerCase();
+    return /^(?=[a-z\d])([a-z\d.+_-]+@)?[a-z\d+_][a-z\d+_-]*(\.[a-z\d+_][a-z\d+_-]*)+$/.test(sender) && sender;
   };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const later = (note) => setTimeout(() => {
@@ -85,9 +99,14 @@ export function standIn(state, { changed, wait = 1000 }) {
       clearTimeout(timers.t3);
       view.isConnecting = false;
     },
-    disconnectT3: () => Object.assign(view, { isConnected: false, connectionProblem: null }),
+    disconnectT3() {
+      acts.cancelConnect();
+      const how = take();
+      Object.assign(view, how ? { connectionProblem: "I couldn't remove the T3 Code sign-in. Try again." } : { isConnected: false, connectionProblem: null });
+    },
     retryEnvironment({ id }) {
       const how = take(), computer = view.environments.find((it) => it.id === id);
+      computer.trouble = null;
       setTimeout(() => {
         Object.assign(computer, how ? { lastSeen: soon(), trouble: how === "refuse" ? "refused" : "unreachable" } : { online: true, trouble: null, latencyMs: 31 });
         changed("view");
@@ -98,21 +117,29 @@ export function standIn(state, { changed, wait = 1000 }) {
       view.environments = view.environments.filter((it) => it.id !== id);
       for (const bot of view.bots) if (bot.home === id) bot.home = null;
     },
-    connectOutlook: ({ access }) => signInMail("outlook", (mail) => mail.access = access),
-    reconnectMail: ({ service }) => signInMail(service),
-    cancelMail({ service }) {
-      const mail = view.mail[service];
-      clearTimeout(timers[service]);
-      if (mail.account.is === "connecting") mail.account = timers[`${service} before`];
+    connectOutlook({ client, access }) {
+      if (!client && !view.mail.outlook.isSetUp) return view.problem = "Give the Application (client) ID of your app at Microsoft.";
+      signInMail("outlook", (mail) => mail.access = access);
     },
+    reconnectMail({ service }) {
+      const mail = view.mail[service];
+      if (mail.isSetUp) signInMail(service);
+      else mail.account = { is: "broken", what: "Connect it again from the start." };
+    },
+    cancelMail: ({ service }) => cancelMail(service),
     disconnectMail({ service }) {
-      Object.assign(view.mail[service], { account: { is: "off" }, email: null });
+      cancelMail(service);
+      // Gmail's client came with a secret, which goes too.
+      Object.assign(view.mail[service], { account: { is: "off" }, email: null }, service === "gmail" ? { isSetUp: false } : { access: "read" });
       view.mail.cards = view.mail.cards.filter((it) => it.service !== service);
       view.mail.news = view.mail.news.filter((it) => it.service !== service);
     },
     chooseMailAccess({ service, access }) {
-      if (access === "read") view.mail[service].access = access;
-      else signInMail(service, (mail) => mail.access = access);
+      const mail = view.mail[service];
+      if (service === "gmail" || !mail.email || access === "write" && mail.access === "write") return;
+      if (access === "write") return signInMail(service, (mail) => mail.access = access);
+      cancelMail(service);
+      mail.access = access;
     },
     letBotUseMail({ service, bot, on }) {
       const mail = view.mail[service], others = mail.withheld.filter((it) => it !== bot);
@@ -120,6 +147,8 @@ export function standIn(state, { changed, wait = 1000 }) {
     },
     watchMail({ service, what }) {
       const mail = view.mail[service];
+      if (what.from !== undefined) what = { from: senderOf(what.from) };
+      if (what.from === false) return view.problem = "Type a whole address, or what's after the @ for everyone there.";
       if (!mail.watches.some((it) => same(it, what))) mail.watches.push(what);
     },
     unwatchMail: ({ service, what }) => view.mail[service].watches = view.mail[service].watches.filter((it) => !same(it, what)),

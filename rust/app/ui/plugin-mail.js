@@ -1,9 +1,9 @@
 // Gmail and Outlook: connecting them, which bots may use them, and whose new mail the user wants to hear about.
-import { html, useState } from "./preact.js";
+import { html, useRef, useState } from "./preact.js";
 import { act, openLink, pickGmailClient } from "./app.js";
 import { Icon } from "./icons.js";
 import { Row, Shown } from "./parts.js";
-import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useSignIn, Values, Waits } from "./plugin-parts.js";
+import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useHalfway, useSignIn, Values, Waits } from "./plugin-parts.js";
 import { store } from "./vault.js";
 
 /** Where our own guide says more about registering an app at Microsoft. */
@@ -47,8 +47,9 @@ const mailPlugin = (id, Setup) => ({
   },
   cancel: () => giveUp(id),
   forBot({ view }, bot) {
-    const { account, email, withheld } = mailOf(view, id), isOff = account.is === "off" || !email;
-    return isOff ? { value: "Not connected" } : withheld.includes(bot.id) ? { value: "Not allowed" } : { value: "Allowed", isOn: true };
+    const { account, email, withheld } = mailOf(view, id), isBroken = account.is === "broken";
+    if (account.is === "off" || !email && !isBroken) return { value: "Not connected" };
+    return withheld.includes(bot.id) ? { value: "Not allowed" } : isBroken ? { value: "Needs a look" } : { value: "Allowed", isOn: true };
   },
   Setup,
   Manage: ({ app, onSetup }) => html`<${ManageMail} id=${id} mail=${mailOf(app.view, id)} bots=${app.view.bots} onSetup=${onSetup} />`,
@@ -66,7 +67,8 @@ const connected = (id, { account, withheld }, onManage) => ({
 
 function SetupGmail({ app, onClose, onManage }) {
   const { account, isSetUp } = mailOf(app.view, "gmail"), signIn = useSignIn(account);
-  const [at, go] = useState(0), [hasFile, setHasFile] = useState(isSetUp), [isChoosing, setChoosing] = useState(false);
+  const [{ at, wantsOther }, keep] = useHalfway("gmail", { at: 0, wantsOther: false }, signIn.isDone), go = (at) => keep({ at });
+  const [isChoosing, setChoosing] = useState(false);
   const choose = async () => {
     setChoosing(true);
     try {
@@ -78,10 +80,10 @@ function SetupGmail({ app, onClose, onManage }) {
   const unverified = html`Google warns that it hasn’t verified the app, because it’s your own. Choose <b>Advanced</b>, go on to it, and allow both reading and sending.`;
   const signingIn = { heading: "Sign in with Google", next: "Sign in", trouble: signIn.trouble, run: () => signIn.start(() => act("reconnectMail", { service: "gmail" })),
     body: html`<p>GucciBot still knows your Google client, so there’s nothing to set up. ${kept()}</p><p>${unverified}</p>`,
-    more: html`<button type="button" class="link" onClick=${() => { setHasFile(false); go(4); }}>Use another client file</button>` };
-  const file = { heading: "Choose the file you downloaded", next: isChoosing ? "Choosing…" : signIn.trouble ? "Choose another file…" : "Choose file…", isBusy: isChoosing, run: choose, trouble: signIn.trouble,
+    more: html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 4 })}>Use another client file</button>` };
+  const file = { heading: "Choose the file you downloaded", next: isChoosing ? "Choosing…" : "Choose file…", isBusy: isChoosing, run: choose, trouble: signIn.trouble,
     body: html`<p>It’s called something like <b>client_secret_….json</b>. Your browser opens after that. GucciBot doesn’t need the file again. ${kept()}</p><p>${unverified}</p>` };
-  const steps = hasFile ? [signingIn] : [
+  const steps = isSetUp && !wantsOther ? [signingIn] : [
     { heading: "Make a Google project", open: { label: "Open Google Cloud", address: `${google}/projectcreate` },
       body: html`<p>Gmail only lets in apps that are registered with Google. Yours is free and only for you.</p>`, then: html`<${Todo} items=${["Enter any name, such as GucciBot.", html`Choose <b>Create</b>.`]} />`,
       more: html`<button type="button" class="link" onClick=${() => go(5)}>I have the client file</button>` },
@@ -101,16 +103,21 @@ function SetupGmail({ app, onClose, onManage }) {
 }
 
 const isId = (text) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text);
-const looksWrong = (text) => text && !isId(text) && (text.length >= 36 || /[^0-9a-f-]/i.test(text));
+const looksWrong = (text) => !!text && !isId(text) && (text.length >= 36 || /[^0-9a-f-]/i.test(text));
 
 function SetupOutlook({ app, onClose, onManage }) {
   const { account, isSetUp, access: before } = mailOf(app.view, "outlook"), signIn = useSignIn(account);
-  const [at, go] = useState(0), [knows, setKnows] = useState(isSetUp), [client, setClient] = useState(""), [access, setAccess] = useState(before ?? "read");
-  const id = client.trim(), isWrong = looksWrong(id);
+  const [so, keep] = useHalfway("outlook", { at: 0, wantsOther: false, client: "", access: before ?? "read" }, signIn.isDone), { at, access } = so, go = (at) => keep({ at });
+  const [client, setClient] = useState(so.client), id = client.trim(), isWrong = looksWrong(id), knows = isSetUp && !so.wantsOther;
+  // What isn't an ID could be the app's secret, which isn't kept.
+  const type = (text) => {
+    setClient(text);
+    keep({ client: looksWrong(text.trim()) ? "" : text });
+  };
   const last = { heading: "What may bots do?", next: "Sign in with Microsoft", trouble: signIn.trouble,
     run: () => signIn.start(() => act("connectOutlook", { client: knows ? null : id, access })),
-    body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${setAccess} /><p>${kept("You can change this later.")}</p>`,
-    more: knows && html`<button type="button" class="link" onClick=${() => { setKnows(false); go(0); }}>Use another app</button>` };
+    body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${(access) => keep({ access })} /><p>${kept("You can change this later.")}</p>`,
+    more: knows && html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 0 })}>Use another app</button>` };
   const steps = knows ? [last] : [
     { heading: "Register an app at Microsoft", open: { label: "Open Microsoft Entra", address: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade/quickStartType~/null/isMSAApp~/false" },
       body: html`<p>Outlook only lets in apps that are registered with Microsoft. Yours is free and only for you.</p>`,
@@ -127,7 +134,7 @@ function SetupOutlook({ app, onClose, onManage }) {
       body: html`<p>Copy the <b>Application (client) ID</b> from the page of your new app. It isn’t a secret.</p>
         <label class="entry">Application (client) ID
           <input name="client" value=${client} spellcheck="false" autocapitalize="off" autocomplete="off" aria-invalid=${isWrong ? "true" : null} aria-describedby="client-check"
-            placeholder="1b2c3d4e-5f60-7a8b-9c0d-1e2f3a4b5c6d" onInput=${(event) => setClient(event.target.value)} />
+            placeholder="1b2c3d4e-5f60-7a8b-9c0d-1e2f3a4b5c6d" onInput=${(event) => type(event.target.value)} />
         </label>
         <p id="client-check" class="onboard-check" data-is=${isId(id) ? "right" : isWrong ? "wrong" : null} role="status">${isId(id) ? html`<${Icon} name="check" size=${11} line=${2.4} />That’s an ID`
           : isWrong ? "That isn’t an ID. It has 36 characters: digits, dashes and the letters a to f." : "It has 36 characters, with dashes in it."}</p>` },
@@ -163,16 +170,26 @@ function ManageMail({ id, mail, bots, onSetup }) {
       <${Watches} id=${id} watches=${mail.watches} />
       <${Disconnect} name=${name} onYes=${() => act("disconnectMail", { service: id })}
         stops=${`Bots can’t look in ${name} any more. Answers, new mail and drafts from it go away here.`}
-        stays=${`${id === "outlook" ? "Your mail and calendar stay as they are" : "Your mail stays as it is"}. GucciBot remembers who you watch and which bots may use it.`} />`}`;
+        stays=${`${id === "outlook" ? "Your mail and calendar stay as they are" : "Your mail stays as it is"}. GucciBot remembers who you watch and which bots may use it.${id === "gmail" ? " To connect again, you need your client file from Google." : ""}`} />`}`;
+}
+
+/** An address, or a domain for everyone there. The same as Rust takes. */
+function isSender(text) {
+  const typed = text.trim().replace(/^@+/, "");
+  return typed.length <= 254 && /^(?=[a-z\d])([a-z\d.+_-]+@)?[a-z\d+_][a-z\d+_-]*(\.[a-z\d+_][a-z\d+_-]*)+$/i.test(typed);
 }
 
 /** Whose new mail the user wants to hear about. */
 function Watches({ id, watches }) {
-  const [sender, setSender] = useState(""), { kinds } = services[id];
+  const [sender, setSender] = useState(""), [isWrong, setWrong] = useState(false), field = useRef(), { kinds } = services[id];
   const senders = watches.filter((it) => it.from), other = Object.keys(kinds).filter((kind) => !watches.includes(kind));
   const add = (event) => {
     event.preventDefault();
     if (!sender.trim()) return;
+    if (!isSender(sender)) {
+      setWrong(true);
+      return field.current.focus({ preventScroll: true });
+    }
     act("watchMail", { service: id, what: { from: sender } });
     setSender("");
   };
@@ -180,8 +197,10 @@ function Watches({ id, watches }) {
     <button class="tool" aria-label=${`Stop watching ${name}`} title="Remove" onClick=${() => act("unwatchMail", { service: id, what })}><${Icon} name="cross" size=${11} /></button></div>`;
   return html`<${Part} icon="bell" title="New mail">
     <form class="row" onSubmit=${add}><span>Tell me about new mail from</span>
-      <input value=${sender} placeholder="anna@example.com" aria-label="Address or domain" maxlength="254" spellcheck="false" autocapitalize="off" onInput=${(event) => setSender(event.target.value)} />
+      <input ref=${field} name="sender" value=${sender} placeholder="anna@example.com" aria-label="Address or domain" aria-invalid=${isWrong ? "true" : null} aria-describedby=${isWrong ? "sender-check" : null}
+        maxlength="254" autocomplete="off" spellcheck="false" autocapitalize="off" onInput=${(event) => { setSender(event.target.value); setWrong(false); }} />
       <button class="push" disabled=${!sender.trim()}>Add</button>
+      ${isWrong && html`<p id="sender-check" class="watch-check" role="alert">Type a whole address, such as anna@example.com, or a domain for everyone there, such as example.com.</p>`}
     </form>
     ${senders.map((it) => watched(it, it.from))}
     ${watches.filter((it) => kinds[it]).map((it) => watched(it, kinds[it]))}

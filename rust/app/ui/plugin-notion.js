@@ -4,7 +4,7 @@ import { notionCancel, notionConnect, notionConnections } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Shown } from "./parts.js";
-import { Confirm, Onboarding, Options, Part, Trouble } from "./plugin-parts.js";
+import { Confirm, forgetSteps, Onboarding, Options, Part, Trouble, useHalfway } from "./plugin-parts.js";
 
 export const modes = { selected: "Selected pages", whole: "Whole Notion" };
 const accesses = [
@@ -39,7 +39,11 @@ async function change(bot, mode, token = null) {
   try {
     const now = await notionConnect(bot, mode, token);
     known.turn++;
-    if (mode !== "off") known.came = now;
+    if (mode !== "off") {
+      known.came = now;
+      // The steps can be closed by now.
+      [stepsOf(), stepsOf(bot)].forEach(forgetSteps);
+    }
     known.list = [...(known.list ?? []).filter((it) => it.bot !== bot), now];
     return now;
   } catch (reason) {
@@ -51,6 +55,8 @@ async function change(bot, mode, token = null) {
     tell();
   }
 }
+/** What the user did in the steps is kept for each bot, and for when they still pick one. */
+const stepsOf = (bot) => (bot ? `notion ${bot}` : "notion");
 /** For where what went wrong shows on the bot's own row. */
 const quietly = (work) => work.catch(() => {});
 
@@ -94,10 +100,11 @@ function status({ view, notion }) {
 
 function Setup({ app, options, onClose, onManage }) {
   const { bots, current } = app.view, asksBot = !options.bot && bots.length > 1;
-  const [bot, setBot] = useState(options.bot ?? (bots.find((it) => it.id === current) ?? bots[0]).id);
-  const [mode, setMode] = useState(options.mode ?? "selected"), [hasToken, setHasToken] = useState(false), [error, setError] = useState("");
-  const token = useRef(), chosen = bots.find((it) => it.id === bot) ?? bots[0], isWhole = mode === "whole";
-  const [at, go] = useState(options.mode && !asksBot ? 1 : 0), isBusy = app.notion.changes.has(bot);
+  const [so, keep] = useHalfway(stepsOf(options.bot), { bot: options.bot ?? current, mode: options.mode ?? "selected", at: options.mode && !asksBot ? 1 : 0 }), { at } = so, go = (at) => keep({ at });
+  const [hasToken, setHasToken] = useState(false), [error, setError] = useState(""), token = useRef();
+  const chosen = bots.find((it) => it.id === so.bot) ?? bots[0], bot = chosen.id, isBusy = app.notion.changes.has(bot);
+  // It can also be connecting without these steps.
+  const mode = app.notion.changes.get(bot) ?? so.mode, isWhole = mode === "whole";
   // It can have begun before these steps were open, so what came of it is in what's known.
   const [before] = useState(app.notion.came), now = app.notion.came !== before && app.notion.came.bot === bot && app.notion.came, wasBusy = useRef(false);
   useEffect(() => {
@@ -118,9 +125,9 @@ function Setup({ app, options, onClose, onManage }) {
   };
   const steps = [
     asksBot && { heading: "Which bot is it for?", body: html`<p>Each bot has a connection of its own. You can add more bots later.</p>
-      <${Options} label="Bot" value=${bot} onChange=${setBot} options=${bots.map((it) => ({ id: it.id, name: it.name, about: it.job, picture: html`<${Face} bot=${it} size=${30} still />` }))} />` },
+      <${Options} label="Bot" value=${bot} onChange=${(bot) => keep({ bot })} options=${bots.map((it) => ({ id: it.id, name: it.name, about: it.job, picture: html`<${Face} bot=${it} size=${30} still />` }))} />` },
     { heading: `How much may ${chosen.name} see?`, trouble: isWhole && error, ...(isWhole && { next: "Sign in with Notion", run: connect }),
-      body: html`<${Options} label="Access" options=${accesses} value=${mode} onChange=${(it) => { setError(""); setMode(it); }} />
+      body: html`<${Options} label="Access" options=${accesses} value=${mode} onChange=${(mode) => { setError(""); keep({ mode }); }} />
         <p>${isWhole ? "This also covers calendars that are connected to Notion. " : ""}A connection isn’t a sandbox: other bots, commands and threads can still pass things on.</p>` },
     !isWhole && { heading: "Paste a Notion token", next: isBusy ? "Checking…" : "Connect", isReady: hasToken, isBusy, run: connect, trouble: error,
       open: { label: "Open Notion integrations", address: "https://www.notion.so/profile/integrations" },

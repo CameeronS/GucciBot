@@ -3,7 +3,7 @@ import { html, useRef, useState } from "./preact.js";
 import { act, saveElevenLabs } from "./app.js";
 import { Icon } from "./icons.js";
 import { Choice, Row, Switch } from "./parts.js";
-import { Disconnect, Onboarding, Part, Trouble } from "./plugin-parts.js";
+import { Disconnect, Onboarding, Part, Trouble, useHalfway } from "./plugin-parts.js";
 import { store } from "./vault.js";
 
 const models = {
@@ -36,18 +36,24 @@ function TestVoice({ app, isLarge }) {
 }
 
 function Setup({ app, onClose }) {
-  const { hasKey, voiceId = "" } = app.speech ?? {};
-  const [at, go] = useState(0), [voice, setVoice] = useState(voiceId), [hasInput, setHasInput] = useState(false);
-  const [isBusy, setBusy] = useState(false), [error, setError] = useState(""), [isDone, setDone] = useState(false), key = useRef();
-  const id = voice.trim(), isWrong = id && !isVoice(id);
+  const { enabled, hasKey, voiceId = "" } = app.speech ?? {}, [isChange] = useState(!!hasKey);
+  const [isBusy, setBusy] = useState(false), [error, setError] = useState(""), [done, setDone] = useState(null), key = useRef();
+  const [so, keep] = useHalfway("elevenlabs", { at: 0, voice: voiceId }, !!done), go = (at) => keep({ at });
+  const [voice, setVoice] = useState(so.voice), [hasInput, setHasInput] = useState(false), id = voice.trim(), isWrong = id && !isVoice(id);
+  // What isn't a voice can be the key, which isn't kept.
+  const type = (text) => {
+    setVoice(text);
+    keep({ voice: isVoice(text.trim()) ? text : "" });
+  };
   const connect = async () => {
-    const apiKey = key.current.value.trim() || null;
+    // Another voice or key doesn't turn on what the user turned off.
+    const apiKey = key.current.value.trim() || null, turnsOn = !hasKey || enabled;
     setBusy(true);
     setError("");
     try {
-      await saveElevenLabs({ enabled: true, apiKey, voiceId: id });
+      await saveElevenLabs({ enabled: turnsOn, apiKey, voiceId: id });
       key.current.value = "";
-      setDone(true);
+      setDone({ isOn: turnsOn });
     } catch (reason) {
       setError(words(reason));
     } finally {
@@ -58,7 +64,7 @@ function Setup({ app, onClose }) {
     { heading: "Pick a voice", isReady: isVoice(id), open: { label: "Open the voice library", address: "https://elevenlabs.io/app/voice-library" },
       body: html`<p>All your bots will speak with it. Find one you like, open its menu and choose <b>Copy voice ID</b>.</p>`,
       then: html`<label class="entry">Voice ID
-          <input name="voice" value=${voice} autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid=${isWrong ? "true" : null} placeholder="21m00Tcm4TlvDq8ikWAM" onInput=${(event) => setVoice(event.target.value)} />
+          <input name="voice" value=${voice} autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid=${isWrong ? "true" : null} placeholder="21m00Tcm4TlvDq8ikWAM" onInput=${(event) => type(event.target.value)} />
         </label>
         ${isWrong && html`<p class="onboard-check" data-is="wrong" role="status">${id.startsWith("sk_") ? "That’s an API key. It goes on the next step." : "A voice ID only has letters, digits, dashes and underscores."}</p>`}` },
     { heading: hasKey ? "Your API key" : "Add your API key", next: isBusy ? "Saving…" : hasKey ? "Save" : "Save and turn on", isReady: hasInput || hasKey, isBusy, run: connect, trouble: error,
@@ -70,8 +76,9 @@ function Setup({ app, onClose }) {
         <p>What bots say out loud goes to ElevenLabs and counts toward your plan there. Your microphone never does.</p>` },
   ];
   const { problem } = app.speech ?? {};
-  return html`<${Onboarding} id="elevenlabs" title=${hasKey && !isDone ? "Change the voice or key" : "Connect ElevenLabs"} steps=${steps} at=${at} go=${go} onClose=${onClose}
-    done=${isDone && { heading: "ElevenLabs is on", about: html`Your bots speak with the voice <strong class="selectable">${id}</strong>.`,
+  return html`<${Onboarding} id="elevenlabs" title=${isChange ? "Change the voice or key" : "Connect ElevenLabs"} steps=${steps} at=${so.at} go=${go} onClose=${onClose}
+    done=${done && !done.isOn ? { heading: "Saved, and still off", about: html`Your bots keep their local voices. Turn on ElevenLabs when you want them to speak with the voice <strong class="selectable">${id}</strong>.` }
+      : done && { heading: "ElevenLabs is on", about: html`Your bots speak with the voice <strong class="selectable">${id}</strong>.`,
       body: html`<${Trouble} text=${problem} />`, more: html`<${TestVoice} app=${app} isLarge />` }} />`;
 }
 

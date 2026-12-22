@@ -1,9 +1,9 @@
 // Plugins: everything outside GucciBot that bots can use, each with one button to connect it.
-import { html, useLayoutEffect, useRef, useState } from "./preact.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act } from "./app.js";
 import { Icon } from "./icons.js";
 import { Notice, Shown, Spinner } from "./parts.js";
-import { Part, Tile } from "./plugin-parts.js";
+import { forgetSteps, Part, Tile } from "./plugin-parts.js";
 import { elevenlabs } from "./plugin-elevenlabs.js";
 import { gmail, outlook } from "./plugin-mail.js";
 import { notion } from "./plugin-notion.js";
@@ -32,6 +32,9 @@ export function PluginsPage({ app, open, onOpen, onSetup, onClose }) {
     const card = !one && from && document.querySelector(`#plugin-${from} .plugin-main`);
     (card || heading.current).focus({ preventScroll: true });
   }, [one?.id]);
+  // It can have connected after its steps were closed.
+  const connected = pluginsOf(app).filter((plugin) => plugin.status(app).is === "connected").map((plugin) => plugin.id);
+  useEffect(() => connected.forEach(forgetSteps), [connected.join()]);
   return html`
     <div class="settings-head">
       ${one && html`<button class="tool plugin-back" aria-label="All plugins" title="All plugins" onClick=${() => onOpen(null)}><${Icon} name="chevron" size=${14} /></button><${Tile} id=${one.id} size=${30} />`}

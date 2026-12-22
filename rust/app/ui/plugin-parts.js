@@ -127,6 +127,22 @@ export function useSignIn(account) {
   return { start, isWaiting: isConnecting || !!asked && !asked.isQuiet, isDone: came?.is === "connected", trouble: came?.is === "broken" ? came.what : "" };
 }
 
+/** How far the user got with the steps of each plugin, so closing them loses nothing. */
+const halfway = new Map();
+export const forgetSteps = (key) => halfway.delete(key);
+
+/** What the user did in the steps so far, and how to change it. It starts as `first`, and is kept until the plugin connects
+ * or the app closes. A token, key or secret never goes in here. */
+export function useHalfway(key, first, isDone) {
+  const [now, setNow] = useState(() => ({ ...first, ...halfway.get(key) }));
+  const keep = (changes) => {
+    halfway.set(key, { ...halfway.get(key), ...changes });
+    setNow((now) => ({ ...now, ...changes }));
+  };
+  useEffect(() => { if (isDone) forgetSteps(key); }, [isDone]);
+  return [now, keep];
+}
+
 /** Connects a plugin, one small thing at a time.
  *
  * Each of `steps` has a `heading`, its `body` and what `next` does. One with `open` is about a page elsewhere, which is
@@ -135,10 +151,14 @@ export function useSignIn(account) {
 export function Onboarding({ id, title, steps, at, go, browser, waiting, done, onClose }) {
   const place = useRef(), [opened, setOpened] = useState([]);
   const step = done ? { heading: done.heading } : waiting ? { heading: waiting.heading ?? "Finish in your browser" } : steps[at];
-  const key = done ? "done" : waiting ? "waiting" : at, count = steps.length + (browser ? 1 : 0);
+  const key = done ? "done" : waiting ? "waiting" : at, all = useRef();
+  // There can be fewer once the service knows the user's app, but not while they go through them.
+  if (!all.current || !done && !waiting) all.current = steps.length + (browser ? 1 : 0);
+  const count = all.current;
   const { next = "Next", run = () => go(at + 1), isReady = true, isBusy, open, then, trouble, more } = step;
   const number = done ? count : waiting ? count : at + 1, isOpened = opened.includes(at);
   useLayoutEffect(() => {
+    if (isBusy) return;
     // After trouble that's what to type again, or else to try again.
     const inOrder = trouble ? [".entry input", "[data-next]"] : ["[data-first]", "input:checked", ".onboard-step input", "[data-next]"];
     inOrder.map((it) => place.current.querySelector(`${it}:not(:disabled)`)).find(Boolean)?.focus({ preventScroll: true });

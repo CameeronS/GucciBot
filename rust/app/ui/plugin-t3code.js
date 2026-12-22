@@ -11,6 +11,7 @@ const guide = "https://github.com/CameeronS/GucciBot/blob/main/docs/connecting-d
 const inBrowser = "Finish in your browser. Paste a sign-in code there and pick Full access.";
 const account = ({ isConnected, isConnecting, connectionProblem: what }) =>
   isConnecting ? { is: "connecting" } : isConnected ? { is: "connected" } : what ? { is: "broken", what } : { is: "off" };
+const notYet = "You can connect once GucciBot has started.";
 const computers = (count) => (count === 1 ? "1 linked computer" : `${count} linked computers`);
 const named = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
@@ -24,7 +25,7 @@ function status({ view }) {
   if (is === "connecting") return { is, what: inBrowser };
   if (is === "broken") return { is, what, hasMore: true, main: { label: "Reconnect", setup: { begins: true } } };
   if (refused) return { is: "broken", what: `${refused.name} doesn’t accept this link any more. Link it again.`, main: { label: "Manage", manages: true } };
-  if (is === "off") return { is, what: linked.length ? computers(linked.length) : "", hasMore: true };
+  if (is === "off") return { is, what: !view.isUsable ? notYet : linked.length ? computers(linked.length) : "", hasMore: true };
   return { is, what: ["This computer", linked.length && computers(linked.length), away && (away === linked.length ? "can’t be reached" : `${away} can’t be reached`)].filter(Boolean).join(" · ") };
 }
 
@@ -36,7 +37,7 @@ function Setup({ app, options, onClose, onManage }) {
   useEffect(() => { if (options.begins) connect(); }, []);
   const steps = [{
     heading: "Get a sign-in code", next: signIn.trouble ? "Try again" : "Open T3 Code", isReady: view.isUsable, run: connect, trouble: signIn.trouble,
-    body: html`<p>${why(view)}</p><p>Run this in a terminal. The code it gives you works for five minutes.</p><${Command} text=${codeCommand} />${setupHelp}`,
+    body: html`<p>${why(view)}</p><p>Run this in a terminal. The code it gives you works for five minutes.</p><${Command} text=${codeCommand} />${setupHelp}${!view.isUsable && html`<p role="status">${notYet}</p>`}`,
   }];
   return html`<${Onboarding} id="t3code" title="Connect T3 Code" browser steps=${steps} at=${0} onClose=${onClose}
     waiting=${signIn.isWaiting && { about: "T3 Code asks there whether GucciBot may connect.", onCancel: () => act("cancelConnect"),
@@ -46,13 +47,14 @@ function Setup({ app, options, onClose, onManage }) {
 }
 
 function Manage({ app, onSetup }) {
-  const { view } = app, { is, what } = account(view), [linking, setLinking] = useState(null), linked = view.environments ?? [];
+  const { view } = app, { is } = account(view), [linking, setLinking] = useState(null), linked = view.environments ?? [];
   return html`
     <${Part} icon="threads" title="Threads">
       <${Row} label="T3 Code">${is === "connected" ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
         : is === "off" ? html`<button class="push default" disabled=${!view.isUsable} onClick=${() => onSetup()}>Connect…</button>` : html`<span class="value">Not connected</span>`}</${Row}>
       ${is === "connecting" && html`<${Waits} text=${inBrowser} onCancel=${() => act("cancelConnect")} />`}
-      ${is === "broken" && html`<${Trouble} text=${what}><button class="push" onClick=${() => onSetup({ begins: true })}>Reconnect</button></${Trouble}>`}
+      ${is !== "connecting" && html`<${Trouble} text=${view.connectionProblem}>${is === "broken" && html`<button class="push" onClick=${() => onSetup({ begins: true })}>Reconnect</button>`}</${Trouble}>`}
+      ${is === "off" && !view.isUsable && html`<div class="row about" role="status">${notYet}</div>`}
       <div class="row about">${is === "connected" ? "Your bots can start, follow and answer threads." : why(view)}</div>
     </${Part}>
     <${Part} icon="environments" title="Computers" class="environments">
@@ -80,29 +82,15 @@ const troubles = { unreachable: "Can’t be reached. It may be asleep or offline
 
 function Linked({ computer, bots, onLink }) {
   const { id, name, online, trouble, latencyMs, runners: found = [] } = computer;
-  const [isAsking, setAsking] = useState(false), [isTrying, setTrying] = useState(false), latest = JSON.stringify(computer);
-  // The answer is a change to this computer, or nothing when it's still the same.
-  useEffect(() => {
-    if (!isTrying) return;
-    const wait = setTimeout(() => setTrying(false), 6000);
-    return () => clearTimeout(wait);
-  }, [isTrying]);
-  const seen = useRef(latest);
-  useEffect(() => {
-    if (seen.current !== latest) setTrying(false);
-    seen.current = latest;
-  }, [latest]);
-  const retry = () => {
-    setTrying(true);
-    act("retryEnvironment", { id });
-  };
-  const what = trouble ?? (online ? null : "unreachable"), lives = named(bots.map((bot) => bot.name));
+  const [isAsking, setAsking] = useState(false);
+  // The trouble goes away at once when it's tried again, until there's an answer.
+  const isTrying = !online && !trouble, what = isTrying ? "unreachable" : trouble, lives = named(bots.map((bot) => bot.name));
   return html`
     <${Machine} icon="monitor" name=${name} isOnline=${online && !what} about=${what
       ? html`<small class="env-trouble" role="status">${isTrying ? "Trying again…" : troubles[what]}</small>`
       : html`<small class="env-runners">${latencyMs != null && html`<span class="env-state online">${latencyMs} ms</span>`}${found.map((it) => html`<span key=${it}>${runners[it] ?? it}</span>`)}</small>`}>
       ${what === "refused" ? html`<button class="push" onClick=${onLink}>Link again…</button>`
-        : what && html`<button class="push" disabled=${isTrying} onClick=${retry}>Try again</button>`}
+        : what && html`<button class="push" disabled=${isTrying} onClick=${() => act("retryEnvironment", { id })}>Try again</button>`}
       <button class="tool" aria-label=${`Unlink ${name}`} title="Unlink" onClick=${() => setAsking(true)}><${Icon} name="trash" size=${12} /></button>
     </${Machine}>
     ${isAsking && html`<${Confirm} title=${`Unlink ${name}?`} label="Unlink" onYes=${() => act("unlinkEnvironment", { id })} onClose=${() => setAsking(false)}
