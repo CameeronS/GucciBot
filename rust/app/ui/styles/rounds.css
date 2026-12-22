@@ -73,7 +73,8 @@ p.round-error .icon { margin-top: 1.5px; }
 .run-history summary:hover > .icon { opacity: 1; color: var(--text); }
 .run-report { padding: 0 0 10px 26px; }
 .run-report > p:first-child { margin-top: 0; }
-.run-report .diagnostic { color: var(--danger); }
+.run-report .diagnostic { color: var(--quiet); }
+.run-report .diagnostic.problem { color: var(--danger); }
 
 /* The sheets both pages open. */
 :is(.rounds, .rules) > dialog.sheet { width: fit-content; border-radius: var(--r-l); background: var(--popover); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-3); }
