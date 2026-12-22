@@ -647,6 +647,19 @@ mod tests {
         assert_eq!(decide(choices(AutoAcceptEdits, false, true), check(Verdict::Allow, false, false)), Screened::Ask(None));
     }
 
+    /// An Ask first rule brings in the check. Its guess about publishing must not take full access away.
+    #[test]
+    fn on_full_access_only_a_known_publishing_command_or_a_rule_asks() {
+        let full = Choices { computer: Computer::FullAccess, has_ask_rules: true, ..Choices::default() };
+        let found = |ask_first| {
+            let Some(Ok(judgment)) = check(Verdict::Ask, ask_first, false) else { unreachable!() };
+            Some(Ok(Judgment { publishes: true, ..judgment }))
+        };
+        assert_eq!(decide(full, found(false)), Screened::Allow);
+        assert_eq!(decide(full, found(true)), asks(ASK_FIRST));
+        assert_eq!(decide(Choices { publishes: true, ..full }, None), asks(PUBLISHES));
+    }
+
     #[test]
     fn a_round_can_grant_publication_without_granting_other_actions() {
         let grant = Choices { publish_granted: true, publishes: true, ..Choices::default() };
@@ -794,6 +807,41 @@ mod tests {
             "grep -rn deploy src",
         ] {
             assert!(!publishes("Bash", &bash(command)), "{command}");
+        }
+    }
+
+    /// A Round on full access was asked about scripts like these, which only read news pages.
+    #[test]
+    fn a_script_that_reads_pages_is_not_taken_for_publishing() {
+        let fetch = r#"python3 - <<'PY'
+import re, subprocess
+urls = ["https://example.com/news", "https://example.com/releases"]
+for url in urls:
+    page = subprocess.run(["curl", "-sL", url], capture_output=True, text=True).stdout
+    published = re.search(r'"datePublished":"([^"]+)"', page)
+    print("published", published and published.group(1))
+    open("/tmp/news.txt", "a").write(page)
+PY"#;
+        for command in [
+            fetch,
+            "cat > /tmp/fetch.py <<'EOF'\nrelease = page.title\npublish_date = None\nEOF\npython3 /tmp/fetch.py",
+            "python3 -c 'import re\npublished = re.findall(\"x\", open(\"/tmp/a\").read())\nprint(published)'",
+            "for u in news releases; do curl -sL \"https://example.com/$u/releases\" -o /tmp/$u.html; done",
+            "curl -s https://api.github.com/repos/owner/app/releases/latest | jq .tag_name",
+            "gh api repos/owner/app/releases --jq '.[0].tag_name'",
+            "echo 'Next: gh release create v1'",
+            "grep -rn 'npm publish' docs",
+            "git commit -m \"Say how to run npm publish\"",
+            "git commit -F - <<'EOF'\nRelease\n\nrelease notes, then gh release create\nEOF",
+            "gh pr create --title Fix --body-file - <<EOF\n./release.sh now stops early\nEOF",
+            "python3 /tmp/fetch_releases.py",
+            "python3 /tmp/published_news.py",
+            "node scripts/release-notes.mjs",
+            "npm publish --dry-run",
+            "git push --dry-run --tags",
+            "ls # then ./release.sh",
+        ] {
+            assert!(!publishes("Command", &bash(command)), "{command}");
         }
     }
 
