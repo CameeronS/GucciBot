@@ -26,7 +26,6 @@ jobs:
           workspaces: rust
           cache-on-failure: true
       - run: app/windows/sherpa-onnx.sh
-      - run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ../.github/warm-powershell.ps1
       - run: cargo test
 
   windows:
