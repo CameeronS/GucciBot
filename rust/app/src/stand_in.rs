@@ -27,6 +27,11 @@ pub fn secret(kind: &str) -> String {
     format!("{}.{kind}", if is_on() { "dev.guccibot.verify" } else { "dev.guccibot.app" })
 }
 
+/// What the user picks in a file dialog, which only the system can click through.
+pub fn file() -> Option<std::path::PathBuf> {
+    origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE")).map(Into::into)
+}
+
 /// Opens a page in the user's browser, or has the stand-in visit it.
 pub fn open(page: &str) -> Result<(), &'static str> {
     const FAILED: &str = "I couldn't open your browser.";

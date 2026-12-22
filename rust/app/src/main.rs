@@ -145,6 +145,9 @@ async fn pick_bot_folder(window: WebviewWindow, bot: String) {
 #[cfg(feature = "direct")]
 #[tauri::command]
 async fn pick_gmail_client(window: WebviewWindow) {
+    if let Some(file) = stand_in::file() {
+        return window.state::<Bot>().connect_gmail(file);
+    }
     let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
     if let Some(file) = dialog.pick_file().await {
         window.state::<Bot>().connect_gmail(file.into());
