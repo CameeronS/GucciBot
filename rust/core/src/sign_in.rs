@@ -44,8 +44,16 @@ impl fmt::Debug for T3Credential {
 impl T3Credential {
     /// Nothing when there is none, or it has expired.
     pub fn load(file: &Path) -> Option<Self> {
-        let saved: Self = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-        (saved.expires > Timestamp::now()).then_some(saved)
+        Self::saved(file).filter(|saved| !saved.has_expired())
+    }
+
+    /// Also one that has expired.
+    pub fn saved(file: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(file).ok()?).ok()
+    }
+
+    pub fn has_expired(&self) -> bool {
+        self.expires <= Timestamp::now()
     }
 
     /// Only this user account can read the file, the way command line tools keep their sign-ins.

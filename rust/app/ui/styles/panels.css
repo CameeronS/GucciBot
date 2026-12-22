@@ -63,10 +63,10 @@
 .settings h3 { scroll-margin-top: 16px; width: fit-content; border-radius: 4px; outline-offset: 4px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; letter-spacing: -.01em; font-weight: 600; color: var(--strong); }
 .settings h3 > .icon { color: var(--accent); }
 .settings-column h3:has(+ :is(.settings-card, section)) { margin: 0 2px 9px; }
-.settings-card, .mail-settings > section, .settings .vault {
+.settings-card, .settings .vault {
   border-radius: var(--r-m); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); padding: 0 16px; overflow-wrap: anywhere;
 }
-.settings-card:not(.row), .mail-settings > section { display: flow-root; }
+.settings-card:not(.row) { display: flow-root; }
 .settings .row { margin: 0; min-height: 48px; padding-block: 9px; font-weight: 500; line-height: 18px; gap: 16px; }
 .settings .row > span:first-child { flex: 1 1 auto; min-width: 0; }
 .settings .row small { display: block; margin-top: 2px; }
@@ -116,6 +116,7 @@
   @keyframes page-in { from { opacity: 0; translate: 0 6px; } }
 }
 @media (forced-colors: active) {
+  .preferences .tool[aria-pressed="true"] { border: 2px solid Highlight; }
   .settings-tabs :checked + span { outline: 2px solid Highlight; }
   .section-list [aria-current] { text-decoration: underline; }
 }

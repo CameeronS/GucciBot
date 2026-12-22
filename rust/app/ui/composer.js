@@ -11,7 +11,7 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines. */
 const most = 132;
 
-export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
+export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
@@ -123,7 +123,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
-      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onSettings}>Settings…</button></div>`
+      : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onConnect}>Connect…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}${skills.menu}
@@ -167,25 +167,17 @@ export const Approvals = ({ approvals }) => html`
 const settling = 600;
 
 function Approval({ approval, more }) {
-  const place = useRef(), written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
+  const written = useRef(), [isReady, setReady] = useState(false), [isLong, setLong] = useState(false);
   const { thread, request, title, tool, input, about, note, always } = approval;
   const caption = `approval-always-${request}`;
   useLayoutEffect(() => {
     setLong(written.current.scrollHeight > written.current.clientHeight);
     const wait = setTimeout(() => setReady(true), settling);
-    return () => {
-      clearTimeout(wait);
-      // Focus goes nowhere when its button does. The next card itself takes it, where Enter or Space does nothing.
-      if (!place.current.contains(document.activeElement)) return;
-      setTimeout(() => {
-        if (document.activeElement && document.activeElement !== document.body) return;
-        (document.querySelector(".approval[tabindex]") ?? document.querySelector("main textarea"))?.focus({ preventScroll: true });
-      });
-    };
+    return () => clearTimeout(wait);
   }, []);
   // Always this card's own request. Answering one that's no longer open does nothing.
   const decide = (answer) => act("decide", { thread, request, answer });
-  return html`<section class="approval permission" ref=${place} tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
+  return html`<section class="approval permission" tabindex="-1" aria-label=${`${title} asks to use ${tool}`}>
     <${PromptLabel} icon="lock">Permission requested<//>
     <div class="asking" role="alert">
       <span><strong><${Shown} text=${title} /></strong> asks to use <strong><${Shown} text=${tool} /></strong></span>

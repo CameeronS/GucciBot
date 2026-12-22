@@ -187,6 +187,48 @@ export function Glide({ to }) {
   return html`<i class="glide" ref=${place} aria-hidden="true" />`;
 }
 
+// What's in focus can go away or turn off, such as a button that did its work. Then the focus goes to what it was a part
+// of, or a screen reader and the Tab key would start over from the top of the window.
+/** What was in focus last, followed by everything around it. */
+let trail = [];
+/** What only turned off, and where its focus is until it's on again. */
+let lent = null;
+const canFocus = (it) => !!it?.isConnected && !it.matches(":disabled") && !it.closest("[inert]");
+const isNowhere = () => !document.activeElement || document.activeElement === document.body;
+
+function homeOf(trail) {
+  const near = trail.find((it) => it.isConnected), dialog = [...document.querySelectorAll("dialog:modal")].at(-1);
+  if (dialog) return dialog.querySelector("h2, h3, h4") ?? dialog;
+  const page = ":is(.app-settings, .bot-panel)", find = (what) => document.querySelector(what);
+  // What they type into a card that goes away, such as a secret, may not go on in the message.
+  const isTyping = trail[0].matches("textarea, input:not([type=radio], [type=checkbox])") && !trail.some((it) => it.localName === "dialog");
+  // The next request takes it as a whole, where Enter or Space does nothing.
+  return [near.closest(".approval"), near.closest(page)?.querySelector("h2"), find(".conversation > .permission"),
+    !isTyping && find("main textarea"), find(`main ${page} h2`)].find((it) => it && canFocus(it));
+}
+
+function keepFocus() {
+  if (lent && document.activeElement === lent.home && canFocus(lent.from)) return lent.from.focus({ preventScroll: true });
+  const [from] = trail;
+  if (!from || canFocus(from) || !isNowhere() && document.activeElement !== from) return;
+  const home = homeOf(trail);
+  if (!home) return;
+  if (!home.hasAttribute("tabindex") && home.tabIndex < 0) home.tabIndex = -1;
+  home.focus({ preventScroll: true });
+  lent = from.isConnected ? { from, home } : null;
+}
+
+addEventListener("focusin", ({ target }) => {
+  if (target !== lent?.home) lent = null;
+  trail = [];
+  for (let it = target; it; it = it.parentElement) trail.push(it);
+});
+// The user can also leave it themselves, such as with a click next to it.
+addEventListener("focusout", () => queueMicrotask(() => {
+  if (isNowhere() && canFocus(trail[0])) trail = [];
+}));
+new MutationObserver(keepFocus).observe(document, { subtree: true, childList: true, attributeFilter: ["disabled", "inert"] });
+
 /** Something over the page that Escape or a click outside closes. `by` is what it opens next to. */
 export function Dialog({ by, label, onClose, children, ...more }) {
   const place = useRef();
@@ -204,9 +246,6 @@ export function Dialog({ by, label, onClose, children, ...more }) {
     return () => {
       removeEventListener("blur", onClose);
       dialog.close();
-      // What was in focus before it was a menu that's gone by now.
-      const { activeElement: focused, body } = document;
-      if (focused === body || dialog.contains(focused)) document.querySelector("main textarea")?.focus({ preventScroll: true });
     };
   }, []);
   // Anything on the dialog itself and not on what's in it is a click outside.
@@ -222,6 +261,14 @@ export const onArrows = (event) => {
   rows[(at + step + rows.length) % rows.length]?.focus();
   event.preventDefault();
 };
+
+export const Row = ({ label, title, help, children }) => html`
+  <div class="row" title=${title}><span>${label}${help && html`<small>${help}</small>`}</span>${children}</div>`;
+export const Switch = ({ label, help, isOn, onChange }) => html`
+  <label class="row">
+    <span>${label}${help && html`<small>${help}</small>`}</span>
+    <input type="checkbox" role="switch" checked=${isOn} onChange=${(event) => onChange(event.target.checked)} />
+  </label>`;
 
 /** A choice in a form. The system draws the menu. */
 export const Choice = ({ label, value, shown, onChange, children, disabled }) => html`

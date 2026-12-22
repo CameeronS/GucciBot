@@ -417,10 +417,13 @@ fn a_saved_sign_in_opens_until_it_expires() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
+    assert!(!T3Credential::saved(&file).unwrap().has_expired());
     credential(now - 1.0).save(&file).unwrap();
     assert_eq!(T3Credential::load(&file), None);
+    assert!(T3Credential::saved(&file).unwrap().has_expired());
     std::fs::write(&file, "{").unwrap();
     assert_eq!(T3Credential::load(&file), None);
+    assert_eq!(T3Credential::saved(&file), None);
 }
 
 #[test]
@@ -471,7 +474,7 @@ async fn the_command_gets_its_arguments_and_the_message() {
         assert!(refused.unwrap_err().to_string().starts_with("I need the direct connection"));
     }
     let images = client.send("t", "Hi", false, &[image("one")]).await.unwrap_err();
-    assert_eq!(images, Error::new("Connect to T3 Code in Settings to send images."));
+    assert_eq!(images, Error::new("Connect to T3 Code in Plugins to send images."));
 }
 
 #[cfg(unix)]

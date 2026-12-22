@@ -6,18 +6,19 @@ mod bot;
 #[cfg(debug_assertions)]
 mod demo;
 mod elevenlabs;
-#[cfg(feature = "direct")]
-mod gmail;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
 mod login;
+#[cfg(feature = "direct")]
+mod mail;
 mod menus;
 mod notion;
 #[cfg(target_os = "macos")]
 mod old_name_mac;
 mod pictures;
+mod stand_in;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
@@ -144,6 +145,9 @@ async fn pick_bot_folder(window: WebviewWindow, bot: String) {
 #[cfg(feature = "direct")]
 #[tauri::command]
 async fn pick_gmail_client(window: WebviewWindow) {
+    if let Some(file) = stand_in::file() {
+        return window.state::<Bot>().connect_gmail(file);
+    }
     let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
     if let Some(file) = dialog.pick_file().await {
         window.state::<Bot>().connect_gmail(file.into());
@@ -173,6 +177,15 @@ async fn import_bundle(app: AppHandle, json: String) -> Result<(), String> {
     app.state::<Bot>().import_bundle(json).await
 }
 
+/// Links another computer by its address and secret, or by a code from there. Returns its name.
+#[tauri::command]
+async fn link_environment(
+    app: AppHandle, name: Option<String>, url: Option<String>, secret: Option<String>, code: Option<String>,
+) -> Result<String, String> {
+    let given = |text: Option<String>| text.unwrap_or_default();
+    app.state::<Bot>().link_environment(given(name), given(url), given(secret), given(code)).await
+}
+
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
@@ -190,7 +203,7 @@ fn open_link(address: String) {
     if let Ok(address) = Url::parse(&address)
         && matches!(address.scheme(), "https" | "http")
     {
-        _ = open::that_detached(address.as_str());
+        _ = stand_in::open(address.as_str());
     }
 }
 
@@ -394,6 +407,7 @@ fn main() {
             attach_dropped,
             read_dropped,
             import_bundle,
+            link_environment,
             paste_image,
             answer_question,
             open_link,
@@ -402,8 +416,9 @@ fn main() {
             show_logs,
             open_microphone_settings,
             show_microphone_modes,
-            notion::notion_status,
+            notion::notion_connections,
             notion::notion_connect,
+            notion::notion_cancel,
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,
@@ -439,7 +454,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             stay_on_time();
             // Before anything reads a secret.
-            vault::old_names::copy_over(&guccibot_core::place::support());
+            if !stand_in::is_on() {
+                vault::old_names::copy_over(&guccibot_core::place::support());
+            }
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = elevenlabs::start(app);
             app.manage(vault::BotVault::system());

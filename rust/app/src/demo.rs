@@ -12,8 +12,10 @@ use serde::Serialize;
 use crate::view::{Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 #[cfg(feature = "direct")]
 use crate::{
-    gmail::Heading,
-    view::{Agents, Approval, Card, GmailAccount, Mail, Note, Provider, Runner, Stage, Standing, Watched},
+    mail::{Access, Appointment, Both, Heading, Service},
+    view::{
+        Agents, Approval, Card, Looked, Mail, MailAccount, MailPlugin, NewMail, Note, Provider, Runner, Stage, Standing, Watched,
+    },
 };
 use guccibot_core::brain::Kind;
 
@@ -631,21 +633,25 @@ pub fn shots() -> Vec<Shot> {
         };
         let anna = heading("1", "Anna Berg <anna@example.com>", "Lunch on Thursday?", 1_797_685_320_000);
         let shop = heading("2", "Corner Books <orders@books.example>", "Your order has shipped", 1_797_681_720_000);
-        let mailing = |lines, cards: Vec<Note>| {
+        let account = |email: &str, access, watches| MailPlugin {
+            account: MailAccount::Connected(email.into()),
+            email: Some(email.into()),
+            access,
+            is_set_up: true,
+            watches,
+            withheld: vec![],
+        };
+        let mailing = |lines, service, cards: Vec<Note>| {
             let mut view = ready(lines, &["Chef", "Coach"]);
             let bot = view.roster.current().id.clone();
-            let cards =
-                cards.into_iter().zip(1..).map(|(note, id): (_, usize)| Card { id: id.to_string(), bot: bot.clone(), note });
-            view.mail = Mail {
-                account: GmailAccount::Connected("you@example.com".into()),
-                watches: vec![
-                    Watched::From("anna@example.com".into()),
-                    Watched::From("books.example".into()),
-                    Watched::Important,
-                ],
-                news: vec![],
-                cards: cards.collect(),
+            let card = |(note, id): (_, usize)| Card { id: id.to_string(), bot: bot.clone(), service, note };
+            let watches =
+                vec![Watched::From("anna@example.com".into()), Watched::From("books.example".into()), Watched::Important];
+            let plugins = Both {
+                gmail: account("you@example.com", Access::Write, watches),
+                outlook: account("you@work.example", Access::Write, vec![Watched::Primary]),
             };
+            view.mail = Mail { plugins, news: vec![], cards: cards.into_iter().zip(1..).map(card).collect() };
             view
         };
         let asked = vec![line(true, "Anything from Anna? Say yes to lunch if she asks."), line(false, "Let me look.")];
@@ -654,6 +660,7 @@ pub fn shots() -> Vec<Shot> {
                 She’d like to know by tomorrow."
                 .into(),
             letters: vec![anna.clone()],
+            events: vec![],
         };
         let draft = |stage| Note::Draft {
             to: vec!["anna@example.com".into()],
@@ -661,31 +668,79 @@ pub fn shots() -> Vec<Shot> {
             body: "Hi Anna,\n\nYes, Thursday at 12:30 by the canal works for me.\n\nSee you then!".into(),
             stage,
         };
-        let look = || Note::Looking { search: "from:anna newer_than:7d".into() };
+        let look = || Note::Looking { search: "from:anna newer_than:7d".into(), what: Looked::Mail };
         let tall = (760, 780);
-        shot("mail-looking", "main", tall, true, None, mailing(asked.clone(), vec![look()]));
-        shot("mail", "main", tall, true, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
-        shot("mail-dark", "main", tall, false, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
-        shot("mail-small", "main", SMALL, false, None, mailing(asked.clone(), vec![answer(), draft(Stage::Ready)]));
-        shot("mail-sent", "main", tall, true, None, mailing(asked.clone(), vec![draft(Stage::Sent)]));
-        let unsure = vec![draft(Stage::Unsure), draft(Stage::Failed("Google refused the request.".into()))];
-        shot("mail-unsure", "main", tall, false, None, mailing(asked, unsure));
-        let mut new = mailing(talk(), vec![]);
-        new.mail.news = vec![anna, shop];
-        shot("mail-new", "main", tall, true, None, new);
+        shot("mail-looking", "main", tall, true, None, mailing(asked.clone(), Service::Gmail, vec![look()]));
+        shot("mail", "main", tall, true, None, mailing(asked.clone(), Service::Gmail, vec![answer(), draft(Stage::Ready)]));
+        shot("mail-dark", "main", tall, false, None, mailing(asked.clone(), Service::Gmail, vec![answer(), draft(Stage::Ready)]));
         shot(
-            "gmail",
+            "mail-small",
             "main",
-            (640, 1800),
-            true,
-            Some("settings"),
-            direct(mailing(vec![], vec![]), Some("Claude Code 2.1.352"), None, vec![]),
+            SMALL,
+            false,
+            None,
+            mailing(asked.clone(), Service::Gmail, vec![answer(), draft(Stage::Ready)]),
         );
-        let mut off = mailing(vec![], vec![]);
-        off.mail = Mail::default();
-        shot("gmail-off", "main", (640, 1800), false, Some("settings"), off.clone());
-        off.mail.account = GmailAccount::Broken("The Google sign-in timed out. Try again.".into());
-        shot("gmail-broken", "main", (640, 1800), false, Some("settings"), off);
+        shot("mail-sent", "main", tall, true, None, mailing(asked.clone(), Service::Gmail, vec![draft(Stage::Sent)]));
+        let unsure = vec![draft(Stage::Unsure), draft(Stage::Failed("Google refused the request.".into()))];
+        shot("mail-unsure", "main", tall, false, None, mailing(asked.clone(), Service::Gmail, unsure));
+        let mut new = mailing(talk(), Service::Gmail, vec![]);
+        new.mail.news = [(Service::Outlook, anna.clone()), (Service::Gmail, shop)]
+            .map(|(service, heading)| NewMail { service, heading })
+            .into();
+        shot("mail-new", "main", tall, true, None, new);
+        shot("outlook-mail", "main", tall, true, None, mailing(asked, Service::Outlook, vec![answer(), draft(Stage::Ready)]));
+        let calendar = vec![
+            line(true, "What’s on this week? And put lunch with Anna in on Thursday."),
+            line(false, "Let me look. The lunch is ready for you too."),
+        ];
+        let event = |title: &str, start: &str, end: &str, is_all_day, place: &str, who: &str| Appointment {
+            id: title.into(),
+            title: title.into(),
+            start: start.into(),
+            end: end.into(),
+            is_all_day,
+            place: place.into(),
+            who: who.into(),
+        };
+        let week = Note::Answer {
+            text: "Tuesday has the design review at 10:00. Marie is away from Wednesday to Friday.".into(),
+            letters: vec![],
+            events: vec![
+                event(
+                    "Design review",
+                    "2026-12-15T10:00:00+01:00",
+                    "2026-12-15T11:00:00+01:00",
+                    false,
+                    "Room 4",
+                    "Marie Dubois <marie@work.example>, anna@example.com",
+                ),
+                event("Marie away", "2026-12-16", "2026-12-18", true, "", "Marie Dubois <marie@work.example>"),
+            ],
+        };
+        let lunch = Note::Event {
+            title: "Lunch with Anna".into(),
+            start: "2026-12-17T12:30:00+01:00".into(),
+            end: "2026-12-17T13:30:00+01:00".into(),
+            is_all_day: false,
+            place: "Canal Café".into(),
+            guests: vec!["anna@example.com".into()],
+            notes: "Bring the photos.".into(),
+            stage: Stage::Ready,
+        };
+        shot("outlook-event", "main", tall, true, None, mailing(calendar, Service::Outlook, vec![week, lunch]));
+
+        let found = Some("Claude Code 2.1.352");
+        let mut plugins = direct(mailing(vec![], Service::Gmail, vec![]), found, None, vec![]);
+        plugins.mail.plugins.outlook = MailPlugin::default();
+        shot("plugins", "main", (640, 1800), true, Some("plugins"), plugins.clone());
+        shot("plugins-dark", "main", (640, 1800), false, Some("plugins"), plugins.clone());
+        let signed_out = "Outlook is signed out. Sign in again to go on.";
+        plugins.mail.plugins.outlook = MailPlugin {
+            account: MailAccount::Broken(signed_out.into()),
+            ..account("you@work.example", Access::Read, vec![Watched::Primary])
+        };
+        shot("plugins-broken", "main", (640, 1800), true, Some("plugins"), plugins);
     }
     shots
 }

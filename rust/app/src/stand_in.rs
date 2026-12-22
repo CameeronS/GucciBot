@@ -1,0 +1,45 @@
+//! Where a debug build finds the services on the web and keeps their secrets while it's being verified, so a test copy of
+//! the app never reaches a real account or a secret of the installed one. Set `GUCCIBOT_STAND_IN` to the address of
+//! `.agents/skills/verify-guccibot/scripts/stand-in.mjs`. A release has none of this.
+
+#[cfg(debug_assertions)]
+fn origin() -> Option<url::Url> {
+    let origin = std::env::var("GUCCIBOT_STAND_IN").ok()?;
+    let origin = url::Url::parse(&origin).ok().filter(|it| it.scheme() == "http" && it.host_str() == Some("127.0.0.1"));
+    // Without it, a test would go on with the real accounts and secrets.
+    Some(origin.expect("GUCCIBOT_STAND_IN is an address such as http://127.0.0.1:4000"))
+}
+
+#[cfg(not(debug_assertions))]
+fn origin() -> Option<url::Url> {
+    None
+}
+
+pub fn is_on() -> bool {
+    origin().is_some()
+}
+
+/// The address of a service, with no slash at the end: `real`, or the stand-in's page called `name`.
+pub fn address(name: &str, real: &str) -> String {
+    origin().map_or_else(|| real.into(), |origin| format!("{origin}{name}"))
+}
+
+/// The service that a secret of the app's own is kept under, such as `dev.guccibot.app.gmail`.
+pub fn secret(kind: &str) -> String {
+    format!("{}.{kind}", if is_on() { "dev.guccibot.verify" } else { "dev.guccibot.app" })
+}
+
+/// What the user picks in a file dialog, which only the system can click through.
+pub fn file() -> Option<std::path::PathBuf> {
+    origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE")).map(Into::into)
+}
+
+/// Opens a page in the user's browser, or has the stand-in visit it.
+pub fn open(page: &str) -> Result<(), &'static str> {
+    const FAILED: &str = "I couldn't open your browser.";
+    let Some(mut visit) = origin() else { return open::that_detached(page).map_err(|_| FAILED) };
+    visit.set_path("browser");
+    visit.query_pairs_mut().append_pair("page", page);
+    std::thread::spawn(move || tauri::async_runtime::block_on(async { _ = reqwest::get(visit).await }));
+    Ok(())
+}

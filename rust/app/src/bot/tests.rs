@@ -3,6 +3,7 @@
 
 mod archive;
 mod bundle;
+mod connecting;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
@@ -13,6 +14,8 @@ mod news;
 #[cfg(feature = "direct")]
 mod notion;
 mod opening;
+#[cfg(feature = "direct")]
+mod outlook;
 mod pretend;
 mod queue;
 mod rehearsal;
@@ -308,9 +311,13 @@ struct World {
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
-    google: crate::gmail::Google,
+    google: crate::mail::gmail::Google,
+    #[cfg(feature = "direct")]
+    microsoft: crate::mail::outlook::Microsoft,
     #[cfg(feature = "direct")]
     gmail: Arc<mail::Safe>,
+    #[cfg(feature = "direct")]
+    outlook: Arc<mail::Safe>,
     /// A Vault of the test's own in the system's store, emptied at the end.
     vault: crate::vault::BotVault,
 }
@@ -390,9 +397,13 @@ impl World {
             #[cfg(feature = "direct")]
             notion: crate::notion::Place::fixture(),
             #[cfg(feature = "direct")]
-            google: crate::gmail::Google::real(),
+            google: crate::mail::gmail::Google::real(),
+            #[cfg(feature = "direct")]
+            microsoft: crate::mail::outlook::Microsoft::real(),
             #[cfg(feature = "direct")]
             gmail: Arc::default(),
+            #[cfg(feature = "direct")]
+            outlook: Arc::default(),
             vault: crate::vault::BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
@@ -444,7 +455,12 @@ impl World {
             #[cfg(feature = "direct")]
             google: self.google.clone(),
             #[cfg(feature = "direct")]
-            gmail: self.gmail.clone(),
+            microsoft: self.microsoft.clone(),
+            #[cfg(feature = "direct")]
+            drawers: crate::mail::Both {
+                gmail: crate::mail::Drawer::new(self.gmail.clone()),
+                outlook: crate::mail::Drawer::new(self.outlook.clone()),
+            },
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             senses,
             hotkey: Arc::new(move |new| {
@@ -803,6 +819,7 @@ async fn a_sign_in_that_runs_out_carries_on_through_the_command() {
     let view = world.say("Second").await;
     assert_eq!(texts(&view), ["First", "Quick.", "Second", "Got it the slower way."]);
     assert!(!view.is_connected && view.problem.is_none());
+    assert_eq!(view.connection_problem.as_deref(), Some(super::RAN_OUT));
     let log = world.read("t3.log");
     assert!(log.contains("thread send main -") && !log.contains("thread start"), "{log}");
     let said = world.read("t3.said");

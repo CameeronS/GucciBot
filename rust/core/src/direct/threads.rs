@@ -1453,7 +1453,7 @@ impl Direct {
         };
         let agent = self.agents.lock().unwrap().get(opening.model.provider.as_str()).cloned();
         let opened = match agent {
-            _ if is_task && lacks_tools => Err(Error::new("GucciBot can't reach T3 Code. Open it, and connect it in Settings.")),
+            _ if is_task && lacks_tools => Err(Error::new("GucciBot can't reach T3 Code. Open it, and connect it in Plugins.")),
             Some(agent) => {
                 if is_task && let Err(error) = self.vault_step(&id, &opening.folder).await {
                     let mut state = self.lock();

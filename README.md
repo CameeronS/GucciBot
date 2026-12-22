@@ -48,12 +48,25 @@ agent and building from source.
 - **Your choice of agent.** Run bots in T3 Code, or directly on Claude Code, Codex or Gemini (Antigravity).
 - **Scheduled work.** Rounds run a task or skill hourly, daily, weekly or on an interval.
 - **Safe secrets.** The Vault lets bots use API keys without seeing them.
-- **Connections.** Gmail, Notion, ElevenLabs voices and your other computers.
+- **Plugins.** Connect T3 Code, Notion, Gmail, Outlook and ElevenLabs in one place, each with a button that takes you through it.
+
+## Plugins
+
+Click **Plugins** in the sidebar and **Connect** beside the one you want.
+
+| Plugin | What your bots can do with it | What you need |
+|---|---|---|
+| [T3 Code](docs/guide.md#t3-code) | Start, follow and answer threads, and live on your other computers | T3 Code on this computer. Optional |
+| [Notion](docs/guide.md#notion) | Find and read pages, and change them once you approve | A Notion sign-in, or a token for selected pages |
+| [Gmail](docs/guide.md#gmail) | Answer questions about your mail, and write emails you send with a click | Your own free Google client, and Claude Code |
+| [Outlook](docs/guide.md#outlook) | The same for mail and calendar, and events you add with a click | Your own free [Microsoft app](docs/outlook.md), and Claude Code |
+| [ElevenLabs](docs/guide.md#elevenlabs) | Speak with a voice from your account | An API key and a voice ID |
 
 ## Documentation
 
 - [Installation guide](docs/install.md)
 - [User guide](docs/guide.md)
+- [Connecting Outlook](docs/outlook.md)
 - [Connecting devices](docs/connecting-devices.md)
 - [Bot bundles and tools](docs/bot-bundles-and-tools.md)
 - [Developer README](rust/README.md)

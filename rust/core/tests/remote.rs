@@ -28,7 +28,7 @@ use guccibot_core::{
     connection::Mode,
     environments::{
         Auth, ConnectClient, Environment, EnvironmentSummary, HEADER_ENV, HEADER_NONCE, HEADER_SIG, HEADER_TS, HeartbeatRequest,
-        PairRequest, PeerInfo, RemoteEvent, SignedHeaders, constant_time_eq, hmac_sha256,
+        PairRequest, PeerInfo, RemoteEvent, SignedHeaders, Trouble, constant_time_eq, hmac_sha256,
     },
     orders::ThreadRef,
     permissions::Computer,
@@ -116,6 +116,7 @@ fn environment_summary_hides_secret() {
         online: true,
         last_seen: 1_700_000_000,
         latency_ms: Some(18),
+        trouble: Some(Trouble::Refused),
     };
     let summary: EnvironmentSummary = env.summary();
     let json = serde_json::to_value(&summary).unwrap();
@@ -124,8 +125,18 @@ fn environment_summary_hides_secret() {
     assert_eq!(json["latencyMs"], 18);
     assert!(json.get("secret").is_none());
 
+    assert_eq!(json["trouble"], "refused");
+
     let raw = serde_json::to_string(&summary).unwrap();
     assert!(!raw.contains("top-secret-key"));
+    assert!(!format!("{env:?} {:?}", RemoteClient::new(env.clone())).contains("top-secret-key"));
+
+    // What was saved by an earlier version still opens, and the trouble of the moment isn't saved.
+    let mut saved = serde_json::to_value(&env).unwrap();
+    assert!(saved.get("trouble").is_none());
+    assert_eq!(serde_json::from_value::<Environment>(saved.clone()).unwrap(), Environment { trouble: None, ..env });
+    saved["trouble"] = "unreachable".into();
+    assert_eq!(serde_json::from_value::<Environment>(saved).unwrap().trouble, None);
 }
 
 #[test]
@@ -297,8 +308,8 @@ async fn connect_client_pairing_heartbeat_list_and_unlink() {
     assert_eq!(peer.environment_id, "env-b");
     assert!(peer.online);
 
-    let expired = client.claim_pair("EXPIRED", &req).await;
-    assert!(expired.is_err());
+    let expired = client.claim_pair("EXPIRED", &req).await.unwrap_err();
+    assert_eq!(expired.to_string(), "That code is wrong or has run out. Get a new one on the other computer.");
 
     let peers = client
         .heartbeat(&HeartbeatRequest {
@@ -465,6 +476,7 @@ async fn spawn_remote_server(env_id: &str, name: &str, secret: &str, initial_pag
         online: true,
         last_seen: 1_700_000_000,
         latency_ms: Some(5),
+        trouble: None,
     };
     (env, state)
 }
@@ -631,6 +643,91 @@ async fn remote_provider_routes_methods_and_handles_offline_or_unknown() {
     assert!(methods.contains(&"provider.questions".to_string()));
     assert!(methods.contains(&"provider.configure".to_string()));
     assert!(methods.contains(&"provider.archive".to_string()));
+}
+
+const SECRET: &str = "top-secret-key";
+
+/// It's in plain words, and safe to show.
+fn plain(error: &Error) -> String {
+    let words = error.to_string();
+    let technical = [SECRET, "http://", "HTTP", "error sending", "directory", "{", "<"];
+    assert!(technical.iter().all(|it| !words.contains(it)), "{words}");
+    words
+}
+
+/// Where nothing listens.
+async fn nowhere() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    format!("http://{}", listener.local_addr().unwrap())
+}
+
+#[tokio::test]
+async fn a_computer_that_refuses_is_not_one_that_is_off() {
+    let (env, _) = spawn_remote_server("env-a", "Studio", SECRET, Ledger { machine: "a".into(), ..Ledger::new() }.page()).await;
+    let changed = RemoteClient::new(Environment { secret: format!("{SECRET}-old"), ..env.clone() });
+    for error in [
+        changed.info().await.unwrap_err(),
+        changed.sync_get().await.unwrap_err(),
+        changed.subscribe().await.err().expect("it's refused"),
+    ] {
+        assert_eq!(Trouble::from(&error), Trouble::Refused, "{error:?}");
+        assert!(plain(&error).starts_with("Studio doesn't accept this secret."));
+    }
+    let off = RemoteClient::new(Environment { url: nowhere().await, ..env.clone() });
+    for error in [off.info().await.unwrap_err(), off.sync_get().await.unwrap_err(), off.subscribe().await.err().unwrap()] {
+        assert_eq!(Trouble::from(&error), Trouble::Unreachable, "{error:?}");
+        assert!(plain(&error).starts_with("I couldn't reach Studio."));
+    }
+    // A tunnel whose computer is off answers with a page of its own.
+    let page = || async { (StatusCode::from_u16(530).unwrap(), "<html>error 1033</html>").into_response() };
+    let tunnel = spawn_router(Router::new().fallback(page)).await;
+    let error = RemoteClient::new(Environment { url: format!("http://{tunnel}"), ..env }).info().await.unwrap_err();
+    assert_eq!(Trouble::from(&error), Trouble::Unreachable);
+    plain(&error);
+}
+
+#[tokio::test]
+async fn a_wrong_address_says_what_to_check() {
+    let probe = async |url: &str| plain(&RemoteClient::probe_health(url).await.unwrap_err());
+    for typed in [SECRET, "studio.local:3789", "ftp://studio.local", "http://", &format!("http://me:{SECRET}@studio.local")] {
+        assert!(probe(typed).await.starts_with("Enter the whole address"), "{typed}");
+    }
+    assert!(probe(&format!("{}/{SECRET}", nowhere().await)).await.starts_with("I couldn't reach 127.0.0.1."));
+    // A Connect server also answers there.
+    let other = spawn_router(Router::new().route("/health", get(|| async { Json(json!({"ok": true})) }))).await;
+    for place in ["", "/nothing/here"] {
+        assert!(probe(&format!("http://{other}{place}")).await.contains("GucciBot isn't running there"));
+    }
+}
+
+#[tokio::test]
+async fn a_connect_server_never_speaks_for_itself() {
+    let request = PairRequest {
+        environment_id: "env-a".into(),
+        name: "Studio".into(),
+        tunnel_url: String::new(),
+        secret_hash: "hash".into(),
+        secret: None,
+        runners: vec![],
+    };
+    let claim = async |url: String| {
+        let client = ConnectClient::new(url, Auth::new("env-a", SECRET));
+        plain(&client.claim_pair("ABC234", &request).await.unwrap_err())
+    };
+    for (status, body, words) in [
+        (404, json!({"error": "Pairing code not found"}), "That code is wrong or has run out."),
+        (404, json!({"error": "Not found"}), "That address isn't a Connect server."),
+        (400, json!({"error": "Cannot pair an environment with itself"}), "That code is from this computer."),
+        (500, json!({"error": format!("{{\"secret\": \"{SECRET}\"}}")}), "The Connect server couldn't do that (error 500)."),
+        (503, json!(null), "The Connect server isn't available right now."),
+        (200, json!({"ok": true}), "That address isn't a Connect server."),
+    ] {
+        let answer = move || async move { (StatusCode::from_u16(status).unwrap(), Json(body)) };
+        let server = spawn_router(Router::new().route("/pair/claim", post(answer))).await;
+        assert!(claim(format!("http://{server}")).await.starts_with(words), "{status}");
+    }
+    assert!(claim(nowhere().await).await.starts_with("I couldn't reach the Connect server."));
+    assert!(claim("connect.example.com".into()).await.starts_with("That address isn't a Connect server."));
 }
 
 // MARK: Expanded Ledger sync & RemoteSyncTransport tests

@@ -50,8 +50,7 @@ It installs for your user only, without administrator rights. The installer isn'
    bot's model under **Brain** in its **Bot Profile**.
 3. GucciBot downloads about 550 MB of speech models. Allow the microphone when asked. Without it you can still type.
 4. Hold **Control-Option-Space** (Mac) or **Ctrl+Alt+Space** (Windows) to talk, and release to send.
-5. If you use T3 Code, open **Settings** and press **Connect…** beside **T3 Code**. Paste the code from
-   `t3 auth pairing create --ttl 5m` and pick **Full access**.
+5. If you use T3 Code, open **Plugins** and choose **Connect** beside **T3 Code**. It takes you through it.
 
 ## Updating
 

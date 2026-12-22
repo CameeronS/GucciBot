@@ -72,9 +72,13 @@ fn reply(reply: orders::Reply) -> Value {
             Order::Delete(name) => json!({"delete": name}),
             Order::Read(name) => json!({"read": name}),
             Order::Rule(change) => json!({"rule": change}),
-            Order::Mail { search, ask } => json!({"mail": search, "ask": ask}),
+            Order::Mail { service, search, ask } => json!({"mail": search, "ask": ask, "service": service}),
+            Order::Calendar { when, ask } => json!({"calendar": when, "ask": ask}),
+            Order::Event { when, title, place, guests, notes } => {
+                json!({"event": when, "title": title, "place": place, "guests": guests, "notes": notes})
+            }
             Order::Notion(ask) => json!({"notion": ask}),
-            Order::Email { to, subject, body } => json!({"email": to, "subject": subject, "body": body}),
+            Order::Email { from, to, subject, body } => json!({"email": to, "subject": subject, "body": body, "from": from}),
             Order::SaveSkill { name, body } => json!({"skill": name, "body": body}),
             Order::Secret { name, why } => json!({"secret": name, "why": why}),
             Order::Ask(question) => json!({"ask": question}),

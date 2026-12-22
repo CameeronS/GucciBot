@@ -7,7 +7,7 @@ use super::{Tool, Tools, secrets, threads::Direct};
 use crate::{Error, Result};
 
 const OUT_OF_REACH: &str = "GucciBot can't reach T3 Code right now, so you can't see or start threads. Tell the user to open \
-    T3 Code and, if Settings doesn't say Connected, to press Connect there.";
+    T3 Code and, if it isn't connected in Plugins, to connect it there.";
 /// The same where there's no T3 Code at all.
 const NOT_SET_UP: &str = "T3 Code isn't set up here, and you don't need it. Do the work yourself with your own tools. Don't \
     bring T3 Code up unless the user asks about threads.";

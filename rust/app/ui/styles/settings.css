@@ -2,8 +2,6 @@
 
 .connected { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--finished); }
 .connected .icon { --mark: var(--card); }
-.settings .account { flex-wrap: wrap; gap: 8px 12px; }
-.settings .account .connected { min-width: 0; }
 .recorder { flex: none; min-height: 32px; padding: 4px; border-radius: 9px; }
 .recorder:hover { background: var(--hover); }
 .recorder[data-recording] { padding-inline: 12px; font-size: 12px; font-weight: 500; color: var(--accent); background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
@@ -11,24 +9,17 @@
 .recorder kbd { height: 24px; min-width: 24px; line-height: 23px; }
 .settings .row > .speech-speed span { flex: none; }
 .settings .row:has(> .speech-speed) > span:first-child { flex-shrink: 0; }
-.settings .row.command { gap: 8px; margin-top: -6px; padding-bottom: 14px; border: 0; }
-.command code { flex: 1; min-width: 0; padding: 6px 10px; border-radius: var(--r-s); background: var(--hover); font-weight: 400; }
 .copies { min-width: 76px; }
 .copies[data-copied], .bundle-export .connected { color: var(--finished); }
 
-.provider label { flex: 1; padding-block: 4px; }
 .credentials { margin: 0 14px; padding: 0 0 14px; display: grid; gap: 12px; }
-.credentials p, .provider-error, .playback-note { font-size: 12px; line-height: 17px; color: var(--quiet); }
-.playback-note { padding-bottom: 13px; margin-top: -4px; }
+.credentials p, .provider-error { font-size: 12px; line-height: 17px; color: var(--quiet); }
 .credentials input { padding: 7px 11px; font-size: 13px; border-radius: 9px; }
 .credentials > div, .provider-error { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
 .credentials .primary { min-height: 30px; border-radius: var(--r-s); font-size: 12.5px; }
 .provider-error { color: var(--danger); margin: 0 14px 12px; justify-content: space-between; }
 .row.trouble > span:first-child { flex: 1; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--danger); }
 .settings section > h3 ~ .row.trouble { padding-inline: 2px; }
-/* A form that opened under its row is set into the card. */
-.settings-card .credentials { margin: 2px 0 16px; padding: 14px; border-radius: 10px; background: var(--hover); }
-.settings-card .credentials .link:not(.danger) { color: var(--tool); }
 
 /* Identity */
 .settings .row.profile { flex-direction: column; gap: 20px; margin-inline: -16px; padding: 24px 16px 18px; --portrait-gap: 0; border-radius: var(--r-m) var(--r-m) 0 0; background: radial-gradient(75% 150px at 50% 76px, color-mix(in oklab, var(--bot) 11%, transparent), transparent); }
@@ -43,34 +34,25 @@
 .bot-folder > .icon { color: var(--quiet); }
 .bot-folder-path { flex: 1; min-width: 0; font: 400 12px/18px var(--mono); }
 
-/* Environments */
+/* Computers, on the page of T3 Code */
 .settings .row > .env-icon:first-child { flex: none; }
 .env-icon { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--tool); background: var(--hover); }
 .env-icon::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--quiet); box-shadow: 0 0 0 2px var(--card); }
 .env-icon[data-online]::after { background: var(--finished); }
 .settings .row.env-row { min-height: 56px; gap: 12px; }
 .env-meta { flex: 1; min-width: 0; }
-.env-title { display: flex; align-items: baseline; gap: 8px; }
-.env-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-name { display: block; overflow-wrap: anywhere; }
 .env-state { flex: none; font-size: 12px; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .env-state.online { color: var(--finished); }
 .env-runners span + span::before { content: "·"; margin-inline: 5px; }
-.env-row .link.danger { margin: 0; }
 .settings .row.env-connect { align-items: flex-end; gap: 8px; padding-block: 12px; }
 .env-connect .push { height: 36px; border-radius: 9px; }
 .settings .row.env-actions { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
-.env-pair-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 4px 0 16px; padding: 14px 16px; border-radius: 10px; background: var(--selected); }
-.env-pair-info { display: grid; font-size: 12px; line-height: 17px; font-weight: 500; color: var(--side-text); }
-.env-pair-code { margin: 3px 0 4px; font: 600 30px/36px var(--mono); letter-spacing: .2em; font-variant-numeric: tabular-nums; color: var(--strong); }
-.env-pair-info small { font-size: 12px; font-weight: 400; color: var(--side-text); }
-.env-pair-buttons { display: flex; align-items: center; gap: 12px; }
-.env-link-form .segments { justify-self: start; }
 .env-code-input:not(:placeholder-shown) { font-family: var(--mono); letter-spacing: .12em; }
 
 @media (prefers-reduced-motion: no-preference) {
   /* What a setting opened comes from under it. */
-  .settings-card :is(.credentials, .provider-error, .playback-note), .env-pair-card, .settings .row.trouble, .settings .row.command { animation: unveil var(--mid) var(--out); }
-  .env-pair-code { animation: bloom var(--slow) var(--bounce); }
+  .settings .row.trouble { animation: unveil var(--mid) var(--out); }
   .copies[data-copied] .icon, .bundle-export .connected .icon { animation: reward var(--slow) var(--bounce); }
   .bundle-export .connected { animation: fade var(--mid) var(--out); }
   .recorder { transition: background-color var(--fast), box-shadow var(--fast); }

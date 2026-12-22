@@ -98,6 +98,7 @@ use crate::{
 
 const DEFAULT_VOICE: &str = "Harper";
 const NOT_READY: &str = "I'm still getting ready.";
+const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect again.";
 const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 
 /// The shortest time between two views. The last change always gets there.
@@ -176,10 +177,12 @@ struct Setup {
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
-    google: crate::gmail::Google,
-    /// Where the Gmail sign-in is kept.
+    google: crate::mail::gmail::Google,
     #[cfg(feature = "direct")]
-    gmail: Arc<dyn crate::vault::Vault>,
+    microsoft: crate::mail::outlook::Microsoft,
+    /// Where the sign-ins to mail are kept.
+    #[cfg(feature = "direct")]
+    drawers: crate::mail::Both<crate::mail::Drawer>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
@@ -244,9 +247,11 @@ impl Bot {
             #[cfg(feature = "direct")]
             notion: crate::notion::Place::real(),
             #[cfg(feature = "direct")]
-            google: crate::gmail::Google::real(),
+            google: crate::mail::gmail::Google::real(),
             #[cfg(feature = "direct")]
-            gmail: Arc::new(mail::vault()),
+            microsoft: crate::mail::outlook::Microsoft::real(),
+            #[cfg(feature = "direct")]
+            drawers: mail::drawers(),
             connect: |_, credential| credential.connection(),
             senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
@@ -322,7 +327,7 @@ impl Bot {
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_else(direct::Saved::undecided));
             #[cfg(feature = "direct")]
-            state.restore_mail(saved.gmail.unwrap_or_default());
+            state.restore_mail(saved.gmail.unwrap_or_default(), saved.outlook.unwrap_or_default(), &setup.microsoft);
             let current = state.view.roster.current().clone();
             state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
@@ -498,6 +503,8 @@ struct State {
     labels: Vec<Label>,
     group: Option<String>,
     client: Option<T3Client>,
+    /// Waits for the user to approve GucciBot in the browser.
+    connecting: Option<AbortHandle>,
     #[cfg(feature = "direct")]
     direct: Option<Arc<guccibot_core::direct::threads::Direct>>,
     #[cfg(feature = "direct")]
@@ -511,7 +518,7 @@ struct State {
     #[cfg(feature = "direct")]
     policy: Arc<Mutex<permissions::Policy>>,
     #[cfg(feature = "direct")]
-    mailbox: mail::Mailbox,
+    mailboxes: crate::mail::Both<mail::Mailbox>,
     /// What other versions of GucciBot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     skills: skills::Library,
@@ -550,7 +557,7 @@ struct State {
     ledger: Ledger,
     /// Linked environments for cross-machine sync and remote execution.
     environments: Vec<Environment>,
-    /// Optional Connect directory URL for pairing.
+    /// Optional Connect server for pairing codes.
     connect_url: Option<String>,
     /// Active SSE event listeners keyed by environment id.
     env_listeners: HashMap<String, AbortHandle>,
@@ -600,6 +607,7 @@ impl State {
             labels: vec![],
             group: None,
             client: None,
+            connecting: None,
             #[cfg(feature = "direct")]
             direct: None,
             #[cfg(feature = "direct")]
@@ -611,7 +619,7 @@ impl State {
             #[cfg(feature = "direct")]
             policy: Arc::default(),
             #[cfg(feature = "direct")]
-            mailbox: Default::default(),
+            mailboxes: Default::default(),
             others_settings: Default::default(),
             skills: Default::default(),
             models: vec![],
@@ -795,6 +803,10 @@ struct Bots {
     keys: tokio::sync::Mutex<()>,
 }
 
+fn not_running() -> Error {
+    Error::new(format!("T3 Code isn't running on this {COMPUTER}. Open it and try again."))
+}
+
 /// Runs heavy work without holding up anything else.
 async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| resume_unwind(stopped.into_panic()))
@@ -965,7 +977,16 @@ impl Bots {
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
         let found = T3Client::new(self.setup.t3.clone());
         let mut client = found.clone().unwrap_or_else(|_| T3Client::absent());
-        client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+        let saved = T3Credential::saved(&self.setup.sign_in());
+        let has_expired = saved.as_ref().is_some_and(T3Credential::has_expired);
+        client.connection = saved.as_ref().filter(|_| !has_expired).and_then(|it| (self.setup.connect)(&self.setup, it));
+        if saved.is_some() && client.connection.is_none() {
+            let why = if has_expired { RAN_OUT.into() } else { not_running().to_string() };
+            self.change().view.connection_problem = Some(why);
+            if !has_expired {
+                self.connect_once_it_runs();
+            }
+        }
         self.change().client = Some(client.clone());
         #[cfg(feature = "direct")]
         {
@@ -1172,7 +1193,9 @@ impl Bots {
                 #[cfg(feature = "direct")]
                 computer: Some(state.view.agents.computer),
                 #[cfg(feature = "direct")]
-                gmail: Some(state.saved_mail()),
+                gmail: Some(state.mailboxes.gmail.saved()),
+                #[cfg(feature = "direct")]
+                outlook: Some(state.mailboxes.outlook.saved()),
                 rest: state.others_settings.clone(),
             }
         };
@@ -1186,45 +1209,111 @@ impl Bots {
 
     /// Asks the user, in the browser, to let GucciBot talk to T3 Code directly.
     fn connect(self: &Rc<Self>) {
-        if self.now().view.is_connecting || self.now().brain.is_none() {
+        if self.now().view.is_connecting {
             return;
         }
-        self.change().view.is_connecting = true;
+        if self.now().brain.is_none() {
+            self.change().view.connection_problem = Some("GucciBot isn't ready yet. Try again once it has started.".into());
+            return;
+        }
         let this = self.clone();
-        self.spawn(async move {
+        let task = self.spawn(async move {
             let result = this.sign_in().await;
             let state = &mut *this.change();
-            state.view.is_connecting = false;
+            (state.connecting, state.view.is_connecting) = (None, false);
             if let Err(error) = result {
-                state.view.problem = Some(error.to_string());
+                state.view.connection_problem = Some(error.to_string());
+            }
+        });
+        let state = &mut *self.change();
+        state.connecting = Some(task);
+        (state.view.is_connecting, state.view.connection_problem) = (true, None);
+    }
+
+    /// The user gave up on the browser.
+    fn cancel_connect(&self) {
+        let state = &mut *self.change();
+        if let Some(task) = state.connecting.take() {
+            task.abort();
+            state.view.is_connecting = false;
+        }
+    }
+
+    /// Goes on with the saved sign-in, if there's one and T3 Code is running.
+    fn connect_with_saved(self: &Rc<Self>) -> bool {
+        let saved = T3Credential::load(&self.setup.sign_in());
+        let Some(connection) = saved.and_then(|it| (self.setup.connect)(&self.setup, &it)) else { return false };
+        self.begin(connection);
+        true
+    }
+
+    /// T3 Code can start later than GucciBot, such as when both open at login.
+    fn connect_once_it_runs(self: &Rc<Self>) {
+        let this = self.clone();
+        self.spawn(async move {
+            loop {
+                sleep(this.setup.second * 5).await;
+                let is_done = this.now().connection().is_some() || T3Credential::load(&this.setup.sign_in()).is_none();
+                if is_done || !this.now().view.is_connecting && this.now().brain.is_some() && this.connect_with_saved() {
+                    return;
+                }
             }
         });
     }
 
     async fn sign_in(self: &Rc<Self>) -> Result<()> {
-        let server = sign_in::local_server(&self.setup.t3_home)
-            .ok_or_else(|| Error::new(format!("T3 Code isn't running on this {COMPUTER}.")))?;
+        if self.now().connection().is_none() && self.connect_with_saved() {
+            return Ok(());
+        }
+        let server = sign_in::local_server(&self.setup.t3_home).ok_or_else(not_running)?;
         let credential = sign_in::run(&server, |page| (self.tell)(Change::Open(page.to_string()))).await?;
         credential.save(&self.setup.sign_in())?;
-        let Some(connection) = (self.setup.connect)(&self.setup, &credential) else { return Ok(()) };
+        let connection = (self.setup.connect)(&self.setup, &credential).ok_or_else(not_running)?;
+        self.begin(connection);
+        self.change().view.problem = None;
+        (self.tell)(Change::Front);
+        Ok(())
+    }
+
+    fn begin(self: &Rc<Self>, connection: T3Connection) {
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
         self.sync_wanted.notify_one();
-        self.change().view.problem = None;
-        (self.tell)(Change::Front);
         self.get_ready();
-        Ok(())
     }
 
     fn watch(&self, connection: T3Connection) {
         let state = &mut *self.change();
         state.overview = Some(Overview::new(connection));
-        state.view.is_connected = true;
+        (state.view.is_connected, state.view.connection_problem) = (true, None);
     }
 
+    /// T3 Code doesn't accept the sign-in any more.
     fn sign_out(&self) {
+        // Several bots can find out, also after the user disconnected.
+        if self.now().connection().is_none() {
+            return;
+        }
         _ = std::fs::remove_file(self.setup.sign_in());
+        self.drop_connection();
+        self.change().view.connection_problem = Some(RAN_OUT.into());
+    }
+
+    /// The user doesn't want the direct connection any more. Bots in T3 Code go on through the `t3` command.
+    fn disconnect_t3(&self) {
+        self.cancel_connect();
+        let removed = std::fs::remove_file(self.setup.sign_in());
+        if removed.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+            // It would connect again by itself at the next start.
+            self.change().view.connection_problem = Some("I couldn't remove the T3 Code sign-in. Try again.".into());
+            return;
+        }
+        self.drop_connection();
+        self.change().view.connection_problem = None;
+    }
+
+    fn drop_connection(&self) {
         {
             let state = &mut *self.change();
             (state.overview, state.view.is_connected) = (None, false);
@@ -1522,9 +1611,9 @@ impl Bots {
                 self.save();
             }
             Act::Connect => self.connect(),
-            Act::CreatePairingCode => self.create_pairing_code(),
-            Act::DismissPairingCode => self.change().view.pairing = None,
-            Act::LinkEnvironment { name, url, secret, code } => self.link_environment(name, url, secret, code),
+            Act::CancelConnect => self.cancel_connect(),
+            Act::DisconnectT3 => self.disconnect_t3(),
+            Act::RetryEnvironment { id } => self.retry_environment(&id),
             Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
             Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
             Act::SetConnectUrl { url } => self.set_connect_url(url),
@@ -1553,17 +1642,27 @@ impl Bots {
                 self.save();
             }
             #[cfg(feature = "direct")]
-            Act::CancelGmail => self.cancel_gmail(),
+            Act::ConnectOutlook { client, access } => self.connect_outlook(client.as_deref(), access),
             #[cfg(feature = "direct")]
-            Act::DisconnectGmail => self.disconnect_gmail(),
+            Act::ReconnectMail { service } => self.reconnect_mail(service),
             #[cfg(feature = "direct")]
-            Act::WatchMail { what } => self.watch_mail(what),
+            Act::CancelMail { service } => self.cancel_mail(service),
             #[cfg(feature = "direct")]
-            Act::UnwatchMail { what } => self.unwatch_mail(&what),
+            Act::DisconnectMail { service } => self.disconnect_mail(service),
+            #[cfg(feature = "direct")]
+            Act::ChooseMailAccess { service, access } => self.choose_mail_access(service, access),
+            #[cfg(feature = "direct")]
+            Act::LetBotUseMail { service, bot, on } => self.let_bot_use_mail(service, bot, on),
+            #[cfg(feature = "direct")]
+            Act::WatchMail { service, what } => self.watch_mail(service, what),
+            #[cfg(feature = "direct")]
+            Act::UnwatchMail { service, what } => self.unwatch_mail(service, &what),
             #[cfg(feature = "direct")]
             Act::DecideNotion { id, approve } => self.decide_notion(&id, approve),
             #[cfg(feature = "direct")]
             Act::SendMail { id } => self.send_mail(&id),
+            #[cfg(feature = "direct")]
+            Act::AddEvent { id } => self.add_event(&id),
             #[cfg(feature = "direct")]
             Act::DismissMail { id } => self.dismiss_mail(&id),
             #[cfg(feature = "direct")]

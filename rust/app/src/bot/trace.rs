@@ -39,6 +39,7 @@ fn between(before: &View, now: &View) -> Vec<(Level, String)> {
     };
     shown(&before.problem, &now.problem);
     shown(&before.draft.problem, &now.draft.problem);
+    shown(&before.connection_problem, &now.connection_problem);
     #[cfg(feature = "direct")]
     shown(&before.agents.problem, &now.agents.problem);
     let mut switched = |before: bool, now: bool, on: &str, off: &str| {

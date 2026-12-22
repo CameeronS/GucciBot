@@ -4,13 +4,13 @@
 use std::{collections::BTreeMap, mem};
 
 #[cfg(feature = "direct")]
-use crate::gmail::Heading;
+use crate::mail::{Access, Appointment, Both, Heading, Service};
 #[cfg(feature = "direct")]
 use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
-    environments::{EnvironmentSummary, PairCode},
+    environments::EnvironmentSummary,
     orders::ThreadRef,
     overview::Contact,
     question::Question,
@@ -376,23 +376,48 @@ pub enum Answer {
     Deny,
 }
 
-/// The user's Gmail, as far as the screens go. Bots never see any of this.
+/// The user's mail and calendar, as far as the screens go. Bots never see any of this.
 #[cfg(feature = "direct")]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Mail {
-    pub account: GmailAccount,
-    /// Whose or which new mail the user wants to hear about.
-    pub watches: Vec<Watched>,
-    /// What came for those since they last looked, the newest first.
-    pub news: Vec<Heading>,
+    #[serde(flatten)]
+    pub plugins: Both<MailPlugin>,
+    /// What came for the user's watches since they last looked, the newest first.
+    pub news: Vec<NewMail>,
     /// What bots looked up or wrote, the oldest first.
     pub cards: Vec<Card>,
 }
 
 #[cfg(feature = "direct")]
+impl Default for Mail {
+    fn default() -> Self {
+        // Only Outlook has a choice.
+        let gmail = MailPlugin { access: Access::Write, ..Default::default() };
+        Self { plugins: Both { gmail, outlook: MailPlugin::default() }, news: vec![], cards: vec![] }
+    }
+}
+
+/// One service, as Plugins shows it.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailPlugin {
+    pub account: MailAccount,
+    /// Whose sign-in there is, also while it needs another or is getting one.
+    pub email: Option<String>,
+    pub access: Access,
+    /// Whether the app knows as which client to sign in, so the user needn't give it.
+    pub is_set_up: bool,
+    /// Whose or which new mail the user wants to hear about.
+    pub watches: Vec<Watched>,
+    /// The bots that may not use it.
+    pub withheld: Vec<String>,
+}
+
+#[cfg(feature = "direct")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
-pub enum GmailAccount {
+pub enum MailAccount {
     #[default]
     Off,
     /// The user is in the browser.
@@ -400,6 +425,14 @@ pub enum GmailAccount {
     /// The address.
     Connected(String),
     Broken(String),
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NewMail {
+    pub service: Service,
+    #[serde(flatten)]
+    pub heading: Heading,
 }
 
 /// Only these, so what's typed can't turn into another search.
@@ -423,20 +456,24 @@ pub struct Card {
     pub id: String,
     /// The bot that wanted it, whose chat it's in.
     pub bot: String,
+    pub service: Service,
     pub note: Note,
 }
 
 /// Anything in here can be a stranger's words, so the page shows it as plain text.
 #[cfg(feature = "direct")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "is", rename_all = "camelCase")]
+#[serde(tag = "is", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Note {
     Looking {
+        /// The search, or the days.
         search: String,
+        what: Looked,
     },
     Answer {
         text: String,
         letters: Vec<Heading>,
+        events: Vec<Appointment>,
     },
     Failed {
         why: String,
@@ -448,6 +485,26 @@ pub enum Note {
         body: String,
         stage: Stage,
     },
+    /// Exactly what's added when the user clicks Add. The times are as in an [`Appointment`].
+    Event {
+        title: String,
+        start: String,
+        end: String,
+        is_all_day: bool,
+        place: String,
+        guests: Vec<String>,
+        notes: String,
+        stage: Stage,
+    },
+}
+
+/// Where the app looks.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Looked {
+    Mail,
+    Calendar,
 }
 
 #[cfg(feature = "direct")]
@@ -457,9 +514,9 @@ pub enum Stage {
     Ready,
     Sending,
     Sent,
-    /// Google never said, so it may have arrived.
+    /// The service never said, so it may have arrived.
     Unsure,
-    /// It wasn't sent, so the user can try again.
+    /// It wasn't sent or added, so the user can try again.
     Failed(String),
 }
 
@@ -505,6 +562,8 @@ pub struct View {
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
+    /// Why there's no direct connection, when that isn't what the user wanted.
+    pub connection_problem: Option<String>,
     pub pause: Pause,
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
@@ -515,8 +574,6 @@ pub struct View {
     pub remote_bots: Vec<String>,
     /// Linked environments, with secrets omitted.
     pub environments: Vec<EnvironmentSummary>,
-    /// Active pairing code shown while pairing this machine.
-    pub pairing: Option<PairCode>,
     /// Optional Connect directory Worker URL for 6-character pairing.
     pub connect_url: Option<String>,
     pub speaks_up: bool,
@@ -606,12 +663,12 @@ impl View {
             steps: BTreeMap::new(),
             is_connected: false,
             is_connecting: false,
+            connection_problem: None,
             pause: Pause::default(),
             speed: Speed::NORMAL,
             launch_at_login: false,
             remote_bots: vec![],
             environments: vec![],
-            pairing: None,
             connect_url: None,
             round_history: Vec::new(),
             running_rounds: Default::default(),
@@ -998,6 +1055,7 @@ impl Serialize for View {
         view.serialize_field("keepsReady", &self.keeps_ready)?;
         view.serialize_field("isConnected", &self.is_connected)?;
         view.serialize_field("isConnecting", &self.is_connecting)?;
+        view.serialize_field("connectionProblem", &self.connection_problem)?;
         view.serialize_field("pause", &self.pause)?;
         view.serialize_field("speed", &self.speed)?;
         view.serialize_field("canLaunchAtLogin", &cfg!(any(windows, target_os = "macos")))?;
@@ -1018,7 +1076,6 @@ impl Serialize for View {
         view.serialize_field("providerQuestion", &self.provider_question)?;
         view.serialize_field("question", &self.question)?;
         view.serialize_field("environments", &self.environments)?;
-        view.serialize_field("pairing", &self.pairing)?;
         view.serialize_field("connectUrl", &self.connect_url)?;
         view.end()
     }
@@ -1278,17 +1335,13 @@ pub enum Act {
         on: bool,
     },
     Connect,
-    CreatePairingCode,
-    DismissPairingCode,
-    LinkEnvironment {
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        url: String,
-        #[serde(default)]
-        secret: String,
-        #[serde(default)]
-        code: Option<String>,
+    /// The user gave up on T3 Code's page in the browser.
+    CancelConnect,
+    /// Forgets the T3 Code sign-in on this computer.
+    DisconnectT3,
+    /// Tries a linked computer again right now.
+    RetryEnvironment {
+        id: String,
     },
     UnlinkEnvironment {
         id: String,
@@ -1344,19 +1397,47 @@ pub enum Act {
     ChooseComputer {
         computer: Computer,
     },
-    /// The user gave up on signing in to Gmail in the browser.
+    /// Signs in to Outlook in the browser. Without a client it's as the one the app knows.
     #[cfg(feature = "direct")]
-    CancelGmail,
-    /// Signs out of Gmail, here and at Google.
+    ConnectOutlook {
+        client: Option<String>,
+        access: Access,
+    },
+    /// Signs in again, as the client the app knows.
     #[cfg(feature = "direct")]
-    DisconnectGmail,
+    ReconnectMail {
+        service: Service,
+    },
+    /// The user gave up on signing in in the browser.
+    #[cfg(feature = "direct")]
+    CancelMail {
+        service: Service,
+    },
+    /// Signs out, here and at the service where it can be told.
+    #[cfg(feature = "direct")]
+    DisconnectMail {
+        service: Service,
+    },
+    #[cfg(feature = "direct")]
+    ChooseMailAccess {
+        service: Service,
+        access: Access,
+    },
+    #[cfg(feature = "direct")]
+    LetBotUseMail {
+        service: Service,
+        bot: String,
+        on: bool,
+    },
     /// Says so when there's new mail like this, from now on.
     #[cfg(feature = "direct")]
     WatchMail {
+        service: Service,
         what: Watched,
     },
     #[cfg(feature = "direct")]
     UnwatchMail {
+        service: Service,
         what: Watched,
     },
     #[cfg(feature = "direct")]
@@ -1367,6 +1448,11 @@ pub enum Act {
     /// Sends the draft on this card, just as it is.
     #[cfg(feature = "direct")]
     SendMail {
+        id: String,
+    },
+    /// Adds the event on this card, just as it is.
+    #[cfg(feature = "direct")]
+    AddEvent {
         id: String,
     },
     /// Closes a card. A draft on it is thrown away.
@@ -1483,6 +1569,78 @@ mod tests {
         let choose = json!({"do":"chooseComputer", "computer":"neverAllow"});
         assert_eq!(read(choose).unwrap(), Act::ChooseComputer { computer: Computer::NeverAllow });
         assert_eq!(json!(three().3)["agents"]["computer"], "askEveryTime");
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn the_page_connects_mail_and_sees_each_service() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        let connect = json!({"do": "connectOutlook", "client": null, "access": "read"});
+        assert_eq!(read(connect), Act::ConnectOutlook { client: None, access: Access::Read });
+        let (service, bot) = (Service::Outlook, String::from("chef"));
+        for (act, expected) in [
+            (json!({"do": "reconnectMail", "service": "gmail"}), Act::ReconnectMail { service: Service::Gmail }),
+            (json!({"do": "cancelMail", "service": "outlook"}), Act::CancelMail { service }),
+            (json!({"do": "disconnectMail", "service": "outlook"}), Act::DisconnectMail { service }),
+            (
+                json!({"do": "chooseMailAccess", "service": "outlook", "access": "write"}),
+                Act::ChooseMailAccess { service, access: Access::Write },
+            ),
+            (
+                json!({"do": "letBotUseMail", "service": "outlook", "bot": "chef", "on": false}),
+                Act::LetBotUseMail { service, bot: bot.clone(), on: false },
+            ),
+            (
+                json!({"do": "watchMail", "service": "outlook", "what": {"from": "a@x.com"}}),
+                Act::WatchMail { service, what: Watched::From("a@x.com".into()) },
+            ),
+            (
+                json!({"do": "unwatchMail", "service": "gmail", "what": "social"}),
+                Act::UnwatchMail { service: Service::Gmail, what: Watched::Social },
+            ),
+            (json!({"do": "addEvent", "id": "1"}), Act::AddEvent { id: "1".into() }),
+        ] {
+            assert_eq!(read(act), expected);
+        }
+
+        let mut view = three().3;
+        view.mail.plugins.outlook = MailPlugin {
+            account: MailAccount::Broken("Signed out.".into()),
+            email: Some("me@example.com".into()),
+            is_set_up: true,
+            watches: vec![Watched::Important],
+            withheld: vec![bot.clone()],
+            ..Default::default()
+        };
+        let heading = Heading { id: "1".into(), from: "Ann".into(), subject: "Hi".into(), at: 5 };
+        view.mail.news = vec![NewMail { service, heading }];
+        let event = Note::Event {
+            title: "Trip".into(),
+            start: "2026-12-24".into(),
+            end: "2026-12-26".into(),
+            is_all_day: true,
+            place: String::new(),
+            guests: vec![],
+            notes: String::new(),
+            stage: Stage::Ready,
+        };
+        let looking = Note::Looking { search: "2026-12-24".into(), what: Looked::Calendar };
+        let card = |id: &str, note| Card { id: id.into(), bot: bot.clone(), service, note };
+        view.mail.cards = vec![card("2", looking), card("3", event)];
+        let expected = json!({
+            "gmail": {"account": {"is": "off"}, "email": null, "access": "write", "isSetUp": false, "watches": [], "withheld": []},
+            "outlook": {"account": {"is": "broken", "what": "Signed out."}, "email": "me@example.com", "access": "read",
+                "isSetUp": true, "watches": ["important"], "withheld": ["chef"]},
+            "news": [{"service": "outlook", "id": "1", "from": "Ann", "subject": "Hi", "at": 5}],
+            "cards": [
+                {"id": "2", "bot": "chef", "service": "outlook",
+                    "note": {"is": "looking", "search": "2026-12-24", "what": "calendar"}},
+                {"id": "3", "bot": "chef", "service": "outlook",
+                    "note": {"is": "event", "title": "Trip", "start": "2026-12-24", "end": "2026-12-26", "isAllDay": true,
+                        "place": "", "guests": [], "notes": "", "stage": {"is": "ready"}}},
+            ],
+        });
+        assert_eq!(json!(view)["mail"], expected);
     }
 
     #[test]
@@ -1706,21 +1864,7 @@ mod tests {
     #[test]
     fn environments_and_bot_home_actions_round_trip() {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(read(json!({"do": "createPairingCode"})), Act::CreatePairingCode);
-        assert_eq!(read(json!({"do": "dismissPairingCode"})), Act::DismissPairingCode);
-        assert_eq!(
-            read(json!({"do": "linkEnvironment", "name": "Studio", "url": "http://127.0.0.1:4242", "secret": "s3cr3t"})),
-            Act::LinkEnvironment {
-                name: "Studio".into(),
-                url: "http://127.0.0.1:4242".into(),
-                secret: "s3cr3t".into(),
-                code: None,
-            }
-        );
-        assert_eq!(
-            read(json!({"do": "linkEnvironment", "code": "482913"})),
-            Act::LinkEnvironment { name: String::new(), url: String::new(), secret: String::new(), code: Some("482913".into()) }
-        );
+        assert_eq!(read(json!({"do": "retryEnvironment", "id": "env-1"})), Act::RetryEnvironment { id: "env-1".into() });
         assert_eq!(read(json!({"do": "unlinkEnvironment", "id": "env-1"})), Act::UnlinkEnvironment { id: "env-1".into() });
         assert_eq!(
             read(json!({"do": "setBotHome", "bot": "first", "environment": "env-1"})),
@@ -1741,12 +1885,26 @@ mod tests {
             online: true,
             last_seen: 100,
             latency_ms: Some(12),
+            trouble: None,
         });
-        view.pairing = Some(PairCode { code: "482913".into(), expires_at: 999 });
         let shown = json!(view);
         assert_eq!(shown["bots"][0]["home"], "env-1");
         assert_eq!(shown["environments"][0]["name"], "Mac Studio");
         assert_eq!(shown["environments"][0]["latencyMs"], 12);
-        assert_eq!(shown["pairing"]["code"], "482913");
+        assert_eq!(shown["environments"][0].get("trouble"), Some(&Value::Null));
+        view.environments[0].trouble = Some(guccibot_core::environments::Trouble::Refused);
+        assert_eq!(json!(view)["environments"][0]["trouble"], "refused");
+    }
+
+    #[test]
+    fn t3_code_can_be_connected_given_up_on_and_disconnected() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        assert_eq!(read(json!({"do": "connect"})), Act::Connect);
+        assert_eq!(read(json!({"do": "cancelConnect"})), Act::CancelConnect);
+        assert_eq!(read(json!({"do": "disconnectT3"})), Act::DisconnectT3);
+        let mut view = three().3;
+        assert_eq!(json!(view).get("connectionProblem"), Some(&Value::Null));
+        view.connection_problem = Some("You didn't approve GucciBot.".into());
+        assert_eq!(json!(view)["connectionProblem"], "You didn't approve GucciBot.");
     }
 }

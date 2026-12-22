@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Mutex};
 
-use super::{Item, MOST};
+use super::Item;
 
 static ITEMS: Mutex<BTreeMap<(String, String), Vec<u8>>> = Mutex::new(BTreeMap::new());
 
@@ -19,9 +19,6 @@ pub fn exists(item: &Item) -> Result<bool, &'static str> {
 }
 
 pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
-    if value.len() > MOST {
-        return Err(super::FAILED);
-    }
     ITEMS.lock().unwrap().insert(key(item), value.to_vec());
     Ok(())
 }

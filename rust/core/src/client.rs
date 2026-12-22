@@ -166,7 +166,7 @@ impl T3Client {
             return Err(far_away());
         }
         if !images.is_empty() {
-            return Err(Error::new("Connect to T3 Code in Settings to send images."));
+            return Err(Error::new("Connect to T3 Code in Plugins to send images."));
         }
         self.json(vec!["thread", "send", &thread.id, "-"], Some(message)).await
     }
@@ -190,7 +190,7 @@ impl T3Client {
                 return connection.read(&thread.id, limit, thread.environment.as_deref(), position, activity).await;
             }
             if position.is_some() {
-                return Err(Error::new("Connect to T3 Code in Settings to load older messages."));
+                return Err(Error::new("Connect to T3 Code in Plugins to load older messages."));
             }
             Ok(MessagePage { snapshot: self.show(thread, limit).await?, earlier: None })
         }
@@ -360,7 +360,7 @@ impl From<T3Client> for Arc<dyn Provider> {
 }
 
 fn far_away() -> Error {
-    Error::new("I need the direct connection to reach other machines. Press Connect in settings.")
+    Error::new("I need the direct connection to reach other machines. Connect to T3 Code in Plugins.")
 }
 
 /// The program given and no other, or the one in `variable`, or the first with one of `names` in `own`, the PATH or the

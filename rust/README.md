@@ -562,30 +562,64 @@ Say “yes” after the readback to confirm. A sweep checks activity. Use “che
 “check pull requests” to choose another source. Checks never send an agent message or execute orders.
 Changes and problems can be spoken during a call when the line is quiet.
 
-## Gmail
+## Connections
 
-[Use Gmail](../docs/guide.md#use-gmail) has the setup. `app/src/gmail` talks to Google, with the scopes `gmail.readonly` and
-`gmail.send`, and `app/src/bot/mail.rs` decides what happens with the mail. Anyone can write to the user, so:
+The user connects everything in **Plugins**. When a connection stops working, it says why there and offers to connect again.
 
-- **Bots never get mail.** A bot orders a look with `(mail SEARCH)` and the question. The app searches, and a separate Claude
-  Code call without tools, MCP servers, settings or a saved session reads what it found. Its answer goes to the screen as
-  plain text. It isn't carried out, spoken, logged, saved, or given to a bot or thread.
+- **T3 Code**: `core/src/sign_in.rs` asks for approval in the browser and `app/src/bot.rs` keeps it, for 30 days, in
+  `t3-code-sign-in.json` in the app's folder. Without it, bots in T3 Code go on through the `t3` command. The view's
+  `connectionProblem` says why it's gone: refused, ran out or taken back, or T3 Code isn't running.
+- **Notion**: one connection for each bot, in `app/src/notion.rs`. Each is an item of its own in the Keychain or
+  Credential Manager, `dev.guccibot.app.notion.BOT`. It's either the token of an internal connection, which Notion has to
+  accept before it's saved, or a sign-in for the whole workspace. A 401 from Notion, or a refresh it refuses, marks the
+  connection as ended until the user connects again. An outage doesn't. A new connection takes the place of the old one, but
+  keeps the change Notion didn't confirm, so nobody makes it twice.
+- **Linked computers**: the ones with `guccibot-node`, by address and secret or by a code from a Connect server.
+  `core/src/remote.rs` talks to them, signing each request with the secret, and `app/src/bot/sync.rs` keeps the links. Each
+  says whether it's `unreachable` or `refused`, which is when it doesn't accept the secret. The app looks again every few
+  seconds by itself. The app can't be reached from other computers itself, so only they give codes.
+
+The tests have stand-ins for all of them. `app/src/bot/tests/connecting.rs` has the app's side of T3 Code and of linked
+computers.
+
+## Gmail and Outlook
+
+[Use Gmail](../docs/guide.md#use-gmail) and [Use Outlook](../docs/outlook.md) have the setup. `app/src/mail` talks to Google,
+with the scopes `gmail.readonly` and `gmail.send`, and to Microsoft, which also has the calendar. What both share is in
+`app/src/mail.rs` and next to it. `app/src/bot/mail.rs` decides what happens with the mail and the events. Anyone can write to
+the user and invite them, so:
+
+- **Bots never get mail or events.** A bot orders a look with `(mail SEARCH)` for Gmail, `(outlook SEARCH)` or
+  `(calendar FROM to TO)`, and the question. The app searches, and a separate Claude Code call without tools, MCP servers,
+  settings or a saved session reads what it found. Its answer goes to the screen as plain text. It isn't carried out, spoken,
+  logged, saved, or given to a bot or thread.
 - **The reader fails closed.** Claude Code lists its tools before the model starts. If there's any but the one for the answer,
   the app stops it there. Codex can't read mail, because it can't be started without tools.
-- **Only a click sends.** `(email ADDRESS)` and the reader both make a draft that can't change. **Send** sends that draft, once.
-  If Google doesn't confirm it, the app says that it may have gone out and doesn't offer to send it again. Orders from bots
-  and rounds end at the draft, and saying "yes" does nothing.
-- **Nobody reads new mail.** The app asks Gmail only about the senders and kinds the user chose, and shows who wrote and the
-  subject. Aloud it says "You have new mail."
+- **Only a click sends or adds.** `(email ADDRESS)` and the reader both make a draft that can't change, and
+  `(event START to END)` an event. **Send** sends that draft and **Add** adds that event, once. If the service doesn't confirm
+  it, the app says that it may have gone out and doesn't offer it again. Orders from bots and rounds end at the card, and
+  saying "yes" does nothing.
+- **Nobody reads new mail.** The app looks only for the senders and kinds the user chose, and shows who wrote and the subject.
+  Aloud it says "You have new mail."
+- **Reading comes first.** Outlook starts with permission to read. Sending and adding take another yes in the browser, and
+  the user can go back at any time. The app then refuses both, and asks Microsoft for tokens that can't do them either.
+- **The user can withhold a service from a bot.** Its orders are then refused, also in rounds and in answers to other bots.
 
-Tests use the Google in `app/src/gmail/fake.rs`.
+`(email …)` goes out from Gmail when that can send, and from Outlook otherwise. `(gmail email …)` and `(outlook email …)` pick one.
+A bot that can't use Outlook has its calendar orders carried out by Notion, under the same rules as `(notion)`.
+
+A sign-in is kept in the system's store and nowhere else. Microsoft replaces its refresh token with every use, so
+`app/src/mail/drawer.rs` makes sure that only the sign-in in use writes there. Its tokens can be longer than Credential Manager
+takes in one item, so `app/src/vault.rs` spreads those over several.
+
+Tests use the Google in `app/src/mail/gmail/fake.rs` and the Microsoft in `app/src/mail/outlook/fake.rs`.
 
 ## The same bots on every computer
 
 A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
 bots it knows of into an archived project of its own T3 Code, "GucciBot sync", and reads those of the other computers
 over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
-(Connect in settings) on each computer, and the computers linked in T3 Code.
+(T3 Code in Plugins) on each computer, and the computers linked in T3 Code.
 
 Name, job, rules, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
 teams themselves. The image is at most 256 pixels.

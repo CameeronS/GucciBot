@@ -56,9 +56,11 @@ pub struct Settings {
     /// What bots may do on this computer without asking.
     #[cfg(feature = "direct")]
     pub computer: Option<guccibot_core::permissions::Computer>,
-    /// What new mail the user wants to hear about, and what they heard of already.
+    /// What new mail the user wants to hear about, what they heard of already, and which bots may not look.
     #[cfg(feature = "direct")]
     pub gmail: Option<super::mail::Saved>,
+    #[cfg(feature = "direct")]
+    pub outlook: Option<super::mail::Saved>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
@@ -102,6 +104,8 @@ impl Settings {
             computer: take(&mut saved, "computer", &mut is_whole),
             #[cfg(feature = "direct")]
             gmail: take(&mut saved, "gmail", &mut is_whole),
+            #[cfg(feature = "direct")]
+            outlook: take(&mut saved, "outlook", &mut is_whole),
             rest: Map::new(),
         };
         settings.rest = saved;
@@ -191,6 +195,8 @@ impl Settings {
             computer: None,
             #[cfg(feature = "direct")]
             gmail: None,
+            #[cfg(feature = "direct")]
+            outlook: None,
             rest: Map::new(),
         }
     }

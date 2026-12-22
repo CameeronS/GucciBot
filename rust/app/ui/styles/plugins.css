@@ -1,0 +1,199 @@
+/* Plugins: the list, the page of each one, and the steps to connect one. The frame is in panels.css. */
+
+.plugin-tile {
+  flex: none; display: grid; place-items: center; width: var(--tile); height: var(--tile); border-radius: calc(var(--tile) * .27);
+  color: var(--strong); background: var(--box); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.plugin-tile svg { width: 58%; height: 58%; display: block; }
+
+.plugins-lead { width: 100%; margin-top: -4px; line-height: 19px; color: var(--quiet); text-wrap: pretty; }
+.settings-head .plugin-back { margin: 0 -2px 0 -9px; }
+.plugin-back .icon { rotate: 180deg; }
+
+/* One card for each. What it needs from the user comes before anything else on it. */
+.plugin-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.plugin-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 14px 16px;
+  border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1);
+}
+.plugin-card > .plugin-tile { grid-area: 1 / 1; }
+.plugin-about { grid-area: 1 / 2; min-width: 0; }
+.settings .plugin-about h3 { font-size: 14.5px; }
+.plugin-about p { margin-top: 1px; line-height: 18px; color: var(--quiet); text-wrap: pretty; }
+.plugin-buttons { grid-area: 1 / 3; display: flex; align-items: center; gap: 14px; }
+.plugin-main { min-width: 84px; }
+.plugin-buttons .link { color: var(--tool); }
+.plugin-status { grid-column: 2 / -1; display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 17px; color: var(--quiet); overflow-wrap: anywhere; }
+.plugin-status:not(:empty) { margin-top: 7px; }
+.plugin-status > .icon { margin-top: 1.5px; }
+.plugin-status > .spinner { margin-top: 1.5px; }
+.plugin-status .spinner .icon { width: 14px; height: 14px; }
+.plugin-status > span { min-width: 0; }
+[data-is="connected"] .plugin-status { color: var(--finished); font-weight: 500; }
+[data-is="broken"] .plugin-status { color: var(--danger); }
+.plugin-card[data-is="broken"] { box-shadow: 0 0 0 1px color-mix(in oklab, var(--danger) 34%, var(--card-edge)), var(--lift-1); }
+
+@container (min-width: 760px) {
+  .app-settings.plugins :is(.settings-head, .preferences-page, .notice) { width: min(100% - 64px, 680px); }
+  .app-settings.plugins .preferences-page { display: block; }
+  .plugins .scroll { scrollbar-gutter: stable both-edges; }
+  .plugin-card { padding: 16px 18px; }
+}
+@container (max-width: 480px) {
+  .plugin-card { padding: 13px 14px; column-gap: 12px; }
+  .plugin-card > .plugin-about { display: contents; }
+  .plugin-card h3 { grid-row: 1; grid-column: 2; }
+  .plugin-about p { grid-column: 1 / -1; margin-top: 9px; }
+  .plugin-status { grid-column: 1 / -1; }
+  .plugin-buttons { gap: 11px; }
+  .plugin-main { min-width: 76px; }
+}
+
+/* A plugin's own page */
+.settings .row.plugin-bot { gap: 12px; }
+.settings .row.plugin-bot > :is(.face, .plugin-tile) { flex: none; }
+.settings .row.plugin-bot > span:nth-child(2) { flex: 1; min-width: 0; }
+.plugin-bot small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .plugin-bot small.is-on { display: flex; align-items: center; gap: 5px; color: var(--finished); }
+.settings .plugin-bot .link.danger { margin: 0; }
+.settings .plugin-bot .link:not(.danger) { color: var(--tool); }
+/* An address can be long, and gives way instead of its label. */
+.settings .row:has(> .selectable) > span:first-child:not(.selectable) { flex-shrink: 0; }
+.settings .row > :is(.connected, .value).selectable { min-width: 0; }
+.connected.selectable > .icon { flex: none; }
+.settings .watch-check { width: 100%; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--danger); text-wrap: pretty; }
+.settings .row.plugin-buttons { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+.settings .row.plugin-waits { color: var(--side-text); font-weight: 400; }
+.settings .row.about + .row.about { padding-top: 0; margin-top: -4px; }
+.plugin-leave { display: flex; justify-content: flex-end; margin-top: -8px; }
+.plugins .options { margin: 14px 0; }
+
+.trouble-note {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 17px;
+  color: var(--danger); background: color-mix(in oklab, var(--danger) 8%, transparent); overflow-wrap: anywhere;
+}
+.trouble-note > span { flex: 1 1 180px; min-width: 0; display: flex; gap: 10px; }
+.trouble-note > span > .icon { margin-top: 1px; }
+.trouble-note > span > span { min-width: 0; }
+.settings .trouble-note { margin: 2px 0 14px; }
+.settings .trouble-note + .row:not(.about) { border-top: 1px solid var(--rule); }
+.settings .trouble-note .link.danger { margin: 0; }
+
+.settings .env-row + .row.about { margin-top: 0; padding-top: 3px; }
+.plugin-more { border-top: 1px solid var(--rule); }
+.plugin-more summary { display: flex; align-items: center; gap: 6px; width: fit-content; margin-left: -5px; padding: 12px 8px 12px 2px; border-radius: 6px; list-style: none; font-size: 12.5px; font-weight: 500; color: var(--tool); }
+.plugin-more summary::-webkit-details-marker { display: none; }
+.plugin-more summary:hover { color: var(--text); }
+.plugin-more[open] summary .icon { rotate: 90deg; }
+.settings .plugin-more .row { padding-top: 0; }
+.env-trouble { overflow-wrap: anywhere; }
+
+.plugin-tiles { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.settings .row.plugins-entry { padding-block: 14px; }
+
+/* Which of a few, each with what it means */
+.options { display: grid; gap: 8px; }
+.option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px 10px 13px; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--card-edge); }
+.option:hover { background: var(--hover); }
+.option:has(:checked) { background: var(--selected); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--bot) 50%, transparent); }
+.option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.option:has(:disabled) { opacity: .6; }
+.option > span:not(.face) { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
+.option strong { display: block; font-weight: 550; }
+.option small { display: block; margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--quiet); text-wrap: pretty; }
+.option [type="radio"] { appearance: none; flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--field-edge); background: var(--box); outline: none; }
+.option [type="radio"]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; scale: 0; }
+.option [type="radio"]:checked { border-color: transparent; background: var(--fill); }
+.option [type="radio"]:checked::before { scale: 1; }
+
+.alert p + p { margin-top: -9px; }
+
+/* The steps to connect one. It keeps its height, so the buttons stay where they are. */
+
+dialog.onboarding { width: min(468px, 100vw - 16px); }
+.onboarding > form { display: flex; flex-direction: column; min-height: min(468px, 100vh - 16px); padding: 18px 20px 16px; }
+.onboarding.brief > form { min-height: min(396px, 100vh - 16px); }
+.onboard-head { flex: none; display: flex; align-items: center; gap: 12px; }
+.onboard-head > div { flex: 1; min-width: 0; }
+.onboard-head h2 { font-size: 15.5px; line-height: 20px; font-weight: 600; letter-spacing: -.012em; color: var(--strong); overflow-wrap: anywhere; }
+.onboard-head small { display: block; font-size: 12px; line-height: 16px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.onboard-head .tool { align-self: flex-start; margin: -5px -8px 0 0; }
+.onboard-track { flex: none; display: flex; gap: 4px; margin-top: 15px; }
+.onboard-track i { flex: 1; height: 3px; border-radius: 2px; background: linear-gradient(var(--fill) 0 0) no-repeat 0 / 0 100%, var(--press); }
+.onboard-track [data-past] { background-size: 100% 100%, auto; }
+.onboard-track[data-done] i { background: var(--finished); }
+
+.onboard-step { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 20px 0 8px; line-height: 19px; }
+.onboard-step h3 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.018em; color: var(--strong); text-wrap: balance; overflow-wrap: anywhere; }
+.onboard-step h3 + p { margin-top: -6px; }
+.onboard-step p { color: var(--tool); text-wrap: pretty; overflow-wrap: anywhere; }
+.onboard-step :is(p, li) b { font-weight: 550; color: var(--text); }
+.onboard-step p .link { color: var(--accent); }
+.onboard-step code { padding: 1px 5px; border-radius: 5px; background: var(--hover); }
+.onboard-step .entry input { font-size: 13.5px; }
+.onboard-step .segments { align-self: flex-start; }
+.onboard-open { align-self: flex-start; }
+.onboard-open .icon { margin-right: -3px; }
+
+.onboard-todo { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; counter-reset: todo; }
+.onboard-todo li { display: flex; gap: 10px; color: var(--side-text); }
+.onboard-todo li::before {
+  counter-increment: todo; content: counter(todo); flex: none; width: 19px; height: 19px; border-radius: 50%; text-align: center;
+  font: 600 11px/19px var(--font); color: var(--accent); background: var(--selected);
+}
+.onboard-values { margin: 0; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--card-edge); }
+.onboard-values > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 8px 9px 8px 13px; }
+.onboard-values > div + div { border-top: 1px solid var(--rule); }
+.onboard-values :is(dt, dd) { grid-column: 1; }
+.onboard-values dt { font-size: 12px; line-height: 16px; color: var(--quiet); }
+.onboard-values dd { margin: 0; font-weight: 550; line-height: 18px; overflow-wrap: anywhere; }
+.onboard-values .copies { grid-column: 2; grid-row: 1 / 3; }
+.onboard-check { display: flex; align-items: center; gap: 6px; margin-top: -4px; font-size: 12px; line-height: 16px; }
+.onboard-step .onboard-check[data-is="right"] { color: var(--finished); }
+.onboard-step .onboard-check[data-is="wrong"] { color: var(--danger); }
+.command { display: flex; align-items: center; gap: 8px; }
+.command code, .onboard-step .command code { flex: 1; min-width: 0; padding: 7px 11px; border-radius: var(--r-s); font-weight: 400; background: var(--hover); overflow-wrap: anywhere; }
+
+/* Waiting, and done */
+.onboard-step:is(.wait, .finish) { align-items: center; justify-content: center; text-align: center; }
+.wait > :is(.onboard-todo, .command) { align-self: stretch; text-align: left; }
+.onboard-mark { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 2px; border-radius: 50%; }
+.wait .onboard-mark svg { width: 38px; height: 38px; stroke-width: 2; color: var(--accent); }
+.finish .onboard-mark { color: var(--finished); background: color-mix(in oklab, var(--finished) 13%, transparent); }
+.onboard-step .onboard-hint { font-size: 12px; line-height: 17px; color: var(--quiet); }
+.onboard-step .onboard-try { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; padding: 9px 13px; border-radius: 11px; text-align: left; color: var(--text); background: var(--selected); }
+.onboard-try .icon { margin-top: 2px; color: var(--accent); }
+
+/* Always in reach, also where the window is too short for the step. */
+.onboard-foot { position: sticky; bottom: 0; flex: none; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0 -20px -16px; padding: 10px 20px 16px; background: var(--popover); }
+.onboard-foot .push { min-width: 76px; }
+.onboard-foot .push:first-child:not(:last-child) { margin-right: auto; }
+.onboard-foot .link { padding-inline: 4px; color: var(--tool); }
+.onboard-foot .link:first-child { margin-right: auto; }
+.onboard-foot .push + .link { margin-right: 4px; }
+
+@media (max-width: 420px) {
+  .onboarding > form { padding-inline: 16px; }
+  .onboard-foot { margin-inline: -16px; padding-inline: 16px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .plugin-card { transition: box-shadow var(--mid); }
+  .plugin-status { animation: fade var(--mid) var(--out); }
+  .plugin-more summary .icon { transition: rotate var(--mid) var(--spring); }
+  .option { transition: background-color var(--fast), box-shadow var(--fast); }
+  .option [type="radio"]::before { transition: scale var(--slow) var(--bounce); }
+  .trouble-note { animation: fade var(--mid) var(--out); }
+  .onboard-track i { transition: background-size var(--slow) var(--out); }
+  .front .onboard-step { animation: step-in var(--mid) var(--out); }
+  .front .finish .onboard-mark { animation: bloom var(--slow) var(--bounce); }
+  .front .finish .onboard-mark .icon { animation: reward var(--slow) .1s var(--bounce) backwards; }
+  @keyframes step-in { from { opacity: 0; translate: 10px 0; } }
+}
+@media (forced-colors: active) {
+  .option:has(:checked) { outline: 2px solid Highlight; }
+  .option [type="radio"] { appearance: auto; }
+  .option [type="radio"]::before { display: none; }
+  .plugin-tile, .plugin-card, .plugins .push, dialog.onboarding, .onboarding .push { border: 1px solid; }
+  .onboard-track [data-past] { forced-color-adjust: none; background: Highlight; }
+}

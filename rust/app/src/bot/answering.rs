@@ -141,7 +141,7 @@ impl Bots {
         let bot = state.view.roster.current();
         if !pictures.is_empty() {
             if !state.brain.as_ref().is_some_and(|brain| brain.can().images) {
-                return Err(Error::new("Connect to T3 Code in Settings to send images."));
+                return Err(Error::new("Connect to T3 Code in Plugins to send images."));
             }
             if contact.as_ref().is_some_and(|contact| contact.thread.environment.is_some()) {
                 return Err(Error::new(format!("T3 Code can only send images to threads on this {COMPUTER}.")));
@@ -499,7 +499,7 @@ impl Bots {
                 Err(Error::SignedOut) => {
                     self.sign_out();
                     if !input.images().is_empty() {
-                        return Err(Error::new("Reconnect to T3 Code in Settings to send images."));
+                        return Err(Error::new("Reconnect to T3 Code in Plugins to send images."));
                     }
                     brain.ask(text, input, context, |event| _ = events.send(event)).await
                 }
@@ -508,7 +508,8 @@ impl Bots {
         };
         let said = self.say(aloud, Some(message), || (), ask).await;
         self.remember_told_rules(&speaker.id, &brain);
-        let (outcome, delivered) = said?;
+        let (mut outcome, delivered) = said?;
+        outcome.orders = self.find_calendar(&speaker.id, outcome.orders);
         if speaker.continue_from.is_some() && local {
             self.edit(&speaker.id, |bot| bot.continue_from = None);
         }

@@ -103,7 +103,7 @@ fieldset { all: unset; display: block; }
 ::selection { background: color-mix(in oklab, var(--bot) 28%, transparent); }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-textarea:focus-visible, input:not([type]):focus-visible, .transcript:focus-visible, dialog:focus-visible { outline: none; }
+textarea:focus-visible, input:not([type]):focus-visible, .transcript:focus-visible, dialog:focus-visible, dialog :is(h2, h3, h4):focus-visible { outline: none; }
 .selectable, .transcript p, code, .notice span { -webkit-user-select: text; user-select: text; cursor: text; }
 code { font: 12px/16px var(--mono); }
 kbd {

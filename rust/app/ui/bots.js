@@ -111,7 +111,7 @@ function InlineEdit({ label, initial: value, onSave, onClose, ...more }) {
     onKeyDown=${press} onBlur=${keep} onContextMenu=${(event) => event.stopPropagation()} />`;
 }
 
-export function Sidebar({ view, creating, settings, onSettings, onPalette, onMake, onSwitch, onDelete, children }) {
+export function Sidebar({ view, creating, settings, onSettings, plugins, onPlugins, onPalette, onMake, onSwitch, onDelete, children }) {
   const [tagging, setTagging] = useState(null);
   const list = useRef(), strip = useRef(), groups = useGroups(view, onDelete, setTagging);
   const { drag, pick } = useDrag(view, list, strip, (drop) => drop.kind === "team" && groups.expect());
@@ -233,6 +233,7 @@ export function Sidebar({ view, creating, settings, onSettings, onPalette, onMak
     ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
     ${children}
     <div class="preferences">
+      <button class="tool settings-button plugins-button" aria-label="Plugins" title="Plugins" aria-pressed=${plugins} onClick=${onPlugins}><${Icon} name="plug" size=${13.5} />Plugins</button>
       <button class="tool settings-button" aria-label="Settings" title=${`Settings (${isMac ? "⌘" : "Ctrl+"},)`} aria-pressed=${settings}
         onClick=${onSettings}><${Icon} name="gear" size=${13.5} />Settings</button>
       <button class="tool" aria-label="Usage" title="Usage" aria-haspopup="dialog" onClick=${() => setUsageOpen(true)}><${Icon} name="usage" size=${13.5} /></button>

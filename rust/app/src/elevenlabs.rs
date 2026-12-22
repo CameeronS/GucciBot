@@ -84,7 +84,7 @@ pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
     let events = app.clone();
     let service = Arc::new(ElevenLabs {
         file: guccibot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(System { service: "dev.guccibot.app.elevenlabs".into(), account: "api-key", problem: STORE }),
+        vault: Box::new(System { service: crate::stand_in::secret("elevenlabs"), account: "api-key", problem: STORE }),
         writes: Mutex::new(()),
         current: Mutex::default(),
         notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),
@@ -227,7 +227,7 @@ async fn change(
     window: WebviewWindow, update: impl FnOnce(&ElevenLabs) -> Result<Status, &'static str> + Send + 'static,
 ) -> Result<Status, String> {
     if window.label() != "main" {
-        return Err("Open Settings to change ElevenLabs.".into());
+        return Err("Open Plugins to change ElevenLabs.".into());
     }
     let service = window.try_state::<Arc<ElevenLabs>>().ok_or("ElevenLabs is unavailable in demos.")?.inner().clone();
     Ok(tauri::async_runtime::spawn_blocking(move || update(&service)).await.map_err(|_| SAVE)??)

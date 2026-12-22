@@ -15,6 +15,8 @@ import { Activity, toolIcons, tools, Turning, DictationControls, HangUpButton, H
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
+import { useNotion } from "./plugin-notion.js";
+import { PluginSetup } from "./plugins.js";
 import { ChooseProvider, SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
@@ -45,8 +47,11 @@ function Main({ view: now, open }) {
   const isMaking = appearance != null;
   const [leaving, setLeaving] = useState(null);
   const [palette, setPalette] = useState(false);
+  // Such as `profile`, or `plugins:gmail` for one of them.
+  const [first, one = null] = typeof open === "string" ? open.split(":") : [];
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds"
-    : ["rules", "ruleCopy"].includes(open) ? "rules" : ["settings", "profile", "vault"].includes(open) ? open : null);
+    : ["rules", "ruleCopy"].includes(open) ? "rules" : ["settings", "profile", "vault", "plugins"].includes(first) ? first : null);
+  const [plugin, setPlugin] = useState(first === "plugins" ? one : null), [setup, setSetup] = useState(null);
 
   const [temporaryPage, setTemporaryPage] = useState(null);
   const active = temporaryPage ?? (isMaking ? null : panel);
@@ -58,9 +63,12 @@ function Main({ view: now, open }) {
     return () => resize.disconnect();
   }, []);
   useTint(isMaking && !active ? appearance : bot);
-  const appSettings = active === "settings";
-  const covered = isMaking || appSettings || (!!active && !split);
-  const show = (name) => {
+  const appSettings = active === "settings", isPage = appSettings || active === "plugins";
+  const notion = useNotion(active === "plugins" || active === "profile", view.bots), app = { view: now, speech, notion };
+  const covered = isMaking || isPage || (!!active && !split);
+  /** `which` is the plugin to manage, for `plugins`. */
+  const show = (name, which = null) => {
+    setPlugin(which);
     if (!document.activeElement.closest(".settings-tabs")) document.activeElement.blur();
     if (isMaking || (temporaryPage && name !== panel)) setTemporaryPage(name);
     else {
@@ -69,6 +77,7 @@ function Main({ view: now, open }) {
     }
   };
   const showSettings = () => show("settings");
+  const showPlugins = (which = null) => show("plugins", which);
   const closePanel = () => {
     document.activeElement.blur();
     if (temporaryPage) setTemporaryPage(null);
@@ -98,6 +107,7 @@ function Main({ view: now, open }) {
   const commands = () => {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
+      { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,environments,computers,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
       { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
     ];
@@ -187,7 +197,8 @@ function Main({ view: now, open }) {
 
   return html`
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
-      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings} onMake=${make} onPalette=${() => setPalette(true)}
+      ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings}
+        plugins=${active === "plugins"} onPlugins=${active === "plugins" ? closePanel : () => showPlugins()} onMake=${make} onPalette=${() => setPalette(true)}
         onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
@@ -200,7 +211,7 @@ function Main({ view: now, open }) {
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
-              <button class="link" onClick=${showSettings}>Settings</button>
+              <button class="link" onClick=${() => showPlugins("elevenlabs")}>Manage</button>
             </${Notice}>`}
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
@@ -224,13 +235,14 @@ function Main({ view: now, open }) {
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${covered} onSettings=${showSettings} open=${open} />`}
+            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${covered} onConnect=${() => showPlugins("t3code")} open=${open} />`}
         </div>
         ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
-        ${active && !appSettings && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
+        ${active && !isPage && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
         ${active && html`<${Settings} key=${bot.id} view=${now} chat=${view} bot=${bot} page=${active} setPage=${show}
-          suspended=${temporaryPage && panel} speech=${speech} open=${open} onClose=${closePanel} />`}
+          suspended=${temporaryPage && panel} plugins=${{ app, open: plugin, onOpen: showPlugins, onSetup: setSetup }} open=${open} onClose=${closePanel} />`}
       </main>
+      ${setup && html`<${PluginSetup} key=${setup.id} app=${app} setup=${setup} onClose=${() => setSetup(null)} onManage=${showPlugins} />`}
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
       ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}
     </div>`;

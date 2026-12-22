@@ -8,7 +8,7 @@ This document lists every field in GucciBot's `BotBundle` JSON format, every bui
 
 Source of truth: [`rust/core/src/bundle.rs`](../rust/core/src/bundle.rs)
 
-Use a `BotBundle` in **New Bot → Import bundle…** (paste JSON or pick a `.json` file), export one from **Settings → Bot Profile → Export bundle**, or pass the same shape to the `create_bot` MCP tool.
+Use a `BotBundle` in **New Bot → Import bundle…** (paste JSON or pick a `.json` file), export one from **Bot settings → Bot Profile → Export bundle**, or pass the same shape to the `create_bot` MCP tool.
 
 ### Top-level keys
 
@@ -122,5 +122,5 @@ What it does:
 
 To test it:
 1. Open **New Bot → Import bundle…** in GucciBot and select [`docs/examples/schema-watcher.bot.json`](./examples/schema-watcher.bot.json).
-2. Attach your GucciBot repo folder under **Settings → Bot Profile** (or tell it the repo path in chat).
+2. Attach your GucciBot repo folder under **Bot settings → Bot Profile** (or tell it the repo path in chat).
 3. Tell it which Notion page title to append to, then run `/check-schema` (or unpause its **Daily schema check** round in **Rounds**).
