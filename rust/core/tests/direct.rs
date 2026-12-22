@@ -1404,12 +1404,16 @@ async fn stopping_the_turn_ends_the_command() {
 async fn a_command_that_takes_too_long_is_stopped() {
     let (setup, _, started, program) = with_vault(Screened::Ask(None)).await;
     // PowerShell can take seconds to start on a busy computer.
+    let wait = if cfg!(windows) { 10 } else { 3 };
     let slow = shell("echo started; sleep 60", "'started'; Start-Sleep 60");
-    let call = run_with_secrets(&program, json!({"command": slow, "secrets": ["TOKEN"], "timeout_seconds": 10}));
+    let call = run_with_secrets(&program, json!({"command": slow, "secrets": ["TOKEN"], "timeout_seconds": wait}));
     let waiting = asked(&setup.direct).await;
     setup.direct.respond(&started.thread_id, &waiting.request.id, Reply::Allow).unwrap();
     let said = called(call).await.unwrap();
-    assert!(said.starts_with("It took longer than 10 seconds, so GucciBot stopped it.") && said.contains("started"), "{said}");
+    assert!(
+        said.starts_with(&format!("It took longer than {wait} seconds, so GucciBot stopped it.")) && said.contains("started"),
+        "{said}"
+    );
 }
 
 struct Audit;
