@@ -30,6 +30,7 @@ mod voice;
 mod windows;
 
 use std::{
+    fs,
     sync::{
         Arc, Mutex, OnceLock,
         mpsc::{Sender, channel},
@@ -147,6 +148,29 @@ async fn pick_gmail_client(window: WebviewWindow) {
     if let Some(file) = dialog.pick_file().await {
         window.state::<Bot>().connect_gmail(file.into());
     }
+}
+
+#[tauri::command]
+fn attach_dropped(bot: State<Bot>) {
+    bot.attach(windows::take_dropped().into_iter().map(Attachment::File).collect());
+}
+
+/// The text of the file dropped on New Bot.
+#[tauri::command(async)]
+fn read_dropped() -> Result<String, String> {
+    let files = windows::take_dropped();
+    let [file] = &files[..] else { return Err("Drop one .json file.".into()) };
+    if !file.extension().is_some_and(|it| it.eq_ignore_ascii_case("json")) {
+        return Err(format!("{} isn’t a .json file.", file.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    let text = fs::read_to_string(file).map_err(|_| "Couldn’t read that file.")?;
+    // Notepad may put this mark in front. The page leaves it out of the files it reads itself.
+    Ok(text.trim_start_matches('\u{feff}').into())
+}
+
+#[tauri::command]
+async fn import_bundle(app: AppHandle, json: String) -> Result<(), String> {
+    app.state::<Bot>().import_bundle(json).await
 }
 
 #[tauri::command]
@@ -355,6 +379,9 @@ fn main() {
             pick_bot_folder,
             #[cfg(feature = "direct")]
             pick_gmail_client,
+            attach_dropped,
+            read_dropped,
+            import_bundle,
             paste_image,
             answer_question,
             open_link,

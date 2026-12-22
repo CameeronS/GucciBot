@@ -192,6 +192,19 @@ fn parse_rejects_invalid_bundles() {
 }
 
 #[test]
+fn broken_json_is_shown_where_it_breaks() {
+    let quotes = "{\n  \"version\": 1,\n  \"name\": “Scout”\n}";
+    assert_eq!(
+        BotBundle::parse(quotes).unwrap_err(),
+        "Invalid bot bundle JSON: expected value at line 3 column 11. Look near: \"name\": “Scout”"
+    );
+    let long = format!("{{\"version\": 1, \"job\": \"{}\", \"name\": “Scout”}}", "é".repeat(500));
+    let error = BotBundle::parse(&long).unwrap_err();
+    assert!(error.ends_with("éé\", \"name\": “Scout”}") && error.chars().count() < 150, "{error}");
+    assert_eq!(BotBundle::parse("").unwrap_err(), "Invalid bot bundle JSON: EOF while parsing a value at line 1 column 0");
+}
+
+#[test]
 fn example_schema_watcher_bundle_parses_and_converts() {
     let raw = include_str!("../../../docs/examples/schema-watcher.bot.json");
     let bundle = BotBundle::parse(raw).unwrap();

@@ -22,6 +22,39 @@ const browser = [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
 ].find((path) => path && existsSync(path));
 
+/** Runs in the page: stands in for Rust where a page needs its answers. `app.drop` is the user dropping a file. */
+function pretendApp() {
+  const calls = [], heard = {};
+  let file;
+  window.app = {
+    calls, importError: "Invalid bot bundle JSON",
+    drop(error, text) {
+      file = { error, text };
+      heard.dropped?.forEach((tell) => tell({ payload: null }));
+    },
+  };
+  const answers = {
+    view: () => window.demo.view,
+    attach_dropped: () => calls.push("attach_dropped"),
+    read_dropped() {
+      if (file.error) throw file.error;
+      return file.text;
+    },
+    import_bundle({ json }) {
+      calls.push(json);
+      if (window.app.importError) throw window.app.importError;
+    },
+  };
+  const listen = async (name, tell) => {
+    (heard[name] ??= new Set()).add(tell);
+    return () => heard[name].delete(tell);
+  };
+  window.__TAURI__ = {
+    core: { invoke: async (command, args) => answers[command]?.(args) ?? null, convertFileSrc: (path) => path },
+    event: { listen }, app: { getVersion: async () => "1" }, window: { getCurrentWindow: () => ({ listen, isMaximized: async () => false }) },
+  };
+}
+
 /** Runs in the page: does `steps` one after another, each once its selector is there, and writes down what it saw. */
 function drive(steps, activity) {
   const wait = (selector) => new Promise((done, fail) => {
@@ -80,6 +113,37 @@ function drive(steps, activity) {
       const lime = await seen();
       (await wait('input[aria-label="Luna"]')).click();
       return { start, lime, luna: await seen(), colors: document.querySelectorAll(".swatches input").length };
+    }
+    if (window.demo.name === "import-bot") {
+      const { calls, drop } = window.app;
+      const form = () => ({
+        text: document.querySelector(".bundle-import textarea")?.value,
+        error: document.querySelector('.bundle-import [role="alert"]')?.innerText.trim(),
+        calls: calls.splice(0),
+      });
+      await wait("nav button.bot");
+      if (steps[0] === "chat") {
+        drop();
+        await settle();
+        return form();
+      }
+      (await wait('button[aria-label="New Bot"]')).click();
+      await wait(".setup");
+      drop("Drop one .json file.");
+      await wait('.bundle-import [role="alert"]');
+      const refused = form();
+      drop(null, "{broken");
+      await settle();
+      const dropped = form();
+      const send = async () => {
+        document.querySelector(".bundle-import .primary").click();
+        await settle();
+        return form();
+      };
+      const failed = await send();
+      window.app.importError = null;
+      const imported = await send();
+      return { refused, dropped, failed, imported };
     }
     if (window.demo.name === "app-icon") {
       const picked = [];
@@ -703,6 +767,10 @@ before(async () => {
           line(5, "news", view.bots[1].name, "A thread with the same name"),
         ] };
       }
+      if (open === "importBot") {
+        demo.name = "import-bot";
+        demo.open = null;
+      }
       if (open?.asks) {
         demo.name = "request";
         demo.open = open.panel;
@@ -754,6 +822,7 @@ before(async () => {
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
         <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks ? null : open, ...demo })}</script>
+        ${open === "importBot" ? `<script>(${pretendApp})()</script>` : ""}
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -810,6 +879,19 @@ test("a new bot starts as its own artwork, and picking a color or a shape change
 test("a development build says so where a release offers updates", { skip }, async () => {
   assert.deepEqual(await run({ open: { update: { stage: "development" } } }), { sidebar: "Dev build", version: "1.2.3 (dev build)" });
   assert.deepEqual(await run({ open: { update: { stage: "idle" } } }), { sidebar: "Check for updates", version: "1.2.3" });
+});
+
+test("importing a bot tells what's wrong on its own form, which stays until it works", { skip }, async () => {
+  assert.deepEqual(await run({ open: "importBot", steps: ["newBot"], width: 1040 }), {
+    refused: { text: "", error: "Drop one .json file.", calls: [] },
+    dropped: { text: "{broken", calls: [] },
+    failed: { text: "{broken", error: "Invalid bot bundle JSON", calls: ["{broken"] },
+    imported: { calls: ["{broken"] },
+  });
+});
+
+test("files dropped on a chat are attached to its message", { skip }, async () => {
+  assert.deepEqual(await run({ open: "importBot", steps: ["chat"], width: 1040 }), { calls: ["attach_dropped"] });
 });
 
 test("the app icon takes the color picked in settings, or the look of the current bot", { skip }, async () => {

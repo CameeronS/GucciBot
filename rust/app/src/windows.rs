@@ -3,6 +3,8 @@
 //! All of this runs on the main thread.
 
 use std::{
+    mem,
+    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -19,7 +21,7 @@ use tauri::{
 };
 
 use crate::{
-    bot::{Attachment, Bot},
+    bot::Bot,
     journal, menus, update,
     view::{self, Act, AppIcon, Icon, Phase, View},
 };
@@ -274,7 +276,8 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             DragDropEvent::Leave => _ = app.emit_to("main", "dropping", false),
             DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
                 _ = app.emit_to("main", "dropping", false);
-                app.state::<Bot>().attach(paths.iter().cloned().map(Attachment::File).collect());
+                *DROPPED.lock().unwrap() = paths.clone();
+                _ = app.emit_to("main", "dropped", ());
             }
             _ => {}
         },
@@ -287,6 +290,13 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         ("bar", WindowEvent::Moved(_)) => follow_drag(app),
         _ => {}
     }
+}
+
+/// What the user dropped on the window last. It waits here for the page, which knows what they dropped it on.
+static DROPPED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+pub fn take_dropped() -> Vec<PathBuf> {
+    mem::take(&mut DROPPED.lock().unwrap())
 }
 
 /// Makes the bar, hidden. It's there from the start, so it can appear at once.

@@ -83,6 +83,7 @@
 .bundle-title p { margin-top: 5px; line-height: 19px; color: var(--tool); text-wrap: pretty; }
 .bundle-import textarea { font: 12px/18px var(--mono); }
 .bundle-file input[type="file"] { padding: 6px; font-size: 13px; color: var(--quiet); border-style: dashed; }
+.bundle-import.dropping input[type="file"] { border-color: var(--accent); }
 .bundle-file ::file-selector-button {
   height: 28px; margin: 0 10px 0 0; padding: 0 11px; border: 0; border-radius: var(--r-s); font: 500 13px var(--font);
   color: var(--text); background: var(--push); box-shadow: inset 0 0 0 1px var(--card-edge), var(--lift-1);

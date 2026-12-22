@@ -1035,9 +1035,6 @@ pub enum Act {
         voice: String,
         appearance: Option<Appearance>,
     },
-    ImportBundle {
-        json: String,
-    },
     ExportBundle {
         id: String,
     },
@@ -1672,9 +1669,8 @@ mod tests {
     }
 
     #[test]
-    fn bundle_actions_deserialize() {
+    fn export_bundle_action_deserializes() {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(read(json!({"do": "importBundle", "json": "{}"})), Act::ImportBundle { json: "{}".into() });
         assert_eq!(read(json!({"do": "exportBundle", "id": "first"})), Act::ExportBundle { id: "first".into() });
     }
 

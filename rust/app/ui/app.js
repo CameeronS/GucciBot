@@ -58,8 +58,14 @@ const hear = (level) => {
   levels.watchers.forEach((tell) => tell(levels.last));
 };
 
-/** Calls back with whether files are being dragged over the window. The app takes them when they're dropped. */
+/** Calls back with whether files are being dragged over the window. */
 export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => tell(event.payload));
+/** Calls back when they're dropped. Rust keeps them until `attachDropped` or `readDropped` takes them. */
+export const onDropped = (tell) => tauri?.event.listen("dropped", () => tell());
+export const attachDropped = () => ask("attach_dropped");
+export const readDropped = () => ask("read_dropped");
+/** Makes the bot in a bundle and opens its chat, or fails with what's wrong with the bundle. */
+export const importBundle = async (json) => ask("import_bundle", { json });
 
 /** Routes native menu and call bar requests to the main window. */
 export const onMenu = (then) => tauri?.event.listen("menu", ({ payload }) => then(payload));
