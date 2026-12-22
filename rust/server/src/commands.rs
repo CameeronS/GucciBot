@@ -161,7 +161,7 @@ fn invitation(invite: &Invite, now: Timestamp, with_picture: bool) -> Result<Str
     let picture = if with_picture { format!("{}\n\n", picture(&invite.link)?) } else { String::new() };
     let unit = if minutes == 1 { "minute" } else { "minutes" };
     Ok(format!(
-        "To join a device, open GucciBot on it, choose to join a home and enter this code:\n\n  {}\n\n{picture}\
+        "To join a device, open GucciBot on it, choose “On another computer of mine” and enter this code:\n\n  {}\n\n{picture}\
          It works once, for {minutes} {unit}. For another one: {}",
         invite.code,
         command("invite")
