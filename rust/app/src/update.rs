@@ -35,6 +35,8 @@ const UPDATING: &str = "to start the update the user installed";
 #[derive(Clone, Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase")]
 pub enum Stage {
+    /// A build for development, which never looks for updates.
+    Development,
     Idle,
     Checking,
     Current,
@@ -317,6 +319,9 @@ fn is_online() -> bool {
 
 #[tauri::command]
 pub fn update_state(app: AppHandle) -> Option<Stage> {
+    if cfg!(debug_assertions) {
+        return Some(Stage::Development);
+    }
     Some(app.try_state::<Updates>()?.stage.lock().unwrap().clone())
 }
 

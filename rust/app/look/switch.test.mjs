@@ -57,6 +57,11 @@ function drive(steps, activity) {
       await click('button[aria-label="New Chat"]');
       return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
     }
+    if (window.demo.name === "update") {
+      const sidebar = (await wait("nav .update")).innerText.trim();
+      (await wait('nav button[aria-label="Settings"]')).click();
+      return { sidebar, version: (await wait(".app-settings .value.selectable")).innerText };
+    }
     if (steps?.[0] === "look") {
       const seen = async () => {
         await settle();
@@ -623,6 +628,7 @@ before(async () => {
       if (open?.appIcon) {
         Object.assign(demo, { name: "app-icon", open: "settings", view: { ...view, appIcon: open.appIcon } });
       }
+      if (open?.update) Object.assign(demo, { name: "update", version: "1.2.3", update: open.update });
       if (open === "history") {
         demo.name = open;
         demo.view = structuredClone(view);
@@ -797,6 +803,11 @@ test("a new bot starts as its own artwork, and picking a color or a shape change
     luna: { bodies: 12, colors: ["12"], portrait: "faces/11-12.webp", eyes: 2 },
     colors: 13,
   });
+});
+
+test("a development build says so where a release offers updates", { skip }, async () => {
+  assert.deepEqual(await run({ open: { update: { stage: "development" } } }), { sidebar: "Dev build", version: "1.2.3 (dev build)" });
+  assert.deepEqual(await run({ open: { update: { stage: "idle" } } }), { sidebar: "Check for updates", version: "1.2.3" });
 });
 
 test("the app icon takes the color picked in settings, or the look of the current bot", { skip }, async () => {

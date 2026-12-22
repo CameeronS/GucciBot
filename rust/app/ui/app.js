@@ -141,9 +141,9 @@ export function notionConnect(bot, mode, token) {
   return change;
 }
 
-/** The updater is absent in development builds. */
+/** Where the updater is. Development builds never look for updates, so theirs stays at `development`. */
 export function useUpdate() {
-  const [update, setUpdate] = useState(null);
+  const [update, setUpdate] = useState(window.demo?.update);
   useEffect(() => {
     if (!tauri) return;
     let changed = false;

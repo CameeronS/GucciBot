@@ -160,6 +160,7 @@ header { position: relative; flex: none; height: var(--bar); display: flex; alig
 nav .update { flex-direction: column; align-items: stretch; gap: 4px; margin: 6px 2px 8px; text-align: center; }
 nav .update .link { color: var(--quiet); padding: 5px; }
 .update > span { color: var(--danger); }
+.update > .dev-build { align-self: center; padding: 2px 8px; border-radius: 6px; font-weight: 550; color: light-dark(#8a4b00, #ffb45c); background: light-dark(#ffe9cc, #4a3114); }
 .update .start, .update .start:hover:enabled { color: #fff; background: var(--fill); padding: 0 10px; }
 .update .start:disabled { opacity: 1; background: var(--selected); color: var(--accent); }
 
