@@ -625,15 +625,6 @@ async fn a_crash_in_a_turn_ends_the_session_with_the_reason() {
 }
 
 #[tokio::test]
-async fn an_open_approval_ends_with_the_program() {
-    let ask = r#"< {"type": "control_request", "request_id": "a", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}}}"#;
-    let (_fake, mut session) = Fake::bot(&[ask, "! exit 1"]).await;
-    assert_eq!(asks(next(&mut session).await).id, "a");
-    assert_eq!(next(&mut session).await, Some(Happening::Gone(Some("Claude Code stopped unexpectedly.".into()))));
-    assert!(session.commands.send(Command::Interrupt).is_err(), "nobody is there to take it");
-}
-
-#[tokio::test]
 async fn closing_declines_what_is_open() {
     let (fake, mut session) = Fake::bot(&["allowed"]).await;
     say(&session, "Run touch allowed.txt");

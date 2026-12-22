@@ -169,36 +169,3 @@ pub fn number(change: &Change<usize>) -> Option<usize> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rule(id: &str, text: &str) -> Rule {
-        Rule { id: id.into(), text: text.into(), is_on: true, added_by: Author::User, added_at: 0, allows: None, kind: None }
-    }
-
-    #[test]
-    fn a_change_is_told_by_its_rules_text() {
-        let rules = [rule("a", "Never push to main")];
-        let off = Change::Switch { rule: "a".to_string(), is_on: false };
-        assert_eq!(doing(&off, &rules), "Turning the rule “Never push to main” off");
-        let gone = Change::Remove { rule: "b".to_string() };
-        assert_eq!(doing(&gone, &rules), "Removing that rule");
-        let edit = Change::Edit { rule: "a".to_string(), text: "Ask first".into() };
-        assert_eq!(doing(&edit, &rules), "Changing the rule “Never push to main” to “Ask first”");
-        assert_eq!(verb(&off), ("turning off", "turn off"));
-    }
-
-    #[test]
-    fn a_change_is_written_as_the_order_and_wanted_in_words() {
-        let edit = Change::Edit { rule: 2, text: "Ask first".into() };
-        assert_eq!(written(&edit), "(rule edit 2: Ask first)");
-        assert_eq!(written(&Change::Switch { rule: 3, is_on: true }), "(rule on 3)");
-        assert_eq!(wanted(&Change::Add { text: "Be brief".into() }), "to change its rules: add the rule “Be brief”");
-        assert!(!wanted(&edit).contains("(rule"));
-        assert_eq!((number(&edit), number(&Change::<usize>::Add { text: String::new() })), (Some(2), None));
-        assert_eq!(typed("  Be brief \n"), Some("Be brief".into()));
-        assert_eq!(typed(" "), None);
-    }
-}

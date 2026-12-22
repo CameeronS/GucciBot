@@ -36,6 +36,9 @@ pub fn load(models: &Path, progress: impl Fn(Progress) + Sync) -> Result<Arc<dyn
                 Arc::new(move |parakeet| warmed(sherpa::Sherpa::load(parakeet, &models::silero(&folder)?)?));
             parakeet::hear(models, models::parakeet(), open, &progress, std::time::Duration::from_secs(600))?
         };
+        // The tests run on Linux too, with pretend ears.
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let ears: Arc<dyn Ears> = Err("GucciBot can only hear on a Mac or Windows.")?;
         Ok(ears)
     })
 }

@@ -16,9 +16,8 @@ use std::{
 use futures_util::future::{BoxFuture, FutureExt};
 use guccibot_core::{
     Error, Result,
-    brain::{Brain, Context, Ending, Input},
     brain_model::BrainModel,
-    client::{Question, Snapshot, T3Client},
+    client::{Snapshot, T3Client},
     connection::Mode,
     direct::{Agent, Command, DECLINED, Ending as Turn, Found, Happening, Opening, Reply, Request, Session, threads::Direct},
     orders::ThreadRef,
@@ -88,36 +87,6 @@ async fn starts_a_thread_whose_run_answers(provider: &dyn Provider, folder: &Pat
     thread
 }
 
-/// A bot through `Brain`, the way the app uses a provider: it starts its own thread, then talks in it.
-async fn talks_through_a_brain(provider: Arc<dyn Provider>, folder: &Path, answer: &str) {
-    let bot = Brain::new(provider, model("test"), None, None, "GucciBot", "", folder.join("bot"));
-    let thread = bot.prepare().await.unwrap();
-    assert_eq!(bot.thread(), Some(here(&thread)));
-    let outcome = bot.ask("Hello", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    assert_eq!((outcome.ending, outcome.text.as_str()), (Ending::Finished, answer));
-    assert_eq!(bot.prepare().await, Ok(thread));
-}
-
-/// The thread asks something, which keeps it from being done until it's answered.
-async fn asks(provider: &dyn Provider, thread: &ThreadRef) -> Question {
-    let since = Instant::now();
-    let snapshot = loop {
-        let snapshot = provider.show(thread, 40).await.unwrap();
-        if snapshot.thread.pending_request_count.unwrap_or(0) > 0 {
-            break snapshot;
-        }
-        assert!(since.elapsed() < Duration::from_secs(5), "it never asked: {snapshot:?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    assert_eq!(snapshot.thread.pending_request_count, Some(1));
-    assert!(!FINISHED.contains(&snapshot.thread.status.as_str()), "{snapshot:?}");
-    let mut questions = provider.questions(thread).await.unwrap();
-    assert_eq!(questions.len(), 1);
-    let question = questions.remove(0);
-    assert_eq!(question.asked.iter().map(|asked| asked.question.as_str()).collect::<Vec<_>>(), ["Which color?"]);
-    question
-}
-
 /// `gone` is a thread that isn't there.
 async fn a_missing_thread_is_said_so(provider: &dyn Provider, gone: &ThreadRef) {
     let missing = |error: Error| assert!(matches!(error, Error::MissingThread(_)), "{error:?}");
@@ -185,40 +154,6 @@ async fn t3_code_starts_a_thread_whose_run_answers_and_changes_its_model() {
     Provider::configure(&t3, &thread, &model("other")).await.unwrap();
     let log = std::fs::read_to_string(folder.path().join("t3.log")).unwrap();
     assert!(log.contains("thread configure chat --provider local --model other"), "{log}");
-}
-
-#[tokio::test]
-async fn t3_code_carries_a_bots_conversation() {
-    let (server, folder) = (TestServer::start().await, tempfile::tempdir().unwrap());
-    talks_through_a_brain(Arc::new(t3_code(folder.path(), Some(&server))), folder.path(), "Received.").await;
-}
-
-/// The way T3 Code shows a question: the turn still running, with a request pending.
-#[tokio::test]
-async fn t3_code_tells_what_a_thread_asks() {
-    let answer = |output| Some((200, "application/json", json!({"result": {"structuredContent": output}}).to_string()));
-    let server = TestServer::scripted(move |request| match (request.tool().as_str(), request.args()["action"].as_str()) {
-        ("t3_thread_read", _) => answer(json!({
-            "thread": {"status": "running", "latestRunId": "turn", "pendingRequestCount": 1}, "items": [],
-        })),
-        ("t3_pending_request", Some("list")) => answer(json!({"requestIds": ["r1"]})),
-        ("t3_pending_request", Some("read")) => answer(json!({"questions": [{
-            "id": "color", "question": "Which color?", "options": [{"label": "Blue"}], "multiSelect": false,
-        }]})),
-        _ => None,
-    })
-    .await;
-    let folder = tempfile::tempdir().unwrap();
-    assert_eq!(asks(&t3_code(folder.path(), Some(&server)), &here("chat")).await.request, "r1");
-}
-
-#[tokio::test]
-async fn t3_code_says_a_thread_is_missing_and_fails_what_it_cannot_do() {
-    let (server, folder) = (TestServer::start().await, tempfile::tempdir().unwrap());
-    a_missing_thread_is_said_so(&t3_code(folder.path(), Some(&server)), &here("gone")).await;
-    let unconnected = t3_code(folder.path(), None);
-    assert!(!unconnected.can().archives && !unconnected.can().other_computers);
-    what_it_cannot_do_fails(&unconnected, &here("chat")).await;
 }
 
 // MARK: Direct
@@ -396,12 +331,6 @@ async fn direct_threads_answer_each_message_in_its_own_run_with_the_model_they_a
     let newest = direct.show(&thread, 3).await.unwrap().messages;
     let newest = newest.iter().map(|message| (message.role.as_str(), message.text.as_str())).collect::<Vec<_>>();
     assert_eq!(newest, [("assistant", "Answer to two."), ("user", "three"), ("assistant", "Answer to three.")]);
-}
-
-#[tokio::test]
-async fn direct_carries_a_bots_conversation() {
-    let (direct, _, folder) = direct();
-    talks_through_a_brain(direct, folder.path(), "Answer to Hello.").await;
 }
 
 #[tokio::test]

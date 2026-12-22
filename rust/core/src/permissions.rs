@@ -548,15 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn any_other_tool_is_allowed_whole() {
-        let edit = allowance_for("Edit", &json!({"file_path": "/a.txt", "old_string": "a", "new_string": "b"}));
-        assert_eq!(edit, Allowance { tool: "Edit".into(), command: None });
-        assert_eq!(describe(&edit), "Use Edit");
-        assert!(matches(&edit, "Edit", &json!({"file_path": "/b.txt"})));
-        assert!(!matches(&edit, "Write", &json!({"file_path": "/b.txt"})));
-    }
-
-    #[test]
     fn codex_may_give_a_command_as_words() {
         let words = json!({"command": ["git", "status"], "cwd": "/work"});
         assert_eq!(

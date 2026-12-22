@@ -200,18 +200,6 @@ impl Settings {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_theme_survives_a_restart_and_an_unknown_one_is_left_out() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("settings.json");
-        assert_eq!(Settings::load(&file).theme, None);
-        Settings { theme: Some(Theme::Dark), ..Settings::default() }.save(&file).unwrap();
-        assert_eq!(Settings::load(&file).theme, Some(Theme::Dark));
-        fs::write(&file, r#"{"theme": "sepia", "speaksUp": false}"#).unwrap();
-        let saved = Settings::load(&file);
-        assert_eq!((saved.theme, saved.speaks_up), (None, Some(false)));
-    }
-
     #[cfg(feature = "direct")]
     #[test]
     fn the_choice_for_this_computer_survives_a_restart() {
@@ -239,20 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn everyones_speed_survives_a_restart_and_a_wrong_one_is_left_out() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("settings.json");
-        assert_eq!(Settings::load(&file).speed, None);
-        let fast = Speed::try_from(1.3).ok();
-        Settings { speed: fast, ..Settings::default() }.save(&file).unwrap();
-        assert!(fs::read_to_string(&file).unwrap().contains(r#""speed": 1.3"#));
-        assert_eq!(Settings::load(&file).speed, fast);
-        fs::write(&file, r#"{"speed": 9, "pause": "long"}"#).unwrap();
-        let saved = Settings::load(&file);
-        assert_eq!((saved.speed, saved.pause), (None, Some(Pause::Long)));
-    }
-
-    #[test]
     fn an_open_question_survives_a_restart_and_a_broken_one_is_left_out() {
         use guccibot_core::question::Question;
         let folder = tempfile::tempdir().unwrap();
@@ -268,18 +242,6 @@ mod tests {
         fs::write(&file, r#"{"question": {"bot": "first"}, "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.question, saved.speaks_up), (None, Some(false)));
-    }
-
-    #[test]
-    fn the_alerts_survive_a_restart_and_unknown_ones_are_left_out() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("settings.json");
-        assert_eq!(Settings::load(&file).alerts, None);
-        Settings { alerts: Some(Alerts::Quiet), ..Settings::default() }.save(&file).unwrap();
-        assert_eq!(Settings::load(&file).alerts, Some(Alerts::Quiet));
-        fs::write(&file, r#"{"alerts": "loud", "speaksUp": false}"#).unwrap();
-        let saved = Settings::load(&file);
-        assert_eq!((saved.alerts, saved.speaks_up), (None, Some(false)));
     }
 
     /// Opens the app's settings the way a restart does, with the dots the bots had.

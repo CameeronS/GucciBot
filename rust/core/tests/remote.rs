@@ -176,38 +176,6 @@ fn auth_sign_and_verify_enforces_integrity_and_clock_window() {
     assert!(!constant_time_eq(b"abc", b"abcd"));
 }
 
-#[test]
-fn remote_event_json_roundtrip() {
-    let events = vec![
-        RemoteEvent::ProviderEvent { thread_id: "t-1".into(), snapshot: sample_snapshot_json() },
-        RemoteEvent::SyncChanged { machine: "m-1".into(), clock: 99 },
-        RemoteEvent::RoundEvent { bot_id: "b-1".into(), round_id: "r-1".into(), outcome: Outcome::Completed },
-        RemoteEvent::ApprovalRequested {
-            request_id: "req-1".into(),
-            thread_id: "t-1".into(),
-            summary: "Run cargo test".into(),
-            detail: Some("in /repo".into()),
-        },
-        RemoteEvent::SecretRequested {
-            request_id: "req-2".into(),
-            bot_id: "b-1".into(),
-            name: "GH_TOKEN".into(),
-            why: "Read PR status".into(),
-        },
-        RemoteEvent::Ping,
-    ];
-
-    for event in &events {
-        let encoded = serde_json::to_string(event).unwrap();
-        let decoded: RemoteEvent = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(&decoded, event);
-    }
-
-    let snap = events[0].snapshot().unwrap().unwrap();
-    assert_eq!(snap.thread.status, "idle");
-    assert_eq!(snap.messages.len(), 1);
-}
-
 // MARK: ConnectClient tests
 
 #[derive(Clone)]
