@@ -165,7 +165,7 @@ jobs:
       # The release leaves out the demos, so code can be unused or missing only there.
       - name: cargo clippy as released
         if: ${{ !cancelled() && steps.test.conclusion != 'skipped' }}
-        run: cargo clippy --config profile.dev.package.guccibot.debug-assertions=false -- -D warnings
+        run: cargo clippy --config profile.dev.package.guccibot.debug-assertions=false --config profile.dev.package.guccibot-home.debug-assertions=false -- -D warnings
       # Before rust-cache, which runs last, clears it away.
       - if: ${{ !cancelled() && steps.test.conclusion == 'success' && runner.os == 'macOS' && steps.ears.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6

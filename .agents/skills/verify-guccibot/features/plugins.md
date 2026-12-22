@@ -40,7 +40,7 @@ Preconditions:
 
 ## Gotchas
 
-- `rust/app/look/plugins.mjs` stands in for Rust here and in `switch.test.mjs`. Google, Microsoft, Notion, T3 Code, ElevenLabs, the file picker and the vault aren't reached. Those need a native build, with its own stand-ins (`rust/app/src/stand_in.rs`).
+- `rust/app/look/plugins.mjs` stands in for Rust here and in `switch.test.mjs`. Google, Microsoft, Notion, T3 Code, ElevenLabs, the file picker and the vault aren't reached. Those need a native build, with its own stand-ins (`rust/home/src/stand_in.rs`).
 - `next` counts for one sign-in, link, send or add. `hold` waits until it's cancelled in the UI, `close` is the user closing the file picker, and `work` takes it back.
 - `actions.ndjson` has `(given)` for a token, secret, key or pairing code, never the value. Still use made-up ones.
 - With a dialog open, a `--role` locator also finds what's behind it. Use `dialog …` selectors where a name is on both. `Close` is also the window's own button.

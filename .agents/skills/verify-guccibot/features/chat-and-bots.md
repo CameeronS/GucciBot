@@ -44,7 +44,7 @@ Preconditions:
 
 ## Gotchas
 
-- The `background-turn` seed never ends. `rust/app/src/bot/tests/teams.rs` covers how the row clears when a turn ends or fails, and `tests/direct.rs` when it's stopped.
+- The `background-turn` seed never ends. `rust/home/src/bot/tests/teams.rs` covers how the row clears when a turn ends or fails, and `tests/direct.rs` when it's stopped.
 - Use disposable fixtures only for deletion. The Chromium bridge models selection and counts. Rust tests verify storage, retrieval and automatic rotation.
 
 - The sidebar hides automatically at viewports `<= 581px`; use `button.picker` in compact widths instead of `nav button.bot`.

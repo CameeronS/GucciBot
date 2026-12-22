@@ -5,7 +5,7 @@ description: "Drive and verify GucciBot's real Preact desktop UI (rust/app/ui) a
 
 # Verify GucciBot
 
-GucciBot is a desktop voice-and-chat client for T3 Code, Claude Code, Codex, and Gemini (Antigravity). Its primary implementation is the Tauri + Preact app in `rust/app/` (frontend in `rust/app/ui/`, backend in `rust/app/src/`, shared domain logic in `rust/core/`), targeting macOS 15+ and Windows 10/11.
+GucciBot is a desktop voice-and-chat client for T3 Code, Claude Code, Codex, and Gemini (Antigravity). Its primary implementation is the Tauri + Preact app in `rust/app/` (frontend in `rust/app/ui/`, windows and devices in `rust/app/src/`, the bots in `rust/home/`, shared domain logic in `rust/core/`), targeting macOS 15+ and Windows 10/11.
 
 This skill drives the real `rust/app/ui/` frontend in headless Chromium over Chrome DevTools Protocol (CDP) via a stateful loopback Tauri IPC bridge (`scripts/control-guccibot.mjs`), alongside `guccibot-core` tests and the repo's existing Chromium suite (`rust/app/look/switch.test.mjs`).
 
@@ -42,7 +42,7 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 
 ### The real app on Windows
 
-`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs, T3 Code, a Connect server and two linked computers, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/app/src/stand_in.rs`) in a debug build.
+`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs, T3 Code, a Connect server and two linked computers, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
 
 ```sh
 export TAURI_CONFIG='{"identifier":"dev.guccibot.verify"}'   # or it brings the installed app forward and quits

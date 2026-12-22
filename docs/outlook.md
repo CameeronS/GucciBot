@@ -96,7 +96,7 @@ only let users approve verified ones.
 
 ## What hasn't been tested
 
-The tests use a stand-in for Microsoft (`rust/app/src/mail/outlook/fake.rs`) that follows Microsoft's documentation. Still to
+The tests use a stand-in for Microsoft (`rust/home/src/mail/outlook/fake.rs`) that follows Microsoft's documentation. Still to
 be tried with real accounts, one personal and one from work:
 
 - the whole sign-in in a browser, the extra permissions, and an organization that wants an admin's approval

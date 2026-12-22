@@ -9,6 +9,7 @@ default = ["direct"]
 # Bots outside T3 Code. The app decides whether a release has it.
 direct = ["guccibot-core/direct"]
 
+# It also has to run on a computer without a screen or sound, so nothing here is for windows, devices or hotkeys.
 [dependencies]
 axum = "0.8.9"
 base64 = "0.23.1"
