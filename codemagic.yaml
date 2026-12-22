@@ -1,0 +1,52 @@
+# Mac checks on Codemagic, for when GitHub has no Mac free. docs/codemagic.md says how to run them and what's left to do.
+#
+# Nothing here starts by itself, on purpose: a personal account has 250 free Mac minutes a month, and more would cost
+# money. No secrets either, so nothing here can sign or publish a release. GitHub does that (.github/workflows/build.yml).
+
+definitions:
+  mac: &mac
+    # The only kind of machine with free minutes.
+    instance_type: mac_mini_m2
+    environment: &environment
+      xcode: "26.6"
+      vars:
+        CARGO_TERM_COLOR: always
+        CARGO_INCREMENTAL: "0"
+        CARGO_PROFILE_DEV_DEBUG: "0"
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry/cache
+        - $CM_BUILD_DIR/rust/target
+  rust: &rust
+    name: Get Rust
+    script: |
+      set -euo pipefail
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy
+      echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+
+workflows:
+  # The Mac job of .github/workflows/check.yml.
+  mac-checks:
+    <<: *mac
+    name: Mac checks (Codemagic)
+    # Stops a hung build before it eats the month.
+    max_build_duration: 30
+    scripts:
+      - *rust
+      - name: Tests and clippy
+        script: scripts/check-mac.sh
+
+  # The app as a release has it, but not signed by Apple, so it's only for trying.
+  mac-app:
+    <<: *mac
+    name: Mac app, unsigned (Codemagic)
+    max_build_duration: 45
+    scripts:
+      - *rust
+      - name: Build GucciBot.app
+        script: |
+          set -euo pipefail
+          SIGN_IDENTITY=- scripts/build-app.sh
+          scripts/pack-mac-app.sh build/mac
+    artifacts:
+      - build/mac/*
