@@ -1,0 +1,48 @@
+[package]
+name = "guccibot-home"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["direct"]
+# Bots outside T3 Code. The app decides whether a release has it.
+direct = ["guccibot-core/direct"]
+
+[dependencies]
+axum = "0.8.9"
+base64 = "0.23.1"
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+guccibot-core = { path = "../core", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico"] }
+jiff = { version = "1.1.1", features = ["serde"] }
+log = "0.4.35"
+nanomp3-core = { version = "0.2.0", default-features = false }
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy", "json", "form"] }
+resvg = { version = "0.51.0", default-features = false, features = ["system-fonts"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["rt", "net", "io-util", "macros", "time", "sync"] }
+unicode-properties = "0.1.5"
+unicode-segmentation = "1.14.0"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+core-foundation = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSString", "NSUserDefaults", "NSValue"] }

@@ -23,8 +23,9 @@ impl Saved {
         NSUserDefaults::standardUserDefaults().persistentDomainForName(&NSString::from_str(domain)).map(Self)
     }
 
-    /// The same, from a file such as `defaults export` writes, so tests needn't write any.
+    /// The same, from a file such as `defaults export` writes, so tests needn't write any. Those are in `home`.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn open(file: &std::path::Path) -> Option<Self> {
         let path = NSString::from_str(&file.to_string_lossy());
         // SAFETY: Whatever its values are, the keys of a dictionary in a property list are strings.

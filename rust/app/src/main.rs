@@ -2,37 +2,39 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod bot;
 mod commands;
 #[cfg(debug_assertions)]
 mod demo;
-mod elevenlabs;
 mod journal;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(windows, path = "login_windows.rs")]
 #[cfg_attr(target_os = "macos", path = "login_mac.rs")]
 mod login;
-#[cfg(feature = "direct")]
-mod mail;
 mod menus;
-mod notion;
 #[cfg(target_os = "macos")]
 mod old_name_mac;
 mod pictures;
 #[cfg(test)]
 mod rehearsal;
 mod senses;
-mod stand_in;
 #[cfg(target_os = "macos")]
 mod swift;
 mod update;
-mod usage;
-mod vault;
 #[cfg(debug_assertions)]
 mod verify;
-mod view;
-mod voice;
 mod windows;
+
+/// The devices and the speech models. What works on top of them is in `guccibot_home`.
+mod voice {
+    pub mod ears;
+    pub mod line;
+    #[cfg(test)]
+    mod measure;
+    pub mod models;
+    pub mod speech;
+
+    use guccibot_home::voice::*;
+}
 
 use std::{
     fs,
@@ -44,6 +46,9 @@ use std::{
 };
 
 use guccibot_core::question::Picked;
+#[cfg(all(debug_assertions, feature = "direct"))]
+use guccibot_home::mail;
+use guccibot_home::{bot, elevenlabs, notion, stand_in, usage, vault, view};
 use rfd::AsyncFileDialog;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};

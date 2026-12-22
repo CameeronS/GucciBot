@@ -15,6 +15,7 @@ use guccibot_core::{
     connection::T3Connection,
     sign_in,
 };
+use guccibot_home::voice::{Ears, Heard, Line, RATE, Voice};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -24,7 +25,7 @@ use crate::{
     senses,
     vault::BotVault,
     view::{Act, Phase, View},
-    voice::{Ears, Heard, Line, RATE, Voice, line::resampler::Resampler},
+    voice::line::resampler::Resampler,
 };
 
 #[path = "../../core/tests/support/mod.rs"]

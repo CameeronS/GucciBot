@@ -7,7 +7,7 @@ publish = false
 [features]
 default = ["direct"]
 # Bots outside T3 Code. To leave it out of a release, take it out of the line above.
-direct = ["guccibot-core/direct"]
+direct = ["guccibot-home/direct"]
 # To try the Windows ears on a Mac.
 sherpa = ["dep:sherpa-onnx"]
 
@@ -17,33 +17,27 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
 axum = "0.8.9"
-base64 = "0.23.1"
 cpal = "0.18.2"
 futures-util = "0.3.34"
-getrandom = "0.4.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 log = "0.4.35"
-nanomp3-core = { version = "0.2.0", default-features = false }
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 percent-encoding = "2.3.2"
 ptts = { version = "=0.9.0", features = ["hf"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy", "json", "form"] }
-resvg = { version = "0.51.0", default-features = false, features = ["system-fonts"] }
 rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 sonora = "0.3.0"
 guccibot-core = { path = "../core", default-features = false }
+guccibot-home = { path = "../home", default-features = false }
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
-tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt", "net", "io-util", "macros", "time", "sync"] }
-unicode-properties = "0.1.5"
-unicode-segmentation = "1.14.0"
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
@@ -54,8 +48,6 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["share
 tokio = { version = "1.54.2", features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3.7"
-core-foundation = "0.10"
 block2 = "0.6"
 libc = "0.2.191"
 objc2 = "0.6"
@@ -72,7 +64,6 @@ tauri-plugin-window-state = "2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Networking_WinSock",
-    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
@@ -83,6 +74,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+base64 = "0.23.1"
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
+tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
