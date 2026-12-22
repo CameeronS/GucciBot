@@ -207,7 +207,7 @@ async fn a_teammate_that_cannot_be_reached_does_not_keep_the_others_waiting() {
     })
     .await;
     // A new bot needs a thread, and T3 Code can't start one now.
-    write(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
+    write_program(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
     world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.wait("Max", |view| view.roster.named("Max").is_some()).await;
     world.act(place_last(&view.roster.named("Max").unwrap().id, Some("kitchen")));
