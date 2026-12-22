@@ -2,7 +2,8 @@
 
 GucciBot for Mac and Windows, and the one to use. `core` holds everything that has no sound or window: talking to
 T3 Code, the bots and their messages, the sign-in. `home` runs the bots with it: their chats and Rounds, mail, Notion
-and the Vault. It has no window either. `app` is the app itself, made with Tauri. It has the windows, the microphone,
+and the Vault. It has no window either. `server` is that alone, for [a home on a VM](#a-home-without-a-screen).
+`app` is the app itself, made with Tauri. It has the windows, the microphone,
 the speakers and the speech models, and hands `home` what the bots need of them. The app took over from
 the Swift app in `Sources`: on a Mac it keeps its bots in the same folder and has the same identifier, and the
 first time it starts it takes that app's settings from UserDefaults. It only reads them, so the Swift app still
@@ -56,6 +57,30 @@ to the front.
 
 On a Mac, building needs Xcode 26 or later, because `build.rs` also builds `mac`. The first time that takes a
 minute or two and about 1 GB in the target folder. The app needs macOS 15.
+
+## A home without a screen
+
+`guccibot-server` runs the bots on Linux without the app. [docs/home-server.md](../docs/home-server.md) is for its users, and
+[docs/homes.md](../docs/homes.md) says how devices and homes go together.
+
+```sh
+cargo build -p guccibot-server
+HOME=/tmp/some-folder target/debug/guccibot-server run               # apart from your own bots
+cargo test -p guccibot-server                                        # the real program with a stand-in `claude`
+./server/build.sh /tmp/out                                           # as released, in a container of Ubuntu 22.04
+GUCCIBOT_DOWNLOADS=http://127.0.0.1:8000 sh server/install-home.sh   # installs from a folder you serve
+```
+
+- `src/engine.rs` has every call to `home`, and `src/link.rs` is where joined devices come in.
+- `src/run.rs` is the server, and `src/socket.rs` how the commands talk to it: a line of JSON each way, over a socket in
+  GucciBot's folder.
+- `src/service.rs` has systemd keep it running. `install-home.sh` only gets the program and checks it, then runs
+  `guccibot-server set-up`, which does the rest.
+- The secrets are in a file, see `../home/src/vault/store.rs`. Only the server says where, so everything else on Linux, such
+  as the tests, keeps them in memory.
+- It uses rustls, where the app uses the system's own. The features of `home` choose.
+
+It logs to stderr, which `journalctl --user -u guccibot-server` shows, by the same rules as [the app](#logs).
 
 ## Logs
 
@@ -679,10 +704,10 @@ and no ticked "No visible change". It's a reminder: "Checks passed" doesn't incl
 
 ## Releases
 
-`.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` releases
-nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
+`.github/workflows/build.yml` builds the Windows installer, the Mac app and the home for Linux on GitHub. Merging into
+`main` releases nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
-as `v0.3.1`, which builds both and publishes them as a release. The install commands in [the installation guide](../docs/install.md) downloads the
+as `v0.3.1`, which builds them all and publishes them as a release. The install commands in [the installation guide](../docs/install.md) downloads the
 newest one. `--dry-run` shows what it would do. Agents have it as the `release-guccibot` skill, in `.agents/skills` for
 Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 

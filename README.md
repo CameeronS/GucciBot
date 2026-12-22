@@ -68,6 +68,7 @@ Click **Plugins** in the sidebar and **Connect** beside the one you want.
 - [User guide](docs/guide.md)
 - [Connecting Outlook](docs/outlook.md)
 - [Connecting devices](docs/connecting-devices.md)
+- [A home on a VM](docs/home-server.md)
 - [Bot bundles and tools](docs/bot-bundles-and-tools.md)
 - [Developer README](rust/README.md)
 
