@@ -255,6 +255,8 @@ impl Bots {
             (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
             (state.interruption, state.put_through) = (None, None);
             state.brains.clear();
+            state.progress.clear();
+            state.view.steps.clear();
             state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
@@ -521,7 +523,7 @@ impl Bots {
             .ok_or_else(|| Error::new(format!("{} has no models to run this with.", runner.name())))
     }
 
-    async fn show_approvals(&self, direct: Arc<Direct>) {
+    async fn show_approvals(self: &Rc<Self>, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         let mut known = HashSet::new();
         loop {
@@ -568,6 +570,16 @@ impl Bots {
             {
                 let view = &mut self.change().view;
                 (view.agents.approvals, view.activity, view.round_activity) = (approvals, activity, round_activity);
+            }
+            // Bots go on by themselves once work they left running is done.
+            let (shown, brain) = {
+                let state = self.now();
+                let shown = state.view.shown().id.clone();
+                let brain = state.brains.get(&shown).filter(|_| working.contains(&self.setup.folder(&shown))).cloned();
+                (shown, brain)
+            };
+            if let Some(brain) = brain {
+                self.pick_up(&shown, &brain);
             }
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;

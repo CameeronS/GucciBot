@@ -498,7 +498,10 @@ pub struct View {
     /// Whether the microphone stays open between recordings, so they start at once.
     pub keeps_ready: bool,
     pub can_steer: bool,
+    /// What the chat's own turn is doing now.
     pub current_step: Option<&'static str>,
+    /// The same for turns that aren't part of the chat phase, by bot.
+    pub steps: BTreeMap<String, &'static str>,
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
@@ -600,6 +603,7 @@ impl View {
             keeps_ready: true,
             can_steer: false,
             current_step: None,
+            steps: BTreeMap::new(),
             is_connected: false,
             is_connecting: false,
             pause: Pause::default(),
@@ -641,6 +645,12 @@ impl View {
     }
 
     fn activity_of(&self, bot: &Profile) -> Option<Activity> {
+        let has_round = bot.rounds.iter().any(|round| self.running_rounds.contains(&round.id));
+        self.turn_of(bot).max(has_round.then_some(Activity::Round))
+    }
+
+    /// The same without its rounds, which the chat shows one by one.
+    fn turn_of(&self, bot: &Profile) -> Option<Activity> {
         let mut activity = self.activity.get(&bot.id).copied();
         if self.secret.as_ref().is_some_and(|request| request.bot == bot.id)
             || self.provider_question.as_ref().is_some_and(|asking| asking.bot == bot.id)
@@ -656,10 +666,27 @@ impl View {
                 _ => None,
             });
         }
-        if bot.rounds.iter().any(|round| self.running_rounds.contains(&round.id)) {
-            activity = activity.max(Some(Activity::Round));
-        }
         activity
+    }
+
+    /// What the bot's turn is doing now, in a few words.
+    fn step_of(&self, bot: &Profile) -> Option<&'static str> {
+        let is_own = self.phase == Phase::Thinking && bot.id == self.roster.current().id;
+        if is_own { self.current_step } else { self.steps.get(&bot.id).copied() }
+    }
+
+    /// Whether the current bot works on something that didn't start in its chat, while the user could type or talk.
+    fn is_busy_elsewhere(&self) -> bool {
+        *self.seen_phase() == Phase::Ready
+            && matches!(self.turn_of(self.roster.current()), Some(Activity::Working | Activity::Typing))
+    }
+
+    /// Whether the window shows this bot's chat without a turn of the chat's own in it.
+    pub fn shows_at_rest(&self, bot: &str) -> bool {
+        match &self.glance {
+            Some(glance) if glance.bot == bot => true,
+            _ => self.roster.current().id == bot && matches!(self.phase, Phase::Opening | Phase::Ready | Phase::Listening),
+        }
     }
 
     fn is_waiting(&self, bot: &Profile) -> bool {
@@ -792,6 +819,7 @@ impl View {
     pub fn status(&self) -> String {
         match self.seen_phase() {
             Phase::Loading(what) | Phase::Broken(what) => return what.clone(),
+            _ if self.is_busy_elsewhere() => self.step_of(self.roster.current()).unwrap_or("Working…"),
             Phase::Ready if self.has_microphone && self.has_hotkey => {
                 return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
@@ -814,6 +842,7 @@ impl View {
     pub fn mood(&self) -> Mood {
         match self.seen_phase() {
             Phase::Loading(_) | Phase::Choosing | Phase::Broken(_) => Mood::Asleep,
+            _ if self.is_busy_elsewhere() => Mood::Thinking,
             Phase::Opening | Phase::Ready => Mood::Awake,
             Phase::Listening if self.is_muted => Mood::Awake,
             Phase::Dictating | Phase::Listening => Mood::Listening,
@@ -866,6 +895,8 @@ struct Bot<'a> {
     icon: Option<u64>,
     attention: Option<Attention>,
     activity: Option<Activity>,
+    turn: Option<Activity>,
+    step: Option<&'static str>,
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
     rounds: &'a [guccibot_core::rounds::Round],
@@ -916,6 +947,8 @@ impl Serialize for View {
                 icon: bot(it),
                 attention: self.attention.get(&it.id).copied(),
                 activity: self.activity_of(it),
+                turn: self.turn_of(it),
+                step: self.step_of(it),
                 group: self.roster.group_of(&it.id).map(|group| group.id.as_str()),
                 rules: it.rules.iter().map(|rule| Rule { kind: Some(rule.kind()), ..rule.clone() }).collect(),
                 computer: it.computer,
@@ -927,7 +960,7 @@ impl Serialize for View {
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 56 } else { 53 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 55 } else { 52 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -935,7 +968,6 @@ impl Serialize for View {
         view.serialize_field("isDictating", &self.is_dictating())?;
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
-        view.serialize_field("currentStep", &self.current_step)?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("earlier", &self.earlier)?;
@@ -1597,6 +1629,34 @@ mod tests {
         view.running_rounds.clear();
         assert_eq!(activity(&view), [Value::Null, Value::Null, Value::Null]);
         assert_eq!(marks(&view)[2], "question");
+    }
+
+    #[test]
+    fn a_chat_at_rest_says_what_its_bot_does_elsewhere() {
+        let (max, chef, _, mut view) = three();
+        let bot = |view: &View, i: usize| {
+            let bot = &json!(view)["bots"][i];
+            [bot["activity"].clone(), bot["turn"].clone(), bot["step"].clone()]
+        };
+        view.phase = Phase::Ready;
+        for id in [&max, &chef] {
+            view.activity.insert(id.clone(), Activity::Working);
+            view.steps.insert(id.clone(), "Reading files");
+        }
+        let expected = [json!("working"), json!("working"), json!("Reading files")];
+        assert_eq!((bot(&view, 0), bot(&view, 1)), (expected.clone(), expected));
+        assert_eq!((view.mood(), view.status()), (Mood::Thinking, "Reading files".into()));
+
+        // The chat's own turn goes first, and a call still says that it listens.
+        (view.phase, view.current_step) = (Phase::Thinking, Some("Editing files"));
+        assert_eq!((bot(&view, 0)[2].clone(), bot(&view, 1)[2].clone()), (json!("Editing files"), json!("Reading files")));
+        (view.phase, view.is_hands_free) = (Phase::Listening, true);
+        assert_eq!((view.mood(), view.status()), (Mood::Listening, "Listening…".into()));
+
+        (view.phase, view.is_hands_free) = (Phase::Ready, false);
+        view.activity.clear();
+        view.steps.clear();
+        assert_eq!((view.mood(), bot(&view, 0)), (Mood::Awake, [Value::Null, Value::Null, Value::Null]));
     }
 
     #[test]

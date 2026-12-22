@@ -18,7 +18,7 @@ use tokio::{sync::mpsc, time::sleep};
 
 #[cfg(feature = "direct")]
 use super::notion::{Request, Retry, wants_change};
-use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, rules};
+use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, progress::label, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -33,7 +33,7 @@ pub struct Message {
     /// The bot whose draft it was.
     drafted_for: String,
     contact: Option<Contact>,
-    /// The instructions of the skill it runs, if it starts with the command of one.
+    /// The instructions of the skills it names with a command, and how to use them.
     skill: Option<String>,
 }
 
@@ -702,8 +702,7 @@ impl Bots {
                         }
                     }
                     Event::Activity(steps) => {
-                        let Some(first) = steps.first() else { continue };
-                        let current = steps.iter().rev().find(|step| step.status == Status::Running).map(|s| s.tool.label());
+                        let current = label(&steps);
                         let announce = aloud && self.now().view.provider_question.is_none();
                         if announce && !warned && steps.iter().any(|step| step.status == Status::Failed) {
                             self.say_aloud("A tool failed. You can check the activity in chat.");
@@ -717,14 +716,7 @@ impl Bots {
                         }
                         let state = &mut *self.change();
                         state.view.current_step = current;
-                        let existing = state.view.lines.iter_mut().rev().find(
-                            |line| matches!(&line.kind, Kind::Activity(old) if old.first().is_some_and(|s| s.run == first.run)),
-                        );
-                        if let Some(line) = existing {
-                            line.kind = Kind::Activity(steps);
-                        } else {
-                            state.add_line(Kind::Activity(steps), "", vec![]);
-                        }
+                        state.show_steps(&speaker, steps);
                     }
                     Event::PassingOn => {}
                     Event::Asking => {
@@ -882,6 +874,8 @@ impl Bots {
             let state = &mut *self.change();
             state.view.is_hearing_speech = false;
             state.view.phase = if state.call.is_some() { Phase::Listening } else { Phase::Ready };
+            let current = state.current().to_string();
+            state.show_progress_of(&current);
         }
         let glanced = {
             let view = &mut self.change().view;

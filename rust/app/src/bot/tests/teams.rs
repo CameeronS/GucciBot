@@ -278,3 +278,129 @@ async fn whatever_a_bot_wanted_in_its_answer_is_passed_on() {
     assert!(answer.contains("It wanted to make a bot called Chef, and to read Zebra's conversation,"), "{answer}");
     assert_eq!(names(&world.view()), EVERYONE);
 }
+
+// MARK: What the chat shows of work it didn't start
+
+/// The bot the way the page gets it.
+fn shown(view: &View, id: &str) -> Value {
+    json!(view)["bots"].as_array().unwrap().iter().find(|bot| bot["id"] == id).unwrap().clone()
+}
+
+/// How the steps in the open chat went, in the order they show.
+fn steps(view: &View) -> Vec<Value> {
+    let lines = json!(view)["lines"].as_array().unwrap().clone();
+    let steps = lines.iter().filter(|line| line["kind"]["type"] == "activity").flat_map(|line| line["kind"]["name"].as_array());
+    steps.flatten().map(|step| step["status"].clone()).collect()
+}
+
+fn is_working(view: &View, id: &str) -> bool {
+    let bot = shown(view, id);
+    (&bot["activity"], &bot["turn"], &bot["step"]) == (&json!("working"), &json!("working"), &json!("Running a command"))
+}
+
+fn is_idle(view: &View, id: &str) -> bool {
+    let bot = shown(view, id);
+    view.can_submit() && ["activity", "turn", "step"].iter().all(|key| bot[key].is_null() && bot.get(key).is_some())
+}
+
+/// GucciBot asks Waffle to check the build, which goes the way of `reply`.
+fn checking(reply: Reply) -> impl Fn(&str, &str) -> Reply + Send + 'static {
+    move |thread, message| match thread {
+        "main" if message.starts_with("Ask") => done("(send Waffle)\nCheck my build."),
+        "w" => reply.clone(),
+        _ => done("Okay."),
+    }
+}
+
+#[tokio::test]
+async fn the_open_chat_shows_a_bot_working_for_another_one_until_it_answers() {
+    let world = kitchen(&[], checking(running(""))).await;
+    world.say("Ask Waffle").await;
+    world.act(switch("w"));
+    let is_shown = |view: &View| view.can_submit() && is_working(view, "w") && steps(view) == ["running"];
+    let view = world.wait("the work", |view| name(view) == "Waffle" && is_shown(view)).await;
+    assert_eq!(texts(&view), ["GucciBot sent: “Check my build.”", ""], "the steps come below what it was asked");
+    assert_eq!((json!(view)["mood"].clone(), view.status()), (json!("thinking"), "Running a command".into()));
+    assert!(is_idle(&view, "z"));
+
+    world.answer(checking(done("It passed.")));
+    let view = world.wait("the answer", |view| last(view) == "It passed." && is_idle(view, "w")).await;
+    assert_eq!((steps(&view), json!(view)["mood"].clone()), (vec![json!("succeeded")], json!("awake")));
+}
+
+#[tokio::test]
+async fn a_message_from_another_bot_shows_up_in_a_chat_that_is_open_already() {
+    let world = kitchen(&[], |thread, message| match thread {
+        "main" if message.starts_with("Ask") => done("(send Zebra)\nGet Waffle to check it."),
+        "z" => running(""),
+        _ => done("Okay."),
+    })
+    .await;
+    world.say("Ask Zebra").await;
+    world.act(switch("w"));
+    world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
+    world.answer(|thread, message| match thread {
+        "z" if !message.starts_with(ANSWERED) => done("(send Waffle)\nCheck my build."),
+        "w" => running(""),
+        _ => done("Okay."),
+    });
+    let view = world.wait("the work", |view| is_working(view, "w") && steps(view) == ["running"]).await;
+    assert_eq!(texts(&view), ["Zebra sent: “Check my build.”", ""]);
+    assert!(view.can_submit(), "the user can still type to it");
+}
+
+#[tokio::test]
+async fn work_for_another_bot_that_fails_leaves_nothing_running() {
+    let world = kitchen(&[], checking(running(""))).await;
+    world.say("Ask Waffle").await;
+    world.act(switch("w"));
+    world.wait("the work", |view| name(view) == "Waffle" && is_working(view, "w")).await;
+    world.answer(checking(("".into(), "failed")));
+    let view = world.wait("the end", |view| is_idle(view, "w") && !steps(view).contains(&json!("running"))).await;
+    assert_eq!(json!(view)["mood"], "awake");
+}
+
+#[tokio::test]
+async fn a_turn_they_left_goes_on_showing_when_they_come_back() {
+    let world = kitchen(&[], checking(running(""))).await;
+    world.act(switch("w"));
+    world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
+    world.submit("Check my build");
+    world.wait("its own turn", |view| view.phase == Phase::Thinking && is_working(view, "w")).await;
+    world.act(switch("z"));
+    world.wait("Zebra", |view| name(view) == "Zebra" && is_idle(view, "z")).await;
+    world.act(switch("w"));
+    let view = world.wait("the work", |view| name(view) == "Waffle" && view.can_submit() && is_working(view, "w")).await;
+    assert_eq!((texts(&view), steps(&view)), (vec!["Check my build", ""], vec![json!("running")]));
+
+    world.answer(checking(done("It passed.")));
+    let view = world.wait("the answer", |view| last(view) == "It passed." && is_idle(view, "w")).await;
+    assert_eq!(steps(&view), ["succeeded"]);
+    assert_eq!(world.sent_to("w").len(), 1);
+}
+
+#[tokio::test]
+async fn a_turn_from_before_a_restart_goes_on_showing() {
+    let mut world = kitchen(&[], |_, _| running("")).await;
+    world.submit("Check my build");
+    world.wait("its own turn", |view| is_working(view, "first")).await;
+    let sent = world.threads.sent.lock().unwrap().len();
+    world.open();
+    world.wait("the work", |view| view.can_submit() && is_working(view, "first")).await;
+    world.answer(|_, _| done("It passed."));
+    world.wait("the answer", |view| last(view) == "It passed." && is_idle(view, "first")).await;
+    assert_eq!(world.threads.sent.lock().unwrap().len(), sent, "a bot in the middle of a turn needs no waking");
+}
+
+#[tokio::test]
+async fn a_new_conversation_shows_nothing_of_the_work_in_the_old_one() {
+    let world = kitchen(&[], checking(running(""))).await;
+    world.say("Ask Waffle").await;
+    world.act(switch("w"));
+    world.wait("the work", |view| name(view) == "Waffle" && is_working(view, "w")).await;
+    world.act(Act::NewConversation);
+    world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
+    world.answer(checking(done("It passed.")));
+    let view = world.wait("the end of it", |view| is_idle(view, "w")).await;
+    assert!(view.lines.is_empty(), "{:?}", texts(&view));
+}

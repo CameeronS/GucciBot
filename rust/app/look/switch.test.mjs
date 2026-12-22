@@ -301,7 +301,15 @@ function drive(steps, activity) {
       if (steps[1] === "round") {
         const task = await wait("#round-task");
         await search("Skill", "poteto");
-        return { task: task.value, editing: !!document.querySelector(".round-editor") };
+        const picked = task.value, opens = [];
+        for (const text of ["/", "Check /"]) {
+          task.focus();
+          task.select();
+          document.execCommand("insertText", false, text);
+          await settle();
+          opens.push(!!document.querySelector("#skills"));
+        }
+        return { task: picked, opens, editing: !!document.querySelector(".round-editor") };
       }
       if (steps[1] === "connections") {
         (await wait('button[aria-label="Bot settings"]')).click();
@@ -496,6 +504,144 @@ function drive(steps, activity) {
         await settle();
         return { ranked, last, first, accepted, command, restored: field.value, closed, sent: actions.includes("submit") };
       }
+      const write = async (text) => {
+        for (const letter of text) {
+          type(letter);
+          await new Promise((done) => setTimeout(done));
+        }
+      };
+      const menu = () => wait('#skills [aria-selected="true"]');
+      const isOpen = async () => {
+        await settle();
+        return !!document.querySelector("#skills");
+      };
+      // The text with its caret or selection.
+      const shown = () => {
+        const { value, selectionStart: from, selectionEnd: to } = field;
+        return `${value.slice(0, from)}|${from === to ? "" : `${value.slice(from, to)}|`}${value.slice(to)}`;
+      };
+      const show = (text) => {
+        const [before, chosen, after] = text.split("|");
+        field.select();
+        type(before + chosen + (after ?? ""));
+        field.setSelectionRange(before.length, before.length + (after == null ? 0 : chosen.length));
+      };
+      const removable = () => [...document.querySelectorAll(".mirror .remove-token")].map((button) => button.ariaLabel);
+      if (steps[0] === "sentence") {
+        await write(steps[1]);
+        await menu();
+        const offered = options();
+        await write("pot");
+        await settle();
+        const matches = options();
+        const accepted = press("Enter");
+        const closed = !await isOpen();
+        const picked = shown();
+        document.execCommand("undo");
+        await settle();
+        return { offered, matches, accepted, closed, picked, undone: field.value, sent: actions.includes("submit") };
+      }
+      if (steps[0] === "places") {
+        window.demo.skills.push({ name: "style", description: "Run lint checks" });
+        const picked = [];
+        for (const text of steps.slice(1)) {
+          show(text);
+          await write("/sty");
+          (await menu()).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          document.querySelector('#skills [aria-selected="true"]').click();
+          await settle();
+          picked.push(shown());
+        }
+        return { picked, isFocused: document.activeElement === field, sent: actions.includes("submit") };
+      }
+      if (steps[0] === "text") {
+        const seen = [];
+        for (const text of steps.slice(1)) {
+          field.select();
+          await write(text);
+          const open = await isOpen();
+          press("Enter");
+          seen.push({ text: field.value, open, sent: actions.splice(0).includes("submit") });
+        }
+        return seen;
+      }
+      if (steps[0] === "opening") {
+        const paste = (text) => {
+          field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+          field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+        };
+        await write("Please run ");
+        paste("/");
+        const pasted = await isOpen();
+        await write("pot/");
+        document.execCommand("delete");
+        const erased = await isOpen();
+        show("Please run |this| now");
+        await write("/");
+        await menu();
+        const replaced = shown();
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, keyCode: 229, bubbles: true, cancelable: true }));
+        await settle();
+        const composing = shown();
+        // What WebKit does when an input method is done with a word.
+        const end = (inputType, data, from) => {
+          field.setRangeText(data ?? "", from, field.selectionEnd, "end");
+          field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
+        };
+        end("deleteCompositionText", null, 11);
+        end("insertFromComposition", "/", 11);
+        await menu();
+        const composed = shown();
+        const dismissed = press("Escape") && !await isOpen();
+        await write("po");
+        const typedOn = await isOpen();
+        field.click();
+        await menu();
+        return { pasted, erased, replaced, composing, composed, dismissed, typedOn, text: shown(), sent: actions.includes("submit") };
+      }
+      if (steps[0] === "inline") {
+        window.demo.skills.push({ name: "style", description: "Run lint checks" }, { name: "lint-fix", description: "Fix them" });
+        const text = "/style first, not /unknown or a/style\n/style check /style, /style /poteto-mode Ty /lint-fix, end with @Chef";
+        const letters = () => {
+          const mirror = document.querySelector(".mirror"), start = mirror.getBoundingClientRect(), found = [];
+          const nodes = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
+          while (nodes.nextNode()) {
+            const range = document.createRange(), node = nodes.currentNode;
+            for (let i = 0; i < node.length; i++) {
+              range.setStart(node, i);
+              range.setEnd(node, i + 1);
+              const box = range.getBoundingClientRect();
+              if (node.data[i].trim()) found.push([node.data[i], box.left - start.left, box.top - start.top]);
+            }
+          }
+          return found;
+        };
+        // How far any letter is from its place in the text without chips, over many widths.
+        const place = field.parentElement, widths = Array.from({ length: 260 }, (_, i) => 130 + i);
+        const measure = () => widths.map((width) => {
+          place.style.width = `${width}px`;
+          return letters();
+        });
+        type(text);
+        field.setSelectionRange(1, 1);
+        await wait(".skill-token");
+        await settle();
+        const labels = removable(), drawn = measure(), skills = window.demo.skills;
+        window.demo.skills = [];
+        await wait(".mirror:not(:has(.skill-token))");
+        const plain = measure();
+        const off = Math.max(...drawn.flatMap((all, w) => all.map(([letter, x, y], i) =>
+          letter === plain[w][i][0] ? Math.max(Math.abs(x - plain[w][i][1]), Math.abs(y - plain[w][i][2])) : Infinity)));
+        place.style.width = "";
+        window.demo.skills = skills;
+        await wait(".skill-token");
+        await settle();
+        const button = document.querySelector('[aria-label="Remove /poteto-mode"]'), box = button.getBoundingClientRect();
+        const isOnTop = button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        button.click();
+        await settle();
+        return { labels, off, isOnTop, text: field.value, left: removable(), sent: actions.includes("submit") };
+      }
       type("/pot");
       await wait('#skills [aria-selected="true"]');
       if (steps[0] === "refresh") {
@@ -524,7 +670,19 @@ function drive(steps, activity) {
       type("check this");
       await settle();
       const label = () => field.parentElement.innerText.includes("Poteto Mode");
-      const picked = { accepted, command: field.value, chip: label(), sent: actions.includes("submit") };
+      // The field keeps room for the chip, so the text after it is where the field's own is.
+      const probe = document.createElement("div"), range = document.createRange();
+      Object.assign(probe.style, { position: "absolute", inset: 0, whiteSpace: "pre-wrap", textIndent: field.style.textIndent });
+      probe.textContent = field.value;
+      field.parentElement.append(probe);
+      const x = (node, at) => {
+        range.setStart(node, at);
+        range.setEnd(node, at + 1);
+        return range.getBoundingClientRect().left;
+      };
+      const isAligned = Math.abs(x(probe.firstChild, 13) - x(document.querySelector(".mirror > span:last-child").firstChild, 1)) < 1;
+      probe.remove();
+      const picked = { accepted, command: field.value, chip: label(), isAligned, sent: actions.includes("submit") };
       field.select();
       type("/poteto-mode");
       await settle();
@@ -671,6 +829,8 @@ function drive(steps, activity) {
       return {
         label: row?.innerText.trim(),
         sidebar: document.querySelector("nav .bot-activity")?.innerText.trim(),
+        header: document.querySelector(".picker .who small")?.innerText.trim(),
+        greeting: document.querySelector(".greeting .hint")?.innerText.trim(),
         moving: !!row?.querySelector(".face").getAnimations().length,
         sweep: !!row?.lastElementChild.getAnimations().length,
         icon: row?.querySelector("img")?.getAttribute("src"),
@@ -881,15 +1041,17 @@ before(async () => {
           live.current = live.bots[1].id;
           live.bots.forEach((bot, index) => { bot.icon = index + 1; });
         }
-        live.bots.find((bot) => bot.id === live.current).activity = open.live;
-        live.phase.is = "thinking";
-        live.currentStep = "Editing files";
+        const turn = open.done ? null : open.live, step = turn === "working" ? "Editing files" : null;
+        Object.assign(live.bots.find((bot) => bot.id === live.current), { activity: turn, turn, step });
+        if (!open.background) live.phase.is = "thinking";
+        else if (step) Object.assign(live, { mood: "thinking", status: step });
         live.canSteer = open.canSteer;
         live.draft.text = "Check the tests";
         live.lines.push({ id: 8, kind: { type: "activity", name: [
           { run: "r", id: "1", tool: "command", status: "failed" },
           { run: "r", id: "2", tool: "edit", status: "running" },
         ] } });
+        if (open.empty) live.lines = [];
       }
       if (open === "vault" || open?.team) {
         demo.view ??= structuredClone(view);
@@ -1044,9 +1206,9 @@ test("the composer adds a mention and skill around an existing draft without sen
     { text: "/poteto-mode Please ask @Chef ", sent: false });
 });
 
-test("a Round skill choice keeps the instructions and leaves the editor open", { skip }, async () => {
+test("a Round skill choice keeps the instructions, and only its start offers skills", { skip }, async () => {
   assert.deepEqual(await run({ open: { permissions: "roundEdit" }, steps: ["search", "round"] }),
-    { task: "/poteto-mode Check disk space", editing: true });
+    { task: "/poteto-mode Check disk space", opens: [true, false], editing: true });
 });
 
 test("the right profile panel toggles both bot-owned and shared skills without leaving chat", { skip }, async () => {
@@ -1107,7 +1269,7 @@ test("weekly requests complete the skill and project without submitting", { skip
 
 test("Tab completes a chat skill and typed commands show the same chip", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: [] }), {
-    picked: { accepted: true, command: "/poteto-mode check this", chip: true, sent: false },
+    picked: { accepted: true, command: "/poteto-mode check this", chip: true, isAligned: true, sent: false },
     typed: true, sent: true,
   });
 });
@@ -1124,6 +1286,50 @@ test("an open slash menu follows skill changes and keeps the highlighted name un
     afterAdd: { rows: ["/potion", "/poteto-mode"], selected: "/poteto-mode" },
     afterRemove: "/potion", command: "/poteto-mode check this", sent: false,
   });
+});
+
+test("a slash inside a sentence offers skills, and one pick puts the name there in one undoable step", { skip }, async () => {
+  const text = "I want you to create a bot called shipper inside the GucciBot team, his primary task is to run /";
+  assert.deepEqual(await run({ open: "skills", steps: ["sentence", text] }), {
+    offered: ["/poteto-mode"], matches: ["/poteto-mode"], accepted: true, closed: true,
+    picked: `${text}poteto-mode |`, undone: `${text}pot`, sent: false,
+  });
+});
+
+test("a skill clicked in the menu goes where the slash is and keeps the text around it", { skip }, async () => {
+  const cases = [
+    ["Run | now", "Run /style |now"],
+    ["One\ntwo |three", "One\ntwo /style |three"],
+    ["One |\ntwo", "One /style|\ntwo"],
+    ["Run |, then stop", "Run /style|, then stop"],
+    ["|Check it", "/style |Check it"],
+    ["Run /poteto-mode and |", "Run /poteto-mode and /style |"],
+    ["Run |this one| now", "Run /style |now"],
+  ];
+  assert.deepEqual(await run({ open: "skills", steps: ["places", ...cases.map(([before]) => before)] }),
+    { picked: cases.map(([, after]) => after), isFocused: true, sent: false });
+});
+
+test("links, paths and dates open no menu at their end and are sent as typed", { skip }, async () => {
+  const texts = ["See https://x.com/y", "Open /usr/bin", "a/b", "file.txt/other", "On 1/2", "Look in /tmp", "Either and/or", "Go to /pot/"];
+  assert.deepEqual(await run({ open: "skills", steps: ["text", ...texts] }), texts.map((text) => ({ text, open: false, sent: true })));
+});
+
+test("only a typed slash opens the menu inside a sentence, and Escape keeps it closed", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["opening"] }), {
+    pasted: false, erased: false, replaced: "Please run /| now", composing: "Please run /| now",
+    composed: "Please run /| now", dismissed: true, typedOn: false, text: "Please run /po| now", sent: false,
+  });
+});
+
+test("every skill in a message has a chip that removes only itself and moves no text", { skip }, async () => {
+  const { off, ...seen } = await run({ open: "skills", steps: ["inline"] });
+  assert.deepEqual(seen, {
+    labels: ["Remove /style", "Remove /style", "Remove /style", "Remove /style", "Remove /poteto-mode", "Remove /lint-fix", "Remove @Chef"],
+    isOnTop: true, text: "/style first, not /unknown or a/style\n/style check /style, /style Ty /lint-fix, end with @Chef",
+    left: ["Remove /style", "Remove /style", "Remove /style", "Remove /style", "Remove /lint-fix", "Remove @Chef"], sent: false,
+  });
+  assert.ok(off < 1, `A letter is ${off}px off`);
 });
 
 test("a permission can't be given before its command was in view", { skip }, async () => {
@@ -1265,6 +1471,22 @@ test("chat shows real outcomes, respects reduced motion and only offers supporte
   const waiting = await run({ open: { live: "waiting" }, steps: [".tool-activity button"] });
   assert.equal(waiting.label, undefined);
   assert.equal(waiting.sidebar, "Needs you");
+});
+
+test("a chat at rest shows the same work as the sidebar for a turn it didn't start", { skip }, async () => {
+  for (const reduced of [false, true]) {
+    const work = { working: ["Editing files", "Editing files"], typing: ["Typing…", "Typing"], speaking: ["Speaking…", "Speaking"] };
+    for (const [live, [label, sidebar]] of Object.entries(work)) {
+      const seen = await run({ open: { live, background: true }, reduced, steps: [".tool-activity button"] });
+      assert.deepEqual([seen.label, seen.sidebar, seen.moving, seen.sweep], [label, sidebar, !reduced, !reduced]);
+      assert.equal(seen.header, live === "working" ? "Editing files" : undefined);
+      assert.deepEqual([seen.chatAnimationsOutsideRow, seen.controls], [0, []]);
+    }
+  }
+  const idle = await run({ open: { live: "working", background: true, done: true }, steps: [".tool-activity button"] });
+  assert.deepEqual([idle.label, idle.sidebar, idle.header, idle.moving], [undefined, undefined, undefined, false]);
+  const empty = await run({ open: { live: "working", background: true, empty: true }, steps: [] });
+  assert.deepEqual([empty.greeting, empty.label], ["Editing files", undefined]);
 });
 
 test("the chat animates the selected bot's custom icon and keeps the sidebar separate", { skip }, async () => {
