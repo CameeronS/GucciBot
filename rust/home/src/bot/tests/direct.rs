@@ -334,6 +334,26 @@ async fn a_new_install_waits_until_there_is_something_to_choose() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn checking_again_outlasts_an_older_check() {
+    let mut world = new_install().await;
+    install(&world);
+    // The first look at Claude takes long and finds it signed out.
+    let slow = "if [ \"$1\" = auth ] && mkdir claude.slow 2> /dev/null; then sleep 2; echo '{\"loggedIn\": false}'; exit; fi\n";
+    let claude = CLAUDE.replace("$RECORDINGS", RECORDINGS).replacen("claude.log\n", &format!("claude.log\n{slow}"), 1);
+    let file = world.folder.path().join("claude");
+    write(file.clone(), claude);
+    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    world.open();
+    world.until("the first look", || world.folder.path().join("claude.slow").exists()).await;
+
+    world.act(Act::CheckAgents);
+    world.wait("Claude", |view| is_ready(view, Runner::Claude)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let view = world.view();
+    assert!(is_ready(&view, Runner::Claude), "{:?}", view.agents.providers);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_install_can_choose_t3_code_where_it_is_set_up() {
     let mut world = World::new(|_, _| done("T3 Code here.")).await;
     fs::remove_file(world.folder.path().join("support/settings.json")).unwrap();
