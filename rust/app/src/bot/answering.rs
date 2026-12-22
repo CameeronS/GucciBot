@@ -508,7 +508,8 @@ impl Bots {
         };
         let said = self.say(aloud, Some(message), || (), ask).await;
         self.remember_told_rules(&speaker.id, &brain);
-        let (outcome, delivered) = said?;
+        let (mut outcome, delivered) = said?;
+        outcome.orders = self.find_calendar(&speaker.id, outcome.orders);
         if speaker.continue_from.is_some() && local {
             self.edit(&speaker.id, |bot| bot.continue_from = None);
         }

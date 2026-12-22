@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{fmt, sync::LazyLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,33 @@ pub struct ThreadRef {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+}
+
+/// Where the user has mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Service {
+    Gmail,
+    /// Their calendar too.
+    Outlook,
+}
+
+impl Service {
+    pub const ALL: [Self; 2] = [Self::Gmail, Self::Outlook];
+
+    /// Who runs it.
+    pub fn company(self) -> &'static str {
+        match self {
+            Self::Gmail => "Google",
+            Self::Outlook => "Microsoft",
+        }
+    }
+}
+
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
 }
 
 /// Something the brain asks the app to do, written on a line of its own that is never read aloud.
@@ -58,12 +85,19 @@ pub enum Order {
     /// `(rule add TEXT)`, `(rule edit N: TEXT)`, `(rule remove N)`, `(rule on N)` or `(rule off N)`: change this bot's
     /// rules, once the user says yes to the app. See `rules::Proposal`.
     Rule(Change<usize>),
-    /// `(mail SEARCH)`: have the app look in the user's Gmail, and show them the answer. What they want to know, or have
-    /// written, comes after the line like a send's message. The bot never hears what was found.
-    Mail { search: String, ask: String },
+    /// `(mail SEARCH)` or `(outlook SEARCH)`: have the app look in the user's Gmail or Outlook, and show them the answer.
+    /// What they want to know, or have written, comes after the line like a send's message. The bot never hears what was
+    /// found.
+    Mail { service: Service, search: String, ask: String },
     /// `(email ADDRESS, ADDRESS)`: prepare an email, with "Subject: …" on the next line and then the text. Only the user's
-    /// click in the app sends it.
-    Email { to: Vec<String>, subject: String, body: String },
+    /// click in the app sends it. `(outlook email …)` and `(gmail email …)` pick where it goes out from.
+    Email { from: Option<Service>, to: Vec<String>, subject: String, body: String },
+    /// `(calendar DATE)` or `(calendar DATE to DATE)`: the same as `Mail`, for the user's calendar. The app says when it
+    /// can't read the dates.
+    Calendar { when: String, ask: String },
+    /// `(event START to END)`: prepare an event, with "Title: …", "Place: …" and "Guests: …" on the next lines and then the
+    /// notes. Only the user's click in the app adds it.
+    Event { when: String, title: String, place: String, guests: Vec<String>, notes: String },
     /// `(notion)`: have the app read or change the user's Notion. What they want comes after the line like a send's message.
     /// The bot never hears what was found, and the app asks the user before anything changes.
     Notion(String),
@@ -91,7 +125,8 @@ static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         r"|switch (?<switch>[^()\n]+)|job (?<job>[^()\n]+)|send (?<to>[^()\n]+)|voice (?<voice>[^()\n]+)",
         r"|delete (?<delete>[^()\n]+)|read (?<read>[^()\n]+)|speed (?<speed>[^()\n]+)",
         r"|tag(?<tag>(?: [^()\n]*)?)",
-        r"|mail (?<mail>[^()\n]+)|email (?<email>[^()\n]+)",
+        r"|mail (?<mail>[^()\n]+)|(?:(?<from>gmail|outlook) )?email (?<email>[^()\n]+)|outlook (?<outlook>[^()\n]+)",
+        r"|calendar (?<calendar>[^()\n]+)|event (?<event>[^()\n]+)",
         r"|(?<notion>notion):?",
         r"|save skill (?<skill>[^()\n]+)",
         r"|secret (?<secret>[^():\n]+)(?::(?<why>[^()\n]*))?|ask (?<ask>[^()\n]+)",
@@ -132,14 +167,20 @@ pub fn read(text: &str, is_final: bool) -> Reply {
                     }
                     break;
                 }
-                order @ (Order::Send { .. } | Order::Mail { .. } | Order::Email { .. } | Order::Notion(_)) => {
+                order @ (Order::Send { .. }
+                | Order::Mail { .. }
+                | Order::Email { .. }
+                | Order::Calendar { .. }
+                | Order::Event { .. }
+                | Order::Notion(_)) => {
                     reply.is_passing_on = true;
                     let start = next;
                     // A line of a message can begin this way too: "(mail me if you can't come)".
                     let is_order = |line: &str| match self::order(line) {
                         Some((Order::Rule(_) | Order::Notion(_), _)) => true,
-                        Some((Order::Mail { search, .. }, _)) => search.contains(':'),
+                        Some((Order::Mail { search, .. }, _)) => search.contains([':', '=', '<', '>']),
                         Some((Order::Email { to, .. }, _)) => to.iter().all(|to| to.contains('@')),
+                        Some((Order::Calendar { when, .. } | Order::Event { when, .. }, _)) => when.starts_with(char::is_numeric),
                         _ => false,
                     };
                     let is_next = |line: &&str| {
@@ -171,19 +212,58 @@ impl Order {
     fn with(self, words: String) -> Self {
         match self {
             Self::Send { to, .. } => Self::Send { to, message: words },
-            Self::Mail { search, .. } => Self::Mail { search, ask: words },
+            Self::Mail { service, search, .. } => Self::Mail { service, search, ask: words },
+            Self::Calendar { when, .. } => Self::Calendar { when, ask: words },
             Self::Notion(_) => Self::Notion(words),
-            Self::Email { to, .. } => {
+            Self::Email { from, to, .. } => {
                 let (first, rest) = words.split_once('\n').unwrap_or((&words, ""));
                 let (subject, body) = match first.split_once(':') {
                     Some((label, subject)) if label.trim().eq_ignore_ascii_case("subject") => (trim(subject), trim(rest)),
                     _ => ("", words.as_str()),
                 };
-                Self::Email { to, subject: subject.into(), body: body.into() }
+                Self::Email { from, to, subject: subject.into(), body: body.into() }
+            }
+            Self::Event { when, .. } => {
+                let (mut title, mut place, mut guests, mut rest) = (String::new(), String::new(), vec![], &*words);
+                while let Some((label, value)) = rest.split('\n').next().and_then(|line| line.split_once(':')) {
+                    match &*label.trim().to_ascii_lowercase() {
+                        "title" if title.is_empty() => title = trim(value).into(),
+                        "place" if place.is_empty() => place = trim(value).into(),
+                        "guests" if guests.is_empty() => guests = listed(value),
+                        _ => break,
+                    }
+                    rest = rest.split_once('\n').map_or("", |(_, rest)| rest);
+                }
+                Self::Event { when, title, place, guests, notes: trim(rest).into() }
             }
             order => order,
         }
     }
+
+    /// What asks the same of Notion, which has the calendar of a user without Outlook.
+    pub fn in_notion(self) -> Self {
+        match self {
+            Self::Calendar { when, ask } => {
+                let ask = if ask.is_empty() { "What's on it?" } else { &ask };
+                Self::Notion(format!("On my calendar, {when}: {ask}"))
+            }
+            Self::Event { when, title, place, guests, notes } => {
+                let mut ask = format!("Add an event to my calendar, {when}.\nTitle: {title}");
+                for (label, value) in [("Place", place), ("Guests", guests.join(", ")), ("Notes", notes)] {
+                    if !value.is_empty() {
+                        ask += &format!("\n{label}: {value}");
+                    }
+                }
+                Self::Notion(ask)
+            }
+            order => order,
+        }
+    }
+}
+
+/// What's between the commas.
+fn listed(text: &str) -> Vec<String> {
+    text.split(',').map(trim_spaces).filter(|it| !it.is_empty()).map(String::from).collect()
 }
 
 /// The order a line starts with, its message still empty, and what comes after it on the line.
@@ -235,10 +315,16 @@ fn order(line: &str) -> Option<(Order, &str)> {
     } else if let Some(name) = trimmed("read") {
         Order::Read(name)
     } else if let Some(search) = trimmed("mail") {
-        Order::Mail { search, ask: String::new() }
+        Order::Mail { service: Service::Gmail, search, ask: String::new() }
+    } else if let Some(search) = trimmed("outlook") {
+        Order::Mail { service: Service::Outlook, search, ask: String::new() }
     } else if let Some(to) = trimmed("email") {
-        let to = to.split(',').map(trim_spaces).filter(|to| !to.is_empty()).map(String::from).collect();
-        Order::Email { to, subject: String::new(), body: String::new() }
+        let from = part("from").map(|it| if it == "gmail" { Service::Gmail } else { Service::Outlook });
+        Order::Email { from, to: listed(&to), subject: String::new(), body: String::new() }
+    } else if let Some(when) = trimmed("calendar") {
+        Order::Calendar { when, ask: String::new() }
+    } else if let Some(when) = trimmed("event") {
+        Order::Event { when, title: String::new(), place: String::new(), guests: vec![], notes: String::new() }
     } else if part("notion").is_some() {
         Order::Notion(String::new())
     } else if let Some(name) = trimmed("skill") {

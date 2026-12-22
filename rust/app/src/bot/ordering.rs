@@ -10,7 +10,7 @@ use guccibot_core::{
     Error, Result,
     brain::{Brain, Ending, Heard, Input, Kind, NOT_FOR_ME, Outcome},
     deletion::Deletion,
-    orders::Order,
+    orders::{Order, Service},
     overview::Contact,
     roster::Profile,
     rules::Proposal,
@@ -29,6 +29,18 @@ const CHATTY: &str = "We've gone back and forth a lot, so I'll stop here unless 
 const WHEN_ASKED: &str = "Don't try it again unless the user asks.";
 const MAY_HAVE_ARRIVED: &str = "It may have arrived all the same, so don't send it again unless the user agrees.";
 
+/// The line of an order about mail or the calendar, and what it has the app do.
+pub(super) fn errand(order: &Order) -> Option<(String, String)> {
+    Some(match order {
+        Order::Mail { service: Service::Gmail, search, .. } => (format!("(mail {search})"), "look in Gmail".into()),
+        Order::Mail { service: Service::Outlook, search, .. } => (format!("(outlook {search})"), "look in Outlook".into()),
+        Order::Calendar { when, .. } => (format!("(calendar {when})"), "look at the calendar".into()),
+        Order::Email { to, .. } => (format!("(email {})", to.join(", ")), "prepare an email".into()),
+        Order::Event { when, .. } => (format!("(event {when})"), "prepare an event".into()),
+        _ => return None,
+    })
+}
+
 /// An order that couldn't be carried out, until the bot that wrote it hears why.
 pub struct Undelivered {
     pub to: String,
@@ -38,6 +50,11 @@ pub struct Undelivered {
 }
 
 impl Bots {
+    /// Has Notion do what's about the calendar when this bot can't use the one in Outlook.
+    pub(super) fn find_calendar(&self, bot: &str, orders: Vec<Order>) -> Vec<Order> {
+        if self.has_calendar(bot) { orders } else { orders.into_iter().map(Order::in_notion).collect() }
+    }
+
     /// A delivery already under way finishes even if the user interrupts or switches bots. Its confirmation must
     /// not change the new conversation or make a sound in it. `began` is when the turn did that the orders are from.
     pub(super) fn carry_out(
@@ -47,6 +64,7 @@ impl Bots {
         let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
         // The turn may also give it another name, but this is the one that started the threads.
         let name = self.now().view.roster.get(&speaker).map(|bot| bot.name.clone());
+        let orders = self.find_calendar(&speaker, orders);
         async move {
             if brain.is_signed_out() {
                 this.sign_out();
@@ -339,14 +357,10 @@ impl Bots {
                         "couldn’t use Notion",
                         Some("Only on a direct request."),
                     ),
-                    Order::Mail { search, ask } => {
-                        if let Err(reason) = this.look_in_mail(&speaker, search.clone(), ask) {
-                            refuse(&format!("(mail {search})"), reason, "couldn't look in your mail", None);
-                        }
-                    }
-                    Order::Email { to, subject, body } => {
-                        if let Err(reason) = this.prepare_mail(&speaker, &to, &subject, &body) {
-                            refuse(&format!("(email {})", to.join(", ")), reason, "couldn't prepare that email", None);
+                    order @ (Order::Mail { .. } | Order::Email { .. } | Order::Calendar { .. } | Order::Event { .. }) => {
+                        let (line, what) = errand(&order).unwrap_or_default();
+                        if let Err(reason) = this.carry_out_mail(&speaker, order) {
+                            refuse(&line, &reason, &format!("couldn't {what}"), None);
                         }
                     }
                     Order::Read(name) => {
@@ -528,7 +542,7 @@ impl Bots {
             }
             let mut questions = vec![];
             // Say what it wanted done, so the bot that asked can offer it to the user.
-            for order in outcome.orders {
+            for order in self.find_calendar(&receiver.id, outcome.orders) {
                 match order {
                     Order::Tell(thread, words) => wanted.push(format!("to pass on to thread {}: “{words}”", thread.id)),
                     Order::Send { to, message } => {
@@ -557,19 +571,18 @@ impl Bots {
                     Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
                     // All these can do is show the user a card.
                     Order::Notion(_) => held_back.push("Only the user can ask about Notion.".into()),
-                    Order::Mail { search, ask } => held_back.push(match self.look_in_mail(&receiver.id, search, ask) {
-                        Ok(()) => {
-                            format!("It had the app look in Gmail. The answer is only for the user, in {}'s chat.", receiver.name)
-                        }
-                        Err(why) => format!("It couldn't have the app look in Gmail. {why}"),
-                    }),
-                    Order::Email { to, subject, body } => {
-                        held_back.push(match self.prepare_mail(&receiver.id, &to, &subject, &body) {
-                            Ok(()) => {
-                                format!("It prepared an email, which only the user can send, in {}'s chat.", receiver.name)
-                            }
-                            Err(why) => format!("It couldn't prepare an email. {why}"),
-                        })
+                    order @ (Order::Mail { .. } | Order::Email { .. } | Order::Calendar { .. } | Order::Event { .. }) => {
+                        let (_, what) = errand(&order).unwrap_or_default();
+                        let place = match &order {
+                            Order::Email { .. } => "It prepared an email, which only the user can send",
+                            Order::Event { .. } => "It prepared an event, which only the user can add",
+                            _ => &*format!("It had the app {what}. The answer is only for the user"),
+                        };
+                        let place = format!("{place}, in {}'s chat.", receiver.name);
+                        held_back.push(match self.carry_out_mail(&receiver.id, order) {
+                            Ok(_) => place,
+                            Err(why) => format!("It couldn't {what}. {why}"),
+                        });
                     }
                     Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
                     Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
@@ -669,11 +682,11 @@ impl Bots {
 
 #[cfg(not(feature = "direct"))]
 impl Bots {
-    fn look_in_mail(&self, _: &str, _: String, _: String) -> std::result::Result<(), &'static str> {
-        Err("This version of GucciBot can't use Gmail.")
+    fn has_calendar(&self, _: &str) -> bool {
+        false
     }
 
-    fn prepare_mail(&self, _: &str, _: &[String], _: &str, _: &str) -> std::result::Result<(), &'static str> {
-        Err("This version of GucciBot can't use Gmail.")
+    fn carry_out_mail(&self, _: &str, _: Order) -> std::result::Result<&'static str, String> {
+        Err("This version of GucciBot can't use the user's mail.".into())
     }
 }

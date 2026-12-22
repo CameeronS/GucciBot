@@ -176,10 +176,12 @@ struct Setup {
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
-    google: crate::gmail::Google,
-    /// Where the Gmail sign-in is kept.
+    google: crate::mail::gmail::Google,
     #[cfg(feature = "direct")]
-    gmail: Arc<dyn crate::vault::Vault>,
+    microsoft: crate::mail::outlook::Microsoft,
+    /// Where the sign-ins to mail are kept.
+    #[cfg(feature = "direct")]
+    drawers: crate::mail::Both<crate::mail::Drawer>,
     connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
@@ -244,9 +246,11 @@ impl Bot {
             #[cfg(feature = "direct")]
             notion: crate::notion::Place::real(),
             #[cfg(feature = "direct")]
-            google: crate::gmail::Google::real(),
+            google: crate::mail::gmail::Google::real(),
             #[cfg(feature = "direct")]
-            gmail: Arc::new(mail::vault()),
+            microsoft: crate::mail::outlook::Microsoft::real(),
+            #[cfg(feature = "direct")]
+            drawers: mail::drawers(),
             connect: |_, credential| credential.connection(),
             senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
             hotkey,
@@ -322,7 +326,7 @@ impl Bot {
             #[cfg(feature = "direct")]
             state.restore(saved.direct.unwrap_or_default());
             #[cfg(feature = "direct")]
-            state.restore_mail(saved.gmail.unwrap_or_default());
+            state.restore_mail(saved.gmail.unwrap_or_default(), saved.outlook.unwrap_or_default(), &setup.microsoft);
             let current = state.view.roster.current().clone();
             state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
@@ -511,7 +515,7 @@ struct State {
     #[cfg(feature = "direct")]
     policy: Arc<Mutex<permissions::Policy>>,
     #[cfg(feature = "direct")]
-    mailbox: mail::Mailbox,
+    mailboxes: crate::mail::Both<mail::Mailbox>,
     /// What other versions of GucciBot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     skills: skills::Library,
@@ -605,7 +609,7 @@ impl State {
             #[cfg(feature = "direct")]
             policy: Arc::default(),
             #[cfg(feature = "direct")]
-            mailbox: Default::default(),
+            mailboxes: Default::default(),
             others_settings: Default::default(),
             skills: Default::default(),
             models: vec![],
@@ -1158,7 +1162,9 @@ impl Bots {
                 #[cfg(feature = "direct")]
                 computer: Some(state.view.agents.computer),
                 #[cfg(feature = "direct")]
-                gmail: Some(state.saved_mail()),
+                gmail: Some(state.mailboxes.gmail.saved()),
+                #[cfg(feature = "direct")]
+                outlook: Some(state.mailboxes.outlook.saved()),
                 rest: state.others_settings.clone(),
             }
         };
@@ -1567,17 +1573,27 @@ impl Bots {
                 self.save();
             }
             #[cfg(feature = "direct")]
-            Act::CancelGmail => self.cancel_gmail(),
+            Act::ConnectOutlook { client, access } => self.connect_outlook(client.as_deref(), access),
             #[cfg(feature = "direct")]
-            Act::DisconnectGmail => self.disconnect_gmail(),
+            Act::ReconnectMail { service } => self.reconnect_mail(service),
             #[cfg(feature = "direct")]
-            Act::WatchMail { what } => self.watch_mail(what),
+            Act::CancelMail { service } => self.cancel_mail(service),
             #[cfg(feature = "direct")]
-            Act::UnwatchMail { what } => self.unwatch_mail(&what),
+            Act::DisconnectMail { service } => self.disconnect_mail(service),
+            #[cfg(feature = "direct")]
+            Act::ChooseMailAccess { service, access } => self.choose_mail_access(service, access),
+            #[cfg(feature = "direct")]
+            Act::LetBotUseMail { service, bot, on } => self.let_bot_use_mail(service, bot, on),
+            #[cfg(feature = "direct")]
+            Act::WatchMail { service, what } => self.watch_mail(service, what),
+            #[cfg(feature = "direct")]
+            Act::UnwatchMail { service, what } => self.unwatch_mail(service, &what),
             #[cfg(feature = "direct")]
             Act::DecideNotion { id, approve } => self.decide_notion(&id, approve),
             #[cfg(feature = "direct")]
             Act::SendMail { id } => self.send_mail(&id),
+            #[cfg(feature = "direct")]
+            Act::AddEvent { id } => self.add_event(&id),
             #[cfg(feature = "direct")]
             Act::DismissMail { id } => self.dismiss_mail(&id),
             #[cfg(feature = "direct")]

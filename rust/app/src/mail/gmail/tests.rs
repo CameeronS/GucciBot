@@ -49,10 +49,10 @@ async fn the_browser_signs_in_and_the_account_survives_a_restart() {
     let saved = account.saved();
     assert!(saved.len() <= 2560, "too long for Windows");
     assert!(!String::from_utf8_lossy(&saved).contains("access"));
-    let restored = Account::restore(fake.google(), &saved).unwrap();
+    let restored = Account::restore(Uuid::new_v4(), fake.google(), &saved).unwrap();
     assert_eq!(restored.email(), EMAIL);
     assert!(restored.search("", 5).await.unwrap().is_empty());
-    assert!(Account::restore(fake.google(), b"{}").is_none());
+    assert!(Account::restore(Uuid::new_v4(), fake.google(), b"{}").is_none());
 
     restored.revoke().await.unwrap();
     assert_eq!(fake.revoked().len(), 1);
@@ -392,7 +392,7 @@ async fn a_letter_goes_out_at_most_once_whatever_google_answers() {
     let no_token = Google { token: nowhere.clone(), ..fake.google() };
     let no_mail = Google { mail: nowhere, ..fake.google() };
     for google in [no_token, no_mail] {
-        let offline = Account::restore(google, &account.saved()).unwrap();
+        let offline = Account::restore(Uuid::new_v4(), google, &account.saved()).unwrap();
         assert_eq!(offline.send(&draft).await, Err(Trouble::Unreachable));
     }
     assert_eq!(fake.sent().len(), before + 1);

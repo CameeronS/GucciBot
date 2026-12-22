@@ -210,6 +210,12 @@ impl Fake {
         mailbox.access = None;
     }
 
+    /// Lets the user sign in after that.
+    #[cfg(unix)]
+    pub fn sign_in_again(&self) {
+        self.mailbox().signed_out = false;
+    }
+
     /// Stops taking the access token before its time.
     pub fn expire(&self) {
         self.mailbox().access = None;
@@ -400,28 +406,34 @@ async fn send(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> 
     }
 }
 
-/// Reads a letter the way a mail program does.
 fn opened(message: &Value) -> Sent {
     let raw = String::from_utf8(URL_SAFE.decode(message["raw"].as_str().unwrap()).unwrap()).unwrap();
-    let (head, body) = raw.split_once("\r\n\r\n").unwrap();
-    let headers: HashMap<String, String> = head
-        .replace("\r\n ", " ")
-        .split("\r\n")
-        .map(|line| line.split_once(": ").unwrap())
-        .map(|(name, value)| (name.into(), value.into()))
-        .collect();
-    let word = |word: &str| match word.strip_prefix("=?UTF-8?B?").and_then(|it| it.strip_suffix("?=")) {
-        Some(coded) => (true, String::from_utf8(STANDARD.decode(coded).unwrap()).unwrap()),
-        None => (false, word.to_owned()),
-    };
-    let words: Vec<_> = headers["Subject"].split(' ').map(word).collect();
-    let subject = words.iter().map(|(_, text)| &**text).collect::<Vec<_>>().join(if words[0].0 { "" } else { " " });
-    Sent {
-        to: headers["To"].split(", ").map(String::from).collect(),
-        subject,
-        body: String::from_utf8(STANDARD.decode(body.replace("\r\n", "")).unwrap()).unwrap().replace("\r\n", "\n"),
-        thread: message["threadId"].as_str().map(String::from),
-        headers,
-        raw,
+    Sent::read(raw, message["threadId"].as_str().map(String::from))
+}
+
+impl Sent {
+    /// Reads a letter the way a mail program does.
+    pub fn read(raw: String, thread: Option<String>) -> Self {
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        let headers: HashMap<String, String> = head
+            .replace("\r\n ", " ")
+            .split("\r\n")
+            .map(|line| line.split_once(": ").unwrap())
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        let word = |word: &str| match word.strip_prefix("=?UTF-8?B?").and_then(|it| it.strip_suffix("?=")) {
+            Some(coded) => (true, String::from_utf8(STANDARD.decode(coded).unwrap()).unwrap()),
+            None => (false, word.to_owned()),
+        };
+        let words: Vec<_> = headers["Subject"].split(' ').map(word).collect();
+        let subject = words.iter().map(|(_, text)| &**text).collect::<Vec<_>>().join(if words[0].0 { "" } else { " " });
+        Self {
+            to: headers["To"].split(", ").map(String::from).collect(),
+            subject,
+            body: String::from_utf8(STANDARD.decode(body.replace("\r\n", "")).unwrap()).unwrap().replace("\r\n", "\n"),
+            thread,
+            headers,
+            raw,
+        }
     }
 }
