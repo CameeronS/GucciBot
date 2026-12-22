@@ -273,8 +273,12 @@ impl Runner {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agents {
-    /// The user's choice.
+    /// The user's choice, or what was ready when the app first started.
     pub runner: Runner,
+    /// Nothing was ready yet, so the runner means nothing.
+    pub is_undecided: bool,
+    /// Whether the `t3` command is there.
+    pub has_t3_code: bool,
     pub switch_blocked: bool,
     /// Such as "Claude Code 2.1.352". Nothing while looking, or when there's a problem.
     pub found: Option<String>,

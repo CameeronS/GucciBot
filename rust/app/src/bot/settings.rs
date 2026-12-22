@@ -50,6 +50,7 @@ pub struct Settings {
     pub environments: Option<Vec<Environment>>,
     /// Optional custom Connect directory URL for pairing.
     pub connect_url: Option<String>,
+    /// None only on a new install. Older settings that say nothing of it have T3 Code run the bots.
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
     /// What bots may do on this computer without asking.
@@ -96,7 +97,7 @@ impl Settings {
             environments: take(&mut saved, "environments", &mut is_whole),
             connect_url: take(&mut saved, "connectUrl", &mut is_whole),
             #[cfg(feature = "direct")]
-            direct: take(&mut saved, "direct", &mut is_whole),
+            direct: Some(take(&mut saved, "direct", &mut is_whole).unwrap_or_default()),
             #[cfg(feature = "direct")]
             computer: take(&mut saved, "computer", &mut is_whole),
             #[cfg(feature = "direct")]
