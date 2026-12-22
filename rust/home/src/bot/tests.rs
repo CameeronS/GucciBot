@@ -96,6 +96,8 @@ struct Threads {
     /// What the next read of this thread finds only arrives once `is_late` is off again.
     late: Mutex<Option<String>>,
     is_late: AtomicBool,
+    /// Listing threads waits until this is off again.
+    is_list_held: AtomicBool,
     /// Archiving these threads waits until they're taken out.
     held_archive: Mutex<Vec<String>>,
     /// T3 Code doesn't say when these threads were started.
@@ -226,6 +228,10 @@ impl Threads {
                 }
             }
             "t3_thread_list" => {
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                while self.is_list_held.load(SeqCst) && std::time::Instant::now() < until {
+                    tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
+                }
                 let mut threads =
                     vec![json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
                     "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"})];
@@ -373,6 +379,7 @@ impl World {
             held: Mutex::default(),
             late: Mutex::default(),
             is_late: false.into(),
+            is_list_held: false.into(),
             held_archive: Mutex::default(),
             undated: Mutex::default(),
             started: Mutex::default(),
