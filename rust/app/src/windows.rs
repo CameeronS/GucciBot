@@ -323,6 +323,9 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             } else if cfg!(windows) && !view.shows_in_tray {
                 // Nothing would be left on the screen to open or quit it with. A Mac has the Dock.
                 journal::closing("the user closed its window, and it has no tray icon");
+                #[cfg(feature = "direct")]
+                app.state::<Bot>().quit();
+                #[cfg(not(feature = "direct"))]
                 app.exit(0)
             } else {
                 hide_bar(app)

@@ -128,10 +128,11 @@ The small x hides the bar, also during a call, which goes on. It's back the next
 
 ## Run bots with Claude Code or Codex
 
-On a new install, your bots run straight on the Claude Code or Codex on this computer, whichever is ready first. If you
-had GucciBot before, they stay where they were. **Settings → Run bots with** changes it, also to T3 Code.
+On a new install, GucciBot asks what should run your bots and which model to start with. If you had GucciBot before, they
+stay where they were. **Settings → Run bots with** changes it, also to T3 Code.
 
-- Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
+- Install Claude Code or Codex first. If you aren't signed in, press **Sign in** and finish in your browser. Claude Code or
+  Codex keeps the sign-in, and GucciBot never reads it. If the browser doesn't open, **Browser didn't open?** has the link.
 - T3 Code is optional. [Connect it](#make-it-fast) to let your bots start, follow and answer threads there. Without it, a
   bot does the work itself, coding too.
 - When a command needs your OK, review the exact request and click **Deny** or **Allow once**.

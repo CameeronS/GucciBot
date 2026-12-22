@@ -63,6 +63,30 @@ pub(super) fn complaint(output: &Output) -> Option<String> {
     said.lines().rev().map(str::trim).find(|line| !line.is_empty()).map(String::from)
 }
 
+/// A running program that ends with everything it started when this is dropped. A command from npm is a `.cmd` on Windows,
+/// and ending that alone leaves the program behind it running.
+pub(super) struct Whole(pub Child);
+
+impl Whole {
+    pub fn start(mut command: Command) -> Option<Self> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.kill_on_drop(cfg!(not(windows))).spawn().ok().map(Self)
+    }
+}
+
+impl Drop for Whole {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(process) = self.0.id() {
+            use std::os::windows::process::CommandExt;
+            let mut end = std::process::Command::new("taskkill");
+            end.args(["/T", "/F", "/PID", &process.to_string()]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            // It takes a moment, which nobody has to wait for.
+            _ = end.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        }
+    }
+}
+
 /// A running command-line tool that speaks in lines of JSON. Dropping it ends the tool.
 pub(super) struct Program {
     child: Child,
@@ -138,7 +162,7 @@ async fn write(mut stdin: ChildStdin, mut lines: UnboundedReceiver<Value>) {
 }
 
 /// Reads everything, or the program would hang once the pipe is full, and keeps the end.
-async fn last_words(mut stderr: ChildStderr) -> String {
+pub(super) async fn last_words(mut stderr: ChildStderr) -> String {
     let (mut kept, mut more) = (vec![], [0; 4096]);
     while let Ok(count @ 1..) = stderr.read(&mut more).await {
         kept.extend_from_slice(&more[..count]);

@@ -5,6 +5,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command as Invocation,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::timeout,
@@ -12,8 +13,8 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools,
-    program::{Program, complaint, run_once},
+    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, SignIn, Tool, Tools,
+    program::{Program, Whole, complaint, last_words, run_once},
 };
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
 
@@ -147,7 +148,7 @@ impl Agent for Claude {
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async {
             if !self.is_signed_in().await? {
-                return Err(Error::new("Claude Code isn't signed in. Sign in with it in a terminal, then try again."));
+                return Err(Error::NotSignedIn(NAME));
             }
             let mut program = self.conversation();
             program.args(["--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence"]);
@@ -160,6 +161,45 @@ impl Agent for Claude {
             Ok(Found { name: format!("Claude Code {}", hello.claude_code_version), models })
         }
         .boxed()
+    }
+
+    fn sign_in(&self) -> Option<BoxFuture<'_, Result<SignIn>>> {
+        let sign_in = async {
+            let mut login = self.program();
+            login.args(["auth", "login", "--claudeai"]).current_dir(env::temp_dir());
+            let mut login = Whole::start(login).ok_or_else(failed)?;
+            let pipes = (login.0.stdin.take(), login.0.stdout.take(), login.0.stderr.take());
+            let (Some(mut stdin), Some(stdout), Some(stderr)) = pipes else { return Err(failed()) };
+            let (mut said, complaints) = (BufReader::new(stdout).lines(), tokio::spawn(last_words(stderr)));
+            let page = async {
+                while let Ok(Some(line)) = said.next_line().await {
+                    if let Some(page) = super::page(line.trim()) {
+                        return Some(page);
+                    }
+                }
+                None
+            };
+            let Some(page) = timeout(TIMEOUT, page).await.map_err(|_| too_slow())? else {
+                return Err(super::not_signed_in(NAME, &complaints.await.unwrap_or_default()));
+            };
+            let (codes, mut given) = unbounded_channel::<String>();
+            let claude = self.clone();
+            let done = async move {
+                loop {
+                    tokio::select! {
+                        said = said.next_line() => if !matches!(said, Ok(Some(_))) { break; },
+                        Some(code) = given.recv() => { _ = stdin.write_all(format!("{code}\n").as_bytes()).await; }
+                    }
+                }
+                _ = login.0.wait().await;
+                match claude.is_signed_in().await? {
+                    true => Ok(()),
+                    false => Err(super::not_signed_in(NAME, &complaints.await.unwrap_or_default())),
+                }
+            };
+            Ok(SignIn { page, opens_itself: true, codes: Some(codes), done: done.boxed() })
+        };
+        Some(sign_in.boxed())
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {

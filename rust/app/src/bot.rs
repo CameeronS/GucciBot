@@ -502,6 +502,8 @@ struct State {
     direct: Option<Arc<guccibot_core::direct::threads::Direct>>,
     #[cfg(feature = "direct")]
     parked: direct::Parked,
+    #[cfg(feature = "direct")]
+    signing_in: BTreeMap<crate::view::Runner, direct::SigningIn>,
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
     kept: HashMap<String, Arc<guccibot_core::handoff::Kept>>,
@@ -603,6 +605,8 @@ impl State {
             #[cfg(feature = "direct")]
             parked: Default::default(),
             #[cfg(feature = "direct")]
+            signing_in: BTreeMap::new(),
+            #[cfg(feature = "direct")]
             kept: HashMap::new(),
             #[cfg(feature = "direct")]
             policy: Arc::default(),
@@ -678,14 +682,6 @@ impl State {
         false
     }
 
-    /// Whether this is a new install where nothing can run the bots so far.
-    fn is_undecided(&self) -> bool {
-        #[cfg(feature = "direct")]
-        return self.view.agents.is_undecided;
-        #[cfg(not(feature = "direct"))]
-        false
-    }
-
     /// What runs the bots' threads, once the app has found it.
     fn provider(&self) -> Option<Arc<dyn Provider>> {
         #[cfg(feature = "direct")]
@@ -741,10 +737,14 @@ impl State {
     }
 
     fn choose_model(&mut self, id: String) {
-        let shown = self.models.iter().filter(|model| !model.is_legacy || model.id() == id);
-        self.view.models =
-            shown.map(|it| Model { id: it.id(), name: it.name.clone(), provider: it.provider_name.clone() }).collect();
+        self.view.models = Self::offered(&self.models, &id);
         self.view.model = id;
+    }
+
+    /// The models for the user to choose from. Of the older ones only the one with this id.
+    fn offered(models: &[BrainModel], id: &str) -> Vec<Model> {
+        let shown = models.iter().filter(|model| !model.is_legacy || model.id() == id);
+        shown.map(|it| Model { id: it.id(), name: it.name.clone(), provider: it.provider_name.clone() }).collect()
     }
 
     fn model_for(&self, bot: &Profile) -> Option<BrainModel> {
@@ -951,6 +951,8 @@ impl Bots {
     // MARK: Starting
 
     fn load(self: &Rc<Self>) {
+        #[cfg(feature = "direct")]
+        self.stop_signing_in();
         self.change().view.phase = Phase::Loading("Starting up…".into());
         let this = self.clone();
         self.spawn(async move {
@@ -969,13 +971,16 @@ impl Bots {
         {
             self.change().view.agents.has_t3_code = client.is_installed();
             self.gather(client.clone());
+            if self.now().view.agents.is_undecided {
+                self.offer_providers();
+                return Ok(());
+            }
         }
-        let needs_agent = self.now().is_direct() || self.now().is_undecided();
-        let models = if needs_agent {
+        let models = if self.now().is_direct() {
             #[cfg(not(feature = "direct"))]
             unreachable!();
             #[cfg(feature = "direct")]
-            self.reach_agents(&client).await?
+            self.reach_agent().await?
         } else {
             found?;
             BrainModel::available(&self.setup.t3_home.join("caches"))
@@ -1526,7 +1531,18 @@ impl Bots {
             #[cfg(feature = "direct")]
             Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]
-            Act::CheckAgents => self.act(Act::TryAgain),
+            Act::CheckAgents => {
+                let is_choosing = self.now().view.phase == Phase::Choosing;
+                if is_choosing { self.offer_providers() } else { self.act(Act::TryAgain) }
+            }
+            #[cfg(feature = "direct")]
+            Act::StartWith { runner, model } => self.start_with(runner, model),
+            #[cfg(feature = "direct")]
+            Act::SignIn { runner } => self.sign_in_to(runner),
+            #[cfg(feature = "direct")]
+            Act::CancelSignIn { runner } => self.cancel_sign_in(runner),
+            #[cfg(feature = "direct")]
+            Act::GiveCode { runner, code } => self.give_code(runner, &code),
             #[cfg(feature = "direct")]
             Act::Decide { thread, request, answer } => self.decide(&thread, &request, answer),
             #[cfg(feature = "direct")]

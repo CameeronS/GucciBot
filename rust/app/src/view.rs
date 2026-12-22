@@ -28,6 +28,9 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 pub enum Phase {
     /// The app isn't ready, or the bot is starting over.
     Loading(String),
+    /// A new install, until the user has chosen what runs the bots.
+    #[cfg_attr(not(feature = "direct"), allow(dead_code))]
+    Choosing,
     /// Reading the current bot's chat. Everything else goes on as usual.
     Opening,
     Ready,
@@ -273,10 +276,12 @@ impl Runner {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agents {
-    /// The user's choice, or what was ready when the app first started.
+    /// The user's choice.
     pub runner: Runner,
-    /// Nothing was ready yet, so the runner means nothing.
+    /// They haven't chosen yet, so the runner means nothing.
     pub is_undecided: bool,
+    /// What they can choose from at the first start. Later only the runner, while they have to sign in to it.
+    pub providers: Vec<Provider>,
     /// Whether the `t3` command is there.
     pub has_t3_code: bool,
     pub switch_blocked: bool,
@@ -288,6 +293,56 @@ pub struct Agents {
     pub approvals: Vec<Approval>,
     /// What bots may do on this computer without asking.
     pub computer: Computer,
+}
+
+#[cfg(feature = "direct")]
+impl Agents {
+    pub fn standing(&self, runner: Runner) -> Option<&Standing> {
+        self.providers.iter().find(|it| it.runner == runner).map(|it| &it.standing)
+    }
+
+    pub fn stand(&mut self, runner: Runner, standing: Standing) {
+        self.providers.retain(|it| it.runner != runner);
+        self.providers.push(Provider { runner, standing });
+        self.providers.sort_by_key(|it| (it.runner == Runner::T3Code, it.runner));
+    }
+}
+
+/// Something that could run the bots.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Provider {
+    pub runner: Runner,
+    #[serde(flatten)]
+    pub standing: Standing,
+}
+
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Standing {
+    Checking,
+    Missing,
+    SignedOut {
+        /// Why the last sign-in didn't work.
+        problem: Option<String>,
+    },
+    SigningIn {
+        /// For when the browser didn't open. None until the agent has said it. It never goes in the journal.
+        page: Option<String>,
+        /// Whether the page can give the user a code for the agent.
+        takes_code: bool,
+    },
+    Ready {
+        /// Such as "Claude Code 2.1.352".
+        name: String,
+        models: Vec<Model>,
+        /// The id of the one to start with, unless the user picks another.
+        model: String,
+    },
+    Trouble {
+        problem: String,
+    },
 }
 
 #[cfg(feature = "direct")]
@@ -721,7 +776,7 @@ impl View {
     }
 
     pub fn is_usable(&self) -> bool {
-        !matches!(self.phase, Phase::Loading(_) | Phase::Broken(_))
+        !matches!(self.phase, Phase::Loading(_) | Phase::Choosing | Phase::Broken(_))
     }
 
     /// Whether the current bot's chat is there too.
@@ -768,6 +823,7 @@ impl View {
             Phase::Ready if self.has_microphone && self.has_hotkey => {
                 return format!("Hold {} to talk", crate::bot::joined(&self.shortcut));
             }
+            Phase::Choosing => "Choose a provider",
             Phase::Opening | Phase::Ready => "Ready to chat",
             Phase::Dictating => "Dictating…",
             Phase::Transcribing => "Transcribing…",
@@ -785,7 +841,7 @@ impl View {
 
     pub fn mood(&self) -> Mood {
         match self.seen_phase() {
-            Phase::Loading(_) | Phase::Broken(_) => Mood::Asleep,
+            Phase::Loading(_) | Phase::Choosing | Phase::Broken(_) => Mood::Asleep,
             _ if self.is_busy_elsewhere() => Mood::Thinking,
             Phase::Opening | Phase::Ready => Mood::Awake,
             Phase::Listening if self.is_muted => Mood::Awake,
@@ -1249,9 +1305,29 @@ pub enum Act {
     RunWith {
         runner: Runner,
     },
-    /// Looks again whether they can run that way.
+    /// Looks again whether they can run that way, or at the first start what could run them.
     #[cfg(feature = "direct")]
     CheckAgents,
+    /// What the user chose at the first start, and the model for the bot they start with.
+    #[cfg(feature = "direct")]
+    StartWith {
+        runner: Runner,
+        model: String,
+    },
+    #[cfg(feature = "direct")]
+    SignIn {
+        runner: Runner,
+    },
+    #[cfg(feature = "direct")]
+    CancelSignIn {
+        runner: Runner,
+    },
+    /// The code from the sign-in page.
+    #[cfg(feature = "direct")]
+    GiveCode {
+        runner: Runner,
+        code: String,
+    },
     /// The user's answer to what a bot asks for.
     #[cfg(feature = "direct")]
     Decide {
