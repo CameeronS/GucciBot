@@ -253,6 +253,18 @@ fn react(app: &AppHandle, change: Change) {
     });
 }
 
+/// macOS slows down the timers of an app without a window, and the bots' Rounds would start late. The computer can
+/// still go to sleep.
+#[cfg(target_os = "macos")]
+fn stay_on_time() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+    let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+    let activity =
+        NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, ns_string!("Bots work in the background"));
+    // It lasts until this is dropped, so until the app ends.
+    std::mem::forget(activity);
+}
+
 /// The sound that tells the user straight away that they were heard.
 fn play_heard() {
     #[cfg(target_os = "macos")]
@@ -423,7 +435,9 @@ fn main() {
             #[cfg(unix)]
             journal::heed_signals(app);
             #[cfg(target_os = "macos")]
-            journal::heed_quitting();
+            journal::heed_quitting(app);
+            #[cfg(target_os = "macos")]
+            stay_on_time();
             // Before anything reads a secret.
             vault::old_names::copy_over(&guccibot_core::place::support());
             let (to, system) = (app.clone(), app.clone());

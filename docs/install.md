@@ -8,7 +8,8 @@
 
 ## Mac
 
-Quit GucciBot if it's running, then paste this into Terminal. The same commands update it.
+If GucciBot is running, quit it from its menu bar icon, as Command-Q leaves the bots running. Then paste this into
+Terminal. The same commands update it.
 
 ```sh
 curl -fL -o /tmp/GucciBot-mac.zip https://github.com/CameeronS/GucciBot/releases/latest/download/GucciBot-mac.zip
@@ -78,7 +79,8 @@ anything, and never click, type or approve anything in my place: tell me what to
    If not, stop and tell me to install T3 Code from https://github.com/pingdotgg/t3code and set up a provider first.
 3. Find the newest release at https://api.github.com/repos/CameeronS/GucciBot/releases/latest: its version is
    `tag_name`, and its files are under `assets`. No GitHub account is needed. Tell me which version you'll install
-   and where, and wait for my OK. If GucciBot is running, ask me to quit it.
+   and where, and wait for my OK. If GucciBot is running, ask me to quit it: on a Mac
+   from its menu bar icon, as Command-Q leaves the bots running.
 4. In a new empty temporary folder, download it:
    - Mac: curl -fL -o GucciBot-mac.zip https://github.com/CameeronS/GucciBot/releases/latest/download/GucciBot-mac.zip
    - Windows (PowerShell): the asset whose name ends in `-setup.exe`, e.g.

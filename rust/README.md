@@ -329,7 +329,8 @@ In a bot's chat, open **Bot settings → Rounds → Add Round**. Choose a schedu
 
 GucciBot uses the local clock on the bot's home computer. If daylight saving time skips a clock time,
 GucciBot skips that run. If the time occurs twice, GucciBot runs only at the first occurrence.
-Keep the computer awake and GucciBot open. You can hide the window. **Run Now** works while
+Keep the computer awake and GucciBot running. You can hide the window, and on a Mac you can quit with Command-Q, which
+leaves the bots running. **Run Now** works while
 paused and keeps the schedule. **Settings → App** offers launch at login.
 
 ### Tasks and skills

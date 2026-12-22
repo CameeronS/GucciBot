@@ -34,6 +34,11 @@ In **Bot Profile**, edit the bot's skills, name, job, icon, brain and local voic
 them, such as API keys, and replaces or forgets them. See [the Vault](../rust/README.md#the-vault). Closing the window
 leaves GucciBot running.
 
+On a Mac, **Quit GucciBot** (Command-Q) also leaves the bots running, so Rounds and messages go on. It ends a call and
+takes GucciBot out of the Dock. Its icon stays in the menu bar, even with that option off. Open GucciBot again from
+there or from Applications. **Quit and Stop Bots** (Option-Command-Q, or in the menu bar icon's menu) ends everything.
+Logging out or shutting down does too.
+
 ## Schedule a bot task
 
 **Tasks can change or delete files unattended and use your provider plan.** Open **Rounds → Add Round →
