@@ -92,6 +92,21 @@ final class Files: NSObject, WKURLSchemeHandler {
         check("text being composed stays", await js("return f.value"), "run /s")
         text.insertText("/ship", replacementRange: anywhere); await pause(300); await key(48, "\t")
         check("and picks after it's done", await js("return f.value"), "run /ship-release ")
+        await clear(); await type("/release-check then"); await pause(500)
+        check("the leading chip", await js("return document.querySelector('.skill-chip')?.textContent.trim()"), "Release Check")
+        check("and the text after it is where the field's is", await js("""
+            const probe = document.createElement('div'), s = getComputedStyle(f), range = document.createRange();
+            Object.assign(probe.style, { position: 'absolute', inset: 0, whiteSpace: 'pre-wrap', textIndent: f.style.textIndent });
+            probe.textContent = f.value; f.parentElement.append(probe);
+            const x = (node, at) => { range.setStart(node, at); range.setEnd(node, at + 1); return range.getBoundingClientRect().left; };
+            const last = document.querySelector('.mirror > span:last-child').firstChild;
+            window.lead = [x(probe.firstChild, 15), x(last, 1), f.style.textIndent, s.font, s.textRendering]; probe.remove(); return Math.abs(lead[0] - lead[1]) <= 1;
+            """), "true")
+        print("leading chip", await js("return JSON.stringify(window.lead)"))
+        try await shot("leading")
+        await clear(); await type("Go /"); await pause(400)
+        check("the menu is at the caret", await js("const m = document.querySelector('.compose-suggestions').getBoundingClientRect(), b = f.getBoundingClientRect(); window.menuAt = m.left - b.left; return menuAt > 0 && menuAt < 40"), "true")
+        print("menu offset px", await js("return window.menuAt"))
         // Every letter of the drawn text against its place in the field's own wrapping, with and without chips.
         await clear()
         let long = "Please run /release-check and then /review-prs before you even think about /ship-release because the last time we skipped /release-check, it went badly and /lint-fix was red too"
@@ -105,7 +120,7 @@ final class Files: NSObject, WKURLSchemeHandler {
             const kept = mirror.innerHTML; mirror.textContent = f.value;
             const plain = widths.map((w) => { place.style.width = w + 'px'; return spots(); });
             const off = Math.max(...drawn.flatMap((all, w) => all.map(([x, y], i) => Math.max(Math.abs(x - plain[w][i][0]), Math.abs(y - plain[w][i][1])))));
-            place.style.width = ''; mirror.innerHTML = kept; window.off = off; return off < 1;
+            place.style.width = ''; mirror.innerHTML = kept; window.off = off; return off <= 1; // WebKit gives letters whole pixels.
             """), "true")
         print("worst offset px", await js("return window.off"))
     }
