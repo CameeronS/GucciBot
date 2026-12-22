@@ -135,7 +135,7 @@ enum SelfTest {
         var bot = Profile(id: "test-\(UUID().uuidString)", name: "GucciBot test", voice: Mouth.defaultVoice)
         bot.color = 3
         let folder = Look.folder(of: bot.id)
-        let saved = UserDefaults.standard.string(forKey: "group") ?? UserDefaults(suiteName: "dev.t3bot.app")?.string(forKey: "group")
+        let saved = UserDefaults.standard.string(forKey: "group") ?? UserDefaults(suiteName: "dev.guccibot.app")?.string(forKey: "group")
         let shelf = Shelf(connection, group: saved ?? UUID().uuidString.lowercased())
         try LeanWorkspace.prepare(folder)
         let brain = Brain(client: client, model: model, threadId: nil, title: bot.name, folder: folder)

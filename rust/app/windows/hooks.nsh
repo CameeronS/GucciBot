@@ -65,5 +65,8 @@ Var OldHasDesktopShortcut
   ${AndIf} $UpdateMode <> 1
     RmDir /r "$APPDATA\${PRODUCTNAME}"
     RmDir /r "$APPDATA\${OLD_PRODUCTNAME}"
+    ; The folders of the identifier the app had before.
+    RmDir /r "$APPDATA\dev.t3bot.app"
+    RmDir /r "$LOCALAPPDATA\dev.t3bot.app"
   ${EndIf}
 !macroend

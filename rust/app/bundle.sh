@@ -28,7 +28,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$program" "$app/Contents/MacOS/GucciBot"
 cp app/Info.plist "$app/Contents/Info.plist"
 set_to() { plutil -replace "$1" -string "$2" "$app/Contents/Info.plist"; }
-set_to CFBundleIdentifier dev.t3bot.app
+set_to CFBundleIdentifier dev.guccibot.app
 set_to CFBundleName GucciBot
 set_to CFBundleExecutable GucciBot
 set_to CFBundlePackageType APPL
@@ -49,6 +49,6 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
       ;;
   esac
 else
-  codesign --force --sign - --requirements '=designated => identifier "dev.t3bot.app"' "$app"
+  codesign --force --sign - --requirements '=designated => identifier "dev.guccibot.app"' "$app"
 fi
 echo "Built $app ($mode)"

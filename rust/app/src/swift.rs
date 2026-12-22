@@ -4,11 +4,17 @@
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, NSUserDefaults};
 
-/// The Swift app's identifier, which this app has too. It's from when the app was T3Bot and stays: macOS ties the
-/// microphone permission, the Keychain items and the login item to it.
-pub const DOMAIN: &str = "dev.t3bot.app";
+/// The app's identifier, the Swift app's too.
+pub const DOMAIN: &str = "dev.guccibot.app";
+/// The identifier from when the app was T3Bot, which settings may still be saved under.
+const OLD_DOMAIN: &str = "dev.t3bot.app";
 
 pub struct Saved(Retained<NSDictionary<NSString, AnyObject>>);
+
+/// What was saved under the app's identifier, or else under its old one.
+pub fn saved() -> Option<Saved> {
+    Saved::read(DOMAIN).or_else(|| Saved::read(OLD_DOMAIN))
+}
 
 impl Saved {
     /// Nothing when nothing was saved under this name.
@@ -45,7 +51,7 @@ impl Saved {
 
 /// Where the user left the call bar: its bottom left corner, the way AppKit counts from the bottom of the main screen.
 pub fn call_bar() -> Option<(f64, f64)> {
-    let spot = Saved::read(DOMAIN)?.text("callBarPosition")?;
+    let spot = saved()?.text("callBarPosition")?;
     let (x, y) = spot.trim_matches(['{', '}']).split_once(',')?;
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }

@@ -132,6 +132,12 @@ pub(crate) struct RoundSkill {
     description: String,
 }
 
+/// The ids of the bots saved in this folder, before any of them start.
+pub fn saved_ids(support: &std::path::Path) -> Vec<String> {
+    let roster = Settings::load(&support.join("settings.json")).bots;
+    roster.iter().flat_map(|it| it.bots()).map(|bot| bot.id.clone()).collect()
+}
+
 /// The same bots however often it's cloned. Nothing here waits, so it's safe to call from any window.
 #[derive(Clone)]
 pub struct Bot {
@@ -248,7 +254,7 @@ impl Bot {
             vault: crate::vault::BotVault::system(),
         };
         #[cfg(target_os = "macos")]
-        Settings::take_over(&setup.settings(), || crate::swift::Saved::read(crate::swift::DOMAIN));
+        Settings::take_over(&setup.settings(), crate::swift::saved);
         let bot = Self::open(setup, tell);
         if let Some(notice) = notice.map(String::from) {
             bot.run(|bots| bots.change().view.problem = Some(notice));

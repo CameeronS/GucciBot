@@ -3,6 +3,7 @@
 //! a page a value.
 
 pub(crate) mod https;
+pub(crate) mod old_names;
 
 use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use std::sync::Mutex;
@@ -73,7 +74,7 @@ pub struct BotVault {
 
 impl BotVault {
     pub fn system() -> Self {
-        Self::named("dev.t3bot.app.vault")
+        Self::named("dev.guccibot.app.vault")
     }
 
     /// A Vault of its own, for tests.

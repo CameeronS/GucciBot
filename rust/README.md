@@ -129,7 +129,7 @@ them as one. If the one chosen is missing, signed out or too different, the app 
 - With the user's next message after a switch, the bot hears what was said in its other conversations since it last did,
   up to 64 KB of it. In T3 Code that's at the end of the message, where its own chat shows it too. What T3 Code's part
   says is copied to `chats` in the app's folder, so it's there without T3 Code.
-- Changing runners keeps the active chat. [Chat History](../README.md#manage-a-bots-chats) starts a separate chat
+- Changing runners keeps the active chat. [Chat History](../docs/guide.md#manage-a-bots-chats) starts a separate chat
   for the same bot. GucciBot stores each archive and its optional continuity note together under `history`
   in the app's folder. These archives stay on this computer.
 - The same bots on every computer needs T3 Code's route.
@@ -295,9 +295,11 @@ again: no command gives one back.
   you trust with the credential and a response you're comfortable sharing with the bot and its provider.
 - The T3 Code runner has no Vault tools. GucciBot starts a fresh Codex session for older tool lists, keeping
   the bot's chat history.
-- Each secret is an item of its own: service `dev.t3bot.app.vault` and the name as account in the Keychain, and a
-  generic credential `dev.t3bot.app.vault/NAME` in Credential Manager. Links and destination approvals live in separate
+- Each secret is an item of its own: service `dev.guccibot.app.vault` and the name as account in the Keychain, and a
+  generic credential `dev.guccibot.app.vault/NAME` in Credential Manager. Links and destination approvals live in separate
   records in the same system store. Neither secrets nor approvals sync.
+- At startup the app copies what was saved under the old `dev.t3bot.app` names to these, once, and leaves the old
+  items where they are. That's `app/src/vault/old_names.rs`.
 - The log may say a secret was asked for, saved or used, by its name.
 
 What it doesn't do:
@@ -534,7 +536,7 @@ Changes and problems can be spoken during a call when the line is quiet.
 
 ## Gmail
 
-[Use Gmail](../README.md#use-gmail) has the setup. `app/src/gmail` talks to Google, with the scopes `gmail.readonly` and
+[Use Gmail](../docs/guide.md#use-gmail) has the setup. `app/src/gmail` talks to Google, with the scopes `gmail.readonly` and
 `gmail.send`, and `app/src/bot/mail.rs` decides what happens with the mail. Anyone can write to the user, so:
 
 - **Bots never get mail.** A bot orders a look with `(mail SEARCH)` and the question. The app searches, and a separate Claude
@@ -610,7 +612,7 @@ and no ticked "No visible change". It's a reminder: "Checks passed" doesn't incl
 `.github/workflows/build.yml` builds the Windows installer and the Mac app on GitHub. Merging into `main` releases
 nothing. Run it by hand from the Actions tab for a test build, or release with `scripts/release.sh [patch | minor |
 major | 1.2.3]`: it raises the version in `app/tauri.conf.json`, commits it on `main` and pushes it with a tag such
-as `v0.3.1`, which builds both and publishes them as a release. The install prompt in the top README downloads the
+as `v0.3.1`, which builds both and publishes them as a release. The install commands in [the installation guide](../docs/install.md) downloads the
 newest one. `--dry-run` shows what it would do. Agents have it as the `release-guccibot` skill, in `.agents/skills` for
 Codex and `.claude/skills` for Claude; keep the two `SKILL.md` files the same.
 
@@ -642,7 +644,7 @@ run `./app/installer.sh x86_64-pc-windows-gnullvm`; it ends up in `target/x86_64
 The installer needs no administrator. It puts the program in `%LOCALAPPDATA%\GucciBot`, adds it to the Start menu and to
 the apps Windows can uninstall, and installs WebView2 if the PC doesn't have it. The app keeps its bots, sign-in and
 speech models in `%APPDATA%\GucciBot` (`%APPDATA%\T3Bot` on a PC that had T3Bot), its window places in
-`%APPDATA%\dev.t3bot.app` and the pages' data in `%LOCALAPPDATA%\dev.t3bot.app`. Uninstalling leaves all three unless
+`%APPDATA%\dev.guccibot.app` and the pages' data in `%LOCALAPPDATA%\dev.guccibot.app`. Uninstalling leaves all three unless
 "Delete the application data" is ticked.
 
 Installing GucciBot on a PC with T3Bot runs T3Bot's uninstaller first, silently and without its data, and keeps
@@ -693,3 +695,22 @@ cargo test --release -p guccibot trial -- --ignored --nocapture --test-threads 1
 
 It says sentences, turns them back into words, and compares voices with clicks, coughs and noise. With
 `--features sherpa` a Mac also tries the ears for Windows.
+
+## The Swift app
+
+The first app, in `Sources`, still builds, but no release has it.
+
+```sh
+swift test
+./scripts/build-swift-app.sh
+build/GucciBot.app/Contents/MacOS/GucciBot --self-test "What's running right now?"
+```
+
+The self-test runs the whole loop with no microphone or sound, using a real T3 Code thread. Set
+`GUCCIBOT_MODEL=codex/gpt-6.1-terra` to try another brain, or add `--no-brain` to test only the speech parts.
+`--call` plays a whole hands-free call, with interruptions, over a pretend line, and `--call --bots` makes and
+switches bots in one. `--line` is the one test
+that uses the real microphone and speakers: it talks out loud and checks that it doesn't interrupt itself.
+`swift run GucciBot --snapshot some/folder` renders the chat, bot picker, settings and call bar in
+light and dark appearances without registering a hotkey or contacting T3 Code. Put an optional
+`image.png` or `icon.png` in the folder first to preview an attachment or custom bot icon.

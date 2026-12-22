@@ -84,7 +84,7 @@ pub fn start(app: &AppHandle) -> Arc<ElevenLabs> {
     let events = app.clone();
     let service = Arc::new(ElevenLabs {
         file: guccibot_core::place::support().join("elevenlabs.json"),
-        vault: Box::new(System { service: "dev.t3bot.app.elevenlabs".into(), account: "api-key", problem: STORE }),
+        vault: Box::new(System { service: "dev.guccibot.app.elevenlabs".into(), account: "api-key", problem: STORE }),
         writes: Mutex::new(()),
         current: Mutex::default(),
         notify: Box::new(move |status| _ = events.emit("elevenlabs", status)),
