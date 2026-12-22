@@ -96,6 +96,12 @@ function drive(steps, activity) {
       (await wait('nav button[aria-label="Settings"]')).click();
       return { sidebar, version: (await wait(".app-settings .value.selectable")).innerText };
     }
+    if (window.demo.name === "broken") {
+      const buttons = [...(await wait(".conversation")).querySelectorAll("button.push.large")].map((button) => button.innerText.trim());
+      (await wait('nav button[aria-label="Settings"]')).click();
+      const choice = await wait('select[aria-label="Run bots with"]');
+      return { buttons, chosen: choice.closest(".choice").firstChild.innerText.trim(), text: document.querySelector(".app-settings").innerText.replace(/\s+/g, " ") };
+    }
     if (steps?.[0] === "look") {
       const seen = async () => {
         await settle();
@@ -935,6 +941,13 @@ before(async () => {
           line(5, "news", view.bots[1].name, "A thread with the same name"),
         ] };
       }
+      if (open?.broken) {
+        demo.name = "broken";
+        demo.view = structuredClone(view);
+        demo.view.phase = { is: "broken", text: "Trouble" };
+        demo.view.isUsable = demo.view.isConnected = false;
+        Object.assign(demo.view.agents, open.broken);
+      }
       if (open === "importBot") {
         demo.name = "import-bot";
         demo.open = null;
@@ -991,7 +1004,7 @@ before(async () => {
       }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
-        <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks ? null : open, ...demo })}</script>
+        <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks || open?.broken ? null : open, ...demo })}</script>
         ${open === "importBot" ? `<script>(${pretendApp})()</script>` : ""}
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
@@ -1034,6 +1047,18 @@ test("profile searches by provider and voice, and Escape discards a pending choi
     { name: "chooseModel", data: { id: "codex/gpt-6.1-terra" } },
     { name: "chooseVoice", data: { name: "Zoey" } },
   ]);
+});
+
+test("T3 Code is only offered in place of an agent where it's installed", { skip }, async () => {
+  const claude = { runner: "claude", problem: "Trouble", hasT3Code: false };
+  const without = await run({ open: { broken: claude } });
+  assert.deepEqual([without.buttons, without.chosen], [["Try Again"], "Claude Code"]);
+  assert.match(without.text, /To let bots start threads, connect T3 Code\./);
+  assert.match(without.text, /T3 Code Connect… Optional\./);
+  assert.deepEqual((await run({ open: { broken: { ...claude, hasT3Code: true } } })).buttons, ["Use T3 Code", "Try Again"]);
+  const undecided = await run({ open: { broken: { isUndecided: true, hasT3Code: false } } });
+  assert.deepEqual([undecided.buttons, undecided.chosen], [["Try Again"], "Choose…"]);
+  assert.match(undecided.text, /T3 Code Connect… Optional/);
 });
 
 test("a new bot starts as its own artwork, and picking a color or a shape changes the pictures of all of them", { skip }, async () => {

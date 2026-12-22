@@ -320,7 +320,7 @@ impl Bot {
                 ..State::new(view)
             };
             #[cfg(feature = "direct")]
-            state.restore(saved.direct.unwrap_or_default());
+            state.restore(saved.direct.unwrap_or_else(direct::Saved::undecided));
             #[cfg(feature = "direct")]
             state.restore_mail(saved.gmail.unwrap_or_default());
             let current = state.view.roster.current().clone();
@@ -678,6 +678,14 @@ impl State {
         false
     }
 
+    /// Whether this is a new install where nothing can run the bots so far.
+    fn is_undecided(&self) -> bool {
+        #[cfg(feature = "direct")]
+        return self.view.agents.is_undecided;
+        #[cfg(not(feature = "direct"))]
+        false
+    }
+
     /// What runs the bots' threads, once the app has found it.
     fn provider(&self) -> Option<Arc<dyn Provider>> {
         #[cfg(feature = "direct")]
@@ -953,17 +961,23 @@ impl Bots {
     }
 
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
-        let mut client = T3Client::new(self.setup.t3.clone())?;
+        let found = T3Client::new(self.setup.t3.clone());
+        let mut client = found.clone().unwrap_or_else(|_| T3Client::absent());
         client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
         self.change().client = Some(client.clone());
         #[cfg(feature = "direct")]
-        self.gather(client);
-        let models = if self.now().is_direct() {
+        {
+            self.change().view.agents.has_t3_code = client.is_installed();
+            self.gather(client.clone());
+        }
+        let needs_agent = self.now().is_direct() || self.now().is_undecided();
+        let models = if needs_agent {
             #[cfg(not(feature = "direct"))]
             unreachable!();
             #[cfg(feature = "direct")]
-            self.reach_agents().await?
+            self.reach_agents(&client).await?
         } else {
+            found?;
             BrainModel::available(&self.setup.t3_home.join("caches"))
         };
         let (current, model) = {

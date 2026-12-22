@@ -450,6 +450,8 @@ pub fn shots() -> Vec<Shot> {
                 problem: problem.map(Into::into),
                 approvals,
                 computer: Computer::AskEveryTime,
+                is_undecided: false,
+                has_t3_code: true,
             },
             ..view
         };

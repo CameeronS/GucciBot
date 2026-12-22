@@ -77,7 +77,8 @@ impl Antigravity {
             return Err(Error::new("Set GUCCIBOT_ANTIGRAVITY to the absolute path of an executable Antigravity CLI."));
         }
         let account = if executable.is_none() { profile()? } else { None };
-        let binary = executable.or_else(|| account.as_ref().and_then(|_| managed()));
+        let binary =
+            executable.or_else(|| account.as_ref().and_then(|_| managed()).filter(|file| crate::client::is_executable(file)));
         let exe = find_program(binary, "GUCCIBOT_ANTIGRAVITY", &names, &own, &path)
             .ok_or_else(|| Error::new("Install Antigravity CLI or set up Antigravity in T3 Code, then reopen GucciBot."))?;
         Ok(Self { executable: exe, path, account })

@@ -305,6 +305,9 @@ struct World {
     keys: Arc<Mutex<(Option<String>, String)>>,
     second: Duration,
     sync_every: Duration,
+    /// Looks for the Antigravity on this computer, and not only for the test's own.
+    #[cfg(feature = "direct")]
+    has_real_gemini: bool,
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
@@ -387,6 +390,8 @@ impl World {
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
+            has_real_gemini: false,
+            #[cfg(feature = "direct")]
             notion: crate::notion::Place::fixture(),
             #[cfg(feature = "direct")]
             google: crate::gmail::Google::real(),
@@ -437,7 +442,7 @@ impl World {
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
             #[cfg(feature = "direct")]
-            antigravity: Some(folder("agy")).filter(|p| p.exists()),
+            antigravity: (!self.has_real_gemini).then(|| folder("agy")),
             #[cfg(feature = "direct")]
             notion: self.notion.clone(),
             #[cfg(feature = "direct")]

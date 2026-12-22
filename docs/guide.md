@@ -128,12 +128,12 @@ The small x hides the bar, also during a call, which goes on. It's back the next
 
 ## Run bots with Claude Code or Codex
 
-Your bots run in T3 Code unless you choose otherwise. In **Settings → Bots & computer**, **Run bots with** can run them
-straight on the Claude Code or Codex on this computer instead.
+On a new install, your bots run straight on the Claude Code or Codex on this computer, whichever is ready first. If you
+had GucciBot before, they stay where they were. **Settings → Run bots with** changes it, also to T3 Code.
 
 - Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
-- You still need T3 Code. Threads your bots start run there, and the bots need the
-  [direct connection](#make-it-fast) to see and start them.
+- T3 Code is optional. [Connect it](#make-it-fast) to let your bots start, follow and answer threads there. Without it, a
+  bot does the work itself, coding too.
 - When a command needs your OK, review the exact request and click **Deny** or **Allow once**.
   In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
   When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.
@@ -267,6 +267,10 @@ Import bundle…**. Imported Rounds start paused. See [the bundle format](bot-bu
 in **Bot settings → Bot Profile → Home environment**. This needs your own small server on Cloudflare and
 `guccibot-node` on the other machine, both set up from this repository. See [Connecting devices](connecting-devices.md).
 
+Without that, chats sync through T3 Code, once the computers are linked in it and GucciBot is connected to it on each. That
+only works for bots run with T3 Code. A new install may pick Claude Code or Codex, so on a new computer choose **T3 Code**
+under **Settings → Run bots with** to get those bots. Updating GucciBot doesn't change what an existing install uses.
+
 ## Read older messages
 
 Scroll to the top of a chat and choose **Load earlier**. The message you were reading stays in place.
@@ -283,7 +287,7 @@ Reading older messages leaves the agent's context and compaction alone.
 
 ## Make it fast
 
-For the fastest replies, press **Connect** in settings. On the page that opens, paste a sign-in code from
+This is for T3 Code. Press **Connect…** beside **T3 Code** in settings. On the page that opens, paste a sign-in code from
 `t3 auth pairing create --ttl 5m` and pick **Full access**, which GucciBot needs to message its own thread. It
 then talks to T3 Code directly instead of launching the `t3` command for every step, and checks all your
 linked machines while you're still talking. The approval lasts 30 days. You can remove it in T3 Code

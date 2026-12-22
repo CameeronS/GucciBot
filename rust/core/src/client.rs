@@ -110,7 +110,8 @@ pub struct Choice {
 /// Once the user has approved a direct connection, the calls every reply needs go that way instead.
 #[derive(Debug, Clone)]
 pub struct T3Client {
-    executable: PathBuf,
+    /// None on a computer without T3 Code.
+    executable: Option<PathBuf>,
     pub connection: Option<T3Connection>,
 }
 
@@ -119,8 +120,22 @@ impl T3Client {
     pub fn new(executable: Option<PathBuf>) -> Result<Self> {
         let own = [place::home().join(".t3").join("bin")];
         find_program(executable, "GUCCIBOT_T3", NAMES, &own, &env::var_os("PATH").unwrap_or_default())
-            .map(|executable| Self { executable, connection: None })
-            .ok_or_else(|| Error::new("I can't find the t3 command. Install it from T3 Code, then reopen GucciBot."))
+            .map(|executable| Self { executable: Some(executable), connection: None })
+            .ok_or_else(|| {
+                Error::new(
+                    "I can't find the t3 command. Install it from T3 Code, then reopen GucciBot. Or pick another agent under \
+                     Settings → Run bots with.",
+                )
+            })
+    }
+
+    /// For a computer without T3 Code. Only a connection reaches one from there.
+    pub fn absent() -> Self {
+        Self { executable: None, connection: None }
+    }
+
+    pub fn is_installed(&self) -> bool {
+        self.executable.is_some()
     }
 
     pub async fn add_project(&self, path: &str, title: &str) -> Result<()> {
@@ -213,7 +228,8 @@ impl T3Client {
 
     /// What the command prints. It finishes even when the caller no longer waits, so nothing is left half sent.
     async fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>> {
-        let mut command = Command::new(&self.executable);
+        let executable = self.executable.as_ref().ok_or_else(|| Error::new("T3 Code isn't installed on this computer."))?;
+        let mut command = Command::new(executable);
         command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -347,16 +363,18 @@ fn far_away() -> Error {
     Error::new("I need the direct connection to reach other machines. Press Connect in settings.")
 }
 
-/// The program given, the one in `variable`, or the first with one of `names` in `own`, the PATH or the usual folders.
+/// The program given and no other, or the one in `variable`, or the first with one of `names` in `own`, the PATH or the
+/// usual folders.
 pub(crate) fn find_program(
     given: Option<PathBuf>, variable: &str, names: &[&str], own: &[PathBuf], path: &OsStr,
 ) -> Option<PathBuf> {
+    if given.is_some() {
+        return given.filter(|file| is_executable(file));
+    }
     let folders = (own.iter().cloned())
         .chain(env::split_paths(path).filter(|folder| folder.is_absolute()))
         .chain(FOLDERS.iter().map(PathBuf::from));
-    given
-        .into_iter()
-        .chain(env::var_os(variable).map(PathBuf::from))
+    (env::var_os(variable).map(PathBuf::from).into_iter())
         .chain(folders.flat_map(|folder| names.iter().map(move |name| folder.join(name))))
         .find(|file| is_executable(file))
 }

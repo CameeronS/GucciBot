@@ -89,9 +89,14 @@ It's the `direct` feature, which is on by default, also in the releases. To rele
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
 **Settings → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
-T3 Code stays the default. GucciBot starts a local agent only after you select it. Each bot has a conversation with each of them, and the user sees
-them as one. If the one chosen is missing, signed out or too different, the app says so and offers
-**Use T3 Code**.
+A new install picks the first that's ready, in the order Claude Code, Codex, Antigravity, T3 Code, and saves it. If none is,
+it says what to install or sign in to, and looks again with **Try Again**. After that only the user changes it. Settings from
+before there was a choice mean T3 Code. Each bot has a conversation with each of them, and the user sees them as one. If the
+one chosen is missing, signed out or too different, the app says so and, where the `t3` command is there, offers **Use T3
+Code**.
+
+The `t3` command is only needed while T3 Code runs the bots. Without it and without a connection, a bot that reaches for T3
+Code's tools hears that it isn't set up and does the work itself.
 
 - For Gemini, sign in to Antigravity in T3 Code. GucciBot uses the single Antigravity ACP profile in
   `$T3CODE_HOME/userdata/providers/antigravity`. The default T3 Code folder is `~/.t3`. If there is no

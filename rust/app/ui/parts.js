@@ -32,7 +32,7 @@ export function ComputerChoice({ label, agents, computer, inherit, onChange }) {
     </${Choice}>
     <p class="computer-help">${computers[mode][1]}
       ${agents.runner === "antigravity" && " Antigravity controls its own tools. Requests it sends to GucciBot still need approval and Read-only blocks them."}
-      ${agents.runner === "t3Code" && " This applies to local runners. T3 Code handles its own permissions."}
+      ${agents.runner === "t3Code" && !agents.isUndecided && " This applies to local runners. T3 Code handles its own permissions."}
     </p>`;
 }
 

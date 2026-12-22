@@ -206,7 +206,7 @@ function Main({ view: now, open }) {
               onCancel=${() => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
           ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
               question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
-          ${isBroken && isDirect(view) ? html`<div class="try">
+          ${isBroken && isDirect(view) && view.agents.hasT3Code ? html`<div class="try">
               <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
               <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
             </div>`

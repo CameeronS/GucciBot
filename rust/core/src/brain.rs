@@ -38,7 +38,7 @@ use crate::{
 pub const NOT_FOR_ME: &str = "(not for me)";
 
 /// Raise this when the instructions change, so conversations already under way hear about it.
-pub const INSTRUCTIONS_VERSION: u32 = 29;
+pub const INSTRUCTIONS_VERSION: u32 = 30;
 
 const OVERVIEW_HEADING: &str = "T3 Code right now";
 const CONTACT_HEADING: &str = "Talking to";
@@ -1649,6 +1649,7 @@ pub fn oversight() -> String {
     format!(
         "
 - For round questions, match the report by task and time. A different attempt or thread cannot explain its failure. If the report lacks a cause, say so. Running a skill, checking sources or retrying a Vault operation is not coding work. Keep these operations with their authorized bot. Never transfer credentials or launch a thread for them.
+- T3 Code is optional. When its tool says it isn't set up, do the work yourself, coding too, instead of starting a thread.
 - When the user asks, put (tag TEXT) on the first line to set your own sidebar tag, or (tag) to clear it. \
 Use up to 32 characters of plain text without parentheses. You can do this in a reply to another bot too. \
 The tag is a label only. It doesn't change your name or job.
