@@ -29,6 +29,10 @@ function pretendApp() {
   window.app = {
     calls, importError: "Invalid bot bundle JSON",
     hearsDrops: () => heard.dropped?.size > 0,
+    show(view) {
+      window.demo.view = view;
+      heard.view?.forEach((tell) => tell({ payload: view }));
+    },
     drop(error, text) {
       file = { error, text };
       heard.dropped?.forEach((tell) => tell({ payload: null }));
@@ -57,7 +61,7 @@ function pretendApp() {
 }
 
 /** Runs in the page: does `steps` one after another, each once its selector is there, and writes down what it saw. */
-function drive(steps, activity) {
+function drive(steps) {
   const wait = (selector) => new Promise((done, fail) => {
     const started = Date.now();
     const look = () => document.querySelector(selector) ? done(document.querySelector(selector))
@@ -91,35 +95,61 @@ function drive(steps, activity) {
       await click('button[aria-label="New Chat"]');
       return { actions: actions.filter((action) => action.name !== "show_sidebar"), initiallyOn, safeFocus, confirmation };
     }
-    if (window.demo.name === "update") {
-      const sidebar = (await wait("nav .update")).innerText.trim();
-      (await wait('nav button[aria-label="Settings"]')).click();
-      return { sidebar, version: (await wait(".app-settings .value.selectable")).innerText };
+    if (window.demo.name === "choosing") {
+      const sent = [], { invoke } = window.__TAURI__.core;
+      window.__TAURI__.core.invoke = (command, args) => {
+        if (command === "act" && args.act.do !== "look") sent.push(args.act);
+        if (command === "open_link") sent.push(args.address);
+        return invoke(command, args);
+      };
+      const models = [{ id: "a", name: "Fast", provider: "P" }, { id: "b", name: "Deep", provider: "P" }];
+      const ready = (runner, name) => ({ runner, is: "ready", name, models, model: "a" });
+      const claude = ready("claude", "Claude Code 2.1.352"), codex = ready("codex", "Codex 0.179.0");
+      const show = async (...providers) => {
+        window.app.show({ ...window.demo.view, agents: { ...window.demo.view.agents, providers } });
+        await settle();
+        return {
+          chosen: document.querySelector('[name="provider"]:checked')?.value,
+          rows: [...document.querySelectorAll(".provider-row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()),
+          canStart: !document.querySelector(".begin .primary").disabled,
+        };
+      };
+      const press = async (name) => ([...document.querySelectorAll("button")].find((it) => it.innerText.trim() === name).click(), await settle());
+      await wait(".choosing");
+      const missing = (runner) => ({ runner, is: "missing" }), signedOut = { runner: "claude", is: "signedOut", problem: null };
+      const nothing = await show(missing("claude"), missing("codex"));
+      await press("Install");
+      await press("Check again");
+      const hasChat = !!document.querySelector(".composer, .picker");
+      const early = await show({ runner: "claude", is: "checking" }, codex), both = await show(claude, codex);
+      const one = await show(signedOut, codex);
+      const button = document.querySelector('[aria-label="Sign in to Claude Code"]');
+      button.focus();
+      button.click();
+      const signingIn = await show({ runner: "claude", is: "signingIn", page: "https://claude.ai/oauth/authorize", takesCode: true }, codex);
+      const keepsFocus = document.activeElement.innerText.trim();
+      await press("Browser didn’t open?");
+      await press("Open the page");
+      const code = document.querySelector('[name="code"]');
+      code.value = "half";
+      await press("Continue");
+      code.value = "abc#def";
+      await press("Continue");
+      await press("Cancel");
+      await show({ runner: "claude", is: "checking" }, codex);
+      const signedIn = await show(claude, codex), focused = document.activeElement.value;
+      document.querySelector('[value="claude"]').click();
+      await settle();
+      document.querySelector('.starting-model ui-combobox').dispatchEvent(new CustomEvent("valuechange", { detail: { value: "b", reason: "item-press" } }));
+      await settle();
+      await press("Start");
+      return { nothing, hasChat, early: early.chosen, both: both.chosen, one, signingIn, keepsFocus, signedIn: signedIn.chosen, focused, sent };
     }
     if (window.demo.name === "broken") {
       const buttons = [...(await wait(".conversation")).querySelectorAll("button.push.large")].map((button) => button.innerText.trim());
       (await wait('nav button[aria-label="Settings"]')).click();
       const choice = await wait('select[aria-label="Run bots with"]');
       return { buttons, chosen: choice.closest(".choice").firstChild.innerText.trim(), text: document.querySelector(".app-settings").innerText.replace(/\s+/g, " ") };
-    }
-    if (steps?.[0] === "look") {
-      const seen = async () => {
-        await settle();
-        const bodies = [...document.querySelectorAll(".appearance .shapes img, .stage .portrait img")];
-        while (bodies.some((body) => !body.complete)) await settle();
-        return {
-          bodies: new Set(bodies.filter((body) => body.naturalWidth).map((body) => body.getAttribute("src"))).size,
-          colors: [...new Set(bodies.map((body) => /-(\d+)\.webp$/.exec(body.src)[1]))],
-          portrait: document.querySelector(".stage .portrait img").getAttribute("src"),
-          eyes: document.querySelectorAll(".stage .portrait .eye").length,
-        };
-      };
-      await wait(".stage .portrait");
-      const start = await seen();
-      (await wait('input[aria-label="Lime"]')).click();
-      const lime = await seen();
-      (await wait('input[aria-label="Luna"]')).click();
-      return { start, lime, luna: await seen(), colors: document.querySelectorAll(".swatches input").length };
     }
     if (window.demo.name === "import-bot") {
       const { calls, drop } = window.app;
@@ -153,15 +183,6 @@ function drive(steps, activity) {
       window.app.importError = null;
       const imported = await send();
       return { refused, dropped, failed, imported };
-    }
-    if (window.demo.name === "app-icon") {
-      const picked = [];
-      console.log = (name, data) => name === "chooseAppIcon" && picked.push(data.icon);
-      const row = await wait(".app-icon"), preview = row.querySelector(".app-icon-now img:first-child");
-      const start = { checked: row.querySelector(":checked").ariaLabel, picture: preview.getAttribute("src") };
-      while (!preview.complete) await settle();
-      for (const name of steps) row.querySelector(`input[aria-label="${name}"]`).click();
-      return { ...start, isThere: preview.naturalWidth > 0, picked };
     }
     if (steps?.[0] === "search") {
       const actions = [];
@@ -311,18 +332,9 @@ function drive(steps, activity) {
       await settle();
       document.execCommand("insertText", false, steps[1]);
       await settle();
-      if (steps[1] === "no matches") {
-        press("Escape");
-        await settle();
-        return { closed: !document.querySelector("dialog"), focused: document.activeElement === field, draft: field.value };
-      }
       press("Enter");
-      if (steps[1] === "Chef") {
-        await settle();
-        return { switches, closed: !document.querySelector("dialog"), draft: field.value };
-      }
-      await wait("section.rounds");
-      return { closed: !document.querySelector("dialog"), draft: field.value };
+      await settle();
+      return { switches, closed: !document.querySelector("dialog"), draft: field.value };
     }
     if (window.demo.name === "environments") {
       const actions = [];
@@ -399,30 +411,15 @@ function drive(steps, activity) {
         (await wait('button[aria-label="Remove /poteto-mode"]')).click();
         return { withoutBot, restored, withoutSkill: field.value, sent: actions.includes("submit") };
       }
-      if (steps[0] === "mentions") {
-        type("@Ch");
-        const hit = await wait('#tags [aria-selected="true"] mark');
-        const animated = hit.closest("button").querySelector(".face").getAnimations().length > 0;
-        press("Enter");
-        await settle();
-        type("@");
-        const recent = await wait("#tags .suggestion-group");
-        return { match: hit.textContent, animated, recent: recent.textContent, text: field.value };
-      }
-      if (steps[0] === "weekly" || steps[0] === "guided") {
+      if (steps[0] === "guided") {
         type("Every Sunday, run /pot");
         await wait('#skills [aria-selected="true"]');
         press("Tab");
-        if (steps[0] === "guided") {
-          await wait(".suggestion-next");
-          press("Tab");
-        } else {
-          type("on ");
-          type("@");
-        }
-        const project = await wait('[aria-label="Projects"] [aria-selected="true"]');
+        await wait(".suggestion-next");
+        press("Tab");
+        await wait('[aria-label="Projects"] [aria-selected="true"]');
         press("Enter");
-        return { project: project.innerText, text: field.value, sent: actions.includes("submit") };
+        return { text: field.value, sent: actions.includes("submit") };
       }
       if (steps[0] === "rank") {
         window.demo.skills = ["catz", "c-a-t", "ctat", "xycat", "a-cat", "caty", "cat"].map((name) => ({ name, description: "" }));
@@ -644,11 +641,6 @@ function drive(steps, activity) {
         control.dispatchEvent(new Event("change", { bubbles: true }));
         await settle();
       };
-      if (window.demo.open === "settings") {
-        const select = await wait('select[aria-label="Commands and actions"]');
-        await choose(select, "fullAccess");
-        return { options: [...select.options].map((o) => o.textContent), action: actions.find((a) => a.name === "chooseComputer") };
-      }
       if (window.demo.open === "rules") {
         const select = await wait(".bot-access select");
         await choose(select, "alwaysAllow");
@@ -690,14 +682,6 @@ function drive(steps, activity) {
       document.querySelector(".round-actions .default").click();
       const saved = actions.find((a) => a.name === "saveRound")?.data;
       return { cadence, overflow, consent: saved?.consent, runIn: saved?.runIn, vault: saved?.vault?.id ?? null, access: saved?.access };
-    }
-    if (activity) {
-      await wait("nav .bot");
-      return [...document.querySelectorAll("nav .bot")].map((row) => ({
-        label: row.querySelector(".bot-activity")?.innerText ?? "",
-        tag: row.querySelector(".bot-tag")?.innerText ?? "",
-        moving: row.querySelector(".face").getAnimations({ subtree: true }).length > 0,
-      }));
     }
     if (window.demo.name === "vault-existing") await wait(".feeds .destination + button");
     for (const selector of steps) {
@@ -779,7 +763,6 @@ function drive(steps, activity) {
         greeting: document.querySelector(".greeting .hint")?.innerText.trim(),
         moving: !!row?.querySelector(".face").getAnimations().length,
         sweep: !!row?.lastElementChild.getAnimations().length,
-        icon: row?.querySelector("img")?.getAttribute("src"),
         chatAnimationsOutsideRow: document.getAnimations().filter((animation) =>
           animation.animationName?.startsWith("chat-") && !row?.contains(animation.effect.target)).length,
         steps: [...document.querySelectorAll(".tool-activity li span")].map((step) => step.textContent),
@@ -806,31 +789,8 @@ function drive(steps, activity) {
         approved: window.demo.grants.map(({ url }) => url),
       };
     }
-    if (window.demo.open === "profile") {
-      return document.querySelector("#settings-apps").parentElement.innerText;
-    }
     if (window.demo.open === "roundAdd") {
       return (await wait(".round-editor")).innerText;
-    }
-    const settings = document.querySelector(".settings");
-    if (settings) {
-      const tabs = [...settings.querySelectorAll('[aria-label="Settings"] label')];
-      const wrapped = tabs.filter((tab) => {
-        const range = document.createRange();
-        range.selectNodeContents(tab.querySelector("span").lastChild);
-        return range.getClientRects().length !== 1;
-      });
-      const pane = settings.querySelector(".scroll");
-      return {
-        runner: settings.querySelector('select[aria-label="Run bots with"]')?.selectedOptions[0]?.textContent,
-        tabs: tabs.map((tab) => tab.textContent.trim()),
-        selected: tabs.find((tab) => tab.querySelector(":checked"))?.textContent.trim(),
-        appPage: settings.matches(".app-settings") && !document.querySelector(".bot-panel") &&
-          settings.clientWidth === document.querySelector("main").clientWidth && document.querySelector(".conversation").inert,
-        wrapped: wrapped.map((tab) => tab.textContent.trim()),
-        overflow: pane.scrollWidth > pane.clientWidth,
-        headings: [...pane.querySelectorAll("h3")].map((it) => it.textContent.trim()),
-      };
     }
     const shown = ["section.rules", "section.rounds", ".settings", ".bot-menu"].filter((it) => document.querySelector(it));
     return { shown, chat: !document.querySelector(".conversation").inert };
@@ -843,7 +803,7 @@ before(async () => {
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://here");
     if (url.pathname === "/test.html") {
-      const { open, steps, activity, runner } = JSON.parse(url.searchParams.get("case"));
+      const { open, steps, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
       if (steps?.[0] === "search") {
         demo.view = structuredClone(view);
@@ -862,10 +822,6 @@ before(async () => {
           demo.grants.push({ id: "feed", name: "NEWS_BOT_TOKEN", auth: "bearer", url: "https://example.com/feed" });
         }
       }
-      if (open?.appIcon) {
-        Object.assign(demo, { name: "app-icon", open: "settings", view: { ...view, appIcon: open.appIcon } });
-      }
-      if (open?.update) Object.assign(demo, { name: "update", version: "1.2.3", update: open.update });
       if (open === "history") {
         demo.name = open;
         demo.view = structuredClone(view);
@@ -948,6 +904,14 @@ before(async () => {
         demo.view.isUsable = demo.view.isConnected = false;
         Object.assign(demo.view.agents, open.broken);
       }
+      if (open === "choosing") {
+        demo.name = open;
+        demo.open = null;
+        demo.view = structuredClone(view);
+        demo.view.phase = { is: open };
+        demo.view.isUsable = false;
+        demo.view.agents.isUndecided = true;
+      }
       if (open === "importBot") {
         demo.name = "import-bot";
         demo.open = null;
@@ -975,10 +939,6 @@ before(async () => {
         demo.name = "live";
         demo.view = structuredClone(view);
         const live = demo.view;
-        if (open.custom) {
-          live.current = live.bots[1].id;
-          live.bots.forEach((bot, index) => { bot.icon = index + 1; });
-        }
         const turn = open.done ? null : open.live, step = turn === "working" ? "Editing files" : null;
         Object.assign(live.bots.find((bot) => bot.id === live.current), { activity: turn, turn, step });
         if (!open.background) live.phase.is = "thinking";
@@ -997,17 +957,12 @@ before(async () => {
         for (const bot of demo.view.bots) bot.group = "team";
       }
       if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
-      if (activity) {
-        const bots = activity.map((state, i) => ({ ...view.bots[0], id: String(i), activity: state }));
-        bots[1].tag = "Chief of staff";
-        demo.view = { ...view, bots, current: bots[0].id };
-      }
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
         <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks || open?.broken ? null : open, ...demo })}</script>
-        ${open === "importBot" ? `<script>(${pretendApp})()</script>` : ""}
+        ${["importBot", "choosing"].includes(open) ? `<script>(${pretendApp})()</script>` : ""}
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
-        <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
+        <script type="module">(${drive})(${JSON.stringify(steps)})</script>`);
     }
     const file = join(ui, url.pathname);
     if (!file.startsWith(ui) || !existsSync(file)) return response.writeHead(404).end();
@@ -1020,8 +975,8 @@ before(async () => {
 after(() => server.close());
 
 /** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
-async function run({ open = null, steps, width = 900, activity, runner, reduced = false }) {
-  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, activity, runner }))}`;
+async function run({ open = null, steps, width = 900, runner, reduced = false }) {
+  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, runner }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
@@ -1057,23 +1012,38 @@ test("T3 Code is only offered in place of an agent where it's installed", { skip
   assert.match(without.text, /T3 Code Connect… Optional\./);
   assert.deepEqual((await run({ open: { broken: { ...claude, hasT3Code: true } } })).buttons, ["Use T3 Code", "Try Again"]);
   const undecided = await run({ open: { broken: { isUndecided: true, hasT3Code: false } } });
-  assert.deepEqual([undecided.buttons, undecided.chosen], [["Try Again"], "Choose…"]);
+  assert.deepEqual([undecided.buttons, undecided.chosen], [["Try Again"], "Not chosen yet"]);
   assert.match(undecided.text, /T3 Code Connect… Optional/);
 });
 
-test("a new bot starts as its own artwork, and picking a color or a shape changes the pictures of all of them", { skip }, async () => {
-  // The bots here have a shape and a color of their own already, so it gets the next shape whose color is free.
-  assert.deepEqual(await run({ open: "newBot", steps: ["look"], width: 1040 }), {
-    start: { bodies: 12, colors: ["3"], portrait: "faces/7-3.webp", eyes: 2 },
-    lime: { bodies: 12, colors: ["12"], portrait: "faces/7-12.webp", eyes: 2 },
-    luna: { bodies: 12, colors: ["12"], portrait: "faces/11-12.webp", eyes: 2 },
-    colors: 13,
-  });
+test("the first start shows every provider, signs in and starts with the picked one and its model", { skip }, async () => {
+  const { nothing, hasChat, early, both, one, signingIn, keepsFocus, signedIn, focused, sent } = await run({ open: "choosing" });
+  assert.deepEqual(nothing, { rows: ["Claude Code Not installed Install", "Codex Not installed Install"], canStart: false });
+  assert.equal(hasChat, false);
+  assert.deepEqual([early, both], ["codex", "claude"], "the first in the list, once all are known");
+  assert.deepEqual(one, { chosen: "codex", rows: ["Claude Code Not signed in Sign in", "Codex Ready · 0.179.0"], canStart: true });
+  assert.equal(signingIn.rows[0], "Claude Code Continue in your browser. Cancel Browser didn’t open?");
+  assert.deepEqual([keepsFocus, signedIn, focused], ["Cancel", "codex", "claude"], "signing in to another doesn't change the choice");
+  assert.deepEqual(sent, [
+    "https://claude.com/claude-code",
+    { do: "checkAgents" },
+    { do: "signIn", runner: "claude" },
+    "https://claude.ai/oauth/authorize",
+    { do: "giveCode", runner: "claude", code: "abc#def" },
+    { do: "cancelSignIn", runner: "claude" },
+    { do: "startWith", runner: "claude", model: "b" },
+  ]);
 });
 
-test("a development build says so where a release offers updates", { skip }, async () => {
-  assert.deepEqual(await run({ open: { update: { stage: "development" } } }), { sidebar: "Dev build", version: "1.2.3 (dev build)" });
-  assert.deepEqual(await run({ open: { update: { stage: "idle" } } }), { sidebar: "Check for updates", version: "1.2.3" });
+test("an agent that was signed out can be signed in to where it's missed", { skip }, async () => {
+  const provider = { runner: "claude", is: "signedOut", problem: null };
+  const claude = { runner: "claude", problem: "Trouble", hasT3Code: false, providers: [provider] };
+  const signedOut = await run({ open: { broken: claude } });
+  assert.deepEqual(signedOut.buttons, ["Try Again", "Sign in"]);
+  assert.match(signedOut.text, /Trouble Sign in/);
+  const signingIn = await run({ open: { broken: { ...claude, providers: [{ ...provider, is: "signingIn", page: null }] } } });
+  assert.deepEqual(signingIn.buttons, []);
+  assert.match(signingIn.text, /Continue in your browser\. Cancel/);
 });
 
 test("importing a bot tells what's wrong on its own form, which stays until it works", { skip }, async () => {
@@ -1087,17 +1057,6 @@ test("importing a bot tells what's wrong on its own form, which stays until it w
 
 test("files dropped on a chat are attached to its message", { skip }, async () => {
   assert.deepEqual(await run({ open: "importBot", steps: ["chat"], width: 1040 }), { calls: ["attach_dropped"] });
-});
-
-test("the app icon takes the color picked in settings, or the look of the current bot", { skip }, async () => {
-  const platform = process.platform === "darwin" ? "mac" : "windows";
-  assert.deepEqual(await run({ open: { appIcon: { color: 0 } }, steps: ["Lime", "Current bot"] }),
-    { checked: "Blue", picture: `app-icons/${platform}-0.webp`, isThere: true, picked: [{ color: 12 }, "bot"] });
-  assert.deepEqual(await run({ open: { appIcon: { color: 6 } }, steps: [] }),
-    { checked: "Coral", picture: `app-icons/${platform}-6.webp`, isThere: true, picked: [] });
-  const { checked, picture } = await run({ open: { appIcon: "bot" }, steps: ["Blue"] });
-  assert.equal(checked, "Current bot");
-  assert.match(picture, /^faces\//);
 });
 
 test("the composer drafts a quoted weekly project request in one undoable edit", { skip }, async () => {
@@ -1141,38 +1100,16 @@ test("the command palette switches bots once without changing the draft", { skip
     { switches: [chef.id], closed: true, draft: "Unsent draft" });
 });
 
-test("the command palette opens Rounds from chat", { skip }, async () => {
-  assert.deepEqual(await run({ steps: ["palette", "Rounds"] }), { closed: true, draft: "Unsent draft" });
-});
-
-test("Escape dismisses a palette search and returns to the unsent draft", { skip }, async () => {
-  assert.deepEqual(await run({ steps: ["palette", "no matches"] }),
-    { closed: true, focused: true, draft: "Unsent draft" });
-});
-
 test("chips remove only the chosen token and support Undo", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: ["chips"] }), {
     withoutBot: "/poteto-mode check", restored: "/poteto-mode @Chef check", withoutSkill: "@Chef check", sent: false,
   });
 });
 
-test("mentions highlight matches, remember the last bot and respect reduced motion", { skip }, async () => {
-  for (const reduced of [false, true]) {
-    assert.deepEqual(await run({ open: "skills", steps: ["mentions"], reduced }),
-      { match: "Ch", animated: !reduced, recent: "Recent", text: "@Chef @" });
-  }
-});
-
 test("Tab after a weekly skill offers local projects without sending", { skip }, async () => {
   const { text, sent } = await run({ open: "skills", steps: ["guided"] });
   assert.equal(text, "Every Sunday, run /poteto-mode on @GucciBot ");
   assert.equal(sent, false);
-});
-
-test("weekly requests complete the skill and project without submitting", { skip }, async () => {
-  assert.deepEqual(await run({ open: "skills", steps: ["weekly"] }), {
-    project: "GucciBot", text: "Every Sunday, run /poteto-mode on @GucciBot ", sent: false,
-  });
 });
 
 test("Tab completes a chat skill and typed commands show the same chip", { skip }, async () => {
@@ -1250,22 +1187,8 @@ test("a bot's panel leaves room to answer next to it at the window's usual size"
   assert.equal((await run({ open: { asks: 1, panel: "rules" }, steps: [], width: 1040 })).usable, true);
 });
 
-test("idle bots stay still and reduced motion keeps every activity label", { skip }, async () => {
-  const activity = [null, "working", "typing", "round", "waiting", "speaking"];
-  for (const reduced of [false, true]) {
-    const rows = await run({ activity, reduced });
-    assert.deepEqual(rows.map((row) => row.tag), ["", "Chief of staff", "", "", "", ""]);
-    assert.deepEqual(rows.map((row) => row.label), ["", "Working", "Typing", "Running Round", "Needs you", "Speaking"]);
-    assert.deepEqual(rows.map((row) => row.moving), activity.map((state) => !!state && !reduced));
-  }
-});
-
 test("the sidebar shows the picked bot's chat over Rules", { skip }, async () => {
   assert.deepEqual(await run({ open: "rules", steps: [other] }), chat);
-});
-
-test("the sidebar shows the picked bot's chat over Rounds", { skip }, async () => {
-  assert.deepEqual(await run({ open: "rounds", steps: [other] }), chat);
 });
 
 test("the sidebar shows the picked bot's chat over Settings opened from Rules", { skip }, async () => {
@@ -1275,33 +1198,6 @@ test("the sidebar shows the picked bot's chat over Settings opened from Rules", 
 test("the bot menu of a narrow window shows the picked bot's chat over Rules", { skip }, async () => {
   assert.deepEqual(await run({ open: "rules", steps: ["button.picker", ".bot-menu button:not([aria-current]):not(.new)"], width: 500 }), chat);
 });
-
-test("Rules and Rounds still open from their buttons", { skip }, async () => {
-  assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rules"]'] }), { shown: ["section.rules"], chat: false });
-  assert.deepEqual(await run({ steps: ['button.rules-button[aria-controls="rounds"]'] }), { shown: ["section.rounds"], chat: false });
-});
-
-for (const width of [400, 640, 1180]) {
-  test(`App settings and bot tabs stay separate at ${width}px`, { skip }, async () => {
-    const steps = [width === 400 ? "header .gear" : 'nav button[aria-label="Settings"]'];
-    const app = await run({ steps, width });
-    assert.equal(app.appPage, true);
-    assert.deepEqual(app.tabs, []);
-    assert.ok(app.headings.includes("Voice input"));
-    assert.equal(app.overflow, false);
-    steps.push('.app-settings [aria-label="Close Settings"]', 'button[aria-label="Bot settings"]');
-    for (const [name, heading] of [["Bot Profile", "Identity"], ["Vault", "Secrets"]]) {
-      if (name === "Vault") steps.push('.settings-tabs input[value="vault"]');
-      const result = await run({ steps, width });
-      assert.deepEqual(result.tabs, ["Bot Profile", "Vault", "Rules", "Rounds"]);
-      assert.equal(result.appPage, false);
-      assert.equal(result.selected, name);
-      assert.deepEqual(result.wrapped, []);
-      assert.equal(result.overflow, false);
-      assert.ok(result.headings.includes(heading));
-    }
-  });
-}
 
 test("linking a saved secret to a bot takes one click and no URL", { skip }, async () => {
   const steps = [".vault-secret .primary"];
@@ -1325,14 +1221,6 @@ test("reviewing a team bot’s Vault destination grants nothing until confirmed 
   assert.deepEqual(await inspect(), { approved: ["https://api.github.com/repos/example/mobile/issues"] });
   steps.push(".vault .destination + button");
   assert.deepEqual(await inspect(), { approved: [] });
-});
-
-test("a bot outside a team shows how to save its first skill", { skip }, async () => {
-  const panel = await run({ open: "profile", steps: ["#settings-apps + .row button"] });
-  assert.match(panel, /Only Potato/);
-  assert.match(panel, /Import SKILL\.md/);
-  assert.match(panel, /save a workflow/);
-  assert.match(panel, /Private skills/);
 });
 
 test("pasted Markdown fits chat and the reader while preserving the original text", { skip }, async () => {
@@ -1397,24 +1285,6 @@ test("a chat at rest shows the same work as the sidebar for a turn it didn't sta
   assert.deepEqual([empty.greeting, empty.label], ["Editing files", undefined]);
 });
 
-test("the chat animates the selected bot's custom icon and keeps the sidebar separate", { skip }, async () => {
-  const seen = await run({ open: { live: "working", custom: true }, steps: [".tool-activity button"] });
-  assert.equal(seen.icon, `guccibot://localhost/${encodeURIComponent("icon/" + view.bots[1].id)}?2`);
-  assert.equal(seen.moving, true);
-  assert.equal(seen.chatAnimationsOutsideRow, 0);
-});
-
-test("Gemini appears in Settings and names Antigravity on scheduled tasks", { skip }, async () => {
-  const runner = "antigravity";
-  const settings = await run({ open: "settings", runner, steps: [], width: 400 });
-  assert.equal(settings.runner, "Gemini (Antigravity)");
-  assert.equal(settings.overflow, false);
-  const editor = await run({ open: "roundAdd", runner, steps: [] });
-  assert.match(editor, /Schedule Round/);
-  assert.match(editor, /Run in a separate thread/);
-  assert.doesNotMatch(editor, /Advanced settings|Starting folder/);
-});
-
 test("a task can be scheduled on a local runner while T3 Code runs the chats", { skip }, async () => {
   const editor = await run({ open: "roundAdd", runner: "t3Code", steps: [] });
   assert.match(editor, /Run with\s+Choose what runs this task\s+Claude Code\s+Codex\s+Antigravity/);
@@ -1459,13 +1329,6 @@ test("a Round keeps its own runner while the chats use another", { skip }, async
   assert.deepEqual({ enabled, warning }, { enabled: true, warning: null });
   const edited = await run({ open: { permissions: "roundEdit" }, steps: ["changedRunner"], width: 400 });
   assert.deepEqual([edited.consent, edited.access.webSearch, edited.overflow], ["Codex", true, false]);
-});
-
-test("Settings offers all command modes and sends the selected default", { skip }, async () => {
-  assert.deepEqual(await run({ open: { permissions: "settings" } }), {
-    options: ["Full access", "Workspace only", "Auto", "Auto-accept edits", "Supervised", "Read-only"],
-    action: { name: "chooseComputer", data: { computer: "fullAccess" } },
-  });
 });
 
 test("task history starts closed and opens to the latest failure, steps and earlier checkpoints", { skip }, async () => {

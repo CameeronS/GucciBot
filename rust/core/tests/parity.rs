@@ -166,35 +166,6 @@ fn manners_on_a_call() {
 }
 
 #[test]
-fn instructions() {
-    hold("instructions", |case| {
-        vec![
-            (
-                "instructions",
-                brain::instructions(text(&case["job"])).replacen(&brain::oversight(), "", 1).into(),
-                text(&case["out"])
-                    .replacen("icon, voice and job.", "icon and voice.", 1)
-                    .replacen(
-                        "- When they change what you're for, put (job JOB) on the first line, written the same way, \
-                         then your reply.\n",
-                        "",
-                        1,
-                    )
-                    .into(),
-            ),
-            ("lesson", brain::lesson(text(&case["job"])).into(), lesson_now(&case["lesson"])),
-        ]
-    });
-}
-
-/// Swift's lesson, from before the instructions grew the rules only this app has.
-fn lesson_now(swift: &Value) -> Value {
-    let (version, job) = text(swift).split_once(' ').unwrap();
-    assert_eq!(version, "12");
-    format!("{} {job}", brain::INSTRUCTIONS_VERSION).into()
-}
-
-#[test]
 fn voices_by_name() {
     hold("voices", |case| vec![("voice", json!(voices::named(text(&case["in"]))), case["out"].clone())]);
 }

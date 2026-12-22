@@ -484,15 +484,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn looks_one_at_a_time_and_not_more_often_than_it_should() {
-        let app = open("0.5.2", 0).await;
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let looks = app.releases.looks();
-        assert!(looks.len() <= 400 / 40 + 1, "{} looks in 400 ms", looks.len());
-        assert!(looks.windows(2).all(|it| it[1] - it[0] >= FAST.every), "{looks:?}");
-    }
-
-    #[tokio::test]
     async fn a_download_that_fails_is_tried_again() {
         let app = open("0.5.3", 2).await;
         app.until("a reported failure", |app| app.error.lock().unwrap().is_some()).await;

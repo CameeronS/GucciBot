@@ -323,6 +323,9 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             } else if cfg!(windows) && !view.shows_in_tray {
                 // Nothing would be left on the screen to open or quit it with. A Mac has the Dock.
                 journal::closing("the user closed its window, and it has no tray icon");
+                #[cfg(feature = "direct")]
+                app.state::<Bot>().quit();
+                #[cfg(not(feature = "direct"))]
                 app.exit(0)
             } else {
                 hide_bar(app)
@@ -636,7 +639,7 @@ fn put(bar: &WebviewWindow, to: Area) {
     let Area { x, y, .. } = to.kept_on(&screens);
     #[cfg(target_os = "macos")]
     let spot = tauri::LogicalPosition::new(x, y);
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     let spot = PhysicalPosition::new(x, y);
     _ = bar.set_position(spot);
 }
@@ -701,6 +704,8 @@ fn is_mouse_down() -> bool {
         // Either one, as the user may have swapped them.
         GetAsyncKeyState(VK_LBUTTON.into()) < 0 || GetAsyncKeyState(VK_RBUTTON.into()) < 0
     }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
 }
 
 #[cfg(test)]

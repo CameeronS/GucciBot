@@ -1,0 +1,51 @@
+/* Choosing what runs the bots at the first start, and signing in to it */
+
+.choosing { flex: 1; min-height: 0; overflow-y: auto; display: flex; padding: 20px 24px; }
+.choosing > div { width: min(100%, 460px); margin: auto; }
+.choosing h1 { font: 640 27px/34px var(--font); letter-spacing: -.028em; color: var(--strong); text-wrap: balance; }
+.choosing p { font-size: 12.5px; color: var(--quiet); }
+.choosing h1 + p { margin: 4px 0 20px; font-size: 15px; line-height: 22px; color: var(--tool); }
+.providers { border-radius: var(--r-l); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.provider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding-right: 14px; }
+.provider-row + .provider-row { border-top: 1px solid var(--rule); }
+.provider-row > label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 11px 0 11px 16px; }
+.provider-row > label > span { min-width: 0; }
+.provider-row strong { display: block; font-size: 14px; line-height: 20px; font-weight: 570; letter-spacing: -.005em; }
+.provider-row small { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; color: var(--quiet); overflow-wrap: anywhere; }
+.provider-row small > span { min-width: 0; }
+.provider-row small[data-problem] { color: var(--danger); }
+.provider-row[data-is="ready"] small { color: var(--finished); }
+.provider-row input[type="radio"] {
+  appearance: none; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--box); border: 1px solid var(--field-edge);
+}
+.provider-row input[type="radio"]:checked { border: 5.5px solid var(--fill); background: white; }
+.provider-row input[type="radio"]:disabled { opacity: .45; }
+.look-again { margin-top: 9px; padding: 0 2px; }
+.starting-model { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; padding-left: 2px; font-weight: 500; }
+.starting-model > span { flex: none; }
+.starting-model .search-choice { width: 240px; }
+.begin { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; padding-left: 2px; }
+.begin .primary { flex: none; min-width: 92px; }
+
+.sign-in-help { flex: 1 0 100%; display: grid; justify-items: start; gap: 10px; }
+.provider-row .sign-in-help { padding: 0 0 13px 46px; }
+.sign-in-help .page-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.sign-in-help form { width: 100%; display: flex; align-items: flex-end; gap: 8px; }
+.sign-in-help .entry input { padding: 6px 11px; font-size: 13px; border-radius: 9px; }
+.sign-in-help form .push { height: 34px; }
+.sign-in-help p { font-size: 12px; line-height: 17px; color: var(--quiet); }
+.sign-in-help p:empty { display: none; }
+
+/* Where the chosen one has to be signed in to again */
+.signing-in { align-self: center; width: min(100% - 48px, 420px); margin-bottom: 28px; display: grid; justify-items: center; gap: 12px; text-align: center; color: var(--tool); }
+.signing-in .sign-in-help { width: 100%; justify-items: center; text-align: left; }
+.signing-in > span, .settings .row.signing-in-row > span { display: flex; align-items: center; gap: 7px; }
+.settings .sign-in-help { padding: 0 14px 13px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .choosing > div { animation: rise var(--mid) var(--out); }
+  .provider-row input[type="radio"] { transition: border-width var(--fast), border-color var(--fast); }
+}
+@media (forced-colors: active) {
+  .provider-row input[type="radio"] { appearance: auto; }
+}

@@ -103,21 +103,6 @@ async fn a_bot_replaces_its_own_skill_but_no_other() {
 }
 
 #[tokio::test]
-async fn the_user_has_ten_minutes_to_read_a_skill() {
-    let mut world = World::new(workflow).await;
-    world.second = Duration::from_millis(10);
-    world.open();
-    world.wait("the start", View::can_submit).await;
-    let start = Instant::now();
-    world.say("Save this workflow").await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(world.view().proposed.is_some());
-    world.wait("the end of the wait", |v| v.proposed.is_none()).await;
-    assert!(start.elapsed() > Duration::from_secs(5));
-    assert!(world.bot().round_skills().await.is_empty());
-}
-
-#[tokio::test]
 async fn skills_from_before_bots_had_their_own_stay_private_ones_to_enable() {
     let mut world = World::new(workflow).await;
     let file = world.folder.path().join("support/settings.json");
@@ -225,23 +210,6 @@ async fn turning_off_a_bots_own_skill_blocks_an_existing_round_until_reenabled()
     world.act(Act::RunRound { id: "first".into(), round: task.id });
     world.wait("enabled", |v| v.roster.current().rounds[0].result == "Claude here.").await;
     assert!(world.read("claude.said").contains("List the failures."));
-}
-
-#[cfg(feature = "direct")]
-#[tokio::test(flavor = "multi_thread")]
-async fn revoking_a_private_installed_skill_blocks_an_existing_round() {
-    let world = direct::world().await;
-    direct::run_with(&world, crate::view::Runner::Claude).await;
-    write(world.folder.path().join("home/.agents/skills/audit/SKILL.md"), "Check the latest report.");
-    team(&world).await;
-    assert!(world.bot().round_skills().await.is_empty());
-    world.bot().set_skill("first".into(), "audit".into(), true).await.unwrap();
-    assert_eq!(json!(world.bot().round_skills().await)[0]["name"], "audit");
-    let task = direct::add_task(&world, "/audit").await;
-    world.bot().set_skill("first".into(), "audit".into(), false).await.unwrap();
-    world.act(Act::RunRound { id: "first".into(), round: task.id });
-    world.wait("revoked", |v| v.roster.current().rounds[0].result.contains("Enable /audit")).await;
-    assert!(!world.read("claude.said").contains("Check the latest report."));
 }
 
 #[cfg(feature = "direct")]

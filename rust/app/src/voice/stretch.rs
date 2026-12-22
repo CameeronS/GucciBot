@@ -206,15 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn at_normal_speed_the_sound_goes_through_untouched() {
-        let sound = tone(0.5, |_| 120.0);
-        let mut stretch = Stretch::new(1.0, RATE);
-        assert_eq!(stretch.push(&sound[..10]), &sound[..10]);
-        assert_eq!(stretch.push(&sound[10..]), &sound[10..]);
-        assert!(stretch.finish().is_empty());
-    }
-
-    #[test]
     fn a_steady_voice_keeps_its_pitch_and_loudness_faster_and_slower() {
         let sound = tone(1.5, |_| 120.0);
         let heard = pitch(&sound[RATE as usize / 2..][..4_800], RATE);

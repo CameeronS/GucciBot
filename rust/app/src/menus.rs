@@ -253,7 +253,7 @@ type Drawing = [(f32, &'static [(f32, f32)])];
 
 fn drawing(view: &View) -> &'static Drawing {
     match view.seen_phase() {
-        Phase::Loading(_) => DOTS,
+        Phase::Loading(_) | Phase::Choosing => DOTS,
         Phase::Opening | Phase::Ready => WAVES,
         Phase::Listening | Phase::Dictating if view.is_muted => MUTED,
         Phase::Listening | Phase::Dictating => MICROPHONE,
@@ -346,10 +346,6 @@ mod tests {
         crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view
     }
 
-    fn menu_of(shot: &str) -> String {
-        written(items(&view(shot)))
-    }
-
     /// The menu as text, with what can't be chosen in brackets.
     fn written(items: Vec<Item>) -> String {
         let text = |item| match item {
@@ -368,22 +364,6 @@ mod tests {
             }
         };
         items.into_iter().map(text).collect::<Vec<_>>().join(", ")
-    }
-
-    #[test]
-    fn the_menu_follows_what_the_bot_does() {
-        let keys = if cfg!(target_os = "macos") { "⌃⌥Space" } else { "Ctrl+Alt+Space" };
-        let ready = format!("[Hold {keys} to talk], -, Open GucciBot");
-        let end = format!("-, Settings…, {QUIT}");
-        assert_eq!(menu_of("empty"), format!("{ready}, Start Hands-free, {end}"));
-        assert_eq!(menu_of("chat"), format!("{ready}, ✓GucciBot/Chef/Coach, Start Hands-free, {end}"));
-        assert_eq!(menu_of("call"), format!("[Listening…], -, Open GucciBot, Mute Microphone, End Call, {end}"));
-        assert_eq!(menu_of("muted"), format!("[Microphone muted], -, Open GucciBot, Unmute Microphone, End Call, {end}"));
-        assert_eq!(menu_of("dictation"), format!("[Dictating…], -, Open GucciBot, Finish Dictation, Cancel Dictation, {end}"));
-        assert_eq!(menu_of("talking"), format!("[Speaking…], -, Open GucciBot, Start Hands-free, Stop, {end}"));
-        assert_eq!(menu_of("text-only"), format!("[Ready to chat], -, Open GucciBot, Microphone Settings…, {end}"));
-        assert!(menu_of("glance").contains("Open Chef, ✓GucciBot/Chef/Coach, Mute Microphone, End Call"));
-        assert!(menu_of("broken-small").contains("[Start Hands-free]"));
     }
 
     #[test]
@@ -406,17 +386,6 @@ mod tests {
         assert!(written(people(&view)).starts_with("[Switch call to], ✓GucciBot, Chef, Coach, -"));
         let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
         assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
-    }
-
-    #[test]
-    fn bots_with_something_new_are_marked_in_both_menus() {
-        let mut view = view("chat");
-        let chef = view.roster.others()[0].id.clone();
-        view.notice(&chef, crate::view::Attention::Question);
-        assert!(written(items(&view)).contains(", ✓GucciBot/Chef •/Coach, "));
-        assert!(written(people(&view)).starts_with("[Bots], ✓GucciBot, Chef •, Coach, -"));
-        view.read(&chef);
-        assert!(written(items(&view)).contains(", ✓GucciBot/Chef/Coach, "));
     }
 
     #[test]

@@ -89,11 +89,15 @@ It's the `direct` feature, which is on by default, also in the releases. To rele
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
 **Settings → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
-A new install picks the first that's ready, in the order Claude Code, Codex, Antigravity, T3 Code, and saves it. If none is,
-it says what to install or sign in to, and looks again with **Try Again**. After that only the user changes it. Settings from
-before there was a choice mean T3 Code. Each bot has a conversation with each of them, and the user sees them as one. If the
+A new install stops at the phase `choosing` until the user has picked one of them and a model for the first bot. Claude Code
+and Codex are always in the list, with what's missing, and Antigravity and T3 Code only once they work. Settings from before
+there was a choice mean T3 Code. Each bot has a conversation with each of them, and the user sees them as one. If the
 one chosen is missing, signed out or too different, the app says so and, where the `t3` command is there, offers **Use T3
 Code**.
+
+**Sign in** has the agent do it: `claude auth login`, which opens the browser itself and can take a code from its page, or
+`account/login/start` of Codex's app server, whose page GucciBot opens. The program runs until the user is done, cancels or
+ten minutes have passed. The page and the code stay out of the settings and the logs.
 
 The `t3` command is only needed while T3 Code runs the bots. Without it and without a connection, a bot that reaches for T3
 Code's tools hears that it isn't set up and does the work itself.
@@ -110,8 +114,8 @@ Code's tools hears that it isn't set up and does the work itself.
 - GucciBot shares only the current conversation's tools through an authenticated loopback HTTP endpoint.
   The endpoint closes with the session. To check a live account with Gemini Neon Medium, run
   `cargo test -p guccibot-core --test antigravity -- --ignored`. This uses your plan.
-- It starts the `claude` or `codex` the user installed, with the login that already has. GucciBot never signs in, and never
-  reads or keeps a login. `GUCCIBOT_CLAUDE` and `GUCCIBOT_CODEX` name other programs to use.
+- It starts the `claude` or `codex` the user installed, with the login that already has. GucciBot never reads or
+  keeps a login. `GUCCIBOT_CLAUDE` and `GUCCIBOT_CODEX` name other programs to use.
 - It looks in the folders where they install themselves and on the PATH. An app opened from the Finder only gets macOS's own
   folders there, so GucciBot then asks the user's shell for the PATH it has in a terminal. One from npm needs that to run, too.
 - A bot gets T3 Code's own tools, as T3 Code lists them for GucciBot. Its calls go over GucciBot's direct connection, so
@@ -623,8 +627,10 @@ it go.
 
 ## Checks
 
-`.github/workflows/check.yml` tests every pull request on a Mac and on Windows, checks the format and runs clippy,
-where a warning fails. Changes to only documents or the older Swift app skip all of that.
+`.github/workflows/check.yml` tests every pull request on Linux and Windows, checks the format and runs clippy on
+Windows, where a warning fails. GitHub's Macs can take an hour to start, so a pull request only waits for one when it
+changes what only a Mac builds; `main` runs the tests and clippy on one after every merge. Linux is only for the tests:
+`app/src/vault/store.rs` stands in for its store. Changes to only documents or the older Swift app skip all of that.
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
 None of it builds the installer or `GucciBot.app`: after changing how those are made, run "Build" by hand on the branch.
 

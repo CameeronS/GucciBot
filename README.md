@@ -10,7 +10,7 @@ GucciBot is an independent project. It is not made or endorsed by the T3 Code te
 
 ## Install
 
-You need an Apple silicon Mac (macOS 15+) or a 64-bit Windows 10/11 PC, with Claude Code or Codex installed and signed in.
+You need an Apple silicon Mac (macOS 15+) or a 64-bit Windows 10/11 PC, with Claude Code or Codex installed.
 T3 Code is optional, and can run the bots instead.
 
 **Mac**, in Terminal:

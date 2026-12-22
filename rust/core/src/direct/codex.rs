@@ -21,7 +21,7 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
-    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, Tool, Tools,
+    Agent, Command, DECLINED, Ending, Found, Happening, Opening, Reply, Request, Session, SignIn, Tool, Tools,
     program::{Program, complaint, run_once},
 };
 use crate::{Error, Result, brain_model::BrainModel, chat_image::ChatImage, client::find_program, place};
@@ -113,9 +113,9 @@ impl Agent for Codex {
     fn check(&self) -> BoxFuture<'_, Result<Found>> {
         async {
             let (mut program, hello) = self.greet(env::temp_dir()).await?;
-            let signed: SignIn = ask(&mut program, "account/read", json!({"refreshToken": false})).await?;
+            let signed: Account = ask(&mut program, "account/read", json!({"refreshToken": false})).await?;
             if signed.requires_openai_auth && signed.account.is_none() {
-                return Err(Error::new("Codex isn't signed in. Sign in with it in a terminal, then try again."));
+                return Err(Error::NotSignedIn(NAME));
             }
             let models: Models = ask(&mut program, "model/list", json!({"limit": 100})).await?;
             let mut models: Vec<_> = models.data.into_iter().filter(|model| !model.hidden).collect();
@@ -129,6 +129,29 @@ impl Agent for Codex {
             Ok(Found { name, models: models.into_iter().map(Model::into).collect() })
         }
         .boxed()
+    }
+
+    fn sign_in(&self) -> Option<BoxFuture<'_, Result<SignIn>>> {
+        let sign_in = async {
+            let (mut program, _) = self.greet(env::temp_dir()).await?;
+            let login: Login = ask(&mut program, "account/login/start", json!({"type": "chatgpt"})).await?;
+            let page = super::page(&login.auth_url).ok_or_else(unfamiliar)?;
+            // The browser brings the answer to this same program.
+            let done = async move {
+                while let Some(said) = program.next().await {
+                    if said["method"] == "account/login/completed" {
+                        let result = &said["params"];
+                        return match result["success"] == true {
+                            true => Ok(()),
+                            false => Err(super::not_signed_in(NAME, result["error"].as_str().unwrap_or_default())),
+                        };
+                    }
+                }
+                Err(super::not_signed_in(NAME, &program.reason(NAME).await))
+            };
+            Ok(SignIn { page, opens_itself: false, codes: None, done: done.boxed() })
+        };
+        Some(sign_in.boxed())
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Session>> {
@@ -265,9 +288,15 @@ struct Hello {
 /// It also tells who the user is, which is none of GucciBot's business.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SignIn {
+struct Account {
     account: Option<serde::de::IgnoredAny>,
     requires_openai_auth: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Login {
+    auth_url: String,
 }
 
 #[derive(Deserialize)]

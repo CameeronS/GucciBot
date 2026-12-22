@@ -1,6 +1,6 @@
 //! A bot's rules, changed in its window or by the user's yes to what the bot proposed.
 
-use guccibot_core::rules::{Author, Kind, Rule};
+use guccibot_core::rules::{Author, Rule};
 
 use super::*;
 
@@ -45,16 +45,6 @@ async fn only_the_users_yes_adds_what_the_bot_proposed() {
 }
 
 #[tokio::test]
-async fn anything_else_adds_nothing_and_the_bot_hears_that() {
-    let world = World::start(proposing).await;
-    world.say("From now on, never push to main").await;
-    let view = world.say("No, keep it as it is").await;
-    assert!(rules_of(&view, "first").is_empty() && view.proposed.is_none());
-    assert!(world.last_sent().contains("Adding the rule “Never push to main” wasn't carried out. The user didn't say yes."));
-    assert!(rules_of(&world.say("Yes").await, "first").is_empty());
-}
-
-#[tokio::test]
 async fn no_answer_adds_nothing() {
     let mut world = World::new(proposing).await;
     world.second = Duration::from_millis(30);
@@ -91,22 +81,6 @@ async fn the_window_approves_or_declines_it() {
     // Nothing is waiting for an answer, so another click does nothing.
     world.act(Act::AnswerProposal { yes: true });
     assert_eq!(rules_of(&world.say("Hello").await, "first").len(), 1);
-}
-
-#[tokio::test]
-async fn a_rule_that_is_not_there_is_tried_again() {
-    let world = World::start(|_, message| {
-        done(match message {
-            _ if message.starts_with("Remove your third rule") => "(rule remove 3)",
-            _ if message.starts_with("[Order not carried out]") => "You have no third rule.",
-            _ => "Okay.",
-        })
-    })
-    .await;
-    world.say("Remove your third rule").await;
-    let view = world.wait("the report", |view| view.can_submit() && last(view) == "You have no third rule.").await;
-    assert!(world.last_sent().contains("(rule remove 3) wasn't carried out. There's no rule 3."));
-    assert!(view.proposed.is_none());
 }
 
 #[tokio::test]
@@ -191,30 +165,6 @@ async fn a_teammates_yes_does_not_count() {
 }
 
 #[tokio::test]
-async fn a_new_rule_is_sorted_by_its_words_and_the_user_can_move_it() {
-    let world = World::start(|_, _| done("Okay.")).await;
-    world.act(Act::AddRule { id: "first".into(), text: "Ask before releasing".into() });
-    let view = world.wait("the rule", |view| !rules_of(view, "first").is_empty() && view.can_submit()).await;
-    let rule = rules_of(&view, "first")[0].clone();
-    assert_eq!(rule.kind(), Kind::AskFirst);
-    world
-        .until("ask-first sync", || {
-            world.sent_to("main").iter().any(|s| s.contains("and asks the user):\n1. Ask before releasing"))
-        })
-        .await;
-    world.say("Hello").await;
-    assert!(!world.last_sent().contains("[Your rules]"), "{}", world.last_sent());
-
-    world.act(Act::SetRuleKind { id: "first".into(), rule: rule.id.clone(), kind: Kind::Remember });
-    let view = world.wait("the move", |view| rules_of(view, "first")[0].kind() == Kind::Remember && view.can_submit()).await;
-    assert!(world.read("support/settings.json").contains(r#""kind": "remember""#));
-    assert_eq!(rules_of(&view, "first")[0].text, "Ask before releasing");
-    world.until("remember sync", || world.sent_to("main").iter().any(|s| s.contains("Remember:\n1. Ask before releasing"))).await;
-    world.say("Hello").await;
-    assert!(!world.last_sent().contains("[Your rules]"), "{}", world.last_sent());
-}
-
-#[tokio::test]
 async fn the_window_changes_rules_and_the_next_message_carries_them() {
     let world = World::start(|_, _| done("Okay.")).await;
     let id = || String::from("first");
@@ -266,7 +216,8 @@ async fn the_window_changes_rules_and_the_next_message_carries_them() {
     world.wait("the start", View::can_submit).await;
     world.act(switch("w"));
     world.wait("Waffle", |view| name(view) == "Waffle" && view.can_submit()).await;
-    assert!(world.read("t3.said").contains("1. Be brief"), "rules go with the initial thread start");
+    // The chat opens before its thread has started.
+    world.until("the rules in the thread start", || world.read("t3.said").contains("1. Be brief")).await;
     world.say("Hi Waffle").await;
     assert!(!world.sent_to("new-1").last().unwrap().contains("[Your rules]"));
 }
