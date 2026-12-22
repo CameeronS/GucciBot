@@ -441,7 +441,7 @@ pub fn shots() -> Vec<Shot> {
 
         // Tall enough for all of General.
         const TALL: (u32, u32) = (640, 1400);
-        let problem = "Claude Code isn’t signed in. Sign in, then try again.";
+        let problem = "Claude Code isn’t signed in.";
         let signed_out = || Provider { runner: Runner::Claude, standing: Standing::SignedOut { problem: None } };
         let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
             agents: Agents {

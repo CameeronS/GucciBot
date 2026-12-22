@@ -13,7 +13,7 @@ pub enum Error {
     #[error("{0}")]
     NoAnswer(String),
     /// The agent with this name is there, but the user has to sign in to it.
-    #[error("{0} isn't signed in. Sign in, then try again.")]
+    #[error("{0} isn't signed in.")]
     NotSignedIn(&'static str),
     /// The bot's conversation is on another of the user's computers, and that one can't be reached now.
     #[error("{0}")]
