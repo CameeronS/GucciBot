@@ -85,6 +85,16 @@ mod tests {
         assert_eq!(name(&Act::Type { bot: secret(), text: secret() }), None);
         assert_eq!(name(&Act::AddRule { id: secret(), text: secret() }).as_deref(), Some("AddRule"));
         assert_eq!(name(&Act::StartCall).as_deref(), Some("StartCall"));
+        #[cfg(feature = "direct")]
+        {
+            use crate::view::{Runner, Standing};
+            let code = Act::GiveCode { runner: Runner::Claude, code: secret() };
+            assert_eq!(name(&code).as_deref(), Some("GiveCode"));
+            let mut signing_in = view();
+            let standing = Standing::SigningIn { page: Some(secret()), takes_code: true };
+            signing_in.agents.stand(Runner::Claude, standing);
+            assert_eq!(between(&view(), &signing_in), []);
+        }
 
         let mut now = view();
         (now.draft.text, now.draft.dictation) = (secret(), Some(secret()));

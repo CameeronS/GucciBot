@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+use futures_util::future::join_all;
 use guccibot_core::provider::Provider;
 use guccibot_core::{
     Error, Result,
@@ -34,16 +35,17 @@ use guccibot_core::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use tokio::time::timeout;
+use tokio::{
+    sync::mpsc::UnboundedSender,
+    task::{AbortHandle, yield_now},
+    time::timeout,
+};
 
 use super::{Bots, Change, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
-use crate::view::{Activity, Approval, Attention, Phase, Runner};
+use crate::view::{Activity, Approval, Attention, Phase, Runner, Standing};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
 const CATCHING_UP: Duration = Duration::from_secs(3);
-
-const NOTHING_INSTALLED: &str =
-    "I need Claude Code or Codex to think with. Install one of them, sign in to it in a terminal, then press Try\u{a0}Again.";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -96,6 +98,12 @@ struct Conversations {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Parked {
     conversations: BTreeMap<Runner, Conversations>,
+}
+
+/// The user is in the browser, signing in to an agent. Stopping the task ends the agent's program.
+pub(super) struct SigningIn {
+    task: AbortHandle,
+    codes: Option<UnboundedSender<String>>,
 }
 
 /// Everything in a `Profile` that is about its thread.
@@ -200,7 +208,7 @@ impl State {
             parked.exchange(runner, Runner::T3Code, &mut roster);
         }
         let mut of = |runner| parked.conversations.remove(&runner).unwrap_or_default();
-        let is_undecided = self.is_undecided();
+        let is_undecided = self.view.agents.is_undecided;
         let saved = Saved {
             runner: (!is_undecided).then_some(runner),
             is_undecided,
@@ -217,8 +225,10 @@ impl Bots {
     pub(super) fn run_with(self: &Rc<Self>, runner: Runner) {
         {
             let state = self.now();
-            let is_chosen = state.view.agents.runner == runner && !state.is_undecided();
-            if is_chosen || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
+            let agents = &state.view.agents;
+            // At the first start there's `start_with`.
+            let is_settled = agents.is_undecided || agents.runner == runner;
+            if is_settled || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
                 return;
             }
             if state.is_direct()
@@ -314,50 +324,176 @@ impl Bots {
         }
     }
 
-    /// Finds the agent the user chose, or on a new install what can run the bots, and returns its models.
-    pub(super) async fn reach_agents(self: &Rc<Self>, t3: &T3Client) -> Result<Vec<BrainModel>> {
-        if self.now().is_undecided() {
-            let (runner, found) = self.first_ready(t3).await?;
-            {
-                let state = &mut *self.change();
-                state.take_to(runner);
-                state.view.agents.found = Some(found.name);
+    /// Shows what could run the bots, each as soon as that's known, for the user to choose from.
+    pub(super) fn offer_providers(self: &Rc<Self>) {
+        {
+            let view = &mut self.change().view;
+            view.phase = Phase::Choosing;
+            for runner in [Runner::Claude, Runner::Codex] {
+                if !matches!(view.agents.standing(runner), Some(Standing::Ready { .. } | Standing::SigningIn { .. })) {
+                    view.agents.stand(runner, Standing::Checking);
+                }
             }
-            self.save();
-            return Ok(found.models);
         }
+        let this = self.clone();
+        self.spawn(async move {
+            let path = search_path().await;
+            let all = [Runner::Claude, Runner::Codex, Runner::Antigravity, Runner::T3Code];
+            join_all(all.map(|runner| this.look_at(runner, path.clone()))).await;
+        });
+    }
+
+    async fn look_at(&self, runner: Runner, path: OsString) {
+        let standing = self.standing_of(runner, path).await;
+        let agents = &mut self.change().view.agents;
+        // The user has gone on meanwhile.
+        if !agents.is_undecided || matches!(agents.standing(runner), Some(Standing::SigningIn { .. })) {
+            return;
+        }
+        // GucciBot can't help with setting these up, so they're only there once they work.
+        if matches!(runner, Runner::Antigravity | Runner::T3Code) && !matches!(standing, Standing::Ready { .. }) {
+            agents.providers.retain(|it| it.runner != runner);
+        } else {
+            agents.stand(runner, standing);
+        }
+    }
+
+    async fn standing_of(&self, runner: Runner, path: OsString) -> Standing {
+        let found = if runner != Runner::T3Code {
+            let Ok(agent) = self.agent(runner, path) else { return Standing::Missing };
+            agent.check().await
+        } else if self.now().view.agents.has_t3_code {
+            Ok(Found { name: runner.name().into(), models: BrainModel::available(&self.setup.t3_home.join("caches")) })
+        } else {
+            return Standing::Missing;
+        };
+        match found {
+            Ok(Found { name, models }) => match BrainModel::preferred(&models, None).map(BrainModel::id) {
+                Some(model) => Standing::Ready { name, models: State::offered(&models, &model), model },
+                None => Standing::Trouble { problem: format!("{name} has no models.") },
+            },
+            Err(Error::NotSignedIn(_)) => Standing::SignedOut { problem: None },
+            Err(error) => Standing::Trouble { problem: error.to_string() },
+        }
+    }
+
+    /// Has what the user chose at the first start run the bots, and starts the app.
+    pub(super) fn start_with(self: &Rc<Self>, runner: Runner, model: String) {
+        {
+            let state = &mut *self.change();
+            let agents = &state.view.agents;
+            let is_offered = matches!(agents.standing(runner), Some(Standing::Ready { models, .. })
+                if models.iter().any(|it| it.id == model));
+            if !agents.is_undecided || !is_offered {
+                return;
+            }
+            state.take_to(runner);
+            state.view.roster.current_mut().model = Some(model);
+        }
+        self.save();
+        self.load();
+    }
+
+    /// Has the agent sign the user in, in their browser.
+    pub(super) fn sign_in_to(self: &Rc<Self>, runner: Runner) {
+        if !matches!(self.now().view.agents.standing(runner), Some(Standing::SignedOut { .. })) {
+            return;
+        }
+        let this = self.clone();
+        let task = self.spawn(async move {
+            let done = this.sign_in_with(runner).await;
+            let is_undecided = {
+                let state = &mut *this.change();
+                state.signing_in.remove(&runner);
+                let problem = done.as_ref().err().map(Error::to_string);
+                state
+                    .view
+                    .agents
+                    .stand(runner, problem.map_or(Standing::Checking, |it| Standing::SignedOut { problem: Some(it) }));
+                state.view.agents.is_undecided
+            };
+            if done.is_err() {
+                return;
+            }
+            (this.tell)(Change::Front);
+            if is_undecided { this.look_at(runner, search_path().await).await } else { this.load() }
+        });
+        let state = &mut *self.change();
+        state.signing_in.insert(runner, SigningIn { task, codes: None });
+        state.view.agents.stand(runner, Standing::SigningIn { page: None, takes_code: false });
+    }
+
+    async fn sign_in_with(&self, runner: Runner) -> Result<()> {
+        let agent = self.agent(runner, search_path().await)?;
+        let Some(sign_in) = agent.sign_in() else {
+            return Err(Error::new(format!("{} has to be signed in to by itself.", runner.name())));
+        };
+        let mut sign_in = sign_in.await?;
+        let page = sign_in.page.to_string();
+        if !sign_in.opens_itself {
+            (self.tell)(Change::Open(page.clone()));
+        }
+        {
+            let state = &mut *self.change();
+            let codes = sign_in.codes.take();
+            state.view.agents.stand(runner, Standing::SigningIn { page: Some(page), takes_code: codes.is_some() });
+            if let Some(signing_in) = state.signing_in.get_mut(&runner) {
+                signing_in.codes = codes;
+            }
+        }
+        sign_in.done().await
+    }
+
+    pub(super) fn give_code(&self, runner: Runner, code: &str) {
+        let (state, code) = (self.now(), code.trim());
+        if let Some(codes) = state.signing_in.get(&runner).and_then(|it| it.codes.as_ref())
+            && !code.contains(char::is_control)
+        {
+            _ = codes.send(code.into());
+        }
+    }
+
+    pub(super) fn cancel_sign_in(&self, runner: Runner) {
+        let state = &mut *self.change();
+        if let Some(signing_in) = state.signing_in.remove(&runner) {
+            signing_in.task.abort();
+            state.view.agents.stand(runner, Standing::SignedOut { problem: None });
+        }
+    }
+
+    pub(super) fn stop_signing_in(&self) {
+        let state = &mut *self.change();
+        mem::take(&mut state.signing_in).into_values().for_each(|it| it.task.abort());
+        state.view.agents.providers.clear();
+    }
+
+    /// Finds the agent the user chose, and returns its models.
+    pub(super) async fn reach_agent(&self) -> Result<Vec<BrainModel>> {
         {
             let agents = &mut self.change().view.agents;
             (agents.found, agents.problem) = (None, None);
         }
         let runner = self.now().view.agents.runner;
         let found = self.reach(runner).await.inspect_err(|error| {
-            self.change().view.agents.problem = Some(error.to_string());
+            let agents = &mut self.change().view.agents;
+            agents.problem = Some(error.to_string());
+            if matches!(error, Error::NotSignedIn(_)) {
+                agents.stand(runner, Standing::SignedOut { problem: None });
+            }
         })?;
         self.change().view.agents.found = Some(found.name);
         Ok(found.models)
     }
 
-    /// The first agent that's ready, or else T3 Code. If nothing is, the error says what the user can do.
-    async fn first_ready(&self, t3: &T3Client) -> Result<(Runner, Found)> {
-        let (path, mut problem) = (search_path().await, None);
-        for runner in [Runner::Claude, Runner::Codex, Runner::Antigravity] {
-            let Ok(agent) = self.agent(runner, path.clone()) else { continue };
-            match self.use_if_ready(agent).await {
-                Ok(found) => return Ok((runner, found)),
-                Err(error) => _ = problem.get_or_insert(error),
-            }
-        }
-        let models = BrainModel::available(&self.setup.t3_home.join("caches"));
-        if t3.is_installed() && !models.is_empty() {
-            return Ok((Runner::T3Code, Found { name: Runner::T3Code.name().into(), models }));
-        }
-        Err(problem.unwrap_or_else(|| Error::new(NOTHING_INSTALLED)))
-    }
-
     /// Finds this agent and has it run the conversations that began with it.
     async fn reach(&self, runner: Runner) -> Result<Found> {
-        self.use_if_ready(self.agent(runner, search_path().await)?).await
+        let agent = self.agent(runner, search_path().await)?;
+        let found = agent.check().await?;
+        let known = self.now().direct.clone();
+        if let Some(direct) = known {
+            direct.use_agent(agent);
+        }
+        Ok(found)
     }
 
     /// The agent as it's installed here.
@@ -368,15 +504,6 @@ impl Bots {
             Runner::Claude => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
             Runner::T3Code => unreachable!("T3 Code connects separately"),
         })
-    }
-
-    async fn use_if_ready(&self, agent: Arc<dyn Agent>) -> Result<Found> {
-        let found = agent.check().await?;
-        let known = self.now().direct.clone();
-        if let Some(direct) = known {
-            direct.use_agent(agent);
-        }
-        Ok(found)
     }
 
     /// The bot's model with this runner, which the chats needn't use now.
@@ -453,7 +580,10 @@ impl Bots {
 
     pub(super) fn quit(self: &Rc<Self>) {
         let (this, direct) = (self.clone(), self.now().direct.clone());
+        self.stop_signing_in();
         self.spawn(async move {
+            // The programs of what was stopped just now end meanwhile.
+            yield_now().await;
             if let Some(direct) = direct {
                 direct.close().await;
             }
@@ -554,21 +684,21 @@ mod tests {
             Settings { bots: Some(bots), direct: Some(direct), ..Settings::default() }.save(&file).unwrap();
         };
         let mut state = open();
-        assert!(state.is_undecided());
+        assert!(state.view.agents.is_undecided);
         save(&state);
         assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap()["direct"].get("runner"), None);
-        assert!(open().is_undecided(), "still, though there are bots now");
+        assert!(open().view.agents.is_undecided, "still, though there are bots now");
         for runner in [Runner::T3Code, Runner::Codex] {
             state.take_to(runner);
             save(&state);
-            assert_eq!((open().is_undecided(), open().view.agents.runner), (false, runner));
+            assert_eq!((open().view.agents.is_undecided, open().view.agents.runner), (false, runner));
         }
 
         // From before there was a choice, from a version without one, and what can't be read.
         for older in [r#"{"bots": null}"#, r#"{"direct": {}}"#, r#"{"direct": {"runner": "tomorrow's"}}"#, "{"] {
             std::fs::write(&file, older).unwrap();
             let state = open();
-            assert_eq!((state.is_undecided(), state.view.agents.runner), (false, Runner::T3Code), "{older}");
+            assert_eq!((state.view.agents.is_undecided, state.view.agents.runner), (false, Runner::T3Code), "{older}");
         }
     }
 
