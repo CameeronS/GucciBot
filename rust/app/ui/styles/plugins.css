@@ -82,7 +82,6 @@
 .plugin-more[open] summary .icon { rotate: 90deg; }
 .settings .plugin-more .row { padding-top: 0; }
 .env-trouble { overflow-wrap: anywhere; }
-.env-pair-code[data-over] { opacity: .45; text-decoration: line-through; text-decoration-thickness: 2px; }
 
 .plugin-tiles { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
 .settings .row.plugins-entry { padding-block: 14px; }

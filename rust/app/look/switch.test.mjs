@@ -1396,19 +1396,18 @@ test("T3 Code connects with a code from the terminal, and disconnects", { skip }
 test("a computer is linked with a code or an address, retried, and unlinked with word of who lives there", { skip }, async () => {
   const it = await visit([{ read: "page" }, "Try again", { see: "31 ms" }, "Link a computer", { ends: "refuse" }, { type: ["code", "000000"] }, "Link", { see: "wrong or has run out" },
     { type: ["code", "U68MPS"] }, "Link", { see: "Workstation is linked" }, "Done", "Link a computer", "Address and secret", { type: ["url", "http://192.168.1.9:3789/"] }, { type: ["secret", "top-secret"] }, "Link", { see: "is linked" }, "Done",
-    "Pair this computer", { read: "pairing" }, "Dismiss", "Unlink Mac Studio", { read: "sure" }, "Unlink"], { plugins: "connected", page: "plugins:t3code", width: 400 });
+    "Unlink Mac Studio", { read: "sure" }, "Unlink"], { plugins: "connected", page: "plugins:t3code", width: 400 });
   assert.match(it.page.text, /Mac Studio 14 ms.*Claude Code.*Codex.*Linux Box Can’t be reached/);
-  assert.match(it.pairing.text, /U68MPS Works once/);
   assert.match(it.sure.text, /Chef lives there and moves back to this computer/);
   assert.doesNotMatch(it.end, /Mac Studio/);
   assert.deepEqual(it.calls.filter((call) => call.ask === "link_environment").map(({ ask, ...more }) => more), [
     { name: "", url: "", secret: "", code: "000000" }, { name: "", url: "", secret: "", code: "U68MPS" }, { name: "", url: "http://192.168.1.9:3789", secret: "top-secret", code: null }]);
-  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "createPairingCode", "dismissPairingCode", "unlinkEnvironment"]);
+  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "unlinkEnvironment"]);
 });
 
 test("a pairing code asks for the Connect server first when there's none", { skip }, async () => {
-  const it = await visit(["Pair this computer", { read: "asked" }, "Link a computer", { type: ["server", "https://connect.example.com/"] }, { type: ["code", "U68MPS"] }, "Link", { see: "is linked" }], { page: "plugins:t3code" });
-  assert.equal(it.asked.focus, "connectUrl");
+  const it = await visit(["Link a computer", { read: "asked" }, { type: ["server", "https://connect.example.com/"] }, { type: ["code", "U68MPS"] }, "Link", { see: "is linked" }], { page: "plugins:t3code" });
+  assert.equal(it.asked.focus, "server");
   assert.deepEqual(acts(it), [["setConnectUrl", { url: "https://connect.example.com" }]]);
 });
 

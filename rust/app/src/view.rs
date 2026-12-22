@@ -10,7 +10,7 @@ use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
-    environments::{EnvironmentSummary, PairCode},
+    environments::EnvironmentSummary,
     orders::ThreadRef,
     overview::Contact,
     question::Question,
@@ -512,8 +512,6 @@ pub struct View {
     pub remote_bots: Vec<String>,
     /// Linked environments, with secrets omitted.
     pub environments: Vec<EnvironmentSummary>,
-    /// Active pairing code shown while pairing this machine.
-    pub pairing: Option<PairCode>,
     /// Optional Connect directory Worker URL for 6-character pairing.
     pub connect_url: Option<String>,
     pub speaks_up: bool,
@@ -608,7 +606,6 @@ impl View {
             launch_at_login: false,
             remote_bots: vec![],
             environments: vec![],
-            pairing: None,
             connect_url: None,
             round_history: Vec::new(),
             running_rounds: Default::default(),
@@ -987,7 +984,6 @@ impl Serialize for View {
         view.serialize_field("providerQuestion", &self.provider_question)?;
         view.serialize_field("question", &self.question)?;
         view.serialize_field("environments", &self.environments)?;
-        view.serialize_field("pairing", &self.pairing)?;
         view.serialize_field("connectUrl", &self.connect_url)?;
         view.end()
     }
@@ -1251,8 +1247,6 @@ pub enum Act {
     CancelConnect,
     /// Forgets the T3 Code sign-in on this computer.
     DisconnectT3,
-    CreatePairingCode,
-    DismissPairingCode,
     /// Tries a linked computer again right now.
     RetryEnvironment {
         id: String,
@@ -1788,8 +1782,6 @@ mod tests {
     #[test]
     fn environments_and_bot_home_actions_round_trip() {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(read(json!({"do": "createPairingCode"})), Act::CreatePairingCode);
-        assert_eq!(read(json!({"do": "dismissPairingCode"})), Act::DismissPairingCode);
         assert_eq!(read(json!({"do": "retryEnvironment", "id": "env-1"})), Act::RetryEnvironment { id: "env-1".into() });
         assert_eq!(read(json!({"do": "unlinkEnvironment", "id": "env-1"})), Act::UnlinkEnvironment { id: "env-1".into() });
         assert_eq!(
@@ -1813,7 +1805,6 @@ mod tests {
             latency_ms: Some(12),
             trouble: None,
         });
-        view.pairing = Some(PairCode { code: "482913".into(), expires_at: 999 });
         let shown = json!(view);
         assert_eq!(shown["bots"][0]["home"], "env-1");
         assert_eq!(shown["environments"][0]["name"], "Mac Studio");
@@ -1821,7 +1812,6 @@ mod tests {
         assert_eq!(shown["environments"][0].get("trouble"), Some(&Value::Null));
         view.environments[0].trouble = Some(guccibot_core::environments::Trouble::Refused);
         assert_eq!(json!(view)["environments"][0]["trouble"], "refused");
-        assert_eq!(shown["pairing"]["code"], "482913");
     }
 
     #[test]

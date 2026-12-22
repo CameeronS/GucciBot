@@ -549,7 +549,7 @@ struct State {
     ledger: Ledger,
     /// Linked environments for cross-machine sync and remote execution.
     environments: Vec<Environment>,
-    /// Optional Connect directory URL for pairing.
+    /// Optional Connect server for pairing codes.
     connect_url: Option<String>,
     /// Active SSE event listeners keyed by environment id.
     env_listeners: HashMap<String, AbortHandle>,
@@ -1553,8 +1553,6 @@ impl Bots {
             Act::Connect => self.connect(),
             Act::CancelConnect => self.cancel_connect(),
             Act::DisconnectT3 => self.disconnect_t3(),
-            Act::CreatePairingCode => self.create_pairing_code(),
-            Act::DismissPairingCode => self.change().view.pairing = None,
             Act::RetryEnvironment { id } => self.retry_environment(&id),
             Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
             Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),

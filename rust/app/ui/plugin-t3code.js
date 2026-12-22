@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, linkEnvironment, openLink } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, Glide, isDirect, Row, runners, Shown } from "./parts.js";
-import { Command, Confirm, CopyButton, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
+import { Command, Confirm, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 /** How to set up the server for pairing codes and what runs on the other computer. */
@@ -47,13 +47,6 @@ function Setup({ app, options, onClose, onManage }) {
 
 function Manage({ app, onSetup }) {
   const { view } = app, { is, what } = account(view), [linking, setLinking] = useState(null), linked = view.environments ?? [];
-  const server = useRef();
-  /** A code goes through the Connect server, so that comes first. */
-  const pair = () => {
-    if (view.connectUrl) return act("createPairingCode");
-    server.current.open = true;
-    server.current.querySelector("input").focus();
-  };
   return html`
     <${Part} icon="threads" title="Threads">
       <${Row} label="T3 Code">${is === "connected" ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
@@ -68,10 +61,8 @@ function Manage({ app, onSetup }) {
       <div class="row about">After linking a computer, pick it in Bot settings → Bot Profile → Home environment to have a bot live there.</div>
       <div class="row env-actions">
         <button class="push" onClick=${() => setLinking({})}><${Icon} name="link" size=${11} />Link a computer…</button>
-        <button class="push" onClick=${pair}><${Icon} name="key" size=${11} />Pair this computer</button>
       </div>
-      ${view.pairing && html`<${Pairing} key=${view.pairing.code} pairing=${view.pairing} />`}
-      <${Server} place=${server} address=${view.connectUrl ?? ""} />
+      <${Server} address=${view.connectUrl ?? ""} />
     </${Part}>
     ${is === "connected" && html`<${Disconnect} name="T3 Code" onYes=${() => act("disconnectT3")}
       stops=${isDirect(view) ? "Your bots can’t start, follow or answer threads any more." : "Replies get slower, and images and threads on other computers stop working."}
@@ -119,37 +110,17 @@ function Linked({ computer, bots, onLink }) {
       stays="What’s on the other computer stays there. You can link it again later." />`}`;
 }
 
-function Pairing({ pairing }) {
-  const until = pairing.expiresAt * 1000, [left, setLeft] = useState(until - Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setLeft(until - Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [until]);
-  const isOver = left <= 0, minutes = Math.ceil(left / 60000);
-  return html`<div class="env-pair-card" role="status">
-    <div class="env-pair-info">
-      <span>${isOver ? "This code has run out" : "Type this on the other computer"}</span>
-      <code class="env-pair-code selectable" data-over=${isOver ? "" : null}>${pairing.code}</code>
-      <small>${isOver ? "Get a new one to go on." : `Works once, for ${minutes === 1 ? "another minute" : `${minutes} more minutes`}, until ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}</small>
-    </div>
-    <div class="env-pair-buttons">
-      ${isOver ? html`<button class="push" onClick=${() => act("createPairingCode")}>New code</button>` : html`<${CopyButton} text=${pairing.code} label="the pairing code" />`}
-      <button class="link" onClick=${() => act("dismissPairingCode")}>Dismiss</button>
-    </div>
-  </div>`;
-}
-
 const tidy = (address) => address.trim().replace(/\/+$/, "");
 
 /** Few people change this, so it's folded away until it's needed. */
-function Server({ place, address }) {
+function Server({ address }) {
   const [text, setText] = useState(address);
   useEffect(() => setText(address), [address]);
   const save = (event) => {
     event.preventDefault();
     act("setConnectUrl", { url: tidy(text) || null });
   };
-  return html`<details class="plugin-more" ref=${place}>
+  return html`<details class="plugin-more">
     <summary><${Icon} name="chevron" size=${11} />Advanced</summary>
     <form class="row env-connect" autocomplete="off" onSubmit=${save}>
       <label class="entry">Connect server

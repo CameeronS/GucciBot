@@ -565,7 +565,7 @@ The user connects everything in **Plugins**. When a connection stops working, it
 - **Linked computers**: the ones with `guccibot-node`, by address and secret or by a code from a Connect server.
   `core/src/remote.rs` talks to them, signing each request with the secret, and `app/src/bot/sync.rs` keeps the links. Each
   says whether it's `unreachable` or `refused`, which is when it doesn't accept the secret. The app looks again every few
-  seconds by itself. The app can't be reached from other computers itself, so a code from it can't link anything yet.
+  seconds by itself. The app can't be reached from other computers itself, so only they give codes.
 
 The tests have stand-ins for all of them. `app/src/bot/tests/connecting.rs` has the app's side of T3 Code and of linked
 computers.

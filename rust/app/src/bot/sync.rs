@@ -82,40 +82,6 @@ impl Bots {
         self.now().connect_url.clone().filter(|url| !url.trim().is_empty())
     }
 
-    /// What a Connect server gets to know about this computer.
-    fn pair_request(&self, secret: &str) -> PairRequest {
-        PairRequest {
-            environment_id: self.now().ledger.machine.clone(),
-            name: local_machine_name(),
-            tunnel_url: String::new(),
-            secret_hash: sha256_hex(secret.as_bytes()),
-            secret: None,
-            runners: self.local_runners(),
-        }
-    }
-
-    pub(super) fn create_pairing_code(self: &Rc<Self>) {
-        let Some(connect_url) = self.connect_server() else {
-            // Nobody could look up a code that's only known here.
-            let view = &mut self.change().view;
-            view.pairing = None;
-            view.problem = Some("Codes need a Connect server. Enter its address first, then try again.".into());
-            return;
-        };
-        let secret = Uuid::new_v4().to_string();
-        let request = self.pair_request(&secret);
-        let this = self.clone();
-        self.spawn(async move {
-            let client = ConnectClient::new(connect_url, Auth::new(request.environment_id.clone(), secret));
-            let created = client.create_pair(&request).await;
-            let view = &mut this.change().view;
-            match created {
-                Ok(pair) => (view.pairing, view.problem) = (Some(pair), None),
-                Err(error) => view.problem = Some(error.to_string()),
-            }
-        });
-    }
-
     /// Links a computer with a code, or else by its address. Returns its name.
     async fn link_environment(self: &Rc<Self>, name: &str, url: &str, secret: &str, code: &str) -> Result<String> {
         let mut env =
@@ -134,7 +100,14 @@ impl Bots {
             return Err(Error::new("Codes need a Connect server. Enter its address first, or link with an address and secret."));
         };
         let shared = if secret.is_empty() { Uuid::new_v4().to_string() } else { secret.into() };
-        let request = self.pair_request(&shared);
+        let request = PairRequest {
+            environment_id: self.now().ledger.machine.clone(),
+            name: local_machine_name(),
+            tunnel_url: String::new(),
+            secret_hash: sha256_hex(shared.as_bytes()),
+            secret: None,
+            runners: self.local_runners(),
+        };
         let client = ConnectClient::new(connect_url, Auth::new(request.environment_id.clone(), shared));
         let peer = client.claim_pair(code, &request).await?;
         let secret = peer.secret.filter(|given| !given.is_empty()).unwrap_or_else(|| secret.into());

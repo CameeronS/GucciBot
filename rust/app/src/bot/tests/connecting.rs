@@ -244,9 +244,6 @@ async fn a_linked_computer_says_what_is_wrong_with_it() {
 #[tokio::test]
 async fn codes_need_a_connect_server_and_a_way_to_the_other_computer() {
     let (world, there) = (linked(json!([])).await, Studio::start().await);
-    world.act(Act::CreatePairingCode);
-    let view = world.wait("why not", |view| view.problem.is_some()).await;
-    assert!(view.problem.unwrap().contains("Connect server") && view.pairing.is_none());
     assert!(link(&world, "", "", "", "ABC234").await.unwrap_err().contains("Connect server"));
 
     let peer = json!({"environmentId": "studio", "name": "Studio", "tunnelUrl": there.address, "secret": SECRET});
@@ -260,12 +257,9 @@ async fn codes_need_a_connect_server_and_a_way_to_the_other_computer() {
         }
         (StatusCode::OK, Json(json!({"peer": peer})))
     });
-    let create = post(async || Json(json!({"code": "NEW234", "expiresAt": 1})));
-    let server = serve(Router::new().route("/pair/claim", claim).route("/pair/create", create)).await;
+    let server = serve(Router::new().route("/pair/claim", claim)).await;
     world.act(Act::SetConnectUrl { url: Some(server) });
     world.wait("the server", |view| view.connect_url.is_some()).await;
-    world.act(Act::CreatePairingCode);
-    assert_eq!(world.wait("a code", |view| view.pairing.is_some()).await.pairing.unwrap().code, "NEW234");
     assert!(link(&world, "", "", "", "BAD234").await.unwrap_err().contains("wrong or has run out"));
     assert!(link(&world, "", "", "", "APP234").await.unwrap_err().contains("how to reach Studio"));
     assert!(world.view().environments.is_empty());

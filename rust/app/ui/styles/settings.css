@@ -48,17 +48,11 @@
 .settings .row.env-connect { align-items: flex-end; gap: 8px; padding-block: 12px; }
 .env-connect .push { height: 36px; border-radius: 9px; }
 .settings .row.env-actions { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
-.env-pair-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 4px 0 16px; padding: 14px 16px; border-radius: 10px; background: var(--selected); }
-.env-pair-info { display: grid; font-size: 12px; line-height: 17px; font-weight: 500; color: var(--side-text); }
-.env-pair-code { margin: 3px 0 4px; font: 600 30px/36px var(--mono); letter-spacing: .2em; font-variant-numeric: tabular-nums; color: var(--strong); }
-.env-pair-info small { font-size: 12px; font-weight: 400; color: var(--side-text); }
-.env-pair-buttons { display: flex; align-items: center; gap: 12px; }
 .env-code-input:not(:placeholder-shown) { font-family: var(--mono); letter-spacing: .12em; }
 
 @media (prefers-reduced-motion: no-preference) {
   /* What a setting opened comes from under it. */
-  .env-pair-card, .settings .row.trouble { animation: unveil var(--mid) var(--out); }
-  .env-pair-code { animation: bloom var(--slow) var(--bounce); }
+  .settings .row.trouble { animation: unveil var(--mid) var(--out); }
   .copies[data-copied] .icon, .bundle-export .connected .icon { animation: reward var(--slow) var(--bounce); }
   .bundle-export .connected { animation: fade var(--mid) var(--out); }
   .recorder { transition: background-color var(--fast), box-shadow var(--fast); }

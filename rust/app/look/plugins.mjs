@@ -15,7 +15,7 @@ export function seed(view, how = "nothing") {
     news: [], cards: [],
   };
   const state = { view, notion: {}, elevenlabs: { enabled: false, hasKey: false, voiceId: "", problem: null }, next: null };
-  Object.assign(view, { mail, isConnected: false, isConnecting: false, connectionProblem: null, environments: [], pairing: null, connectUrl: null });
+  Object.assign(view, { mail, isConnected: false, isConnecting: false, connectionProblem: null, environments: [], connectUrl: null });
   if (how === "nothing") return state;
   const isBroken = how === "broken";
   Object.assign(mail.gmail, { isSetUp: true, email: accounts.gmail, watches: [{ from: "anna@example.com" }, "important"], withheld: [second.id],
@@ -94,8 +94,6 @@ export function standIn(state, { changed, wait = 1000 }) {
       }, wait);
     },
     setConnectUrl: ({ url }) => view.connectUrl = String(url ?? "").trim().replace(/\/+$/, "") || null,
-    createPairingCode: () => Object.assign(view, { pairing: { code: "U68MPS", expiresAt: soon() }, problem: null }),
-    dismissPairingCode: () => view.pairing = null,
     unlinkEnvironment({ id }) {
       view.environments = view.environments.filter((it) => it.id !== id);
       for (const bot of view.bots) if (bot.home === id) bot.home = null;
