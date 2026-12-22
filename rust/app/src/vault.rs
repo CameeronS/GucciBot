@@ -497,7 +497,12 @@ mod store {
 
 #[cfg(windows)]
 mod store {
-    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr, slice};
+    use std::{
+        ffi::OsStr,
+        os::windows::ffi::OsStrExt,
+        ptr, slice,
+        sync::{Mutex, PoisonError},
+    };
 
     use windows_sys::Win32::{
         Foundation::{ERROR_NOT_FOUND, GetLastError},
@@ -506,12 +511,16 @@ mod store {
 
     use super::{FAILED, Item};
 
+    /// Held for every call. When calls overlap, Credential Manager can miss or lose an item and still say it worked.
+    static IN_USE: Mutex<()> = Mutex::new(());
+
     fn wide(text: &str) -> Vec<u16> {
         OsStr::new(text).encode_wide().chain([0]).collect()
     }
 
     pub fn read(item: &Item) -> Result<Option<Vec<u8>>, &'static str> {
         let (target, mut found) = (wide(&item.target), ptr::null_mut());
+        let _turn = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
         // The returned blob belongs to the credential until CredFree, so it's copied, and wiped before that.
         unsafe {
             if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) == 0 {
@@ -543,12 +552,14 @@ mod store {
             Persist: CRED_PERSIST_LOCAL_MACHINE,
             ..Default::default()
         };
+        let _turn = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
         // CredWrite only reads the buffers, both valid for the duration of this call.
         if unsafe { CredWriteW(&credential, 0) } == 0 { Err(FAILED) } else { Ok(()) }
     }
 
     pub fn delete(item: &Item) -> Result<(), &'static str> {
         let target = wide(&item.target);
+        let _turn = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 || GetLastError() == ERROR_NOT_FOUND } {
             Ok(())
         } else {
@@ -560,6 +571,7 @@ mod store {
     pub fn accounts(service: &str) -> Result<Vec<String>, &'static str> {
         let filter = wide(&format!("{service}/*"));
         let (mut count, mut found) = (0, ptr::null_mut());
+        let _turn = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
         unsafe {
             if CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut found) == 0 {
                 return if GetLastError() == ERROR_NOT_FOUND { Ok(vec![]) } else { Err(FAILED) };
