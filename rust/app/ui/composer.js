@@ -81,7 +81,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
   const type = (event) => {
     setText(event.target.value);
     tags.onInput(event);
-    skills.onInput();
+    skills.onInput(event);
     act("type", { bot: bot.id, text: event.target.value });
   };
   const press = (event) => {
@@ -129,7 +129,7 @@ export function Composer({ view, bot, canAttach, open, settings, onSettings }) {
       ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
-        <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill}
+        <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} skills=${skills.inline}
           projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating} />
         <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}

@@ -1476,7 +1476,7 @@ async function cmdFill(flags) {
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
       if (setter) setter.call(el, ${JSON.stringify(value)});
       else el.value = ${JSON.stringify(value)};
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: el.value }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 120));
       return { tag: el.tagName.toLowerCase(), length: el.value.length };

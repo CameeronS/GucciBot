@@ -31,16 +31,20 @@ export function Tagged({ text, bots }) {
   return [...parts, text.slice(from)];
 }
 
-/** The text of `field` drawn again over it, where tags can have colors. The field's own text is see-through. */
-export function Mirror({ field, text, bots, skill, readOnly, projectNames }) {
+/** The text of `field` drawn again over it, where tags and the other `skills` can have colors. The field's own text is
+ * see-through. The `skill` it starts with has a wider chip. */
+export function Mirror({ field, text, bots, skill, skills, readOnly, projectNames }) {
   const place = useRef(), chip = useRef();
   useLayoutEffect(() => {
     if (!skill) return;
-    const input = field.current, label = chip.current;
-    const context = document.createElement("canvas").getContext("2d");
-    context.font = getComputedStyle(input).font;
-    const width = context.measureText(`/${skill.name}`).width;
-    const align = () => { input.style.textIndent = `${label.getBoundingClientRect().width - width}px`; };
+    const input = field.current, label = chip.current, plain = document.createElement("span");
+    plain.textContent = `/${skill.name}`;
+    Object.assign(plain.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre" });
+    const align = () => {
+      place.current.append(plain);
+      input.style.textIndent = `${label.getBoundingClientRect().width - plain.getBoundingClientRect().width}px`;
+      plain.remove();
+    };
     align();
     const sizes = new ResizeObserver(align);
     sizes.observe(label);
@@ -76,10 +80,13 @@ export function Mirror({ field, text, bots, skill, readOnly, projectNames }) {
   const tags = projectNames ? findTags(text, projectNames.map((name) => ({
     name: /\s/.test(name) ? `"${name}"` : name, project: true,
   }))) : findTags(text, bots);
-  for (const { from, to, bot } of tags) {
+  for (const { from, to, bot } of [...tags, ...skills].sort((a, b) => a.from - b.from)) {
+    if (from < start) continue;
     const name = text.slice(from, to);
-    parts.push(plainText(text.slice(start, from)), html`<span class="tag draft-token" style=${{ "--tag": bot.project ? "var(--accent)" : faceColor(bot) }}>
+    parts.push(plainText(text.slice(start, from)), bot ? html`<span class="tag draft-token" style=${{ "--tag": bot.project ? "var(--accent)" : faceColor(bot) }}>
       ${plainText(name)}${remove(from, to, name)}
+    </span>` : html`<span class="skill-token draft-token">
+      ${remove(from, to, name)}${plainText(name)}
     </span>`);
     start = to;
   }

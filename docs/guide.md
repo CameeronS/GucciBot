@@ -15,7 +15,8 @@ How to use each part of GucciBot. To install it, see the [installation guide](in
 - **Type a message** and press Return to send. Shift-Return adds a line. GucciBot reads replies and news
   aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
   the hotkey. Unsent drafts stay with their bot while you switch.
-  With Claude Code or Codex, type `/` to pick a skill. The bot runs it in chat. To reuse a workflow,
+  With Claude Code or Codex, type `/` anywhere in a message to pick a skill. At the start, the bot runs it in chat.
+  Further on, it uses the skill the way you ask, as in "create a bot that runs /release-check". To reuse a workflow,
   ask the bot to save it as a skill. Review the instructions and click **Approve** to save it for that bot only.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
