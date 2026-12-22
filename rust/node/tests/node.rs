@@ -223,6 +223,7 @@ async fn boot_test_node() -> TestNode {
         online: true,
         last_seen: 1_700_000_000,
         latency_ms: Some(2),
+        trouble: None,
     };
     TestNode { server, env, provider, dir, approvals, secrets }
 }

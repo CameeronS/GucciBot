@@ -13,6 +13,7 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
     chat_image::ChatImage,
     client::{Asked, Question, Snapshot, Started},
     connection::Mode,
-    environments::{Auth, Environment, RemoteEvent},
+    environments::{Auth, Environment, PATIENCE, RemoteEvent},
     orders::ThreadRef,
     provider::{Before, Capabilities, MessagePage, NewThread, Provider},
     sync::Page,
@@ -88,35 +89,36 @@ impl RemoteClient {
     /// Queries unauthenticated `GET /health` on a remote node to discover its environment ID and name.
     pub async fn probe_health(url: &str) -> Result<EnvInfo> {
         let base = url.trim().trim_end_matches('/');
-        let target = format!("{base}/health");
-        let response = reqwest::Client::new()
-            .get(&target)
-            .send()
-            .await
-            .map_err(|err| Error::Unreachable(format!("Couldn't reach {base}: {err}")))?;
+        // Someone may have pasted the secret here, so the messages only name the host.
+        let is_web =
+            |url: &Url| matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none();
+        let Some(host) = Url::parse(base).ok().filter(is_web).and_then(|url| Some(url.host_str()?.to_string())) else {
+            return Err(Error::new("Enter the whole address of the other computer, such as https://studio.example.com."));
+        };
+        let request = reqwest::Client::new().get(format!("{base}/health")).timeout(PATIENCE);
+        let response = request.send().await.map_err(|_| unreachable(&host))?;
         let status = response.status();
-        if !status.is_success() {
-            return Err(Error::Unreachable(format!("{base}/health returned HTTP {}", status.as_u16())));
+        // Cloudflare's own errors start at 520, for when nothing answers at the end of a tunnel.
+        if matches!(status.as_u16(), 502..=504 | 520..=530) {
+            return Err(unreachable(&host));
         }
-        response.json::<EnvInfo>().await.map_err(|err| Error::new(format!("Invalid health response from {base}: {err}")))
+        let info = response.json::<EnvInfo>().await.ok().filter(|info| status.is_success() && !info.id.is_empty());
+        info.ok_or_else(|| Error::new(format!("I reached {host}, but GucciBot isn't running there. Check the address.")))
     }
 
     /// Queries `GET /v1/info` on the remote environment.
     pub async fn info(&self) -> Result<EnvInfo> {
         let path = "/v1/info";
         let url = format!("{}{path}", self.base_url);
-        let response = self
-            .auth
-            .apply(self.http.get(&url), "GET", path, b"")
-            .send()
-            .await
-            .map_err(|err| Error::Unreachable(format!("Couldn't reach {}: {err}", self.env.name)))?;
+        let request = self.auth.apply(self.http.get(&url).timeout(PATIENCE), "GET", path, b"");
+        let response = request.send().await.map_err(|_| unreachable(&self.env.name))?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(|err| Error::no_answer(format!("Couldn't read info reply: {err}")))?;
+        let bytes = response.bytes().await.map_err(|_| unreachable(&self.env.name))?;
         if !status.is_success() {
             return Err(remote_http_error(&self.env.name, status.as_u16(), &bytes));
         }
-        serde_json::from_slice(&bytes).map_err(|err| Error::no_answer(format!("Couldn't parse remote info: {err}")))
+        serde_json::from_slice(&bytes)
+            .map_err(|_| Error::new(format!("{} gave an answer I couldn't read. Update GucciBot there.", self.env.name)))
     }
 
     /// Calls a JSON-RPC 2.0 method on `POST /v1/rpc`.
@@ -136,9 +138,12 @@ impl RemoteClient {
             .body(body)
             .send()
             .await
-            .map_err(|err| Error::Unreachable(format!("Couldn't reach {}: {err}", self.env.name)))?;
+            .map_err(|_| unreachable(&self.env.name))?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(|err| Error::no_answer(format!("Couldn't read RPC reply: {err}")))?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| Error::no_answer(format!("{} stopped before its answer was complete.", self.env.name)))?;
         if !status.is_success() {
             return Err(remote_http_error(&self.env.name, status.as_u16(), &bytes));
         }
@@ -165,12 +170,10 @@ impl RemoteClient {
     pub async fn subscribe(&self) -> Result<Pin<Box<dyn Stream<Item = RemoteEvent> + Send>>> {
         let path = "/v1/events";
         let url = format!("{}{path}", self.base_url);
-        let response = self
-            .auth
-            .apply(self.http.get(&url).header("Accept", "text/event-stream"), "GET", path, b"")
-            .send()
-            .await
-            .map_err(|err| Error::Unreachable(format!("Couldn't subscribe to {}: {err}", self.env.name)))?;
+        let request = self.auth.apply(self.http.get(&url).header("Accept", "text/event-stream"), "GET", path, b"");
+        // Only for the start of the answer, as the events go on and on.
+        let response = tokio::time::timeout(PATIENCE, request.send()).await;
+        let response = response.ok().and_then(reqwest::Result::ok).ok_or_else(|| unreachable(&self.env.name))?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -247,13 +250,19 @@ fn parse_sse_frame(frame: &str) -> Option<RemoteEvent> {
     serde_json::from_str::<RemoteEvent>(&payload).ok()
 }
 
+fn unreachable(name: &str) -> Error {
+    Error::Unreachable(format!("I couldn't reach {name}. Check that it's on and that GucciBot is running there."))
+}
+
 fn remote_http_error(name: &str, status: u16, body: &[u8]) -> Error {
     let text = String::from_utf8_lossy(body).trim().to_string();
     match status {
-        401 | 403 => Error::new(format!("{name} rejected the connection credentials.")),
+        401 | 403 => Error::Refused(format!(
+            "{name} doesn't accept this secret. Check the secret there, and that the clocks of both computers are right."
+        )),
         404 => Error::MissingThread(if text.is_empty() { format!("{name} couldn't find that resource.") } else { text }),
-        502..=504 => Error::Unreachable(format!("{name} is unreachable right now.")),
-        _ => Error::new(if text.is_empty() { format!("{name} returned HTTP {status}.") } else { text }),
+        502..=504 | 520..=530 => unreachable(name),
+        _ => Error::new(format!("{name} couldn't do that (error {status}). Try again in a moment.")),
     }
 }
 

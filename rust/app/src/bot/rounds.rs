@@ -205,7 +205,7 @@ impl Bots {
                     return Ok((report.text, report.low, false));
                 }
                 if round.source == Source::PullRequests {
-                    let connection = this.now().connection().ok_or("Connect to T3 Code in Settings.")?;
+                    let connection = this.now().connection().ok_or("Connect to T3 Code in Plugins.")?;
                     return guccibot_core::rounds_pr::check(&connection, &threads).await;
                 }
                 let mut runs = vec![];

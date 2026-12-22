@@ -19,6 +19,9 @@ pub enum Error {
     /// one doesn't know of the new one yet.
     #[error("{0}")]
     Closed(String),
+    /// Another of the user's computers doesn't accept the secret it's linked with.
+    #[error("{0}")]
+    Refused(String),
     #[error("{0}")]
     Other(String),
 }

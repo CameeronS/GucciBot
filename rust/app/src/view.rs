@@ -443,6 +443,8 @@ pub struct View {
     /// Whether T3 Code has approved a direct connection, which makes everything quicker.
     pub is_connected: bool,
     pub is_connecting: bool,
+    /// Why there's no direct connection, when that isn't what the user wanted.
+    pub connection_problem: Option<String>,
     pub pause: Pause,
     /// How fast bots talk that have no speed of their own.
     pub speed: Speed,
@@ -543,6 +545,7 @@ impl View {
             current_step: None,
             is_connected: false,
             is_connecting: false,
+            connection_problem: None,
             pause: Pause::default(),
             speed: Speed::NORMAL,
             launch_at_login: false,
@@ -906,6 +909,7 @@ impl Serialize for View {
         view.serialize_field("keepsReady", &self.keeps_ready)?;
         view.serialize_field("isConnected", &self.is_connected)?;
         view.serialize_field("isConnecting", &self.is_connecting)?;
+        view.serialize_field("connectionProblem", &self.connection_problem)?;
         view.serialize_field("pause", &self.pause)?;
         view.serialize_field("speed", &self.speed)?;
         view.serialize_field("canLaunchAtLogin", &cfg!(any(windows, target_os = "macos")))?;
@@ -1186,17 +1190,15 @@ pub enum Act {
         on: bool,
     },
     Connect,
+    /// The user gave up on T3 Code's page in the browser.
+    CancelConnect,
+    /// Forgets the T3 Code sign-in on this computer.
+    DisconnectT3,
     CreatePairingCode,
     DismissPairingCode,
-    LinkEnvironment {
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        url: String,
-        #[serde(default)]
-        secret: String,
-        #[serde(default)]
-        code: Option<String>,
+    /// Tries a linked computer again right now.
+    RetryEnvironment {
+        id: String,
     },
     UnlinkEnvironment {
         id: String,
@@ -1626,19 +1628,7 @@ mod tests {
         let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
         assert_eq!(read(json!({"do": "createPairingCode"})), Act::CreatePairingCode);
         assert_eq!(read(json!({"do": "dismissPairingCode"})), Act::DismissPairingCode);
-        assert_eq!(
-            read(json!({"do": "linkEnvironment", "name": "Studio", "url": "http://127.0.0.1:4242", "secret": "s3cr3t"})),
-            Act::LinkEnvironment {
-                name: "Studio".into(),
-                url: "http://127.0.0.1:4242".into(),
-                secret: "s3cr3t".into(),
-                code: None,
-            }
-        );
-        assert_eq!(
-            read(json!({"do": "linkEnvironment", "code": "482913"})),
-            Act::LinkEnvironment { name: String::new(), url: String::new(), secret: String::new(), code: Some("482913".into()) }
-        );
+        assert_eq!(read(json!({"do": "retryEnvironment", "id": "env-1"})), Act::RetryEnvironment { id: "env-1".into() });
         assert_eq!(read(json!({"do": "unlinkEnvironment", "id": "env-1"})), Act::UnlinkEnvironment { id: "env-1".into() });
         assert_eq!(
             read(json!({"do": "setBotHome", "bot": "first", "environment": "env-1"})),
@@ -1659,13 +1649,29 @@ mod tests {
             online: true,
             last_seen: 100,
             latency_ms: Some(12),
+            trouble: None,
         });
         view.pairing = Some(PairCode { code: "482913".into(), expires_at: 999 });
         let shown = json!(view);
         assert_eq!(shown["bots"][0]["home"], "env-1");
         assert_eq!(shown["environments"][0]["name"], "Mac Studio");
         assert_eq!(shown["environments"][0]["latencyMs"], 12);
+        assert_eq!(shown["environments"][0].get("trouble"), Some(&Value::Null));
+        view.environments[0].trouble = Some(guccibot_core::environments::Trouble::Refused);
+        assert_eq!(json!(view)["environments"][0]["trouble"], "refused");
         assert_eq!(shown["pairing"]["code"], "482913");
+    }
+
+    #[test]
+    fn t3_code_can_be_connected_given_up_on_and_disconnected() {
+        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
+        assert_eq!(read(json!({"do": "connect"})), Act::Connect);
+        assert_eq!(read(json!({"do": "cancelConnect"})), Act::CancelConnect);
+        assert_eq!(read(json!({"do": "disconnectT3"})), Act::DisconnectT3);
+        let mut view = three().3;
+        assert_eq!(json!(view).get("connectionProblem"), Some(&Value::Null));
+        view.connection_problem = Some("You didn't approve GucciBot.".into());
+        assert_eq!(json!(view)["connectionProblem"], "You didn't approve GucciBot.");
     }
 
     #[test]

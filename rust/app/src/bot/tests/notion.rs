@@ -197,6 +197,19 @@ async fn a_missing_order_can_be_retried_but_an_uncertain_write_requires_a_check_
 }
 
 #[tokio::test]
+async fn an_ended_sign_in_points_to_plugins_and_is_not_tried_again() {
+    let (world, server, store) = with_status(401).await;
+    plan(&world, json!({"tool":"search","query":"Pack boots"}), "Unused.");
+    for _ in 0..2 {
+        assert!(last(&world.say("/notion find Pack boots").await).contains("Choose Reconnect in Plugins"));
+    }
+    assert_eq!(server.requests().len(), 1);
+    store.write(br#"{"id":"new","credential":{"Whole":{"client_id":"test","access_token":"new-token"}}}"#).unwrap();
+    world.say("/notion find Pack boots").await;
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
 async fn today_in_a_call_stays_out_of_the_next_turn() {
     let (world, server, _) = connected().await;
     let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date();

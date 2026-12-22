@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use std::{fmt, time::Duration};
 use uuid::Uuid;
 
-use super::Place;
+use super::{Place, token};
 
 const PROTOCOL: &str = "2026-07-28";
 const MOST_BYTES: usize = 4 * 1024 * 1024;
@@ -574,13 +574,8 @@ pub enum Trouble {
 impl Trouble {
     pub fn words(self, is_write: bool) -> &'static str {
         match (self, is_write) {
-            (Self::NotAllowed, _) => {
-                "This bot's Notion access doesn't cover that. You can change it in Bot settings → Bot Profile."
-            }
-            (Self::SignedOut, _) => {
-                "Notion doesn't accept this bot's connection any more. Disconnect Notion in Bot settings → Bot Profile, and \
-                 connect it again."
-            }
+            (Self::NotAllowed, _) => "This bot's Notion access doesn't cover that. You can change it in Plugins.",
+            (Self::SignedOut, _) => "Notion ended this bot's sign-in. Choose Reconnect in Plugins.",
             (Self::Busy, _) => "Notion is getting too many requests right now. Try again in a minute.",
             (Self::Unreachable, true) => {
                 "I couldn't reach Notion, so nothing was changed. Check your internet connection and try again."
@@ -617,7 +612,7 @@ fn rest(client: &Client, endpoint: &str, action: &Action) -> Option<RequestBuild
         Action::Open { page } => client.get(format!("{endpoint}/pages/{}/markdown", page.0)),
         _ => return None,
     };
-    Some(request.header("Notion-Version", "2026-12-01"))
+    Some(request.header("Notion-Version", token::VERSION))
 }
 
 pub(super) async fn call(place: &Place, is_whole: bool, token: &str, action: &Action) -> Result<Answer, Trouble> {

@@ -174,6 +174,15 @@ async fn import_bundle(app: AppHandle, json: String) -> Result<(), String> {
     app.state::<Bot>().import_bundle(json).await
 }
 
+/// Links another computer by its address and secret, or by a code from there. Returns its name.
+#[tauri::command]
+async fn link_environment(
+    app: AppHandle, name: Option<String>, url: Option<String>, secret: Option<String>, code: Option<String>,
+) -> Result<String, String> {
+    let given = |text: Option<String>| text.unwrap_or_default();
+    app.state::<Bot>().link_environment(given(name), given(url), given(secret), given(code)).await
+}
+
 #[tauri::command]
 fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
     bot.attach(vec![Attachment::Pasted { name, data }]);
@@ -395,6 +404,7 @@ fn main() {
             attach_dropped,
             read_dropped,
             import_bundle,
+            link_environment,
             paste_image,
             answer_question,
             open_link,
@@ -403,8 +413,9 @@ fn main() {
             show_logs,
             open_microphone_settings,
             show_microphone_modes,
-            notion::notion_status,
+            notion::notion_connections,
             notion::notion_connect,
+            notion::notion_cancel,
             elevenlabs::elevenlabs_settings,
             elevenlabs::set_elevenlabs,
             elevenlabs::forget_elevenlabs,

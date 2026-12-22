@@ -3,6 +3,7 @@
 
 mod archive;
 mod bundle;
+mod connecting;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
@@ -808,6 +809,7 @@ async fn a_sign_in_that_runs_out_carries_on_through_the_command() {
     let view = world.say("Second").await;
     assert_eq!(texts(&view), ["First", "Quick.", "Second", "Got it the slower way."]);
     assert!(!view.is_connected && view.problem.is_none());
+    assert_eq!(view.connection_problem.as_deref(), Some(super::RAN_OUT));
     let log = world.read("t3.log");
     assert!(log.contains("thread send main -") && !log.contains("thread start"), "{log}");
     let said = world.read("t3.said");
