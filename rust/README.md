@@ -638,6 +638,12 @@ focus or the computer wakes. Checks back off on errors and respect GitHub's `Ret
 Debug builds never check. They show **Dev build** in the button's place, and next to the version in Settings.
 Keep a copy of the key outside GitHub. If you lose it, everyone has to install the next version by hand.
 
+The Mac app is signed with the certificate in the `APPLE_*` secrets, and a release fails without them. The Keychain lets an
+app read an item when the item lists the app's team, or for an app without a certificate the hash of that one build.
+**Always Allow** adds what the app has. So with a certificate it holds for every later version, and without one macOS asks
+again after each update. `app/bundle.sh` also signs local builds with an Apple certificate when the Mac has one. What
+`cargo run` starts has none, so it asks after each build that reads a saved secret.
+
 ## Windows
 
 To build for Windows on a Mac, add Rust's `x86_64-pc-windows-gnullvm` target, put
