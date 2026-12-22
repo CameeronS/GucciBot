@@ -156,6 +156,111 @@ fn saved(world: &World) -> Value {
     serde_json::from_str(&world.read("support/settings.json")).unwrap()
 }
 
+fn without_t3_code(world: &World) {
+    for file in ["t3", "support/t3-code-sign-in.json"] {
+        fs::remove_file(world.folder.path().join(file)).unwrap();
+    }
+}
+
+/// The app before its first start, on a computer that never had T3 Code.
+async fn new_install() -> World {
+    let world = World::new(|_, _| done("T3 Code here.")).await;
+    fs::remove_file(world.folder.path().join("support/settings.json")).unwrap();
+    without_t3_code(&world);
+    world
+}
+
+async fn trouble(world: &World, words: &str) -> View {
+    world.wait(words, |view| matches!(&view.phase, Phase::Broken(why) if why.contains(words))).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_runs_its_bots_on_claude() {
+    let mut world = new_install().await;
+    install(&world);
+    world.open();
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!((view.agents.runner, view.agents.has_t3_code, view.problem), (Runner::Claude, false, None));
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
+    assert_eq!(saved(&world)["direct"]["runner"], "claude");
+    assert_eq!(world.read("codex.said"), "", "nobody asked Codex");
+
+    // It stays that one, also when it's gone and another is there.
+    fs::remove_file(world.folder.path().join("claude")).unwrap();
+    world.open();
+    trouble(&world, "I can't find the claude command").await;
+    assert_eq!(saved(&world)["direct"]["runner"], "claude");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_says_what_it_needs_until_it_is_there() {
+    let mut world = new_install().await;
+    world.open();
+    trouble(&world, "Install one of them").await;
+    // Saving something else doesn't choose for the user.
+    world.act(Act::ShowInTray { on: false });
+    world.until("the save", || world.read("support/settings.json").contains("\"showsInTray\": false")).await;
+    assert_eq!(saved(&world)["direct"].get("runner"), None);
+    world.open();
+    trouble(&world, "Install one of them").await;
+
+    install(&world);
+    world.act(Act::TryAgain);
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!((view.agents.runner, view.shows_in_tray), (Runner::Claude, false));
+    assert_eq!(saved(&world)["direct"]["runner"], "claude");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_passes_over_an_agent_that_is_signed_out() {
+    let mut world = new_install().await;
+    install(&world);
+    let file = |name: &str| world.folder.path().join(name);
+    write(file("claude.status"), r#"{"loggedIn": false}"#);
+    let signed_in = world.read("codex.status");
+    write(file("codex.status"), r#"{"id":"account/read","result":{"account":null,"requiresOpenaiAuth":true}}"#);
+    let status = file("codex.status");
+    world.open();
+    trouble(&world, "Claude Code isn't signed in").await;
+    write(status, signed_in);
+    world.act(Act::TryAgain);
+    assert_eq!(world.wait("the start", View::can_submit).await.agents.runner, Runner::Codex);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_install_with_only_t3_code_uses_that() {
+    let mut world = World::new(|_, _| done("T3 Code here.")).await;
+    fs::remove_file(world.folder.path().join("support/settings.json")).unwrap();
+    world.open();
+    let view = world.wait("the start", View::can_submit).await;
+    assert_eq!((view.agents.runner, view.agents.is_undecided), (Runner::T3Code, false));
+    assert_eq!(saved(&world)["direct"]["runner"], "t3Code");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bots_from_before_there_was_a_choice_stay_in_t3_code() {
+    let mut world = World::new(|_, _| done("T3 Code here.")).await;
+    install(&world);
+    world.open();
+    world.wait("the start", View::can_submit).await;
+    assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
+    assert_eq!((world.view().agents.runner, saved(&world)["direct"]["runner"].as_str()), (Runner::T3Code, Some("t3Code")));
+    assert_eq!(world.read("claude.log"), "", "nobody asked Claude Code");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_bots_in_t3_code_need_its_program() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    without_t3_code(&world);
+    world.open();
+    world.wait("the start", View::can_submit).await;
+    assert_eq!(last(&world.say("Hello").await), "Claude here.");
+    world.act(Act::RunWith { runner: Runner::T3Code });
+    trouble(&world, "Settings → Run bots with").await;
+    run_with(&world, Runner::Claude).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agents_are_left_alone_until_the_user_chooses_one() {
     let mut world = world().await;
@@ -458,7 +563,6 @@ async fn t3_code_still_works_when_claude_does_not() {
         run_with(&world, Runner::T3Code).await;
         assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
     }
-    // Without the file, it would look for the real one.
     write(world.folder.path().join("claude"), "#!/bin/sh\nexit 1");
     world.act(Act::RunWith { runner: Runner::Claude });
     world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
@@ -2062,7 +2166,10 @@ async fn antigravity_round_and_chat_wait_for_single_use_decisions() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the signed-in Antigravity account and live Gemini turns"]
 async fn live_antigravity() {
-    let world = World::start(|_, _| done("T3 Code here.")).await;
+    let mut world = World::new(|_, _| done("T3 Code here.")).await;
+    world.has_real_gemini = true;
+    world.open();
+    world.wait("the start", View::can_submit).await;
     *world.threads.tools.lock().unwrap() = t3_codes_tools();
     *world.threads.projects.lock().unwrap() =
         vec![json!({"id":"giraffe","title":"Purple Giraffe","workspaceRoot":"/code/giraffe"})];
@@ -2301,4 +2408,22 @@ async fn round_no_update_silences_scheduled_runs_and_report_failure_pauses_after
         assert_eq!(done.failures, attempt);
         assert_eq!(done.paused, attempt >= 3);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_turn_they_left_shows_when_they_come_back_until_it_ends() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let turn = |view: &View| json!(view)["bots"][0]["turn"].clone();
+    world.submit("Now dawdle");
+    world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
+    world.act(switch("z"));
+    let view = world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
+    assert_eq!(turn(&view), "working");
+    world.act(switch("first"));
+    let view = world.wait("the chat", |view| name(view) == "GucciBot" && view.can_submit()).await;
+    assert_eq!((turn(&view), json!(view)["mood"].clone()), (json!("working"), json!("thinking")));
+    world.act(Act::Stop);
+    let view = world.wait("the end", |view| turn(view).is_null()).await;
+    assert_eq!((json!(view)["bots"][0]["activity"].clone(), json!(view)["mood"].clone()), (Value::Null, json!("awake")));
 }

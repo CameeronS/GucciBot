@@ -88,6 +88,12 @@ const SCENARIOS = {
     width: 900,
     height: 700,
   },
+  "background-turn": {
+    description: "Potato works on a message from Chef in its open chat, with a finished and a running step.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
   attachments: {
     description: "Chat composer with 1 attached draft image (Reference.png) ready for preview and removal.",
     page: "main",
@@ -330,6 +336,15 @@ function applyScenario(view, scenario) {
       runner: "claude",
       found: "Claude Code 2.1.352",
     };
+  } else if (scenario === "background-turn") {
+    const step = "Running a command";
+    Object.assign(view.bots.find((bot) => bot.id === botId), { activity: "working", turn: "working", step });
+    Object.assign(view, { mood: "thinking", status: step });
+    const line = { createdAt: view.lines.at(-1).createdAt, images: [], imageCount: 0 };
+    view.lines.push({ ...line, id: 5, kind: { type: "note" }, text: "Chef sent: “Check the build before lunch.”" },
+      { ...line, id: 6, text: "", kind: { type: "activity", name: [
+        { run: "r", id: "1", tool: "read", status: "succeeded" }, { run: "r", id: "2", tool: "command", status: "running" },
+      ] } });
   } else if (scenario === "attachments") {
     view.draft.images = [{ id: "sample", name: "Reference.png" }];
   }
@@ -423,6 +438,11 @@ function applyAct(state, act, plugins) {
         v.lines = [...(state.linesByBot[act.id] ?? [])];
         v.draft.text = state.draftsByBot[act.id] ?? "";
         v.draft.revision = (v.draft.revision ?? 0) + 1;
+        const { turn, step } = bot(act.id);
+        if (v.phase.is === "ready") {
+          v.mood = turn ? "thinking" : "awake";
+          v.status = step ?? "Hold Ctrl+Alt+Space to talk";
+        }
       }
       break;
     }
@@ -1497,7 +1517,7 @@ async function cmdFill(flags) {
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
       if (setter) setter.call(el, ${JSON.stringify(value)});
       else el.value = ${JSON.stringify(value)};
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: el.value }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 120));
       return { tag: el.tagName.toLowerCase(), length: el.value.length };

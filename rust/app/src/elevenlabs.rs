@@ -227,7 +227,7 @@ async fn change(
     window: WebviewWindow, update: impl FnOnce(&ElevenLabs) -> Result<Status, &'static str> + Send + 'static,
 ) -> Result<Status, String> {
     if window.label() != "main" {
-        return Err("Open Settings to change ElevenLabs.".into());
+        return Err("Open Plugins to change ElevenLabs.".into());
     }
     let service = window.try_state::<Arc<ElevenLabs>>().ok_or("ElevenLabs is unavailable in demos.")?.inner().clone();
     Ok(tauri::async_runtime::spawn_blocking(move || update(&service)).await.map_err(|_| SAVE)??)

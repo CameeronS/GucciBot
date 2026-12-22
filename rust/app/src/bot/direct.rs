@@ -5,6 +5,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
+    ffi::OsString,
     mem,
     path::PathBuf,
     rc::Rc,
@@ -41,30 +42,47 @@ use crate::view::{Activity, Approval, Attention, Phase, Runner};
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
 const CATCHING_UP: Duration = Duration::from_secs(3);
 
+const NOTHING_INSTALLED: &str =
+    "I need Claude Code or Codex to think with. Install one of them, sign in to it in a terminal, then press Try\u{a0}Again.";
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Saved {
     /// This was `isOn` when Claude Code was the only other one.
-    #[serde(alias = "isOn", deserialize_with = "runner")]
-    runner: Runner,
+    #[serde(alias = "isOn", deserialize_with = "runner", skip_serializing_if = "Option::is_none")]
+    runner: Option<Runner>,
+    /// Takes the runner's place until there is one. Settings with neither are older, and T3 Code runs their bots.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_undecided: bool,
     #[serde(alias = "parked")]
     claude: Conversations,
     codex: Conversations,
     antigravity: Conversations,
 }
 
-fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Runner, D::Error> {
+impl Saved {
+    /// For a new install.
+    pub fn undecided() -> Self {
+        Self { is_undecided: true, ..Self::default() }
+    }
+
+    fn chosen(&self) -> Option<Runner> {
+        self.runner.or((!self.is_undecided).then_some(Runner::T3Code))
+    }
+}
+
+fn runner<'de, D: Deserializer<'de>>(saved: D) -> std::result::Result<Option<Runner>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Either {
         IsOn(bool),
         Runner(Runner),
     }
-    Ok(match Either::deserialize(saved)? {
+    Ok(Some(match Either::deserialize(saved)? {
         Either::IsOn(true) => Runner::Claude,
         Either::IsOn(false) => Runner::T3Code,
         Either::Runner(runner) => runner,
-    })
+    }))
 }
 
 /// The bots' conversations with one runner, by bot.
@@ -142,13 +160,23 @@ impl Parked {
 
 impl State {
     pub(super) fn restore(&mut self, saved: Saved) {
-        let Saved { runner, claude, codex, antigravity } = saved;
+        let chosen = saved.chosen();
+        let Saved { claude, codex, antigravity, .. } = saved;
         self.parked = Parked {
             conversations: BTreeMap::from([(Runner::Claude, claude), (Runner::Codex, codex), (Runner::Antigravity, antigravity)]),
         };
-        self.view.agents.runner = runner;
-        if runner != Runner::T3Code {
-            self.parked.exchange(Runner::T3Code, runner, &mut self.view.roster);
+        self.view.agents.is_undecided = true;
+        if let Some(runner) = chosen {
+            self.take_to(runner);
+        }
+    }
+
+    /// Has this run the bots from now on, each in its conversation there.
+    fn take_to(&mut self, runner: Runner) {
+        self.view.agents.is_undecided = false;
+        let old = mem::replace(&mut self.view.agents.runner, runner);
+        if old != runner {
+            self.parked.exchange(old, runner, &mut self.view.roster);
         }
     }
 
@@ -172,7 +200,15 @@ impl State {
             parked.exchange(runner, Runner::T3Code, &mut roster);
         }
         let mut of = |runner| parked.conversations.remove(&runner).unwrap_or_default();
-        (roster, Saved { runner, claude: of(Runner::Claude), codex: of(Runner::Codex), antigravity: of(Runner::Antigravity) })
+        let is_undecided = self.is_undecided();
+        let saved = Saved {
+            runner: (!is_undecided).then_some(runner),
+            is_undecided,
+            claude: of(Runner::Claude),
+            codex: of(Runner::Codex),
+            antigravity: of(Runner::Antigravity),
+        };
+        (roster, saved)
     }
 }
 
@@ -181,7 +217,8 @@ impl Bots {
     pub(super) fn run_with(self: &Rc<Self>, runner: Runner) {
         {
             let state = self.now();
-            if state.view.agents.runner == runner || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
+            let is_chosen = state.view.agents.runner == runner && !state.is_undecided();
+            if is_chosen || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
                 return;
             }
             if state.is_direct()
@@ -208,6 +245,8 @@ impl Bots {
             (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
             (state.interruption, state.put_through) = (None, None);
             state.brains.clear();
+            state.progress.clear();
+            state.view.steps.clear();
             state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
@@ -217,9 +256,8 @@ impl Bots {
                 // What still arrives from the old conversation isn't for the new one.
                 *state.restarts.entry(bot.id.clone()).or_default() += 1;
             }
-            let old = mem::replace(&mut state.view.agents.runner, runner);
             state.view.agents.switch_blocked = false;
-            state.parked.exchange(old, runner, &mut state.view.roster);
+            state.take_to(runner);
         }
         self.save();
         self.load();
@@ -229,7 +267,7 @@ impl Bots {
     pub(super) fn gather(self: &Rc<Self>, t3: T3Client) {
         let known = self.now().direct.clone();
         if let Some(direct) = known {
-            return direct.use_connection(t3.connection);
+            return direct.use_t3(t3);
         }
         let direct = Direct::idle(t3, &self.setup.support.join("direct"), Limits::default());
         direct.use_gate(Arc::new(Screen(self.now().policy.clone())));
@@ -278,8 +316,18 @@ impl Bots {
         }
     }
 
-    /// Finds the agent the user chose and returns its models.
-    pub(super) async fn reach_agents(self: &Rc<Self>) -> Result<Vec<BrainModel>> {
+    /// Finds the agent the user chose, or on a new install what can run the bots, and returns its models.
+    pub(super) async fn reach_agents(self: &Rc<Self>, t3: &T3Client) -> Result<Vec<BrainModel>> {
+        if self.now().is_undecided() {
+            let (runner, found) = self.first_ready(t3).await?;
+            {
+                let state = &mut *self.change();
+                state.take_to(runner);
+                state.view.agents.found = Some(found.name);
+            }
+            self.save();
+            return Ok(found.models);
+        }
         {
             let agents = &mut self.change().view.agents;
             (agents.found, agents.problem) = (None, None);
@@ -292,15 +340,39 @@ impl Bots {
         Ok(found.models)
     }
 
+    /// The first agent that's ready, or else T3 Code. If nothing is, the error says what the user can do.
+    async fn first_ready(&self, t3: &T3Client) -> Result<(Runner, Found)> {
+        let (path, mut problem) = (search_path().await, None);
+        for runner in [Runner::Claude, Runner::Codex, Runner::Antigravity] {
+            let Ok(agent) = self.agent(runner, path.clone()) else { continue };
+            match self.use_if_ready(agent).await {
+                Ok(found) => return Ok((runner, found)),
+                Err(error) => _ = problem.get_or_insert(error),
+            }
+        }
+        let models = BrainModel::available(&self.setup.t3_home.join("caches"));
+        if t3.is_installed() && !models.is_empty() {
+            return Ok((Runner::T3Code, Found { name: Runner::T3Code.name().into(), models }));
+        }
+        Err(problem.unwrap_or_else(|| Error::new(NOTHING_INSTALLED)))
+    }
+
     /// Finds this agent and has it run the conversations that began with it.
     async fn reach(&self, runner: Runner) -> Result<Found> {
-        let path = search_path().await;
-        let agent: Arc<dyn Agent> = match runner {
+        self.use_if_ready(self.agent(runner, search_path().await)?).await
+    }
+
+    /// The agent as it's installed here.
+    fn agent(&self, runner: Runner, path: OsString) -> Result<Arc<dyn Agent>> {
+        Ok(match runner {
             Runner::Antigravity => Arc::new(Antigravity::new(self.setup.antigravity.clone(), path)?),
             Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone(), path)?),
             Runner::Claude => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
             Runner::T3Code => unreachable!("T3 Code connects separately"),
-        };
+        })
+    }
+
+    async fn use_if_ready(&self, agent: Arc<dyn Agent>) -> Result<Found> {
         let found = agent.check().await?;
         let known = self.now().direct.clone();
         if let Some(direct) = known {
@@ -324,7 +396,7 @@ impl Bots {
             .ok_or_else(|| Error::new(format!("{} has no models to run this with.", runner.name())))
     }
 
-    async fn show_approvals(&self, direct: Arc<Direct>) {
+    async fn show_approvals(self: &Rc<Self>, direct: Arc<Direct>) {
         let mut changes = direct.changes();
         let mut known = HashSet::new();
         loop {
@@ -371,6 +443,16 @@ impl Bots {
             {
                 let view = &mut self.change().view;
                 (view.agents.approvals, view.activity, view.round_activity) = (approvals, activity, round_activity);
+            }
+            // Bots go on by themselves once work they left running is done.
+            let (shown, brain) = {
+                let state = self.now();
+                let shown = state.view.shown().id.clone();
+                let brain = state.brains.get(&shown).filter(|_| working.contains(&self.setup.folder(&shown))).cloned();
+                (shown, brain)
+            };
+            if let Some(brain) = brain {
+                self.pick_up(&shown, &brain);
             }
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;
@@ -419,7 +501,7 @@ pub(super) fn written(input: &Value) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::*;
+    use super::{super::settings::Settings, *};
 
     #[test]
     fn each_runner_keeps_its_own_conversations() {
@@ -465,9 +547,41 @@ mod tests {
     fn the_choice_from_before_codex_still_counts() {
         let before = json!({"isOn": true, "parked": {"bots": {"first": {"thread": "claude max"}}}});
         let saved: Saved = serde_json::from_value(before).unwrap();
-        assert_eq!((saved.runner, saved.claude.bots["first"].thread.as_deref()), (Runner::Claude, Some("claude max")));
-        assert_eq!(serde_json::from_value::<Saved>(json!({"isOn": false})).unwrap().runner, Runner::T3Code);
+        assert_eq!((saved.runner, saved.claude.bots["first"].thread.as_deref()), (Some(Runner::Claude), Some("claude max")));
+        assert_eq!(serde_json::from_value::<Saved>(json!({"isOn": false})).unwrap().runner, Some(Runner::T3Code));
         assert_eq!(serde_json::from_value::<Saved>(serde_json::to_value(&saved).unwrap()).unwrap(), saved);
+    }
+
+    #[test]
+    fn only_a_new_install_has_nothing_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("settings.json");
+        let open = || {
+            let mut state = State::new(crate::view::View::new(Roster::new(Profile::new("Max", "Alfie"))));
+            state.restore(Settings::load(&file).direct.unwrap_or_else(Saved::undecided));
+            state
+        };
+        let save = |state: &State| {
+            let (bots, direct) = state.saved();
+            Settings { bots: Some(bots), direct: Some(direct), ..Settings::default() }.save(&file).unwrap();
+        };
+        let mut state = open();
+        assert!(state.is_undecided());
+        save(&state);
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap()["direct"].get("runner"), None);
+        assert!(open().is_undecided(), "still, though there are bots now");
+        for runner in [Runner::T3Code, Runner::Codex] {
+            state.take_to(runner);
+            save(&state);
+            assert_eq!((open().is_undecided(), open().view.agents.runner), (false, runner));
+        }
+
+        // From before there was a choice, from a version without one, and what can't be read.
+        for older in [r#"{"bots": null}"#, r#"{"direct": {}}"#, r#"{"direct": {"runner": "tomorrow's"}}"#, "{"] {
+            std::fs::write(&file, older).unwrap();
+            let state = open();
+            assert_eq!((state.is_undecided(), state.view.agents.runner), (false, Runner::T3Code), "{older}");
+        }
     }
 
     #[test]

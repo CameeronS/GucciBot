@@ -112,7 +112,7 @@ function SetupOutlook({ app, onClose, onManage }) {
     body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${setAccess} /><p>${kept("You can change this later.")}</p>`,
     more: knows && html`<button type="button" class="link" onClick=${() => { setKnows(false); go(0); }}>Use another app</button>` };
   const steps = knows ? [last] : [
-    { heading: "Register an app at Microsoft", open: { label: "Open Microsoft Entra", address: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade" },
+    { heading: "Register an app at Microsoft", open: { label: "Open Microsoft Entra", address: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade/quickStartType~/null/isMSAApp~/false" },
       body: html`<p>Outlook only lets in apps that are registered with Microsoft. Yours is free and only for you.</p>`,
       then: html`<p>Fill in the form like this, then choose <b>Register</b>.</p>
         <${Values} values=${[

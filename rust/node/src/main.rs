@@ -227,7 +227,7 @@ async fn run_serve(
     }
 
     let ledger = load_or_create_ledger(&data_dir, &identity.id).map_err(|err| format!("failed to load ledger: {err}"))?;
-    let (provider, runners) = build_local_provider(&data_dir).await?;
+    let (provider, runners) = build_local_provider(&data_dir).await;
 
     let state = NodeStateBuilder::new(identity.id.clone(), identity.name.clone(), identity.secret.clone(), provider, ledger)
         .runners(runners.clone())
@@ -389,12 +389,9 @@ async fn run_status(data_dir: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-async fn build_local_provider(data_dir: &Path) -> Result<(Arc<dyn Provider>, Vec<String>), String> {
-    // `Direct` only invokes `t3` for non-direct threads; on headless Linux VMs without T3 Code installed,
-    // fall back to the current executable path as a placeholder so Direct agents still run natively.
-    let t3 = T3Client::new(None)
-        .or_else(|_| T3Client::new(env::current_exe().ok()))
-        .map_err(|err| format!("failed to initialize local provider: {err}"))?;
+async fn build_local_provider(data_dir: &Path) -> (Arc<dyn Provider>, Vec<String>) {
+    // `Direct` only invokes `t3` for threads that aren't its own, so a machine without T3 Code does fine.
+    let t3 = T3Client::new(None).unwrap_or_else(|_| T3Client::absent());
     let direct = Direct::idle(t3, &data_dir.join("direct"), Limits::default());
     let path = search_path().await;
     let mut runners = Vec::new();
@@ -412,7 +409,7 @@ async fn build_local_provider(data_dir: &Path) -> Result<(Arc<dyn Provider>, Vec
         runners.push("antigravity".to_string());
     }
 
-    Ok((direct, runners))
+    (direct, runners)
 }
 
 async fn detect_runners() -> Vec<String> {

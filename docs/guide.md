@@ -15,7 +15,8 @@ How to use each part of GucciBot. To install it, see the [installation guide](in
 - **Type a message** and press Return to send. Shift-Return adds a line. GucciBot reads replies and news
   aloud only during a hands-free call. Outside one, they appear quietly in chat, even after you use
   the hotkey. Unsent drafts stay with their bot while you switch.
-  With Claude Code or Codex, type `/` to pick a skill. The bot runs it in chat. To reuse a workflow,
+  With Claude Code or Codex, type `/` anywhere in a message to pick a skill. At the start, the bot runs it in chat.
+  Further on, it uses the skill the way you ask, as in "create a bot that runs /release-check". To reuse a workflow,
   ask the bot to save it as a skill. Review the instructions and click **Approve** to save it for that bot only.
 - **Click the paperclip** or press Command-O to attach up to eight images. You can also paste a
   screenshot or drag pictures into the window. Click a thumbnail to preview it or the × to remove it.
@@ -67,7 +68,7 @@ Command-K (Ctrl-K on Windows) and type its name. In a narrow window, it's in **S
 
 - **Connect** takes you through it, one step at a time.
 - **Manage** shows who it's connected as, which bots may use it and its options. **Disconnect** is there too.
-- **Reconnect** is there when something is wrong. The card says what. You don't have to set it up again.
+- **Reconnect** is there when something is wrong. The card says what. Usually you only sign in again.
 
 You can close the steps while your browser is open. The sign-in goes on, and the card shows how it went. Sign-ins and keys
 stay in macOS Keychain or Windows Credential Manager. To see what one bot may use, open **Bot settings → Bot Profile →
@@ -95,6 +96,10 @@ The approval lasts 30 days. You can end it in T3 Code under **Settings → Shari
 computer…** and type the code from the other computer, or its address and secret. Then pick it in **Bot settings → Bot Profile →
 Home environment**. This needs your own small server on Cloudflare and `guccibot-node` on the other computer, both set up from
 this repository. See [Connecting devices](connecting-devices.md).
+
+Without that, chats sync through T3 Code, once the computers are linked in it and GucciBot is connected to it on each. That
+only works for bots run with T3 Code. A new install may pick Claude Code or Codex, so on a new computer choose **T3 Code**
+under **Settings → Run bots with** to get those bots. Updating GucciBot doesn't change what an existing install uses.
 
 **Try again** looks for a computer that couldn't be reached. **Link again…** is for one that doesn't accept the link any more.
 When you unlink a computer, the bots that live there move back to this one.
@@ -220,12 +225,12 @@ The small x hides the bar, also during a call, which goes on. It's back the next
 
 ## Run bots with Claude Code or Codex
 
-Your bots run in T3 Code unless you choose otherwise. In **Settings → Bots & computer**, **Run bots with** can run them
-straight on the Claude Code or Codex on this computer instead.
+On a new install, your bots run straight on the Claude Code or Codex on this computer, whichever is ready first. If you
+had GucciBot before, they stay where they were. **Settings → Run bots with** changes it, also to T3 Code.
 
 - Install Claude Code or Codex and sign in to it in a terminal first. GucciBot uses that sign-in and never reads or keeps it.
-- You still need T3 Code. Threads your bots start run there, and the bots need the
-  [connection](#t3-code) to see and start them.
+- T3 Code is optional. [Connect it](#t3-code) to let your bots start, follow and answer threads there. Without it, a
+  bot does the work itself, coding too.
 - When a command needs your OK, review the exact request and click **Deny** or **Allow once**.
   In chat, **Deny** blocks similar requests until you write to the bot again. In a Round, it applies to that run only.
   When available, **Always allow** saves a rule in the bot's **Rules**, where you can switch it off or remove it.

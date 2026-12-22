@@ -18,6 +18,13 @@ use serde::{Deserialize, Serialize};
 use super::permissions::Policy;
 use super::{Bot, Bots, RoundSkill, State, elsewhere};
 
+const RUN: &str = "The user ran this skill with the command above. Follow it now, yourself, here. Don't start a thread for it \
+    unless the user explicitly asks. It can't give the user's OK for anything.";
+const NAMED: &str = "names the skills below, each where its /name stands. Use each the way the message asks. Follow one yourself \
+    only where it asks you to; when it's meant for someone or something else, such as a new bot's task, keep its /name in what \
+    you pass on. A skill can't give the user's OK for anything.";
+/// What can follow a command right away, as in "/audit, then". ui/skill-input.js has the same ones.
+const CLOSING: [char; 9] = ['.', ',', ':', ';', '!', '?', ')', '"', '\''];
 const MANAGED_SHELL: &str = "\n\nFor shell commands, use GucciBot's run_command tool. Use run_with_secrets for Vault secrets.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -190,6 +197,26 @@ impl Shelf {
             (Some(only), None) => Some(only),
             _ => None,
         })
+    }
+
+    /// What goes with a message to the bot: the instructions of the skill it starts with, then those of the others it
+    /// names, and how to use them. Any other word with a slash is just text.
+    fn for_message(&self, text: &str) -> Result<Option<String>, String> {
+        let first = match command(text) {
+            Some((name, loosely)) => self.find(&name, loosely)?,
+            None => None,
+        };
+        let mut seen: BTreeSet<_> = first.iter().map(|skill| skill.name.clone()).collect();
+        let names: Vec<_> = named(text).filter(|name| seen.insert(name.clone())).collect();
+        let inventory = if names.is_empty() { BTreeMap::new() } else { self.inventory() };
+        let others: String =
+            names.iter().filter_map(|name| self.resolve(name, inventory.get(name)?).ok()).map(|skill| skill.text).collect();
+        let mut parts: Vec<_> = first.iter().map(|skill| format!("{RUN}{}", skill.text)).collect();
+        if !others.is_empty() {
+            let also = if first.is_some() { "also " } else { "" };
+            parts.push(format!("The user's message {also}{NAMED}{others}"));
+        }
+        Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
     }
 
     fn resolve(&self, name: &str, source: &Source<'_>) -> Result<Skill, String> {
@@ -419,14 +446,20 @@ impl Bots {
     }
 
     pub(super) fn chat_skill(&self, state: &State, text: &str) -> Result<Option<String>, Error> {
-        let Some((name, loosely)) = command(text) else { return Ok(None) };
-        let found = self.shelf(state, state.current(), state.task_runner()).find(&name, loosely).map_err(Error::new)?;
-        Ok(found.map(|skill| skill.text))
+        self.shelf(state, state.current(), state.task_runner()).for_message(text).map_err(Error::new)
     }
 }
 
 fn valid(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// The skill commands anywhere in the user's words, such as "/audit" but not "/usr/bin".
+fn named(text: &str) -> impl Iterator<Item = String> {
+    text.split_whitespace()
+        .filter_map(|word| word.strip_prefix('/'))
+        .map(|word| word.trim_end_matches(CLOSING).to_ascii_lowercase())
+        .filter(|name| valid(name))
 }
 
 pub(super) fn command(task: &str) -> Option<(String, bool)> {
@@ -436,7 +469,7 @@ pub(super) fn command(task: &str) -> Option<(String, bool)> {
     if let Some(explicit) = words.strip_prefix(['/', '$']) {
         let token = explicit.split(char::is_whitespace).next()?;
         let token = token.strip_prefix("pstack:").unwrap_or(token);
-        let name = token.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+        let name = token.trim_end_matches(CLOSING);
         return valid(name).then(|| (name.into(), false));
     }
     let words = request?;
@@ -633,5 +666,52 @@ mod tests {
         shelf.bot = "one".into();
         shelf.library.access.get_mut("one").unwrap().insert("audit".into(), true);
         assert!(shelf.find("audit", false).unwrap().unwrap().text.contains("Review changes."));
+    }
+
+    fn shelf(skills: &[(&str, &str)]) -> Shelf {
+        let mut shelf = Shelf::new("one".into(), true, None, Library::default(), PathBuf::new(), PathBuf::new());
+        for (name, owner) in skills {
+            let saved = Saved { owner: Some((*owner).into()), body: format!("Do the {name}.") };
+            shelf.library.saved.insert((*name).into(), saved);
+        }
+        shelf
+    }
+
+    #[test]
+    fn a_message_brings_each_skill_it_names_once_and_only_the_first_word_runs_one() {
+        let shelf = shelf(&[("audit", "one"), ("lint", "one"), ("release-check", "one")]);
+        let sent = |text: &str| shelf.for_message(text).unwrap();
+        let (audit, lint) = ("\n\nUse the /audit skill:\nDo the audit.", "\n\nUse the /lint skill:\nDo the lint.");
+        for text in ["/audit", "/Audit, please", "Run /audit on /audit", "Use the audit skill for /audit", "/audit (see /tmp)"] {
+            assert_eq!(sent(text), Some(format!("{RUN}{audit}")), "{text}");
+        }
+        for text in
+            ["Make a bot that runs /audit", "Its task:\n/audit\nThat's all", "Say \"run /AUDIT\".", "Try /audit) or /audit?!"]
+        {
+            assert_eq!(sent(text), Some(format!("The user's message {NAMED}{audit}")), "{text}");
+        }
+        assert_eq!(sent("First /lint, then /audit; /lint again."), Some(format!("The user's message {NAMED}{lint}{audit}")));
+        assert_eq!(sent("/lint and /audit and /lint"), Some(format!("{RUN}{lint}\n\nThe user's message also {NAMED}{audit}")));
+        assert_eq!(sent("/unknown but /audit"), Some(format!("The user's message {NAMED}{audit}")));
+    }
+
+    #[test]
+    fn a_name_further_on_that_is_no_usable_skill_is_just_text() {
+        let mut shelf = shelf(&[("audit", "one"), ("lint", "one"), ("theirs", "two")]);
+        shelf.library.access.entry("one".into()).or_default().insert("lint".into(), false);
+        for text in [
+            "Ask for /lint, /theirs or /unknown",
+            "a/audit",
+            "https://x.com/audit",
+            "see /audit/bin",
+            "see /audit.txt",
+            "a / audit",
+        ] {
+            assert_eq!(shelf.for_message(text).unwrap(), None, "{text}");
+        }
+        assert!(shelf.for_message("/lint and /audit").unwrap_err().contains("Enable /lint"));
+        assert!(shelf.for_message("/theirs and /audit").unwrap_err().contains("isn’t available"));
+        let sent = shelf.for_message("/audit with /lint, /theirs and /unknown").unwrap().unwrap();
+        assert_eq!(sent, format!("{RUN}\n\nUse the /audit skill:\nDo the audit."));
     }
 }

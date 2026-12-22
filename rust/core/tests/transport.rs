@@ -153,6 +153,19 @@ async fn tools_get_the_arguments_they_know() {
 }
 
 #[tokio::test]
+async fn without_the_program_only_a_connection_reaches_t3_code() {
+    let mut client = T3Client::absent();
+    assert!(!client.is_installed());
+    let missing = client.send("chat", "Hi", false, &[]).await.unwrap_err();
+    assert_eq!(missing, Error::new("T3 Code isn't installed on this computer."));
+
+    let server = TestServer::start().await;
+    client.connection = Some(server.connection());
+    client.send("chat", "Hi", false, &[]).await.unwrap();
+    assert_eq!(server.sends()[0].args()["message"], "Hi");
+}
+
+#[tokio::test]
 async fn calls_arriving_together_open_one_session() {
     let server = TestServer::start().await;
     let connection = server.connection();
@@ -522,10 +535,10 @@ async fn a_command_nobody_waits_for_still_finishes() {
 }
 
 #[test]
-fn a_command_that_cannot_run_is_passed_over() {
+fn a_given_command_that_cannot_run_is_an_error() {
     let folder = tempfile::tempdir().unwrap();
     let chosen = T3Client::new(Some(folder.path().into()));
-    assert!(!chosen.is_ok_and(|client| format!("{client:?}").contains(folder.path().to_str().unwrap())));
+    assert!(chosen.is_err(), "nor is another one used in its place");
 }
 
 // MARK: Pictures

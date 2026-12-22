@@ -20,7 +20,7 @@ Then ask a bot: "What did Anna write about Friday?", "When am I free next week?"
 added when you click **Add**. Microsoft then invites the guests on the card by email. GucciBot can't change or delete events
 in Outlook, and can't move or delete mail.
 
-Without Outlook, bots use your Notion Calendar for all this.
+Without Outlook, a bot that may use your whole Notion looks in your Notion Calendar and adds events there.
 
 ## Make your own app at Microsoft
 
@@ -33,13 +33,15 @@ knows GucciBot by. It has no secret, and it can't read anything by itself.
 2. Enter a name, such as GucciBot.
 3. Under **Supported account types**, choose **Any Entra ID Tenant + Personal Microsoft accounts**. With any other choice,
    GucciBot's sign-in page refuses accounts.
-4. Leave **Redirect URI** empty and choose **Register**.
-5. Under **Manage → Authentication**, choose **Add Redirect URI** (or **Add a platform**), and then **Mobile and desktop
-   applications**. Not **Web** and not **Single-page application**: those don't work.
-6. Under **Custom redirect URIs**, enter exactly `http://localhost` and save. It has no port and no slash at the end.
-7. Leave **Allow public client flows** off. GucciBot doesn't need it. Don't make a client secret or a certificate either.
-8. On **Overview**, copy the **Application (client) ID** and paste it in GucciBot under **Plugins → Outlook**. It isn't
+4. Under **Redirect URI**, choose **Public client/native (mobile & desktop)**, not **Web** and not **Single-page
+   application**. Enter exactly `http://localhost`, without a port or a slash at the end.
+5. Choose **Register**.
+6. Leave everything else as it is. GucciBot doesn't need **Allow public client flows**, a client secret or a certificate.
+7. On **Overview**, copy the **Application (client) ID** and paste it in GucciBot under **Plugins → Outlook**. It isn't
    secret.
+
+If you registered the app without that address, add it under **Manage → Authentication**. Choose **Add Redirect URI** (or
+**Add a platform**) and **Mobile and desktop applications**, enter it under **Custom redirect URIs** and choose **Configure**.
 
 You don't have to add anything under **API permissions**. GucciBot asks for what it needs when you sign in.
 
@@ -52,7 +54,7 @@ You don't have to add anything under **API permissions**. GucciBot asks for what
 | `Mail.Read` | always | Finds mail for a question, and new mail from the senders you chose. |
 | `Calendars.Read` | always | Shows what's on your calendar. |
 | `Mail.Send` | when you allow changes | Sends the email on a card after you click **Send**. |
-| `Calendars.ReadWrite` | when you allow changes | Adds the event on a card after you click **Add**. |
+| `Calendars.ReadWrite` | when you allow changes | Adds the event on a card after you click **Add**. Microsoft's permission also covers changing and deleting events, which GucciBot never does. |
 
 They only reach your own account. Back on reading only, GucciBot asks Microsoft for tokens with the first four and refuses to
 send or add. Microsoft may still list the other two until you remove the access there.
@@ -66,10 +68,12 @@ need admin approval. Ask your admin to approve the Application (client) ID with 
 so also remove GucciBot there:
 
 - Personal account: open [the apps you gave access](https://account.live.com/consent/Manage), choose the app and remove it.
-- Work or school account: open [My Apps](https://myapps.microsoft.com) and look for the app's permissions, or ask your admin to
-  [review them](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-application-permissions).
-
-If you made the app yourself, you can also delete it under **App registrations**.
+- An app you made yourself: delete it under **App registrations** in the
+  [Entra admin center](https://entra.microsoft.com).
+- Somebody else's app with a work or school account: ask your admin to
+  [remove the permissions](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-application-permissions).
+  If the app is listed in [My Apps](https://myapps.microsoft.com), you can
+  [do it yourself](https://support.microsoft.com/en-US/accounts-billing/work-school/edit-or-revoke-application-permissions-in-the-my-apps-portal).
 
 ## What stays private
 
@@ -77,7 +81,7 @@ It's the same as with Gmail. Bots never see your mail or your calendar. They ord
 tools reads what was found, and only you see the answer. You can keep a bot from using Outlook at all in Plugins.
 
 The sign-in is in macOS Keychain or Windows Credential Manager. GucciBot's settings file has the Application (client) ID, your
-choices, and Microsoft's ids of new mail you were told about. It has no mail, no address and no token.
+choices with the senders you watch, and Microsoft's ids of new mail you were told about. It has no mail and no token.
 
 ## For maintainers: bring an ID along
 

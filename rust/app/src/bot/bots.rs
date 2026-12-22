@@ -375,7 +375,8 @@ impl Bots {
             if this.now().recalls != recalls || this.restarts_of(&id) != restarts {
                 return;
             }
-            let before = this.history(&id, &brain).await;
+            // From the same moment, so a turn that ends while the chat opens can't leave it without the reply.
+            let (before, turn) = tokio::join!(this.history(&id, &brain), brain.running());
             if this.restarts_of(&id) != restarts {
                 return;
             }
@@ -383,6 +384,9 @@ impl Bots {
                 && let Some(before) = before
             {
                 this.change().view.show_lines(&id, before);
+            }
+            if let Some(turn) = turn {
+                this.follow(&id, &brain, turn);
             }
             // A new bot takes a few seconds to start thinking, so begin right away.
             let waking = this.clone();
@@ -564,6 +568,7 @@ impl Bots {
             state.pages.remove(&id);
             self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
+            state.forget_progress(&id);
             state.view.question.take_if(|asking| asking.bot == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);

@@ -187,7 +187,7 @@ impl Threads {
                     status = reply.1;
                     runs.push(json!({"runId": run.to_string(), "status": status}));
                     items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
-                    if args["view"] == "activity" && message.starts_with("Check my build") {
+                    if args["view"] == "activity" && message.contains("Check my build") {
                         items.push(json!({"type":"reasoning","text":"HIDDEN","runId":run.to_string()}));
                         let step = json!({"type":"command_execution","runId":run.to_string(),"itemId":"command",
                             "status":status,"commandInput":"HIDDEN","commandOutput":"HIDDEN"});
@@ -308,6 +308,9 @@ struct World {
     keys: Arc<Mutex<(Option<String>, String)>>,
     second: Duration,
     sync_every: Duration,
+    /// Looks for the Antigravity on this computer, and not only for the test's own.
+    #[cfg(feature = "direct")]
+    has_real_gemini: bool,
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
@@ -394,6 +397,8 @@ impl World {
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
+            has_real_gemini: false,
+            #[cfg(feature = "direct")]
             notion: crate::notion::Place::fixture(),
             #[cfg(feature = "direct")]
             google: crate::mail::gmail::Google::real(),
@@ -448,7 +453,7 @@ impl World {
             #[cfg(feature = "direct")]
             codex: Some(folder("codex")),
             #[cfg(feature = "direct")]
-            antigravity: Some(folder("agy")).filter(|p| p.exists()),
+            antigravity: (!self.has_real_gemini).then(|| folder("agy")),
             #[cfg(feature = "direct")]
             notion: self.notion.clone(),
             #[cfg(feature = "direct")]

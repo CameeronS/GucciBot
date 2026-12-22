@@ -105,16 +105,19 @@ impl Bots {
         let (this, bot) = (self.clone(), bot.to_string());
         self.see_through(async move {
             let has_arrived = AtomicBool::new(false);
-            let note = |event| {
-                if event == Event::Submitted {
-                    has_arrived.store(true, Relaxed);
-                }
-                if let Some(events) = &events {
-                    _ = events.send(event);
-                }
+            let tell = async |brain: &Brain, progress: UnboundedSender<Event>| {
+                let note = |event| {
+                    if event == Event::Submitted {
+                        has_arrived.store(true, Relaxed);
+                    }
+                    // Once they've left the chat that showed the reply, it's a turn like any other.
+                    let open = events.as_ref().filter(|events| !events.is_closed());
+                    _ = open.unwrap_or(&progress).send(event);
+                };
+                brain.announce(&news, note).await
             };
             let told = match &brain {
-                Ok(brain) => this.one_at_a_time(&bot, async || brain.announce(&news, note).await).await,
+                Ok(brain) => this.one_at_a_time(&bot, async |progress| tell(brain, progress).await).await,
                 Err(error) => Err(error.clone()),
             };
             let is_shown = events.as_ref().is_some_and(|events| !events.is_closed());

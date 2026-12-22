@@ -89,9 +89,14 @@ It's the `direct` feature, which is on by default, also in the releases. To rele
 in `app/Cargo.toml`. The bots then go back to their conversations in T3 Code.
 
 **Settings → Run bots with** chooses T3 Code, Claude Code, Codex, or Gemini (Antigravity).
-T3 Code stays the default. GucciBot starts a local agent only after you select it. Each bot has a conversation with each of them, and the user sees
-them as one. If the one chosen is missing, signed out or too different, the app says so and offers
-**Use T3 Code**.
+A new install picks the first that's ready, in the order Claude Code, Codex, Antigravity, T3 Code, and saves it. If none is,
+it says what to install or sign in to, and looks again with **Try Again**. After that only the user changes it. Settings from
+before there was a choice mean T3 Code. Each bot has a conversation with each of them, and the user sees them as one. If the
+one chosen is missing, signed out or too different, the app says so and, where the `t3` command is there, offers **Use T3
+Code**.
+
+The `t3` command is only needed while T3 Code runs the bots. Without it and without a connection, a bot that reaches for T3
+Code's tools hears that it isn't set up and does the work itself.
 
 - For Gemini, sign in to Antigravity in T3 Code. GucciBot uses the single Antigravity ACP profile in
   `$T3CODE_HOME/userdata/providers/antigravity`. The default T3 Code folder is `~/.t3`. If there is no
@@ -120,8 +125,9 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   as it is when it does more than one thing.
 - GucciBot disables Codex's native shell. A bot can call `run_command` through GucciBot even when
   T3 Code is offline. The command runs on your computer, outside the provider's sandbox.
-- Type `/` at the start of a chat message to pick a skill available to that bot. GucciBot sends the instructions
-  with your message. The chat shows only what you typed. Messages to threads, paths, and unknown commands
+- Type `/` at the start of a chat message, or of any word in it, to pick a skill available to that bot. GucciBot sends
+  the instructions of each skill you name with your message. The bot runs one at the start right away, and uses the
+  others the way you ask. The chat shows only what you typed. Messages to threads, paths, and unknown commands
   go through unchanged. See [Skills and routines](#skills-and-routines).
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code
@@ -244,7 +250,9 @@ Open **Activity** to see a turn's tool calls and outcomes. **Unknown** means the
 
 **Queue** keeps a message for the next turn. **Send now** appears only while the provider can accept that draft.
 **Stop** preserves the visible reply and pauses the queue. The chat animation runs only while the bot works.
-The sidebar shows the current step separately.
+The sidebar and the chat read the same `turn` and `step` of a bot, so they always agree. That includes turns the chat
+didn't start: a message from another bot, news from a thread, and a turn the user left by opening another chat or
+restarting GucciBot. `app/src/bot/progress.rs` follows those and puts their steps in the chat.
 
 The timeline stores run and step identifiers, a tool category, and a status. It excludes reasoning, tool names,
 arguments, output, and error details. An approval card still shows the action the user needs to review.

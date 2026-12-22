@@ -25,7 +25,7 @@ const replies = [
   [/anna.*gmail/i, () => "Let me look.\n(mail from:anna@example.com)\nWhat does Anna want?"],
 ];
 /** What the reader gives, in the shape it's asked for: a plan for Notion, words about what Notion said, or mail. */
-const schema = JSON.parse(args[args.indexOf("--json-schema") + 1] ?? "null");
+const schema = isReader ? JSON.parse(args[args.indexOf("--json-schema") + 1]) : null;
 const read = (question) => schema?.properties?.action ? { action: { tool: "search", query: "launch plan" } }
   : schema && !schema.properties?.draft ? Object.fromEntries(Object.keys(schema.properties).map((name) => [name, "I found one page, Launch plan."]))
   : /calendar/i.test(question.split("<<<")[0]) || /Design review/.test(question)

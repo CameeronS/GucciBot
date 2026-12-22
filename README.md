@@ -2,15 +2,16 @@
 
 # GucciBot
 
-A desktop assistant for Mac and Windows that you talk or type to. Its bots start [T3 Code](https://github.com/pingdotgg/t3code)
-threads, check on your agents and tell you what's going on.
+A desktop assistant for Mac and Windows that you talk or type to. Its bots run on your Claude Code or Codex. Connect
+[T3 Code](https://github.com/pingdotgg/t3code) and they also start threads there, check on your agents and tell you what's
+going on.
 
 GucciBot is an independent project. It is not made or endorsed by the T3 Code team.
 
 ## Install
 
-You need an Apple silicon Mac (macOS 15+) or a 64-bit Windows 10/11 PC, with
-[T3 Code](https://github.com/pingdotgg/t3code) set up.
+You need an Apple silicon Mac (macOS 15+) or a 64-bit Windows 10/11 PC, with Claude Code or Codex installed and signed in.
+T3 Code is optional, and can run the bots instead.
 
 **Mac**, in Terminal:
 

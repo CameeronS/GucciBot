@@ -48,6 +48,27 @@ async fn a_skill_is_saved_once_the_user_agrees_and_only_for_the_bot_that_did_it(
 }
 
 #[tokio::test]
+async fn skills_named_inside_a_message_come_along_without_being_run() {
+    let world = World::start(|_, message| {
+        done(match message {
+            _ if message.starts_with("Save a report") => "(save skill morning-report)\nList the failures.",
+            _ if message.starts_with("Save an audit") => "(save skill audit)\nCheck the report.",
+            _ => "Okay.",
+        })
+    })
+    .await;
+    for ask in ["Save a report", "Yes", "Save an audit", "Yes"] {
+        world.say(ask).await;
+    }
+    let words = "Create a bot called shipper whose task is to run /morning-report, then /audit";
+    assert!(world.say(words).await.lines.iter().any(|line| line.text == words));
+    let sent = world.last_sent();
+    assert!(sent.trim_start().starts_with(&format!("{words}\n\n[Typed message]")), "{sent}");
+    assert!(sent.contains("List the failures.") && sent.contains("Check the report."), "{sent}");
+    assert!(!sent.contains("Follow it now"), "{sent}");
+}
+
+#[tokio::test]
 async fn a_bot_replaces_its_own_skill_but_no_other() {
     let world = World::start(|_, message| {
         done(match message {

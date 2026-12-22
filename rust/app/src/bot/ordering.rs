@@ -8,7 +8,7 @@ use futures_util::{
 };
 use guccibot_core::{
     Error, Result,
-    brain::{Brain, Ending, Heard, Input, Kind, NOT_FOR_ME, Outcome},
+    brain::{Brain, Ending, Event, Heard, Input, Kind, NOT_FOR_ME, Outcome},
     deletion::Deletion,
     orders::{Order, Service},
     overview::Contact,
@@ -18,6 +18,7 @@ use guccibot_core::{
     voices,
 };
 use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
@@ -465,24 +466,9 @@ impl Bots {
                 this.notice(&sender.id, Attention::Message);
                 this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer });
             }
-            this.show_latest(&receiver.id).await;
             this.look_again();
             this.speak_up_when_quiet();
         });
-    }
-
-    /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
-    pub(super) async fn show_latest(&self, bot: &str) {
-        let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
-        let is_here = || self.now().current() == bot && is_idle();
-        let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
-        if let Some(brain) = brain
-            && let Some(now) = self.history(bot, &brain).await
-            && !now.is_empty()
-            && is_here()
-        {
-            self.change().view.show_lines(bot, now);
-        }
     }
 
     /// Has the speaker hear what another bot has been saying and doing. Only reads: the other bot isn't asked anything.
@@ -519,111 +505,112 @@ impl Bots {
         let roster = self.now().view.roster.clone();
         let others: Vec<_> = roster.bots().iter().filter(|bot| bot.id != receiver.id).collect();
         let team = roster.team_of(&receiver.id);
-        let receive = || other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images());
+        let receive = async |progress: UnboundedSender<Event>| {
+            let note = |event| _ = progress.send(event);
+            other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images(), note).await
+        };
         let received = self.one_at_a_time(&receiver.id, receive).await;
         self.remember_told_rules(&receiver.id, &other);
         let mut outcome = received?;
         let (mut said, mut wanted, mut held_back) = (vec![], vec![], vec![]);
         let asking: Vec<_> = above.iter().chain([sender]).cloned().collect();
-        let ending = loop {
-            _ = self.wake(&receiver.id, &other).await;
-            // Anything else needs the user to be there.
-            let is_allowed = |order: &&Order| {
-                matches!(
-                    order,
-                    Order::Watch(_) | Order::Name(_) | Order::Tag(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_)
-                )
-            };
-            let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
-            self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
-            let speech = outcome.speech();
-            if !speech.starts_with(NOT_FOR_ME) {
-                said.push(speech);
-            }
-            let mut questions = vec![];
-            // Say what it wanted done, so the bot that asked can offer it to the user.
-            for order in self.find_calendar(&receiver.id, outcome.orders) {
-                match order {
-                    Order::Tell(thread, words) => wanted.push(format!("to pass on to thread {}: “{words}”", thread.id)),
-                    Order::Send { to, message } => {
-                        let named = self.now().view.roster.named(&tidy(&to)).cloned();
-                        match named {
-                            // Bots often write their answer as a message back to the one that asked. That is the
-                            // answer itself.
-                            Some(bot) if bot.id == sender.id => said.push(message),
-                            Some(Profile { id, name, .. }) if above.iter().any(|it| it.id == id) => {
-                                held_back.push(format!("It has words for {name} too, which waits for this answer: “{message}”"))
+        let ending =
+            loop {
+                _ = self.wake(&receiver.id, &other).await;
+                // Anything else needs the user to be there.
+                let is_allowed = |order: &&Order| {
+                    matches!(
+                        order,
+                        Order::Watch(_) | Order::Name(_) | Order::Tag(_) | Order::Icon(_) | Order::Voice(_) | Order::Speed(_)
+                    )
+                };
+                let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
+                self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
+                let speech = outcome.speech();
+                if !speech.starts_with(NOT_FOR_ME) {
+                    said.push(speech);
+                }
+                let mut questions = vec![];
+                // Say what it wanted done, so the bot that asked can offer it to the user.
+                for order in self.find_calendar(&receiver.id, outcome.orders) {
+                    match order {
+                        Order::Tell(thread, words) => wanted.push(format!("to pass on to thread {}: “{words}”", thread.id)),
+                        Order::Send { to, message } => {
+                            let named = self.now().view.roster.named(&tidy(&to)).cloned();
+                            match named {
+                                // Bots often write their answer as a message back to the one that asked. That is the
+                                // answer itself.
+                                Some(bot) if bot.id == sender.id => said.push(message),
+                                Some(Profile { id, name, .. }) if above.iter().any(|it| it.id == id) => held_back
+                                    .push(format!("It has words for {name} too, which waits for this answer: “{message}”")),
+                                Some(bot) if !message.is_empty() && self.may_ask(outcome.ending) => {
+                                    self.change().exchanges += 1;
+                                    questions.push((bot, message));
+                                }
+                                _ => wanted.push(format!("to send a message to {to}: “{message}”")),
                             }
-                            Some(bot) if !message.is_empty() && self.may_ask(outcome.ending) => {
-                                self.change().exchanges += 1;
-                                questions.push((bot, message));
-                            }
-                            _ => wanted.push(format!("to send a message to {to}: “{message}”")),
                         }
+                        Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
+                        Order::Delete(name) => wanted.push(format!("to delete {name}")),
+                        Order::Usage => held_back.push("Only the user can ask for usage.".into()),
+                        Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
+                        // Only the user can start a change to a bot's rules.
+                        Order::Rule(change) => wanted.push(rules::wanted(&change)),
+                        Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
+                        Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
+                        // All these can do is show the user a card.
+                        Order::Notion(_) => held_back.push("Only the user can ask about Notion.".into()),
+                        order @ (Order::Mail { .. } | Order::Email { .. } | Order::Calendar { .. } | Order::Event { .. }) => {
+                            let (_, what) = errand(&order).unwrap_or_default();
+                            let place = match &order {
+                                Order::Email { .. } => "It prepared an email, which only the user can send",
+                                Order::Event { .. } => "It prepared an event, which only the user can add",
+                                _ => &*format!("It had the app {what}. The answer is only for the user"),
+                            };
+                            let place = format!("{place}, in {}'s chat.", receiver.name);
+                            held_back.push(match self.carry_out_mail(&receiver.id, order) {
+                                Ok(_) => place,
+                                Err(why) => format!("It couldn't {what}. {why}"),
+                            });
+                        }
+                        Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
+                        Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
+                        Order::Ask(_) => wanted.push("to ask the user a question".into()),
+                        // Carried out above. The user isn't talking to a thread through this bot.
+                        Order::Watch(_)
+                        | Order::Name(_)
+                        | Order::Tag(_)
+                        | Order::Icon(_)
+                        | Order::Voice(_)
+                        | Order::Speed(_)
+                        | Order::Back => {}
                     }
-                    Order::Switch(name) => wanted.push(format!("to put the user through to {name}")),
-                    Order::Delete(name) => wanted.push(format!("to delete {name}")),
-                    Order::Usage => held_back.push("Only the user can ask for usage.".into()),
-                    Order::Job(_) => held_back.push(JOB_UNCHANGED.into()),
-                    // Only the user can start a change to a bot's rules.
-                    Order::Rule(change) => wanted.push(rules::wanted(&change)),
-                    Order::Create { name, .. } => wanted.push(format!("to make a bot called {name}")),
-                    Order::Read(name) => wanted.push(format!("to read {name}'s conversation")),
-                    // All these can do is show the user a card.
-                    Order::Notion(_) => held_back.push("Only the user can ask about Notion.".into()),
-                    order @ (Order::Mail { .. } | Order::Email { .. } | Order::Calendar { .. } | Order::Event { .. }) => {
-                        let (_, what) = errand(&order).unwrap_or_default();
-                        let place = match &order {
-                            Order::Email { .. } => "It prepared an email, which only the user can send",
-                            Order::Event { .. } => "It prepared an event, which only the user can add",
-                            _ => &*format!("It had the app {what}. The answer is only for the user"),
-                        };
-                        let place = format!("{place}, in {}'s chat.", receiver.name);
-                        held_back.push(match self.carry_out_mail(&receiver.id, order) {
-                            Ok(_) => place,
-                            Err(why) => format!("It couldn't {what}. {why}"),
-                        });
+                }
+                if questions.is_empty() {
+                    break outcome.ending;
+                }
+                let answers = join_all(questions.iter().map(async |(bot, message)| {
+                    (bot.name.clone(), self.ask_another(message, receiver, &asking, bot, input).await)
+                }));
+                let answers = answers.await;
+                let hear = async |progress: UnboundedSender<Event>| {
+                    // Its new conversation, here or on another computer, knows nothing of this.
+                    let is_same = self.now().brains.get(&receiver.id).is_some_and(|brain| brain.is_same(&other));
+                    if !is_same || self.restarts_of(&receiver.id) != before {
+                        return Err(Error::new("It started a new conversation."));
                     }
-                    Order::SaveSkill { .. } => held_back.push("Only the user can ask a bot to save a skill.".into()),
-                    Order::Secret { name, .. } => wanted.push(format!("to ask the user for the secret {name}")),
-                    Order::Ask(_) => wanted.push("to ask the user a question".into()),
-                    // Carried out above. The user isn't talking to a thread through this bot.
-                    Order::Watch(_)
-                    | Order::Name(_)
-                    | Order::Tag(_)
-                    | Order::Icon(_)
-                    | Order::Voice(_)
-                    | Order::Speed(_)
-                    | Order::Back => {}
+                    other.hear_bots(&answers, &sender.name, |event| _ = progress.send(event)).await
+                };
+                let heard = self.one_at_a_time(&receiver.id, hear).await;
+                self.remember_told_rules(&receiver.id, &other);
+                match heard {
+                    Ok(next) => outcome = next,
+                    Err(_) => {
+                        said.extend(answers.iter().map(|(bot, answer)| format!("It had asked {bot}, which answered: {answer}")));
+                        break Ending::Stopped;
+                    }
                 }
-            }
-            if questions.is_empty() {
-                break outcome.ending;
-            }
-            let answers = join_all(questions.iter().map(async |(bot, message)| {
-                let answer = self.ask_another(message, receiver, &asking, bot, input).await;
-                self.show_latest(&bot.id).await;
-                (bot.name.clone(), answer)
-            }));
-            let answers = answers.await;
-            let hear = async || {
-                // Its new conversation, here or on another computer, knows nothing of this.
-                let is_same = self.now().brains.get(&receiver.id).is_some_and(|brain| brain.is_same(&other));
-                if !is_same || self.restarts_of(&receiver.id) != before {
-                    return Err(Error::new("It started a new conversation."));
-                }
-                other.hear_bots(&answers, &sender.name).await
             };
-            let heard = self.one_at_a_time(&receiver.id, hear).await;
-            self.remember_told_rules(&receiver.id, &other);
-            match heard {
-                Ok(next) => outcome = next,
-                Err(_) => {
-                    said.extend(answers.iter().map(|(bot, answer)| format!("It had asked {bot}, which answered: {answer}")));
-                    break Ending::Stopped;
-                }
-            }
-        };
         said.retain(|part| !part.is_empty());
         let mut said = said.join("\n\n");
         if !wanted.is_empty() {
@@ -663,17 +650,20 @@ impl Bots {
 
     /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
     /// the first would wait for ever, as its thread goes straight on to the second.
-    pub(super) async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
+    pub(super) async fn one_at_a_time(
+        &self, bot: &str, hear: impl AsyncFn(UnboundedSender<Event>) -> Result<Outcome>,
+    ) -> Result<Outcome> {
         let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
         let held = turn.lock().await;
         self.changed.notify_one();
-        let outcome = match hear().await {
+        let work = async |progress: UnboundedSender<Event>| match hear(progress.clone()).await {
             Err(Error::SignedOut) => {
                 self.sign_out();
-                hear().await
+                hear(progress).await
             }
             outcome => outcome,
         };
+        let outcome = self.show_progress(bot, work).await;
         drop(held);
         self.changed.notify_one();
         outcome
