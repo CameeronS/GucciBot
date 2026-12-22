@@ -204,6 +204,9 @@ pub fn go_to_background(app: &AppHandle) {
     if view.is_hands_free {
         bot.act(Act::HangUp);
     }
+    if view.is_recording() {
+        bot.act(Act::CancelRecording);
+    }
     if let Some(chat) = app.get_webview_window("main")
         && !put_away(&chat.as_ref().window())
     {
@@ -222,6 +225,7 @@ fn leave_background(app: &AppHandle) {
         return;
     }
     _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    _ = app.show();
     let view = app.state::<Bot>().view();
     _ = menus::show(app, &view, false);
     // The Dock makes a new icon, which starts as the app's own.
@@ -565,7 +569,7 @@ pub fn follow_call(app: &AppHandle, in_call: bool) {
 }
 
 fn is_chat_minimized(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
+    !is_in_background() && app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
 }
 
 /// With nobody holding the hotkey, something has to show that it's still recording, and stop it. A bar the user

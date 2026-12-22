@@ -479,7 +479,7 @@ When a command needs approval, the Round waits up to an hour for you to click an
 Under **Advanced settings**, choose **Stop if approval is needed** to pause the Round immediately instead.
 To skip approval for recognized publishing commands, enable **Allow publishing without approval**.
 A skill or chat reply cannot grant this permission.
-**Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
+**Deny** applies to this run only. If GucciBot stops or you leave the request unanswered for an hour, the run
 ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.
 
 ### Diagnose an incomplete run
