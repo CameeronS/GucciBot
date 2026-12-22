@@ -40,7 +40,14 @@ set_to LSMinimumSystemVersion 15.0
 set_to CFBundleIconFile AppIcon
 cp app/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
-  codesign --force --sign "$SIGN_IDENTITY" "$app"
+  case "$SIGN_IDENTITY" in
+    "Developer ID Application:"*)
+      codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$app"
+      ;;
+    *)
+      codesign --force --sign "$SIGN_IDENTITY" "$app"
+      ;;
+  esac
 else
   codesign --force --sign - --requirements '=designated => identifier "dev.t3bot.app"' "$app"
 fi
