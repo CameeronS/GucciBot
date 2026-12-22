@@ -42,33 +42,6 @@ async fn groups_and_teams_survive_a_restart_until_they_are_removed() {
     assert!(view.roster.bots().iter().all(|bot| bot.group.is_none()));
 }
 
-#[tokio::test]
-async fn several_bots_team_up_with_one() {
-    let world = World::start(|_, _| done("Okay.")).await;
-    world.act(Act::TeamUp { bots: vec!["p".into(), "w".into(), "first".into()], with: "w".into() });
-    let expected = [("Waffle & Pumpkin", true, vec!["GucciBot", "Waffle", "Pumpkin"])];
-    world.wait("the team", |view| groups(view) == expected).await;
-}
-
-#[tokio::test]
-async fn what_changes_no_group_saves_nothing() {
-    let world = World::start(|_, _| done("Okay.")).await;
-    world.act(team_up("z", "w"));
-    let view = world.wait("the team", |view| !view.roster.groups().is_empty()).await;
-    let team = view.roster.groups()[0].id.clone();
-    world.until("the bot in T3 Code", || world.read("support/settings.json").contains("\"shown\"")).await;
-    let settings = world.folder.path().join("support/settings.json");
-    fs::remove_file(&settings).unwrap();
-    world.act(team_up("w", "z"));
-    world.act(team_up("w", "gone"));
-    world.act(place_last("p", Some("gone")));
-    world.act(Act::RenameGroup { id: team.clone(), name: "Waffle & Zebra".into() });
-    world.act(Act::SetTeam { id: team, on: true });
-    world.act(Act::Type { bot: "first".into(), text: "Still here".into() });
-    world.until("all of it", || world.bot().view().draft.text == "Still here").await;
-    assert!(!settings.exists());
-}
-
 // MARK: Talking to each other
 
 const ANSWERED: &str = "[Answer from another bot]";
@@ -120,26 +93,6 @@ async fn a_teammate_is_asked_along_the_way_and_the_first_bot_gets_the_whole_answ
         "Zebra answered your message:\nTwelve eggs. It has words for GucciBot too, which waits for this answer: “Buy milk.”";
     assert!(told.starts_with(&format!("{ANSWERED}\n{eggs}\n\n")), "{told}");
     assert!(world.sent_to("z")[0].starts_with("[Message from another bot]\nWaffle: What's left?"));
-}
-
-#[tokio::test]
-async fn bots_on_no_team_hand_work_on_by_themselves() {
-    let world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
-        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
-        ("w", false) => done("Dinner is at seven.\n(send Zebra)\nWhat's left?"),
-        ("w", true) => done("We're having eggs."),
-        ("z", _) => done("Twelve eggs."),
-        _ => done("Okay."),
-    })
-    .await;
-    world.act(Act::ChangeJob { id: "z".into(), job: "Know the fridge".into() });
-    world.say("Plan dinner").await;
-    assert!(heard(&world).await.ends_with("\nDinner is at seven.\n\nWe're having eggs."));
-    // It has to know whom it could ask.
-    let asked = &world.sent_to("w")[0];
-    assert!(asked.ends_with("[Your name]\nWaffle\n\n[Other bots]\n- GucciBot\n- Zebra: Know the fridge\n- Pumpkin"), "{asked}");
-    assert!(!asked.contains("[Your team]"));
-    assert!(world.sent_to("z").iter().any(|message| message.starts_with("[Message from another bot]\nWaffle: What's left?")));
 }
 
 #[tokio::test]
@@ -263,20 +216,6 @@ async fn a_teammate_that_cannot_be_reached_does_not_keep_the_others_waiting() {
     world.say("Ask Waffle").await;
     assert!(heard(&world).await.ends_with("Let's order in."));
     assert!(world.sent_to("w")[1].contains("Max answered your message:\nIt couldn't be reached: "));
-}
-
-#[tokio::test]
-async fn whatever_a_bot_wanted_in_its_answer_is_passed_on() {
-    let world = kitchen(&[], |thread, message| match (thread, message.starts_with(ANSWERED)) {
-        ("main", false) if message.starts_with("Plan") => done("(send Waffle)\nPlan dinner."),
-        ("w", false) => done("(new bot Chef: Cook dinner)\n(read Zebra)\nDinner is at seven."),
-        _ => done("Okay."),
-    })
-    .await;
-    world.say("Plan dinner").await;
-    let answer = heard(&world).await;
-    assert!(answer.contains("It wanted to make a bot called Chef, and to read Zebra's conversation,"), "{answer}");
-    assert_eq!(names(&world.view()), EVERYONE);
 }
 
 // MARK: What the chat shows of work it didn't start

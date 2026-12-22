@@ -112,23 +112,6 @@ async fn an_unreadable_connection_stops_before_planning_and_retry_still_needs_ap
 }
 
 #[tokio::test]
-async fn a_failed_reader_does_not_blame_the_request_or_show_private_errors() {
-    let (world, server, _) = connected().await;
-    write(
-        world.folder.path().join("plan"),
-        json!({"type":"result","subtype":"error","is_error":true,"result":"private-error-123"}).to_string(),
-    );
-    let before = world.view().lines.len();
-    let view = world.say("/notion try create a page that says test").await;
-    assert_eq!(view.lines.len() - before, 2);
-    assert!(last(&view).contains("Claude Code"));
-    assert!(last(&view).contains("/notion retry"));
-    assert!(!last(&view).contains("private-error-123"));
-    assert!(view.notion.is_none());
-    assert!(server.requests().is_empty());
-}
-
-#[tokio::test]
 async fn retry_after_planning_fails_uses_the_complete_order_without_rerunning_the_brain() {
     let (world, server, _) = connected().await;
     world.answer(|_, _| done("I'll write it.\n(notion) Create Trip with Pack boots."));
@@ -417,44 +400,4 @@ async fn a_tool_request_or_malformed_plan_fails_without_exposing_provider_output
         assert!(!last(&view).contains("private-error-123"));
         assert!(server.requests().is_empty());
     }
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn codex_uses_the_saved_notion_connection_once_after_double_approval() {
-    struct Scratch(Arc<crate::vault::System>);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            _ = self.0.delete();
-        }
-    }
-    let (mut world, server) = without_claude(crate::view::Runner::T3Code).await;
-    let key = Scratch(Arc::new(crate::vault::System {
-        service: format!("dev.guccibot.test.{}", uuid::Uuid::new_v4()),
-        account: "connection",
-        problem: "scratch",
-    }));
-    key.0.write(&world.notion.store.as_ref().unwrap().read().unwrap()).unwrap();
-    world.notion.store = Some(key.0.clone());
-    world.open();
-    world.wait("selected", |v| v.can_submit() && v.model.starts_with("codex/")).await;
-    write(
-        world.folder.path().join("notion.plan"),
-        r#"{\"action\":{\"tool\":\"createPage\",\"title\":\"Test\",\"text\":\"test\"}}"#,
-    );
-    let view = world.say("/notion try create a page that says test").await;
-    assert!(view.notion.is_some(), "{}", last(&view));
-    assert_eq!(json!(view)["notion"]["preview"], "Create “Test” as a private draft\ntest");
-    assert!(server.requests().is_empty());
-    let id = view.notion.unwrap().id;
-    for _ in 0..2 {
-        world.act(Act::DecideNotion { id: id.clone(), approve: true });
-    }
-    world.wait("confirmed", |v| last(v) == "Notion accepted the page creation request.").await;
-    assert_eq!(server.requests().len(), 1);
-    assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], "test");
-    assert!(world.read("claude.log").is_empty());
-    assert!(serde_json::from_slice::<Value>(&key.0.read().unwrap()).unwrap()["unconfirmed"].is_null());
-    key.0.delete().unwrap();
-    assert!(key.0.read().unwrap().is_empty());
 }

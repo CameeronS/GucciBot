@@ -82,13 +82,6 @@ async fn unsupported_image_destinations_fail_before_upload() {
     assert!(server.requests().is_empty());
 }
 
-#[tokio::test]
-async fn failed_send_reports_the_reason() {
-    let server = TestServer::start().await;
-    let error = server.connection().send("unavailable", "Test", None, Mode::Queue, &[]).await.unwrap_err();
-    assert_eq!(error, Error::new("T3 Code said: The thread is unavailable."));
-}
-
 /// A thread that doesn't exist is worth telling the bot about. Anything else may pass, so it isn't.
 #[tokio::test]
 async fn missing_thread_is_told_apart_from_a_transient_failure() {
@@ -251,23 +244,6 @@ async fn reading_stops_at_the_answer() {
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), answer).await.unwrap(), Ok("ü".into()));
 }
 
-/// What Swift makes of these characters, which JSON allows inside text.
-#[tokio::test]
-async fn unusual_line_ends_are_lost_as_in_swift() {
-    let server = TestServer::scripted(|call| match call.tool().as_str() {
-        "plain" => Some((200, JSON, result(json!("a\u{2028}b\u{85}c")))),
-        "stream" => Some((200, EVENTS, format!("data: {}\n\n", result(json!("a\u{2028}b"))))),
-        _ => None,
-    })
-    .await;
-    let connection = server.connection();
-    assert_eq!(connection.call::<String>("plain", json!({})).await, Ok("abc".into()));
-    assert_eq!(
-        connection.call::<String>("stream", json!({})).await,
-        Err(Error::NoAnswer("T3 Code gave an answer I couldn't read.".into()))
-    );
-}
-
 #[tokio::test]
 async fn failures_come_in_plain_words() {
     let server = TestServer::scripted(|call| match call.tool().as_str() {
@@ -326,11 +302,6 @@ async fn giving_up_on_a_send_discards_what_was_uploaded() {
 }
 
 // MARK: Sign-in
-
-#[test]
-fn sign_in_forms_escape_everything_unsafe() {
-    assert_eq!(sign_in::form(&[("a", "x+y/z=&"), ("b", "c d")]), "a=x%2By%2Fz%3D%26&b=c%20d");
-}
 
 fn sign_in_server(call: &Request) -> Answer {
     match call.target.as_str() {

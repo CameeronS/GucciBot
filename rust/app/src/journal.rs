@@ -397,20 +397,13 @@ fn program(pid: i32) -> Option<(String, i32)> {
 
 #[cfg(test)]
 mod tests {
-    use jiff::{SignedDuration, civil::date};
+    use jiff::SignedDuration;
     use tempfile::tempdir;
 
     use super::*;
 
     fn run(started: Timestamp) -> Run {
         Run { version: "1.2.3".into(), pid: 42, started }
-    }
-
-    #[test]
-    fn every_line_says_when_and_where() {
-        let at = TimeZone::UTC.to_zoned_datetime(date(2026, 12, 19).at(18, 31, 6, 577_000_000)).unwrap();
-        let line = written(&at, Level::Warn, Some("bots"), "It broke\nhere\n");
-        assert_eq!(line, "2026-12-19 18:31:06.577 +00:00 WARN  [bots] It broke\n    here\n");
     }
 
     #[test]

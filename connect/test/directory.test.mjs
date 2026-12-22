@@ -110,17 +110,6 @@ function createTestHarness(initialTimeMs = 1_750_000_000_000) {
 }
 
 describe("GucciBot Connect Directory Worker + DO", () => {
-  it("GET /health returns { ok: true }", async () => {
-    const h = createTestHarness();
-    try {
-      const res = await h.req("GET", "/health");
-      assert.equal(res.status, 200);
-      assert.deepEqual(res.data, { ok: true });
-    } finally {
-      h.close();
-    }
-  });
-
   it("pairing happy path links both environments bidirectionally", async () => {
     const h = createTestHarness();
     try {

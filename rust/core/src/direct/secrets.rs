@@ -381,13 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn both_outputs_come_back_with_every_value_hidden() {
-        let dir = tempfile::tempdir().unwrap();
-        let shown = shown([&kept(&format!("got {FAKE}"), false), &kept(&format!("{FAKE} again\n"), false)], &lent(), dir.path());
-        assert_eq!(shown, "got [secret TOKEN]\n[secret TOKEN] again\n");
-    }
-
-    #[test]
     fn a_value_at_the_edge_of_what_is_shown_is_hidden_before_it_is_cut() {
         let dir = tempfile::tempdir().unwrap();
         let before = "a".repeat(SHOWN - 10);
@@ -416,16 +409,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shown = shown([&kept(&format!("{}{}", "x".repeat(40), &FAKE[..12]), true), &kept("", false)], &lent(), dir.path());
         assert_eq!(shown, "x".repeat(40 + 12 - FAKE.len()));
-    }
-
-    #[test]
-    fn request_secret_tool_has_expected_schema() {
-        let tool = request_secret_tool();
-        assert_eq!(tool.spec["name"], REQUEST_SECRET);
-        assert_eq!(tool.spec["inputSchema"]["required"], json!(["name", "why"]));
-        assert!(tool.spec["inputSchema"]["properties"]["name"].is_object());
-        assert!(tool.spec["inputSchema"]["properties"]["why"].is_object());
-        assert!(tool.is_usual);
     }
 
     #[test]

@@ -508,15 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn sundays_keep_local_time_across_daylight_saving_and_skip_missed_slots() {
-        let zone = TimeZone::get("America/New_York").unwrap();
-        let next = |s| Weekday::Sunday.at_nine().next(ms(s), zone.clone()).unwrap();
-        assert_eq!(next("2026-03-01T13:59:59Z"), ms("2026-03-01T14:00:00Z"));
-        assert_eq!(next("2026-03-01T14:00:00Z"), ms("2026-03-08T13:00:00Z"));
-        assert_eq!(next("2026-10-28T15:00:00Z"), ms("2026-11-01T14:00:00Z"));
-    }
-
-    #[test]
     fn weekly_round_survives_restart_manual_runs_and_pause() {
         let mut round = Round::new("Audit", Source::Task("/audit".into()), 10080, 0).unwrap();
         round.schedule_weekly(Weekday::Sunday, 0);

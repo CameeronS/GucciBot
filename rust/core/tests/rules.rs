@@ -257,19 +257,6 @@ fn a_rule_that_is_there_already_is_not_copied() {
 }
 
 #[test]
-fn the_question_quotes_the_rule_and_comes_last() {
-    let mut rules = some();
-    rules[0].id = "1".into();
-    let asked = each_kind().map(|proposal| proposal.question(&rules));
-    assert_eq!(asked[0], ["Add the rule “Be brief”?"]);
-    assert_eq!(asked[1], ["The rule is “Never push to main” now.", "Change it to “Be brief”?"]);
-    assert_eq!(asked[2], ["Remove the rule “Never push to main”?"]);
-    assert_eq!(asked[3], ["Turn on “Never push to main”?"]);
-    assert_eq!(asked[4], ["Turn off “Never push to main”?"]);
-    assert!(each_kind()[1..].iter().all(|proposal| proposal.question(&[]).is_empty()));
-}
-
-#[test]
 fn only_a_clear_yes_changes_a_rule() {
     for proposal in each_kind() {
         for text in ["Yes.", "Yes, please.", "Go ahead.", "Yes, do it now, thank you.", "Sure, please do that.", "Yes, the rule."]

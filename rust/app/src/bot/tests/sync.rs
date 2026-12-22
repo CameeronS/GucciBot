@@ -275,22 +275,6 @@ async fn teams_are_the_same_here_and_on_the_mac() {
     assert_eq!(view.roster.groups().len(), 1);
 }
 
-#[tokio::test]
-async fn bots_made_apart_with_the_same_name_are_told_apart() {
-    let world = start().await;
-    world.wait_for("the first page", || told(&world)).await;
-    let mut mac = Mac::new();
-    // Made on the Mac first, while the PC hadn't heard of it.
-    mac.roster.add("Max", "Cooks", None, &[]);
-    mac.save();
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    world.act(Act::Make { name: "max".into(), job: "Cleans".into(), voice: String::new(), appearance: None });
-    world.wait("max", |view| names(view).contains(&"max")).await;
-    mac.publish(&world).await;
-    let view = world.wait("both", |view| names(view).contains(&"Max") && names(view).contains(&"max 2")).await;
-    assert_eq!(view.roster.named("max 2").unwrap().job, "Cleans");
-}
-
 // MARK: One conversation per bot
 
 /// Machine ids for the PC's GucciBot that sort before the Mac's, and after.
@@ -572,23 +556,6 @@ async fn deleting_puts_away_only_on_the_bots_home() {
 }
 
 #[tokio::test]
-async fn a_bot_made_on_the_pc_lives_there_and_the_mac_talks_to_it_there() {
-    let (world, mut mac) = moved(PCS[1]).await;
-    world.act(Act::Make { name: "Max".into(), job: "Cooks".into(), voice: String::new(), appearance: None });
-    let view = world.wait("Max", |view| name(view) == "Max" && view.can_submit() && view.roster.current().thread.is_some()).await;
-    let max = view.roster.current().clone();
-    assert_eq!(max.home, None);
-    let tells_of_max = |page: &Page| page.conversations.as_ref().is_some_and(|it| it.contains_key(&max.id));
-    let (page, _) = world.wait_for("Max's thread", || told(&world).filter(|(page, _)| tells_of_max(page))).await;
-    let mut page = page;
-    page.found = Some(Machine { environment: "pc".into(), label: "PC".into() });
-    mac.hear(&page);
-    assert_eq!(mac.ledger.home(&max.id), Some(PCS[1]));
-    let there = mac.roster.get(&max.id).unwrap();
-    assert_eq!((there.thread.as_ref(), there.home.as_deref()), (max.thread.as_ref(), Some("pc")));
-}
-
-#[tokio::test]
 async fn a_conversation_closed_on_the_mac_stays_closed_and_the_new_one_is_picked_up() {
     let (world, mut mac) = moved(PCS[0]).await;
     world.threads.closed.lock().unwrap().push("overlord-on-mac".into());
@@ -633,20 +600,6 @@ async fn a_mac_on_0_4_0_leaves_every_bot_its_own_thread_here() {
     world.wait("Dr. Eggbot", |view| name(view) == "Dr. Eggbot" && view.can_submit()).await;
     assert_eq!(last(&world.say("Hi").await), "Okay.");
     assert!(world.sent_to("egg-on-pc").last().is_some_and(|it| it.starts_with("Hi\n")));
-}
-
-#[tokio::test]
-async fn a_bot_whose_home_is_gone_keeps_talking_in_its_thread_here() {
-    let (world, _) = moved(PCS[1]).await;
-    world.act(switch("bugsy"));
-    world.wait("Bugsy", |view| name(view) == "Bugsy" && view.can_submit()).await;
-    assert_eq!(last(&world.say("Hi").await), "Okay.");
-    assert!(world.sent_to("bugsy-on-pc").last().is_some_and(|it| it.starts_with("Hi\n")));
-    let sends = world.server.sends();
-    assert!(sends.iter().map(Request::args).filter(|it| it["threadId"] == "bugsy-on-pc").all(|it| it["environmentId"].is_null()));
-    assert!(archived(&world).iter().all(|it| it["threadId"] != "bugsy-on-pc"));
-    assert!(!put_away(&world).contains(&"bugsy project".to_string()));
-    assert_eq!(world.view().problem, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

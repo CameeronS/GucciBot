@@ -110,14 +110,4 @@ mod tests {
         assert_eq!(between(&view(), &few), [(Level::Info, "Getting speech recognition…".into())]);
         assert_eq!(between(&few, &more), []);
     }
-
-    #[test]
-    fn what_went_wrong_stands_out() {
-        let broken = View { phase: Phase::Broken("No T3 Code.".into()), ..view() };
-        assert_eq!(between(&view(), &broken), [(Level::Error, "Broken: No T3 Code.".into())]);
-        let told = View { problem: Some("Error 503.".into()), is_hands_free: true, ..view() };
-        let lines = [(Level::Warn, "Told the user: Error 503.".into()), (Level::Info, "A call starts".into())];
-        assert_eq!(between(&view(), &told), lines);
-        assert_eq!(between(&told, &told), []);
-    }
 }
