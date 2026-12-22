@@ -1,6 +1,6 @@
 // Gmail and Outlook: connecting them, which bots may use them, and whose new mail the user wants to hear about.
 import { html, useRef, useState } from "./preact.js";
-import { act, openLink, pickGmailClient } from "./app.js";
+import { act, openLink, pickGmailClient, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Row, Shown } from "./parts.js";
 import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useHalfway, useSignIn, Values, Waits } from "./plugin-parts.js";
@@ -55,7 +55,7 @@ const mailPlugin = (id, Setup) => ({
   Manage: ({ app, onSetup }) => html`<${ManageMail} id=${id} mail=${mailOf(app.view, id)} bots=${app.view.bots} onSetup=${onSetup} />`,
 });
 
-const kept = (what) => `The sign-in stays in ${store} on this computer.${what ? ` ${what}` : ""}`;
+const kept = (place, what) => `The sign-in stays ${place === "this computer" ? `in ${store} ` : ""}on ${place}.${what ? ` ${what}` : ""}`;
 
 /** What's the same at the end of both. */
 const connected = (id, { account, withheld }, onManage) => ({
@@ -68,7 +68,7 @@ const connected = (id, { account, withheld }, onManage) => ({
 function SetupGmail({ app, onClose, onManage }) {
   const { account, isSetUp } = mailOf(app.view, "gmail"), signIn = useSignIn(account);
   const [{ at, wantsOther }, keep] = useHalfway("gmail", { at: 0, wantsOther: false }, signIn.isDone), go = (at) => keep({ at });
-  const [isChoosing, setChoosing] = useState(false);
+  const [isChoosing, setChoosing] = useState(false), place = usePlace();
   const choose = async () => {
     setChoosing(true);
     try {
@@ -79,10 +79,10 @@ function SetupGmail({ app, onClose, onManage }) {
   };
   const unverified = html`Google warns that it hasn’t verified the app, because it’s your own. Choose <b>Advanced</b>, go on to it, and allow both reading and sending.`;
   const signingIn = { heading: "Sign in with Google", next: "Sign in", trouble: signIn.trouble, run: () => signIn.start(() => act("reconnectMail", { service: "gmail" })),
-    body: html`<p>GucciBot still knows your Google client, so there’s nothing to set up. ${kept()}</p><p>${unverified}</p>`,
+    body: html`<p>GucciBot still knows your Google client, so there’s nothing to set up. ${kept(place)}</p><p>${unverified}</p>`,
     more: html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 4 })}>Use another client file</button>` };
   const file = { heading: "Choose the file you downloaded", next: isChoosing ? "Choosing…" : "Choose file…", isBusy: isChoosing, run: choose, trouble: signIn.trouble,
-    body: html`<p>It’s called something like <b>client_secret_….json</b>. Your browser opens after that. GucciBot doesn’t need the file again. ${kept()}</p><p>${unverified}</p>` };
+    body: html`<p>It’s called something like <b>client_secret_….json</b>. Your browser opens after that. GucciBot doesn’t need the file again. ${kept(place)}</p><p>${unverified}</p>` };
   const steps = isSetUp && !wantsOther ? [signingIn] : [
     { heading: "Make a Google project", open: { label: "Open Google Cloud", address: `${google}/projectcreate` },
       body: html`<p>Gmail only lets in apps that are registered with Google. Yours is free and only for you.</p>`, then: html`<${Todo} items=${["Enter any name, such as GucciBot.", html`Choose <b>Create</b>.`]} />`,
@@ -108,7 +108,7 @@ const looksWrong = (text) => !!text && !isId(text) && (text.length >= 36 || /[^0
 function SetupOutlook({ app, onClose, onManage }) {
   const { account, isSetUp, access: before } = mailOf(app.view, "outlook"), signIn = useSignIn(account);
   const [so, keep] = useHalfway("outlook", { at: 0, wantsOther: false, client: "", access: before ?? "read" }, signIn.isDone), { at, access } = so, go = (at) => keep({ at });
-  const [client, setClient] = useState(so.client), id = client.trim(), isWrong = looksWrong(id), knows = isSetUp && !so.wantsOther;
+  const [client, setClient] = useState(so.client), id = client.trim(), isWrong = looksWrong(id), knows = isSetUp && !so.wantsOther, place = usePlace();
   // What isn't an ID could be the app's secret, which isn't kept.
   const type = (text) => {
     setClient(text);
@@ -116,7 +116,7 @@ function SetupOutlook({ app, onClose, onManage }) {
   };
   const last = { heading: "What may bots do?", next: "Sign in with Microsoft", trouble: signIn.trouble,
     run: () => signIn.start(() => act("connectOutlook", { client: knows ? null : id, access })),
-    body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${(access) => keep({ access })} /><p>${kept("You can change this later.")}</p>`,
+    body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${(access) => keep({ access })} /><p>${kept(place, "You can change this later.")}</p>`,
     more: knows && html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 0 })}>Use another app</button>` };
   const steps = knows ? [last] : [
     { heading: "Register an app at Microsoft", open: { label: "Open Microsoft Entra", address: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade/quickStartType~/null/isMSAApp~/false" },

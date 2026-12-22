@@ -1,6 +1,6 @@
 // T3 Code: the sign-in for its threads, and the user's other computers, where bots can live too.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, linkEnvironment, openLink } from "./app.js";
+import { act, linkEnvironment, openLink, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, Glide, isDirect, Row, runners, Shown } from "./parts.js";
 import { Command, Confirm, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
@@ -47,7 +47,7 @@ function Setup({ app, options, onClose, onManage }) {
 }
 
 function Manage({ app, onSetup }) {
-  const { view } = app, { is } = account(view), [linking, setLinking] = useState(null), linked = view.environments ?? [];
+  const { view } = app, { is } = account(view), [linking, setLinking] = useState(null), linked = view.environments ?? [], place = usePlace();
   return html`
     <${Part} icon="threads" title="Threads">
       <${Row} label="T3 Code">${is === "connected" ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
@@ -58,7 +58,7 @@ function Manage({ app, onSetup }) {
       <div class="row about">${is === "connected" ? "Your bots can start, follow and answer threads." : why(view)}</div>
     </${Part}>
     <${Part} icon="environments" title="Computers" class="environments">
-      <${Machine} icon="laptop" name="This computer" isOnline about=${html`<small>Bots live here unless you give them another home.</small>`} />
+      <${Machine} icon="laptop" name=${place === "this computer" ? "This computer" : place} isOnline about=${html`<small>Bots live here unless you give them another home.</small>`} />
       ${linked.map((it) => html`<${Linked} key=${it.id} computer=${it} bots=${view.bots.filter((bot) => bot.home === it.id)} onLink=${() => setLinking(it)} />`)}
       <div class="row env-actions">
         <button class="push" onClick=${() => setLinking({})}><${Icon} name="link" size=${11} />Link a computer…</button>

@@ -27,11 +27,11 @@ RUN_ID="verify-$(date +%s)"
 
 Optional launch flags:
 - `--native` — launch the real native Tauri desktop binary via `cargo run -p guccibot` with the debug-only loopback control bridge (`GUCCIBOT_VERIFY_FILE`, macOS/Windows only; never run while the user's own GucciBot is open). Pair with `--demo <name>` (e.g. `chat`, `settings`, `call`) to test without T3 Code.
-- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `outlook`, `notion`, `plugins`, `plugins-connected`, `plugins-broken`, `call-bar`, `skills`, `background-turn`, `attachments`; run `control-guccibot.mjs scenarios` for descriptions).
+- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `outlook`, `notion`, `plugins`, `plugins-connected`, `plugins-broken`, `call-bar`, `skills`, `background-turn`, `attachments`, `first-start`, `devices`, `elsewhere`, `away`, `phone-start`, `phone`; run `control-guccibot.mjs scenarios` for descriptions).
 - `--page <main|bar>` — override HTML surface (`main` or `bar`).
 - `--seed <path>` — alternate `View` JSON seed (defaults to `rust/app/look/two-bots.json`).
 - `--width <px> --height <px>` — initial viewport size (defaults to the scenario's width × height).
-- `--open <panel>` — initial panel (`settings`, `plugins`, `plugins:<t3code|notion|gmail|outlook|elevenlabs>`, `profile`, `vault`, `rules`, `rounds`, `roundAdd`, `newBot`).
+- `--open <panel>` — initial panel (`settings`, `devices`, `plugins`, `plugins:<t3code|notion|gmail|outlook|elevenlabs>`, `profile`, `vault`, `rules`, `rounds`, `roundAdd`, `newBot`).
 - `--runner <runner>` — initial runner (`t3Code`, `claude`, `codex`, `antigravity`).
 
 **Readiness:** `launch` does not return until the loopback HTTP server is up, Chromium has opened the page, `window.__TAURI__.core.invoke("view")` has succeeded, and the real Preact app has rendered `.window` and `header`. On stdout it prints JSON containing `runId`, `url`, `cdpPort`, `serverPid`, `chromePid`, `runDir`, `evidenceDir`, and `gitSha`.
@@ -94,7 +94,8 @@ H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"
 "$H" select     --run-id "$RUN_ID" --role combobox --name "Run bots with" --value "antigravity"
 "$H" press      --run-id "$RUN_ID" --key "Enter"
 "$H" resize     --run-id "$RUN_ID" --width 400 --height 700
-"$H" next       --run-id "$RUN_ID" --ends refuse   # the next sign-in: fail, refuse, hold, close or work
+"$H" next       --run-id "$RUN_ID" --ends refuse   # the next sign-in or join: fail, refuse, hold, close or work
+"$H" home       --run-id "$RUN_ID" --is offline    # the home in use: connected, connecting, offline or refused
 ```
 
 ## Evidence
@@ -130,8 +131,9 @@ Always run cleanup at the end of a run — including after failed attempts — s
 
 ## Helpers
 
-- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 20.10+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `next`, `scenarios`, `cleanup` (supports `--dry-run`).
+- **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 20.10+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `next`, `home`, `scenarios`, `cleanup` (supports `--dry-run`).
 - **`rust/app/look/plugins.mjs`** — What Rust does with the plugins, for this harness and the page tests: signing in, failing, linking computers. Extend it when an act or command of a plugin changes.
+- **`rust/app/look/homes.mjs`** — The same for homes and devices, on the JSON of `docs/homes.md`.
 - **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `GET /view`, `POST /act`, and `POST /quit`.
 - **Repo UI regression test suite (cross-platform):**
   ```sh

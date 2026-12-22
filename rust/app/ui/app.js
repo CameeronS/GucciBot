@@ -1,5 +1,5 @@
 // The one place that talks to Rust. Without it, as in `look.sh`, the pages draw `window.demo` instead.
-import { html, render, useEffect, useState } from "./preact.js";
+import { html, render, useEffect, useRef, useState } from "./preact.js";
 
 const tauri = window.__TAURI__;
 
@@ -165,6 +165,48 @@ export function useUpdate() {
 export const checkUpdate = () => ask("check_update");
 export const installUpdate = () => ask("install_update");
 
+/** The homes and devices, as in docs/homes.md. Nothing without them, as in a version that only knows this computer. */
+const homes = { now: window.demo?.homes ?? null, watchers: new Set() };
+const settleHomes = (now) => {
+  homes.now = now;
+  homes.watchers.forEach((tell) => tell(now));
+};
+async function followHomes() {
+  if (!tauri) return;
+  let changed = false;
+  await tauri.event.listen("homes", ({ payload }) => {
+    changed = true;
+    settleHomes(payload);
+  });
+  const first = await tauri.core.invoke("homes").catch(() => null);
+  if (!changed) settleHomes(first);
+}
+export function useHomes() {
+  const [now, setNow] = useState(homes.now);
+  useEffect(() => {
+    setNow(homes.now);
+    homes.watchers.add(setNow);
+    return () => homes.watchers.delete(setNow);
+  }, []);
+  return now;
+}
+/** The home in use, unless that's this computer. */
+export const otherHome = (homes) => homes?.list.find(({ id }) => id === homes.current);
+/** What to call the computer the bots live on. */
+export const usePlace = () => otherHome(useHomes())?.name ?? "this computer";
+export const inviteDevice = async () => {
+  if (!homes.now.here.isShared) await ask("share_here", { on: true });
+  return ask("invite_device");
+};
+export const cancelInvite = () => ask("cancel_invite");
+export const joinHome = async (code) => ask("join_home", { code });
+/** `this` is this computer. */
+export const switchHome = async (id) => ask("use_home", { id });
+export const forgetHome = async (id) => ask("forget_home", { id });
+export const renameHere = async (name) => ask("rename_here", { name });
+export const removeDevice = async (id) => ask("remove_device", { id });
+export const shareHere = async (on) => ask("share_here", { on });
+
 // What goes wrong here ends up in the journal, up to a point: a page can fail at every redraw.
 let reports = 0;
 const report = (what) => {
@@ -173,18 +215,25 @@ const report = (what) => {
 addEventListener("error", ({ message, filename, lineno, colno, error }) => report(error?.stack ? `${message}\n${error.stack}` : `${message} (${filename}:${lineno}:${colno})`));
 addEventListener("unhandledrejection", ({ reason }) => report(`${reason}${reason?.stack ? `\n${reason.stack}` : ""}`));
 
-/** Keeps `Page` showing what Rust says. `open` is what a demo wants open. */
-export async function start(Page) {
+/** Keeps `Page` showing what Rust says. `open` is what a demo wants open. `Waiting` is there while there's no view yet,
+ * because the home is another computer. */
+export async function start(Page, Waiting = () => null) {
   const Root = ({ first }) => {
-    const [view, setView] = useState(first);
+    const [view, setView] = useState(first), current = useHomes()?.current;
+    const open = useRef(window.initialPanel ?? window.demo?.open);
     useEffect(() => {
       if (!tauri) return;
       const stops = [tauri.event.listen("view", (event) => setView(event.payload)), tauri.event.listen("level", (event) => hear(event.payload))];
-      tauri.core.invoke("view").then(setView);
       return () => stops.forEach((stop) => stop.then((it) => it()));
     }, []);
-    return html`<${Page} view=${view} open=${window.initialPanel ?? window.demo?.open} />`;
+    // Another home has other bots, and the chat of the last one may not stay there as if it were its own.
+    useEffect(() => { tauri?.core.invoke("view").then(setView); }, [current]);
+    if (!view) {
+      open.current = null;
+      return html`<${Waiting} />`;
+    }
+    return html`<${Page} view=${view} open=${open.current} />`;
   };
-  const first = tauri ? await tauri.core.invoke("view") : window.demo.view;
+  const [first] = await Promise.all([tauri ? tauri.core.invoke("view") : window.demo.view, followHomes()]);
   render(html`<${Root} first=${first} />`, document.body);
 }

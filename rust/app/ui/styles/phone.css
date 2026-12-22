@@ -1,0 +1,83 @@
+/* On a phone, where a finger does the work. `.phone` is set in parts.js. Everything to press is 44 pixels tall, nothing waits
+ * for a pointer over it, and the notch and the keyboard get their room. */
+
+.phone, .phone body { height: var(--height, 100dvh); }
+.phone { --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+.phone .window { --inset: 0px; --bar: 56px; padding: var(--safe-top) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+.phone .window::before { border-radius: 0; box-shadow: none; }
+.phone main { border-radius: 0; }
+.phone .window-buttons { display: none; }
+/* A smaller size makes an iPhone zoom in on the field. */
+.phone :is(input:not([type="radio"], [type="checkbox"], [type="range"]), textarea, select), .phone .writing { font-size: 16px; }
+
+.phone .window > header, .phone .window:not(.with-sidebar) > header { padding: 0 6px 0 52px; gap: 0; }
+.phone .window:not(.with-sidebar) .toggle { left: calc(env(safe-area-inset-left, 0px) + 6px); top: calc(var(--safe-top) + 6px); }
+.phone .window:not(:has(.toggle)) > header { padding-left: 18px; }
+.phone .tool { width: 44px; height: 44px; }
+.phone .picker { min-height: 44px; margin-left: -2px; }
+.phone .cancel { min-height: 44px; }
+.phone .pair .round { min-width: 44px; min-height: 44px; }
+
+.phone :is(.push, .push.large, .primary, .link, .start, .earlier, .step-back, .copies) { min-height: 44px; }
+.phone .link { min-width: 44px; padding-inline: 8px; }
+/* In a sentence it can be pressed around the words without moving the lines apart. */
+.phone p .link { min-height: 0; padding-block: 13px; margin-block: -13px; }
+.phone .join-home :is(input, .primary) { height: 44px; }
+.phone .segments :is(label, span) { min-width: 44px; min-height: 44px; }
+.phone .speech-speed input { height: 44px; }
+/* What the system draws the menu of can be pressed around it. */
+.phone .choice select { inset: -14px 0; height: calc(100% + 28px); }
+.phone .add-rule input { min-height: 44px; }
+.phone .settings-tabs span { height: 44px; }
+.phone .settings-tabs span > .icon { display: none; }
+.phone .settings .choice, .phone .search-choice button.choice { min-height: 44px; }
+.phone .settings .row { min-height: 56px; }
+.phone .recorder { min-height: 44px; }
+.phone .plugin-more summary, .phone summary { min-height: 44px; }
+/* What stays small to look at still has a finger's room around it. */
+.phone [role="switch"] { position: relative; }
+.phone [role="switch"]::after { content: ""; position: absolute; inset: -12px -5px; }
+.phone :is(.notice .plain, .making .new, .row-tools .tool, .bot-note .tool, .message-tools .copy, .heading button) { width: 44px; height: 44px; }
+.phone .settings-head { padding-top: 6px; }
+.phone .settings-head > .tool:last-of-type { margin-right: -12px; }
+.phone .settings-head .plugin-back { margin-left: -16px; }
+.phone .preferences-page { padding-bottom: calc(32px + var(--safe-bottom)); }
+.phone :is(.rules, .rounds) { padding-bottom: calc(24px + var(--safe-bottom)); }
+.phone .swatches { grid-auto-flow: row; grid-template-columns: repeat(7, 1fr); }
+.phone .shapes { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
+.phone :is(.swatches, .shapes) label { height: auto; min-height: 44px; }
+
+/* The chat */
+.phone .composer { margin: 0 10px calc(10px + var(--safe-bottom)); }
+.phone .elsewhere { margin-inline: 10px; margin-bottom: calc(10px + var(--safe-bottom)); flex-wrap: wrap; }
+.phone .controls { gap: 2px; }
+.phone .controls .round { width: 44px !important; height: 44px !important; }
+.phone .controls .round .icon { width: 17px; height: 17px; }
+.phone .queue button { min-width: 44px; height: 44px; }
+.phone .away > div { margin-inline: 10px; }
+.phone .conversation .reach > .approval, .phone .conversation > .notice, .phone .mail .approval { margin-inline: 10px; }
+.phone :is(.tool-activity button, .recipient) { min-height: 44px; }
+.phone .latest { height: 44px; border-radius: 22px; }
+.phone .starters button { min-height: 56px; }
+/* The time and copying are under the message instead of over it. */
+.phone .line .message-tools, .phone .mine:not(:has(.document)) .message-tools {
+  position: static; width: fit-content; margin: -4px 0 -18px -14px; padding: 0; background: none; box-shadow: none; opacity: 1; pointer-events: auto;
+}
+.phone .mine .message-tools, .phone .mine:not(:has(.document)) .message-tools { margin: -4px 0 -18px auto; }
+.phone .mine .message-tools .copy { place-items: center end; padding-right: 2px; }
+.phone .line .sent .message-tools { margin-bottom: -10px; }
+.phone .rule:not(:hover, :focus-within) .row-tools, .phone .row-tools { opacity: 1; }
+.phone .rule { padding-bottom: 50px; }
+.phone .draft-token .remove-token { opacity: 1; }
+
+/* The bots, and other things over the page */
+.phone dialog { max-height: calc(var(--height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 16px); }
+.phone .bot-menu { width: calc(100vw - 16px); }
+.phone .bot-menu .list button { min-height: 56px; }
+.phone .bot-menu .new, .phone .menu button, .phone .history :is(button, label) { min-height: 48px; }
+.phone .bot-menu .heading { height: 44px; }
+.phone ui-command-item { height: 48px; }
+.phone .palette-keys { display: none; }
+.phone .provider-row > label { min-height: 60px; }
+.phone .choosing { padding: 16px 20px calc(24px + var(--safe-bottom)); }
+.phone .starting-model, .phone .begin { flex-wrap: wrap; }

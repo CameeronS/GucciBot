@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 // What Rust does with the plugins, which the page tests use too.
 import { outlookCards, seed, standIn, withoutSecrets } from "../../../../rust/app/look/plugins.mjs";
+// The same for homes and devices.
+import { firstStart, seedHomes, showHome, standInHomes } from "../../../../rust/app/look/homes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../../..");
@@ -100,6 +102,43 @@ const SCENARIOS = {
     width: 900,
     height: 700,
   },
+  "first-start": {
+    description: "Nothing set up: where the bots should live, on this computer, on another one or on a server.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  devices: {
+    description: "The Devices page: a phone and a tablet joined this computer, and it knows two homes.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "devices",
+  },
+  elsewhere: {
+    description: "The bots live on Cameron’s MacBook, which is connected. `home --is offline` takes it away.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  away: {
+    description: "The bots live on Cameron’s MacBook, which can't be reached.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  "phone-start": {
+    description: "A phone that hasn't joined a home yet.",
+    page: "main",
+    width: 390,
+    height: 844,
+  },
+  phone: {
+    description: "A phone whose bots live on Cameron’s MacBook.",
+    page: "main",
+    width: 390,
+    height: 844,
+  },
 };
 
 const HELP = {
@@ -124,6 +163,7 @@ Subcommands:
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
   act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
   next            Choose how the next sign-in or link ends (fail, refuse, hold, close or work)
+  home            Say how the home in use can be reached (connected, connecting, offline, refused), or \`arrive\`
   scenarios       List built-in named verification scenarios in JSON
   cleanup         Stop only this run's PIDs and remove its disposable run dir (supports --dry-run)
 
@@ -139,7 +179,7 @@ Options:
   --seed <path>        Custom View JSON file (default: rust/app/look/two-bots.json)
   --width <px>         Initial window width (default: scenario width)
   --height <px>        Initial window height (default: scenario height)
-  --open <panel>       Initial panel (settings, plugins, plugins:gmail, profile, vault, rules, rounds, roundAdd, newBot)
+  --open <panel>       Initial panel (settings, devices, plugins, plugins:gmail, profile, vault, rules, rounds, roundAdd, newBot)
   --runner <runner>    Override runner (t3Code, claude, codex, antigravity)`,
   doctor: `Usage: control-guccibot.mjs doctor --run-id <id>
 Read-only check: verifies live PIDs, HTTP /health, git HEAD match, CDP origin, and zero UI errors.`,
@@ -166,6 +206,8 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   hold     It keeps waiting until it's cancelled in the UI
   close    The user closes the choice of a file (Gmail only)
   work     Forget what was chosen before`,
+  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive> [--why <text>] [--fix <join|updateHere|updateHome>]
+Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -349,6 +391,8 @@ function applyScenario(view, scenario) {
       ] } });
   } else if (scenario === "attachments") {
     view.draft.images = [{ id: "sample", name: "Reference.png" }];
+  } else if (scenario === "first-start") {
+    return firstStart(view);
   }
 }
 
@@ -357,8 +401,9 @@ function createInitialState(seedPath, scenario, runnerOverride) {
   const isConnected = view.isConnected, how = { "plugins-connected": "connected", "plugins-broken": "broken", mail: "connected", outlook: "connected" }[scenario];
   const plugins = seed(view, how);
   if (!scenario?.startsWith("plugins")) view.isConnected = isConnected;
+  let full;
   if (scenario && scenario !== "default") {
-    applyScenario(view, scenario);
+    full = applyScenario(view, scenario);
   }
   if (runnerOverride && view.agents) {
     view.agents.runner = runnerOverride;
@@ -401,6 +446,10 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     linksByBot: {},
     notion: plugins.notion,
     elevenlabs: plugins.elevenlabs,
+    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario]),
+    // What each home shows, and whether the one in use has shown anything yet.
+    views: { full },
+    isWaiting: scenario === "phone-start",
     next: null,
     errors: [],
   };
@@ -807,6 +856,10 @@ async function runDaemon(flags) {
 
   mkdirSync(profileDir, { recursive: true });
   const state = createInitialState(seedPath, scenario, runnerOverride);
+  if (scenario === "phone") state.homes.here = null;
+  if (scenario === "away") state.homes.list[0].standing = { is: "offline", since: new Date(Date.now() - 600_000).toISOString() };
+  // Only a phone has a home from the start whose view isn't the seed's own.
+  if (state.homes.current !== "this") state.views.at = state.homes.current;
   const persist = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
   const recordAction = (entry) => appendFileSync(actionsPath, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n");
   persist();
@@ -817,10 +870,23 @@ async function runDaemon(flags) {
     for (const res of sseClients) res.write(chunk);
   };
 
+  const shown = () => (state.isWaiting ? null : state.view);
   const plugins = standIn(state, { changed: (what) => {
     persist();
-    broadcast(what, what === "view" ? state.view : state.elevenlabs);
+    broadcast(what, what === "view" ? shown() : state.elevenlabs);
   } });
+  const homes = standInHomes(state, {
+    changed: () => {
+      persist();
+      broadcast("homes", state.homes);
+    },
+    moved: (id) => {
+      state.isWaiting = id === null;
+      showHome(state.view, id, state.views);
+      persist();
+      broadcast("view", shown());
+    },
+  });
 
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -845,6 +911,16 @@ async function runDaemon(flags) {
       persist();
       return res.end();
     }
+    if (url.pathname === "/__home" && req.method === "POST") {
+      const { is, why, fix } = Object.fromEntries(url.searchParams);
+      if (is !== "arrive" && (!state.homes.current || state.homes.current === "this")) {
+        res.writeHead(400);
+        return res.end();
+      }
+      if (is === "arrive") homes.arrive();
+      else homes.stand({ is, ...(is === "connected" && { route: "local" }), ...(is === "offline" && { since: new Date().toISOString() }), ...(why && { why }), ...(fix && { fix }) });
+      return res.end();
+    }
     if (url.pathname === "/__invoke" && req.method === "POST") {
       let raw = "";
       req.on("data", (c) => (raw += c));
@@ -852,11 +928,12 @@ async function runDaemon(flags) {
         try {
           const { command, args } = JSON.parse(raw || "{}");
           recordAction({ command, args: withoutSecrets(args) });
-          if (Object.hasOwn(plugins.commands, command)) {
+          const work = plugins.commands[command] ?? homes.commands[command];
+          if (work) {
             try {
-              const result = await plugins.commands[command](args ?? {});
+              const result = await work(args ?? {});
               persist();
-              if (command === "pick_gmail_client") broadcast("view", state.view);
+              if (command === "pick_gmail_client") broadcast("view", shown());
               res.writeHead(200, { "content-type": "application/json" });
               return res.end(JSON.stringify({ result }));
             } catch (error) {
@@ -868,12 +945,12 @@ async function runDaemon(flags) {
           let result = null;
           switch (command) {
             case "view":
-              result = state.view;
+              result = shown();
               break;
             case "act":
               applyAct(state, args.act, plugins);
               persist();
-              broadcast("view", state.view);
+              broadcast("view", shown());
               break;
             case "update_state":
               result = { stage: "idle", version: null, percent: null, error: null };
@@ -988,6 +1065,7 @@ async function runDaemon(flags) {
       return res.end(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>GucciBot</title>
 <link rel="stylesheet" href="/style.css">
 <script>${buildBridgeScript(initialOpen)}</script>
@@ -1830,6 +1908,15 @@ async function cmdAct(flags) {
   console.log(JSON.stringify({ ok: true, mode: "chromium", action: "act", do: payload.do }));
 }
 
+async function cmdHome(flags) {
+  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive"];
+  if (!known.includes(flags.is)) throw new Error(`--is has to be one of: ${known.join(", ")}.`);
+  const asked = new URLSearchParams(Object.entries(flags).filter(([name]) => ["is", "why", "fix"].includes(name)));
+  const res = await fetch(`http://127.0.0.1:${session.httpPort}/__home?${asked}`, { method: "POST" });
+  if (!res.ok) throw new Error("The bots live on this computer, so it can't get out of reach. Next step: launch with `--scenario elsewhere`.");
+  console.log(JSON.stringify({ ok: true, action: "home", is: flags.is }));
+}
+
 async function cmdNext(flags) {
   const session = loadSession(flags["run-id"]);
   const ways = ["fail", "decline", "refuse", "hold", "close", "work"];
@@ -1967,6 +2054,7 @@ try {
     case "state": await cmdState(flags); break;
     case "act": await cmdAct(flags); break;
     case "next": await cmdNext(flags); break;
+    case "home": await cmdHome(flags); break;
     case "scenarios": console.log(JSON.stringify(SCENARIOS, null, 2)); break;
     case "cleanup": await cmdCleanup(flags); break;
     default:

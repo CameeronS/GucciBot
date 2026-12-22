@@ -7,14 +7,14 @@
 }
 .approval:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The answers scroll with the rest: nobody can say yes to a request before its end was in view. A shade says there's more. */
-.conversation > .approval {
+.conversation .reach > .approval {
   max-height: 62%; overflow-y: auto; scrollbar-width: thin;
   background:
     linear-gradient(transparent, var(--card) 60%) bottom / 100% 36px no-repeat local,
     linear-gradient(transparent, light-dark(rgb(15 16 20 / .13), rgb(0 0 0 / .5))) bottom / 100% 18px no-repeat scroll,
     var(--card);
 }
-.conversation > .approval > * { flex-shrink: 0; }
+.conversation .reach > .approval > * { flex-shrink: 0; }
 
 /* The head: an icon, what kind of thing it is and what's asked. The icon is as tall as both lines. */
 .approval { --tone: var(--question); }
@@ -129,7 +129,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   /* Cards come up from the message. The mail moves as one, since a draft looks at where it is in there. */
-  .conversation > .approval, .mail { animation: card-up var(--slow) var(--out); }
+  .conversation .reach > .approval, .mail { animation: card-up var(--slow) var(--out); }
   .prompt-label > .icon { animation: bloom var(--slow) .08s var(--bounce) backwards; }
   .question .option, .question [type="radio"] { transition: background-color var(--fast), box-shadow var(--fast), border-color var(--fast); }
   .question [type="radio"]::before { transition: scale var(--slow) var(--bounce); }

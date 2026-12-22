@@ -1,6 +1,6 @@
 // Notion: every bot has a connection of its own, to the pages the user picked or to everything.
 import { html, useEffect, useRef, useState } from "./preact.js";
-import { notionCancel, notionConnect, notionConnections } from "./app.js";
+import { notionCancel, notionConnect, notionConnections, usePlace } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Shown } from "./parts.js";
@@ -157,7 +157,7 @@ function Manage({ app, onSetup }) {
 }
 
 function BotRow({ bot, now, isBusy, onSetup }) {
-  const [asking, setAsking] = useState(null), { is, access, workspace } = now, isOn = is === "connected" || now.isFine;
+  const [asking, setAsking] = useState(null), { is, access, workspace } = now, isOn = is === "connected" || now.isFine, place = usePlace();
   const setup = (more) => onSetup({ bot: bot.id, ...more });
   const again = reconnect(bot, access);
   return html`<div class="row plugin-bot" role="group" aria-label=${bot.name}>
@@ -172,7 +172,7 @@ function BotRow({ bot, now, isBusy, onSetup }) {
       ${access && access !== "off" && !now.isFine && html`<button class="link danger" disabled=${isBusy} onClick=${() => setAsking("Forget")}>Forget connection…</button>`}
       ${!now.isFine && html`<button class="push" disabled=${isBusy} onClick=${() => again.run ? again.run() : onSetup(again.setup)}>${again.label}</button>`}</${Trouble}>`}
     ${asking && html`<${Confirm} title=${asking === "Forget" ? `Forget ${bot.name}’s Notion connection?` : `Disconnect Notion for ${bot.name}?`} label=${asking}
-      stops=${`${bot.name} can’t read or change anything in Notion any more. Its sign-in is removed from this computer.`}
+      stops=${`${bot.name} can’t read or change anything in Notion any more. Its sign-in is removed from ${place}.`}
       stays=${asking === "Forget" ? "Look in Notion for a change that may still have gone through before you connect again." : "Your pages stay, and other bots keep their own connections. You can also remove the access in Notion."}
       onYes=${() => quietly(change(bot.id, "off"))} onClose=${() => setAsking(null)} />`}`;
 }

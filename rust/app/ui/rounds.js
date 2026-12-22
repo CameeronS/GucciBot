@@ -1,5 +1,5 @@
 import { html, useState } from "./preact.js";
-import { act } from "./app.js";
+import { act, usePlace } from "./app.js";
 import { useArrivals } from "./arrivals.js";
 import { Face } from "./face.js";
 import { Activity, Dialog, Glide, Notice, taskRunners } from "./parts.js";
@@ -29,7 +29,7 @@ function took(started, finished) {
 
 export function Rounds({ view, bot, open, suspended, onClose }) {
   const { id, rounds = [], away } = bot;
-  const running = (round) => view.runningRounds?.includes(round.id);
+  const computer = usePlace(), running = (round) => view.runningRounds?.includes(round.id);
   const pendingSecret = view.secret?.bot === bot.id;
   const approvals = view.agents?.approvals ?? [];
   const jumpToPrompt = () => {
@@ -49,7 +49,7 @@ export function Rounds({ view, bot, open, suspended, onClose }) {
       <h2>Rounds</h2>
       ${!away && html`<button class="push default" onClick=${() => show({ add: true })}><${Icon} name="plus" size=${12} />Add Round</button>`}
       <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
-        : `${bot.name} runs these rounds while GucciBot is open and this computer is awake.`}</p>
+        : `${bot.name} runs these rounds while GucciBot is open and ${computer} is awake.`}</p>
     </div>
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
     ${!rounds.length ? !away && html`<div class="rounds-empty">
