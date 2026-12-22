@@ -3,23 +3,31 @@ mod api;
 mod oauth;
 #[cfg(feature = "direct")]
 mod reader;
+mod token;
 
 #[cfg(feature = "direct")]
 pub use reader::Reader;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::{Manager, WebviewWindow};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
     bot::Bot,
     stand_in,
-    vault::{System, Vault},
+    vault::{BotVault, System, Vault},
 };
 
-const STORE: &str = "Couldn't access this bot's Notion connection in secure storage.";
+const STORE: &str =
+    "I couldn't get to this bot's Notion connection in secure storage. Try again. If that doesn't help, connect it again.";
 const CHANGED: &str = "The bot or connection changed. Ask again.";
+const ENDED: &str = "Notion ended this sign-in. Choose Reconnect.";
+const NOT_A_TOKEN: &str = "That isn't a Notion token. Copy the one of your internal connection from Notion and paste it here.";
+/// Windows keeps at most 2,560 bytes in one secret, and the sign-in needs most of them.
+const LONGEST_NAME: usize = 100;
 #[cfg(feature = "direct")]
-const OFF: &str = "Connect Notion in Bot settings → Bot Profile first.";
+const OFF: &str = "Connect Notion for this bot in Plugins first.";
 
 #[derive(Serialize, Deserialize)]
 enum Credential {
@@ -31,8 +39,14 @@ enum Credential {
 struct Connection {
     id: String,
     credential: Credential,
+    /// A change Notion didn't confirm. Asking for it again could make it twice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unconfirmed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    /// Notion doesn't accept it any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_over: bool,
 }
 
 impl Connection {
@@ -41,6 +55,10 @@ impl Connection {
             Credential::Selected(_) => "selected",
             Credential::Whole(_) => "whole",
         }
+    }
+
+    fn is_over(&self) -> bool {
+        self.is_over || matches!(&self.credential, Credential::Whole(session) if session.is_over())
     }
 
     fn save(&self, store: &dyn Vault) -> Result<(), String> {
@@ -64,56 +82,145 @@ fn load(store: &dyn Vault) -> Result<Option<Connection>, String> {
     serde_json::from_slice(&bytes).map(Some).map_err(|_| STORE.into())
 }
 
-fn current(window: &WebviewWindow, bot: &str) -> Result<(), String> {
-    if window.label() != "main" || window.state::<Bot>().view().roster.current().id != bot {
-        return Err(CHANGED.into());
-    }
-    Ok(())
+/// Saves a new connection in the place of an older one.
+fn replace(store: &dyn Vault, credential: Credential, workspace: Option<String>) -> Result<Connection, String> {
+    // Also from one that can't be read any more, as the change may still have arrived.
+    let old = serde_json::from_slice::<Value>(&store.read()?).unwrap_or_default();
+    let workspace = workspace.map(|name| name.trim().chars().take(LONGEST_NAME).collect::<String>());
+    let connection = Connection {
+        id: Uuid::new_v4().to_string(),
+        credential,
+        unconfirmed: old["unconfirmed"].as_str().map(String::from),
+        workspace: workspace.filter(|name| !name.is_empty()),
+        is_over: false,
+    };
+    connection.save(store)?;
+    Ok(connection)
 }
 
-#[tauri::command]
-pub async fn notion_status(window: WebviewWindow, bot: String) -> Result<&'static str, String> {
-    current(&window, &bot)?;
-    Ok(load(&vault(&bot)?)?.as_ref().map_or("off", Connection::mode))
+/// What a bot can use of Notion, for Plugins.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Access {
+    bot: String,
+    access: &'static str,
+    workspace: Option<String>,
+    problem: Option<String>,
+}
+
+impl Access {
+    fn new(bot: String, saved: Result<Option<Connection>, String>) -> Self {
+        let (access, workspace, problem) = match saved {
+            Ok(None) => ("off", None, None),
+            Ok(Some(it)) => (it.mode(), it.workspace.clone(), it.is_over().then(|| ENDED.into())),
+            Err(why) => ("unknown", None, Some(why)),
+        };
+        Self { bot, access, workspace, problem }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Selected,
+    Whole,
+    Off,
 }
 
 static CREDENTIAL_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static CANCELLED: Notify = Notify::const_new();
+
+/// The bots in a demo are made up, but the first one has the same id as the user's own.
+fn is_demo(window: &WebviewWindow) -> bool {
+    window.try_state::<BotVault>().is_none()
+}
+
+/// Only for the main window, and only for a bot that's there.
+fn check(window: &WebviewWindow, bot: &str) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Open Plugins to change Notion.".into());
+    }
+    if is_demo(window) {
+        return Err("Demos can't connect to Notion.".into());
+    }
+    match window.state::<Bot>().view().roster.get(bot) {
+        Some(_) => Ok(()),
+        None => Err("That bot is gone.".into()),
+    }
+}
+
+/// Away from the window, as the system may ask the user something first.
+async fn away<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(work).await.map_err(|_| STORE.into())
+}
+
+/// Does this unless the user gives up on it.
+async fn unless_cancelled<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::select! {
+        done = work => done,
+        () = CANCELLED.notified() => Err("Cancelled.".into()),
+    }
+}
+
+fn rest() -> String {
+    stand_in::address("notion/v1", "https://api.notion.com/v1")
+}
+
+async fn with_token(rest: &str, token: Option<String>) -> Result<(Credential, Option<String>), String> {
+    let token = token.unwrap_or_default().trim().to_string();
+    if token.is_empty() || token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(NOT_A_TOKEN.into());
+    }
+    let workspace = token::check(rest, &token).await?;
+    Ok((Credential::Selected(token), workspace))
+}
 
 #[tauri::command]
-pub async fn notion_connect(
-    window: WebviewWindow, bot: String, mode: String, token: Option<String>,
-) -> Result<&'static str, String> {
-    current(&window, &bot)?;
-    let store = vault(&bot)?;
-    let credential = match (mode.as_str(), token) {
-        ("off", None) => {
-            let _guard = CREDENTIAL_CHANGES.lock().await;
-            current(&window, &bot)?;
-            store.delete()?;
-            return Ok("off");
+pub async fn notion_connections(window: WebviewWindow) -> Result<Vec<Access>, String> {
+    let bots: Vec<_> = window.state::<Bot>().view().roster.bots().iter().map(|bot| bot.id.clone()).collect();
+    let is_demo = is_demo(&window);
+    let look = move |bot: String| {
+        let saved = if is_demo { Ok(None) } else { vault(&bot).and_then(|store| load(&store)) };
+        Access::new(bot, saved)
+    };
+    away(move || bots.into_iter().map(look).collect()).await
+}
+
+#[tauri::command]
+pub async fn notion_connect(window: WebviewWindow, bot: String, mode: Mode, token: Option<String>) -> Result<Access, String> {
+    check(&window, &bot)?;
+    let new = match mode {
+        Mode::Off => None,
+        Mode::Selected => Some(unless_cancelled(with_token(&rest(), token)).await?),
+        Mode::Whole => {
+            let sign_in = async { oauth::sign_in().await.map(|(session, name)| (Credential::Whole(session), name)) };
+            Some(unless_cancelled(sign_in).await?)
         }
-        ("selected", Some(key)) if !key.is_empty() && key.len() <= 1024 && key.bytes().all(|b| b.is_ascii_graphic()) => {
-            Credential::Selected(key)
-        }
-        ("whole", None) => Credential::Whole(oauth::sign_in().await?),
-        _ => return Err("Enter a valid Notion internal connection token.".into()),
     };
     let _guard = CREDENTIAL_CHANGES.lock().await;
-    current(&window, &bot)?;
-    if load(&store)?.is_some() {
-        return Err("Disconnect Notion first.".into());
-    }
-    let connection = Connection { id: Uuid::new_v4().to_string(), credential, unconfirmed: None };
-    connection.save(&store)?;
-    Ok(connection.mode())
+    // It may have been deleted while the user was in the browser.
+    check(&window, &bot)?;
+    away(move || {
+        let store = vault(&bot)?;
+        let saved = match new {
+            Some((credential, workspace)) => Some(replace(&store, credential, workspace)?),
+            None => store.delete().map(|()| None)?,
+        };
+        Ok(Access::new(bot, Ok(saved)))
+    })
+    .await?
+}
+
+/// The user gave up on the browser.
+#[tauri::command]
+pub fn notion_cancel() {
+    CANCELLED.notify_waiters();
 }
 
 #[cfg(not(test))]
 pub async fn forget(bot: &str) -> Result<(), String> {
     let _guard = CREDENTIAL_CHANGES.lock().await;
     let store = vault(bot)?;
-    tokio::task::spawn_blocking(move || store.delete()).await.map_err(|_| STORE)??;
-    Ok(())
+    Ok(away(move || store.delete()).await??)
 }
 
 #[cfg(feature = "direct")]
@@ -121,6 +228,7 @@ pub async fn forget(bot: &str) -> Result<(), String> {
 pub struct Place {
     pub mcp: String,
     pub rest: String,
+    pub issuer: String,
     #[cfg(test)]
     pub store: Option<std::sync::Arc<dyn Vault>>,
 }
@@ -130,7 +238,8 @@ impl Place {
     pub fn real() -> Self {
         Self {
             mcp: stand_in::address("notion/mcp", "https://mcp.notion.com/mcp"),
-            rest: stand_in::address("notion/v1", "https://api.notion.com/v1"),
+            rest: rest(),
+            issuer: oauth::issuer(),
             #[cfg(test)]
             store: None,
         }
@@ -138,7 +247,7 @@ impl Place {
 
     #[cfg(test)]
     pub fn fixture() -> Self {
-        Self { mcp: String::new(), rest: String::new(), store: None }
+        Self { mcp: String::new(), rest: String::new(), issuer: String::new(), store: None }
     }
 
     fn store(&self, bot: &str) -> Result<std::sync::Arc<dyn Vault>, String> {
@@ -180,6 +289,9 @@ impl Proposal {
     pub async fn prepare(place: &Place, bot: &str, ask: &str, reader: &Reader) -> Result<Self, String> {
         let store = place.store(bot)?;
         let connection = tokio::task::spawn_blocking(move || load(&*store)).await.map_err(|_| STORE)??.ok_or(OFF)?;
+        if connection.is_over() {
+            return Err(api::Trouble::SignedOut.words(false).into());
+        }
         let whole = connection.mode() == "whole";
         let action = reader::plan(reader, ask, whole).await?;
         Ok(Self {
@@ -195,36 +307,52 @@ impl Proposal {
         })
     }
 
-    pub async fn execute(self, place: &Place, reader: &Reader, current: impl Fn() -> bool) -> Result<String, String> {
-        let result = {
-            let _guard = CREDENTIAL_CHANGES.lock().await;
-            if self.provider != reader.provider() || !current() {
-                return Err(CHANGED.into());
-            }
-            let store = place.store(&self.bot)?;
-            let mut connection = load(&*store)?.filter(|c| c.id == self.connection).ok_or(CHANGED)?;
-            if let Credential::Whole(session) = &mut connection.credential
-                && session.expired()
-            {
-                session.refresh().await?;
-                connection.save(&*store)?;
-            }
-            if !current() {
-                return Err(CHANGED.into());
-            }
-            let token = match &connection.credential {
-                Credential::Selected(token) => token,
-                Credential::Whole(session) => &session.access_token,
-            };
-            if self.is_write() {
-                if self.check_first || self.unconfirmed != connection.unconfirmed {
-                    return Err("Check Notion for the previous change before asking again.".into());
+    /// Has Notion do it, unless something changed since the user saw it.
+    async fn ask(&self, place: &Place, current: impl Fn() -> bool) -> Result<Result<api::Answer, api::Trouble>, String> {
+        let _guard = CREDENTIAL_CHANGES.lock().await;
+        if !current() {
+            return Err(CHANGED.into());
+        }
+        let store = place.store(&self.bot)?;
+        let mut connection = load(&*store)?.filter(|c| c.id == self.connection).ok_or(CHANGED)?;
+        if let Credential::Whole(session) = &mut connection.credential
+            && session.expired()
+        {
+            match session.refresh(&place.issuer).await {
+                Ok(()) => connection.save(&*store)?,
+                Err(oauth::Trouble::Refused) => {
+                    connection.is_over = true;
+                    connection.save(&*store)?;
+                    return Ok(Err(api::Trouble::SignedOut));
                 }
-                connection.unconfirmed = Some(self.id.clone());
-                connection.save(&*store)?;
+                Err(trouble) => return Err(trouble.into()),
             }
-            api::call(place, connection.mode() == "whole", token, &self.action).await
+        }
+        if !current() {
+            return Err(CHANGED.into());
+        }
+        let token = match &connection.credential {
+            Credential::Selected(token) => token.clone(),
+            Credential::Whole(session) => session.access_token.clone(),
         };
+        if self.is_write() {
+            if self.check_first || self.unconfirmed != connection.unconfirmed {
+                return Err("Check Notion for the previous change before asking again.".into());
+            }
+            connection.unconfirmed = Some(self.id.clone());
+            connection.save(&*store)?;
+        }
+        let result = api::call(place, connection.mode() == "whole", &token, &self.action).await;
+        if matches!(result, Err(api::Trouble::SignedOut)) {
+            // It didn't do anything either, so there's nothing to check.
+            (connection.is_over, connection.unconfirmed) = (true, self.unconfirmed.clone());
+            connection.save(&*store)?;
+        }
+        Ok(result)
+    }
+
+    pub async fn execute(self, place: &Place, reader: &Reader, current: impl Fn() -> bool) -> Result<String, String> {
+        let result = self.ask(place, || self.provider == reader.provider() && current()).await?;
         let answer = match result {
             Ok(reply @ api::Answer::Gave(_)) => Ok(reader::answer(reader, &self.ask, &self.action, reply).await?),
             Ok(refusal) => reader::answer(reader, &self.ask, &self.action, refusal).await,
@@ -235,7 +363,7 @@ impl Proposal {
             let _guard = CREDENTIAL_CHANGES.lock().await;
             let store = place.store(&self.bot)?;
             if let Some(mut connection) = load(&*store)?
-                && connection.id == self.connection
+                // Also when the user connected again meanwhile, which carries this over.
                 && connection.unconfirmed.as_ref() == Some(&self.id)
             {
                 connection.unconfirmed = None;
@@ -245,3 +373,6 @@ impl Proposal {
         answer
     }
 }
+
+#[cfg(all(test, feature = "direct"))]
+mod tests;
