@@ -1,0 +1,95 @@
+{
+ "failed": 0,
+ "results": [
+  {
+   "what": "T3 Code, Gmail and what it watches, and both computers are still there",
+   "isFine": true
+  },
+  {
+   "what": "Chef still lives on Mac Studio",
+   "isFine": true
+  },
+  {
+   "what": "Potato still has Notion",
+   "isFine": true
+  },
+  {
+   "what": "with the same pages",
+   "isFine": true
+  },
+  {
+   "what": "and nobody was sent to a browser",
+   "isFine": true
+  },
+  {
+   "what": "Gmail still answers",
+   "isFine": true
+  }
+ ],
+ "log": [
+  {
+   "at": "2026-12-22T16:50:18.451Z",
+   "what": "browser",
+   "page": "/oauth/mcp/authorize"
+  },
+  {
+   "at": "2026-12-22T16:50:19.663Z",
+   "what": "sign-in page",
+   "service": "t3",
+   "isFine": true,
+   "scope": null,
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:50:19.667Z",
+   "what": "token",
+   "service": "t3",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": ""
+  },
+  {
+   "at": "2026-12-22T16:50:25.319Z",
+   "what": "browser",
+   "page": "/google/auth"
+  },
+  {
+   "at": "2026-12-22T16:50:26.532Z",
+   "what": "sign-in page",
+   "service": "google",
+   "isFine": true,
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:50:26.534Z",
+   "what": "token",
+   "service": "google",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send"
+  },
+  {
+   "at": "2026-12-22T16:50:31.183Z",
+   "what": "token",
+   "service": "google",
+   "kind": "refresh_token",
+   "answer": "ok",
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send"
+  },
+  {
+   "at": "2026-12-22T16:50:31.184Z",
+   "what": "search",
+   "service": "gmail",
+   "search": "in:inbox -from:me from:anna@example.com after:1797957327"
+  },
+  {
+   "at": "2026-12-22T16:50:43.682Z",
+   "what": "search",
+   "service": "gmail",
+   "search": "from:anna@example.com"
+  }
+ ]
+}

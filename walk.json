@@ -1,0 +1,398 @@
+{
+ "failed": 0,
+ "results": [
+  {
+   "what": "t3code offers Connect",
+   "isFine": true
+  },
+  {
+   "what": "notion offers Connect",
+   "isFine": true
+  },
+  {
+   "what": "gmail offers Connect",
+   "isFine": true
+  },
+  {
+   "what": "outlook offers Connect",
+   "isFine": true
+  },
+  {
+   "what": "elevenlabs offers Connect",
+   "isFine": true
+  },
+  {
+   "what": "T3 Code and both computers are connected",
+   "isFine": true
+  },
+  {
+   "what": "no secret of a computer is in what the page gets",
+   "isFine": true
+  },
+  {
+   "what": "Outlook asks only to read at first, with no secret",
+   "isFine": true
+  },
+  {
+   "what": "with read access there's an answer and no draft",
+   "isFine": true
+  },
+  {
+   "what": "no bot ever got the mail",
+   "isFine": true
+  },
+  {
+   "what": "the reader got it between marks",
+   "isFine": true
+  },
+  {
+   "what": "Microsoft is asked for more only now",
+   "isFine": true
+  },
+  {
+   "what": "a draft waits and nothing was sent",
+   "isFine": true
+  },
+  {
+   "what": "the email went out once, to Anna",
+   "isFine": true
+  },
+  {
+   "what": "no event was added yet",
+   "isFine": true
+  },
+  {
+   "what": "one event, with its guest",
+   "isFine": true
+  },
+  {
+   "what": "it can't look any more",
+   "isFine": true
+  },
+  {
+   "what": "Gmail says what’s wrong and offers Reconnect",
+   "isFine": true
+  },
+  {
+   "what": "Outlook says what’s wrong and offers Reconnect",
+   "isFine": true
+  },
+  {
+   "what": "Notion says what’s wrong and offers Reconnect",
+   "isFine": true
+  },
+  {
+   "what": "both accounts are back without a file or an ID",
+   "isFine": true
+  },
+  {
+   "what": "everything is still connected",
+   "isFine": true
+  },
+  {
+   "what": "no token is in a file or the log",
+   "isFine": true
+  },
+  {
+   "what": "and no mail either",
+   "isFine": true
+  },
+  {
+   "what": "every account is off",
+   "isFine": true
+  },
+  {
+   "what": "Google was told",
+   "isFine": true
+  },
+  {
+   "what": "nothing is left in Credential Manager",
+   "isFine": true
+  }
+ ],
+ "log": [
+  {
+   "at": "2026-12-22T16:47:44.629Z",
+   "what": "browser",
+   "page": "/oauth/mcp/authorize"
+  },
+  {
+   "at": "2026-12-22T16:47:45.837Z",
+   "what": "sign-in page",
+   "service": "t3",
+   "isFine": true,
+   "scope": null,
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:47:46.237Z",
+   "what": "browser",
+   "page": "/oauth/mcp/authorize"
+  },
+  {
+   "at": "2026-12-22T16:47:47.441Z",
+   "what": "sign-in page",
+   "service": "t3",
+   "isFine": true,
+   "scope": null,
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:47:47.443Z",
+   "what": "token",
+   "service": "t3",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": ""
+  },
+  {
+   "at": "2026-12-22T16:47:49.920Z",
+   "what": "pairing",
+   "path": "pair/claim"
+  },
+  {
+   "at": "2026-12-22T16:47:50.618Z",
+   "what": "pairing",
+   "path": "pair/claim"
+  },
+  {
+   "at": "2026-12-22T16:47:59.169Z",
+   "what": "notion",
+   "path": "v1/users/me"
+  },
+  {
+   "at": "2026-12-22T16:48:00.953Z",
+   "what": "browser",
+   "page": "/notion/authorize"
+  },
+  {
+   "at": "2026-12-22T16:48:02.162Z",
+   "what": "sign-in page",
+   "service": "notion",
+   "isFine": true,
+   "scope": null,
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:48:02.167Z",
+   "what": "token",
+   "service": "notion",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": ""
+  },
+  {
+   "at": "2026-12-22T16:48:06.794Z",
+   "what": "browser",
+   "page": "/google/auth"
+  },
+  {
+   "at": "2026-12-22T16:48:08.001Z",
+   "what": "sign-in page",
+   "service": "google",
+   "isFine": true,
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:48:08.004Z",
+   "what": "token",
+   "service": "google",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send"
+  },
+  {
+   "at": "2026-12-22T16:48:12.402Z",
+   "what": "browser",
+   "page": "/microsoft/oauth2/v2.0/authorize"
+  },
+  {
+   "at": "2026-12-22T16:48:13.302Z",
+   "what": "browser",
+   "page": "/microsoft/oauth2/v2.0/authorize"
+  },
+  {
+   "at": "2026-12-22T16:48:14.504Z",
+   "what": "sign-in page",
+   "service": "microsoft",
+   "isFine": true,
+   "scope": "offline_access User.Read Mail.Read Calendars.Read",
+   "redirect": "http://localhost",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:48:14.519Z",
+   "what": "token",
+   "service": "microsoft",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "offline_access User.Read Mail.Read Calendars.Read"
+  },
+  {
+   "at": "2026-12-22T16:48:22.386Z",
+   "what": "search",
+   "service": "outlook",
+   "search": "\"from:anna@example.com\"",
+   "filter": null
+  },
+  {
+   "at": "2026-12-22T16:48:24.636Z",
+   "what": "browser",
+   "page": "/microsoft/oauth2/v2.0/authorize"
+  },
+  {
+   "at": "2026-12-22T16:48:25.843Z",
+   "what": "sign-in page",
+   "service": "microsoft",
+   "isFine": true,
+   "scope": "offline_access User.Read Mail.Read Calendars.Read Mail.Send Calendars.ReadWrite",
+   "redirect": "http://localhost",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:48:25.852Z",
+   "what": "token",
+   "service": "microsoft",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "offline_access User.Read Mail.Read Calendars.Read Mail.Send Calendars.ReadWrite"
+  },
+  {
+   "at": "2026-12-22T16:48:28.218Z",
+   "what": "search",
+   "service": "outlook",
+   "search": "\"from:anna@example.com\"",
+   "filter": null
+  },
+  {
+   "at": "2026-12-22T16:48:29.568Z",
+   "what": "sent",
+   "service": "outlook",
+   "to": "anna@example.com",
+   "type": "text/plain"
+  },
+  {
+   "at": "2026-12-22T16:48:31.195Z",
+   "what": "calendar",
+   "from": "2026-12-21T23:00:00Z",
+   "to": "2026-12-28T23:00:00Z"
+  },
+  {
+   "at": "2026-12-22T16:48:35.069Z",
+   "what": "event added",
+   "subject": "Lunch with Anna",
+   "start": {
+    "dateTime": "2026-12-25T12:30:00",
+    "timeZone": "Europe/Berlin"
+   },
+   "end": {
+    "dateTime": "2026-12-25T13:30:00",
+    "timeZone": "Europe/Berlin"
+   },
+   "guests": [
+    "anna@example.com"
+   ],
+   "isRepeat": false
+  },
+  {
+   "at": "2026-12-22T16:48:53.195Z",
+   "what": "control",
+   "modes": {
+    "delay": 1200,
+    "google": "signedOut",
+    "microsoft": "signedOut",
+    "notion": "signedOut",
+    "elevenlabs": "refuse",
+    "t3": "ok",
+    "studio": "off",
+    "laptop": "refuse"
+   }
+  },
+  {
+   "at": "2026-12-22T16:48:54.919Z",
+   "what": "token",
+   "service": "google",
+   "kind": "refresh_token",
+   "answer": "invalid_grant"
+  },
+  {
+   "at": "2026-12-22T16:49:01.606Z",
+   "what": "token",
+   "service": "microsoft",
+   "kind": "refresh_token",
+   "answer": "invalid_grant"
+  },
+  {
+   "at": "2026-12-22T16:49:12.409Z",
+   "what": "sign-in page",
+   "service": "microsoft",
+   "isFine": true,
+   "scope": "offline_access User.Read Mail.Read Calendars.Read",
+   "redirect": "http://localhost",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:49:12.413Z",
+   "what": "browser failed"
+  },
+  {
+   "at": "2026-12-22T16:49:21.101Z",
+   "what": "browser",
+   "page": "/google/auth"
+  },
+  {
+   "at": "2026-12-22T16:49:22.303Z",
+   "what": "sign-in page",
+   "service": "google",
+   "isFine": true,
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
+   "redirect": "http://127.0.0.1",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:49:22.305Z",
+   "what": "token",
+   "service": "google",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send"
+  },
+  {
+   "at": "2026-12-22T16:49:22.510Z",
+   "what": "browser",
+   "page": "/microsoft/oauth2/v2.0/authorize"
+  },
+  {
+   "at": "2026-12-22T16:49:23.717Z",
+   "what": "sign-in page",
+   "service": "microsoft",
+   "isFine": true,
+   "scope": "offline_access User.Read Mail.Read Calendars.Read Mail.Send Calendars.ReadWrite",
+   "redirect": "http://localhost",
+   "hasSecret": false
+  },
+  {
+   "at": "2026-12-22T16:49:23.721Z",
+   "what": "token",
+   "service": "microsoft",
+   "kind": "authorization_code",
+   "answer": "ok",
+   "scope": "offline_access User.Read Mail.Read Calendars.Read Mail.Send Calendars.ReadWrite"
+  },
+  {
+   "at": "2026-12-22T16:49:25.085Z",
+   "what": "notion",
+   "path": "v1/users/me"
+  },
+  {
+   "at": "2026-12-22T16:49:42.460Z",
+   "what": "revoked",
+   "service": "google"
+  }
+ ]
+}
