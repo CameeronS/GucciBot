@@ -99,6 +99,11 @@ pub fn listen() -> io::Result<UnixListener> {
     UnixListener::from_std(listener)
 }
 
+/// So nothing is left to knock on. After a crash the next `listen` does it.
+pub fn close() {
+    _ = fs::remove_file(path());
+}
+
 pub async fn serve(listener: UnixListener, desk: Desk) {
     let desk = Arc::new(desk);
     loop {

@@ -54,6 +54,7 @@ async fn serve(folder: &Path) -> Result<(), String> {
         _ = tokio::signal::ctrl_c() => {}
     }
     log::info!("GucciBot's home stops");
+    socket::close();
     engine.end().await;
     Ok(())
 }

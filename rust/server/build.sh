@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds guccibot-server for this computer's kind of processor and puts it in the folder given, with its SHA-256. Run it on the oldest system it's for, Ubuntu 22.04: a program built there runs on newer ones, but not the other
-# way round. It fails when the program needs more of the system than it may.
+# Builds guccibot-server for this computer's kind of processor and puts it in the folder given, with its SHA-256. Run it on
+# the oldest system it's for, Ubuntu 22.04: a program built there runs on newer ones, but not the other way round. It fails
+# when the program needs more of the system than it may.
 set -eu
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$(dirname "$0")/.."
