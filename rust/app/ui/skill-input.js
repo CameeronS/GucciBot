@@ -12,20 +12,19 @@ export function projectMention(text) {
   return !!prefix && /^\/[\w-]+\s+on\s+@[^@\n]*$/i.test(text.slice(prefix[0].length));
 }
 
-function leadingCommand(value) {
-  const found = /^\s*\/[\w-]*(?=\s|$)/.exec(value);
-  if (!found) return null;
-  const from = found[0].indexOf("/"), to = found[0].length;
-  return { from, to, name: value.slice(from + 1, to) };
-}
+// A command is a word of its own, so paths, links and dates never match. app/src/bot/skills.rs finds the same ones.
+const closing = /[.,:;!?)"']/, wordEnd = `(?=${closing.source}*(?:\\s|$))`;
+const commands = new RegExp(`(?<=^|\\s)/([\\w-]+)${wordEnd}`, "g"), restOfWord = new RegExp(`^[\\w-]*${wordEnd}`);
 
-function commandAt({ value, selectionStart, selectionEnd }) {
-  const offset = weeklyRun.exec(value)?.[0].length ?? 0;
-  const command = leadingCommand(value.slice(offset));
-  if (!command || selectionStart !== selectionEnd) return null;
-  const from = command.from + offset, to = command.to + offset;
-  if (selectionStart <= from || selectionStart > to) return null;
-  return { from, to, query: value.slice(from + 1, selectionStart).toLowerCase() };
+/** The command at the caret, as `{ from, caret, to, query }`. It `leads` with nothing but a weekly schedule before it, and
+ * others only count `anywhere`. */
+function commandAt({ value, selectionStart: caret, selectionEnd }, anywhere) {
+  const typed = caret === selectionEnd && /(?<=^|\s)\/([\w-]*)$/.exec(value.slice(0, caret));
+  const rest = typed && restOfWord.exec(value.slice(caret));
+  if (!rest) return null;
+  const from = typed.index, before = value.slice(0, from);
+  const leads = !before.trim() || weeklyRun.exec(before)?.[0] === before;
+  return leads || anywhere ? { from, caret, to: caret + rest[0].length, query: typed[1].toLowerCase(), leads } : null;
 }
 
 const loading = { skills: [], message: "Loading skills…" };
@@ -47,7 +46,6 @@ function useSkillList(runner, lookup, isChat) {
       }
       if (active && lookup !== "picker") timer = setTimeout(refresh, 1000);
     };
-    if (lookup === "menu") setList(loading);
     refresh();
     return () => {
       active = false;
@@ -57,25 +55,30 @@ function useSkillList(runner, lookup, isChat) {
   return list.runner === runner ? list : loading;
 }
 
-/** The menu of skills that opens while the user types a "/" at the start of `field`, unless there's no `runner`. It
- * works like `useTags`, and also needs a `close` when the app changes the text. */
+/** The menu of skills that opens while the user types a "/" in `field`, unless there's no `runner`. A Round only runs the
+ * skill it starts with, so elsewhere in the text it only opens in a `chat`. It works like `useTags`, and also needs a
+ * `close` when the app changes the text. */
 export function useSkills({ field, runner, chat, taskSkill, botId }) {
   const [command, setCommand] = useState(null);
-  const draftCommand = runner && chat && leadingCommand(chat.text);
-  const lookup = chat ? (command ? "menu" : draftCommand?.name ? "chip" : null)
+  const named = runner && chat ? [...chat.text.matchAll(commands)] : [];
+  const lookup = chat ? (command ? "menu" : named.length ? "chip" : null)
     : command || taskSkill ? "round" : "picker";
   const list = useSkillList(runner, lookup, !!chat);
-  const name = draftCommand?.name.toLowerCase();
-  const recognized = draftCommand && ((chat.local && draftCommand.name === "notion") || list.skills.some((skill) => skill.name === name));
+  const isSkill = (name) => list.skills.some((skill) => skill.name === name.toLowerCase());
+  const recognized = named.map(({ index, 1: name }) => ({ from: index, to: index + 1 + name.length, name }))
+    .filter(({ from, name }) => isSkill(name) || (chat.local && name === "notion" && !chat.text.slice(0, from).trim()));
+  // Only one with nothing but spaces before it can have a chip that's wider than its text.
+  const first = recognized[0] && /^[^\S\n]*$/.test(chat.text.slice(0, recognized[0].from)) ? recognized[0] : null;
   const [editing, setEditing] = useState(false);
   useLayoutEffect(() => {
-    if (!recognized) return;
+    if (!first) return;
     const input = field.current;
-    const move = () => setEditing(input.selectionStart < draftCommand.to && input.selectionEnd >= draftCommand.from);
+    const move = () => setEditing(input.selectionStart < first.to && input.selectionEnd >= first.from);
     move();
     document.addEventListener("selectionchange", move);
     return () => document.removeEventListener("selectionchange", move);
-  }, [recognized, draftCommand?.from, draftCommand?.to]);
+  }, [first?.from, first?.to]);
+  const skill = editing ? null : first;
   const query = command?.query;
   // Connections only label sections. A slow or failed lookup must not delay completion.
   const [connections, setConnections] = useState(null);
@@ -102,15 +105,19 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     return query ? matches : groupSuggestions(matches, recentSuggestions(botId, "skill"), ["Bot skills", "Private skills", "Skills"]);
   }, [list, query, botId, connections]);
   const weekly = !!chat && weeklyRun.exec(chat.text);
-  const open = !!runner && !!command && !(recognized && command.query === name && rows.every((row) => row.name === name));
+  const isDone = !!command && command.caret === command.to && recognized.some(({ from }) => from === command.from)
+    && rows.every((row) => row.name === query);
+  // Further on, a word like "/tmp" is likely just text.
+  const open = !!runner && !!command && !isDone && (command.leads || !query || rows.length > 0 || list === loading);
   const close = () => setCommand(null);
   useEffect(() => void (!runner && close()), [runner]);
   const insert = ({ name }) => {
-    const input = field.current, { from, to } = command;
-    const next = input.value[to];
+    const input = field.current, { from, caret, to } = command;
+    // What follows a new "/" stays, but a skill that's there already is replaced.
+    const end = isSkill(input.value.slice(from + 1, to)) ? to : caret, next = input.value[end] ?? "";
     input.focus();
-    input.setSelectionRange(from, to + (next === " " ? 1 : 0));
-    document.execCommand("insertText", false, `/${name}${next && next !== " " ? "" : " "}`);
+    input.setSelectionRange(from, end + (next === " " ? 1 : 0));
+    document.execCommand("insertText", false, `/${name}${next !== " " && (/\s/.test(next) || closing.test(next)) ? "" : " "}`);
     rememberSuggestion(botId, "skill", name);
     close();
   };
@@ -120,11 +127,16 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     hint: weekly ? "Next · on @project" : "Add instructions after the skill",
   });
   const [offer, setOffer] = useState(false);
-  const read = () => {
+  const read = (typed) => {
     const { value, selectionStart, selectionEnd } = field.current;
     const prefix = chat && weeklyRun.exec(value);
     setOffer(!!prefix && selectionStart === selectionEnd && selectionEnd === value.length && /^\/[\w-]+\s+$/i.test(value.slice(prefix[0].length)));
-    setCommand(runner ? commandAt(field.current) : null);
+    const now = runner ? commandAt(field.current, !!chat) : null;
+    // Pasting, erasing or typing on after Escape opens nothing in the middle of a text. WebKit ends a composition by
+    // erasing it and then putting it in at once.
+    const isNew = now?.from !== command?.from && !now?.leads;
+    setCommand(typed && isNew && !/^history/.test(typed.inputType)
+      && !(/^insert((Composition)?Text|FromComposition)$/.test(typed.inputType) && typed.data?.includes("/")) ? null : now);
     suggestions.reset();
   };
   const nextProject = !!runner && offer && weekly && /^\/[\w-]+\s+$/.test(chat.text.slice(weekly[0].length));
@@ -145,16 +157,16 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
   };
   const move = ({ key }) => {
     if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key)
-        || (!rows.length && (key === "ArrowUp" || key === "ArrowDown"))) read();
+        || (!(open && rows.length) && (key === "ArrowUp" || key === "ArrowDown"))) read();
   };
   return {
     list,
     missing: taskSkill && list.runner === runner && !list.skills.some((skill) => skill.name === taskSkill)
       ? list.message ?? `/${taskSkill} isn’t enabled. Open Skills in Bot Profile.` : null,
     onInput: read, onKeyDown, close: () => { close(); setOffer(false); },
-    skill: recognized && !editing && !chat.text.slice(0, draftCommand.from).includes("\n") ? draftCommand : null,
+    skill, inline: recognized.filter((it) => it !== skill),
     field: {
-      ...suggestions.field, onKeyUp: move, onClick: read,
+      ...suggestions.field, onKeyUp: move, onClick: () => read(),
       onSelect: ({ target }) => {
         if (target.selectionStart !== target.selectionEnd) close();
         if (target.selectionStart !== target.value.length) setOffer(false);
@@ -186,7 +198,7 @@ export function SkillInput({ value, onChange, runner, project }) {
   <div class="skill-input">
     <textarea ref=${field} id="round-task" aria-label="Instructions" rows="3" required value=${value}
       placeholder="Type / for skills or describe a task…"
-      onInput=${(event) => { onChange(event.target.value); skills.onInput(); }} onKeyDown=${skills.onKeyDown} ...${skills.field} />
+      onInput=${(event) => { onChange(event.target.value); skills.onInput(event); }} onKeyDown=${skills.onKeyDown} ...${skills.field} />
     ${skills.menu}
   </div>
   ${skills.missing && html`<small class="round-error" role="status">${skills.missing} ${project && "Project skills are checked in the starting folder when you save."}</small>`}`;

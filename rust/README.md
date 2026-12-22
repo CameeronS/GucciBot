@@ -120,8 +120,9 @@ them as one. If the one chosen is missing, signed out or too different, the app 
   as it is when it does more than one thing.
 - GucciBot disables Codex's native shell. A bot can call `run_command` through GucciBot even when
   T3 Code is offline. The command runs on your computer, outside the provider's sandbox.
-- Type `/` at the start of a chat message to pick a skill available to that bot. GucciBot sends the instructions
-  with your message. The chat shows only what you typed. Messages to threads, paths, and unknown commands
+- Type `/` at the start of a chat message, or of any word in it, to pick a skill available to that bot. GucciBot sends
+  the instructions of each skill you name with your message. The bot runs one at the start right away, and uses the
+  others the way you ask. The chat shows only what you typed. Messages to threads, paths, and unknown commands
   go through unchanged. See [Skills and routines](#skills-and-routines).
 - The conversations are kept in `direct` in the app's folder, and their programs end with the app. At most six run at
   once, and one that's idle for five minutes is closed until it's needed. A Claude Code

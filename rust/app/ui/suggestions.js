@@ -52,7 +52,8 @@ function position(input, menu) {
   Object.assign(copy.style, {
     position: "fixed", visibility: "hidden", left: "0", top: "0", width: `${input.clientWidth}px`,
     boxSizing: "border-box", padding: style.padding, font: style.font, lineHeight: style.lineHeight,
-    letterSpacing: style.letterSpacing, textIndent: style.textIndent, whiteSpace: "pre-wrap", overflowWrap: "break-word",
+    letterSpacing: style.letterSpacing, textIndent: style.textIndent, textRendering: style.textRendering,
+    whiteSpace: "pre-wrap", overflowWrap: "break-word",
   });
   marker.textContent = input.value.slice(input.selectionEnd) || "\u200b";
   copy.append(input.value.slice(0, input.selectionEnd), marker);

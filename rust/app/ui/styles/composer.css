@@ -48,15 +48,23 @@
   overflow-y: auto; scrollbar-width: none; letter-spacing: inherit; text-rendering: inherit; cursor: text; -webkit-user-select: text; user-select: text;
 }
 /* The field's text is see-through, and the mirror over it draws the same text, tags in color. Tags can't be bolder
-   there, or the text would no longer line up with the caret. */
+   there, or the text would no longer line up with the caret. WebKit doesn't kern across the edge of a
+   tag, and doesn't kern at all with this. `font-kerning` would empty the computed `font` that suggestions.js reads. */
+.writing { text-rendering: optimizeSpeed; }
 .writing textarea { color: transparent; caret-color: var(--accent); }
 .writing textarea::selection { color: transparent; background: color-mix(in oklab, var(--bot) 28%, transparent); }
-.mirror { position: absolute; z-index: 1; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+/* Room on both sides for the edges of a chip. */
+.mirror { position: absolute; z-index: 1; inset: 0 -3px; padding: 0 3px; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
 /* The tint reaches past the name without taking room, which would move the text after it. */
 .draft-token {
   position: relative; border-radius: 4px; background: color-mix(in oklab, var(--tag) 13%, transparent);
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--tag) 13%, transparent);
   box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+/* Behind the text, as its edges reach under the characters next to it. */
+.skill-token {
+  z-index: -1; border-radius: 6px; color: var(--accent); background: var(--selected); box-shadow: 0 0 0 2px var(--selected);
+  box-decoration-break: slice; -webkit-box-decoration-break: slice;
 }
 .skill-chip {
   display: inline-flex; vertical-align: top; align-items: center; gap: 5px; height: 20px; max-width: 80%; margin: 1px 0; padding: 0 3px 0 6px;
