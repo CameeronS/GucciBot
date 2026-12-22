@@ -38,7 +38,7 @@ mod trace;
 #[cfg(all(test, unix))]
 mod tests;
 
-pub(crate) use skills::Connections;
+pub use skills::Connections;
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -127,7 +127,7 @@ pub enum Attachment {
 }
 
 #[derive(serde::Serialize)]
-pub(crate) struct RoundSkill {
+pub struct RoundSkill {
     name: String,
     description: String,
 }
@@ -423,7 +423,7 @@ impl Bot {
         }
     }
 
-    pub(crate) async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
+    pub async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
         let (send, receive) = oneshot::channel();
         self.run(move |bots| {
             let found = bots.now().view.roster.get(&id).is_some().then(|| bots.notes_of(&id));

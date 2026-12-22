@@ -459,7 +459,7 @@ fn main() {
             stay_on_time();
             // Before anything reads a secret.
             if !stand_in::is_on() {
-                vault::old_names::copy_over(&guccibot_core::place::support());
+                vault::copy_over(&guccibot_core::place::support());
             }
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = commands::elevenlabs::start(app);

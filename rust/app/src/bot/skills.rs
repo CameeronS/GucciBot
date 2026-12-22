@@ -91,7 +91,7 @@ impl Proposal {
 }
 
 #[derive(Serialize, Default)]
-pub(crate) struct Connections {
+pub struct Connections {
     private: Vec<RoundSkill>,
     owned: Vec<RoundSkill>,
     enabled: BTreeSet<String>,
@@ -274,7 +274,7 @@ impl State {
 }
 
 impl Bot {
-    pub(crate) async fn skill_connections(&self, bot: String) -> Result<Connections, String> {
+    pub async fn skill_connections(&self, bot: String) -> Result<Connections, String> {
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
             let state = bots.now();
@@ -287,7 +287,7 @@ impl Bot {
     }
 
     /// What a round of the current bot can use with this runner.
-    pub(crate) async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
+    pub async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
             let state = bots.now();
@@ -297,12 +297,12 @@ impl Bot {
         elsewhere(move || shelf.connections()).await.usable()
     }
 
-    pub(crate) async fn round_skills(&self) -> Vec<RoundSkill> {
+    pub async fn round_skills(&self) -> Vec<RoundSkill> {
         let bot = self.view().roster.current().id.clone();
         self.skill_connections(bot).await.map(Connections::usable).unwrap_or_default()
     }
 
-    pub(crate) async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
+    pub async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
         let (name, body) = elsewhere(move || imported_skill(&file)).await?;
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
@@ -319,7 +319,7 @@ impl Bot {
         receive.await.map_err(|_| "The bot is unavailable.")?
     }
 
-    pub(crate) async fn set_skill(&self, bot: String, name: String, on: bool) -> Result<(), String> {
+    pub async fn set_skill(&self, bot: String, name: String, on: bool) -> Result<(), String> {
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
             let available = {

@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{Bot, Bots, elsewhere, icon, settings::write_whole};
 
 impl Bot {
-    pub(crate) async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
+    pub async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
         let bundle = BotBundle::parse(&json)?;
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| _ = send.send(bots.install_bundle(bundle)));

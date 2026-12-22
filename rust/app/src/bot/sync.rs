@@ -28,7 +28,7 @@ const SSE_RECONNECT_OFFLINE: Duration = Duration::from_secs(5);
 
 impl Bot {
     /// Links another computer and returns its name, or says why it couldn't.
-    pub(crate) async fn link_environment(
+    pub async fn link_environment(
         &self, name: String, url: String, secret: String, code: String,
     ) -> std::result::Result<String, String> {
         let (done, linked) = oneshot::channel();

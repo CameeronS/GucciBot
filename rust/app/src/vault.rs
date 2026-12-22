@@ -8,6 +8,8 @@ pub(crate) mod old_names;
 use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use std::sync::Mutex;
 
+pub use self::old_names::copy_over;
+
 static GRANTS: Mutex<()> = Mutex::new(());
 
 pub const FAILED: &str = "Couldn't reach secure storage. Check your permissions and try again.";
