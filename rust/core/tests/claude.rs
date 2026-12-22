@@ -137,7 +137,7 @@ async fn check_says_what_the_user_has_to_do() {
     let fake = Fake::new(&["hello"]);
     fs::write(fake.folder.path().join("status"), r#"{"loggedIn": false, "authMethod": "none"}"#).unwrap();
     let error = fake.claude.check().await.unwrap_err();
-    assert_eq!(error, Error::new("Claude Code isn't signed in. Sign in with it in a terminal, then try again."));
+    assert_eq!(error, Error::NotSignedIn("Claude Code"));
     for status in ["", "unknown command", r#"{"authMethod": "claude.ai"}"#] {
         fs::write(fake.folder.path().join("status"), status).unwrap();
         assert!(fake.claude.check().await.unwrap_err().to_string().starts_with("This version of Claude Code"), "{status}");
@@ -179,6 +179,72 @@ fn it_is_found_where_it_installs_itself_unless_another_is_chosen() {
     }
     let chosen = env::current_exe().unwrap();
     assert!(format!("{:?}", Claude::new(Some(chosen.clone()), OsString::new()).unwrap()).contains(chosen.to_str().unwrap()));
+}
+
+// MARK: Signing in
+
+/// What it says while it waits for the user, before it does `then`.
+fn signs_in(fake: &Fake, page: &str, then: &str) {
+    let login =
+        format!("echo \"If the browser didn't open, visit:\"; echo '{page}'; printf 'Paste code here if prompted > '; {then}");
+    fs::write(fake.folder.path().join("status"), r#"{"loggedIn": false}"#).unwrap();
+    fs::write(fake.folder.path().join("login"), login).unwrap();
+}
+
+const PAGE: &str = "https://claude.ai/oauth/authorize?state=1";
+
+#[tokio::test]
+async fn it_signs_the_user_in_with_the_browser_or_the_code_they_paste() {
+    let fake = Fake::new(&["hello"]);
+    let done = r#"echo '{"loggedIn": true}' > status; echo; echo 'Login successful.'"#;
+    signs_in(&fake, PAGE, &format!("while [ ! -f answer ]; do sleep 0.02; done; {done}"));
+    let sign_in = fake.claude.sign_in().unwrap().await.unwrap();
+    assert_eq!((sign_in.page.as_str(), sign_in.opens_itself), (PAGE, true));
+    fs::write(fake.folder.path().join("answer"), "").unwrap();
+    sign_in.done().await.unwrap();
+    assert_eq!(fake.claude.check().await.unwrap().name, "Claude Code 2.1.352");
+
+    signs_in(&fake, PAGE, &format!("IFS= read -r code; echo \"$code\" > code; {done}"));
+    let sign_in = fake.claude.sign_in().unwrap().await.unwrap();
+    sign_in.codes.as_ref().unwrap().send("abc#def".into()).unwrap();
+    sign_in.done().await.unwrap();
+    assert_eq!(fake.lines("code"), ["abc#def"]);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_fails_says_why() {
+    let fake = Fake::new(&["hello"]);
+    let failed = async |page: &str, then: &str| {
+        signs_in(&fake, page, then);
+        match fake.claude.sign_in().unwrap().await {
+            Ok(sign_in) => sign_in.done().await.unwrap_err(),
+            Err(error) => error,
+        }
+    };
+    let words = "Couldn't log in: That code wasn't accepted.";
+    assert_eq!(failed(PAGE, &format!("echo \"{words}\" >&2; exit 1")).await, Error::new(words));
+    let nothing = Error::new("Claude Code didn't sign you in. Try again.");
+    assert_eq!(failed(PAGE, "exit 1").await, nothing);
+    assert_eq!(failed(PAGE, &format!("echo 'Go to {PAGE}' >&2; exit 1")).await, nothing, "the page stays out of errors");
+    assert_eq!(failed("http://claude.ai/oauth/authorize", "exit 1").await, nothing);
+}
+
+#[tokio::test]
+async fn giving_up_on_a_sign_in_ends_it() {
+    let fake = Fake::new(&["hello"]);
+    signs_in(&fake, PAGE, "exec sleep 60");
+    drop(fake.claude.sign_in().unwrap().await.unwrap());
+    assert!(!fake.is_running().await);
+}
+
+#[tokio::test]
+async fn a_sign_in_does_not_wait_for_ever() {
+    let fake = Fake::new(&["hello"]);
+    signs_in(&fake, PAGE, "exec sleep 60");
+    let sign_in = fake.claude.sign_in().unwrap().await.unwrap();
+    tokio::time::pause();
+    assert_eq!(sign_in.done().await.unwrap_err(), Error::NoAnswer("Signing in took too long. Try again.".into()));
+    assert!(!fake.is_running().await);
 }
 
 // MARK: Opening

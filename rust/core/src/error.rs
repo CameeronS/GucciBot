@@ -12,6 +12,9 @@ pub enum Error {
     /// T3 Code went quiet or couldn't be understood, so what was asked may have happened all the same.
     #[error("{0}")]
     NoAnswer(String),
+    /// The agent with this name is there, but the user has to sign in to it.
+    #[error("{0} isn't signed in. Sign in, then try again.")]
+    NotSignedIn(&'static str),
     /// The bot's conversation is on another of the user's computers, and that one can't be reached now.
     #[error("{0}")]
     Unreachable(String),
