@@ -1736,7 +1736,9 @@ test("the first start joins another computer with its code, and shows its bots",
 
 test("a server takes one line to paste, and then its code", { skip }, async () => {
   const it = await visit(["On a server", { read: "line" }, "Copy", { type: ["joinCode", "guccibot://join/r8tw3hnc"] }, { read: "link" }, "Connect", { see: "The soup is on" }], { page: null, homes: "alone", isFirst: true });
-  const line = /curl \S+ \S+ \| sh/.exec(it.line.text)[0];
+  // The line in the docs of the installer, or it would download nothing.
+  const [line] = /curl \S+ \S+install-home\.sh \| sh/.exec(readFileSync(new URL("../../../docs/home-server.md", import.meta.url), "utf8"));
+  assert.ok(it.line.text.includes(line), line);
   assert.equal(it.link.fields.joinCode, "R8TW-3HNC");
   assert.deepEqual(asked(it), [["copy", { text: line }], ["join_home", { code: "R8TW-3HNC" }], ["use_home", { id: "server" }]]);
 });

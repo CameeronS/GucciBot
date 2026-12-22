@@ -8,8 +8,8 @@ import { Shown, Turning, WindowButtons } from "./parts.js";
 import { Command } from "./plugin-parts.js";
 import { ChooseProvider } from "./providers.js";
 
-/** Installs GucciBot on a server, and ends with a code to join it with. */
-export const serverLine = "curl -fsSL https://github.com/CameeronS/GucciBot/releases/latest/download/server.sh | sh";
+/** Installs GucciBot on a server, and ends with a code to join it with. See docs/home-server.md. */
+export const serverLine = "curl -fsSL https://github.com/CameeronS/GucciBot/releases/latest/download/install-home.sh | sh";
 
 /** Nobody who has bots, or a home, or devices, is asked where the bots should live. */
 export const isFirstStart = (view, homes) => !!homes?.here && homes.current === "this" && !homes.list.length && !homes.here.devices.length
@@ -47,7 +47,7 @@ export function FirstStart({ view, homes }) {
   if (place === "join") return html`<${JoinStep} key="join" homes=${homes} onBack=${back} />`;
   if (place === "server") return html`<${Step} key="server" title="Set up your server" about="GucciBot keeps running there, and this computer shows your bots." onBack=${back}>
     <ol class="place-todo">
-      <li><strong>Paste this line on the server</strong><${Command} text=${serverLine} /><small>It needs Linux. It installs GucciBot, and keeps it on after a restart.</small></li>
+      <li><strong>Paste this line on the server</strong><${Command} text=${serverLine} /><small>For Linux, such as Ubuntu 22.04 or later. It needs no sudo, and keeps GucciBot on after a restart.</small></li>
       <li><strong>Enter the code it shows</strong><${JoinHome} homes=${homes} label="Connect" /></li>
     </ol>
   </${Step}>`;

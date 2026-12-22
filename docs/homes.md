@@ -125,5 +125,5 @@ What the page counts on:
   before `invite_device` when this computer isn't shared yet.
 - Times are ISO 8601. A command that fails does so with a sentence for the user.
 
-The line to paste on a server is `serverLine` in `rust/app/ui/first-start.js`. The server's installer has to be there, and
-it ends by showing a code like the one of an invite.
+The line to paste on a server is `serverLine` in `rust/app/ui/first-start.js`, the same as in home-server.md. It ends by
+showing a code like the one of an invite.
