@@ -32,8 +32,9 @@ mod voice;
 use std::{
     collections::HashMap,
     fs,
-    os::unix::fs::PermissionsExt,
+    io::Write,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
@@ -351,6 +352,16 @@ fn write(file: PathBuf, data: impl AsRef<[u8]>) {
     fs::write(file, data).unwrap();
 }
 
+/// Writes a program from another process. Linux won't run a file that some process holds open for writing, and a program
+/// another test starts at that moment keeps a copy of this one's open files until it starts.
+fn write_program(file: PathBuf, text: impl AsRef<[u8]>) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let program = r#"cat > "$1" && chmod 755 "$1""#;
+    let mut shell = Command::new("sh").args(["-c", program, "sh"]).arg(file).stdin(Stdio::piped()).spawn().unwrap();
+    shell.stdin.take().unwrap().write_all(text.as_ref()).unwrap();
+    assert!(shell.wait().unwrap().success());
+}
+
 const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude", "enabled": true, "installed": true, "status": "ready",
     "models": [{"slug": "claude-sonnet-5-5", "name": "Sonnet"}, {"slug": "claude-opus-5-5", "name": "Opus"},
                {"slug": "old", "name": "Old", "isLegacy": true}]}"#;
@@ -406,8 +417,7 @@ impl World {
             vault: crate::vault::BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
-        write(file("t3"), T3);
-        fs::set_permissions(file("t3"), fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(file("t3"), T3);
         write(file("t3home/caches/claude.json"), PROVIDER);
         let port = world.server.origin.port().unwrap();
         write(file("t3home/userdata/server-runtime.json"), json!({"port": port}).to_string());
@@ -496,7 +506,17 @@ impl World {
         let start = Instant::now();
         while !is_true() {
             let view = self.view();
-            assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+            #[cfg(feature = "direct")]
+            let providers = &view.agents.providers;
+            #[cfg(not(feature = "direct"))]
+            let providers = "";
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "{what}: {:?} {:?} {:?} {providers:?}",
+                view.phase,
+                texts(&view),
+                view.problem
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }

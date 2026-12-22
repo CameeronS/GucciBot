@@ -156,8 +156,7 @@ pub(super) fn install(world: &World) {
     write(file("claude.status"), r#"{"loggedIn": true, "authMethod": "claude.ai"}"#);
     write(file("codex.status"), r#"{"id":"account/read","result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}"#);
     for (name, program) in [("claude", CLAUDE), ("codex", CODEX)] {
-        write(file(name), program.replace("$RECORDINGS", RECORDINGS));
-        fs::set_permissions(file(name), fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(file(name), program.replace("$RECORDINGS", RECORDINGS));
     }
 }
 
@@ -331,6 +330,24 @@ async fn a_new_install_waits_until_there_is_something_to_choose() {
     let view = world.wait("the start", View::can_submit).await;
     assert_eq!((view.agents.runner, view.shows_in_tray), (Runner::Claude, false));
     assert_eq!(saved_runner(&world).as_deref(), Some("claude"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checking_again_outlasts_an_older_check() {
+    let mut world = new_install().await;
+    install(&world);
+    // The first look at Claude takes long and finds it signed out.
+    let slow = "if [ \"$1\" = auth ] && mkdir claude.slow 2> /dev/null; then sleep 2; echo '{\"loggedIn\": false}'; exit; fi\n";
+    let claude = CLAUDE.replace("$RECORDINGS", RECORDINGS).replacen("claude.log\n", &format!("claude.log\n{slow}"), 1);
+    write_program(world.folder.path().join("claude"), claude);
+    world.open();
+    world.until("the first look", || world.folder.path().join("claude.slow").exists()).await;
+
+    world.act(Act::CheckAgents);
+    world.wait("Claude", |view| is_ready(view, Runner::Claude)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let view = world.view();
+    assert!(is_ready(&view, Runner::Claude), "{:?}", view.agents.providers);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -665,7 +682,7 @@ async fn t3_code_still_works_when_claude_does_not() {
         run_with(&world, Runner::T3Code).await;
         assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
     }
-    write(world.folder.path().join("claude"), "#!/bin/sh\nexit 1");
+    write_program(world.folder.path().join("claude"), "#!/bin/sh\nexit 1");
     world.act(Act::RunWith { runner: Runner::Claude });
     world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
     install(&world);
@@ -808,9 +825,7 @@ async fn live_codex() {
 async fn live_memory() {
     let world = World::start(|_, _| done("Quartz it is.")).await;
     for program in ["claude", "codex"] {
-        let file = world.folder.path().join(program);
-        write(file.clone(), format!("#!/bin/sh\nexec {program} \"$@\""));
-        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(world.folder.path().join(program), format!("#!/bin/sh\nexec {program} \"$@\""));
     }
     let go = async |runner| {
         world.act(Act::RunWith { runner });
@@ -842,8 +857,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     *world.threads.projects.lock().unwrap() =
         vec![json!({"id": "giraffe", "title": "Purple Giraffe", "workspaceRoot": "/code/giraffe"})];
     let file = |name: &str| world.folder.path().join(name);
-    write(file(program), format!("#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec {program} \"$@\""));
-    fs::set_permissions(file(program), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(file(program), format!("#!/bin/sh\necho \"$$ $@\" >> \"$0.log\"\nexec {program} \"$@\""));
     let start = Instant::now();
     world.act(Act::RunWith { runner });
     eventually(&world, "ready", |view| view.agents.runner == runner && view.can_submit()).await;
@@ -1094,7 +1108,7 @@ async fn without_t3_code_there_is_the_copy_from_before() {
     world.threads.sent.lock().unwrap().push(("main".into(), "silver bell".into()));
     world.threads.is_signed_out.store(true, SeqCst);
     fs::remove_file(world.folder.path().join("t3home/userdata/server-runtime.json")).unwrap();
-    write(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
+    write_program(world.folder.path().join("t3"), "#!/bin/sh\nexit 1");
     world.open();
     let view = world.wait("the next start", View::can_submit).await;
     assert_eq!(texts(&view), ["violet kite", "T3 Code here.", "Claude Code"]);
@@ -2191,9 +2205,7 @@ async fn replacing_or_recreating_a_secret_revokes_vault_grants() {
 }
 
 pub(super) fn install_gemini(world: &World) {
-    let file = world.folder.path().join("agy");
-    write(file.clone(), include_str!("agy.sh"));
-    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(world.folder.path().join("agy"), include_str!("agy.sh"));
 }
 
 async fn gemini() -> World {

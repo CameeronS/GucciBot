@@ -31,7 +31,7 @@ async fn with_status(status: u16) -> (World, TestServer, Arc<mail::Safe>) {
     world.notion.store = Some(store.clone());
     world.notion.mcp = server.origin.to_string();
     direct::install(&world);
-    write(
+    write_program(
         world.folder.path().join("claude"),
         r#"#!/bin/sh
 cd "$(dirname "$0")"
@@ -309,7 +309,7 @@ const CREATE: &str = "/notion Create the Trip page with Pack boots.";
 async fn without_claude(runner: crate::view::Runner) -> (World, TestServer) {
     use crate::view::Runner;
     let (mut world, server, _) = connected().await;
-    write(world.folder.path().join("claude"), "#!/bin/sh\necho unexpected >> \"$0.log\"\nexit 1\n");
+    write_program(world.folder.path().join("claude"), "#!/bin/sh\necho unexpected >> \"$0.log\"\nexit 1\n");
     direct::install_gemini(&world);
     let provider =
         json!({"instanceId":"codex","enabled":true,"installed":true,"status":"ready","models":[{"slug":"gpt-6.1-sol"}]});
