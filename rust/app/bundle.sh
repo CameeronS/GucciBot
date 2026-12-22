@@ -1,8 +1,10 @@
 #!/bin/sh
 # Builds GucciBot.app in the folder given. Only an app of its own can ask macOS for the microphone. It has the Swift
-# app's identifier and signature, so macOS keeps the permission that app had and this one finds its settings. Set
-# SIGN_IDENTITY to sign with a certificate; otherwise it's signed for this Mac only, under a fixed name so macOS
-# remembers the permission from one build to the next.
+# app's identifier and signature, so macOS keeps the permission that app had and this one finds its settings.
+#
+# It's signed with SIGN_IDENTITY, or else with the first Apple certificate on this Mac. The Keychain knows such a build by
+# its team, so Always Allow holds for the next one. Without a certificate, or with SIGN_IDENTITY=-, it's signed for this
+# Mac only: the microphone permission stays, but the Keychain knows the build by its hash and asks again after each one.
 #
 # Usage: bundle.sh [--dev] OUT_FOLDER
 #   --dev  Build with Cargo's debug profile (no LTO, incremental, fast relink).
@@ -39,16 +41,27 @@ set_to CFBundleVersion "$version"
 set_to LSMinimumSystemVersion 15.0
 set_to CFBundleIconFile AppIcon
 cp app/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
-if [ -n "${SIGN_IDENTITY:-}" ]; then
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+  SIGN_IDENTITY=$(security find-identity -v -p codesigning | awk '/"(Developer ID Application|Apple Development): /{print $2; exit}')
+fi
+if [ "${SIGN_IDENTITY:--}" != - ]; then
   case "$SIGN_IDENTITY" in
-    "Developer ID Application:"*)
-      codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$app"
-      ;;
-    *)
-      codesign --force --sign "$SIGN_IDENTITY" "$app"
-      ;;
+    "Developer ID Application:"*) set -- --options runtime --timestamp ;;
+    *) set -- ;;
   esac
+  codesign --force "$@" --sign "$SIGN_IDENTITY" "$app"
+  # By default codesign ties an Apple Development signature to this one certificate. The team outlives it.
+  team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  if [ -n "$team" ] && [ "$team" != "not set" ]; then
+    identifier=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
+    codesign --force "$@" --sign "$SIGN_IDENTITY" \
+      --requirements "=designated => identifier \"$identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" \
+      "$app"
+  else
+    echo "Warning: this signature names no Apple team, so the Keychain may ask again after each build." >&2
+  fi
 else
+  echo "Signing for this Mac only, so the Keychain asks again after each build." >&2
   codesign --force --sign - --requirements '=designated => identifier "dev.guccibot.app"' "$app"
 fi
 echo "Built $app ($mode)"

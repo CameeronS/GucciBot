@@ -14,6 +14,7 @@ use crate::bot::Bot;
 static GRANTS: Mutex<()> = Mutex::new(());
 
 const FAILED: &str = "Couldn't reach secure storage. Check your permissions and try again.";
+const LINKED: &[u8] = b"linked";
 /// The most Credential Manager keeps in one item.
 const MOST: usize = 5 * 512;
 
@@ -121,7 +122,7 @@ impl BotVault {
         self.remove_links(|_, linked| linked == name)?;
         self.remove_matching(|_, grant| grant.name == *name)?;
         store::write(&self.item(name), value)?;
-        store::write(&self.link(bot, name), b"linked")?;
+        store::write(&self.link(bot, name), LINKED)?;
         Ok(())
     }
 
@@ -178,7 +179,7 @@ impl BotVault {
             if !self.names()?.contains(name) {
                 return Err("Choose a saved secret.".into());
             }
-            store::write(&item, b"linked")?;
+            store::write(&item, LINKED)?;
         } else {
             store::delete(&item)?;
         }
@@ -453,6 +454,15 @@ mod store {
         }
     }
 
+    /// Without reading the value, so macOS never asks.
+    pub fn exists(item: &Item) -> Result<bool, &'static str> {
+        match search(&item.service)?.account(&item.account).load_attributes(true).search() {
+            Ok(items) => Ok(!items.is_empty()),
+            Err(error) if error.code() == NOT_FOUND => Ok(false),
+            Err(error) => Err(failure("look up", error.code())),
+        }
+    }
+
     pub fn write(item: &Item, value: &[u8]) -> Result<(), &'static str> {
         match search(&item.service)?.account(&item.account).load_refs(true).search() {
             Ok(mut items) => match items.pop() {
@@ -516,6 +526,10 @@ mod store {
             CredFree(found.cast());
             value.map(Some).ok_or(FAILED)
         }
+    }
+
+    pub fn exists(item: &Item) -> Result<bool, &'static str> {
+        Ok(read(item)?.is_some())
     }
 
     /// Kept for this computer alone, so it never roams with the user's profile.

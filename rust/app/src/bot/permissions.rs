@@ -351,6 +351,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_round_of_a_bot_on_full_access_asks_only_before_it_publishes() {
+        use guccibot_core::rounds::RoundAccess;
+        let folder = PathBuf::from("bots/pear");
+        let mut policy = Policy::default();
+        policy.folders.insert(folder.clone(), "pear".into());
+        policy.bots.insert("pear".into(), Known { computer: Some(Computer::FullAccess), ..Known::default() });
+        let gate = Screen(Arc::new(Mutex::new(policy)));
+        let agent = Arc::new(
+            guccibot_core::direct::antigravity::Antigravity::new(Some(std::env::current_exe().unwrap()), Default::default())
+                .unwrap(),
+        );
+        let access = RoundAccess::default();
+        let round = Errand { instruction: Some("Publish News"), is_granted: false, access: Some(&access) };
+        let command = |command: &str| Request {
+            id: "request".into(),
+            tool: "Command".into(),
+            input: serde_json::json!({"command": command}),
+            about: None,
+        };
+        let fetch = "python3 - <<'PY'\nimport subprocess\npage = subprocess.run([\"curl\", \"-sL\", \"https://example.com/news\"])\n\
+                     published = page.stdout\nopen(\"/tmp/news.html\", \"wb\").write(published)\nPY";
+        assert_eq!(gate.screen(&folder, &command(fetch), agent.clone(), Some(round)).await, Screened::Allow);
+        let asks = Screened::Ask(Some(permissions::PUBLISHES.into()));
+        assert_eq!(gate.screen(&folder, &command("gh release create v1"), agent, Some(round)).await, asks);
+    }
+
+    #[tokio::test]
     async fn antigravity_asks_once_even_with_always_allow_and_honors_denials() {
         let folder = PathBuf::from("bots/max");
         let mut policy = Policy { computer: Computer::AlwaysAllow, ..Policy::default() };

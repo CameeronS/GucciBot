@@ -76,6 +76,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$APPLE_CERTIFICATE_BASE64" ] || [ -z "$APPLE_SIGN_IDENTITY" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::A release needs the signing secrets. Without them every Mac asks for each saved secret again."
+              exit 1
+            fi
             echo "Signing secrets not set; skipping certificate import."
             exit 0
           fi
@@ -96,6 +100,11 @@ jobs:
         run: |
           ./scripts/build-app.sh
           codesign -dv --verbose=2 build/GucciBot.app 2>&1
+          codesign -d -r- build/GucciBot.app 2>&1 | tee requirement.txt
+          if [ -n "$SIGN_IDENTITY" ] && ! grep -qF 'certificate leaf[subject.OU]' requirement.txt; then
+            echo "::error::The signature doesn't name the team, so every Mac would ask for each saved secret again."
+            exit 1
+          fi
       - name: Clean up signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
