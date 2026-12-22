@@ -152,7 +152,7 @@ export function useTags({ field, bots, groups = [], botId, projects, isOff, firs
     field, id: "tags", label: projects ? "Projects" : "Bots", rows, query, insert, close,
     open: !!tag && !isOff && (rows.length > 0 || !/\s/.test(query)),
     hint: projects ? "Choose a local project" : "Search by name, role or team",
-    message: bots.length ? `No matching ${kind}s.` : projects ? "No local projects available." : "No other bots to mention.",
+    message: projects && !bots.length ? "No local projects available." : `No matching ${kind}s.`,
   });
   const onInput = (event) => {
     const now = read();

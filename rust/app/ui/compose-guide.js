@@ -22,9 +22,8 @@ export function ComposeGuide({ view, bot, field, text }) {
 
 function Guide({ view, bot, field, text, close }) {
   const runner = taskRunners[view.agents?.runner];
-  const bots = view.bots.filter((it) => it.id !== bot.id)
-    .map((bot) => ({ value: bot.id, label: `@${bot.name}`, detail: bot.job, bot }));
-  const [mode, setMode] = useState(bots.length ? "Mention" : "Skill");
+  const bots = view.bots.map((bot) => ({ value: bot.id, label: `@${bot.name}`, detail: bot.job, bot }));
+  const [mode, setMode] = useState("Mention");
   const [skill, setSkill] = useState("");
   const [day, setDay] = useState(days[0]), [project, setProject] = useState("");
   const [skills, setSkills] = useState(null), [failed, setFailed] = useState(false);
@@ -42,7 +41,7 @@ function Guide({ view, bot, field, text, close }) {
   // WeeklySkill::project accepts one @ and has no escape for a literal double quote.
   const projects = (view.localProjects ?? []).filter((name) => name && !/[@"\r\n]/.test(name))
     .map((name) => ({ value: name, label: name }));
-  const problem = mention ? (!bots.length && "Add another bot to mention it here.")
+  const problem = mention ? null
     : bot.away ? "Use skills on the bot’s home computer."
     : weekly && !runner ? "Choose a task runner in Settings to schedule a skill."
     : weekly && (text.trim() || view.draft.images.length || view.draft.isImporting) ? "Start with an empty message to draft a weekly request."
