@@ -1,16 +1,34 @@
 //! A whole call with the real ears and voice, in real time and without a sound. Another voice plays the user.
 
 use std::{
-    collections::VecDeque,
-    env,
-    sync::{MutexGuard, Weak},
+    collections::{HashMap, VecDeque},
+    env, fs,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, Weak},
     thread,
+    time::{Duration, Instant},
 };
 
 use futures_util::FutureExt;
+use guccibot_core::{
+    brain::{Kind, lesson},
+    connection::T3Connection,
+    sign_in,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
-use super::*;
-use crate::voice::{Ears, Heard, Line, RATE, Voice, line::resampler::Resampler};
+use self::support::{Request, TestServer};
+use crate::{
+    bot::{Bot, Senses, Setup},
+    senses,
+    vault::BotVault,
+    view::{Act, Phase, View},
+    voice::{Ears, Heard, Line, RATE, Voice, line::resampler::Resampler},
+};
+
+#[path = "../../core/tests/support/mod.rs"]
+mod support;
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -106,6 +124,147 @@ impl Line for Room {
     }
 }
 
+/// What the bot answers to a message, and whether that's all of it.
+type Reply = (String, &'static str);
+
+fn done(text: &str) -> Reply {
+    (text.into(), "completed")
+}
+
+/// T3 Code, as far as a call needs it.
+fn answer(call: &Request, sent: &mut Vec<(String, String)>) -> Value {
+    let args = call.args();
+    let thread = args["threadId"].as_str().unwrap_or_default().to_string();
+    match call.tool().as_str() {
+        "t3_thread_send" => {
+            sent.push((thread.clone(), args["message"].as_str().unwrap_or_default().into()));
+            let run = sent.iter().filter(|(to, _)| *to == thread).count();
+            json!({"threadId": thread, "runId": run.to_string()})
+        }
+        "t3_thread_read" => {
+            let (mut items, mut runs, mut status) = (vec![], vec![], "completed");
+            for ((_, message), run) in sent.iter().filter(|(to, _)| *to == thread).zip(1..) {
+                let reply = script(message);
+                status = reply.1;
+                runs.push(json!({"runId": run.to_string(), "status": status}));
+                items.push(json!({"type": "user_message", "runId": run.to_string(), "text": message}));
+                items.push(json!({"type": "assistant_message", "runId": run.to_string(), "text": reply.0}));
+            }
+            let state = json!({"status": status, "latestRunId": runs.len().to_string(), "title": "Dashboard", "archived": false,
+                "createdAt": "2026-12-18T00:00:00.000Z"});
+            json!({"thread": state, "items": items, "recentRuns": runs})
+        }
+        "t3_thread_list" => json!({"threads": []}),
+        "t3_project_list" => json!({"projects": []}),
+        "t3_environment_links" => json!({"links": []}),
+        _ => json!({}),
+    }
+}
+
+const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude", "enabled": true, "installed": true, "status": "ready",
+    "models": [{"slug": "claude-sonnet-5-5", "name": "Sonnet"}]}"#;
+
+/// The bots in a folder of their own that goes away afterwards.
+struct World {
+    bot: Bot,
+    sent: Arc<Mutex<Vec<(String, String)>>>,
+    _server: TestServer,
+    _folder: TempDir,
+}
+
+impl World {
+    async fn start(senses: Senses) -> Self {
+        let sent = Arc::<Mutex<Vec<_>>>::default();
+        let to = sent.clone();
+        let server = TestServer::scripted(move |call| {
+            let result = if call.method() == "tools/list" {
+                json!({"tools": [{"name": "t3_thread_list", "inputSchema": {"type": "object"}}]})
+            } else {
+                let output = answer(call, &mut to.lock().unwrap());
+                json!({"content": [{"type": "text", "text": output.to_string()}], "structuredContent": output})
+            };
+            Some((200, "application/json", json!({"result": result}).to_string()))
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        let write = |name: &str, data: String| {
+            fs::create_dir_all(place(name).parent().unwrap()).unwrap();
+            fs::write(place(name), data).unwrap();
+        };
+        let bot = |id: &str, name: &str| json!({"id": id, "name": name, "voice": "Harper", "color": 0});
+        let mut first = bot("first", "GucciBot");
+        (first["thread"], first["taught"]) = ("main".into(), lesson("").into());
+        let bots = json!({"bots": [first, bot("w", "Waffle")], "currentId": "first"});
+        write("support/settings.json", json!({"bots": bots}).to_string());
+        write("support/t3-code-sign-in.json", json!({"token": "test", "expires": 4e9}).to_string());
+        write("t3home/caches/claude.json", PROVIDER.into());
+        write("t3home/userdata/server-runtime.json", json!({"port": server.origin.port()}).to_string());
+        // It only has to be there, as T3 Code answers directly.
+        write(
+            "t3",
+            "#!/bin/sh
+exit 1
+"
+            .into(),
+        );
+        #[cfg(unix)]
+        fs::set_permissions(place("t3"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let vault = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
+        let mut setup = Setup::real(senses, Arc::new(|_| true), |_| Ok(()), None);
+        setup.support = place("support");
+        setup.home = place("home");
+        setup.t3_home = place("t3home");
+        setup.t3 = Some(place("t3"));
+        setup.connect = |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test"));
+        // Not the user's own programs, mail and secrets.
+        #[cfg(feature = "direct")]
+        {
+            use crate::{
+                mail::{Both, Drawer},
+                vault::System,
+            };
+            setup.claude = Some(place("claude"));
+            setup.codex = Some(place("codex"));
+            setup.antigravity = Some(place("agy"));
+            let drawer =
+                |account| Drawer::new(Arc::new(System { service: format!("{vault}.{account}"), account, problem: "problem" }));
+            setup.drawers = Both { gmail: drawer("gmail"), outlook: drawer("outlook") };
+        }
+        setup.vault = BotVault::named(&vault);
+        Self { bot: Bot::start(setup, |_| (), None), sent, _server: server, _folder: folder }
+    }
+
+    fn view(&self) -> View {
+        self.bot.view()
+    }
+
+    fn act(&self, act: Act) {
+        self.bot.act(act);
+    }
+
+    async fn wait(&self, what: &str, is_true: impl Fn(&View) -> bool) {
+        let start = Instant::now();
+        while !is_true(&self.view()) {
+            let view = self.view();
+            assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The last thing the bot got, apart from what only wakes it up.
+    fn last_sent(&self) -> String {
+        let sent = self.sent.lock().unwrap();
+        let is_meant =
+            |(to, message): &&(String, String)| to == "main" && !message.starts_with("(The user just started talking.");
+        sent.iter().rfind(is_meant).map(|(_, message)| message.clone()).unwrap_or_default()
+    }
+}
+
+fn texts(view: &View) -> Vec<&str> {
+    view.lines.iter().map(|line| line.text.as_str()).collect()
+}
+
 struct Rehearsal {
     world: World,
     room: Room,
@@ -169,15 +328,14 @@ impl Rehearsal {
 
     /// Waits for a reply to the user's last words, and returns both.
     async fn reply(&self, before: usize) -> (String, String) {
-        let is_there = |view: View| {
-            view.lines.len() >= before + 2 && view.lines.last().is_some_and(|line| line.kind != guccibot_core::brain::Kind::User)
-        };
+        let is_there =
+            |view: View| view.lines.len() >= before + 2 && view.lines.last().is_some_and(|line| line.kind != Kind::User);
         self.until("a reply", || is_there(self.world.view())).await;
         let view = self.world.view();
-        let (said, answer) = (&view.lines[view.lines.len() - 2].text, last(&view));
+        let (said, answer) = (&view.lines[view.lines.len() - 2].text, &view.lines[view.lines.len() - 1].text);
         self.note(&format!("you: {said}"));
         self.note(&format!("bot: {answer}"));
-        (said.to_lowercase(), answer.into())
+        (said.to_lowercase(), answer.clone())
     }
 }
 
@@ -197,7 +355,7 @@ const LINES: [&str; 11] = [
 const STORY: &str = "Old Marta kept the lighthouse on a rock so small that the gulls had to take turns.";
 
 /// What T3 Code says, as far as it can make out the user.
-fn script(_: &str, message: &str) -> Reply {
+fn script(message: &str) -> Reply {
     let words = message.split("\n\n").next().unwrap_or_default().to_lowercase();
     let has = |part: &str| words.contains(part);
     match () {
@@ -210,7 +368,7 @@ fn script(_: &str, message: &str) -> Reply {
         () if has("yes") => done("You have three projects."),
         () if has("mac") => done("There are two on this one."),
         () if has("spain") => done("Paris, and Madrid."),
-        () if has("france") => running(""),
+        () if has("france") => (String::new(), "running"),
         () if has("plus") => done("That makes four."),
         () => done("I didn't get that."),
     }
@@ -222,22 +380,22 @@ fn script(_: &str, message: &str) -> Reply {
 async fn a_call_with_the_real_ears_and_voice() {
     let models = env::var_os("GUCCIBOT_MODELS").map_or_else(|| env::temp_dir().join("guccibot-models"), PathBuf::from);
     println!("The models are in {}.", models.display());
-    let real = Senses::real();
+    let real = senses::real(None);
     let (voice, ears) = tokio::task::block_in_place(|| {
         let voice: Arc<dyn Voice> = (real.load_voice)(&models).expect("a voice");
         let ears: Arc<dyn Ears> = (real.load_ears)(&models, &|_| ()).expect("ears");
         (voice, ears)
     });
     let room = Room::new();
-    let mut world = World::new(script).await;
     let bots_voice = voice.clone();
-    world.open_with(Senses {
+    let world = World::start(Senses {
         elevenlabs: None,
         line: Arc::new(room.clone()),
         may_listen: || async { true }.boxed_local(),
         load_voice: Arc::new(move |_| Ok(bots_voice.clone())),
         load_ears: Arc::new(move |_, _| Ok(ears.clone())),
-    });
+    })
+    .await;
     world.wait("the start", View::can_submit).await;
     let lines = HashMap::new();
     let mut it = Rehearsal { world, room, voice, lines, start: Instant::now(), failed: Mutex::default() };
@@ -303,7 +461,7 @@ async fn a_call_with_the_real_ears_and_voice() {
     it.check("a thump says nothing", count() == before);
 
     // From here on they look at Waffle's chat, and the call goes on as before.
-    it.world.act(switch("w"));
+    it.world.act(Act::SwitchTo { id: "w".into() });
     it.world.wait("Waffle's chat", |view| view.shown().name == "Waffle").await;
 
     it.say("How many projects do I have on").await;
@@ -330,7 +488,10 @@ async fn a_call_with_the_real_ears_and_voice() {
     it.check("adding something while it thinks counts", said.contains("france") && said.contains("spain"));
     it.quiet().await;
 
-    it.check("opening another chat leaves the call with the bot they talk to", name(&it.world.view()) == "GucciBot");
+    it.check(
+        "opening another chat leaves the call with the bot they talk to",
+        it.world.view().roster.current().name == "GucciBot",
+    );
     it.world.act(Act::HangUp);
     it.until("the microphone to close", || it.room.air().listener.is_none()).await;
     it.world.wait("the end of the call", |view| view.phase == Phase::Ready && !view.is_hands_free).await;

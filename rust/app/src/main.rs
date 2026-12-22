@@ -19,6 +19,9 @@ mod notion;
 #[cfg(target_os = "macos")]
 mod old_name_mac;
 mod pictures;
+#[cfg(test)]
+mod rehearsal;
+mod senses;
 mod stand_in;
 #[cfg(target_os = "macos")]
 mod swift;
@@ -46,7 +49,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    bot::{Attachment, Bot, Change},
+    bot::{Attachment, Bot, Change, Setup},
     view::{Act, View},
 };
 
@@ -461,8 +464,15 @@ fn main() {
             let (to, system) = (app.clone(), app.clone());
             let elevenlabs = commands::elevenlabs::start(app);
             app.manage(vault::BotVault::system());
-            let bot =
-                Bot::start(Arc::new(move |keys| listen_for(&system, keys)), move |change| react(&to, change), elevenlabs, notice);
+            #[cfg(any(windows, target_os = "macos"))]
+            let launch_at_login = Some(bot::LaunchAtLogin { is_on: login::enabled, set: login::set });
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let launch_at_login = None;
+            let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
+            let setup = Setup::real(senses::real(Some(elevenlabs)), hotkey, copy, launch_at_login);
+            #[cfg(target_os = "macos")]
+            setup.take_over(|| swift::saved().map(|it| it.settings()));
+            let bot = Bot::start(setup, move |change| react(&to, change), notice);
             let view = bot.view();
             app.manage(bot);
             #[cfg(debug_assertions)]

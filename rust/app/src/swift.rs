@@ -3,6 +3,7 @@
 
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, NSUserDefaults};
+use serde_json::{Map, Value};
 
 /// The app's identifier, the Swift app's too.
 pub const DOMAIN: &str = "dev.guccibot.app";
@@ -31,20 +32,31 @@ impl Saved {
         saved.map(|saved| Self(Retained::into_super(saved)))
     }
 
+    /// What this app can use. What was kept as data is JSON, and any that isn't is left out.
+    pub fn settings(&self) -> Map<String, Value> {
+        let json = |key| Some((key, serde_json::from_slice(&self.data(key)?).ok()?));
+        let data = ["bots", "hotkey", "watches"].into_iter().filter_map(json);
+        let texts = ["name", "voice", "model", "thread", "group"];
+        let texts = texts.into_iter().filter_map(|key| Some((key, self.text(key)?.into())));
+        let numbers = ["replyPause", "speaksUp", "showInMenuBar"];
+        let numbers = numbers.into_iter().filter_map(|key| Some((key, self.number(key)?.into())));
+        data.chain(texts).chain(numbers).map(|(key, value): (&str, Value)| (key.into(), value)).collect()
+    }
+
     fn get(&self, key: &str) -> Option<Retained<AnyObject>> {
         self.0.objectForKey(&NSString::from_str(key))
     }
 
-    pub fn data(&self, key: &str) -> Option<Vec<u8>> {
+    fn data(&self, key: &str) -> Option<Vec<u8>> {
         Some(self.get(key)?.downcast::<NSData>().ok()?.to_vec())
     }
 
-    pub fn text(&self, key: &str) -> Option<String> {
+    fn text(&self, key: &str) -> Option<String> {
         Some(self.get(key)?.downcast::<NSString>().ok()?.to_string())
     }
 
     /// Also a yes or no, as 1 or 0.
-    pub fn number(&self, key: &str) -> Option<f64> {
+    fn number(&self, key: &str) -> Option<f64> {
         Some(self.get(key)?.downcast::<NSNumber>().ok()?.doubleValue())
     }
 }

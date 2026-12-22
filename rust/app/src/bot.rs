@@ -87,10 +87,8 @@ use tokio::{
 use uuid::Uuid;
 
 pub(crate) use self::settings::write_whole;
-pub use self::shortcut::joined;
-use self::{
-    answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, senses::Senses, settings::Settings,
-};
+use self::{answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, settings::Settings};
+pub use self::{senses::Senses, shortcut::joined};
 use crate::{
     view::{Act, Activity, Alerts, AppIcon, Attention, Draft, Line, Model, Phase, Picture, View},
     voice::{Ears, Progress},
@@ -160,20 +158,20 @@ struct Shown {
 }
 
 /// Where everything is. Tests have a place of their own.
-struct Setup {
-    support: PathBuf,
-    home: PathBuf,
-    t3_home: PathBuf,
+pub struct Setup {
+    pub support: PathBuf,
+    pub home: PathBuf,
+    pub t3_home: PathBuf,
     /// The `t3` command, or none to look for it.
-    t3: Option<PathBuf>,
+    pub t3: Option<PathBuf>,
     #[cfg(feature = "direct")]
     /// The same for `claude`.
-    claude: Option<PathBuf>,
+    pub claude: Option<PathBuf>,
     #[cfg(feature = "direct")]
     /// The same for `codex`.
-    codex: Option<PathBuf>,
+    pub codex: Option<PathBuf>,
     #[cfg(feature = "direct")]
-    antigravity: Option<PathBuf>,
+    pub antigravity: Option<PathBuf>,
     #[cfg(feature = "direct")]
     notion: crate::notion::Place,
     #[cfg(feature = "direct")]
@@ -182,22 +180,71 @@ struct Setup {
     microsoft: crate::mail::outlook::Microsoft,
     /// Where the sign-ins to mail are kept.
     #[cfg(feature = "direct")]
-    drawers: crate::mail::Both<crate::mail::Drawer>,
-    connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
+    pub drawers: crate::mail::Both<crate::mail::Drawer>,
+    pub connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     senses: Senses,
     hotkey: Hotkey,
+    copy: Copies,
+    launch_at_login: Option<LaunchAtLogin>,
     /// How long a second is. Tests don't have five minutes.
     second: Duration,
     /// How often to look at the other computers while nothing changes here.
     sync_every: Duration,
     /// Where the secrets for bots are kept.
-    vault: crate::vault::BotVault,
+    pub vault: crate::vault::BotVault,
 }
 
 /// Has the system tell the app about these keys from now on and no others, and returns whether it will.
 pub type Hotkey = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 
+/// Puts this on the clipboard, or says why it couldn't.
+pub type Copies = fn(String) -> std::result::Result<(), String>;
+
+/// Whether the system opens the app when the user logs in. A device that can't has none of this.
+pub struct LaunchAtLogin {
+    pub is_on: fn() -> bool,
+    pub set: fn(bool) -> std::result::Result<(), String>,
+}
+
 impl Setup {
+    /// The user's own bots and accounts, on this device.
+    pub fn real(senses: Senses, hotkey: Hotkey, copy: Copies, launch_at_login: Option<LaunchAtLogin>) -> Self {
+        Self {
+            support: place::support(),
+            home: place::home(),
+            t3_home: place::t3_home(),
+            t3: None,
+            #[cfg(feature = "direct")]
+            claude: None,
+            #[cfg(feature = "direct")]
+            codex: None,
+            #[cfg(feature = "direct")]
+            antigravity: None,
+            #[cfg(feature = "direct")]
+            notion: crate::notion::Place::real(),
+            #[cfg(feature = "direct")]
+            google: crate::mail::gmail::Google::real(),
+            #[cfg(feature = "direct")]
+            microsoft: crate::mail::outlook::Microsoft::real(),
+            #[cfg(feature = "direct")]
+            drawers: mail::drawers(),
+            connect: |_, credential| credential.connection(),
+            senses,
+            hotkey,
+            copy,
+            launch_at_login,
+            second: Duration::from_secs(1),
+            sync_every: sync::EVERY,
+            vault: crate::vault::BotVault::system(),
+        }
+    }
+
+    /// Starts from what the Swift app saved while there's nothing of this app's own.
+    #[cfg(target_os = "macos")]
+    pub fn take_over(&self, swift: impl FnOnce() -> Option<serde_json::Map<String, Value>>) {
+        Settings::take_over(&self.settings(), swift);
+    }
+
     fn settings(&self) -> PathBuf {
         self.support.join("settings.json")
     }
@@ -229,38 +276,7 @@ impl Setup {
 
 impl Bot {
     /// Wakes the bots up. `tell` hears of every change, from any thread. The user sees `notice` first.
-    pub fn start(
-        hotkey: Hotkey, tell: impl Fn(Change) + Send + Sync + 'static, elevenlabs: Arc<crate::elevenlabs::ElevenLabs>,
-        notice: Option<&str>,
-    ) -> Self {
-        let setup = Setup {
-            support: place::support(),
-            home: place::home(),
-            t3_home: place::t3_home(),
-            t3: None,
-            #[cfg(feature = "direct")]
-            claude: None,
-            #[cfg(feature = "direct")]
-            codex: None,
-            #[cfg(feature = "direct")]
-            antigravity: None,
-            #[cfg(feature = "direct")]
-            notion: crate::notion::Place::real(),
-            #[cfg(feature = "direct")]
-            google: crate::mail::gmail::Google::real(),
-            #[cfg(feature = "direct")]
-            microsoft: crate::mail::outlook::Microsoft::real(),
-            #[cfg(feature = "direct")]
-            drawers: mail::drawers(),
-            connect: |_, credential| credential.connection(),
-            senses: Senses { elevenlabs: Some(elevenlabs), ..Senses::real() },
-            hotkey,
-            second: Duration::from_secs(1),
-            sync_every: sync::EVERY,
-            vault: crate::vault::BotVault::system(),
-        };
-        #[cfg(target_os = "macos")]
-        Settings::take_over(&setup.settings(), crate::swift::saved);
+    pub fn start(setup: Setup, tell: impl Fn(Change) + Send + Sync + 'static, notice: Option<&str>) -> Self {
         let bot = Self::open(setup, tell);
         if let Some(notice) = notice.map(String::from) {
             bot.run(|bots| bots.change().view.problem = Some(notice));
@@ -275,9 +291,8 @@ impl Bot {
         let keys = saved.shortcut.and_then(|keys| Some((shortcut::labels(&keys)?, keys)));
         let (labels, shortcut) = keys.unwrap_or_else(|| (view.shortcut.clone(), shortcut::STANDARD.into()));
         view.shortcut = labels;
-        #[cfg(any(windows, target_os = "macos"))]
-        if setup.t3.is_none() {
-            view.launch_at_login = crate::login::enabled();
+        if let Some(login) = &setup.launch_at_login {
+            view.launch_at_login = (login.is_on)();
         }
         view.pause = saved.pause.unwrap_or_default();
         view.speed = saved.speed.unwrap_or_default();
@@ -1477,17 +1492,14 @@ impl Bots {
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             // The user's own changes, so nobody has to say yes to them.
             Act::LaunchAtLogin { enabled } => {
-                #[cfg(any(windows, target_os = "macos"))]
-                if self.setup.t3.is_none() {
-                    let result = crate::login::set(enabled);
+                if let Some(login) = &self.setup.launch_at_login {
+                    let result = (login.set)(enabled);
                     let view = &mut self.change().view;
-                    view.launch_at_login = crate::login::enabled();
+                    view.launch_at_login = (login.is_on)();
                     if let Err(error) = result {
                         view.problem = Some(error);
                     }
                 }
-                #[cfg(not(any(windows, target_os = "macos")))]
-                let _ = enabled;
             }
             Act::SaveRound { id, round, name, source, threads, minutes, schedule, consent, vault, access, run_in } => self
                 .save_round(

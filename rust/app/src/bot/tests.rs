@@ -18,7 +18,6 @@ mod opening;
 mod outlook;
 mod pretend;
 mod queue;
-mod rehearsal;
 mod rounds;
 mod rules;
 mod skills;
@@ -472,6 +471,8 @@ impl World {
                 keys.0 = new.map(String::from).filter(|new| *new != keys.1);
                 new.is_none() || keys.0.is_some()
             }),
+            copy: |_| Ok(()),
+            launch_at_login: None,
             second: self.second,
             sync_every: self.sync_every,
             vault: self.vault.clone(),

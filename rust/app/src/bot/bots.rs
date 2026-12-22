@@ -227,10 +227,7 @@ impl Bots {
     }
 
     pub(super) fn copy_bundle(&self, id: &str) {
-        let result = self.export_bundle(id).and_then(|json| {
-            arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(json)).map_err(|error| error.to_string())
-        });
-        if let Err(error) = result {
+        if let Err(error) = self.export_bundle(id).and_then(self.setup.copy) {
             self.change().view.problem = Some(error);
         }
     }
