@@ -3,7 +3,7 @@
 use guccibot_core::{
     brain,
     manners::{is_cutting_in, is_echo, sounds_unfinished},
-    orders::{Order, Reply, ThreadRef, read},
+    orders::{Order, Reply, Service, ThreadRef, read},
     pending::Pending,
     rules::Change,
     speech_text::{CODE_NOTICE, SentenceFeed, clean},
@@ -194,8 +194,9 @@ fn notion_is_asked_for_with_what_comes_after_the_line() {
 
 #[test]
 fn mail_is_asked_for_and_written_with_what_comes_after_the_line() {
-    let mail = |search: &str, ask: &str| Order::Mail { search: search.into(), ask: ask.into() };
+    let mail = |search: &str, ask: &str| Order::Mail { service: Service::Gmail, search: search.into(), ask: ask.into() };
     let email = |to: &[&str], subject: &str, body: &str| Order::Email {
+        from: None,
         to: to.iter().map(|to| (*to).into()).collect(),
         subject: subject.into(),
         body: body.into(),
@@ -232,6 +233,68 @@ fn mail_is_asked_for_and_written_with_what_comes_after_the_line() {
     );
     let told = brain::instructions("");
     assert!(told.contains("(mail SEARCH)") && told.contains("(email ADDRESS, ADDRESS)"));
+}
+
+#[test]
+fn outlook_has_lines_of_its_own() {
+    let look = |search: &str, ask: &str| Order::Mail { service: Service::Outlook, search: search.into(), ask: ask.into() };
+    let email = |from, subject: &str, body: &str| Order::Email {
+        from,
+        to: vec!["a@example.com".into()],
+        subject: subject.into(),
+        body: body.into(),
+    };
+    let text = "Let me look.\n(outlook from:anna@example.com received>=2026-12-15)\nWhat does she want?";
+    let reply = read(text, true);
+    assert_eq!((reply.speech.as_str(), reply.is_passing_on), ("Let me look.", true));
+    assert_eq!(reply.orders, [look("from:anna@example.com received>=2026-12-15", "What does she want?")]);
+    assert_eq!(
+        read("(outlook email a@example.com)\nSubject: Hi\nOne?\n(gmail email a@example.com)\nSubject: Hi\nTwo?", true).orders,
+        [email(Some(Service::Outlook), "Hi", "One?"), email(Some(Service::Gmail), "Hi", "Two?")]
+    );
+    let words = "It's in Outlook.\n(outlook is better)\n(calendar to follow)\n(event of the year)";
+    assert_eq!(
+        read(&format!("(email a@example.com)\nSubject: Hi\n{words}\n(outlook received>=2026-12-15) New?"), true).orders,
+        [email(None, "Hi", words), look("received>=2026-12-15", "New?")]
+    );
+    let told = brain::instructions("");
+    for line in ["(outlook SEARCH)", "(outlook email ADDRESS)", "(calendar FROM to TO)", "(event START to END)"] {
+        assert!(told.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn the_calendar_is_asked_for_by_date_and_events_are_written_in_lines() {
+    let calendar = |when: &str, ask: &str| Order::Calendar { when: when.into(), ask: ask.into() };
+    let event = |when: &str, title: &str, place: &str, guests: &[&str], notes: &str| Order::Event {
+        when: when.into(),
+        title: title.into(),
+        place: place.into(),
+        guests: guests.iter().map(|it| (*it).into()).collect(),
+        notes: notes.into(),
+    };
+    assert_eq!(
+        read("(calendar 2026-12-24 to 2026-12-31)\nWhen am I free?\n(calendar 2027-01-01)", true).orders,
+        [calendar("2026-12-24 to 2026-12-31", "When am I free?"), calendar("2027-01-01", "")]
+    );
+    let when = "2026-12-24 14:00 to 2026-12-24 15:00";
+    let text = "Here it is.\n(event 2026-12-24 14:00 to 2026-12-24 15:00)\nTitle: Lunch: the big one\nPlace: Canal\n\
+        Guests: a@example.com, b@example.com\nBring: hats\nPlace: none";
+    let lunch = event(when, "Lunch: the big one", "Canal", &["a@example.com", "b@example.com"], "Bring: hats\nPlace: none");
+    assert_eq!(read(text, true), Reply { speech: "Here it is.".into(), orders: vec![lunch.clone()], is_passing_on: true });
+    assert_eq!(read(text, false).speech, "Here it is.");
+    let short = event("2026-12-24 to 2026-12-26", "Trip", "", &[], "");
+    assert_eq!(read("(event 2026-12-24 to 2026-12-26) Title: Trip", true).orders, std::slice::from_ref(&short));
+
+    // Without Outlook they're for Notion, with everything in them.
+    let notion = |ask: &str| Order::Notion(ask.into());
+    assert_eq!(calendar("2026-12-24", "Am I free?").in_notion(), notion("On my calendar, 2026-12-24: Am I free?"));
+    assert_eq!(calendar("2026-12-24", "").in_notion(), notion("On my calendar, 2026-12-24: What's on it?"));
+    let ask = "Add an event to my calendar, 2026-12-24 14:00 to 2026-12-24 15:00.\nTitle: Lunch: the big one\nPlace: Canal\n\
+        Guests: a@example.com, b@example.com\nNotes: Bring: hats\nPlace: none";
+    assert_eq!(lunch.in_notion(), notion(ask));
+    assert_eq!(short.in_notion(), notion("Add an event to my calendar, 2026-12-24 to 2026-12-26.\nTitle: Trip"));
+    assert_eq!(send("Max", "Hi.").in_notion(), send("Max", "Hi."));
 }
 
 #[test]
