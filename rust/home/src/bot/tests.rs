@@ -496,7 +496,17 @@ impl World {
         let start = Instant::now();
         while !is_true() {
             let view = self.view();
-            assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+            #[cfg(feature = "direct")]
+            let providers = &view.agents.providers;
+            #[cfg(not(feature = "direct"))]
+            let providers = "";
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "{what}: {:?} {:?} {:?} {providers:?}",
+                view.phase,
+                texts(&view),
+                view.problem
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
