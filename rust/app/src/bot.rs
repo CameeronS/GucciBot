@@ -97,6 +97,7 @@ use crate::{
 
 const DEFAULT_VOICE: &str = "Harper";
 const NOT_READY: &str = "I'm still getting ready.";
+const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect again.";
 const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 
 /// The shortest time between two views. The last change always gets there.
@@ -497,6 +498,8 @@ struct State {
     labels: Vec<Label>,
     group: Option<String>,
     client: Option<T3Client>,
+    /// Waits for the user to approve GucciBot in the browser.
+    connecting: Option<AbortHandle>,
     #[cfg(feature = "direct")]
     direct: Option<Arc<guccibot_core::direct::threads::Direct>>,
     #[cfg(feature = "direct")]
@@ -592,6 +595,7 @@ impl State {
             labels: vec![],
             group: None,
             client: None,
+            connecting: None,
             #[cfg(feature = "direct")]
             direct: None,
             #[cfg(feature = "direct")]
@@ -780,6 +784,10 @@ struct Bots {
     keys: tokio::sync::Mutex<()>,
 }
 
+fn not_running() -> Error {
+    Error::new(format!("T3 Code isn't running on this {COMPUTER}. Open it and try again."))
+}
+
 /// Runs heavy work without holding up anything else.
 async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| resume_unwind(stopped.into_panic()))
@@ -949,7 +957,13 @@ impl Bots {
 
     async fn wake_up(self: &Rc<Self>) -> Result<()> {
         let mut client = T3Client::new(self.setup.t3.clone())?;
-        client.connection = T3Credential::load(&self.setup.sign_in()).and_then(|it| (self.setup.connect)(&self.setup, &it));
+        let saved = T3Credential::saved(&self.setup.sign_in());
+        let has_expired = saved.as_ref().is_some_and(T3Credential::has_expired);
+        client.connection = saved.as_ref().filter(|_| !has_expired).and_then(|it| (self.setup.connect)(&self.setup, it));
+        if saved.is_some() && client.connection.is_none() {
+            let why = if has_expired { RAN_OUT.into() } else { not_running().to_string() };
+            self.change().view.connection_problem = Some(why);
+        }
         self.change().client = Some(client.clone());
         #[cfg(feature = "direct")]
         self.gather(client);
@@ -1158,27 +1172,41 @@ impl Bots {
 
     /// Asks the user, in the browser, to let GucciBot talk to T3 Code directly.
     fn connect(self: &Rc<Self>) {
-        if self.now().view.is_connecting || self.now().brain.is_none() {
+        if self.now().view.is_connecting {
             return;
         }
-        self.change().view.is_connecting = true;
+        if self.now().brain.is_none() {
+            self.change().view.connection_problem = Some("GucciBot isn't ready yet. Try again once it has started.".into());
+            return;
+        }
         let this = self.clone();
-        self.spawn(async move {
+        let task = self.spawn(async move {
             let result = this.sign_in().await;
             let state = &mut *this.change();
-            state.view.is_connecting = false;
+            (state.connecting, state.view.is_connecting) = (None, false);
             if let Err(error) = result {
-                state.view.problem = Some(error.to_string());
+                state.view.connection_problem = Some(error.to_string());
             }
         });
+        let state = &mut *self.change();
+        state.connecting = Some(task);
+        (state.view.is_connecting, state.view.connection_problem) = (true, None);
+    }
+
+    /// The user gave up on the browser.
+    fn cancel_connect(&self) {
+        let state = &mut *self.change();
+        if let Some(task) = state.connecting.take() {
+            task.abort();
+            state.view.is_connecting = false;
+        }
     }
 
     async fn sign_in(self: &Rc<Self>) -> Result<()> {
-        let server = sign_in::local_server(&self.setup.t3_home)
-            .ok_or_else(|| Error::new(format!("T3 Code isn't running on this {COMPUTER}.")))?;
+        let server = sign_in::local_server(&self.setup.t3_home).ok_or_else(not_running)?;
         let credential = sign_in::run(&server, |page| (self.tell)(Change::Open(page.to_string()))).await?;
         credential.save(&self.setup.sign_in())?;
-        let Some(connection) = (self.setup.connect)(&self.setup, &credential) else { return Ok(()) };
+        let connection = (self.setup.connect)(&self.setup, &credential).ok_or_else(not_running)?;
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
@@ -1192,11 +1220,34 @@ impl Bots {
     fn watch(&self, connection: T3Connection) {
         let state = &mut *self.change();
         state.overview = Some(Overview::new(connection));
-        state.view.is_connected = true;
+        (state.view.is_connected, state.view.connection_problem) = (true, None);
     }
 
+    /// T3 Code doesn't accept the sign-in any more.
     fn sign_out(&self) {
+        // Several bots can find out, also after the user disconnected.
+        if self.now().connection().is_none() {
+            return;
+        }
         _ = std::fs::remove_file(self.setup.sign_in());
+        self.drop_connection();
+        self.change().view.connection_problem = Some(RAN_OUT.into());
+    }
+
+    /// The user doesn't want the direct connection any more. Bots in T3 Code go on through the `t3` command.
+    fn disconnect_t3(&self) {
+        self.cancel_connect();
+        let removed = std::fs::remove_file(self.setup.sign_in());
+        if removed.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+            // It would connect again by itself at the next start.
+            self.change().view.connection_problem = Some("I couldn't remove the T3 Code sign-in. Try again.".into());
+            return;
+        }
+        self.drop_connection();
+        self.change().view.connection_problem = None;
+    }
+
+    fn drop_connection(&self) {
         {
             let state = &mut *self.change();
             (state.overview, state.view.is_connected) = (None, false);
@@ -1494,9 +1545,11 @@ impl Bots {
                 self.save();
             }
             Act::Connect => self.connect(),
+            Act::CancelConnect => self.cancel_connect(),
+            Act::DisconnectT3 => self.disconnect_t3(),
             Act::CreatePairingCode => self.create_pairing_code(),
             Act::DismissPairingCode => self.change().view.pairing = None,
-            Act::LinkEnvironment { name, url, secret, code } => self.link_environment(name, url, secret, code),
+            Act::RetryEnvironment { id } => self.retry_environment(&id),
             Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
             Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
             Act::SetConnectUrl { url } => self.set_connect_url(url),
