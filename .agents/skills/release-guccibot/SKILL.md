@@ -17,7 +17,7 @@ Run it from the repo root with `bash`. On Windows, use Git Bash's `bash` (normal
 
 3. **Watch the build** with `gh run watch <id> --exit-status`, in the background if your tools allow it. It takes about 10 to 20 minutes, mostly waiting for one of GitHub's Mac machines. Don't start other workflow runs meanwhile: they compete for the same machines.
 
-4. **Check the release**: `gh release view vX.Y.Z --json url,assets`. It should have `GucciBot_X.Y.Z_x64-setup.exe`, `GucciBot-mac.zip`, `GucciBot.app.tar.gz` and `latest.json`, the last two for the app's Update button.
+4. **Check the release**: `gh release view vX.Y.Z --json url,assets`. It should have `GucciBot_X.Y.Z_x64-setup.exe`, `GucciBot-mac.zip`, `GucciBot.app.tar.gz` and `latest.json`, the last two for the app's Update button. For a home on Linux it should have `install-home.sh`, `guccibot-server-linux-x86_64` and `guccibot-server-linux-arm64`, each of the two with a `.sha256`.
 
 5. **Report** in a few plain sentences: the version, the release's address, how long the build took, and anything that failed.
 

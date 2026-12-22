@@ -3,7 +3,13 @@
 use std::path::{Path, PathBuf};
 
 /// What to call this kind of computer when talking to the user.
-pub const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "PC" };
+pub const COMPUTER: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else if cfg!(windows) {
+    "PC"
+} else {
+    "computer"
+};
 
 pub fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
@@ -23,6 +29,8 @@ const OLD_NAME: &str = "T3Bot";
 pub fn support() -> PathBuf {
     let base = if cfg!(target_os = "macos") {
         home().join("Library/Application Support")
+    } else if cfg!(not(windows)) {
+        home().join(".local/share")
     } else {
         std::env::var_os("APPDATA").map_or_else(|| home().join("AppData").join("Roaming"), PathBuf::from)
     };
@@ -39,6 +47,7 @@ fn support_in(base: &Path) -> PathBuf {
 pub fn is_own(workspace_root: &str) -> bool {
     [NAME, OLD_NAME].iter().any(|name| {
         workspace_root.contains(&format!("/Application Support/{name}/"))
+            || workspace_root.contains(&format!("/.local/share/{name}/"))
             || workspace_root.contains(&format!("\\AppData\\Roaming\\{name}\\"))
     })
 }
@@ -91,6 +100,7 @@ mod tests {
         assert!(is_own("/Users/max/Library/Application Support/T3Bot/bots/w"));
         assert!(is_own(r"C:\Users\max\AppData\Roaming\T3Bot\brain"));
         assert!(is_own(r"C:\Users\max\AppData\Roaming\GucciBot\bots\w"));
+        assert!(is_own("/home/max/.local/share/GucciBot/bots/w"));
         assert!(!is_own("/Users/max/code/GucciBot/src"));
     }
 }
