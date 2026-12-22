@@ -11,16 +11,19 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines. */
 const most = 132;
 
-export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
+/** `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
+export function Composer({ view, bot, away, canAttach, open, settings, onConnect }) {
   const { draft, contact } = view, field = useRef();
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
+  const [isHeld, hold] = useState(false), typed = useRef(false);
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
-  const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && view.canSubmit && !needsConnection && !isRemote;
+  const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && !isHeld && view.canSubmit && !needsConnection && !isRemote;
+  const send = () => away ? hold(true) : act("submit", { bot: bot.id });
   const steer = (id) => act("steer", { bot: bot.id, id });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
@@ -46,7 +49,7 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
     const { revision, wasDictating } = taken.current, input = field.current;
     taken.current = { revision: draft.revision, wasDictating: isDictating };
     const isNew = revision !== draft.revision;
-    if (isNew) {
+    if (isNew && !typed.current) {
       setText(draft.text);
       skills.close();
     }
@@ -58,6 +61,15 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
     input.setSelectionRange(text.length, text.length);
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
+
+  // Its home is back.
+  useEffect(() => {
+    if (away) return;
+    if (typed.current) act("type", { bot: bot.id, text });
+    if (isHeld) act("submit", { bot: bot.id });
+    typed.current = false;
+    hold(false);
+  }, [!away]);
 
   useLayoutEffect(() => {
     grow(field.current, most);
@@ -81,7 +93,8 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
     setText(event.target.value);
     tags.onInput(event);
     skills.onInput(event);
-    act("type", { bot: bot.id, text: event.target.value });
+    if (away) typed.current = true;
+    else act("type", { bot: bot.id, text: event.target.value });
   };
   const press = (event) => {
     if (tags.onKeyDown(event) || skills.onKeyDown(event)) return;
@@ -89,8 +102,8 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (!canSend) return;
-    if ((event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
-    else act("submit", { bot: bot.id });
+    if (!away && (event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
+    else send();
   };
   const paste = (event) => {
     const images = [...event.clipboardData.files].filter((it) => it.type.startsWith("image/"));
@@ -106,6 +119,7 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
   };
 
   return html`<div class="composer">
+    <div class="held" role="status">${isHeld && away?.isShown && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away.name} is back.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
     ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
     ${draft.queued.length > 0 && html`<section class="queue" data-paused=${draft.isPaused} aria-label="Queued messages">
       <div><${Icon} name=${draft.isPaused ? "pause" : "chat"} size=${14} /><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
@@ -129,8 +143,8 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
         <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} skills=${skills.inline}
-          projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating} />
-        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
+          projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating || isHeld} />
+        <textarea ref=${field} rows="1" aria-label="Message" enterkeyhint="send" value=${shown} readonly=${draft.isSending || isDictating || isHeld} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       ${isDropping && canAttach && html`<div class="drop"><${Icon} name="photo" size=${15} />Drop to attach</div>`}
@@ -149,9 +163,9 @@ export function Composer({ view, bot, canAttach, open, settings, onConnect }) {
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}
             ${showsSend && (busy ? html`
               ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => steer(null)}>Send now</button>`}
-              <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${() => act("submit", { bot: bot.id })}>Queue</button>`
+              <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${send}>Queue</button>`
               : html`<${Round} icon="up" kind="send" label="Send Message"
-                  help="Send Message (Return)" disabled=${!canSend} onClick=${() => act("submit", { bot: bot.id })} />`)}`}
+                  help=${away?.isShown ? `Send when ${away.name} is back (Return)` : "Send Message (Return)"} disabled=${!canSend} onClick=${send} />`)}`}
       </div>
     </div>
   </div>`;

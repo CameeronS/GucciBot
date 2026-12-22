@@ -107,3 +107,23 @@ and answers the command `homes` with the same:
 
 Commands: `homes`, `invite_device`, `cancel_invite`, `join_home { code }`, `use_home { id }`, `forget_home { id }`,
 `rename_here { name }`, `remove_device { id }`, `share_here { on }`.
+
+What the page counts on:
+
+- **No home of its own.** On a phone `here` is `null`. Then `current` is `null` until a home is joined.
+- **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
+  the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
+- **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
+  the draft that was typed meanwhile, as `type`, and the message that waited, as `submit`.
+- **`refused`** can say what helps: `{ "is": "refused", "why": "…", "fix": "join" }`, or `"updateHere"` or `"updateHome"`
+  for a different `version`. `why` is a whole sentence for the user. Without `fix` the page only shows `why`.
+- **Joining.** `join_home` takes `7KQ4-M2XP`, or a whole `guccibot://join/…` link when there's more than a code in it. The
+  page tidies up what was typed. Each try starts with `asking`, also after a failed one. It only joins: the page then sends
+  `use_home`. How it ended stays in `joining` until the next try.
+- **`use_home { "id": "this" }`** goes back to this computer. Forgetting the current home does the same.
+- **An invite** goes back to `null` when it was used, cancelled, tried too often or too old. The page sends `share_here`
+  before `invite_device` when this computer isn't shared yet.
+- Times are ISO 8601. A command that fails does so with a sentence for the user.
+
+The line to paste on a server is `serverLine` in `rust/app/ui/first-start.js`, the same as in home-server.md. It ends by
+showing a code like the one of an invite.

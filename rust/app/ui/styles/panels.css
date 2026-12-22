@@ -10,7 +10,7 @@
 .bot-panel { left: auto; width: var(--bot-panel-width); }
 .split .bot-panel { position: relative; flex: none; box-shadow: -1px 0 var(--line); }
 .panel-backdrop + .bot-panel { box-shadow: -1px 0 var(--line), var(--lift-3); }
-:is(.bot-panel, .app-settings) > :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
+:is(.bot-panel, .app-settings) :is(.scroll, .rules, .rounds) { overscroll-behavior: contain; }
 
 /* The head and tabs */
 

@@ -1,6 +1,6 @@
 // What runs the bots: choosing it at the first start, and signing in to it.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openLink } from "./app.js";
+import { act, copy, openLink, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { runners, Turning } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
@@ -72,8 +72,11 @@ function Provider({ provider, isChosen, onChoose }) {
   </div>`;
 }
 
-/** The first start: what runs the bots, and the model to begin with. */
-export function ChooseProvider({ providers }) {
+/** The first start: what runs the bots, and the model to begin with. `before` is the way back, when it's not the first
+ * thing the user was asked. */
+export function ChooseProvider({ providers, before }) {
+  const heading = useRef(), place = usePlace(), isHere = place === "this computer";
+  useLayoutEffect(() => { if (before) heading.current.focus({ preventScroll: true }); }, []);
   const [picked, pick] = useState(null), [models, setModels] = useState({});
   const ready = providers.filter((it) => it.is === "ready"), isChecking = providers.some((it) => it.is === "checking");
   const chosen = ready.find((it) => it.runner === picked) ?? ready[0];
@@ -82,8 +85,9 @@ export function ChooseProvider({ providers }) {
   const offered = chosen?.models.map((model) => ({ value: model.id, label: model.name, detail: model.provider })) ?? [];
   const model = offered.find((it) => it.value === models[chosen.runner])?.value ?? chosen?.model;
   return html`<div class="choosing"><div>
-    <h1>Choose a provider</h1>
-    <p>Your bots think with it, using your own account.</p>
+    ${before}
+    <h1 tabindex="-1" ref=${heading}>Choose a provider</h1>
+    <p>Your bots${isHere ? "" : html` on <b>${place}</b>`} think with it, using your own account.</p>
     <div class="providers" role="radiogroup" aria-label="Provider">
       ${providers.map((it) => html`<${Provider} key=${it.runner} provider=${it} isChosen=${it === chosen} onChoose=${() => pick(it.runner)} />`)}
     </div>

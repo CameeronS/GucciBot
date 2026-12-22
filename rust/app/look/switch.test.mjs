@@ -60,10 +60,13 @@ function pretendApp() {
   };
 }
 
-/** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. */
-function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, page, longNames }) {
-  const heard = {}, calls = [], { view } = window.demo;
+/** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
+ * `homes` it does the same for homes and devices, as in `homes.mjs`. */
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, isFirst, standing }) {
+  const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
+  let isWaiting = homes === "phone";
+  if (isFirst) views.full = devices.firstStart(view);
   if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
   if (cards) {
     view.mail.cards = outlookCards(view.current).filter((it) => cards.includes(it.id));
@@ -71,7 +74,20 @@ function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, 
     for (const it of view.mail.cards) if (it.id === "long") it.note.notes = "Another line.\n".repeat(60);
   }
   const tell = (name, payload) => heard[name]?.forEach((it) => it({ payload: structuredClone(payload) }));
-  const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? view : state.elevenlabs) });
+  const shown = () => isWaiting ? null : view;
+  const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
+  if (homes) {
+    state.homes = devices.seedHomes(homes);
+    if (standing) state.homes.list.find(({ id }) => id === state.homes.current).standing = standing;
+    if (state.homes.current !== "this") views.at = state.homes.current;
+    const others = devices.standInHomes(state, { wait: 200, changed: () => tell("homes", state.homes), moved(id) {
+      isWaiting = id === null;
+      devices.showHome(view, id, views);
+      tell("view", shown());
+    } });
+    Object.assign(app.commands, others.commands);
+    state.others = others;
+  }
   const listen = async (name, then) => {
     (heard[name] ??= new Set()).add(then);
     return () => heard[name].delete(then);
@@ -80,17 +96,17 @@ function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, 
   window.app = { state, calls };
   window.__TAURI__ = {
     core: { convertFileSrc: (path) => path, async invoke(command, args) {
-      if (command === "view") return structuredClone(view);
+      if (command === "view") return structuredClone(shown());
       if (command === "act") {
         calls.push(args.act);
         app.act(args.act);
-        return tell("view", view);
+        return tell("view", shown());
       }
-      if (!["show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
+      if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
       try {
         return structuredClone(await app.commands[command]?.(args) ?? null);
       } finally {
-        tell("view", view);
+        tell("view", shown());
       }
     } },
     event: { listen }, app: { getVersion: async () => "1" }, window: { getCurrentWindow: () => ({ listen, isMaximized: async () => false }) },
@@ -100,7 +116,8 @@ function pretendPlugins({ seed, standIn, outlookCards }, { plugins: how, cards, 
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
- * switch of a bot, `{ scroll }` or `{ read: name }` to keep what's there. */
+ * switch of a bot, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
+ * uses the code, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -150,6 +167,19 @@ function walk(steps) {
         place.scrollTop = 99999;
         // The browser tells with the next frame, which can take forever without a screen.
         place.dispatchEvent(new Event("scroll"));
+      }
+      else if (step.standing) state.others.stand(step.standing);
+      else if (step.arrive) state.others.arrive();
+      // What a finger can't hit well: less than 44 pixels, also with the label or menu around it.
+      else if (step.fingers) kept[step.fingers] = { width: innerWidth, small: [...top().querySelectorAll("button, input, select, summary")]
+        .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
+        .filter((it) => [it, it.closest("label, .box") ?? it].every((area) => area.getBoundingClientRect().height < 43.5 || area.getBoundingClientRect().width < 43.5))
+        .map((it) => `${words(it) || it.name} ${Math.round(it.getBoundingClientRect().width)}×${Math.round(it.getBoundingClientRect().height)}`) };
+      else if (step.write) {
+        const field = document.querySelector('[aria-label="Message"]');
+        field.focus();
+        field.select();
+        document.execCommand("insertText", false, step.write);
       }
       else if (step.wait) await pause(step.wait);
       else if (step.read) kept[step.read] = { text: text(), focus: document.activeElement === document.body ? "nowhere" : words(document.activeElement) || document.activeElement.name,
@@ -871,6 +901,21 @@ let server, address;
 before(async () => {
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://here");
+    if (url.pathname === "/narrow.html") {
+      // No window of a browser gets this narrow, but a frame in it does. What the page in it found comes out at the end.
+      response.setHeader("content-type", "text/html");
+      return response.end(`<!doctype html><body style="margin:0"><iframe style="border:0;width:${Number(url.searchParams.get("width"))}px;height:700px"></iframe><script>
+        const frame = document.querySelector("iframe");
+        frame.src = "/test.html" + location.search;
+        frame.focus();
+        const look = setInterval(() => {
+          const result = frame.contentDocument?.getElementById("result");
+          if (!result) return;
+          clearInterval(look);
+          document.body.append(document.importNode(result, true));
+        }, 50);
+      </script>`);
+    }
     if (url.pathname === "/test.html") {
       const { open, steps, runner } = JSON.parse(url.searchParams.get("case"));
       const demo = open === "vault" ? { name: "vault-grant", vault: ["GITHUB_TOKEN"], grants: [] } : {};
@@ -1026,9 +1071,9 @@ before(async () => {
       }
       if (runner) demo.view = { ...view, agents: { ...view.agents, runner } };
       response.setHeader("content-type", "text/html");
-      if (open?.plugins) return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
+      if (open?.plugins) return response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <script>window.demo = ${JSON.stringify({ view })}</script>
-        <script type="module">import * as rust from "./look/plugins.mjs"; (${pretendPlugins})(rust, ${JSON.stringify(open)})</script>
+        <script type="module">import * as rust from "./look/plugins.mjs"; import * as devices from "./look/homes.mjs"; (${pretendPlugins})(rust, devices, ${JSON.stringify(open)})</script>
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${walk})(${JSON.stringify(steps)})</script>`);
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
@@ -1037,7 +1082,7 @@ before(async () => {
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)})</script>`);
     }
-    const file = url.pathname === "/look/plugins.mjs" ? join(ui, "../look/plugins.mjs") : join(ui, url.pathname);
+    const file = ["/look/plugins.mjs", "/look/homes.mjs"].includes(url.pathname) ? join(ui, "..", url.pathname) : join(ui, url.pathname);
     if (!file.startsWith(join(ui, "..")) || !existsSync(file)) return response.writeHead(404).end();
     response.setHeader("content-type", types[extname(file)] ?? "application/octet-stream");
     response.end(readFileSync(file));
@@ -1049,7 +1094,7 @@ after(() => server.close());
 
 /** Opens the window with `open` showing, clicks each of `steps` in turn and says what shows then. */
 async function run({ open = null, steps, width = 900, runner, reduced = false }, isAgain = false) {
-  const url = `${address}/test.html?case=${encodeURIComponent(JSON.stringify({ open, steps, runner }))}`;
+  const url = `${address}/${width < 500 ? "narrow" : "test"}.html?width=${width}&case=${encodeURIComponent(JSON.stringify({ open, steps, runner }))}`;
   // A profile of its own, or a browser that's already open would take the page and this one would quit at once.
   const profile = mkdtempSync(join(tmpdir(), "guccibot-pages-"));
   const { stdout, stderr } = await new Promise((done) => execFile(browser, ["--headless=new", "--disable-gpu",
@@ -1437,8 +1482,8 @@ test("a bot can live on a linked computer, and Bot Profile is where to pick it",
 });
 
 /** Walks through the pages with everything the plugins do behind them, and nothing cut off at the side. */
-async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards, longNames } = {}) {
-  const result = await run({ open: { plugins, page, cards, longNames }, steps, width });
+async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards, longNames, ...more } = {}) {
+  const result = await run({ open: { plugins, page, cards, longNames, ...more }, steps, width });
   assert.deepEqual(result.overflows, []);
   return result;
 }
@@ -1658,4 +1703,129 @@ test("long names of computers and bots stay in their place", { skip }, async () 
     await visit([{ see: "Chef-in" }, "Unlink Chef-in", "Cancel"], { plugins: "connected", page: "plugins:t3code", width, longNames: true });
     await visit(["Connect Notion", { see: "Which bot" }, "Chef-in", "Next", { read: "mode" }, "Next"], { page: "plugins", width, longNames: true, plugins: "nothing" });
   }
+});
+
+// Homes and devices, on the JSON of docs/homes.md.
+
+const asked = ({ calls }) => calls.filter((it) => it.ask).map(({ ask, ...more }) => Object.keys(more).length ? [ask, more] : ask);
+const away = { is: "offline", since: "2026-01-04T18:20:00Z" };
+
+test("the first start asks where the bots live, and this computer goes on to the provider", { skip }, async () => {
+  const it = await visit([{ see: "Where should your bots live?" }, { read: "where" }, "On this computer", { read: "provider" }, "Back", { read: "back" }, "On this computer", "Start"],
+    { page: null, homes: "alone", isFirst: true });
+  for (const name of ["On this computer", "On another computer of mine", "On a server"]) assert.ok(it.where.text.includes(name), name);
+  assert.match(it.provider.text, /Choose a provider.*Claude Code Ready.*Codex Not installed/);
+  assert.equal(it.provider.focus, "Choose a provider");
+  assert.equal(it.back.focus, "Where should your bots live?");
+  assert.deepEqual(acts(it).filter(([name]) => name === "startWith"), [["startWith", { runner: "claude", model: "claude/default" }]]);
+  assert.deepEqual(asked(it), [], "nothing is asked of a home for this");
+});
+
+test("the first start joins another computer with its code, and shows its bots", { skip }, async () => {
+  const it = await visit(["On another computer", { type: ["joinCode", "7kq4"] }, "Connect", { read: "wrong" }, { ends: "refuse" }, { type: ["joinCode", " 7kq4 m2xp "] }, { read: "tidy" },
+    "Connect", { read: "asking" }, { see: "wrong or ran out" }, { read: "refused" }, "Connect", { see: "The soup is on" }, { read: "there" }], { page: null, homes: "alone", isFirst: true, width: 400 });
+  assert.match(it.wrong.text, /That isn’t a code\. It has 8 letters and numbers/);
+  assert.equal(it.wrong.calls, 0);
+  assert.equal(it.tidy.fields.joinCode, "7KQ4-M2XP");
+  assert.deepEqual(it.asking.disabled, ["Joining…"]);
+  assert.match(it.refused.text, /That code is wrong or ran out\. Get a new one there\./);
+  assert.equal(it.refused.focus, "joinCode", "the code is what to type again");
+  assert.deepEqual(asked(it), [["join_home", { code: "7KQ4-M2XP" }], ["join_home", { code: "7KQ4-M2XP" }], ["use_home", { id: "studio" }]]);
+  assert.doesNotMatch(it.there.text, /Connect to your bots/);
+});
+
+test("a server takes one line to paste, and then its code", { skip }, async () => {
+  const it = await visit(["On a server", { read: "line" }, "Copy", { type: ["joinCode", "guccibot://join/r8tw3hnc"] }, { read: "link" }, "Connect", { see: "The soup is on" }], { page: null, homes: "alone", isFirst: true });
+  // The line in the docs of the installer, or it would download nothing.
+  const [line] = /curl \S+ \S+install-home\.sh \| sh/.exec(readFileSync(new URL("../../../docs/home-server.md", import.meta.url), "utf8"));
+  assert.ok(it.line.text.includes(line), line);
+  assert.equal(it.link.fields.joinCode, "R8TW-3HNC");
+  assert.deepEqual(asked(it), [["copy", { text: line }], ["join_home", { code: "R8TW-3HNC" }], ["use_home", { id: "server" }]]);
+});
+
+test("someone who has bots is never asked where they live", { skip }, async () => {
+  const { chat } = await visit([{ read: "chat" }], { page: null, homes: "alone" });
+  assert.match(chat.text, /The dashboard tests are running/);
+  assert.doesNotMatch(chat.text, /Where should your bots live/);
+});
+
+test("Devices opens from App settings, renames and shares this computer, and goes back", { skip }, async () => {
+  const it = await visit(["Settings", "Open Devices", { read: "here" }, "Other devices can join", "Back to App settings", { read: "back" }], { page: null, homes: "alone", width: 400 });
+  assert.match(it.here.text, /Devices Your bots and chats live on one computer.*No other device yet/);
+  assert.equal(it.here.focus, "Devices");
+  assert.match(it.back.text, /App settings/);
+  assert.deepEqual(asked(it), [["share_here", { on: true }]]);
+});
+
+test("a device is added with a code that's read out in groups, can be cancelled, and says who came", { skip }, async () => {
+  const it = await visit(["Add a device", { see: "Good for" }, { read: "code" }, "Cancel", { read: "cancelled" }, "Add a device", { see: "Good for" }, { arrive: true }, { see: "was added" }, { read: "added" }],
+    { page: "devices", homes: "alone", width: 400 });
+  assert.equal(it.code.focus, "Code: 7 K Q 4, M 2 X P");
+  assert.match(it.code.text, /7KQ4 M2XP Good for (5:00|4:5\d)/);
+  assert.doesNotMatch(it.cancelled.text, /Good for|ran out|was added/);
+  assert.match(it.added.text, /Kitchen iPad iPhone or iPad · On now.*Kitchen iPad was added\./);
+  assert.deepEqual(asked(it), [["share_here", { on: true }], "invite_device", "cancel_invite", "invite_device"]);
+});
+
+test("removing a device and forgetting a home ask first, and say what it means", { skip }, async () => {
+  const it = await visit([{ read: "all" }, "Remove Cameron’s iPhone", { read: "remove" }, "Cancel", "Remove Cameron’s iPhone", "Remove", { read: "removed" },
+    "Forget my-vm", { read: "forget" }, "Forget", { read: "forgotten" }], { page: "devices", homes: "devices" });
+  assert.match(it.all.text, /Cameron’s iPhone iPhone or iPad · On now.*Old tablet Android · Last seen on/);
+  assert.match(it.all.text, /Cameron’s MacBook Connected on your network.*my-vm Connected over the internet/);
+  assert.match(it.remove.text, /It can’t see or use the bots on this computer any more\. Your bots and chats stay\./);
+  assert.equal(it.remove.focus, "Cancel");
+  assert.doesNotMatch(it.removed.text, /Cameron’s iPhone/);
+  assert.match(it.forget.text, /This device stops showing the bots and chats on my-vm\. They stay there, and keep working\./);
+  assert.doesNotMatch(it.forgotten.text, /my-vm/);
+  assert.deepEqual(asked(it), [["remove_device", { id: "phone" }], ["forget_home", { id: "server" }]]);
+  assert.notEqual(it.focus, "nowhere");
+});
+
+test("switching homes shows who it waits for, then that home's bots, and Settings says which computer it means", { skip }, async () => {
+  const it = await visit(["Use Cameron’s MacBook", { read: "waiting" }, { see: "The soup is on" }, { read: "there" }, "Settings", { read: "settings" }, { press: "Escape" }, "Bot settings", { type: ["folder", " /srv/site "] }, "Add",
+    { read: "profile" }], { page: "devices", homes: "devices" });
+  assert.match(it.waiting.text, /Connecting to Cameron’s MacBook… Trying your network and the internet\. Use the bots on this computer/);
+  assert.doesNotMatch(it.waiting.text, /dashboard tests/, "the chat of the last home is gone");
+  assert.match(it.there.text, /Cameron’s MacBook/);
+  assert.match(it.settings.text, /These are for Cameron’s MacBook, the computer your bots live on\..*Your bots live on Cameron’s MacBook/);
+  assert.match(it.profile.text, /Attached folders on Cameron’s MacBook/);
+  assert.deepEqual(acts(it).filter(([name]) => name === "addBotFolder"), [["addBotFolder", { id: chef, folder: "/srv/site" }]]);
+});
+
+test("a gap under two seconds shows nothing, and what was sent in it goes out after", { skip }, async () => {
+  const it = await visit([{ standing: { is: "connecting" } }, { write: "Quick one" }, "Send Message", { wait: 900 }, { read: "gap" }, { standing: { is: "connected", route: "local" } }, { wait: 100 }],
+    { page: null, homes: "elsewhere" });
+  assert.doesNotMatch(it.gap.text, /Connecting to|Can’t reach|Sends when/);
+  assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Quick one" }], ["submit", { bot: potato }]]);
+});
+
+test("while the home can't be reached the chat stays readable, and a message waits for it", { skip }, async () => {
+  const it = await visit([{ standing: away }, { wait: 2100 }, { read: "away" }, { write: "Is dinner ready?" }, "Send Message", { read: "held" }, "Don’t send", { read: "kept" }, "Send Message",
+    { standing: { is: "connecting" } }, { read: "trying" }, { standing: { is: "connected", route: "relay" } }, { wait: 100 }, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.match(it.away.text, /Can’t reach Cameron’s MacBook since .*Still trying, on your network and over the internet/);
+  assert.match(it.away.text, /The dashboard tests are running/);
+  assert.ok(it.away.disabled.includes("Chef") || it.away.disabled.some((name) => name.startsWith("Chef")), "another chat can't be opened now");
+  assert.match(it.held.text, /Sends when Cameron’s MacBook is back\./);
+  assert.equal(it.kept.focus, "Message");
+  assert.equal(it.kept.calls, it.away.calls, "nothing goes to a home that isn't there");
+  assert.match(it.trying.text, /Can’t reach Cameron’s MacBook/, "another try doesn't change the words");
+  assert.doesNotMatch(it.back.text, /Can’t reach|Sends when/);
+  assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+});
+
+test("a home that refuses says why and what to do", { skip }, async () => {
+  const why = "This device was removed there. Get a new code to join it again.";
+  const removed = await visit([{ see: why }, "Join again…", { read: "devices" }], { page: null, homes: "elsewhere", standing: { is: "refused", why, fix: "join" } });
+  assert.match(removed.devices.text, /Join another home/);
+  const older = "GucciBot there is newer. Update GucciBot on this computer.";
+  const update = await visit([{ see: older }, "Check for updates", { read: "line" }], { page: null, homes: "elsewhere", standing: { is: "refused", why: older, fix: "updateHere" }, width: 400 });
+  assert.match(update.line.text, /GucciBot needs an update here/);
+  assert.deepEqual(asked(update), ["check_update"]);
+});
+
+test("a phone starts with the code, and everything on it can be touched", { skip }, async () => {
+  const it = await visit([{ see: "Connect to your bots" }, { fingers: "join" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { fingers: "chat" }, "Show bots", { fingers: "bots" }, "Potato",
+    "Settings", { fingers: "settings" }, "Open Devices", { fingers: "devices" }, { read: "page" }, "Close Devices", "Bot settings", { fingers: "profile" }, "Rules", { fingers: "rules" }], { page: null, homes: "phone", width: 390 });
+  for (const name of ["join", "chat", "bots", "settings", "devices", "profile", "rules"]) assert.deepEqual(it[name], { width: 390, small: [] }, name);
+  assert.doesNotMatch(it.page.text, /This computer/, "a phone has no bots of its own");
 });
