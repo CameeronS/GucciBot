@@ -29,6 +29,10 @@ function pretendApp() {
   window.app = {
     calls, importError: "Invalid bot bundle JSON",
     hearsDrops: () => heard.dropped?.size > 0,
+    show(view) {
+      window.demo.view = view;
+      heard.view?.forEach((tell) => tell({ payload: view }));
+    },
     drop(error, text) {
       file = { error, text };
       heard.dropped?.forEach((tell) => tell({ payload: null }));
@@ -95,6 +99,56 @@ function drive(steps, activity) {
       const sidebar = (await wait("nav .update")).innerText.trim();
       (await wait('nav button[aria-label="Settings"]')).click();
       return { sidebar, version: (await wait(".app-settings .value.selectable")).innerText };
+    }
+    if (window.demo.name === "choosing") {
+      const sent = [], { invoke } = window.__TAURI__.core;
+      window.__TAURI__.core.invoke = (command, args) => {
+        if (command === "act" && args.act.do !== "look") sent.push(args.act);
+        if (command === "open_link") sent.push(args.address);
+        return invoke(command, args);
+      };
+      const models = [{ id: "a", name: "Fast", provider: "P" }, { id: "b", name: "Deep", provider: "P" }];
+      const ready = (runner, name) => ({ runner, is: "ready", name, models, model: "a" });
+      const claude = ready("claude", "Claude Code 2.1.352"), codex = ready("codex", "Codex 0.179.0");
+      const show = async (...providers) => {
+        window.app.show({ ...window.demo.view, agents: { ...window.demo.view.agents, providers } });
+        await settle();
+        return {
+          chosen: document.querySelector('[name="provider"]:checked')?.value,
+          rows: [...document.querySelectorAll(".provider-row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()),
+          canStart: !document.querySelector(".begin .primary").disabled,
+        };
+      };
+      const press = async (name) => ([...document.querySelectorAll("button")].find((it) => it.innerText.trim() === name).click(), await settle());
+      await wait(".choosing");
+      const missing = (runner) => ({ runner, is: "missing" }), signedOut = { runner: "claude", is: "signedOut", problem: null };
+      const nothing = await show(missing("claude"), missing("codex"));
+      await press("Install");
+      await press("Check again");
+      const hasChat = !!document.querySelector(".composer, .picker");
+      const early = await show({ runner: "claude", is: "checking" }, codex), both = await show(claude, codex);
+      const one = await show(signedOut, codex);
+      const button = document.querySelector('[aria-label="Sign in to Claude Code"]');
+      button.focus();
+      button.click();
+      const signingIn = await show({ runner: "claude", is: "signingIn", page: "https://claude.ai/oauth/authorize", takesCode: true }, codex);
+      const keepsFocus = document.activeElement.innerText.trim();
+      await press("Browser didn’t open?");
+      await press("Open the page");
+      const code = document.querySelector('[name="code"]');
+      code.value = "half";
+      await press("Continue");
+      code.value = "abc#def";
+      await press("Continue");
+      await press("Cancel");
+      await show({ runner: "claude", is: "checking" }, codex);
+      const signedIn = await show(claude, codex), focused = document.activeElement.value;
+      document.querySelector('[value="claude"]').click();
+      await settle();
+      document.querySelector('.starting-model ui-combobox').dispatchEvent(new CustomEvent("valuechange", { detail: { value: "b", reason: "item-press" } }));
+      await settle();
+      await press("Start");
+      return { nothing, hasChat, early: early.chosen, both: both.chosen, one, signingIn, keepsFocus, signedIn: signedIn.chosen, focused, sent };
     }
     if (window.demo.name === "broken") {
       const buttons = [...(await wait(".conversation")).querySelectorAll("button.push.large")].map((button) => button.innerText.trim());
@@ -788,6 +842,14 @@ before(async () => {
         demo.view.isUsable = demo.view.isConnected = false;
         Object.assign(demo.view.agents, open.broken);
       }
+      if (open === "choosing") {
+        demo.name = open;
+        demo.open = null;
+        demo.view = structuredClone(view);
+        demo.view.phase = { is: open };
+        demo.view.isUsable = false;
+        demo.view.agents.isUndecided = true;
+      }
       if (open === "importBot") {
         demo.name = "import-bot";
         demo.open = null;
@@ -843,7 +905,7 @@ before(async () => {
       response.setHeader("content-type", "text/html");
       return response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
         <script>window.demo = ${JSON.stringify({ view, open: open?.live || open?.asks || open?.broken ? null : open, ...demo })}</script>
-        ${open === "importBot" ? `<script>(${pretendApp})()</script>` : ""}
+        ${["importBot", "choosing"].includes(open) ? `<script>(${pretendApp})()</script>` : ""}
         <link rel="stylesheet" href="style.css"><script type="module" src="main.js"></script>
         <script type="module">(${drive})(${JSON.stringify(steps)}, ${!!activity})</script>`);
     }
@@ -895,8 +957,38 @@ test("T3 Code is only offered in place of an agent where it's installed", { skip
   assert.match(without.text, /T3 Code Connect… Optional\./);
   assert.deepEqual((await run({ open: { broken: { ...claude, hasT3Code: true } } })).buttons, ["Use T3 Code", "Try Again"]);
   const undecided = await run({ open: { broken: { isUndecided: true, hasT3Code: false } } });
-  assert.deepEqual([undecided.buttons, undecided.chosen], [["Try Again"], "Choose…"]);
+  assert.deepEqual([undecided.buttons, undecided.chosen], [["Try Again"], "Not chosen yet"]);
   assert.match(undecided.text, /T3 Code Connect… Optional/);
+});
+
+test("the first start shows every provider, signs in and starts with the picked one and its model", { skip }, async () => {
+  const { nothing, hasChat, early, both, one, signingIn, keepsFocus, signedIn, focused, sent } = await run({ open: "choosing" });
+  assert.deepEqual(nothing, { rows: ["Claude Code Not installed Install", "Codex Not installed Install"], canStart: false });
+  assert.equal(hasChat, false);
+  assert.deepEqual([early, both], ["codex", "claude"], "the first in the list, once all are known");
+  assert.deepEqual(one, { chosen: "codex", rows: ["Claude Code Not signed in Sign in", "Codex Ready · 0.179.0"], canStart: true });
+  assert.equal(signingIn.rows[0], "Claude Code Continue in your browser. Cancel Browser didn’t open?");
+  assert.deepEqual([keepsFocus, signedIn, focused], ["Cancel", "codex", "claude"], "signing in to another doesn't change the choice");
+  assert.deepEqual(sent, [
+    "https://claude.com/claude-code",
+    { do: "checkAgents" },
+    { do: "signIn", runner: "claude" },
+    "https://claude.ai/oauth/authorize",
+    { do: "giveCode", runner: "claude", code: "abc#def" },
+    { do: "cancelSignIn", runner: "claude" },
+    { do: "startWith", runner: "claude", model: "b" },
+  ]);
+});
+
+test("an agent that was signed out can be signed in to where it's missed", { skip }, async () => {
+  const provider = { runner: "claude", is: "signedOut", problem: null };
+  const claude = { runner: "claude", problem: "Trouble", hasT3Code: false, providers: [provider] };
+  const signedOut = await run({ open: { broken: claude } });
+  assert.deepEqual(signedOut.buttons, ["Try Again", "Sign in"]);
+  assert.match(signedOut.text, /Trouble Sign in/);
+  const signingIn = await run({ open: { broken: { ...claude, providers: [{ ...provider, is: "signingIn", page: null }] } } });
+  assert.deepEqual(signingIn.buttons, []);
+  assert.match(signingIn.text, /Continue in your browser\. Cancel/);
 });
 
 test("a new bot starts as its own artwork, and picking a color or a shape changes the pictures of all of them", { skip }, async () => {

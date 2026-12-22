@@ -213,6 +213,7 @@ function applyScenario(view, scenario) {
     view.agents = {
       runner: "claude",
       switchBlocked: false,
+      providers: [],
       found: "Claude Code 2.1.352",
       problem: null,
       computer: "askEveryTime",

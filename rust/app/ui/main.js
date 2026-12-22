@@ -15,6 +15,7 @@ import { Activity, toolIcons, tools, Turning, DictationControls, HangUpButton, H
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
+import { ChooseProvider, SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { Settings } from "./settings.js";
 import { Notion } from "./notion.js";
 import { SecretCard } from "./vault.js";
@@ -34,6 +35,9 @@ function looking(view) {
 function Main({ view: now, open }) {
   const view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
+  const isChoosing = view.phase.is === "choosing", signIn = isBroken && signInOf(view);
+  // An empty chat says it in place of the messages.
+  const trouble = signIn?.problem ?? (view.lines.length > 0 && view.status);
   const [sidebar, setSidebar] = useState(() => localStorage.getItem("showBotSidebar") !== "false");
   const speech = useElevenLabs(), [dismissed, dismiss] = useState(null);
   const [compact, setCompact] = useState(narrow.matches);
@@ -89,7 +93,7 @@ function Main({ view: now, open }) {
     localStorage.setItem("showBotSidebar", !showsSidebar);
     setSidebar(!showsSidebar);
   };
-  const canAttach = !caller && !isBroken && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
+  const canAttach = !caller && !isBroken && !isChoosing && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
   const commands = () => {
     const items = [
@@ -98,6 +102,7 @@ function Main({ view: now, open }) {
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
     ];
 
+    if (isChoosing) return items.slice(0, 1);
     if (isMaking || temporaryPage || document.querySelector(".add-rule input")?.value) return items;
     items.push(
       { id: "rules", label: "Rules", icon: "rules", keywords: "instructions,permissions", hint: bot.name, run: () => show("rules") },
@@ -190,7 +195,8 @@ function Main({ view: now, open }) {
       ${!showsSidebar && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
-          <div class="chat"><${Messages} view=${view} show=${show} /></div>
+          ${isChoosing ? html`<${ChooseProvider} providers=${view.agents.providers} />`
+            : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -206,11 +212,15 @@ function Main({ view: now, open }) {
               onCancel=${() => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
           ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
               question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
-          ${isBroken && isDirect(view) && view.agents.hasT3Code ? html`<div class="try">
-              <button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>
-              <button class="push large default" onClick=${() => act("tryAgain")}>Try Again</button>
+          ${isChoosing ? null
+            : signIn?.is === "signingIn" ? html`<div class="signing-in">
+              <span role="status"><${Turning} />Continue in your browser.</span>
+              <${SignInButton} provider=${signIn} kind="large" /><${SignInHelp} provider=${signIn} /></div>`
+            : isBroken ? html`${trouble && html`<p class="signing-in" role="alert">${trouble}</p>`}<div class="try">
+              ${isDirect(view) && view.agents.hasT3Code && html`<button class="push large" onClick=${() => act("runWith", { runner: "t3Code" })}>Use T3 Code</button>`}
+              <button class=${`push large ${signIn ? "" : "default"}`} onClick=${() => act("tryAgain")}>Try Again</button>
+              ${signIn && html`<${SignInButton} provider=${signIn} kind="large default" />`}
             </div>`
-            : isBroken ? html`<button class="push large default try" onClick=${() => act("tryAgain")}>Try Again</button>`
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
@@ -270,7 +280,8 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
       <button class="tool toggle" aria-label=${label} title=${label} aria-haspopup=${compact ? "dialog" : null} onClick=${compact ? choose : onSidebar}>
         <${Icon} name="sidebar" size=${14} /><${Alert} kind=${alert} hidden />
       </button>
-      ${appearance ? html`
+      ${phase === "choosing" ? html`<div class="creation-title" data-tauri-drag-region>GucciBot</div>`
+      : appearance ? html`
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
       ` : html`
           <button class="picker" ref=${picker} data-activity=${view.mood === "awake" && bot.activity === "round" ? "round" : null}
@@ -290,7 +301,8 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
             : view.isDictating && covered && html`<${DictationControls} view=${view} size=${30} />`}
       </div>
       ${panel && covered ? view.isHandsFree && html`<span class="pair"><${MuteButton} view=${view} size=${30} /><${HangUpButton} size=${30} /></span>`
-        : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>` : html`
+        : appearance ? html`<button class="cancel" title="Cancel (Esc)" onClick=${onCancel}>Cancel</button>`
+        : phase === "choosing" ? html`<button class="tool gear" aria-label="Settings" title="Settings" onClick=${() => onPanel("settings")}><${Icon} name="gear" size=${14} /></button>` : html`
         ${onPalette && html`<${PaletteButton} onClick=${onPalette} />`}
         ${!caller && html`<${ChatHistory} key=${JSON.stringify([bot.id, bot.thread])} view=${view} bot=${bot} />`}
         <${RulesButton} bot=${bot} compact=${compact} isOpen=${panel === "rules"} onClick=${() => onPanel("rules")} />
