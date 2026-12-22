@@ -41,7 +41,7 @@
 .env-icon[data-online]::after { background: var(--finished); }
 .settings .row.env-row { min-height: 56px; gap: 12px; }
 .env-meta { flex: 1; min-width: 0; }
-.env-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-name { display: block; overflow-wrap: anywhere; }
 .env-state { flex: none; font-size: 12px; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .env-state.online { color: var(--finished); }
 .env-runners span + span::before { content: "·"; margin-inline: 5px; }

@@ -116,6 +116,7 @@
   @keyframes page-in { from { opacity: 0; translate: 0 6px; } }
 }
 @media (forced-colors: active) {
+  .preferences .tool[aria-pressed="true"] { border: 2px solid Highlight; }
   .settings-tabs :checked + span { outline: 2px solid Highlight; }
   .section-list [aria-current] { text-decoration: underline; }
 }

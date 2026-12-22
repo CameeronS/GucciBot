@@ -57,6 +57,11 @@
 .settings .plugin-bot small.is-on { display: flex; align-items: center; gap: 5px; color: var(--finished); }
 .settings .plugin-bot .link.danger { margin: 0; }
 .settings .plugin-bot .link:not(.danger) { color: var(--tool); }
+/* An address can be long, and gives way instead of its label. */
+.settings .row:has(> .selectable) > span:first-child:not(.selectable) { flex-shrink: 0; }
+.settings .row > :is(.connected, .value).selectable { min-width: 0; }
+.connected.selectable > .icon { flex: none; }
+.settings .watch-check { width: 100%; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--danger); text-wrap: pretty; }
 .settings .row.plugin-buttons { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
 .settings .row.plugin-waits { color: var(--side-text); font-weight: 400; }
 .settings .row.about + .row.about { padding-top: 0; margin-top: -4px; }
@@ -93,7 +98,7 @@
 .option:has(:checked) { background: var(--selected); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--bot) 50%, transparent); }
 .option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
 .option:has(:disabled) { opacity: .6; }
-.option > span:not(.face) { flex: 1; min-width: 0; line-height: 18px; }
+.option > span:not(.face) { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
 .option strong { display: block; font-weight: 550; }
 .option small { display: block; margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--quiet); text-wrap: pretty; }
 .option [type="radio"] { appearance: none; flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--field-edge); background: var(--box); outline: none; }
@@ -121,7 +126,7 @@ dialog.onboarding { width: min(468px, 100vw - 16px); }
 .onboard-step { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 20px 0 8px; line-height: 19px; }
 .onboard-step h3 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.018em; color: var(--strong); text-wrap: balance; overflow-wrap: anywhere; }
 .onboard-step h3 + p { margin-top: -6px; }
-.onboard-step p { color: var(--tool); text-wrap: pretty; }
+.onboard-step p { color: var(--tool); text-wrap: pretty; overflow-wrap: anywhere; }
 .onboard-step :is(p, li) b { font-weight: 550; color: var(--text); }
 .onboard-step p .link { color: var(--accent); }
 .onboard-step code { padding: 1px 5px; border-radius: 5px; background: var(--hover); }
