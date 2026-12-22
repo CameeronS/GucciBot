@@ -8,6 +8,7 @@ Chat and bot switching let a user write and send messages to the active bot, swi
 - `chat-switch-sidebar` switches to another bot from the wide-window sidebar and shows that bot's chat.
 - `chat-switch-picker` switches to another bot from the header bot picker in a narrow window (`<= 581px`).
 - `chat-persistence` preserves the first bot's new messages after switching away and returning.
+- `chat-working` shows a bot at work in its chat with the same words as its sidebar row, also when the chat didn't start the turn.
 - `chat-history` starts a fresh chat, confirms a selected deletion and switches automatic rotation on or off for one bot.
 
 ## How to get to it (user POV)
@@ -30,6 +31,8 @@ Preconditions:
 - **Switch back to Potato via narrow picker.** Resize to `480x700`, open the header picker, and choose `Potato`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs resize --run-id "$RUN_ID" --width 480 --height 700`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector "button.picker"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector '.bot-menu button:not([aria-current]):not(.new)'`. Potato's chat returns with `Summarize open PRs` still present.
 - **Capture proof.** Save ARIA, screenshot, and persisted state/IPC log. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/after.aria.txt"`, `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/after.png"`, and `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/chat-and-bots/state.json"`. The artifacts show `Potato`, `Summarize open PRs`, and recorded `submit` and `switchTo` actions.
 
+- **See a bot work on another bot's message.** Launch a second session with `--scenario background-turn`. Run `.agents/skills/verify-guccibot/scripts/control-guccibot.mjs click --run-id "$RUN_ID" --selector ".tool-activity button"`. Potato's sidebar row, the header and the row under its last message all say `Running a command`, the face in that row moves, and the steps open to one that succeeded and one that runs. Click `Chef` in the sidebar. Chef's chat has no working row. Click `Potato` and the row is there again.
+
 - **Manage disposable history.** In a fresh Chromium fixture, set `H=.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`.
   Run `"$H" click --run-id "$RUN_ID" --role button --name "Chat History"`, then
   `"$H" click --run-id "$RUN_ID" --role switch --name "Agent Starts New Chats"` and
@@ -41,6 +44,7 @@ Preconditions:
 
 ## Gotchas
 
+- The `background-turn` seed never ends. `rust/app/src/bot/tests/teams.rs` covers how the row clears when a turn ends or fails, and `tests/direct.rs` when it's stopped.
 - Use disposable fixtures only for deletion. The Chromium bridge models selection and counts. Rust tests verify storage, retrieval and automatic rotation.
 
 - The sidebar hides automatically at viewports `<= 581px`; use `button.picker` in compact widths instead of `nav button.bot`.

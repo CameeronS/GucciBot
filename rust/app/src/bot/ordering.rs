@@ -8,7 +8,7 @@ use futures_util::{
 };
 use guccibot_core::{
     Error, Result,
-    brain::{Brain, Ending, Heard, Input, Kind, NOT_FOR_ME, Outcome},
+    brain::{Brain, Ending, Event, Heard, Input, Kind, NOT_FOR_ME, Outcome},
     deletion::Deletion,
     orders::Order,
     overview::Contact,
@@ -18,6 +18,7 @@ use guccibot_core::{
     voices,
 };
 use jiff::Timestamp;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
 use crate::view::{Attention, Phase};
@@ -451,24 +452,9 @@ impl Bots {
                 this.notice(&sender.id, Attention::Message);
                 this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer });
             }
-            this.show_latest(&receiver.id).await;
             this.look_again();
             this.speak_up_when_quiet();
         });
-    }
-
-    /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
-    pub(super) async fn show_latest(&self, bot: &str) {
-        let is_idle = || matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
-        let is_here = || self.now().current() == bot && is_idle();
-        let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
-        if let Some(brain) = brain
-            && let Some(now) = self.history(bot, &brain).await
-            && !now.is_empty()
-            && is_here()
-        {
-            self.change().view.show_lines(bot, now);
-        }
     }
 
     /// Has the speaker hear what another bot has been saying and doing. Only reads: the other bot isn't asked anything.
@@ -505,7 +491,10 @@ impl Bots {
         let roster = self.now().view.roster.clone();
         let others: Vec<_> = roster.bots().iter().filter(|bot| bot.id != receiver.id).collect();
         let team = roster.team_of(&receiver.id);
-        let receive = || other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images());
+        let receive = async |progress: UnboundedSender<Event>| {
+            let note = |event| _ = progress.send(event);
+            other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images(), note).await
+        };
         let received = self.one_at_a_time(&receiver.id, receive).await;
         self.remember_told_rules(&receiver.id, &other);
         let mut outcome = received?;
@@ -587,19 +576,18 @@ impl Bots {
             if questions.is_empty() {
                 break outcome.ending;
             }
-            let answers = join_all(questions.iter().map(async |(bot, message)| {
-                let answer = self.ask_another(message, receiver, &asking, bot, input).await;
-                self.show_latest(&bot.id).await;
-                (bot.name.clone(), answer)
-            }));
+            let answers =
+                join_all(questions.iter().map(async |(bot, message)| {
+                    (bot.name.clone(), self.ask_another(message, receiver, &asking, bot, input).await)
+                }));
             let answers = answers.await;
-            let hear = async || {
+            let hear = async |progress: UnboundedSender<Event>| {
                 // Its new conversation, here or on another computer, knows nothing of this.
                 let is_same = self.now().brains.get(&receiver.id).is_some_and(|brain| brain.is_same(&other));
                 if !is_same || self.restarts_of(&receiver.id) != before {
                     return Err(Error::new("It started a new conversation."));
                 }
-                other.hear_bots(&answers, &sender.name).await
+                other.hear_bots(&answers, &sender.name, |event| _ = progress.send(event)).await
             };
             let heard = self.one_at_a_time(&receiver.id, hear).await;
             self.remember_told_rules(&receiver.id, &other);
@@ -650,17 +638,20 @@ impl Bots {
 
     /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
     /// the first would wait for ever, as its thread goes straight on to the second.
-    pub(super) async fn one_at_a_time(&self, bot: &str, hear: impl AsyncFn() -> Result<Outcome>) -> Result<Outcome> {
+    pub(super) async fn one_at_a_time(
+        &self, bot: &str, hear: impl AsyncFn(UnboundedSender<Event>) -> Result<Outcome>,
+    ) -> Result<Outcome> {
         let turn = self.state.borrow_mut().hearing.entry(bot.into()).or_default().clone();
         let held = turn.lock().await;
         self.changed.notify_one();
-        let outcome = match hear().await {
+        let work = async |progress: UnboundedSender<Event>| match hear(progress.clone()).await {
             Err(Error::SignedOut) => {
                 self.sign_out();
-                hear().await
+                hear(progress).await
             }
             outcome => outcome,
         };
+        let outcome = self.show_progress(bot, work).await;
         drop(held);
         self.changed.notify_one();
         outcome

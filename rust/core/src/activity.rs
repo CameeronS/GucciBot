@@ -58,7 +58,7 @@ pub(crate) fn merge(steps: &mut Vec<Step>, incoming: impl IntoIterator<Item = St
     changed
 }
 
-pub(crate) fn finish(steps: &mut [Step], stopped: bool) -> bool {
+pub fn finish(steps: &mut [Step], stopped: bool) -> bool {
     let mut changed = false;
     for step in steps.iter_mut().filter(|s| s.status == Status::Running) {
         step.status = if stopped { Status::Stopped } else { Status::Unknown };

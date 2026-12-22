@@ -244,7 +244,9 @@ Open **Activity** to see a turn's tool calls and outcomes. **Unknown** means the
 
 **Queue** keeps a message for the next turn. **Send now** appears only while the provider can accept that draft.
 **Stop** preserves the visible reply and pauses the queue. The chat animation runs only while the bot works.
-The sidebar shows the current step separately.
+The sidebar and the chat read the same `turn` and `step` of a bot, so they always agree. That includes turns the chat
+didn't start: a message from another bot, news from a thread, and a turn the user left by opening another chat or
+restarting GucciBot. `app/src/bot/progress.rs` follows those and puts their steps in the chat.
 
 The timeline stores run and step identifiers, a tool category, and a status. It excludes reasoning, tool names,
 arguments, output, and error details. An approval card still shows the action the user needs to review.
