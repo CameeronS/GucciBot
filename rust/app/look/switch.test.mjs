@@ -463,6 +463,12 @@ function drive(steps) {
       const press = (key) => !field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
       const selected = () => document.getElementById(field.getAttribute("aria-activedescendant"))?.querySelector("strong").textContent;
       const options = () => [...document.querySelectorAll("#skills strong")].map((row) => row.textContent);
+      if (steps[0] === "mention") {
+        type("Hey @Pot");
+        await wait("#tags");
+        await settle();
+        return [...document.querySelectorAll("#tags strong")].map((row) => row.textContent);
+      }
       if (steps[0] === "chips") {
         type("/poteto-mode @Chef check");
         (await wait('button[aria-label="Remove @Chef"]')).click();
@@ -1159,6 +1165,10 @@ test("the right profile panel toggles both bot-owned and shared skills without l
   assert.deepEqual(privateOnly, ["/style"]);
   assert.deepEqual(enabled, ["/poteto-mode", "/style"]);
   assert.equal(profile, true);
+});
+
+test("Potato's own chat offers @Potato", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["mention"] }), ["Potato"]);
 });
 
 test("the command palette switches bots once without changing the draft", { skip }, async () => {
