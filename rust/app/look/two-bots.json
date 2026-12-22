@@ -227,6 +227,8 @@
   "appIcon": { "color": 0 },
   "agents": {
     "runner": "t3Code",
+    "isUndecided": false,
+    "hasT3Code": true,
     "switchBlocked": false,
     "found": null,
     "problem": null,

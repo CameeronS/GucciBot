@@ -203,24 +203,26 @@ const General = ({ view, version, speech }) => html`
     </${Section}>
     ${view.agents && html`
       <${Section} icon="monitor">
-        <${Choice} label="Run bots with" value=${view.agents.runner} shown=${runners[view.agents.runner]}
+        <${Choice} label="Run bots with" value=${view.agents.isUndecided ? "" : view.agents.runner}
+          shown=${view.agents.isUndecided ? "Choose…" : runners[view.agents.runner]}
           disabled=${view.phase.is === "loading"} onChange=${(runner) => act("runWith", { runner })}>
+          ${view.agents.isUndecided && html`<option value="" disabled>Choose…</option>`}
           ${Object.entries(runners).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
         </${Choice}>
         ${view.agents.switchBlocked && html`<div class="row about" role="alert">A bot is still busy. Let it finish or stop it, then choose the runner again.</div>`}
-        ${isDirect(view) && html`<${Direct} agents=${view.agents} />`}
+        ${isDirect(view) && html`<${Direct} agents=${view.agents} isConnected=${view.isConnected} />`}
         <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
           onChange=${(computer) => act("chooseComputer", { computer })} />
       </${Section}>`}
     <${Section} icon="plug">
-      <${Row} label="T3 Code direct connection">${view.isConnected
+      <${Row} label="T3 Code">${view.isConnected
         ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
         : html`<button class="push" disabled=${!view.isUsable || view.isConnecting} onClick=${() => act("connect")}>${view.isConnecting ? "Waiting…" : "Connect…"}</button>`}</${Row}>
       ${view.isConnecting ? html`
         <div class="row about"><span>Run this command in Terminal. Paste the code in the browser and choose <b>Full access</b>.</span></div>
         <div class="row command"><code class="selectable">${codeCommand}</code><${CopyButton} text=${codeCommand} /></div>`
-        : !view.isConnected && html`<div class="row about">${isDirect(view)
-          ? "Connect so your bots can see and start\u00a0threads."
+        : !view.isConnected && html`<div class="row about">${isDirect(view) || view.agents?.isUndecided
+          ? "Optional. Connect so your bots can start, follow and answer\u00a0threads."
           : "Connect for image attachments, faster replies and access to linked\u00a0machines."}</div>`}
     </${Section}>
     <${Environments} view=${view} />
@@ -380,13 +382,20 @@ function Environments({ view }) {
 }
 
 /** The agent that was found, or why there's none. */
-const Direct = ({ agents }) => html`
+const Direct = ({ agents, isConnected }) => {
+  const about = [
+    agents.runner === "antigravity" && "Gemini runs through Antigravity\u00a0ACP.",
+    !isConnected && "To let bots start threads, connect T3\u00a0Code.",
+    agents.runner === "codex" && "Codex runs commands through\u00a0GucciBot.",
+  ].filter(Boolean).join(" ");
+  return html`
   ${agents.problem ? html`
     <div class="row trouble" role="alert"><span>${agents.problem}</span><button class="push" onClick=${() => act("checkAgents")}>Try again</button></div>`
     : html`<${Row} label="Agent">${agents.found
       ? html`<span class="connected selectable"><${Icon} name="done" size=${13} />${agents.found}</span>`
       : html`<span class="value" role="status">Looking for ${runners[agents.runner]}…</span>`}</${Row}>`}
-  <div class="row about">${agents.runner === "antigravity" && "Gemini runs through Antigravity ACP. "}Threads that bots start still run in T3\u00a0Code.${agents.runner === "codex" && " Codex runs commands through GucciBot."}</div>`;
+  ${about && html`<div class="row about">${about}</div>`}`;
+};
 
 /** Editing a new key is opt-in. The saved key is never read back into a form. */
 function ElevenLabs({ status, ready }) {
