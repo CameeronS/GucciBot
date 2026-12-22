@@ -8,6 +8,7 @@ Plugins is one page for everything outside GucciBot that bots can use: T3 Code, 
 - `plugins-connect` walks through each plugin's steps to a success step that says who it's connected as and what to try.
 - `plugins-error` shows what went wrong on the step that can fix it, and recovers from there.
 - `plugins-wait` keeps a sign-in going when its dialog is closed: the card shows it, with `Cancel` and `Show steps`.
+- `plugins-halfway` comes back to the same step after closing the steps, with the Outlook ID or voice, but never a token or key.
 - `plugins-reconnect` signs in again from a broken card without asking for a file, ID or token it still has.
 - `plugins-manage` shows the account, access per bot, options, new-mail watches and linked computers.
 - `plugins-disconnect` asks first, and says what stops and what stays.
@@ -33,7 +34,7 @@ Preconditions:
 - **Have Microsoft refuse once.** Run `"$H" next --run-id "$RUN_ID" --ends refuse`, `"$H" click --run-id "$RUN_ID" --role button --name "Sign in with Microsoft"` and `"$H" wait --run-id "$RUN_ID" --selector "dialog .trouble-note"`. The error is on `Step 3 of 4`.
 - **Connect.** Click `Sign in with Microsoft` again and run `"$H" wait --run-id "$RUN_ID" --selector "dialog .finish"`. It says `Outlook is connected`, the address and something to try. `state` shows `outlook.account.is: "connected"`.
 - **Manage and disconnect.** Run `"$H" click --run-id "$RUN_ID" --role button --name "Manage"`, `"$H" click --run-id "$RUN_ID" --selector '.plugin-bot [aria-label="Chef"]'` and `"$H" click --run-id "$RUN_ID" --role button --name "Disconnect…"`. The question says what stops and what stays. Run `"$H" click --run-id "$RUN_ID" --selector "dialog .danger"`. `state` shows `letBotUseMail` and `disconnectMail`.
-- **Close while waiting.** Run `"$H" next --run-id "$RUN_ID" --ends hold`, connect Gmail with `I have the client file` and `Choose file…`, and click `Close`. The Gmail card says `Finish signing in with Google in your browser.` with `Cancel`.
+- **Close while waiting.** Run `"$H" next --run-id "$RUN_ID" --ends hold`, connect Gmail with `I have the client file` and `Choose file…`, and run `"$H" click --run-id "$RUN_ID" --selector 'dialog [aria-label="Close"]'`. The Gmail card says `Finish signing in with Google in your browser.` with `Cancel`.
 - **Reconnect (in `--scenario plugins-broken`).** Run `"$H" click --run-id "$RUN_ID" --role button --name "Reconnect Gmail"`. No dialog opens, and after about a second the card shows `you@example.com`.
 - **Capture proof.** Run `"$H" aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/plugins/after.aria.txt"`, `"$H" screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/plugins/after.png"` and `"$H" state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/plugins/state.json"`.
 
@@ -42,5 +43,6 @@ Preconditions:
 - `rust/app/look/plugins.mjs` stands in for Rust here and in `switch.test.mjs`. Google, Microsoft, Notion, T3 Code, ElevenLabs, the file picker and the vault aren't reached. Those need a native build, with its own stand-ins (`rust/app/src/stand_in.rs`).
 - `next` counts for one sign-in, link, send or add. `hold` waits until it's cancelled in the UI, `close` is the user closing the file picker, and `work` takes it back.
 - `actions.ndjson` has `(given)` for a token, secret, key or pairing code, never the value. Still use made-up ones.
-- With a dialog open, a `--role` locator also finds what's behind it. Use `dialog …` selectors where a name is on both.
+- With a dialog open, a `--role` locator also finds what's behind it. Use `dialog …` selectors where a name is on both. `Close` is also the window's own button.
+- What had the focus can go away with the click, such as `Disconnect`. The focus then goes to the page's heading, the dialog's title or the card in chat, never to `body`.
 - `Manage` is a page inside Plugins, so Escape closes all of it. `All plugins` goes back one step.
