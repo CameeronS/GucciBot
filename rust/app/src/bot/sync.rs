@@ -132,6 +132,7 @@ impl Bots {
                             online: peer.online,
                             last_seen: peer.last_seen,
                             latency_ms: None,
+                            trouble: None,
                         };
                         this.finish_link_environment(env);
                     }
@@ -177,6 +178,7 @@ impl Bots {
                 online: false,
                 last_seen: Timestamp::now().as_second(),
                 latency_ms: None,
+                trouble: None,
             };
             let started = Instant::now();
             match RemoteClient::new(env.clone()).info().await {

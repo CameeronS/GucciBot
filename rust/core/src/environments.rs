@@ -1,6 +1,9 @@
 //! Cross-machine environments, HMAC-SHA256 request authentication, pairing via Connect, and SSE event payloads.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    fmt,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -20,9 +23,28 @@ pub const HEADER_NONCE: &str = "X-Gucci-Nonce";
 pub const HEADER_SIG: &str = "X-Gucci-Sig";
 /// Maximum allowed clock skew in seconds when verifying signed requests.
 pub const MAX_CLOCK_SKEW_SECS: i64 = 300;
+/// How long another computer has for an answer. Without a limit, one that's asleep would keep the user waiting.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(15);
+
+const NOT_CONNECT: &str = "That address isn't a Connect server. Check it and try again.";
+
+/// Why a linked computer can't be used now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trouble {
+    Unreachable,
+    /// It's there, but doesn't accept the secret.
+    Refused,
+}
+
+impl From<&Error> for Trouble {
+    fn from(error: &Error) -> Self {
+        if matches!(error, Error::Refused(_)) { Self::Refused } else { Self::Unreachable }
+    }
+}
 
 /// Another of the user's machines, including the shared secret used to authenticate requests.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Environment {
     pub id: String,
@@ -37,6 +59,16 @@ pub struct Environment {
     pub last_seen: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u32>,
+    /// Only as of now, so it isn't saved.
+    #[serde(skip)]
+    pub trouble: Option<Trouble>,
+}
+
+/// Leaves out the secret.
+impl fmt::Debug for Environment {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.summary().fmt(f)
+    }
 }
 
 impl Environment {
@@ -50,6 +82,7 @@ impl Environment {
             online: self.online,
             last_seen: self.last_seen,
             latency_ms: self.latency_ms,
+            trouble: self.trouble,
         }
     }
 }
@@ -69,6 +102,9 @@ pub struct EnvironmentSummary {
     pub last_seen: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u32>,
+    /// None while it works, and until the app has looked.
+    #[serde(default)]
+    pub trouble: Option<Trouble>,
 }
 
 impl From<&Environment> for EnvironmentSummary {
@@ -79,15 +115,7 @@ impl From<&Environment> for EnvironmentSummary {
 
 impl From<Environment> for EnvironmentSummary {
     fn from(env: Environment) -> Self {
-        Self {
-            id: env.id,
-            name: env.name,
-            url: env.url,
-            runners: env.runners,
-            online: env.online,
-            last_seen: env.last_seen,
-            latency_ms: env.latency_ms,
-        }
+        env.summary()
     }
 }
 
@@ -197,10 +225,17 @@ pub struct SignedHeaders {
 }
 
 /// HMAC-SHA256 request signer and verifier for cross-machine requests.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Auth {
     env_id: String,
     secret: String,
+}
+
+/// Leaves out the secret.
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Auth").field("env_id", &self.env_id).finish_non_exhaustive()
+    }
 }
 
 impl Auth {
@@ -393,16 +428,7 @@ impl ConnectClient {
         let path = format!("/env/list?environmentId={encoded}");
         let url = format!("{}{path}", self.base_url);
         let builder = self.auth.apply(self.http.get(&url), "GET", &path, b"");
-        let response =
-            builder.send().await.map_err(|err| Error::Unreachable(format!("Couldn't reach the Connect directory: {err}")))?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(|err| Error::no_answer(format!("Couldn't read directory reply: {err}")))?;
-        if !status.is_success() {
-            return Err(connect_http_error(status.as_u16(), &bytes));
-        }
-        let list: PeerList =
-            serde_json::from_slice(&bytes).map_err(|err| Error::no_answer(format!("Couldn't read peer list: {err}")))?;
-        Ok(match list {
+        Ok(match read_reply::<PeerList>(builder).await? {
             PeerList::Wrapped(wrapped) => wrapped.peers,
             PeerList::Plain(peers) => peers,
         })
@@ -424,33 +450,43 @@ impl ConnectClient {
         if signed {
             builder = self.auth.apply(builder, "POST", path, &body);
         }
-        let response = builder
-            .body(body)
-            .send()
-            .await
-            .map_err(|err| Error::Unreachable(format!("Couldn't reach the Connect directory: {err}")))?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(|err| Error::no_answer(format!("Couldn't read directory reply: {err}")))?;
-        if !status.is_success() {
-            return Err(connect_http_error(status.as_u16(), &bytes));
-        }
-        serde_json::from_slice(&bytes).map_err(|err| Error::no_answer(format!("Couldn't read directory reply: {err}")))
+        read_reply(builder.body(body)).await
     }
 }
 
+async fn read_reply<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T> {
+    let unreachable = |error: reqwest::Error| {
+        // Its own words have the address in them.
+        Error::Unreachable(if error.is_builder() {
+            NOT_CONNECT.into()
+        } else {
+            "I couldn't reach the Connect server. Check its address and your internet connection, then try again.".into()
+        })
+    };
+    let response = request.timeout(PATIENCE).send().await.map_err(unreachable)?;
+    let status = response.status();
+    let bytes = response.bytes().await.map_err(unreachable)?;
+    if !status.is_success() {
+        return Err(connect_http_error(status.as_u16(), &bytes));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| Error::new(NOT_CONNECT))
+}
+
+/// Any other server can be behind the address, so what it says itself is only looked at, never shown.
 fn connect_http_error(status: u16, body: &[u8]) -> Error {
-    let text = String::from_utf8_lossy(body);
-    let message = serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|value| value.get("error").and_then(|err| err.as_str()).map(String::from))
-        .unwrap_or_else(|| text.trim().to_string());
+    let said = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let said = said.as_ref().and_then(|said| said["error"].as_str()).unwrap_or_default();
     match status {
-        401 | 403 => {
-            Error::new(if message.is_empty() { "Connect rejected the credentials for this computer.".into() } else { message })
+        400 if said.contains("with itself") => {
+            Error::new("That code is from this computer. Get one on the computer you want to link.")
         }
-        404 | 410 => Error::new(if message.is_empty() { "That pairing code is invalid or expired.".into() } else { message }),
-        502..=504 => Error::Unreachable("The Connect directory is temporarily unavailable.".into()),
-        _ => Error::new(if message.is_empty() { format!("Connect returned HTTP {status}.") } else { message }),
+        401 | 403 => Error::Refused("The Connect server doesn't know this computer any more. Pair it again.".into()),
+        404 | 410 if said.starts_with("Pairing") => {
+            Error::new("That code is wrong or has run out. Get a new one on the other computer.")
+        }
+        404 | 405 => Error::new(NOT_CONNECT),
+        502..=504 => Error::Unreachable("The Connect server isn't available right now. Try again in a moment.".into()),
+        _ => Error::new(format!("The Connect server couldn't do that (error {status}). Try again in a moment.")),
     }
 }
 

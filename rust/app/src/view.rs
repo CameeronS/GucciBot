@@ -1659,6 +1659,7 @@ mod tests {
             online: true,
             last_seen: 100,
             latency_ms: Some(12),
+            trouble: None,
         });
         view.pairing = Some(PairCode { code: "482913".into(), expires_at: 999 });
         let shown = json!(view);
