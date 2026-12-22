@@ -636,7 +636,7 @@ fn put(bar: &WebviewWindow, to: Area) {
     let Area { x, y, .. } = to.kept_on(&screens);
     #[cfg(target_os = "macos")]
     let spot = tauri::LogicalPosition::new(x, y);
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     let spot = PhysicalPosition::new(x, y);
     _ = bar.set_position(spot);
 }
@@ -701,6 +701,8 @@ fn is_mouse_down() -> bool {
         // Either one, as the user may have swapped them.
         GetAsyncKeyState(VK_LBUTTON.into()) < 0 || GetAsyncKeyState(VK_RBUTTON.into()) < 0
     }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
 }
 
 #[cfg(test)]
