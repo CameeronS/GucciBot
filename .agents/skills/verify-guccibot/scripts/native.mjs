@@ -77,9 +77,7 @@ export async function open({ exe, folder, origin, models, port = 9417, seed = {}
   socket.addEventListener("close", () => {
     if (isClosing) return;
     console.log(`The app's page went away. The app ${app.exitCode == null && !app.signalCode ? "still runs" : `ended with ${app.exitCode ?? app.signalCode}`}. Its log:`);
-    console.log(readFileSync(join(folder, "roaming/GucciBot/logs/guccibot.log"), "utf8").split("
-").slice(-40).join("
-"));
+    console.log(readFileSync(join(folder, "roaming/GucciBot/logs/guccibot.log"), "utf8").split("\n").slice(-40).join("\n"));
     process.exit(2);
   });
   const js = async (expression) => {
