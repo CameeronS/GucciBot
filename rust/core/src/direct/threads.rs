@@ -842,8 +842,11 @@ impl Direct {
         }
     }
 
+    /// Whether a chat is in the middle of something. Rounds go on whatever runs the chats.
     pub fn busy(&self) -> bool {
-        self.lock().threads.values_mut().any(|t| !t.is_quiet() || !t.queue.is_empty() || t.awaits_leftover)
+        let mut state = self.lock();
+        let mut chats = state.threads.values_mut().filter(|thread| thread.task.is_none());
+        chats.any(|t| !t.is_quiet() || !t.queue.is_empty() || t.awaits_leftover)
     }
 
     /// Bot conversations still doing work, including ones the user has left. Rounds have their own status.

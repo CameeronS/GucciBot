@@ -16,7 +16,8 @@ export const openBarMenu = (what) => ask("open_bar_menu", { what });
 export const closeBar = () => ask("close_bar");
 /** Keeps the window wide enough for the list of bots. */
 export const showSidebar = (isShown) => ask("show_sidebar", { isShown });
-export const roundSkills = async () => tauri ? ask("round_skills") : window.demo?.skills ?? [];
+/** The skills with this `runner` by name, or else with what runs the chats. */
+export const roundSkills = async (runner) => tauri ? ask("round_skills", { runner }) : window.demo?.skills ?? [];
 export const skillConnections = async (bot) => tauri ? ask("skill_connections", { bot })
   : window.demo?.connections ?? { private: [], owned: [], enabled: [] };
 export const botNotes = async (bot) => tauri ? ask("bot_notes", { bot }) : window.demo?.notes ?? [];

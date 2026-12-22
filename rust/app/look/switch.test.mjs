@@ -439,7 +439,9 @@ function drive(steps, activity) {
         rows[0].querySelector("button").click();
         rows[1].querySelector("summary").click();
         await settle();
-        return { initial, text: panel.innerText };
+        const card = panel.closest(".round-card");
+        const enabled = [...card.querySelectorAll('[role="switch"], .round-tools button')].every((control) => !control.disabled);
+        return { initial, text: panel.innerText, enabled, warning: card.querySelector(".round-error")?.innerText ?? null };
       }
       const toggle = await wait(".round-toggle input");
       const cadence = document.querySelector(".round-interval small").innerText;
@@ -1065,6 +1067,11 @@ test("Gemini appears in Settings and names Antigravity on scheduled tasks", { sk
   assert.doesNotMatch(editor, /Advanced settings|Starting folder/);
 });
 
+test("a task can be scheduled on a local runner while T3 Code runs the chats", { skip }, async () => {
+  const editor = await run({ open: "roundAdd", runner: "t3Code", steps: [] });
+  assert.match(editor, /Run with\s+Choose what runs this task\s+Claude Code\s+Codex\s+Antigravity/);
+});
+
 test("Rules shows Round reports and can set or clear a bot override", { skip }, async () => {
   const { actions, history } = await run({ open: { permissions: "rules" }, width: 400 });
   assert.match(history, /2026.*Check disk.*Space available/s);
@@ -1097,6 +1104,13 @@ test("editing a Round toggles separate thread and preserves existing access and 
     cadence: "Sunday at 9:00 AM", overflow: false, consent: "Codex", runIn: "thread", vault: "feed",
     access: { computer: "neverAllow", folder: null, publish: false, skipApproval: false, mode: "bot", webSearch: true, allowSubagents: false, resume: false, retries: 0 },
   });
+});
+
+test("a Round keeps its own runner while the chats use another", { skip }, async () => {
+  const { enabled, warning } = await run({ open: { permissions: "rounds" }, steps: ["changedRunner"] });
+  assert.deepEqual({ enabled, warning }, { enabled: true, warning: null });
+  const edited = await run({ open: { permissions: "roundEdit" }, steps: ["changedRunner"], width: 400 });
+  assert.deepEqual([edited.consent, edited.access.webSearch, edited.overflow], ["Codex", true, false]);
 });
 
 test("Settings offers all command modes and sends the selected default", { skip }, async () => {

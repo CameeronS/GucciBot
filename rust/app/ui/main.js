@@ -212,7 +212,7 @@ function Main({ view: now, open }) {
         ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
         ${active && !appSettings && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
         ${active && html`<${Settings} key=${bot.id} view=${now} chat=${view} bot=${bot} page=${active} setPage=${show}
-          suspended=${temporaryPage && panel} onCover=${setTemporaryPage} speech=${speech} open=${open} onClose=${closePanel} />`}
+          suspended=${temporaryPage && panel} speech=${speech} open=${open} onClose=${closePanel} />`}
       </main>
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
       ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}

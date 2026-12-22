@@ -18,7 +18,7 @@ use guccibot_core::{
     brain_model::BrainModel,
     client::T3Client,
     direct::{
-        Agent, RUN_WITH_SECRETS, Request,
+        Agent, Found, RUN_WITH_SECRETS, Request,
         antigravity::Antigravity,
         claude::Claude,
         codex::Codex,
@@ -99,6 +99,11 @@ impl Parked {
     pub(super) fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
         let Conversation { thread, home, .. } = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?;
         Some(ThreadRef { id: thread.clone()?, environment: home.clone() })
+    }
+
+    /// The model the user chose for the bot with a runner that isn't in use.
+    fn model(&self, runner: Runner, bot: &str) -> Option<&str> {
+        self.conversations.get(&runner)?.bots.get(bot)?.model.as_deref()
     }
 
     /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
@@ -280,26 +285,43 @@ impl Bots {
             (agents.found, agents.problem) = (None, None);
         }
         let runner = self.now().view.agents.runner;
-        let look = async {
-            let path = search_path().await;
-            let agent: Arc<dyn Agent> = match runner {
-                Runner::Antigravity => Arc::new(Antigravity::new(self.setup.antigravity.clone(), path)?),
-                Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone(), path)?),
-                Runner::Claude => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
-                Runner::T3Code => unreachable!("T3 Code connects separately"),
-            };
-            let found = agent.check().await?;
-            Ok((agent, found))
-        };
-        let (agent, found) = look.await.inspect_err(|error: &Error| {
+        let found = self.reach(runner).await.inspect_err(|error| {
             self.change().view.agents.problem = Some(error.to_string());
         })?;
         self.change().view.agents.found = Some(found.name);
+        Ok(found.models)
+    }
+
+    /// Finds this agent and has it run the conversations that began with it.
+    async fn reach(&self, runner: Runner) -> Result<Found> {
+        let path = search_path().await;
+        let agent: Arc<dyn Agent> = match runner {
+            Runner::Antigravity => Arc::new(Antigravity::new(self.setup.antigravity.clone(), path)?),
+            Runner::Codex => Arc::new(Codex::new(self.setup.codex.clone(), path)?),
+            Runner::Claude => Arc::new(Claude::new(self.setup.claude.clone(), path)?),
+            Runner::T3Code => unreachable!("T3 Code connects separately"),
+        };
+        let found = agent.check().await?;
         let known = self.now().direct.clone();
         if let Some(direct) = known {
             direct.use_agent(agent);
         }
-        Ok(found.models)
+        Ok(found)
+    }
+
+    /// The bot's model with this runner, which the chats needn't use now.
+    pub(super) async fn model_with(&self, runner: Runner, bot: &str) -> Result<BrainModel> {
+        let is_in_use = |state: &State| state.view.agents.runner == runner && state.view.is_usable();
+        let known = Some(self.now()).filter(|state| is_in_use(state)).map(|state| state.models.clone());
+        let models = match known {
+            Some(models) => models,
+            None => self.reach(runner).await?.models,
+        };
+        let state = self.now();
+        let profile = state.view.roster.get(bot).ok_or_else(|| Error::new("Bot unavailable."))?;
+        let chosen = if state.view.agents.runner == runner { profile.model.as_deref() } else { state.parked.model(runner, bot) };
+        State::model_among(&models, chosen, profile.reasoning.as_deref())
+            .ok_or_else(|| Error::new(format!("{} has no models to run this with.", runner.name())))
     }
 
     async fn show_approvals(&self, direct: Arc<Direct>) {

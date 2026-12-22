@@ -48,8 +48,7 @@ impl Bots {
             return;
         }
         if matches!(new.source, Source::Task(_)) {
-            let Some((runner, threads, vault, mut access)) = consent.filter(|(runner, ..)| self.task_runner() == Some(*runner))
-            else {
+            let Some((runner, threads, vault, mut access)) = consent.filter(|(runner, ..)| task::is_runner(runner)) else {
                 self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
                 return;
             };

@@ -1004,6 +1004,8 @@ async fn round_skills_follow_the_selected_runner_and_use_the_same_file_as_the_ta
             {"name": "shared", "description": "Shared skill"}
         ])
     );
+    let claude = json!(world.bot().skills_with("Claude Code".into()).await);
+    assert_eq!(claude[0], json!({"name": "check", "description": "Check: the files."}), "for a round on another runner");
 }
 
 #[tokio::test(flavor = "multi_thread")]

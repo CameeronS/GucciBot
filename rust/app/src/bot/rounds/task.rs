@@ -10,6 +10,7 @@ use crate::bot::State;
 use crate::view::Attention;
 
 pub(super) const CHOOSE_RUNNER: &str = "Choose Claude Code, Codex or Gemini (Antigravity) in Settings to run tasks.";
+pub(super) const EDIT_RUNNER: &str = "Edit the round to choose what runs it.";
 const INTERRUPTED: &str = "Interrupted. Check what changed before resuming.";
 
 #[cfg(feature = "direct")]
@@ -35,7 +36,16 @@ fn reporting(round: &Round, scheduled: bool) -> String {
     prompt
 }
 
+/// Whether rounds can run with this, whatever runs the chats.
+pub(super) fn is_runner(_name: &str) -> bool {
+    #[cfg(feature = "direct")]
+    return crate::view::Runner::local(_name).is_some();
+    #[cfg(not(feature = "direct"))]
+    false
+}
+
 impl State {
+    /// What runs the chats, if it can run rounds too. New rounds asked for in chat get it.
     pub(in crate::bot) fn task_runner(&self) -> Option<&'static str> {
         #[cfg(feature = "direct")]
         if self.is_direct() {
@@ -70,7 +80,7 @@ impl Bots {
         }
         let Some((name, loosely)) = crate::bot::skills::command(task) else { return Ok(None) };
         let state = self.now();
-        let mut found = self.shelf(&state, id).find(&name, loosely)?;
+        let mut found = self.shelf(&state, id, round.runner.as_deref()).find(&name, loosely)?;
         if found.is_none()
             && project
             && !loosely
@@ -244,16 +254,13 @@ impl Bots {
         };
         use std::time::{Duration, Instant};
 
-        let Some(runner) = self.task_runner() else { return Err(CHOOSE_RUNNER.into()) };
-        if round.runner.as_deref() != Some(runner) {
-            return Err("The runner changed. Review and save the task before resuming.".into());
-        }
-        let (bot, model, direct) = {
+        let runner = round.runner.as_deref().and_then(crate::view::Runner::local).ok_or(EDIT_RUNNER)?;
+        let (bot, direct) = {
             let state = self.now();
             let bot = state.view.roster.get(id).ok_or("Bot unavailable.")?;
-            let model = state.model_for(bot).filter(|_| state.view.is_usable()).ok_or("The bot isn’t ready.")?;
-            (bot.clone(), model.clone(), state.direct.clone().ok_or(CHOOSE_RUNNER)?)
+            (bot.clone(), state.direct.clone().ok_or("The bot isn’t ready.")?)
         };
+        let model = self.model_with(runner, id).await.map_err(|error| error.to_string())?;
         let Source::Task(task) = &round.source else { unreachable!() };
         let folder = self.setup.folder(id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|e| e.to_string())?;
@@ -319,7 +326,6 @@ impl Bots {
         let (mut left, mut before) = (self.setup.second * 1800, Instant::now());
         loop {
             if !self.owns(id)
-                || self.task_runner() != Some(runner)
                 || skill.as_ref().is_some_and(|skill| !self.now().can_use_skill(id, &skill.name))
                 || !self
                     .now()

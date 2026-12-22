@@ -119,7 +119,7 @@ function CopyButton({ text }) {
   </button>`;
 }
 
-export function Settings({ view, chat, bot, page, setPage, suspended, onCover, speech, open, onClose }) {
+export function Settings({ view, chat, bot, page, setPage, suspended, speech, open, onClose }) {
   const version = useVersion(), heading = useRef(), pane = useRef();
   const [rule, setRule] = useState("");
   const app = page === "settings";
@@ -157,7 +157,7 @@ export function Settings({ view, chat, bot, page, setPage, suspended, onCover, s
       ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}
         suspended=${page !== "rules"} text=${rule} setText=${setRule} />`}
       ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${chat} bot=${bot} open=${open}
-        suspended=${page !== "rounds"} onSettings=${() => onCover("settings")} onClose=${onClose} />`}
+        suspended=${page !== "rounds"} onClose=${onClose} />`}
     </aside>`;
 }
 

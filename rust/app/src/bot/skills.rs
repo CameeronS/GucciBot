@@ -127,21 +127,19 @@ impl Source<'_> {
 pub(super) struct Shelf {
     bot: String,
     on_team: bool,
-    runner: Option<&'static str>,
+    runner: Option<String>,
     library: Library,
     home: PathBuf,
     folder: PathBuf,
 }
 
 impl Shelf {
-    pub fn new(
-        bot: String, on_team: bool, runner: Option<&'static str>, library: Library, home: PathBuf, folder: PathBuf,
-    ) -> Self {
-        Self { bot, on_team, runner, library, home, folder }
+    pub fn new(bot: String, on_team: bool, runner: Option<&str>, library: Library, home: PathBuf, folder: PathBuf) -> Self {
+        Self { bot, on_team, runner: runner.map(str::to_owned), library, home, folder }
     }
 
     fn inventory(&self) -> BTreeMap<String, Source<'_>> {
-        let roots = self.runner.into_iter().flat_map(|runner| skill_roots(&self.home, &self.folder, runner));
+        let roots = self.runner.iter().flat_map(|runner| skill_roots(&self.home, &self.folder, runner));
         self.library.inventory(roots)
     }
 
@@ -205,7 +203,7 @@ impl Shelf {
             Source::Saved(_) => format!("\n\nUse the /{name} skill:\n{body}"),
             Source::Installed(file) => format!("\n\nUse the skill in {}:\n{body}", file.display()),
         };
-        let note = if self.runner == Some("Codex") { MANAGED_SHELL } else { "" };
+        let note = if self.runner.as_deref() == Some("Codex") { MANAGED_SHELL } else { "" };
         Ok(Skill { name: name.into(), text: format!("{note}{text}") })
     }
 }
@@ -253,12 +251,23 @@ impl Bot {
         let (send, receive) = tokio::sync::oneshot::channel();
         self.run(move |bots| {
             let state = bots.now();
-            _ = send.send((state.current() == bot).then(|| bots.shelf(&state, &bot)));
+            _ = send.send((state.current() == bot).then(|| bots.shelf(&state, &bot, state.task_runner())));
         });
         let Some(shelf) = receive.await.ok().flatten() else {
             return Err("The selected bot changed.".into());
         };
         Ok(elsewhere(move || shelf.connections()).await)
+    }
+
+    /// What a round of the current bot can use with this runner.
+    pub(crate) async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.run(move |bots| {
+            let state = bots.now();
+            _ = send.send(bots.shelf(&state, state.current(), Some(&runner)));
+        });
+        let Ok(shelf) = receive.await else { return vec![] };
+        elsewhere(move || shelf.connections()).await.usable()
     }
 
     pub(crate) async fn round_skills(&self) -> Vec<RoundSkill> {
@@ -290,7 +299,11 @@ impl Bot {
                 let state = bots.now();
                 state.current() == bot
                     && state.skills.skill_access(&bot, &name, state.on_team(&bot)) != Access::Unavailable
-                    && bots.shelf(&state, &bot).inventory().get(&name).is_some_and(|source| source.body(&name).is_ok())
+                    && bots
+                        .shelf(&state, &bot, state.task_runner())
+                        .inventory()
+                        .get(&name)
+                        .is_some_and(|source| source.body(&name).is_ok())
             };
             _ = send.send(if available {
                 bots.change_skills(|skills| {
@@ -316,15 +329,8 @@ impl Bots {
         })
     }
 
-    pub(super) fn shelf(&self, state: &State, id: &str) -> Shelf {
-        Shelf::new(
-            id.into(),
-            state.on_team(id),
-            state.task_runner(),
-            state.skills.clone(),
-            self.setup.home.clone(),
-            self.setup.folder(id),
-        )
+    pub(super) fn shelf(&self, state: &State, id: &str, runner: Option<&str>) -> Shelf {
+        Shelf::new(id.into(), state.on_team(id), runner, state.skills.clone(), self.setup.home.clone(), self.setup.folder(id))
     }
 
     fn check_name(&self, speaker: &str, name: &str) -> Result<bool, String> {
@@ -414,7 +420,7 @@ impl Bots {
 
     pub(super) fn chat_skill(&self, state: &State, text: &str) -> Result<Option<String>, Error> {
         let Some((name, loosely)) = command(text) else { return Ok(None) };
-        let found = self.shelf(state, state.current()).find(&name, loosely).map_err(Error::new)?;
+        let found = self.shelf(state, state.current(), state.task_runner()).find(&name, loosely).map_err(Error::new)?;
         Ok(found.map(|skill| skill.text))
     }
 }
