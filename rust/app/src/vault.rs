@@ -397,7 +397,7 @@ pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName,
     answered.await
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 use store as long;
 
 /// Credential Manager keeps less in one item than Microsoft's tokens can need, so a longer secret goes in several. The
