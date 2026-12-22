@@ -161,6 +161,7 @@ Dispatches a real Act payload to either the Chromium IPC bridge or a --native de
   next: `Usage: control-guccibot.mjs next --run-id <id> --ends <fail|decline|refuse|hold|close|work>
 Chooses how the next sign-in, link, send or add ends, once. Without it they work after about a second.
   fail     It takes too long, or the other side can't be reached
+  decline  The user says no in the browser
   refuse   The other side says no
   hold     It keeps waiting until it's cancelled in the UI
   close    The user closes the choice of a file (Gmail only)
