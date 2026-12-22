@@ -318,6 +318,7 @@ pub fn heed_quitting(app: &AppHandle) {
     extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
         let sender = sender();
         if let Some(app) = APP.get()
+            && !crate::windows::is_in_background()
             && sender.and_then(program).is_some_and(|(name, _)| name == "Dock")
         {
             // Once macOS has its answer.
