@@ -67,9 +67,11 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 17px;
   color: var(--danger); background: color-mix(in oklab, var(--danger) 8%, transparent); overflow-wrap: anywhere;
 }
-.trouble-note > .icon { align-self: flex-start; margin-top: 1px; }
-.trouble-note > span { flex: 1 1 180px; min-width: 0; }
+.trouble-note > span { flex: 1 1 180px; min-width: 0; display: flex; gap: 10px; }
+.trouble-note > span > .icon { margin-top: 1px; }
+.trouble-note > span > span { min-width: 0; }
 .settings .trouble-note { margin: 2px 0 14px; }
+.settings .trouble-note + .row:not(.about) { border-top: 1px solid var(--rule); }
 .settings .trouble-note .link.danger { margin: 0; }
 
 .settings .env-row + .row.about { margin-top: 0; padding-top: 3px; }
@@ -184,6 +186,6 @@ dialog.onboarding { width: min(468px, 100vw - 16px); }
   .option:has(:checked) { outline: 2px solid Highlight; }
   .option [type="radio"] { appearance: auto; }
   .option [type="radio"]::before { display: none; }
-  .plugin-tile, .plugin-card { border: 1px solid; }
+  .plugin-tile, .plugin-card, .plugins .push, dialog.onboarding, .onboarding .push { border: 1px solid; }
   .onboard-track [data-past] { forced-color-adjust: none; background: Highlight; }
 }

@@ -265,7 +265,7 @@ function Profile({ view, bot, plugins, onClose }) {
   const { speech } = plugins.app, voiceLabel = speech?.enabled ? "Local voice" : "Voice";
   const environments = view.environments ?? [];
   const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
-  const homeShown = !bot.home ? "This machine" : (homeEnv?.name ?? bot.home);
+  const homeShown = !bot.home ? "This computer" : (homeEnv?.name ?? bot.home);
   return html`<fieldset disabled=${!view.isUsable}>
     <div class="settings-column">
       <${Section} icon="robot">
@@ -312,7 +312,7 @@ function Profile({ view, bot, plugins, onClose }) {
         <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
         <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
           onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
-          <option value="">This machine</option>
+          <option value="">This computer</option>
           ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
           ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
         </${Choice}>

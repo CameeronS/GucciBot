@@ -14,7 +14,7 @@ const accesses = [
 const inBrowser = "Finish signing in with Notion in your browser.";
 
 /** What Rust said last, and the changes that aren't done yet. It outlives the pages, so closing one loses nothing. */
-const known = { list: null, trouble: "", changes: new Map(), failed: new Map(), turn: 0 }, watchers = new Set();
+const known = { list: null, trouble: "", changes: new Map(), failed: new Map(), came: null, turn: 0 }, watchers = new Set();
 const tell = () => watchers.forEach((look) => look({}));
 const words = (reason, otherwise) => (typeof reason === "string" ? reason : otherwise);
 
@@ -39,6 +39,7 @@ async function change(bot, mode, token = null) {
   try {
     const now = await notionConnect(bot, mode, token);
     known.turn++;
+    if (mode !== "off") known.came = now;
     known.list = [...(known.list ?? []).filter((it) => it.bot !== bot), now];
     return now;
   } catch (reason) {
@@ -94,9 +95,15 @@ function status({ view, notion }) {
 function Setup({ app, options, onClose, onManage }) {
   const { bots, current } = app.view, asksBot = !options.bot && bots.length > 1;
   const [bot, setBot] = useState(options.bot ?? (bots.find((it) => it.id === current) ?? bots[0]).id);
-  const [mode, setMode] = useState(options.mode ?? "selected"), [hasToken, setHasToken] = useState(false), [error, setError] = useState(""), [now, setNow] = useState(null);
+  const [mode, setMode] = useState(options.mode ?? "selected"), [hasToken, setHasToken] = useState(false), [error, setError] = useState("");
   const token = useRef(), chosen = bots.find((it) => it.id === bot), isWhole = mode === "whole";
   const [at, go] = useState(options.mode && !asksBot ? 1 : 0), isBusy = app.notion.changes.has(bot);
+  // It can have begun before these steps were open, so what came of it is in what's known.
+  const [before] = useState(app.notion.came), now = app.notion.came !== before && app.notion.came.bot === bot && app.notion.came, wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !isBusy) setError(app.notion.failed.get(bot) ?? "");
+    wasBusy.current = isBusy;
+  }, [isBusy]);
   const connect = async () => {
     const value = isWhole ? null : token.current.value.trim();
     // It goes from the field to Rust and nowhere else.
@@ -104,7 +111,7 @@ function Setup({ app, options, onClose, onManage }) {
     setHasToken(false);
     setError("");
     try {
-      setNow(await change(bot, mode, value));
+      await change(bot, mode, value);
     } catch (why) {
       if (why !== "Cancelled.") setError(why);
     }
@@ -149,7 +156,7 @@ function BotRow({ bot, now, isBusy, onSetup }) {
   return html`<div class="row plugin-bot" role="group" aria-label=${bot.name}>
       <${Face} bot=${bot} size=${28} still />
       <span>${bot.name}<small class=${isOn ? "is-on" : null} aria-live="polite">${isOn ? html`<${Icon} name="check" size=${10} line=${2.4} />${modes[access]}${workspace && html` · <${Shown} text=${workspace} />`}`
-        : is === "connecting" ? now.mode === "whole" ? inBrowser : "Checking the token…" : is === "leaving" ? "Disconnecting…" : is === "loading" ? "Checking…" : is === "broken" ? modes[access] ?? "Not connected" : "Off"}</small></span>
+        : is === "connecting" ? now.mode === "whole" ? inBrowser : "Checking the token…" : is === "leaving" ? "Disconnecting…" : is === "loading" ? "Checking…" : is === "broken" ? modes[access] ?? (access === "unknown" ? "Unknown" : "Not connected") : "Off"}</small></span>
       ${is === "connecting" && now.mode === "whole" ? html`<button class="push" onClick=${notionCancel}>Cancel</button>`
         : isOn ? html`<button class="link" disabled=${isBusy} onClick=${() => setup()}>Change…</button><button class="link danger" disabled=${isBusy} onClick=${() => setAsking("Disconnect")}>Disconnect…</button>`
         : is === "off" && html`<button class="push" disabled=${isBusy} onClick=${() => setup()}>Connect…</button>`}

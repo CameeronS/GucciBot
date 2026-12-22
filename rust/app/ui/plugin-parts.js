@@ -52,7 +52,7 @@ export const Command = ({ text }) => html`<div class="command"><code class="sele
 
 /** What went wrong, where the user can do something about it. */
 export const Trouble = ({ text, children }) => text ? html`
-  <div class="trouble-note" role="alert"><${Icon} name="warning" size=${12} /><span><${Shown} text=${text} /></span>${children}</div>` : null;
+  <div class="trouble-note" role="alert"><span><${Icon} name="warning" size=${12} /><span><${Shown} text=${text} /></span></span>${children}</div>` : null;
 
 /** One of a few, with what each one means. */
 export const Options = ({ label, options, value, disabled, onChange }) => html`
