@@ -668,6 +668,9 @@ changes what only a Mac builds; `main` runs the tests and clippy on one after ev
 "Checks passed" sums it up. The same runs on `main` after a merge and fills the build cache that pull requests start from.
 None of it builds the installer or `GucciBot.app`: after changing how those are made, run "Build" by hand on the branch.
 
+When GitHub has no Mac free, `scripts/check-mac.sh` runs the Mac checks on your own Mac, and `codemagic.yaml` runs them on
+Codemagic: see [Mac checks on Codemagic](../docs/codemagic.md).
+
 `.github/workflows/screenshots.yml` goes red when a pull request changes the screens and its description has no picture
 and no ticked "No visible change". It's a reminder: "Checks passed" doesn't include it.
 
