@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs build/GucciBot.app the way a release has it, into the folder given: GucciBot-mac.zip for the first install and
 # GucciBot.app.tar.gz for the updater. Unpacks both again to check them, and writes mac-app.json, which says which
-# commit and version they are, who signed them and their checksums.
+# commit and version they are, who signed them and their checksums. The folder only gets files that passed.
 #
 # With TEAM_ID, it fails unless that Apple team signed the app: the Keychain and the microphone permission go by it.
 set -euo pipefail
@@ -16,14 +16,14 @@ app=build/GucciBot.app
 version=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' rust/app/tauri.conf.json)
 
 rm -f "$out/GucciBot-mac.zip" "$out/GucciBot.app.tar.gz" "$out/mac-app.json"
-ditto -c -k --keepParent "$app" "$out/GucciBot-mac.zip"
-tar -czf "$out/GucciBot.app.tar.gz" -C build GucciBot.app
-
 unpacked=$(mktemp -d)
 trap 'rm -rf "$unpacked"' EXIT
-mkdir "$unpacked/zip" "$unpacked/tar"
-ditto -x -k "$out/GucciBot-mac.zip" "$unpacked/zip"
-tar -xzf "$out/GucciBot.app.tar.gz" -C "$unpacked/tar"
+packed=$unpacked/packed
+mkdir "$packed" "$unpacked/zip" "$unpacked/tar"
+ditto -c -k --keepParent "$app" "$packed/GucciBot-mac.zip"
+tar -czf "$packed/GucciBot.app.tar.gz" -C build GucciBot.app
+ditto -x -k "$packed/GucciBot-mac.zip" "$unpacked/zip"
+tar -xzf "$packed/GucciBot.app.tar.gz" -C "$unpacked/tar"
 for it in "$unpacked/zip/GucciBot.app" "$unpacked/tar/GucciBot.app"; do
   read_plist() { plutil -extract "$1" raw "$it/Contents/Info.plist"; }
   [ "$(read_plist CFBundleIdentifier)" = dev.guccibot.app ] || stop "the identifier is $(read_plist CFBundleIdentifier)."
@@ -38,8 +38,8 @@ for it in "$unpacked/zip/GucciBot.app" "$unpacked/tar/GucciBot.app"; do
   fi
 done
 
-sum() { shasum -a 256 "$out/$1" | cut -d' ' -f1; }
-cat >"$out/mac-app.json" <<JSON
+sum() { shasum -a 256 "$packed/$1" | cut -d' ' -f1; }
+cat >"$packed/mac-app.json" <<JSON
 {
   "commit": "$(git rev-parse HEAD)",
   "version": "$version",
@@ -50,4 +50,5 @@ cat >"$out/mac-app.json" <<JSON
   }
 }
 JSON
+mv "$packed"/* "$out/"
 cat "$out/mac-app.json"
