@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "core", "home", "node", "server"]
+members = ["app", "core", "home", "link", "node", "server"]
 
 # A small program matters more here than the last bit of speed.
 [profile.release]

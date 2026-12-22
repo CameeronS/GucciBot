@@ -89,6 +89,23 @@ jobs:
       - uses: actions/checkout@v5
       - run: node --test rust/app/look/switch.test.mjs
 
+  relay:
+    name: Relay
+    needs: changes
+    if: needs.changes.outputs.rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+
   verify-skill:
     name: Verify skill
     env:
@@ -171,13 +188,21 @@ jobs:
         run: |
           for wait in 10 30 60; do app/windows/sherpa-onnx.sh && exit; sleep $wait; done
           app/windows/sherpa-onnx.sh
+      # The tests of guccibot-link run the real relay, and only on Linux, as its code is the same everywhere.
+      - if: runner.os == 'Linux'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: npm ci
+        working-directory: relay
       - id: test
         run: cargo test
       # The home is what's released for Linux. In the app, what only a Mac or Windows uses would count as unused there.
-      - name: The home without a screen
+      - name: The home without a screen, and the way to it
         if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os == 'Linux' }}
         run: |
-          cargo clippy -p guccibot-server -p guccibot-home --all-targets -- -D warnings
+          cargo clippy -p guccibot-server -p guccibot-home -p guccibot-link --all-targets -- -D warnings
           shellcheck server/*.sh
       - name: cargo clippy
         if: ${{ !cancelled() && steps.test.conclusion != 'skipped' && runner.os != 'Linux' }}
@@ -196,7 +221,7 @@ jobs:
   passed:
     name: Checks passed
     if: always()
-    needs: [changes, format, pages, verify-skill, rust]
+    needs: [changes, format, pages, relay, verify-skill, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
