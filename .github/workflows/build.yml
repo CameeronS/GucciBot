@@ -51,6 +51,9 @@ jobs:
           7z e -y tauri-cli.zip cargo-tauri.exe
           cygpath -w "$PWD" >> "$GITHUB_PATH"
       - run: app/installer.sh
+        env:
+          # The app as Microsoft knows it. Without one, users enter their own. See docs/outlook.md.
+          GUCCIBOT_OUTLOOK_CLIENT_ID: ${{ vars.OUTLOOK_CLIENT_ID }}
       - uses: actions/upload-artifact@v4
         with:
           name: GucciBot-windows
@@ -97,6 +100,7 @@ jobs:
       - name: Build Mac app
         env:
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          GUCCIBOT_OUTLOOK_CLIENT_ID: ${{ vars.OUTLOOK_CLIENT_ID }}
         run: |
           ./scripts/build-app.sh
           codesign -dv --verbose=2 build/GucciBot.app 2>&1
