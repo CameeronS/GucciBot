@@ -178,25 +178,15 @@ impl Overview {
         });
     }
 
-    /// The latest overview. Gives machines it knows nothing recent about a moment, then goes with what
-    /// it has, so one slow machine doesn't hold up every answer.
+    /// The latest overview. Gives the machines being checked a moment, then goes with what it has, so one slow
+    /// machine doesn't hold up every answer.
     pub async fn report(&self, patience: Duration) -> Option<Report> {
         let deadline = Instant::now() + patience;
-        self.wait(deadline, |known| {
-            let now = Timestamp::now();
-            let is_recent = |state: &State| now.duration_since(state.checked) <= RECENT;
-            known.machines.iter().all(|machine| known.states.get(&machine.name).is_some_and(is_recent))
-        })
-        .await;
+        self.wait(deadline, |_| false).await;
         // With no facts at all yet, a little longer still beats making the brain look it up.
         self.wait(deadline + Duration::from_secs(2), |known| !known.states.is_empty()).await;
         let known = self.known.lock().unwrap();
         (!known.states.is_empty()).then(|| write(&known.machines, &known.states, Timestamp::now()))
-    }
-
-    /// Waits for the machines being checked right now, also when what it knows of them is recent.
-    pub async fn catch_up(&self, patience: Duration) {
-        self.wait(Instant::now() + patience, |_| false).await;
     }
 
     /// Waits until enough is known, nothing is being checked any more, or time is up.

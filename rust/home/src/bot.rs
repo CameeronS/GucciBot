@@ -1363,20 +1363,10 @@ impl Bots {
             let this = self.clone();
             self.spawn(async move {
                 overview.refresh();
+                // What's known first, then what this look found.
+                this.show_contacts(&overview);
                 overview.report(Duration::from_secs(6)).await;
-                let contacts = this.now().contacts(&overview);
-                {
-                    let view = &mut this.change().view;
-                    view.contacts = contacts;
-                    view.local_projects = overview.local_project_names();
-                    // Pick up a new nickname.
-                    let thread = view.contact.as_ref().map(|contact| &contact.thread);
-                    if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
-                        view.contact = Some(now.clone());
-                    }
-                }
-                // The titles from before may miss a rename.
-                overview.catch_up(Duration::from_secs(6)).await;
+                this.show_contacts(&overview);
                 let unlabelled = this.now().unlabelled(&overview);
                 this.label(unlabelled);
             });
@@ -1385,6 +1375,19 @@ impl Bots {
             && let Some(brain) = brain
         {
             self.spawn(async move { brain.wake_if_asleep().await });
+        }
+    }
+
+    /// Shows the threads as far as the overview knows them.
+    fn show_contacts(&self, overview: &Overview) {
+        let contacts = self.now().contacts(overview);
+        let view = &mut self.change().view;
+        view.contacts = contacts;
+        view.local_projects = overview.local_project_names();
+        // Pick up a new nickname.
+        let thread = view.contact.as_ref().map(|contact| &contact.thread);
+        if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
+            view.contact = Some(now.clone());
         }
     }
 
