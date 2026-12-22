@@ -1216,11 +1216,15 @@ impl Brain {
         self.follow(sent, None, on_event).await
     }
 
-    /// The turn this bot's thread is busy with, whoever started it.
+    /// The turn this bot's thread is busy with, whoever started it. A bot with one is awake.
     pub async fn running(&self) -> Option<Started> {
         let thread = self.thread()?;
         let now = self.client().show(&thread, 1).await.ok()?.thread;
-        (now.status == "running").then_some(Started { thread_id: thread.id, run_id: now.latest_run_id })
+        if now.status != "running" {
+            return None;
+        }
+        self.state().last_active = Timestamp::now();
+        Some(Started { thread_id: thread.id, run_id: now.latest_run_id })
     }
 
     /// Follows a turn from `running` to its end, without sending anything.

@@ -542,6 +542,8 @@ struct State {
     /// The bots with a turn that was going on already when their chat opened, until it ends. With how often the bot
     /// had started over then.
     followed: HashMap<String, Option<usize>>,
+    /// The steps so far of the turns that no chat started, by bot.
+    progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
     /// What the bots are on all the user's computers, as far as this one knows.
     ledger: Ledger,
     /// Linked environments for cross-machine sync and remote execution.
@@ -626,6 +628,7 @@ impl State {
             exchanges: 0,
             hearing: HashMap::new(),
             followed: HashMap::new(),
+            progress: HashMap::new(),
             ledger: Ledger::default(),
             environments: vec![],
             connect_url: None,
@@ -997,7 +1000,8 @@ impl Bots {
         if let Some(connection) = connection {
             self.watch(connection);
         }
-        let lines = self.history(&current.id, &brain).await;
+        // Before `get_ready`, whose message to wake the bot would start a turn of its own.
+        let (lines, turn) = tokio::join!(self.history(&current.id, &brain), brain.running());
         {
             let state = &mut *self.change();
             if let Some(lines) = lines {
@@ -1016,7 +1020,9 @@ impl Bots {
         self.start_hotkey().await;
         self.keep_ready();
         self.change().view.phase = Phase::Ready;
-        self.pick_up(&current.id, &brain);
+        if let Some(turn) = turn {
+            self.follow(&current.id, &brain, turn);
+        }
         self.get_ready();
         self.shelve_all();
         self.watch_threads(brain);

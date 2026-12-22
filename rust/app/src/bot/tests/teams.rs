@@ -317,7 +317,8 @@ async fn the_open_chat_shows_a_bot_working_for_another_one_until_it_answers() {
     let world = kitchen(&[], checking(running(""))).await;
     world.say("Ask Waffle").await;
     world.act(switch("w"));
-    let view = world.wait("the work", |view| name(view) == "Waffle" && is_working(view, "w") && steps(view) == ["running"]).await;
+    let is_shown = |view: &View| view.can_submit() && is_working(view, "w") && steps(view) == ["running"];
+    let view = world.wait("the work", |view| name(view) == "Waffle" && is_shown(view)).await;
     assert_eq!(texts(&view), ["GucciBot sent: “Check my build.”", ""], "the steps come below what it was asked");
     assert_eq!((json!(view)["mood"].clone(), view.status()), (json!("thinking"), "Running a command".into()));
     assert!(is_idle(&view, "z"));
@@ -383,10 +384,12 @@ async fn a_turn_from_before_a_restart_goes_on_showing() {
     let mut world = kitchen(&[], |_, _| running("")).await;
     world.submit("Check my build");
     world.wait("its own turn", |view| is_working(view, "first")).await;
+    let sent = world.threads.sent.lock().unwrap().len();
     world.open();
     world.wait("the work", |view| view.can_submit() && is_working(view, "first")).await;
     world.answer(|_, _| done("It passed."));
     world.wait("the answer", |view| last(view) == "It passed." && is_idle(view, "first")).await;
+    assert_eq!(world.threads.sent.lock().unwrap().len(), sent, "a bot in the middle of a turn needs no waking");
 }
 
 #[tokio::test]

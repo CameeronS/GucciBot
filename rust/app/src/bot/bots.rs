@@ -568,6 +568,7 @@ impl Bots {
             state.pages.remove(&id);
             self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
+            state.forget_progress(&id);
             state.view.question.take_if(|asking| asking.bot == id);
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);

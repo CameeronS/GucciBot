@@ -208,6 +208,8 @@ impl Bots {
             (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
             (state.interruption, state.put_through) = (None, None);
             state.brains.clear();
+            state.progress.clear();
+            state.view.steps.clear();
             state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();

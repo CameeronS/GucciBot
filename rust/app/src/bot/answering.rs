@@ -874,6 +874,8 @@ impl Bots {
             let state = &mut *self.change();
             state.view.is_hearing_speech = false;
             state.view.phase = if state.call.is_some() { Phase::Listening } else { Phase::Ready };
+            let current = state.current().to_string();
+            state.show_progress_of(&current);
         }
         let glanced = {
             let view = &mut self.change().view;

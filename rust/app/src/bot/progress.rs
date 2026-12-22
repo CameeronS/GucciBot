@@ -12,6 +12,7 @@ use guccibot_core::{
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::{Bots, State};
+use crate::view::Phase;
 
 /// What a turn is doing now.
 pub(super) fn label(steps: &[Step]) -> Option<&'static str> {
@@ -36,10 +37,26 @@ impl State {
             None => lines.push(line),
         }
     }
+
+    /// Puts the steps of a turn that no chat started in the open chat. While that opens they'd come without what they're for.
+    pub(super) fn show_progress_of(&mut self, bot: &str) {
+        if self.view.shows_at_rest(bot)
+            && self.view.phase != Phase::Opening
+            && let Some(steps) = self.progress.get(bot).cloned()
+        {
+            self.show_steps(bot, steps);
+        }
+    }
+
+    pub(super) fn forget_progress(&mut self, bot: &str) {
+        self.progress.remove(bot);
+        self.view.steps.remove(bot);
+    }
 }
 
 impl Bots {
     /// Follows whatever this bot is busy with, unless its chat or something else here does already.
+    #[cfg(feature = "direct")]
     pub(super) fn pick_up(self: &Rc<Self>, bot: &str, brain: &Brain) {
         if !self.may_follow(bot, brain) {
             return;
@@ -87,43 +104,40 @@ impl Bots {
         let restarts = self.restarts_of(bot);
         let is_same = || self.restarts_of(bot) == restarts;
         let show = async {
-            let mut done = vec![];
             while let Some(event) = events.recv().await {
                 match event {
                     Event::Submitted => self.show_latest(bot).await,
                     Event::Activity(steps) if is_same() => {
-                        self.show_step(bot, label(&steps));
-                        self.show_steps_at_rest(bot, &steps);
-                        done = steps;
+                        self.set_progress(bot, steps);
                     }
                     _ => {}
                 }
             }
-            done
         };
-        let (outcome, mut steps) = tokio::join!(work(feed), show);
-        self.show_step(bot, None);
-        // Nobody will say how these went.
-        if outcome.is_err() && is_same() && finish(&mut steps, true) {
-            self.show_steps_at_rest(bot, &steps);
+        let (outcome, ()) = tokio::join!(work(feed), show);
+        if is_same() {
+            let left = self.now().progress.get(bot).cloned();
+            // Nobody will say how these went.
+            if outcome.is_err()
+                && let Some(mut steps) = left
+                && finish(&mut steps, true)
+            {
+                self.set_progress(bot, steps);
+            }
+            self.change().forget_progress(bot);
         }
         self.show_latest(bot).await;
         outcome
     }
 
-    fn show_step(&self, bot: &str, label: Option<&'static str>) {
-        let steps = &mut self.change().view.steps;
-        match label {
-            Some(label) => _ = steps.insert(bot.into(), label),
-            None => _ = steps.remove(bot),
-        }
-    }
-
-    fn show_steps_at_rest(&self, bot: &str, steps: &[Step]) {
+    fn set_progress(&self, bot: &str, steps: Vec<Step>) {
         let state = &mut *self.change();
-        if state.view.shows_at_rest(bot) {
-            state.show_steps(bot, steps.to_vec());
+        match label(&steps) {
+            Some(label) => _ = state.view.steps.insert(bot.into(), label),
+            None => _ = state.view.steps.remove(bot),
         }
+        state.progress.insert(bot.into(), steps);
+        state.show_progress_of(bot);
     }
 
     /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
