@@ -88,7 +88,11 @@ impl Log for ToStderr {
     fn log(&self, record: &Record) {
         if self.enabled(record.metadata()) {
             // systemd reads the level from this, and writes down the time itself.
-            let level = if record.level() == Level::Error { 3 } else { 3 + record.level() as usize };
+            let level = match record.level() {
+                Level::Error => 3,
+                Level::Warn => 4,
+                _ => 6,
+            };
             match std::env::var_os("JOURNAL_STREAM") {
                 Some(_) => eprintln!("<{level}>{}", record.args().to_string().trim_end().replace('\n', "\n    ")),
                 None => eprintln!("{:.0} {:5} {}", Timestamp::now(), record.level(), record.args()),

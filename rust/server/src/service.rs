@@ -122,10 +122,25 @@ fn wait_for_it() -> Result<Status, String> {
                     status.process
                 ));
             }
+            _ if has_given_up() => break,
             _ => sleep(Duration::from_millis(200)),
         }
     }
-    Err(format!("GucciBot's home doesn't start. See why with: journalctl --user -u {NAME} -n 20"))
+    let why = last_words().map(|it| format!("{it}\n")).unwrap_or_default();
+    Err(format!("GucciBot's home doesn't start. {why}See more with: journalctl --user -u {NAME} -n 20"))
+}
+
+/// It said itself that only the user can help, so systemd doesn't try again.
+fn has_given_up() -> bool {
+    systemctl(&["show", "--property=ActiveState", "--value", NAME]).is_ok_and(|it| it.trim() == "failed")
+}
+
+/// The last thing the server wrote, on computers where users may read that.
+fn last_words() -> Option<String> {
+    let mut journal = Command::new("journalctl");
+    journal.args(["--user", "-u", NAME, "-t", "guccibot-server", "-n", "1", "-o", "cat", "-q"]).stdin(Stdio::null());
+    let said = String::from_utf8(journal.output().ok()?.stdout).ok()?.trim().to_string();
+    (!said.is_empty()).then_some(said)
 }
 
 // MARK: systemd
