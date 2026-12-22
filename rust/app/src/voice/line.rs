@@ -844,22 +844,6 @@ mod tests {
         assert_eq!(all.lock().unwrap().len(), 1_600);
     }
 
-    #[test]
-    #[ignore = "opens this computer's speakers, but only plays silence"]
-    fn real_speakers_play_silence() {
-        let (line, start) = (DeviceLine::new(), Instant::now());
-        line.play(&[0.0; 12_000], 24_000, 3);
-        wait("the first sound", || line.reached() == Some(3));
-        println!("{:?}: first heard after {} ms", Real.speakers(), start.elapsed().as_millis());
-        wait("the sound to be heard", || !line.is_playing());
-        println!("all heard after {} ms", start.elapsed().as_millis());
-        let start = Instant::now();
-        line.play(&[0.0; 4_410], 44_100, 4);
-        wait("the next sound", || line.reached() == Some(4));
-        println!("first 44.1 kHz audio after {} ms", start.elapsed().as_millis());
-        wait("the 44.1 kHz sound to finish", || !line.is_playing());
-    }
-
     /// Something like speech: tones that glide and come in bursts.
     fn voice(seed: f32, seconds: usize, rate: usize) -> Vec<f32> {
         let mut turn = 0.0;

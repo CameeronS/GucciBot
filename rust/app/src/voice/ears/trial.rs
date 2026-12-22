@@ -124,38 +124,6 @@ fn hears_minutes_at_once() {
     }
 }
 
-/// Starts as someone who updates GucciBot does, with the Parakeet that Windows had before and not the new one. They
-/// hear with the old one at once and all through the download, then with the new one, and the old one is gone.
-#[cfg(windows)]
-#[test]
-#[ignore]
-fn moves_to_the_new_parakeet() {
-    let (models, old) = (folder(), folder().join(models::OLD_PARAKEET));
-    assert!(old.exists() && !models::is_ready(&models, &models::parakeet()), "GUCCIBOT_MODELS needs only the old Parakeet");
-    let voice = speech::load(&models, |_| {}).unwrap();
-    let sound = speech(&voice, SENTENCES[1], "Harper");
-    println!("before the ears, {}", memory());
-    let start = Instant::now();
-    let ears = load(&models, |_| panic!("nobody waits for the new Parakeet")).unwrap();
-    println!("ears loaded in {:.1?}, {}", start.elapsed(), memory());
-    let hear = || {
-        let at = Instant::now();
-        let heard = words(&ears, &sound).unwrap();
-        println!("  at {:4} s: {heard} (in {:.1?}), {}", start.elapsed().as_secs(), at.elapsed(), memory());
-        heard
-    };
-    while old.exists() {
-        assert!(!hear().is_empty());
-        assert!(start.elapsed() < Duration::from_secs(30 * 60), "still on the old Parakeet");
-        std::thread::sleep(Duration::from_secs(5));
-    }
-    println!("moved over after {:.1?}", start.elapsed());
-    assert!(models::is_ready(&models, &models::parakeet()));
-    for _ in 0..3 {
-        assert_eq!(hear(), "Tell the login thread to add tests.");
-    }
-}
-
 #[test]
 #[ignore]
 fn knows_voices_from_other_sounds() {

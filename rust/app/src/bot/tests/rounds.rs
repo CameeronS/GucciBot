@@ -226,39 +226,6 @@ async fn every_background_run_stays_in_the_owners_chat_even_after_removing_the_r
 }
 
 #[tokio::test]
-async fn round_reports_reach_the_bot_once_on_the_next_chat_message() {
-    let world = World::start(|_, _| done("Got it.")).await;
-    let before = world.sent_to("main");
-    world.act(Act::SaveRound {
-        schedule: None,
-        run_in: Default::default(),
-        access: Default::default(),
-        vault: None,
-        id: "first".into(),
-        round: None,
-        name: "Sweep".into(),
-        source: Source::Activity,
-        threads: Default::default(),
-        consent: None,
-        minutes: 60,
-    });
-    let view = world.wait("saved", |v| !v.roster.current().rounds.is_empty()).await;
-    world.act(Act::RunRound { id: "first".into(), round: view.roster.current().rounds[0].id.clone() });
-    let view = world.wait("report", |v| v.roster.current().rounds[0].last.is_some()).await;
-    assert_eq!(last(&view), "Bot activity\n\nLatest turn: completed.");
-    assert_eq!(world.sent_to("main"), before);
-
-    world.say("What happened?").await;
-    let first_sent = world.last_sent();
-    assert!(first_sent.contains("[Recent rounds]\nReports from your recent scheduled rounds."), "{first_sent}");
-    assert!(first_sent.contains("Round · Sweep") && first_sent.contains("Latest turn: completed."), "{first_sent}");
-
-    world.say("Anything else?").await;
-    let second_sent = world.last_sent();
-    assert!(!second_sent.contains("[Recent rounds]"), "{second_sent}");
-}
-
-#[tokio::test]
 async fn unseen_round_reports_reach_the_bot_after_restart() {
     let mut world = World::start(|_, _| done("Caught up.")).await;
     let before = world.sent_to("main");

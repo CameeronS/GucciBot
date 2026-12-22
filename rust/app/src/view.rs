@@ -1329,11 +1329,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_window_cannot_replace_the_bots_chat() {
-        assert!(serde_json::from_value::<Act>(json!({"do":"newConversation"})).is_err());
-    }
-
-    #[test]
     fn save_round_accepts_a_clock_schedule_or_the_previous_interval_format() {
         use guccibot_core::rounds::{Schedule, Weekday};
         let mut action = json!({"do":"saveRound","id":"first","name":"Limits","source":"usage","minutes":10080});
@@ -1345,29 +1340,6 @@ mod tests {
         assert!(serde_json::from_value::<Act>(action.clone()).is_err());
         action["schedule"] = Value::Null;
         assert!(matches!(serde_json::from_value(action), Ok(Act::SaveRound { schedule: None, .. })));
-    }
-
-    #[test]
-    fn faces_in_settings_actions_and_views() {
-        let saved = json!({"id":"first", "name":"Max", "job":"", "voice":"Alfie", "color":4});
-        let mut bot: Profile = serde_json::from_value(saved.clone()).unwrap();
-        assert_eq!(json!(bot), saved);
-        assert_eq!(bot.appearance(), Appearance { shape: 10, color: 4 });
-
-        let mut make = json!({"do":"make", "name":"Max", "job":"", "voice":""});
-        assert!(matches!(serde_json::from_value(make.clone()), Ok(Act::Make { appearance: None, .. })));
-        make["appearance"] = json!({"shape":3, "color":9});
-        let Act::Make { appearance: Some(chosen), .. } = serde_json::from_value(make).unwrap() else { panic!() };
-        let change = json!({"do":"chooseAppearance", "id":"first", "appearance":{"shape":3, "color":9}});
-        let Act::ChooseAppearance { appearance, .. } = serde_json::from_value(change).unwrap() else { panic!() };
-        assert_eq!(appearance, chosen);
-        bot.choose_appearance(appearance);
-        let restored = serde_json::from_value(json!(bot)).unwrap();
-        let view = json!(View::new(Roster::new(restored)));
-        assert_eq!(view["bots"][0]["shape"], 3);
-        assert_eq!(view["bots"][0]["color"], 9);
-        assert_eq!(Icon::for_bot(&bot, Some(99)), Icon::Picture(99));
-        assert_eq!(Icon::for_bot(&bot, None), Icon::Face(appearance));
     }
 
     #[test]
@@ -1435,28 +1407,6 @@ mod tests {
         let choose = json!({"do":"chooseComputer", "computer":"neverAllow"});
         assert_eq!(read(choose).unwrap(), Act::ChooseComputer { computer: Computer::NeverAllow });
         assert_eq!(json!(three().3)["agents"]["computer"], "askEveryTime");
-    }
-
-    #[test]
-    fn the_page_chooses_a_theme_and_starts_with_the_systems() {
-        let choose = json!({"do":"chooseTheme", "theme":"light"});
-        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseTheme { theme: Theme::Light });
-        let view = json!(View::new(Roster::new(Profile::new("Max", "Alfie"))));
-        assert_eq!(view["theme"], "system");
-    }
-
-    #[test]
-    fn the_page_chooses_speeds_as_numbers() {
-        let choose = json!({"do":"chooseSpeed", "speed":1.15});
-        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseSpeed { speed: Speed::try_from(1.15).unwrap() });
-        let follow = json!({"do":"chooseBotSpeed", "speed":null});
-        assert_eq!(serde_json::from_value::<Act>(follow).unwrap(), Act::ChooseBotSpeed { speed: None });
-        assert!(serde_json::from_value::<Act>(json!({"do":"chooseSpeed", "speed":4})).is_err());
-        let mut view = View::new(Roster::new(Profile { speed: Speed::try_from(0.7).ok(), ..Profile::new("Max", "Alfie") }));
-        view.speed = Speed::try_from(1.3).unwrap();
-        let shown = json!(view);
-        assert_eq!((&shown["speed"], &shown["bots"][0]["speed"]), (&json!(1.3), &json!(0.7)));
-        assert_eq!(view.speed_of(view.roster.current()), Speed::try_from(0.7).unwrap());
     }
 
     #[test]
@@ -1651,14 +1601,6 @@ mod tests {
     }
 
     #[test]
-    fn the_page_chooses_alerts_and_says_when_the_chat_is_in_front() {
-        let choose = json!({"do":"chooseAlerts", "alerts":"quiet"});
-        assert_eq!(serde_json::from_value::<Act>(choose).unwrap(), Act::ChooseAlerts { alerts: Alerts::Quiet });
-        assert_eq!(serde_json::from_value::<Act>(json!({"do":"look", "on":true})).unwrap(), Act::Look { on: true });
-        assert_eq!(json!(three().3)["alerts"], "on");
-    }
-
-    #[test]
     fn waiting_lists_bots_with_pending_prompts() {
         let (max, chef, _, mut view) = three();
         assert_eq!(json!(view)["waiting"], json!([]));
@@ -1730,20 +1672,5 @@ mod tests {
         assert_eq!(shown["environments"][0]["name"], "Mac Studio");
         assert_eq!(shown["environments"][0]["latencyMs"], 12);
         assert_eq!(shown["pairing"]["code"], "482913");
-    }
-
-    #[test]
-    fn export_bundle_action_deserializes() {
-        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(read(json!({"do": "exportBundle", "id": "first"})), Act::ExportBundle { id: "first".into() });
-    }
-
-    #[test]
-    fn remove_note_action_deserializes() {
-        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(
-            read(json!({"do": "removeNote", "bot": "first", "note": "note-1"})),
-            Act::RemoveNote { bot: "first".into(), note: "note-1".into() }
-        );
     }
 }

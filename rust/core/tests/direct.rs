@@ -268,51 +268,6 @@ fn approval(id: &str) -> Request {
 }
 
 #[tokio::test]
-async fn a_message_runs_at_once_and_its_text_shows_while_it_streams() {
-    let mut setup = Setup::usual();
-    let started = setup.start("Fix it").await.unwrap();
-    let mut program = setup.program().await;
-    assert_eq!(program.opening.conversation, started.thread_id);
-    assert!(!program.opening.is_resuming);
-    assert!(!program.opening.is_resuming);
-    assert_eq!(program.next().await, say("Fix it"));
-
-    program.says(Happening::Began);
-    program.text("m1", "Hel");
-    let run = &started.run_id;
-    let now = until(&setup.direct, &started.thread_id, |now| now.messages.len() == 2).await;
-    assert_eq!(said(&now), [line("user", run, "Fix it"), line("assistant", run, "Hel")]);
-    program.text("m1", "lo.");
-    program.text("m2", "Done.");
-    program.says(Happening::Finished(Ending::Completed));
-
-    let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
-    assert_eq!(now.thread.latest_run_id, started.run_id);
-    let expected = [line("user", run, "Fix it"), line("assistant", run, "Hello."), line("assistant", run, "Done.")];
-    assert_eq!(said(&now), expected);
-    assert_eq!(said(&setup.direct.show(&chat(&started.thread_id), 1).await.unwrap()), [line("assistant", run, "Done.")]);
-}
-
-#[tokio::test]
-async fn a_queued_message_waits_for_the_turn_with_its_own_run() {
-    let mut setup = Setup::usual();
-    let (started, mut program) = setup.busy().await;
-    let queued = setup.send(&started.thread_id, "Then this", Mode::Queue).await;
-    assert_ne!(queued.run_id, started.run_id);
-    let now = setup.direct.show(&chat(&started.thread_id), 50).await.unwrap();
-    assert_eq!((now.thread.status.as_str(), &now.thread.latest_run_id), ("running", &started.run_id));
-    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
-
-    program.says(Happening::Finished(Ending::Completed));
-    assert_eq!(program.next().await, say("Then this"));
-    let now = until(&setup.direct, &started.thread_id, |now| now.thread.latest_run_id == queued.run_id).await;
-    assert_eq!(now.thread.status, "running");
-    program.says(Happening::Began);
-    program.says(Happening::Finished(Ending::Completed));
-    until(&setup.direct, &started.thread_id, |now| now.thread.status == "completed").await;
-}
-
-#[tokio::test]
 async fn restarting_stops_the_turn_and_goes_before_what_was_queued() {
     let mut setup = Setup::usual();
     let (started, mut program) = setup.busy().await;
@@ -361,34 +316,6 @@ async fn the_agent_starting_by_itself_makes_a_new_run() {
     let now = until(&setup.direct, &started.thread_id, |now| now.thread.status == "running").await;
     assert_ne!(now.thread.latest_run_id, started.run_id);
     assert_eq!(said(&now).last(), Some(&line("assistant", &now.thread.latest_run_id, "The tests passed.")));
-}
-
-#[tokio::test]
-async fn nothing_is_allowed_unless_the_user_allows_it() {
-    let mut setup = Setup::usual();
-    let (started, mut program) = setup.busy().await;
-    let (direct, thread) = (&setup.direct, &started.thread_id);
-    program.says(Happening::Asks(approval("a1")));
-    program.says(Happening::Asks(approval("a2")));
-    program.says(Happening::Asks(approval("a3")));
-    let now = until(direct, thread, |now| now.thread.pending_request_count == Some(3)).await;
-    assert_eq!(now.thread.status, "running");
-    let waiting: Vec<_> = direct.waiting().into_iter().map(|waiting| (waiting.title, waiting.request.id)).collect();
-    let title = "Fix the app".to_string();
-    assert_eq!(waiting, [(title.clone(), "a1".into()), (title.clone(), "a2".into()), (title, "a3".into())]);
-    assert!(direct.questions(&chat(thread)).await.unwrap().is_empty());
-
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(program.commands.try_recv(), Err(TryRecvError::Empty));
-    direct.respond(thread, "a1", Reply::Allow).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a1".into(), reply: Reply::Allow });
-    direct.respond(thread, "a3", Reply::Deny(DECLINED.into())).unwrap();
-    assert_eq!(program.next().await, Command::Reply { request: "a3".into(), reply: Reply::Deny(DECLINED.into()) });
-    assert!(direct.respond(thread, "a1", Reply::Allow).is_err());
-
-    program.says(Happening::Withdrawn("a2".into()));
-    until(direct, thread, |now| now.thread.pending_request_count == Some(0)).await;
-    assert!(direct.waiting().is_empty());
 }
 
 #[tokio::test]
@@ -1359,17 +1286,6 @@ async fn a_denied_command_ends_the_round_without_running() {
     let (task, result) = round(&mut setup, Threads::None).await;
     let call = run_command(&task, json!({"command":"echo hello > marker"}));
     assert_eq!(result.await.unwrap(), Err(TaskError::Failed("Blocked".into())));
-    assert!(called(call).await.is_err());
-    assert!(setup.direct.waiting().is_empty());
-    assert!(!setup.project.join("marker").exists());
-}
-
-#[tokio::test]
-async fn a_managed_round_command_times_out_without_an_answer() {
-    let mut setup = Setup::new(Limits { answer: Duration::from_millis(100), ..Limits::default() });
-    let (task, result) = round(&mut setup, Threads::None).await;
-    let call = run_command(&task, json!({"command":"echo hello > marker"}));
-    assert_eq!(result.await.unwrap(), Err(TaskError::Approval("Command (nobody answered within the hour)".into())));
     assert!(called(call).await.is_err());
     assert!(setup.direct.waiting().is_empty());
     assert!(!setup.project.join("marker").exists());

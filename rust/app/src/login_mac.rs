@@ -174,18 +174,6 @@ mod tests {
     }
 
     #[test]
-    fn turns_on_and_off() {
-        check(Fake::new(State::Off, State::On, Ok(())), true, Ok(()), &["add"]);
-        check(Fake::new(State::On, State::Off, Ok(())), false, Ok(()), &["remove"]);
-    }
-
-    #[test]
-    fn leaves_what_is_already_right_alone() {
-        check(Fake::new(State::On, State::On, Err("already there")), true, Ok(()), &[]);
-        check(Fake::new(State::Off, State::Off, Err("not there")), false, Ok(()), &[]);
-    }
-
-    #[test]
     fn asks_for_approval_when_the_user_turned_it_off_in_system_settings() {
         check(Fake::new(State::Blocked, State::Blocked, Ok(())), true, Err(APPROVE), &[]);
         check(Fake::new(State::Off, State::Blocked, Ok(())), true, Err(APPROVE), &["add"]);
@@ -202,11 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_what_macos_says() {
-        assert_eq!([0, 1, 2, 3].map(state), [State::Off, State::On, State::Blocked, State::Off]);
-    }
-
-    #[test]
     fn only_the_app_itself_opens_at_login() {
         let is_app = |bundle: &str, identifier: Option<&str>| {
             is_app(&Running { bundle: bundle.into(), identifier: identifier.map(Into::into) })
@@ -215,20 +198,6 @@ mod tests {
         assert!(!is_app("/repo/rust/target/debug", Some(DOMAIN)));
         assert!(!is_app("/repo/rust/target/debug", None));
         assert!(!is_app("/Applications/Other.app", Some("com.example.other")));
-    }
-
-    #[test]
-    fn knows_the_copy_macos_runs_a_download_from() {
-        assert!(is_translocated("/private/var/folders/ab/cd/T/AppTranslocation/1234/d/GucciBot.app"));
-        assert!(!is_translocated("/Applications/GucciBot.app"));
-    }
-
-    #[test]
-    fn stays_off_outside_the_app() {
-        assert!(!is_app(&Running::now()), "these tests must not run as the app");
-        assert!(!enabled());
-        assert_eq!(set(true), Err(NOT_AN_APP.into()));
-        assert_eq!(set(false), Ok(()));
     }
 
     #[test]

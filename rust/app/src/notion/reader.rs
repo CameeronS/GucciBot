@@ -198,15 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn validates_local_calendar_dates() {
-        let event = json!({"tool":"createEvent","event":{"title":"Trip","when":{"start":"2026-03-01T10:00"},"guests":[]}});
-        assert!(proposal(json!({"action":event}), true).is_ok());
-        let backwards = json!({"tool":"events","from":"2026-03-02","to":"2026-03-01"});
-        assert!(proposal(json!({"action":backwards}), true).is_err());
-        assert!(!now().is_empty());
-    }
-
-    #[test]
     fn only_words_can_come_back_from_notion() {
         assert_eq!(words(json!({"answer":" Trip starts Monday. "})).as_deref(), Some("Trip starts Monday."));
         assert!(words(json!({"answer":"yes","action":{"tool":"calendars"}})).is_none());

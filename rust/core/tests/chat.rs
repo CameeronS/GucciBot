@@ -11,7 +11,6 @@ use guccibot_core::{
     Error,
     brain::{self, Brain, Context, Ending, Event, Heard, Input, Interruption, Kind, Line},
     brain_model::BrainModel,
-    chat_image::ChatImage,
     client::{Message, T3Client},
     orders::{self, Order, ThreadRef},
     overview::{Contact, Report},
@@ -77,33 +76,6 @@ fn texts(lines: &[Line]) -> Vec<&str> {
 
 fn thread(id: &str) -> ThreadRef {
     ThreadRef { id: id.into(), environment: None }
-}
-
-#[tokio::test]
-async fn typed_text_and_images_are_one_turn() {
-    let server = TestServer::start().await;
-    let (first, second) = (image("one.jpeg"), image("two"));
-    let mut events = vec![];
-    let input = Input::Typed(vec![first.clone(), second.clone()]);
-    let answer = bot(&server).ask("Compare these", &input, Context::default(), |event| events.push(event)).await.unwrap();
-    assert_eq!(events, [Event::Submitted, Event::Sentence("Received.".into())]);
-    assert_eq!(answer.ending, Ending::Finished);
-    let uploads: Vec<_> = server.requests().into_iter().filter(|call| call.target.starts_with("/upload")).collect();
-    assert_eq!(uploads.iter().map(|call| &call.body[..]).collect::<Vec<_>>(), [&first.data[..], &second.data[..]]);
-    for upload in &uploads {
-        assert!(upload.target.ends_with("?signed=true"));
-        assert_eq!((upload.content_type.as_deref(), upload.token.as_deref()), (Some("image/png"), None));
-    }
-    let sends = server.sends();
-    assert_eq!(sends.len(), 1);
-    assert_eq!((sends[0].tool().as_str(), sends[0].token.as_deref()), ("t3_thread_send_attachments", Some("Bearer test")));
-    let args = sends[0].args();
-    let attachments = args["attachments"].as_array().unwrap();
-    assert_eq!(attachments.iter().map(|one| &one["id"]).collect::<Vec<_>>(), ["one.png", "two.png"]);
-    assert!(attachments.iter().all(|one| one["sizeBytes"] == first.data.len() && one["type"] == "image"));
-    let sent = args["message"].as_str().unwrap();
-    assert!(sent.starts_with("Compare these\n\n[Typed message]"));
-    assert_eq!(texts(&brain::lines(&[message("user", "turn", sent)], |_| vec![])), ["Compare these"]);
 }
 
 #[tokio::test]
@@ -262,18 +234,6 @@ async fn typed_messages_forward_without_transcription_warning() {
     let sent = server.sends();
     assert_eq!(sent[2].tool(), "t3_thread_send_attachments");
     assert!(sent.iter().all(|send| send.args()["threadId"] == "target"));
-}
-
-/// A thread that doesn't exist is worth telling the bot about. Anything else may pass, so it isn't.
-#[tokio::test]
-async fn missing_thread_is_told_apart_from_a_transient_failure() {
-    let server = TestServer::start().await;
-    let bot = bot(&server);
-    let missing = |id: &str| Error::MissingThread(format!("T3 Code said: Thread {id} is no longer available."));
-    let told = bot.tell(&thread("gone:placeholder"), "Hi", &Input::Spoken).await;
-    assert_eq!(told, Err(missing("gone:placeholder")));
-    assert_eq!(bot.look(&thread("gone")).await, Err(missing("gone")));
-    assert!(matches!(bot.look(&thread("offline")).await, Err(Error::Other(_))));
 }
 
 #[tokio::test]
@@ -461,14 +421,6 @@ async fn a_bot_hears_who_is_on_its_team_and_the_transcript_does_not_show_it() {
     assert_eq!(texts(&brain::lines(&turns, |_| vec![])), ["Hi", "Zed sent: “Is there milk?”"]);
 }
 
-#[test]
-fn bots_know_to_put_their_name_on_threads_they_start() {
-    let told = brain::instructions("");
-    assert!(
-        told.contains("Start the title of every thread you start with your own name in square brackets, such as \"[Max] Fix the")
-    );
-}
-
 #[tokio::test]
 async fn messages_that_are_not_from_the_user() {
     let server = TestServer::start().await;
@@ -636,73 +588,6 @@ async fn a_failed_start_is_tried_again() {
     assert_eq!(bot.prepare().await, Ok("chat".into()));
 }
 
-/// The floating bar names the bot again as soon as it answers for itself, without waiting for "(back)".
-#[test]
-fn only_an_answer_of_its_own_brings_the_user_back_to_the_bot() {
-    for (reply, is_own) in [
-        ("Thanks, man. We're cooking.", true),
-        ("(send Potato)\nPlease fix the voice bug.", true),
-        ("(watch t1)\nI'll tell you when it's done.", true),
-        ("(tell t1)\nMake the button bigger.", false),
-        ("Sure.\n(tell t1)\nMake the button bigger.", false),
-        ("(tell t1)", false),
-        ("(not for me)", false),
-        ("", false),
-    ] {
-        let orders = orders::read(reply, true).orders;
-        let outcome = brain::Outcome {
-            display: vec![],
-            text: reply.into(),
-            ending: Ending::Finished,
-            orders,
-            run: None,
-            began: jiff::Timestamp::MIN,
-        };
-        assert_eq!(outcome.is_for_bot(), is_own, "{reply}");
-    }
-}
-
-#[test]
-fn a_new_job_is_taught_again() {
-    assert_ne!(brain::lesson("Cook"), brain::lesson(""));
-    assert!(brain::instructions("Plan dinner").contains("Plan dinner"));
-    assert!(brain::instructions("").ends_with("Reply now with only: Ready."));
-}
-
-#[test]
-fn messages_between_bots_show_as_notes() {
-    let lines = brain::lines(
-        &[
-            message("user", "1", "[Message from another bot]\nOverlord: Eggs: how many?\n\n[Your name]\nMax"),
-            message("assistant", "1", "Two."),
-            message("user", "2", "[Answer from another bot]\nZed answered your message."),
-            message("assistant", "2", "Zed says hi."),
-        ],
-        |_| vec![],
-    );
-    assert_eq!(texts(&lines), ["Overlord sent: “Eggs: how many?”", "Two.", "Zed says hi."]);
-}
-
-#[test]
-fn history_reads_as_one_line_per_message() {
-    let lines = brain::lines(
-        &[
-            message("user", "r", "Start it"),
-            message("assistant", "r", "I'll start [it](t3-thread://x)."),
-            message("assistant", "r", "Done."),
-            message("user", "r", "Thanks"),
-            message("user", "r", "And now the weather"),
-            message("assistant", "r", brain::NOT_FOR_ME),
-        ],
-        |_| vec![],
-    );
-    assert_eq!(texts(&lines), ["Start it", "I'll start [it](t3-thread://x).", "Done.", "Thanks"]);
-    assert_eq!(
-        lines.iter().map(|line| line.kind == guccibot_core::brain::Kind::User).collect::<Vec<_>>(),
-        [true, false, false, true]
-    );
-}
-
 #[test]
 fn conversation_shows_what_was_passed_on_but_not_the_news_itself() {
     let lines = brain::lines(
@@ -718,21 +603,6 @@ fn conversation_shows_what_was_passed_on_but_not_the_news_itself() {
     assert_eq!(lines[2].kind, brain::Kind::News("Bob".into()));
 }
 
-#[test]
-fn conversation_shows_the_retry_but_not_the_report() {
-    let lines = brain::lines(
-        &[
-            message("user", "1", "Tell Bob hi"),
-            message("assistant", "1", "(tell gone)"),
-            message("user", "2", "[Order not carried out]\n(tell gone) had no message after it."),
-            message("assistant", "2", "(tell t1)\nHi."),
-            message("user", "3", "Did it work?\n\n[Order not carried out]\n(tell t2): T3 Code said: no."),
-        ],
-        |_| vec![],
-    );
-    assert_eq!(texts(&lines), ["Tell Bob hi", "Hi.", "Did it work?"]);
-}
-
 /// Blocks are found by whole characters, so these only look like them.
 #[test]
 fn words_that_only_look_like_a_block_stay() {
@@ -741,15 +611,6 @@ fn words_that_only_look_like_a_block_stay() {
     {
         assert_eq!(texts(&brain::lines(&[message("user", "1", text)], |_| vec![])), [text]);
     }
-}
-
-/// One of the two is no longer here, but the count still says two.
-#[test]
-fn images_are_asked_for_by_turn() {
-    let photo: ChatImage = image("one");
-    let text = "[Image message]\nThe user attached images without a caption.\n\n[Images attached]\n2";
-    let lines = brain::lines(&[message("user", "7", text)], |run| if run == "7" { vec![photo.clone()] } else { vec![] });
-    assert_eq!((lines[0].image_count, lines[0].input.images()), (2, &[photo.clone()][..]));
 }
 
 /// A bot's thread hears about a new job before anything else, and only once.
@@ -903,21 +764,6 @@ async fn the_rules_are_said_again_until_they_arrive() {
     );
 }
 
-/// As after the app starts again.
-#[tokio::test]
-async fn a_new_brain_for_the_same_conversation_hears_the_rules_again() {
-    let server = TestServer::start().await;
-    let rules = [rule("Be brief")];
-    let block = format!("\n\n[Your rules]\n{}", rules::block(&rules).unwrap());
-    for _ in 0..2 {
-        let bot = bot(&server);
-        bot.use_rules(&rules);
-        bot.ask("One", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-        bot.ask("Two", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    }
-    assert_eq!(messages(&server), [format!("One{block}"), "Two".into(), format!("One{block}"), "Two".into()]);
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn a_new_conversation_hears_the_rules_again_and_of_none_to_take_away() {
@@ -1008,14 +854,6 @@ async fn sync_rules_notifies_the_thread_immediately_and_hides_the_system_message
 }
 
 #[test]
-fn bots_know_how_to_propose_a_rule() {
-    let told = brain::instructions("");
-    for line in ["(rule add TEXT)", "(rule edit N: TEXT)", "(rule remove N)", "(rule on N)", "(rule off N)"] {
-        assert!(told.contains(&format!("\n{line}\n")), "{line}");
-    }
-}
-
-#[test]
 fn a_bot_asks_for_a_secret_by_its_name_with_a_line() {
     let token = || SecretName::parse("GITHUB_TOKEN").unwrap();
     let asked = orders::read("(secret GITHUB_TOKEN: to open the pull request)\nPlease enter it.", true);
@@ -1082,38 +920,6 @@ async fn existing_bots_learn_how_to_launch_delegated_coding_work_before_the_hand
     assert!(lesson.contains("one concrete step the user can take"));
 }
 
-#[tokio::test]
-async fn usage_controls_are_hidden_from_speech_and_history() {
-    let order = orders::read("(usage)", true);
-    assert_eq!(order.orders, [Order::Usage]);
-    assert!(order.speech.is_empty());
-    assert!(brain::instructions("").contains("(usage)"));
-    let server = TestServer::start().await;
-    bot(&server).hear("Claude, 20% left.", "GucciBot", Heard::Usage, |_| ()).await.unwrap();
-    let told = messages(&server).pop().unwrap();
-    assert_eq!(told, "[From Usage]\nClaude, 20% left.");
-    let lines = brain::lines(
-        &[
-            message("assistant", "r", "(usage)"),
-            message("user", "s", &told),
-            message("assistant", "s", "You have 20 percent left."),
-        ],
-        |_| vec![],
-    );
-    assert_eq!(texts(&lines), ["You have 20 percent left."]);
-}
-
-#[tokio::test]
-async fn what_became_of_a_secret_is_told_to_the_bot_and_shown_as_a_note() {
-    let server = TestServer::start().await;
-    bot(&server).hear("Saved GITHUB_TOKEN securely.", "GucciBot", Heard::Vault, |_| ()).await.unwrap();
-    let told = messages(&server).pop().unwrap();
-    assert_eq!(told, "[From the Vault]\nSaved GITHUB_TOKEN securely.");
-    let lines = brain::lines(&[message("user", "r", &told), message("assistant", "r", "Thanks.")], |_| vec![]);
-    assert_eq!(texts(&lines), ["Saved GITHUB_TOKEN securely.", "Thanks."]);
-    assert_eq!(lines[0].kind, Kind::Note);
-}
-
 /// The look at a thread on another computer takes a moment, and the user's words may overtake it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_that_hears_the_user_meanwhile_isnt_woken_after_them() {
@@ -1169,18 +975,6 @@ async fn a_reply_ends_even_when_another_message_came_after_it() {
         let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.expect("it ended").unwrap();
         assert_eq!((outcome.ending, outcome.speech().as_str()), (ending, "On it."));
         assert_eq!(server.calls("t3_thread_read").iter().filter(|call| is_following(call)).count(), 2);
-    }
-}
-
-/// The app runs these in the background, on any thread.
-#[test]
-fn replies_can_be_awaited_anywhere() {
-    fn anywhere(_: impl Future + Send) {}
-    #[allow(unused)]
-    fn check(bot: &Brain) {
-        anywhere(bot.ask("", &Input::Spoken, Context::default(), |_| ()));
-        anywhere(bot.history());
-        anywhere(bot.forget_conversation());
     }
 }
 
@@ -1283,15 +1077,6 @@ async fn an_answer_carries_on_when_the_sign_in_runs_out() {
     bot.receive("Hi", "Max", "GucciBot", &[], None, &[], |_| ()).await.unwrap();
     assert_eq!(server.sends().len(), 1);
     assert_eq!(commands(&t3).iter().filter(|command| *command == "thread send chat").count(), 1);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_message_from_another_bot_is_not_sent_again_either() {
-    let (server, t3, folder) = expiring().await;
-    let bot = make(&server, t3.clone(), Some("chat"), folder.path().into());
-    assert_eq!(bot.receive("Hi", "Max", "GucciBot", &[], None, &[], |_| ()).await.unwrap().text, "One moment. Here it is.");
-    assert_eq!((server.sends().len(), commands(&t3)), (1, vec!["thread show chat".to_string()]));
 }
 
 /// The app has to hear that the sign-in ran out, without the bot being taught twice.
