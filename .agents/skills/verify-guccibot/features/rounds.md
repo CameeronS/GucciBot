@@ -6,7 +6,7 @@ Scheduled rounds let a user create recurring read-only checks or unattended task
 
 - `rounds-open` opens the current bot's Rounds panel over chat.
 - `rounds-add-readonly` creates a read-only check round with a name, source, and cadence.
-- `rounds-add-task-consent` schedules a task with the currently selected local runner.
+- `rounds-add-task-consent` schedules a task with the local runner chosen under **Run with**.
 - `rounds-separate-thread` schedules a task in a separate thread and preserves the choice when editing.
 - `rounds-secret-prompt` opens the chat Vault prompt from a running Round that needs a secret.
 - `rounds-pause-and-run` pauses/resumes a round or triggers `Run Now` and records its last run result.
@@ -48,7 +48,7 @@ Preconditions:
 
 ## Gotchas
 
-- Task or skill rounds require `Run bots with` to be set to `claude`, `codex`, or `antigravity`; with the default `t3Code` runner, the `Schedule Round` submit button remains disabled for tasks and shows a `Settings` button.
+- A task round keeps the runner chosen under **Run with** and runs there whatever `Run bots with` says. New rounds start with the runner in use. With the default `t3Code` runner, `Schedule Round` stays disabled until you choose one.
 - Task Rounds use the bot’s model, reasoning, permissions, Vault, and attached folders. Manage those in Settings and Rules.
 - In the Chromium UI stand-in, `Run Now` records a synthetic completion; real scheduled execution, separate-thread activity, and timer wakeups require the native app and the appropriate runner.
 - At `<= 480px` the header has no `Rounds` button. Open it with `--role button --name "Bot settings"`, then `--role radio --name "Rounds"`.

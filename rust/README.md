@@ -334,8 +334,9 @@ paused and keeps the schedule. **Settings → App** offers launch at login.
 
 **An unattended task can change or delete files.** Each run and its permission checks count toward your
 provider's usage limits. Bot Profile counts one reply to you when the runner takes the task.
-Select Claude Code, Codex, or Gemini (Antigravity) under **Run bots with**. T3 Code handles its own
-approvals, so GucciBot can't run unattended tasks through it.
+Each Round has its own runner, Claude Code, Codex or Antigravity, under **Run with** in the Round editor. It
+runs there whatever **Run bots with** says, with the model the bot last used with that runner. T3 Code handles
+its own approvals, so GucciBot can't run unattended tasks through it.
 
 Select **Add Round → Task or skill**, enter a name and instructions, then choose the schedule.
 Review the runner and permissions, then select **Schedule Round** to allow automatic runs. For voice setup,
@@ -443,8 +444,7 @@ You can add details after the command, as in `/free-disk-space report only`, or 
 `~/.claude/skills`, `~/.codex/skills`, or `~/.gemini/skills` for the chosen runner. Antigravity also checks
 installed plugins under `config/plugins` in the Gemini and T3 profile folders. All runners then try `~/.agents/skills`. The file
 must contain at most 64 KiB of text. The bot gets the instructions, its job, and its current rules in a
-separate session. Changing runners requires reviewing and saving the task again
-to use the new runner.
+separate session. To move a Round to another runner, edit it and choose one under **Run with**.
 
 Choose what a task can do in T3 Code under **Advanced settings → T3 Code threads**. The round card shows your choice.
 
@@ -454,7 +454,7 @@ Choose what a task can do in T3 Code under **Advanced settings → T3 Code threa
 | **Read threads** | List, search and read projects and threads on this computer |
 | **Read threads and continue stopped ones** | The same, and tell a thread that stopped with an error to continue |
 
-To go on when Claude's usage runs out, choose **Codex** under **Run bots with**, as a round on Claude
+To go on when Claude's usage runs out, choose **Codex** under **Run with**, as a round on Claude
 Code stops with it. Choose the last option, set the round to every 10 minutes, and write "Check my Claude
 threads. If one stopped because usage ran out, continue it on GPT Astra 6.3." By voice, say what to do
 with the threads and listen for the access in the readback.

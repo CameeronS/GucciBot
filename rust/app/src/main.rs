@@ -62,8 +62,12 @@ fn act(app: AppHandle, act: Act) {
 }
 
 #[tauri::command]
-async fn round_skills(app: AppHandle) -> Vec<bot::RoundSkill> {
-    app.state::<Bot>().round_skills().await
+async fn round_skills(app: AppHandle, runner: Option<String>) -> Vec<bot::RoundSkill> {
+    let bot = app.state::<Bot>();
+    match runner {
+        Some(runner) => bot.skills_with(runner).await,
+        None => bot.round_skills().await,
+    }
 }
 
 #[tauri::command]

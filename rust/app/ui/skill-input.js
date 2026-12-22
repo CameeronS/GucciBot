@@ -30,7 +30,7 @@ function commandAt({ value, selectionStart, selectionEnd }) {
 
 const loading = { skills: [], message: "Loading skills…" };
 
-function useSkillList(runner, lookup) {
+function useSkillList(runner, lookup, isChat) {
   const [list, setList] = useState(loading);
   useLayoutEffect(() => {
     if (!lookup || !runner) {
@@ -40,7 +40,7 @@ function useSkillList(runner, lookup) {
     let active = true, timer;
     const refresh = async () => {
       try {
-        const skills = await roundSkills();
+        const skills = await roundSkills(isChat ? null : runner);
         if (active) setList({ runner, skills, message: skills.length ? null : "No skills enabled. Open Skills in Bot Profile." });
       } catch {
         if (active) setList({ runner, skills: [], message: `Couldn’t load skills for ${runner}.` });
@@ -64,7 +64,7 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
   const draftCommand = runner && chat && leadingCommand(chat.text);
   const lookup = chat ? (command ? "menu" : draftCommand?.name ? "chip" : null)
     : command || taskSkill ? "round" : "picker";
-  const list = useSkillList(runner, lookup);
+  const list = useSkillList(runner, lookup, !!chat);
   const name = draftCommand?.name.toLowerCase();
   const recognized = draftCommand && ((chat.local && draftCommand.name === "notion") || list.skills.some((skill) => skill.name === name));
   const [editing, setEditing] = useState(false);

@@ -727,8 +727,12 @@ impl State {
     }
 
     fn model_for(&self, bot: &Profile) -> Option<BrainModel> {
-        let mut model = BrainModel::preferred(&self.models, bot.model.as_deref())?.clone();
-        if let Some(level) = bot.reasoning.as_deref() {
+        Self::model_among(&self.models, bot.model.as_deref(), bot.reasoning.as_deref())
+    }
+
+    fn model_among(models: &[BrainModel], chosen: Option<&str>, reasoning: Option<&str>) -> Option<BrainModel> {
+        let mut model = BrainModel::preferred(models, chosen)?.clone();
+        if let Some(level) = reasoning {
             let key = match model.provider.as_str() {
                 "codex" => Some("reasoningEffort"),
                 "claudeAgent" => Some("effort"),

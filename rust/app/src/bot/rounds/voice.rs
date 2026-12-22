@@ -77,7 +77,8 @@ impl Bots {
         match &proposal.command {
             Command::Save(old, name, source, threads, minutes) => {
                 let key = old.as_ref().map(|r| r.id.clone());
-                let consent = self.task_runner().map(|runner| (runner, *threads, None, Default::default()));
+                let own = old.as_ref().and_then(|r| r.runner.as_deref());
+                let consent = own.or(self.task_runner()).map(|runner| (runner, *threads, None, Default::default()));
                 self.save_round(id, key, name, source.clone(), *minutes, None, Default::default(), consent)
             }
             Command::Weekly { round, runner } => {
@@ -161,7 +162,7 @@ impl Bots {
         let Some((skill, false)) = crate::bot::skills::command(task) else {
             return Err("Choose a slash skill to schedule.".into());
         };
-        if self.shelf(&self.now(), &id).find(&skill, false)?.is_none() {
+        if self.shelf(&self.now(), &id, Some(runner)).find(&skill, false)?.is_none() {
             return Err(format!("I couldn’t find /{skill}. Install or import the skill for this bot first."));
         }
         let (name, folder) = if let Some(project) = project {
@@ -426,7 +427,8 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
             Source::Activity => check("bot activity"),
             Source::PullRequests => check("pull requests"),
             Source::Task(task) => {
-                let Some(runner) = runner else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
+                let own = old.and_then(|r| r.runner.as_deref());
+                let Some(runner) = own.or(runner) else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
                 let paused = if old.is_some_and(|r| r.paused) { " and keep it paused" } else { "" };
                 task_question(name, task, threads, runner, interval, &format!("{how} the {title} round{paused}"))
             }
@@ -446,10 +448,7 @@ fn interpret(bot: &Profile, request: &str, runner: Option<&str>) -> Option<(Stri
     let question = if let Source::Task(task) = &r.source
         && matches!(verb, "run" | "resume")
     {
-        let Some(runner) = runner else { return Some((super::task::CHOOSE_RUNNER.into(), None)) };
-        if r.runner.as_deref() != Some(runner) {
-            return Some(("That task uses a different runner. Edit the round to choose this one.".into(), None));
-        }
+        let Some(runner) = r.runner.as_deref() else { return Some((super::task::EDIT_RUNNER.into(), None)) };
         let action =
             if verb == "run" { format!("Run the {} round once now", r.name) } else { format!("Resume the {} round", r.name) };
         task_question(name, task, r.threads, runner, &cadence(r), &action)
@@ -598,9 +597,11 @@ mod tests {
             ] {
                 assert!(question.contains(part), "{question}");
             }
-            assert!(interpret(&bot, request, None).unwrap().1.is_none());
+            for chats in [Some("Claude Code"), None] {
+                assert_eq!(interpret(&bot, request, chats).unwrap().0, question, "it keeps its own runner");
+            }
         }
-        assert!(interpret(&bot, "Resume Cleanup", Some("Claude Code")).unwrap().1.is_none());
+        assert!(interpret(&bot, "Add round Disk to Clean /tmp every day", None).unwrap().1.is_none());
         bot.rounds.push(round);
         assert!(interpret(&bot, "Run Cleanup now", Some("Codex")).unwrap().1.is_none());
         assert!(interpret(&bot, "Change round Cleanup to Print OK every day", Some("Codex")).unwrap().1.is_none());

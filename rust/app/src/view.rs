@@ -261,6 +261,11 @@ impl Runner {
             Self::Antigravity => known_as(antigravity::PROVIDER),
         }
     }
+
+    /// The one with this name that runs on this computer, as a round saves it.
+    pub fn local(name: &str) -> Option<Self> {
+        [Self::Claude, Self::Codex, Self::Antigravity].into_iter().find(|runner| runner.name() == name)
+    }
 }
 
 /// Running the bots' own conversations outside T3 Code.

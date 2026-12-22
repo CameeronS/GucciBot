@@ -24,7 +24,7 @@ function took(started, finished) {
   return minutes ? `${minutes}m ${seconds % 60}s` : seconds > 0 && `${seconds}s`;
 }
 
-export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
+export function Rounds({ view, bot, open, suspended, onClose }) {
   const { id, rounds = [], away } = bot;
   const running = (round) => view.runningRounds?.includes(round.id);
   const pendingSecret = view.secret?.bot === bot.id;
@@ -62,7 +62,7 @@ export function Rounds({ view, bot, open, suspended, onSettings, onClose }) {
         pendingApproval=${pendingApproval} steps=${view.roundActivity?.[round.id] ?? []}
         id=${id} away=${away} edit=${() => show({ edit: round.id })} onPrompt=${jumpToPrompt} onOpenThread=${onClose} />`;
     })}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} onSettings=${onSettings} id=${id} round=${selected} agents=${view.agents}
+    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -94,8 +94,7 @@ function RunHistory({ history, failures }) {
 function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, away, edit, onPrompt, onOpenThread }) {
   const target = { id, round: round.id };
   const task = round.source.task;
-  const runner = taskRunners[agents?.runner];
-  const unavailable = !!task && !away && (!runner || round.runner !== runner);
+  const unavailable = !!task && !away && !(agents && round.runner);
   const paused = round.paused && !busy;
   const toggle = paused ? "Resume" : "Pause";
   const state = needsAttention ? "needs-attention" : busy ? "running" : paused ? "paused" : "";
@@ -131,7 +130,7 @@ function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecr
       <button type="button" class="push default" onClick=${onPrompt}>${pendingSecret ? "Enter secret" : pendingApproval ? "Review approval" : "Open prompt"}</button>
     </div>`}
     ${busy && steps?.length > 0 && html`<${Activity} steps=${steps} />`}
-    ${unavailable && html`<p class="round-error"><${Icon} name="warning" size=${11} />${agents ? `Choose ${round.runner} in Settings or edit the task to change its runner.` : unavailableBuild}</p>`}
+    ${unavailable && html`<p class="round-error"><${Icon} name="warning" size=${11} />${agents ? "Edit this round to choose what runs it." : unavailableBuild}</p>`}
     ${round.history?.length ? html`<${RunHistory} history=${round.history} failures=${round.failures} />`
       : round.last != null && !(task && busy) && html`<div class="round-result">
       <div class="result-head"><strong>Last run</strong><time>${timestamp.format(round.last)}</time><${Failures} count=${round.failures} /></div>
@@ -140,8 +139,8 @@ function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecr
   </article>`;
 }
 
-function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }) {
-  const runner = taskRunners[agents?.runner];
+function RoundDialog({ id, round, agents, busy, suspended, onClose }) {
+  const [runner, setRunner] = useState(agents && (round?.runner ?? taskRunners[agents.runner] ?? null));
   const [removing, setRemoving] = useState(false);
   const [name, setName] = useState(round?.name ?? "");
   const [isTask, setIsTask] = useState(round ? !!round.source.task : true);
@@ -200,6 +199,10 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
         </div>
         <label class="round-field">Name<input value=${name} autofocus placeholder=${isTask ? "Daily pre-season check" : "Morning check"} onInput=${field(setName)} required /></label>
         <${Schedule} draft=${draft} value=${schedule} onChange=${setDraft} />
+        ${isTask && agents && html`<label class="round-field">Run with<span class="round-choice"><select value=${runner ?? ""} onChange=${field(setRunner)}>
+          ${!runner && html`<option value="" disabled>Choose what runs this task</option>`}
+          ${Object.values(taskRunners).map((name) => html`<option value=${name}>${name}</option>`)}
+        </select><${Icon} name="updown" size=${9.6} /></span></label>`}
         ${isTask ? html`<div class="round-field"><label for="round-task">Instruction</label>
           <${SkillInput} value=${task} project=${false} runner=${runner} onChange=${setTask} />
           <small>Uses this bot’s model, reasoning, permissions, Vault, and attached folders.</small>
@@ -213,9 +216,8 @@ function RoundDialog({ id, round, agents, busy, suspended, onSettings, onClose }
           <span>Run in a separate thread</span>
           <input type="checkbox" role="switch" checked=${runIn === "thread"} onChange=${(event) => setRunIn(event.target.checked ? "thread" : "chat")} />
         </label>`}
-        ${isTask && !runner && html`<p class="round-consent" role="status">
-          <${Icon} name="info" size=${12} /><span>${agents ? "Choose Claude Code, Codex or Gemini (Antigravity) under “Run bots with” to run tasks locally." : unavailableBuild}</span>
-          ${agents && html`<button type="button" class="push" onClick=${onSettings}>Settings</button>`}
+        ${isTask && !agents && html`<p class="round-consent" role="status">
+          <${Icon} name="info" size=${12} /><span>${unavailableBuild}</span>
         </p>`}`}
       ${hint && !removing && html`<small class="round-error" role="alert">${hint}</small>`}
       ${busy && html`<small role="status">Wait for this run to finish.</small>`}

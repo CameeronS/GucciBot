@@ -90,9 +90,10 @@ leaves GucciBot running.
 
 ### Schedule a bot task
 
-**Tasks can change or delete files unattended and use your provider plan.** Choose Claude Code or Codex
-under **Settings → Run bots with**. Open **Rounds → Add Round → Task or skill**, or say
-"Janitor, run the free-disk-space skill every hour" and confirm the readback.
+**Tasks can change or delete files unattended and use your provider plan.** Open **Rounds → Add Round →
+Task or skill** and choose Claude Code, Codex or Antigravity under **Run with**, or say
+"Janitor, run the free-disk-space skill every hour" and confirm the readback. A Round keeps its runner when you
+change **Settings → Run bots with**.
 
 GucciBot must be running and the computer awake. Tasks skip missed runs. When a command needs
 approval, the Round waits up to an hour for your click unless you choose to stop instead.

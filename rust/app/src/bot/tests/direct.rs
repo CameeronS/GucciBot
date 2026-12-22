@@ -1004,6 +1004,8 @@ async fn round_skills_follow_the_selected_runner_and_use_the_same_file_as_the_ta
             {"name": "shared", "description": "Shared skill"}
         ])
     );
+    let claude = json!(world.bot().skills_with("Claude Code".into()).await);
+    assert_eq!(claude[0], json!({"name": "check", "description": "Check: the files."}), "for a round on another runner");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1512,23 +1514,56 @@ async fn changing_a_bots_job_cancels_a_running_round() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_missed_round_skips_to_the_next_slot_and_never_switches_runners() {
+async fn a_missed_round_skips_to_the_next_slot() {
     let mut world = world().await;
     run_with(&world, Runner::Claude).await;
-    let task = add_task(&world, "A recurring report").await;
+    add_task(&world, "A recurring report").await;
     let mut settings = saved(&world);
     settings["bots"]["bots"][0]["rounds"][0]["next"] = 0.into();
     write(world.folder.path().join("support/settings.json"), settings.to_string());
     world.open();
     let after = world.wait("skipped", |v| v.can_submit() && v.roster.current().rounds[0].next > 0).await;
     assert!(after.roster.current().rounds[0].last.is_none());
-    run_with(&world, Runner::Codex).await;
-    world.act(Act::RunRound { id: "first".into(), round: task.id });
-    let view = world.wait("runner changed", |v| v.roster.current().rounds[0].result.contains("runner changed")).await;
-    assert!(!view.roster.current().rounds[0].paused && view.roster.current().rounds[0].failures == 1);
-    for file in ["claude.said", "codex.said"] {
-        assert!(!world.read(file).contains("A recurring report"));
+    assert!(!world.read("claude.said").contains("A recurring report"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scheduled_round_runs_with_its_own_runner_whatever_runs_the_chats() {
+    let mut world = world().await;
+    run_with(&world, Runner::Claude).await;
+    add_task(&world, "A recurring report").await;
+    for (index, chats) in [Runner::Codex, Runner::T3Code].into_iter().enumerate() {
+        run_with(&world, chats).await;
+        let mut settings = saved(&world);
+        settings["bots"]["bots"][0]["rounds"][0]["next"] = (jiff::Timestamp::now().as_millisecond() + 4500).into();
+        write(world.folder.path().join("support/settings.json"), settings.to_string());
+        // The next start sets up only what runs the chats.
+        world.open();
+        let is_over = |v: &View| v.running_rounds.is_empty() && v.roster.current().rounds[0].history.len() > index;
+        let view = world.wait("the scheduled run", is_over).await;
+        let round = &view.roster.current().rounds[0];
+        assert_eq!((round.result.as_str(), round.paused, round.failures), ("Claude here.", false, 0));
+        assert_eq!(view.agents.runner, chats);
     }
+    assert_eq!(world.read("claude.said").matches("A recurring report").count(), 2);
+    assert!(!world.read("codex.said").contains("A recurring report"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_round_goes_on_while_the_user_changes_what_runs_the_chats() {
+    let world = world().await;
+    run_with(&world, Runner::Claude).await;
+    let task = add_task(&world, "Please dawdle").await;
+    world.act(Act::RunRound { id: "first".into(), round: task.id.clone() });
+    world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
+    for chats in [Runner::Codex, Runner::T3Code] {
+        run_with(&world, chats).await;
+        // Longer than a round takes to notice that it should stop.
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert!(world.view().running_rounds.contains(&task.id), "{:?}", world.view().roster.current().rounds[0].result);
+    }
+    world.act(Act::AddRule { id: "first".into(), text: "Stop doing that".into() });
+    world.wait("stopped", |v| v.roster.current().rounds[0].result.contains("rules changed")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1578,10 +1613,10 @@ async fn never_allow_stops_a_round_without_a_check_or_an_approval() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_round_requires_consent_for_the_selected_runner_and_a_real_skill() {
+async fn a_round_requires_consent_for_a_local_runner_and_a_real_skill() {
     let world = world().await;
     run_with(&world, Runner::Claude).await;
-    for consent in [None, Some("Codex".into())] {
+    for consent in [None, Some("T3 Code".into())] {
         world.act(Act::DismissProblem);
         world.act(Act::SaveRound {
             schedule: None,
