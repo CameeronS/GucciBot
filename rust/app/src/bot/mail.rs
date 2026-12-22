@@ -99,8 +99,9 @@ pub struct Mailbox {
     signing_in: Option<AbortHandle>,
     /// As which client to sign in, once the service has shown that it knows it.
     client: Option<Client>,
-    /// How often the user disconnected, for a sign-in that ends just then.
+    /// How often the user disconnected or went back to reading only, for a sign-in that ends just then.
     disconnects: usize,
+    downgrades: usize,
     /// What the user can send or add, by card. Never changed: another text is another draft.
     finished: HashMap<String, Finished>,
     /// Each bot's last answer, so a follow-up can be about it. Only the reader gets it.
@@ -446,7 +447,10 @@ impl Bots {
         // From here on there's a sign-in to keep, so giving up now is too late.
         let this = self.clone();
         let keep = async move {
-            let disconnects = this.now().mailboxes[service].disconnects;
+            let (disconnects, downgrades) = {
+                let mailbox = &this.now().mailboxes[service];
+                (mailbox.disconnects, mailbox.downgrades)
+            };
             let mut kept = account.keep(&drawer).await.map_err(String::from);
             if this.now().mailboxes[service].disconnects != disconnects {
                 kept = drawer.clear().await.map_err(String::from).and(Err(format!("{service} was disconnected meanwhile.")));
@@ -464,6 +468,12 @@ impl Bots {
                 let saved = &mut mailbox.saved;
                 saved.is_connected = true;
                 saved.access = (service == Service::Outlook).then_some(access);
+                if mailbox.downgrades != downgrades
+                    && let Account::Outlook(outlook) = &account
+                {
+                    saved.access = Some(Access::Read);
+                    outlook.only_read();
+                }
                 if !was_in_use {
                     // What came while it wasn't connected isn't news.
                     saved.checked = now();
@@ -558,6 +568,7 @@ impl Bots {
                 self.cancel_mail(service);
                 self.change().change_mail(service, |mailbox| {
                     mailbox.saved.access = Some(Access::Read);
+                    mailbox.downgrades += 1;
                     if let Some(Account::Outlook(account)) = &mailbox.account {
                         account.only_read();
                     }
