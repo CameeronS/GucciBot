@@ -34,6 +34,11 @@ In **Bot Profile**, edit the bot's skills, name, job, icon, brain and local voic
 them, such as API keys, and replaces or forgets them. See [the Vault](../rust/README.md#the-vault). Closing the window
 leaves GucciBot running.
 
+On a Mac, **Quit GucciBot** (Command-Q) also leaves the bots running, so Rounds and messages go on. It ends a call and
+takes GucciBot out of the Dock. Its icon stays in the menu bar, even with that option off. Open GucciBot again from
+there or from Applications. **Quit and Stop Bots** (Option-Command-Q, or in the menu bar icon's menu) ends everything.
+Logging out or shutting down does too.
+
 ## Schedule a bot task
 
 **Tasks can change or delete files unattended and use your provider plan.** Open **Rounds → Add Round →
@@ -98,7 +103,7 @@ An email appears there with its recipients, subject and message, and only goes o
 for another one. GucciBot can't archive, label or delete mail.
 
 To hear about new mail, add an address, a domain or a kind of mail under **Gmail** in Settings. GucciBot looks every four minutes
-while it runs, and only for what you added. Answers, unsent emails and new mail are gone when you quit GucciBot.
+while it runs, and only for what you added. Answers, unsent emails and new mail are gone when GucciBot stops.
 
 ## Hands-free calls
 
@@ -320,7 +325,7 @@ T3 threads and external agents can independently access or relay data. They are 
 
 Speech recognition runs on your computer. The text of what you say or type and images you send go to
 the provider you picked and count toward that plan's limits. Recent image previews are kept in
-memory. After you quit, the chat shows how many images were attached.
+memory. After GucciBot stops, the chat shows how many images were attached.
 
 ## Good to know
 

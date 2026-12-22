@@ -60,7 +60,10 @@ fn open(app: &AppHandle, window: Builder) -> tauri::Result<WebviewWindow> {
     let window = window.decorations(false).shadow(true).center();
     let shown = window.on_page_load(|window, load| {
         if load.event() == PageLoadEvent::Finished {
-            front(&window);
+            // A page that crashed loads again by itself, also after the user quit.
+            if !is_in_background() {
+                front(&window);
+            }
         }
     });
     let window = shown.build()?;
@@ -182,8 +185,58 @@ pub fn show_icon(app: &AppHandle, view: &View) {
     }
 }
 
+/// Whether the user quit on a Mac, which leaves the bots running with only the icon in the menu bar.
+static IS_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+pub fn is_in_background() -> bool {
+    IS_IN_BACKGROUND.load(Relaxed)
+}
+
+/// What Quit does on a Mac: everything the user sees goes away, and the bots go on.
+#[cfg(target_os = "macos")]
+pub fn go_to_background(app: &AppHandle) {
+    if IS_IN_BACKGROUND.swap(true, Relaxed) {
+        return;
+    }
+    log::info!("The user quit, so GucciBot runs on in the background");
+    let bot = app.state::<Bot>();
+    let view = bot.view();
+    if view.is_hands_free {
+        bot.act(Act::HangUp);
+    }
+    if view.is_recording() {
+        bot.act(Act::CancelRecording);
+    }
+    if let Some(chat) = app.get_webview_window("main")
+        && !put_away(&chat.as_ref().window())
+    {
+        _ = chat.destroy();
+    }
+    hide_bar(app);
+    _ = menus::show(app, &view, false);
+    // Hiding the whole app gives the keyboard back to the one the user was in before.
+    _ = app.hide();
+    _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+#[cfg(target_os = "macos")]
+fn leave_background(app: &AppHandle) {
+    if !IS_IN_BACKGROUND.swap(false, Relaxed) {
+        return;
+    }
+    _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    _ = app.show();
+    let view = app.state::<Bot>().view();
+    _ = menus::show(app, &view, false);
+    // The Dock makes a new icon, which starts as the app's own.
+    *WORN.lock().unwrap() = None;
+    show_icon(app, &view);
+}
+
 /// Brings the main window forward. Without a menu action, keep the current screen.
 pub fn show_main(app: &AppHandle, panel: Option<&'static str>) {
+    #[cfg(target_os = "macos")]
+    leave_background(app);
     chat_is_back(app);
     if let Some(chat) = app.get_webview_window("main") {
         if let Some(name) = panel {
@@ -225,6 +278,26 @@ fn is_focused(window: &Window) -> bool {
     window.is_focused().unwrap_or(false)
 }
 
+/// Hides the chat while the app runs on. False if it has to close for real: a hidden full-screen window leaves an
+/// empty screen behind.
+fn put_away(window: &Window) -> bool {
+    let app = window.app_handle();
+    let bot = app.state::<Bot>();
+    bot.act(Act::Look { on: false });
+    let view = bot.view();
+    let can_hide = !window.is_fullscreen().unwrap_or(false);
+    if can_hide {
+        // The user can close the bar too, and without the tray icon only the taskbar would be left.
+        let needs_taskbar = cfg!(windows) && view.is_hands_free && !view.shows_in_tray;
+        _ = if needs_taskbar { window.minimize() } else { window.hide() };
+        _ = app.emit_to("main", "window-hidden", true);
+    }
+    if view.phase == Phase::Dictating {
+        bot.act(Act::FinishDictation);
+    }
+    can_hide
+}
+
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     #[cfg(target_os = "macos")]
@@ -241,20 +314,10 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
     }
     match (window.label(), event) {
         ("main", WindowEvent::CloseRequested { api, .. }) => {
-            let bot = app.state::<Bot>();
-            bot.act(Act::Look { on: false });
-            let view = bot.view();
-            // A full-screen window has to close for real, or an empty screen stays behind.
-            if !window.is_fullscreen().unwrap_or(false) {
+            if put_away(window) {
                 api.prevent_close();
-                // The user can close the bar too, and without the tray icon only the taskbar would be left.
-                let needs_taskbar = cfg!(windows) && view.is_hands_free && !view.shows_in_tray;
-                _ = if needs_taskbar { window.minimize() } else { window.hide() };
-                _ = app.emit_to("main", "window-hidden", true);
             }
-            if view.phase == Phase::Dictating {
-                bot.act(Act::FinishDictation);
-            }
+            let view = app.state::<Bot>().view();
             if view.is_hands_free {
                 show_bar(app)
             } else if cfg!(windows) && !view.shows_in_tray {
@@ -444,6 +507,12 @@ fn raise_bar(app: &AppHandle) {
     }
     #[cfg(target_os = "macos")]
     {
+        // Nothing of a hidden app shows, and Quit hides it. The hotkey still works then.
+        if is_in_background()
+            && let Some(main) = objc2::MainThreadMarker::new()
+        {
+            objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
+        }
         ns_window(&bar).orderFrontRegardless();
         ns_window(&bar).invalidateShadow();
     }
@@ -500,7 +569,7 @@ pub fn follow_call(app: &AppHandle, in_call: bool) {
 }
 
 fn is_chat_minimized(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
+    !is_in_background() && app.get_webview_window("main").is_some_and(|it| it.is_minimized().unwrap_or(false))
 }
 
 /// With nobody holding the hotkey, something has to show that it's still recording, and stop it. A bar the user

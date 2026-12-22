@@ -329,7 +329,8 @@ In a bot's chat, open **Bot settings → Rounds → Add Round**. Choose a schedu
 
 GucciBot uses the local clock on the bot's home computer. If daylight saving time skips a clock time,
 GucciBot skips that run. If the time occurs twice, GucciBot runs only at the first occurrence.
-Keep the computer awake and GucciBot open. You can hide the window. **Run Now** works while
+Keep the computer awake and GucciBot running. You can hide the window, and on a Mac you can quit with Command-Q, which
+leaves the bots running. **Run Now** works while
 paused and keeps the schedule. **Settings → App** offers launch at login.
 
 ### Tasks and skills
@@ -493,7 +494,7 @@ When a command needs approval, the Round waits up to an hour for you to click an
 Under **Advanced settings**, choose **Stop if approval is needed** to pause the Round immediately instead.
 To skip approval for recognized publishing commands, enable **Allow publishing without approval**.
 A skill or chat reply cannot grant this permission.
-**Deny** applies to this run only. If you quit or leave the request unanswered for an hour, the run
+**Deny** applies to this run only. If GucciBot stops or you leave the request unanswered for an hour, the run
 ends and the Round pauses. Time spent waiting for your answer does not count toward the ten-minute limit.
 
 ### Diagnose an incomplete run

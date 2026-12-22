@@ -30,6 +30,9 @@ enum Item {
     Bots(Vec<(String, String, bool)>, bool),
 }
 
+/// Ends the app and its bots. On a Mac, Quit GucciBot leaves the bots running, so this one has another name.
+const QUIT: &str = if cfg!(target_os = "macos") { "Quit and Stop Bots" } else { "Quit GucciBot" };
+
 /// A bot's name, with a dot when it has something the user hasn't seen.
 fn named(view: &View, bot: &Profile) -> String {
     if view.attention.contains_key(&bot.id) { format!("{} •", bot.name) } else { bot.name.clone() }
@@ -59,7 +62,7 @@ fn items(view: &View) -> Vec<Item> {
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
         items.push(item("stop", "Stop"));
     }
-    items.extend([Item::Line, item("settings", "Settings…"), item("quit", "Quit GucciBot")]);
+    items.extend([Item::Line, item("settings", "Settings…"), item("quit", QUIT)]);
     items
 }
 
@@ -155,9 +158,10 @@ fn make_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
 /// What the tray shows now. The view changes with every word of a reply, and the menu rarely does.
 static SHOWN: Mutex<Option<(Vec<Item>, &'static Drawing, bool)>> = Mutex::new(None);
 
-/// Makes the tray show this. `again` is for when the system changed something about it.
+/// Makes the tray show this, always in the background, where it's all there is. `again` is for when the system
+/// changed something about it.
 pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
-    let new = (items(view), drawing(view), view.shows_in_tray);
+    let new = (items(view), drawing(view), view.shows_in_tray || windows::is_in_background());
     let mut shown = SHOWN.lock().unwrap();
     if !again && shown.as_ref() == Some(&new) {
         return Ok(());
@@ -181,12 +185,14 @@ pub fn choose(app: &AppHandle, id: &str) {
         "open" => windows::show_main(app, Some("chat")),
         "settings" => windows::show_main(app, Some("settings")),
         "quit" => {
-            journal::closing("the user chose Quit GucciBot");
+            journal::closing(format!("the user chose {QUIT}"));
             #[cfg(feature = "direct")]
             bot.quit();
             #[cfg(not(feature = "direct"))]
             app.exit(0)
         }
+        #[cfg(target_os = "macos")]
+        "background" => windows::go_to_background(app),
         "microphone" => crate::open_microphone_settings(),
         "newBot" => windows::show_main(app, bot.view().is_usable().then_some("newBot")),
         "startCall" => {
@@ -230,13 +236,11 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .hide_with_text("Hide GucciBot")
         .hide_others()
         .show_all()
-        .separator();
-    // The system's own quits at once, without ending the bots' programs first.
-    #[cfg(feature = "direct")]
-    let guccibot = guccibot.item(&item("quit", "Quit GucciBot", "Cmd+Q")?);
-    #[cfg(not(feature = "direct"))]
-    let guccibot = guccibot.quit_with_text("Quit GucciBot");
-    let guccibot = guccibot.build()?;
+        .separator()
+        // Not the system's own, which ends the app at once.
+        .item(&item("background", "Quit GucciBot", "Cmd+Q")?)
+        .item(&item("quit", QUIT, "Cmd+Alt+Q")?)
+        .build()?;
     let file =
         SubmenuBuilder::new(app, "File").item(&item("newBot", "New Bot…", "Cmd+Shift+N")?).separator().close_window().build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
@@ -370,7 +374,7 @@ mod tests {
     fn the_menu_follows_what_the_bot_does() {
         let keys = if cfg!(target_os = "macos") { "⌃⌥Space" } else { "Ctrl+Alt+Space" };
         let ready = format!("[Hold {keys} to talk], -, Open GucciBot");
-        let end = "-, Settings…, Quit GucciBot";
+        let end = format!("-, Settings…, {QUIT}");
         assert_eq!(menu_of("empty"), format!("{ready}, Start Hands-free, {end}"));
         assert_eq!(menu_of("chat"), format!("{ready}, ✓GucciBot/Chef/Coach, Start Hands-free, {end}"));
         assert_eq!(menu_of("call"), format!("[Listening…], -, Open GucciBot, Mute Microphone, End Call, {end}"));

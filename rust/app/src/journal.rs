@@ -307,12 +307,30 @@ fn booted() -> Option<Timestamp> {
 
 /// Has macOS say who tells the app to quit. It only knows while it asks whether the app agrees, which tao doesn't
 /// listen for: by the time tao hears that the app closes, that's forgotten.
+///
+/// Quit in the Dock or the app switcher, which is the Dock's too, leaves the bots running. Anything else ends the app,
+/// such as logging out, which would stop if the app refused.
 #[cfg(target_os = "macos")]
-pub fn heed_quitting() {
+pub fn heed_quitting(app: &AppHandle) {
     use objc2::{class, ffi, msg_send, rc::Retained, runtime::*, sel};
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    _ = APP.set(app.clone());
     extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
-        if let Some(program) = asked_by() {
-            closing(program);
+        let sender = sender();
+        if let Some(app) = APP.get()
+            && !crate::windows::is_in_background()
+            && sender.and_then(program).is_some_and(|(name, _)| name == "Dock")
+        {
+            // Once macOS has its answer.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let to = app.clone();
+                app.run_on_main_thread(move || crate::windows::go_to_background(&to))
+            });
+            return 0; // NSTerminateCancel
+        }
+        if let Some(pid) = sender {
+            closing(asked_by(pid));
         }
         1 // NSTerminateNow
     }
@@ -332,17 +350,21 @@ pub fn heed_quitting() {
     }
 }
 
-/// The program that tells the app to quit, such as the Dock, and what started that one. Only while macOS asks whether
-/// the app agrees.
+/// The process that tells the app to quit. Only while macOS asks whether the app agrees.
 #[cfg(target_os = "macos")]
-fn asked_by() -> Option<String> {
+fn sender() -> Option<i32> {
     use objc2::{msg_send, rc::Retained};
     use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
     /// `keySenderPIDAttr`
     const SENDER: u32 = u32::from_be_bytes(*b"spid");
     let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent()?;
     let sender: Option<Retained<NSAppleEventDescriptor>> = unsafe { msg_send![&event, attributeDescriptorForKeyword: SENDER] };
-    let mut pid = sender?.int32Value();
+    Some(sender?.int32Value())
+}
+
+/// The program that tells the app to quit, and what started that one.
+#[cfg(target_os = "macos")]
+fn asked_by(mut pid: i32) -> String {
     let mut programs = vec![];
     // Up to the one the system itself started.
     while pid > 1 && programs.len() < 8 {
@@ -351,8 +373,8 @@ fn asked_by() -> Option<String> {
         pid = parent;
     }
     match programs.is_empty() {
-        true => Some(format!("process {pid} asked it to quit")),
-        false => Some(format!("asked to quit by {}", programs.join(", started by "))),
+        true => format!("process {pid} asked it to quit"),
+        false => format!("asked to quit by {}", programs.join(", started by ")),
     }
 }
 
@@ -472,6 +494,6 @@ mod tests {
         assert!(name.starts_with("guccibot"), "{name}");
         assert_eq!(parent, unsafe { libc::getppid() });
         assert!(booted().unwrap() < Timestamp::now());
-        assert_eq!(asked_by(), None);
+        assert_eq!(sender(), None);
     }
 }
