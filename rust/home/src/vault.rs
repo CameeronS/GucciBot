@@ -1,6 +1,6 @@
-//! The system's own store for secrets: the Keychain on a Mac and Credential Manager on Windows. It keeps the
-//! ElevenLabs key and the Vault. Items stay on this computer, and only their names can be listed. Nothing here gives
-//! a page a value.
+//! The system's own store for secrets: the Keychain on a Mac, Credential Manager on Windows and a file of the user's own
+//! on Linux. It keeps the ElevenLabs key and the Vault. Items stay on this computer, and only their names can be listed.
+//! Nothing here gives a page a value.
 
 pub(crate) mod https;
 pub(crate) mod old_names;
@@ -11,6 +11,8 @@ use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use std::sync::Mutex;
 
 pub use self::old_names::copy_over;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use self::store::{close_off, keep_in};
 
 static GRANTS: Mutex<()> = Mutex::new(());
 
@@ -19,13 +21,13 @@ const LINKED: &[u8] = b"linked";
 /// The most Credential Manager keeps in one item.
 const MOST: usize = 5 * 512;
 
-/// Where one secret is kept: by service and account on a Mac, by target on Windows.
+/// Where one secret is kept: by service and account on a Mac and Linux, by target on Windows.
 pub struct Item {
     #[cfg_attr(windows, expect(dead_code))]
     service: String,
     #[cfg_attr(windows, expect(dead_code))]
     account: String,
-    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     target: String,
 }
 
@@ -37,7 +39,7 @@ pub trait Vault: Send + Sync {
     fn delete(&self) -> Result<(), &'static str>;
 }
 
-/// An item in the system's store of any length, by service and account on a Mac, and by service alone on Windows.
+/// An item in the system's store of any length, by service and account on a Mac and Linux, and by service alone on Windows.
 pub struct System {
     pub service: String,
     pub account: &'static str,
