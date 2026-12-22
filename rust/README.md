@@ -404,12 +404,27 @@ and Never allow is Read-only.
 | Supervised | Asks unless a saved permission or an automatic rule applies. This is the default. |
 | Auto | A model checks the request and can allow it, ask you, or block it. |
 | Auto-accept edits | Approves recognized file edit tools. Shell commands follow Supervised rules. |
-| Full access | Approves commands and edits without routine checks. |
+| Full access | Approves commands and edits. Only publishing and **Ask first** rules ask. |
 | Read-only | Denies commands and file changes sent to GucciBot for approval. |
 
-GucciBot asks before recognized publishing actions unless you opted in for that Round.
-It checks command text and can miss actions inside scripts. **Ask first** rules take precedence
-over automatic approval. A model interprets those rules. An inconclusive check requires approval.
+Some actions ask in every mode, also on **Full access**, unless you opted in for that Round. They reach other
+people or can't be taken back:
+
+- Creating, editing or deleting a GitHub release, merging a pull request, starting a workflow and deleting a repository.
+- Publishing or withdrawing a package or an image: `npm publish`, `cargo publish`, `twine upload`, `gem push`, `docker push`
+  and the like.
+- Pushing a tag, force-pushing and deleting a remote branch. An ordinary `git push` of a branch doesn't ask.
+- Deploying with `vercel --prod`, `netlify --prod`, or the `deploy` of Wrangler, Fly, Firebase or Maven.
+- Running a script or task with release, publish or deploy as a word in its name, such as `./release.sh` or
+  `npm run deploy`. Names such as `fetch-release.py`, `release-notes.js` or `build:release` don't count.
+
+`core/src/permissions/publishing.rs` reads the command as a shell would, also inside `ssh`, `docker exec`, pipes and
+scripts it writes and then runs. Text that's only printed, searched for or committed doesn't count. A dry run of a known
+tool doesn't either, but a script may ignore such a flag, so it asks. It can miss what a script does when its name doesn't say. Deleting local files and sending messages don't ask on
+**Full access**. Add an **Ask first** rule for those.
+
+**Ask first** rules take precedence over automatic approval. A model interprets those rules. An inconclusive check
+requires approval. On **Full access** the model only looks for those rules and for harm, not for publishing.
 Vault grants, access to T3 Code threads, and Antigravity's native permissions remain separate.
 Open **Rules → Round history** to see recent reports for the bot. Older reports remain in chat.
 

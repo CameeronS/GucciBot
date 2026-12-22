@@ -2,19 +2,17 @@
 //!
 //! Full access and automatic edits can skip the model when there are no Ask first rules.
 //! Other automatic approvals depend on the check, which can miss things. Known publishing
-//! commands require separate permission, which the user can grant for one Round.
+//! commands, see `publishing`, require separate permission, which the user can grant for one Round.
 
-use std::{
-    path::{Component, Path, PathBuf},
-    sync::LazyLock,
-};
+use std::path::{Component, Path, PathBuf};
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::rules::{Kind, Rule, numbered, one_line};
+
+mod publishing;
 
 /// ACP requests carry a raw tool call and never qualify for blanket approval.
 pub const ANTIGRAVITY_TOOL: &str = "Antigravity";
@@ -202,52 +200,17 @@ fn command(tool: &str, input: &Value) -> Option<String> {
     })
 }
 
-/// Whether the command publishes, releases, deploys or merges something, as far as its words say. It would rather ask
-/// once too often. Each pattern stays within one command of a chain.
+/// Whether the command publishes, releases, deploys or merges something, as far as its words say.
 pub fn publishes(tool: &str, input: &Value) -> bool {
-    static PUBLISHING: LazyLock<Regex> = LazyLock::new(|| {
-        let gap = r"[^\S\n]+";
-        let end = r#"(?:$|[\s"'`);&|<>])"#;
-        let any = r"[^\n;&|]*";
-        let flags = format!(r"(?:{gap}-[^\s;&|]*(?:{gap}[^-\s;&|][^\s;&|]*)?)*");
-        let word = |words: &str| format!(r#"{gap}["']?(?:{words}){end}"#);
-        let after = |program: &str, words: &str| format!(r"\b(?:{program})\b{any}{}", word(words));
-        let gh = |on: &str, does: &str| format!(r#"\bgh\b{any}{gap}["']?{on}["']?{flags}{}"#, word(does));
-
-        let forced = concat!(
-            r"--tags|--follow-tags|--mirror|--delete|--force[\w-]*(?:=\S*)?|-[a-z]*[df][a-z]*|[+:]\S+|tag|\S*refs/tags/\S*",
-            r"|(?:\S*[:@/])?(?:v\d+|v?\d+\.\d+[\w.+-]*)",
-        );
-        let push = format!(r#"\bgit\b{any}{gap}["']?push(?:["']?{gap}{any})?{}"#, word(forced));
-
-        let runs = WRAPPERS.join("|");
-        let runs = format!(
-            r"(?:{runs}|node|deno|python[\d.]*|ruby|perl|php|npx|bunx|tsx|ts-node|make|just|rake|source|\.|if|then|do|else|(?:npm|pnpm|yarn|bun|uv|poetry)(?:{flags}{gap}(?:run|run-script|exec|dlx|x))?)",
-        );
-        let taking = r"(?:[unrC]|-prefix|-import|-require|-loader|-filter|-cwd|ExecutionPolicy|ex|ep|WorkingDirectory|wd)";
-        let own_flags = format!(r"(?:{gap}-{taking}{gap}[^\s;&|]+|{gap}-[^\s;&|]*)*");
-        let path = r#"(?:(?:[^-\s"'`;&|()=](?:\\\s|[^\s"'`;&|()=])*)?[/\\]|["'](?:[a-z]:|[.~/$])[^"'\n]*[/\\])?"#;
-        let name = r#"(?:[^-\s"'`;&|()=/\\][^\s"'`;&|()=/\\]*)?(?:release|publish|deploy)[^\s"'`;&|()=/\\]*"#;
-        let script = format!(
-            r#"(?:^|[\n;&|(`{{!])\s*["']?(?:(?:(?:[^\s"';&|()=]*[/\\])?{runs}(?:\.exe)?["']?{own_flags}(?:{gap}\d+[smh]?)?|\w+=[^\s;&|]*){gap}["']?)*{path}{name}{end}"#
-        );
-
-        let all = [
-            gh("release", "create|edit|upload|delete|delete-asset"),
-            format!(r"\b(?:gh|curl|wget|Invoke-RestMethod|Invoke-WebRequest)\b{any}/releases\b"),
-            gh("pr", "merge"),
-            gh("workflow", "run"),
-            gh("repo", "delete"),
-            after("npm|pnpm|yarn|bun|cargo|poetry|uv|vsce", "publish"),
-            after("twine", "upload"),
-            after("gem", "push"),
-            after("docker", "push|--push"),
-            push,
-            script,
-        ];
-        Regex::new(&format!("(?i){}", all.join("|"))).unwrap()
-    });
-    command(tool, input).is_some_and(|command| PUBLISHING.is_match(&command.replace("\\\r\n", " ").replace("\\\n", " ")))
+    if !SHELLS.contains(&tool) {
+        return false;
+    }
+    match &input["command"] {
+        Value::Array(words) if words.iter().all(Value::is_string) => {
+            publishing::words_publish(words.iter().filter_map(Value::as_str).map(String::from).collect())
+        }
+        _ => command(tool, input).is_some_and(|command| publishing::publishes(&command)),
+    }
 }
 
 /// One program with its arguments, and nothing that chains, redirects or runs another command inside it.
@@ -354,7 +317,8 @@ pub fn decide(choices: Choices, judgment: Option<Result<Judgment, String>>) -> S
     if let Some(rule) = judgment.ask_first {
         return Screened::Ask(Some(format!("Your rule “{rule}”")));
     }
-    if judgment.publishes && !choices.publish_granted && judgment.verdict != Verdict::Block {
+    let guessed = judgment.publishes && !choices.automatic();
+    if guessed && !choices.publish_granted && judgment.verdict != Verdict::Block {
         return Screened::Ask(Some(PUBLISHES.into()));
     }
     let publication = choices.publish_granted && (choices.publishes || judgment.publishes);
@@ -647,7 +611,6 @@ mod tests {
         assert_eq!(decide(choices(AutoAcceptEdits, false, true), check(Verdict::Allow, false, false)), Screened::Ask(None));
     }
 
-    /// An Ask first rule brings in the check. Its guess about publishing must not take full access away.
     #[test]
     fn on_full_access_only_a_known_publishing_command_or_a_rule_asks() {
         let full = Choices { computer: Computer::FullAccess, has_ask_rules: true, ..Choices::default() };
@@ -810,7 +773,226 @@ mod tests {
         }
     }
 
-    /// A Round on full access was asked about scripts like these, which only read news pages.
+    #[test]
+    fn publishing_inside_other_commands_and_code_is_still_known() {
+        for command in [
+            "python3 - <<'PY'\nimport subprocess\nsubprocess.run([\"gh\", \"release\", \"create\", tag])\nPY",
+            "python3 -c 'import os; os.system(\"git push --tags\")'",
+            "node -e \"require('child_process').execSync('npm publish')\"",
+            "bash <<'EOF'\nnpm test\n./release.sh\nEOF",
+            "bash <<< 'npm publish'",
+            "cat > /tmp/go.sh <<'EOF'\ngh release create v1\nEOF\nbash /tmp/go.sh",
+            "cat <<'EOF' > /tmp/go.py\nos.system(\"npm publish\")\nEOF",
+            "echo \"$(gh release create v1)\"",
+            "cat <<EOF\n`npm publish`\nEOF",
+            "ssh -p 22 you@host 'cd app && ./release.sh'",
+            "docker exec app npm publish",
+            "find . -name package.json | xargs -n 1 npm publish",
+            "eval \"npm publish\"",
+            "test -f x && (cd app; yarn deploy)",
+            "npx --yes semantic-release",
+            "curl -sXPOST https://api.github.com/repos/owner/app/releases",
+            "curl https://api.github.com/repos/owner/app/releases -d '{\"tag_name\":\"v1\"}'",
+            "gh api --method=DELETE repos/owner/app/releases/1",
+        ] {
+            assert!(publishes("Command", &bash(command)), "{command}");
+        }
+        let words = json!({"command": ["python3", "-c", "import x\nrelease = x.page()\nprint(release)"]});
+        assert!(!publishes("Command", &words), "code that comes as a word is not a shell's");
+        let deep = format!("{}npm publish{}", "$(".repeat(5000), ")".repeat(5000));
+        assert!(publishes("Command", &bash(&deep)));
+    }
+
+    #[test]
+    fn publishing_counts_wherever_the_command_hands_it_on() {
+        for command in [
+            "ssh you@host <<'EOF'\ncd app && ./deploy.sh\nEOF",
+            "ssh you@host 'bash -s' <<'EOF'\ndocker push you/app:latest\nEOF",
+            "sshpass -p x ssh -p 22 you@host bash -c 'npm publish'",
+            "docker exec -i app bash <<'EOF'\nnpm publish\nEOF",
+            "cat <<'EOF' | bash\nnpm publish\nEOF",
+            "echo \"npm publish\" | bash",
+            "cat release.sh | sudo bash",
+            "echo 'npm publish' > go.sh && bash go.sh",
+            "cat > /tmp/go <<'EOF'\nnpm publish\nEOF\nbash /tmp/go",
+            "cat > /tmp/go <<'EOF'\nnpm publish\nEOF\nchmod +x /tmp/go && /tmp/go",
+            "bash -euo pipefail -c 'npm publish'",
+            "bash -c $'npm publish'",
+            "powershell -WindowStyle Hidden -Command \"npm publish\"",
+            "docker exec app sh -c \"npm publish\"",
+            "docker run --rm -v $PWD:/app -w /app node:22 bash -c \"npm ci && npm publish\"",
+            "docker exec app ./deploy.sh",
+            "docker exec app npm run release",
+            "kubectl exec pod -- sh -c 'npm publish'",
+            "find packages -maxdepth 1 -exec sh -c 'cd $1 && npm publish' _ {} \\;",
+            "git submodule foreach 'git push --tags'",
+            "npm exec -c 'npm publish'",
+            "nix-shell --run 'npm publish'",
+            "tmux new-session -d 'npm publish'",
+            "trap 'npm publish' EXIT",
+            "watch -n 5 'npm publish'",
+            "op run -- sh -c 'npm publish'",
+            "doppler run -- npm run release",
+            "caffeinate -i ./release.sh",
+            "cmd=\"npm publish\"; $cmd",
+            "CMD=\"gh release create v1\"; eval \"$CMD\"",
+            "TAG=v1.2.0 && git push origin \"$TAG\"",
+            "git push origin \"$TAG\"",
+            "cat <<'END OF FILE'\nhello\nEND OF FILE\nnpm publish",
+            "cd \"C:\\app\\\"; gh release create v1 --notes \"x\"",
+            "bash -s -- 1.4.0 <<'EOF'\ngh release create \"v$1\"\nEOF",
+            "bash -s prod <<'EOF'\nnpm publish\nEOF",
+            "ssh web1 'bash -s -- prod' <<'EOF'\ndocker push acme/api:latest\nEOF",
+            "bash /dev/stdin <<'EOF'\nnpm publish\nEOF",
+            "bash < release.sh",
+            "ssh web1 bash -s < deploy.sh",
+            "F=/tmp/job.sh; cat > \"$F\" <<'EOF'\nnpm publish\nEOF\nbash \"$F\"",
+            "T=$(mktemp); cat > \"$T\" <<'EOF'\nnpm publish\nEOF\nbash \"$T\"",
+            "ssh web1 \"$(cat <<'EOF'\ncd /srv && docker push a/b\nEOF\n)\"",
+            "bash -c \"$(cat release.sh)\"",
+            "eval \"$(echo npm publish)\"",
+            "python3 - v1 <<'EOF'\nimport os\nos.system('npm publish')\nEOF",
+            "docker run --rm --entrypoint sh node:22 -c \"npm ci && npm publish\"",
+            "docker exec web /app/deploy.sh",
+            "stdbuf -oL ./release.sh",
+            "tmux new -d -s rel ./release.sh",
+            "$NPM publish",
+            "$(which npm) publish",
+            "git push origin $(git describe --tags --abbrev=0)",
+            "git push origin \"v$VERSION\"",
+            "git push origin app-v1.2.0",
+            "git -C lib submodule foreach 'npm publish'",
+            "(( i<<=1 ))\nnpm publish",
+        ] {
+            assert!(publishes("Command", &bash(command)), "{command}");
+        }
+        assert!(publishes("Command", &json!({"command": ["bash", "-euo", "pipefail", "-c", "npm publish"]})));
+    }
+
+    #[test]
+    fn publishing_tools_are_known_with_their_options_and_versions() {
+        for command in [
+            "docker compose -f docker-compose.prod.yml push",
+            "docker-compose push",
+            "npx --yes npm@11 publish --provenance",
+            "npx @vscode/vsce@latest publish",
+            "uv run --frozen scripts/release.py",
+            "npm exec --yes -- semantic-release",
+            "bun x semantic-release",
+            "pnpm dlx --silent semantic-release",
+            "npm --registry https://example.com run release",
+            "bun run --filter web deploy",
+            "pnpm tsx scripts/release.ts",
+            "yarn node scripts/release.js",
+            "yarn workspace web deploy",
+            "turbo run deploy",
+            "cargo run -p xtask -- publish",
+            "cargo xtask release",
+            "cargo release --execute",
+            "./gradlew publish",
+            "npm run publish-news",
+            "python3 publish_news.py",
+            "./deployProd.sh",
+            "./redeploy.sh",
+            "gh api repos/you/app/pulls/5/merge -X PUT",
+            "vercel --prod",
+            "npx wrangler deploy",
+            "fly deploy",
+            "firebase deploy --only hosting",
+            "node -e \"require('child_process').spawnSync('npm', ['publish'])\"",
+            "python3 -c \"import os; os.system('./release.sh')\"",
+            "python3 - <<'PY'\nimport requests\nrequests.post('https://api.github.com/repos/you/app/releases', json=body)\nPY",
+            "node -e \"require('child_process').execSync('npm run deploy')\"",
+            "python3 -c \"import subprocess; subprocess.run('./scripts/release.sh patch', shell=True)\"",
+            "python3 -c \"import subprocess; subprocess.run(['npm','run','deploy'])\"",
+            "python3 -c \"import subprocess; subprocess.run(['bash','scripts/release.sh'])\"",
+            "python3 -c \"import subprocess; subprocess.run('docker exec web npm publish', shell=True)\"",
+            "node -e \"fetch(`https://api.github.com/repos/${repo}/releases`, { headers: headers(), method: 'POST' })\"",
+            "python3 -c \"urllib.request.Request('https://api.github.com/repos/a/b/releases', data=b, method='POST')\"",
+            "gh api repos/you/app/actions/workflows/release.yml/dispatches -f ref=main",
+            "npx netlify-cli deploy --prod",
+            "npx firebase-tools deploy",
+            "npx @changesets/cli publish",
+            "npx wrangler pages deploy dist",
+            "vercel --target production",
+            "docker buildx build --push=true .",
+            "bundle exec rake release",
+            "npm unpublish acme@1.0.0",
+        ] {
+            assert!(publishes("Command", &bash(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn everyday_commands_that_mention_publishing_do_not_count() {
+        for command in [
+            "npm publish --help",
+            "gh release create --help",
+            "npm help publish",
+            "cargo test publish",
+            "node test/publish.test.js",
+            "npm run build:release",
+            "bash -n scripts/release.sh",
+            "make -n release",
+            "git push origin release/1.2",
+            "git push -u origin feature/v2",
+            "git commit -m \"$(cat <<'EOF'\nFix the list (all of it) :)\n\n1) Run `npm publish` by hand, \"as before\"\nEOF\n)\"",
+            "MSG='then run npm publish'; git commit -m \"$MSG\"",
+            "echo 'npm publish' | tee -a notes.md",
+            "cat docs/release.md | grep 'npm publish'",
+            "cat news.html | python3 parse.py",
+            "curl -s https://example.com/releases | python3 -c 'import sys; print(len(sys.stdin.read()))'",
+            "sed -i 's/npm publish/pnpm publish/' README.md",
+            "docker exec app cat release.sh",
+            "ls -la scripts/release.sh deploy",
+            "chmod +x release.sh",
+            "vercel env ls",
+            "vercel logs my-app --prod",
+            "vercel build --prod",
+            "npm run dev -- --deploy",
+            "npm publish -h",
+            "goreleaser release --snapshot",
+            "npx semantic-release --dry-run",
+            "uv run python -c \"import json\nrelease = json.load(open('/tmp/r.json'))\nprint(release)\"",
+            "bun -e \"const release = await get(); console.log(release)\"",
+            ". /etc/os-release && echo $NAME",
+            "lsb_release -a",
+            "scripts/verify-release.sh",
+            "python3 test_publish.py",
+            "tmux display-message 'release done'",
+            "release_info() { gh release view \"$1\"; }; release_info v1",
+            "python3 -c \"for f in ['scripts/release.sh', 'scripts/deploy.sh']: print(f)\"",
+            "python3 -c \"s = open('a.md').read().replace('npm publish', 'pnpm publish')\"",
+            "git push origin cam/v2",
+            "git push -u origin refactor/v2",
+            "docker compose -f docker-compose.prod.yml up -d",
+            "requests=1; python3 -c \"import requests; requests.get('https://example.com/releases')\"",
+        ] {
+            assert!(!publishes("Command", &bash(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn odd_commands_are_read_in_little_time() {
+        let started = std::time::Instant::now();
+        for command in [
+            "bash -c ".repeat(20_000),
+            "npm ".repeat(100_000),
+            format!("node -e '{}'", "\\`".repeat(100_000)),
+            format!("node -e '{}'", "\\\"".repeat(100_000)),
+            "\"$(".repeat(20_000),
+            "a=$a$a; ".repeat(5_000),
+            "echo x | ".repeat(20_000),
+            "cat <<A ".repeat(20_000),
+            "cat <<A\nx\n".repeat(20_000),
+            (0..20_000).map(|at| format!("cat > /tmp/{at} <<< x\n")).collect(),
+            format!("a={}; {}", "x".repeat(9_000), "echo $a$a$a$a; ".repeat(10_000)),
+        ] {
+            publishes("Command", &bash(&command));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    }
+
     #[test]
     fn a_script_that_reads_pages_is_not_taken_for_publishing() {
         let fetch = r#"python3 - <<'PY'

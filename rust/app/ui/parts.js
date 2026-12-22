@@ -11,7 +11,7 @@ export const isDirect = (view) => (view.agents?.runner ?? "t3Code") !== "t3Code"
 /** The runners that can run tasks and skills. */
 export const taskRunners = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const computers = {
-  fullAccess: ["Full access", "Runs commands without asking, including those that use linked secrets. Ask first rules and publishing restrictions still apply."],
+  fullAccess: ["Full access", "Runs commands without asking, including those that use linked secrets. It still asks before it publishes, releases, deploys, merges or force-pushes, and when an Ask first rule matches."],
   workspaceOnly: ["Workspace only", "Runs commands and edits inside this bot’s workspace and its attached folders without asking. Actions outside those folders still ask first."],
   alwaysAllow: ["Auto", "A model lets routine commands through and asks about the rest. It can make mistakes."],
   autoAcceptEdits: ["Auto-accept edits", "Allows recognized file edits automatically. Other commands need approval unless a rule allows them."],
