@@ -44,7 +44,7 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 
 `scripts/native.mjs` runs a debug build of the real app beside the installed one, on a Mac and on Windows, and drives its page. Each copy has its own folders, identifier and secrets: on a Mac also its own home folder with its own keychain, and it leaves the hotkey, the microphone and the user's clipboard alone. `scripts/stand-in.mjs` and `stand-in-claude.mjs` play everything on the web and Claude Code. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
 
-**Two copies beside each other.** `scripts/walk-homes.mjs` runs a home and a laptop that joins it with a code, and drives both: a reply that grows in both, a draft, a question, pictures, a new bot, a rename and a delete, quitting the home and starting it again, removing the laptop, joining with a link, and going back. The relay is the real Worker, run on this computer by `wrangler dev`, so it needs no account.
+**Two copies beside each other.** `scripts/walk-homes.mjs` runs a home and a laptop that joins it with a code, and drives both: a reply that grows in both, a draft, a question, pictures, a new bot, a rename and a delete, quitting the home and starting it again, removing the laptop, joining with a link, going back, and a message that waits for the home while the laptop is at its own bots. The relay is the real Worker, run on this computer by `wrangler dev`, so it needs no account.
 
 ```sh
 (cd relay && npm ci)
@@ -52,7 +52,7 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 node .agents/skills/verify-guccibot/scripts/walk-homes.mjs --exe "$PWD/rust/target/debug/guccibot" --run RUN --proof PROOF [--film] [--server COMMAND]
 ```
 
-- It takes about 80 seconds, ends with `0` when all of it worked, and leaves `walk.json` and pictures of both windows in `PROOF`. `--only WORDS` runs the steps with these words in their name.
+- It takes about 100 seconds, ends with `0` when all of it worked, and leaves `walk.json` and pictures of both windows in `PROOF`. `--only WORDS` runs the steps with these words in their name.
 - `RUN` gets a folder for each copy (`studio`, `laptop`, `fresh`), which is thrown away at the start and after a run that worked. Give it an empty folder outside the repo.
 - `--film` also takes pictures while the reply grows. `swift scripts/film.swift PROOF/film/story OUT.mp4` puts them side by side.
 - For a test between two computers, `share-home.mjs --exe GUCCIBOT --run RUN` starts a home with the stand-ins and prints a link, and the same with `--join LINK` on the other computer joins it. Both have to be on one network or VPN, as it uses no relay. Ctrl+C ends a copy and throws its folder away.
