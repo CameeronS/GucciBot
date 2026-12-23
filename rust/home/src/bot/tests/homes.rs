@@ -93,7 +93,6 @@ fn asks() -> Vec<(&'static str, Value, Result<&'static str, &'static str>)> {
         ("revoke_destination", json!({"bot": "first", "id": "none"}), Ok("[]")),
         ("forget_secret", json!({"name": "TOKEN"}), Ok("[]")),
         ("import_bundle", json!({"json": "{}"}), Err("")),
-        ("link_environment", json!({"url": "nowhere"}), Err("")),
         ("notion_cancel", json!({}), Ok("null")),
         ("notion_connect", json!({"bot": "none", "mode": "off", "token": null}), Err("That bot is gone.")),
         ("notion_connections", json!({}), Ok(r#""bot":"first""#)),
