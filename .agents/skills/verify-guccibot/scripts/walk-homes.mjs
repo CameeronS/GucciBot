@@ -85,6 +85,8 @@ const closeDevices = async (app) => {
   for (const name of ["Close Devices", "Close Settings"]) if (await app.js(`!!${app.find(name)}`)) await app.click(name);
 };
 const saved = (app) => JSON.parse(readFileSync(join(app.folder, isMac ? "home/Library/Application Support/GucciBot" : "roaming/GucciBot", "settings.json"), "utf8"));
+/** How often a bot on this computer was told something with these words. */
+const told = (app, words) => app.said().filter((it) => it.to === "bot" && it.words.includes(words)).length;
 /** What the user picks in the next file dialog. */
 const willPick = (app, file, to) => {
   rmSync(join(app.folder, "pick"), { recursive: true, force: true });
@@ -280,8 +282,8 @@ await step("A new bot, its name and its picture, and deleting it, show on both",
   for (const app of [studio, laptop]) await app.until("its picture", `[...document.querySelectorAll("nav img")].some((it) => /icon(%2F|\\/)/i.test(it.src) && it.naturalWidth > 1)`);
   check("Its picture shows on both", true);
   willPick(laptop, "---\nname: watering\ndescription: Waters the plants on time.\n---\nWater them.\n", "watering/SKILL.md");
-  const id = (await laptop.view()).bots.find((it) => it.name === "Rosa").id;
-  check("A skill from the laptop's disk", await laptop.js(`(window.__TAURI__.core.invoke("import_skill", { bot: ${JSON.stringify(id)} }).then((it) => window.came = it, (why) => window.came = why), true)`));
+  const { at, bots: all } = await laptop.view(), { id } = all.find((it) => it.name === "Rosa");
+  check("A skill from the laptop's disk", await laptop.js(`(window.__TAURI__.core.invoke("import_skill", ${JSON.stringify({ at, bot: id })}).then((it) => window.came = it, (why) => window.came = why), true)`));
   await eventually("The home took it", () => laptop.js("window.came"));
   await sleep(500);
   await shots("new-bot");
@@ -377,6 +379,46 @@ await step("The laptop starts again and is still at Studio", async () => {
   await laptop.act({ do: "chooseTheme", theme: "dark" });
   await eventually("Its own look can still change", async () => (await laptop.view()).theme, "dark");
   check("And only there", saved(laptop).theme, "dark");
+});
+
+/** Has the laptop show its own bots, or Studio's. */
+const goTo = async (home) => {
+  await openDevices(laptop);
+  await laptop.click(home === "this" ? "Use this computer" : "Use Studio");
+};
+await step("A message that waits for the home never goes to the laptop's own bot", async () => {
+  const words = "Did you water the ferns?", alone = "Hello from the laptop itself";
+  await laptop.click(chat("Potato"));
+  await studio.close();
+  await eventually("The laptop notices", () => standing(laptop), "offline", 30_000);
+  await write(laptop, words);
+  await laptop.press("Enter", 13);
+  await laptop.sees("Sends when Studio is back");
+  await shots("waits", laptop);
+  await goTo("this");
+  await eventually("Its own bots show", () => bots(laptop), ["Biscuit"]);
+  await closeDevices(laptop);
+  check("Both homes have a bot with the same id", [(await laptop.view()).current, saved(studio).bots.bots[0].id], ["first", "first"]);
+  check("The field there is empty", await laptop.js(`(({ value, readOnly }) => [value, readOnly])(${message.slice(3)})`), ["", false]);
+  check("Nothing says that something waits", await laptop.js(`!${laptop.says("Sends when")}`));
+  await say(laptop, alone);
+  await eventually("Its own bot can be talked to", async () => (await lines(laptop)).endsWith(`${alone} Biscuit Got it.`));
+  check("What waits isn't in its chat", (await lines(laptop)).includes(words), false);
+  await shots("waits-elsewhere", laptop);
+  await goTo("studio");
+  await sleep(1500);
+  await shots("waits-back", laptop);
+  studio = await run("studio", { keep: true });
+  await eventually("The laptop is back at Studio", () => standing(laptop), "connected", 60_000);
+  await closeDevices(laptop);
+  await studio.until("the message that waited", studio.says(words));
+  await eventually("The bot answers it", async () => (await lines(studio)).endsWith(`${words} Potato Got it.`));
+  await sleep(3000);
+  check("It arrived once", [(await lines(studio)).split(words).length - 1, told(studio, words)], [1, 1]);
+  check("The laptop's own bot never got it", told(laptop, words), 0);
+  check("What was for the laptop's bot isn't here", [(await lines(studio)).includes(alone), told(studio, alone)], [false, 0]);
+  await eventually("The same chat on both", async () => await lines(studio) === await lines(laptop));
+  await shots("waited");
 });
 
 if (given.server) await step("A server is the home, and the first device chooses who runs the bots", async () => {
