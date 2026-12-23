@@ -18,7 +18,7 @@ use tokio::{sync::mpsc, time::sleep};
 
 #[cfg(feature = "direct")]
 use super::notion::{Request, Retry, wants_change};
-use super::{Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, progress::label, rules};
+use super::{Answer, Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, progress::label, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -843,8 +843,10 @@ impl Bots {
         if is_busy || mouth.as_ref().is_some_and(|mouth| mouth.is_talking()) {
             self.call_off("The user cut in.");
         }
-        // News or an answer they talked over before it made a sound comes up again later.
-        self.told(!self.heard_of_reply().is_empty());
+        // News or an answer they talked over before it made a sound comes up again later. Until the bot speaks, all they
+        // can have heard is what it was doing.
+        let is_speaking = self.now().view.phase == Phase::Speaking;
+        self.told(is_speaking && !self.heard_of_reply().is_empty());
         if self.now().call.is_none() {
             self.close_microphone();
         }
@@ -1150,23 +1152,21 @@ impl Bots {
     }
 
     fn pass_on_answer(self: &Rc<Self>) {
-        let (speaker, brain, answer) = {
-            let state = self.now();
-            let answer = state.answers.waiting().iter().find(|answer| answer.to == state.current());
-            let Some((brain, answer)) = state.brain.clone().zip(answer) else { return };
-            (answer.to.clone(), brain, (answer.text.clone(), answer.from.clone(), answer.heard))
+        let (brain, answer, aloud) = {
+            let state = &mut *self.change();
+            let is_next = |answer: &Answer| answer.to == state.view.roster.current().id;
+            let next = state.answers.waiting().iter().find(|answer| is_next(answer)).cloned();
+            let Some((brain, answer)) = state.brain.clone().zip(next) else { return };
+            // It's on its way, so it no longer waits. In a call it does again if they talk over the reply.
+            let aloud = state.view.is_hands_free;
+            state.answers.written(aloud, is_next);
+            state.view.phase = Phase::Thinking;
+            (brain, answer, aloud)
         };
-        self.change().view.phase = Phase::Thinking;
         self.start_turn(async move |this| {
-            let (text, from, heard) = answer;
-            let aloud = this.now().view.is_hands_free;
-            let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == speaker);
-            let ask = async |events: mpsc::UnboundedSender<Event>| {
-                brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
-            };
-            let said = this.say(aloud, None, written, ask).await;
-            this.remember_told_rules(&speaker, &brain);
-            match said {
+            let speaker = answer.to.clone();
+            let ask = async |events| this.deliver_answer(answer, &brain, events).await;
+            match this.say(aloud, None, || (), ask).await {
                 Ok((outcome, _)) => {
                     this.see_through(this.carry_out(outcome.orders, outcome.began, &speaker, &brain, Input::Spoken, aloud)).await;
                     this.finish_talking().await;
@@ -1181,6 +1181,49 @@ impl Bots {
                 }
             }
         });
+    }
+
+    /// Has a bot hear an answer, to the end, even when the user leaves its chat or presses Stop meanwhile. The open chat
+    /// carries out its orders after the reply. Otherwise they're carried out here.
+    async fn deliver_answer(
+        self: &Rc<Self>, answer: Answer, brain: &Brain, events: mpsc::UnboundedSender<Event>,
+    ) -> Result<Outcome> {
+        let (this, brain, restarts) = (self.clone(), brain.clone(), self.restarts_of(&answer.to));
+        self.see_through(async move {
+            let Answer { to: bot, from, text, heard } = &answer;
+            // It was deleted meanwhile, or has started over and knows nothing of this.
+            let is_gone = || this.restarts_of(bot) != restarts || this.now().view.roster.get(bot).is_none();
+            let hear = async |note: &mut (dyn FnMut(Event) + Send)| {
+                if is_gone() {
+                    return Err(Error::new("It started a new conversation."));
+                }
+                brain.hear(text, from, *heard, note).await
+            };
+            let told = this.pass_on(bot, Some(&events), hear).await;
+            this.remember_told_rules(bot, &brain);
+            if told.is_shown || is_gone() {
+                return told.outcome;
+            }
+            match &told.outcome {
+                Ok(outcome) if outcome.ending != Ending::Stopped => {
+                    let is_question = outcome.ending == Ending::Asking;
+                    this.notice(bot, if is_question { Attention::Question } else { Attention::Message });
+                    this.carry_out(outcome.orders.clone(), outcome.began, bot, &brain, Input::Spoken, false).await;
+                }
+                _ if told.has_arrived => this.notice(bot, Attention::Message),
+                // The bot never got it, so it's told once its chat is open.
+                _ => {
+                    let state = &mut *this.state.borrow_mut();
+                    if !state.answers.waiting().contains(&answer) {
+                        state.answers.add(answer.clone());
+                    }
+                }
+            }
+            this.look_again();
+            this.speak_up_when_quiet();
+            told.outcome
+        })
+        .await
     }
 
     /// Tells the bot which of its orders didn't work, and carries out what it does instead.

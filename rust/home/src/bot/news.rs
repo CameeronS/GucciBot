@@ -1,9 +1,6 @@
 //! What the threads did, told in the chat of the bot whose thread it is.
 
-use std::{
-    rc::Rc,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
-};
+use std::rc::Rc;
 
 use guccibot_core::{
     Error, Result,
@@ -17,7 +14,10 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use super::{Bots, State};
+use super::{
+    Bots, State,
+    ordering::{Told, is_open},
+};
 use crate::view::{Attention, Phase};
 
 /// How many seconds until a bot whose home couldn't be reached is told again.
@@ -104,24 +104,12 @@ impl Bots {
         self.state.borrow_mut().holds.insert(bot.into(), Hold::Telling);
         let (this, bot) = (self.clone(), bot.to_string());
         self.see_through(async move {
-            let has_arrived = AtomicBool::new(false);
-            let tell = async |brain: &Brain, progress: UnboundedSender<Event>| {
-                let note = |event| {
-                    if event == Event::Submitted {
-                        has_arrived.store(true, Relaxed);
-                    }
-                    // Once they've left the chat that showed the reply, it's a turn like any other.
-                    let open = events.as_ref().filter(|events| !events.is_closed());
-                    _ = open.unwrap_or(&progress).send(event);
-                };
-                brain.announce(&news, note).await
+            let events = events.as_ref();
+            let Told { outcome: told, has_arrived, is_shown } = match &brain {
+                Ok(brain) => this.pass_on(&bot, events, async |note| brain.announce(&news, note).await).await,
+                Err(error) => Told { outcome: Err(error.clone()), has_arrived: false, is_shown: is_open(events) },
             };
-            let told = match &brain {
-                Ok(brain) => this.one_at_a_time(&bot, async |progress| tell(brain, progress).await).await,
-                Err(error) => Err(error.clone()),
-            };
-            let is_shown = events.as_ref().is_some_and(|events| !events.is_closed());
-            this.delivered(&bot, &news, &told, has_arrived.into_inner(), events.is_some(), is_shown);
+            this.delivered(&bot, &news, &told, has_arrived, events.is_some(), is_shown);
             // The user is elsewhere, or stopped it, so it only speaks up about what doesn't work.
             if let (Ok(brain), Ok(outcome), false) = (&brain, &told, is_shown) {
                 this.carry_out(outcome.orders.clone(), outcome.began, &bot, brain, Input::Spoken, false).await;

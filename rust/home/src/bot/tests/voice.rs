@@ -1212,6 +1212,20 @@ async fn a_reply_to_their_answer_they_talk_over_before_it_makes_a_sound_comes_up
     assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
 }
 
+/// They didn't talk over it but went elsewhere, so the reply is in the chat for when they're back.
+#[tokio::test]
+async fn moving_the_call_to_another_bot_and_back_does_not_send_their_answer_again() {
+    let world = answered_in_a_call("Which color?").await;
+    world.act(Act::PutThrough { id: "w".into() });
+    world.see("Waffle", |view| name(view) == "Waffle" && is_listening(view)).await;
+    world.act(Act::PutThrough { id: "first".into() });
+    world.see("GucciBot", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
+    world.answer(green);
+    world.see("the reply", |view| last(view) == "Green it is." && is_listening(view)).await;
+    let is_answer = |message: &&String| message.starts_with("[The user's answer]");
+    assert_eq!(world.sent_to("main").iter().filter(is_answer).count(), 1);
+}
+
 // MARK: Rules by voice
 
 #[tokio::test]

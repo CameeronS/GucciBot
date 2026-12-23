@@ -489,6 +489,7 @@ impl Shown {
 }
 
 /// What a bot said to another, until the one who asked can tell the user.
+#[derive(Clone, PartialEq)]
 struct Answer {
     to: String,
     from: String,

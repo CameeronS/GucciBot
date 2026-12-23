@@ -122,7 +122,7 @@ async fn what_another_bot_answered_is_not_sent_again_either() {
 /// It never got there, so nobody has dealt with it yet.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_that_did_not_arrive_while_its_chat_was_closed_is_sent_when_it_opens() {
-    let world = kitchen(&[], |thread, message| replied(thread, message)).await;
+    let world = kitchen(&[], replied).await;
     world.say("Ask me").await;
     world.threads.is_slow.store(true, SeqCst);
     let picked = Picked { options: vec![0], other: None };

@@ -309,6 +309,8 @@ impl Bots {
                 return;
             }
         }
+        // The bot they leave has the answer and finishes its reply, which is in its chat when they come back.
+        self.state.borrow_mut().answers.stopped(true);
         self.interrupt();
         self.change().view.phase = Phase::Opening;
         let (id, brain) = (id.to_string(), self.choose(id));

@@ -1,6 +1,9 @@
 //! Carrying out what the bots ask for, and messages between them.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 use futures_util::{
     FutureExt,
@@ -48,6 +51,20 @@ pub struct Undelivered {
     pub why: String,
     pub can_retry: bool,
     pub input: Input,
+}
+
+/// What became of something a bot was told.
+pub(super) struct Told {
+    pub outcome: Result<Outcome>,
+    /// The bot has it, even when its reply couldn't be read.
+    pub has_arrived: bool,
+    /// Its chat was open until the end of the reply.
+    pub is_shown: bool,
+}
+
+/// Whether the chat that shows a reply is still there for it.
+pub(super) fn is_open(events: Option<&UnboundedSender<Event>>) -> bool {
+    events.is_some_and(|events| !events.is_closed())
 }
 
 impl Bots {
@@ -646,6 +663,28 @@ impl Bots {
     /// Whether a bot that answers another one can message a third now.
     fn may_ask(&self, ending: Ending) -> bool {
         self.now().exchanges < MOST_EXCHANGES && matches!(ending, Ending::Finished | Ending::Working)
+    }
+
+    /// Tells a bot something with `tell`. With `events` its chat is open and shows the reply as it comes, until the user
+    /// leaves it or presses Stop.
+    pub(super) async fn pass_on(
+        &self, bot: &str, events: Option<&UnboundedSender<Event>>,
+        tell: impl AsyncFn(&mut (dyn FnMut(Event) + Send)) -> Result<Outcome>,
+    ) -> Told {
+        let has_arrived = AtomicBool::new(false);
+        let hear = async |progress: UnboundedSender<Event>| {
+            let mut note = |event| {
+                if event == Event::Submitted {
+                    has_arrived.store(true, Relaxed);
+                }
+                // Once they've left the chat that showed the reply, it's a turn like any other.
+                let open = events.filter(|events| !events.is_closed());
+                _ = open.unwrap_or(&progress).send(event);
+            };
+            tell(&mut note).await
+        };
+        let outcome = self.one_at_a_time(bot, hear).await;
+        Told { outcome, has_arrived: has_arrived.into_inner(), is_shown: is_open(events) }
     }
 
     /// Has a bot hear something from another one, once it's done with what it heard before. Of two messages at once
