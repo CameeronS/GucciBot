@@ -627,9 +627,7 @@ impl Here {
                 unasked();
             }
         };
-        if let Ok(mouth) = &self.own().mouth {
-            mouth.start_reply();
-        }
+        self.start_reply();
         let show = async {
             let mut answer = None;
             let mut announced = false;
@@ -876,8 +874,7 @@ impl Here {
     pub(super) fn interrupt(&self) {
         let bot = self.current();
         if !self.is_for_another(&bot) {
-            let is_talking = self.own().mouth.as_ref().is_ok_and(|mouth| mouth.is_talking());
-            let is_busy = is_talking || matches!(self.phase(), Phase::Thinking | Phase::Speaking);
+            let is_busy = self.seat.speech().is_talking() || matches!(self.phase(), Phase::Thinking | Phase::Speaking);
             self.stop_work(&bot);
             // Until the bot is done talking, they may not know what they'd be saying yes to.
             if is_busy {
@@ -907,13 +904,8 @@ impl Here {
             self.discard_dictation();
         }
         self.stop_doing();
-        if self.own().call.is_none() {
-            self.close_microphone();
-        }
+        self.stop_talking();
         let own = &mut *self.change_own();
-        if let Ok(mouth) = &own.mouth {
-            mouth.stop();
-        }
         own.is_hearing_speech = false;
         own.stops_doing();
     }
@@ -1158,9 +1150,7 @@ impl Here {
             }
         }
         self.start_turn(&bot.clone(), async move |this| {
-            if let Ok(mouth) = &this.own().mouth {
-                mouth.start_reply();
-            }
+            this.start_reply();
             let is_yes = answer == deletion::Answer::Yes;
             this.ask_about(asked.clone(), &[asked.reply(is_yes)], true);
             // They can still stop it while the bot says so.

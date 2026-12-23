@@ -92,7 +92,6 @@ impl Mouth {
     }
 
     /// Don't send private text to a speech provider or include it in a later interruption.
-    #[cfg(feature = "direct")]
     pub fn say_private(&self, text: &str) {
         let voice = self.said.borrow().voice.clone();
         self.enqueue(text, Some(voice), None);
@@ -101,6 +100,10 @@ impl Mouth {
 
     pub fn preview_local(&self, name: &str) {
         self.enqueue(&format!("Hi, I'm {name}."), Some(name.into()), None);
+    }
+
+    pub fn has_elevenlabs(&self) -> bool {
+        self.remote().is_some()
     }
 
     pub fn preview_elevenlabs(&self) -> bool {

@@ -1,46 +1,59 @@
-//! The user's voice: hold-to-talk, dictation into the draft, and calls.
+//! What the user's voice means: hold-to-talk, dictation into the draft, and calls. The device's sound hears the words and
+//! says the answers. See `speech`.
 
-use std::{
-    cell::{Cell, RefCell},
-    mem,
-    rc::Rc,
-    sync::{Arc, atomic::Ordering::SeqCst},
-    time::{Duration, Instant},
-};
+use std::rc::{Rc, Weak};
 
 use guccibot_core::{
     Error, Result,
     brain::{Interruption, Kind},
-    manners, tag,
+    tag,
 };
 use jiff::{SignedDuration, Timestamp};
-use tokio::time::{sleep, timeout, timeout_at};
+use tokio::{task::AbortHandle, time::sleep};
 
-use super::{Bots, Change, Doing, answering::Message, elsewhere, mouth::Mouth, seats::Here};
+use super::{
+    Bots, Change, Doing,
+    answering::Message,
+    seats::{Here, Sitting},
+};
 use crate::{
-    speech::microphone::{LOST, Sound, TOO_SHORT},
-    view::{Pause, Phase},
-    voice::{BLOCK, ENOUGH_VOICE, Ears, RATE, Step, TurnDetector, is_complete, level, words},
+    speech::{Above, Manner, Moment, Order, QUIET_CALL, Report, Sentence, Stage, Take, Use},
+    view::Phase,
 };
 
-/// Two minutes is plenty for one turn, and stops a noisy room from going on forever.
-const TOO_LONG: usize = RATE * 120;
-/// How many quiet seconds end a call.
-const QUIET_CALL: u32 = 300;
+/// A call that goes on, with the microphone or without it.
+pub(super) enum Call {
+    Open(Take),
+    /// Ends the call when nobody comes back to it.
+    Muted(AbortHandle),
+}
 
-impl Pause {
-    fn seconds(self) -> f64 {
-        match self {
-            Pause::Short => 0.75,
-            Pause::Normal => 1.0,
-            Pause::Long => 2.0,
-        }
+/// A device's seat, as its sound knows it. It doesn't keep the seat.
+pub(super) struct Listener {
+    bots: Weak<Bots>,
+    seat: Weak<Sitting>,
+}
+
+impl Listener {
+    pub fn new(here: &Here) -> Self {
+        Self { bots: Rc::downgrade(&here.bots), seat: Rc::downgrade(&here.seat) }
+    }
+
+    fn here(&self) -> Option<Here> {
+        Some(Here { bots: self.bots.upgrade()?, seat: self.seat.upgrade()? })
     }
 }
 
-async fn make_out(ears: &Arc<dyn Ears>, sound: Vec<f32>) -> Result<String> {
-    let ears = ears.clone();
-    elsewhere(move || words(&ears, &sound)).await.map_err(Error::new)
+impl Above for Listener {
+    fn moment(&self) -> Moment {
+        self.here().map_or_else(Moment::default, |here| here.moment())
+    }
+
+    fn hear(&self, report: Report) {
+        if let Some(here) = self.here() {
+            here.hear(report);
+        }
+    }
 }
 
 impl Bots {
@@ -56,18 +69,121 @@ impl Bots {
 }
 
 impl Here {
-    /// Both halves of a conversation by voice, or why that can't be.
-    fn ears_and_mouth(&self) -> Result<(Arc<dyn Ears>, Rc<Mouth>)> {
+    /// Whether they can have a conversation by voice, or why not.
+    fn can_talk(&self) -> Result<()> {
         let own = self.own();
-        Ok((own.ears.clone()?, own.mouth.clone()?))
+        own.ears.clone().and(own.mouth.clone())
     }
 
-    pub(super) fn close_microphone(&self) {
-        if self.own().is_locked {
-            self.change_own().is_locked = false;
+    pub(super) fn order(&self, order: Order) {
+        self.seat.speech().order(order);
+    }
+
+    /// What the device's sound has to know now.
+    pub(super) fn moment(&self) -> Moment {
+        let stage = match self.phase() {
+            Phase::Listening => Stage::Listening,
+            Phase::Thinking => Stage::Thinking,
+            Phase::Speaking => Stage::Speaking,
+            Phase::Loading(_) | Phase::Opening => Stage::Away,
+            _ => Stage::Other,
+        };
+        let own = self.own();
+        let is_asked = self.now().is_asked(&own.current);
+        Moment { stage, is_asked, is_hearing: own.is_hearing_speech, pause: own.likes.pause }
+    }
+
+    /// The device's sound has something to tell. Nobody waits any more for words from an earlier take.
+    fn hear(&self, report: Report) {
+        let is_recording = |take: Take| self.own().recording == Some(take);
+        let is_call = |take: Take| matches!(self.own().call, Some(Call::Open(now)) if now == take);
+        match report {
+            Report::GettingReady(what) => self.does(Doing::Loading(what)),
+            Report::Voice(result) => {
+                self.change_own().mouth = result.map_err(Error::new);
+                self.tune();
+            }
+            Report::Microphone(is_allowed) => self.change_own().has_microphone = is_allowed,
+            Report::Ears(result) => self.change_own().ears = result.map_err(Error::new),
+            Report::Ready(missing) => self.is_prepared(&missing),
+            Report::Level(level) => self.tell(Change::Level(level)),
+            Report::Dropped(take) if is_recording(take) => {
+                self.change_own().recording = None;
+                self.settle();
+            }
+            Report::Locked(take) if is_recording(take) => self.change_own().is_locked = true,
+            Report::MakingOut(take) if is_recording(take) => {
+                self.does(if self.phase().is_dictating() { Doing::Transcribing } else { Doing::MakingOut });
+                self.change_own().is_locked = false;
+            }
+            Report::GoesOn(take) if is_recording(take) => self.does(Doing::Recording),
+            Report::SoFar(take, words) if is_recording(take) => {
+                let words = self.tag(&words);
+                self.change_own().draft.dictation = Some(words);
+            }
+            Report::Words(take, words) if is_recording(take) => self.end_recording(Ok(words)),
+            Report::Failed(take, why) if is_recording(take) => self.end_recording(Err(Error::new(why))),
+            Report::Listening(take) if is_call(take) => {
+                if matches!(self.phase(), Phase::Ready | Phase::Listening) {
+                    self.settle();
+                }
+            }
+            Report::SpokeUp(take) if is_call(take) => self.listen_to_them(),
+            Report::Nobody(take) if is_call(take) => self.change_own().is_hearing_speech = false,
+            Report::Words(take, words) if is_call(take) => {
+                self.change_own().is_hearing_speech = false;
+                if words.is_empty() { self.settle() } else { self.reply(Message::spoken(words)) }
+            }
+            Report::Quiet(take) if is_call(take) => self.end_quiet_call(),
+            Report::Failed(take, why) if is_call(take) => self.fail(Error::new(why)),
+            Report::Broke => self.break_down(),
+            _ => {}
         }
-        if self.device().microphone.close() {
-            self.tell(Change::Level(None));
+    }
+
+    /// Opens the microphone in place of any recording before.
+    fn listen(&self, to: Use) -> Take {
+        let take = {
+            let own = &mut *self.seat.change_own();
+            own.last_take += 1;
+            own.last_take
+        };
+        // It may tell of this take right away.
+        if to == Use::Call {
+            self.seat.change_own().call = Some(Call::Open(take));
+        } else {
+            self.seat.change_own().recording = Some(take);
+        }
+        self.order(Order::Listen { take, to });
+        take
+    }
+
+    /// Nobody wants what was recorded any more, nor its words.
+    pub(super) fn drop_recording(&self) {
+        let take = {
+            let own = &mut *self.seat.change_own();
+            own.is_locked = false;
+            own.recording.take()
+        };
+        if let Some(take) = take {
+            self.order(Order::StopListening(take));
+        }
+    }
+
+    /// The words are there, or there won't be any.
+    fn end_recording(&self, result: Result<String>) {
+        {
+            let own = &mut *self.change_own();
+            (own.recording, own.is_locked) = (None, false);
+        }
+        if self.phase().is_dictating() {
+            self.accept(result.map(|words| self.tag(&words)));
+            return self.settle();
+        }
+        match result {
+            Ok(words) if words.is_empty() => self.settle(),
+            Ok(words) => self.reply(Message::spoken(words)),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -77,45 +193,7 @@ impl Here {
             let own = self.own();
             own.likes.keeps_ready && own.has_microphone && !own.is_muted && own.ears.is_ok()
         };
-        self.device().senses.line.stand_by(is_wanted);
-    }
-
-    fn show_level(&self, piece: &[f32]) {
-        if self.device().microphone.now().is_open.get() {
-            self.tell(Change::Level(Some(level(piece))));
-        }
-    }
-
-    /// Adds what the microphone hears until the recording is over, and closes it then. Returns whether someone
-    /// ended it, rather than the microphone.
-    async fn record(&self, mut sound: Sound, all: &RefCell<Vec<f32>>, mut heard: impl FnMut(&[f32])) -> bool {
-        let recording = sound.recording.clone();
-        loop {
-            let piece = match recording.let_go.get() {
-                None => tokio::select! {
-                    piece = sound.next() => piece,
-                    () = recording.changed.notified() => continue,
-                },
-                // The microphone may have gone quiet altogether.
-                Some((_, at)) => timeout_at((at + self.setup.second * 7 / 10).into(), sound.next()).await.unwrap_or(None),
-            };
-            let Some(piece) = piece else { break };
-            if recording.let_go.get().is_none() {
-                self.show_level(&piece);
-            }
-            heard(&piece);
-            let mut all = all.borrow_mut();
-            all.extend(piece);
-            if recording.let_go.get().is_some_and(|(count, _)| is_complete(&all, sound.before + count)) {
-                break;
-            }
-        }
-        let is_lost = recording.is_open.get() && recording.let_go.get().is_none();
-        // Something else may use the microphone by now.
-        if recording.is_open.get() {
-            self.close_microphone();
-        }
-        !is_lost
+        self.order(Order::StandBy(is_wanted));
     }
 
     // MARK: Hold-to-talk
@@ -125,21 +203,22 @@ impl Here {
         if self.own().is_locked {
             return self.send_recording();
         }
-        let device = self.device();
-        let recording = device.microphone.now();
-        if self.phase() == Phase::Thinking && recording.is_open.get() && recording.let_go.take().is_some() {
-            // They go on before the last recording was over.
-            return self.does(Doing::Recording);
+        if self.phase() == Phase::Thinking {
+            let recording = self.own().recording;
+            recording.into_iter().for_each(|take| self.order(Order::GoOn(take)));
+            if self.is_recording() {
+                // They go on before the last recording was over.
+                return;
+            }
         }
         let (phase, is_call) = (self.phase(), self.own().call.is_some());
         let is_recording = phase == Phase::Listening && !is_call;
         if !phase.is_open() || phase.is_dictating() || is_recording {
             return;
         }
-        let (ears, _) = match self.ears_and_mouth() {
-            Ok(both) => both,
-            Err(why) => return self.problem(why.to_string()),
-        };
+        if let Err(why) = self.can_talk() {
+            return self.problem(why.to_string());
+        }
         if is_call {
             let bot = self.current();
             if !self.is_for_another(&bot) {
@@ -152,40 +231,19 @@ impl Here {
         self.does(Doing::Recording);
         self.change_own().problem = None;
         self.get_ready();
-        let is_second = device.microphone.tapped.take().is_some_and(|at| at.elapsed() <= self.setup.second * 3 / 10);
-        let recording = device.microphone.begin(is_second);
-        self.start_doing(async move |this| {
-            let (sound, all) = (device.microphone.open(false, recording).await?, RefCell::default());
-            if !this.record(sound, &all, |_| ()).await {
-                return Err(Error::new(LOST));
-            }
-            let text = make_out(&ears, all.take()).await?;
-            if text.is_empty() {
-                this.settle()
-            } else {
-                this.reply(Message::spoken(text))
-            }
-            Ok(())
-        });
+        self.listen(Use::Talk);
     }
 
     /// The key was let go. After two taps the recording goes on until the next one.
     pub(super) fn send_recording(&self) {
-        if !self.is_recording() {
-            return;
+        if self.is_recording() {
+            self.let_go_of_key();
         }
-        let microphone = &self.device().microphone;
-        let recording = microphone.now();
-        if self.own().is_locked || !recording.is_tap(self.setup.second) {
-            self.does(Doing::MakingOut);
-            self.change_own().is_locked = false;
-            microphone.let_go();
-        } else if recording.is_second {
-            self.change_own().is_locked = true;
-        } else {
-            self.cancel_recording();
-            microphone.tapped.set(Some(Instant::now()));
-        }
+    }
+
+    fn let_go_of_key(&self) {
+        let recording = self.own().recording;
+        recording.into_iter().for_each(|take| self.order(Order::LetGo(take)));
     }
 
     /// For the bot, with the hotkey. A call only listens.
@@ -196,7 +254,6 @@ impl Here {
     pub(super) fn cancel_recording(&self) {
         if self.is_recording() {
             self.stop_doing();
-            self.close_microphone();
             self.settle();
         }
     }
@@ -229,35 +286,42 @@ impl Here {
     }
 
     pub(super) fn heard_of_reply(&self) -> String {
-        self.own().mouth.as_ref().map(|mouth| mouth.heard_of_reply()).unwrap_or_default()
+        self.seat.speech().heard_of_reply()
+    }
+
+    /// What the bot says from now on is another reply.
+    pub(super) fn start_reply(&self) {
+        self.seat.speech().start_reply();
     }
 
     #[cfg(feature = "direct")]
     pub(super) fn say_private(&self, words: &str) {
-        let Ok(mouth) = self.own().mouth.clone() else { return };
-        let playing = self.device().microphone.private_playback.clone();
-        playing.fetch_add(1, SeqCst);
-        mouth.say_private(words);
-        self.spawn(async move {
-            mouth.finish().await;
-            // Allow the speaker and microphone buffers to drain.
-            sleep(Duration::from_millis(200)).await;
-            playing.fetch_sub(1, SeqCst);
-        });
+        self.say_as(Manner::Private, words);
     }
 
     pub(super) fn say_aloud(&self, words: &str) {
-        if let Ok(mouth) = &self.own().mouth {
-            mouth.say(words);
+        self.say_as(Manner::Usual, words);
+    }
+
+    /// With the voice that it's tuned to.
+    pub(super) fn say_as(&self, manner: Manner, words: &str) {
+        let sentence = {
+            let own = self.own();
+            own.mouth.is_ok().then(|| Sentence { words: words.into(), voice: own.voice.clone(), speed: own.speed, manner })
+        };
+        if let Some(sentence) = sentence {
+            self.order(Order::Say(sentence));
         }
+    }
+
+    pub(super) fn stop_talking(&self) {
+        self.order(Order::StopTalking);
     }
 
     /// Waits until the bot is done talking.
     pub(super) async fn finish_talking(&self) {
-        let mouth = self.own().mouth.clone();
-        if let Ok(mouth) = mouth {
-            mouth.finish().await;
-        }
+        let done = self.seat.speech().finish();
+        done.await;
     }
 
     // MARK: Dictation
@@ -272,60 +336,15 @@ impl Here {
             return;
         }
         let ears = self.own().ears.clone();
-        let ears = match ears {
-            Ok(ears) => ears,
-            Err(why) => return self.problem(why.to_string()),
-        };
+        if let Err(why) = ears {
+            return self.problem(why.to_string());
+        }
         self.does(Doing::Dictating);
         {
             let draft = &mut self.change_own().draft;
             (draft.problem, draft.dictation) = (None, Some(String::new()));
         }
-        let device = self.device();
-        let recording = device.microphone.begin(false);
-        self.start_doing(async move |this| {
-            match device.microphone.open(false, recording).await {
-                Ok(sound) => {
-                    let result = this.take_down(sound, ears).await;
-                    this.accept(result);
-                }
-                Err(error) => {
-                    let draft = &mut this.change_own().draft;
-                    (draft.problem, draft.dictation) = (Some(error.to_string()), None);
-                }
-            }
-            this.settle();
-            Ok(())
-        });
-    }
-
-    /// Shows the words so far in the draft, and returns all of them once the microphone closes.
-    async fn take_down(&self, sound: Sound, ears: Arc<dyn Ears>) -> Result<String> {
-        let (all, is_new) = (RefCell::new(vec![]), Cell::new(false));
-        let record = self.record(sound, &all, |piece| is_new.set(is_new.get() || level(piece) > 0.05));
-        let preview = async {
-            loop {
-                sleep(self.setup.second * 17 / 20).await;
-                if !is_new.replace(false) {
-                    continue;
-                }
-                let so_far = all.borrow().clone();
-                if let Ok(words) = make_out(&ears, so_far).await
-                    && !words.is_empty()
-                {
-                    let words = self.tag(&words);
-                    self.change_own().draft.dictation = Some(words);
-                }
-            }
-        };
-        tokio::select! {
-            // A microphone that's gone ends it too, and then there's still everything up to there.
-            _ = record => {}
-            () = preview => {}
-        }
-        self.does(Doing::Transcribing);
-        let all = all.take();
-        if all.len() <= TOO_SHORT { Ok(String::new()) } else { make_out(&ears, all).await.map(|words| self.tag(&words)) }
+        self.listen(Use::Dictation);
     }
 
     /// Adds the words to the draft, or the last preview when that's all there is.
@@ -354,8 +373,7 @@ impl Here {
 
     pub(super) fn finish_dictation(&self) {
         if self.phase() == Phase::Dictating {
-            self.does(Doing::Transcribing);
-            self.device().microphone.let_go();
+            self.let_go_of_key();
         }
     }
 
@@ -368,7 +386,6 @@ impl Here {
 
     pub(super) fn discard_dictation(&self) {
         self.stop_doing();
-        self.close_microphone();
         self.change_own().draft.dictation = None;
     }
 
@@ -378,7 +395,7 @@ impl Here {
         if self.phase().is_dictating() || !self.now().is_up() || on == self.own().is_hands_free {
             return;
         }
-        if let Err(why) = self.ears_and_mouth() {
+        if let Err(why) = self.can_talk() {
             return self.problem(why.to_string());
         }
         {
@@ -393,7 +410,7 @@ impl Here {
             if is_listening {
                 self.interrupt();
             }
-            self.take_call();
+            self.listen(Use::Call);
         } else {
             self.leave_call();
             if is_listening {
@@ -435,7 +452,8 @@ impl Here {
         }
         self.leave_call();
         if !is_muted {
-            return self.take_call();
+            self.listen(Use::Call);
+            return;
         }
         // The call goes on, and so does the time until it ends by itself.
         let this = self.clone();
@@ -446,32 +464,21 @@ impl Here {
             }
             this.end_quiet_call();
         });
-        self.seat.change_own().call = Some(call);
+        self.seat.change_own().call = Some(Call::Muted(call));
         self.speak_up_when_quiet();
-    }
-
-    fn take_call(&self) {
-        let this = self.clone();
-        let call = self.spawn(async move {
-            if let Err(error) = this.listen().await {
-                this.fail(error);
-            }
-        });
-        self.seat.change_own().call = Some(call);
     }
 
     /// Stops listening, but not what the bot is doing.
     pub(super) fn leave_call(&self) {
-        {
+        let call = {
             let own = &mut *self.change_own();
-            if let Some(call) = own.call.take() {
-                call.abort();
-            }
             own.is_hearing_speech = false;
-        }
-        self.close_microphone();
-        if let Ok(mouth) = &self.own().mouth {
-            mouth.set_low(false);
+            own.call.take()
+        };
+        match call {
+            Some(Call::Open(take)) => self.order(Order::StopListening(take)),
+            Some(Call::Muted(until_it_ends)) => until_it_ends.abort(),
+            None => {}
         }
     }
 
@@ -480,150 +487,17 @@ impl Here {
         self.set_hands_free(false);
     }
 
-    /// Listens for as long as the call goes on, also while the bot thinks and talks.
-    async fn listen(&self) -> Result<()> {
-        let (ears, mouth) = self.ears_and_mouth()?;
-        let device = self.device();
-        let mut sound = device.microphone.open(true, device.microphone.begin(false)).await?;
-        if matches!(self.phase(), Phase::Ready | Phase::Listening) {
-            self.settle();
+    /// Someone began to talk in the call, and means it.
+    fn listen_to_them(&self) {
+        if self.own().is_hearing_speech {
+            return;
         }
-        let start = ears.clone();
-        let mut turns = elsewhere(move || TurnDetector::new(start.sense())).await;
-        let mut words = Words { ears, mouth, text: String::new(), is_sure: false, overlap: 0.0, usual: 0.25 };
-        let (mut last_heard, mut unread) = (Timestamp::now(), 0);
-        // How much voice it takes before the next check.
-        let mut check_at = ENOUGH_VOICE;
-        loop {
-            // A lost microphone is silent until there's another one, and the call still has to end by itself.
-            let piece = match timeout(self.setup.second, sound.next()).await {
-                Ok(piece) => piece.ok_or_else(|| Error::new(LOST))?,
-                Err(_) => vec![],
-            };
-            if !piece.is_empty() {
-                self.show_level(&piece);
-            }
-            turns.push(&piece);
-            unread += piece.len();
-            while unread >= BLOCK {
-                unread -= BLOCK;
-                let step;
-                (turns, step) = elsewhere(move || {
-                    let step = turns.next();
-                    (turns, step)
-                })
-                .await;
-                let Some(step) = step else { break };
-                if step == Step::Started {
-                    (check_at, words.overlap) = (ENOUGH_VOICE, 0.0);
-                }
-                if words.mouth.is_talking() {
-                    words.overlap = turns.voice;
-                }
-                match step {
-                    Step::Silence => {}
-                    Step::Started | Step::Talking => {
-                        if !self.is_faint(&turns, &words) {
-                            words.mouth.set_low(true);
-                        }
-                        // Keep checking, until it's clear that they mean it.
-                        if !words.is_sure && turns.silence == 0.0 && turns.voice >= check_at {
-                            check_at = turns.voice + 0.9;
-                            words.is_sure = !self.understand(&turns, &words).await?.is_empty();
-                        }
-                    }
-                    Step::Paused => {
-                        words.text = self.understand(&turns, &words).await?;
-                        if words.text.is_empty() { self.forget(&mut turns, &mut words) } else { words.is_sure = true }
-                    }
-                }
-                if words.is_sure && !self.own().is_hearing_speech {
-                    last_heard = Timestamp::now();
-                    if matches!(self.phase(), Phase::Loading(_) | Phase::Opening) {
-                        self.forget(&mut turns, &mut words);
-                        continue;
-                    }
-                    self.cut_in(true);
-                    {
-                        let own = &mut *self.change_own();
-                        own.rests();
-                        (own.problem, own.is_hearing_speech) = (None, true);
-                    }
-                    self.get_ready();
-                }
-                // Wait longer when they stopped in the middle of a sentence.
-                let extra = if manners::sounds_unfinished(&words.text) { 1.0 } else { 0.0 };
-                let is_done = turns.silence >= self.own().likes.pause.seconds() + extra;
-                let is_too_long = turns.turn.len() > TOO_LONG;
-                if words.is_sure && turns.is_talking && (is_done || is_too_long) {
-                    if is_too_long {
-                        words.text = self.understand(&turns, &words).await?;
-                    }
-                    let said = mem::take(&mut words.text);
-                    if !said.is_empty() {
-                        words.usual = turns.loudness;
-                    }
-                    self.forget(&mut turns, &mut words);
-                    if said.is_empty() { self.settle() } else { self.reply(Message::spoken(said)) }
-                }
-            }
-            let is_quiet = self.phase() == Phase::Listening && !turns.is_talking;
-            if is_quiet && self.has_passed(last_heard, QUIET_CALL) {
-                self.end_quiet_call();
-                return Ok(());
-            }
+        self.cut_in(true);
+        {
+            let own = &mut *self.change_own();
+            own.rests();
+            (own.problem, own.is_hearing_speech) = (None, true);
         }
+        self.get_ready();
     }
-
-    /// While the bot thinks or talks, only a voice about as loud as the last person's can cut in. A TV across the
-    /// room is quieter, and what leaks through of the bot's own voice is far quieter still. A yes from the TV must
-    /// not delete anything either.
-    fn is_faint(&self, turns: &TurnDetector, words: &Words) -> bool {
-        let is_busy = words.mouth.is_talking()
-            || matches!(self.phase(), Phase::Thinking | Phase::Speaking)
-            || self.now().is_asked(&self.own().current);
-        is_busy && turns.loudness < (words.usual * 0.7).max(0.08)
-    }
-
-    fn forget(&self, turns: &mut TurnDetector, words: &mut Words) {
-        turns.reset();
-        words.text.clear();
-        words.is_sure = false;
-        self.change_own().is_hearing_speech = false;
-        words.mouth.set_low(false);
-    }
-
-    /// Words from someone other than the bot. While it talks, they also have to be worth stopping for.
-    async fn understand(&self, turns: &TurnDetector, so_far: &Words) -> Result<String> {
-        if self.is_faint(turns, so_far) {
-            return Ok(String::new());
-        }
-        let mouth = &so_far.mouth;
-        let was_replying = mouth.is_talking() || so_far.overlap > 0.0 || self.phase() == Phase::Speaking;
-        let was_thinking = self.phase() == Phase::Thinking;
-        let heard = make_out(&so_far.ears, turns.turn.clone()).await?;
-        let recent = mouth.recent_words();
-        let is_itself = if turns.voice - so_far.overlap < ENOUGH_VOICE {
-            manners::is_echo(&heard, &recent)
-        } else {
-            was_replying && recent.to_lowercase().contains(&heard.to_lowercase()) && heard.split_whitespace().count() >= 3
-        };
-        let is_ignored = is_itself
-            || (was_replying || mouth.is_talking()) && !manners::is_cutting_in(&heard)
-            || was_thinking && manners::is_nod(&heard);
-        Ok(if is_ignored { String::new() } else { heard })
-    }
-}
-
-/// What someone is saying in a call.
-struct Words {
-    ears: Arc<dyn Ears>,
-    mouth: Rc<Mouth>,
-    text: String,
-    /// Whether it's really someone talking to the bot.
-    is_sure: bool,
-    /// How much of their voice came while the bot talked.
-    overlap: f32,
-    /// How loud the last person to say something was.
-    usual: f32,
 }

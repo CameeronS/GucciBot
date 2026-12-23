@@ -16,6 +16,7 @@ use std::{
 use guccibot_core::{Error, Result};
 use tokio::sync::{Notify, mpsc as queue, oneshot};
 
+use super::{Take, Use};
 use crate::voice::{Heard, Line, RATE};
 
 /// Anything shorter is a key hit by accident, or half of a double tap.
@@ -26,11 +27,21 @@ pub const LOST: &str = "I lost the microphone. Try again.";
 /// Opens and closes the microphone one after the other on a thread of its own, because that can take a while.
 pub struct Microphone {
     asks: mpsc::Sender<Ask>,
-    pub private_playback: Arc<AtomicUsize>,
+    /// How many private sentences are being said.
+    private_playback: Arc<AtomicUsize>,
     /// The last one, which may be over.
     recording: RefCell<Rc<Recording>>,
     /// When the key was last let go right after it was pressed.
-    pub tapped: Cell<Option<Instant>>,
+    tapped: Cell<Option<Instant>>,
+}
+
+/// The microphone hears nothing for as long as this is kept.
+pub struct Hush(Arc<AtomicUsize>);
+
+impl Drop for Hush {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, SeqCst);
+    }
 }
 
 enum Ask {
@@ -40,10 +51,14 @@ enum Ask {
 
 /// One use of the microphone, from before it opens.
 pub struct Recording {
+    pub take: Take,
+    pub to: Use,
     pub is_open: Cell<bool>,
     since: Instant,
     /// The key was pressed right after a tap.
     pub is_second: bool,
+    /// It goes on without the key.
+    pub is_locked: Cell<bool>,
     /// How many samples there are since the key was pressed.
     count: Arc<AtomicUsize>,
     /// How many there were when the key was let go, and when that was. It then goes on for a moment.
@@ -61,11 +76,14 @@ pub struct Sound {
 }
 
 impl Recording {
-    fn new(is_second: bool) -> Rc<Self> {
+    fn new(take: Take, to: Use, is_second: bool) -> Rc<Self> {
         Rc::new(Self {
+            take,
+            to,
             is_open: Cell::new(false),
             since: Instant::now(),
             is_second,
+            is_locked: Cell::new(false),
             count: Arc::default(),
             let_go: Cell::new(None),
             changed: Notify::new(),
@@ -102,7 +120,12 @@ impl Microphone {
             line.stop_listening();
         };
         thread::Builder::new().name("microphone".into()).spawn(work).expect("a thread for the microphone");
-        Self { asks, private_playback: Arc::default(), recording: RefCell::new(Recording::new(false)), tapped: Cell::default() }
+        Self {
+            asks,
+            private_playback: Arc::default(),
+            recording: RefCell::new(Recording::new(0, Use::Talk, false)),
+            tapped: Cell::default(),
+        }
     }
 
     pub fn now(&self) -> Rc<Recording> {
@@ -110,14 +133,16 @@ impl Microphone {
     }
 
     /// Starts a recording, which `open` then opens the microphone for. They may let go of the key before that.
-    pub fn begin(&self, is_second: bool) -> Rc<Recording> {
-        let new = Recording::new(is_second);
-        // The line closes the microphone for it by itself.
+    pub fn begin(&self, take: Take, to: Use, second: Duration) -> Rc<Recording> {
+        let is_second = to == Use::Talk && self.tapped.take().is_some_and(|at| at.elapsed() <= second * 3 / 10);
+        let new = Recording::new(take, to, is_second);
+        // The line closes the microphone for the one before by itself.
         self.recording.replace(new.clone()).is_open.set(false);
         new
     }
 
-    pub async fn open(&self, is_call: bool, recording: Rc<Recording>) -> Result<Sound> {
+    pub async fn open(&self, recording: Rc<Recording>) -> Result<Sound> {
+        let is_call = recording.to == Use::Call;
         let (feed, coming) = queue::unbounded_channel();
         let count = recording.count.clone();
         let private = self.private_playback.clone();
@@ -149,5 +174,15 @@ impl Microphone {
         let now = self.now();
         now.let_go.set(Some((now.count.load(SeqCst), Instant::now())));
         now.changed.notify_one();
+    }
+
+    /// The key was let go right after it was pressed.
+    pub fn tapped(&self) {
+        self.tapped.set(Some(Instant::now()));
+    }
+
+    pub fn hush(&self) -> Hush {
+        self.private_playback.fetch_add(1, SeqCst);
+        Hush(self.private_playback.clone())
     }
 }

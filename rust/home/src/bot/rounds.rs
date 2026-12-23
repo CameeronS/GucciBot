@@ -295,9 +295,7 @@ impl Here {
         }
         self.does(Doing::Speaking);
         self.start_doing(async move |this| {
-            if let Ok(mouth) = &this.own().mouth {
-                mouth.start_reply();
-            }
+            this.start_reply();
             this.say_aloud(&text);
             this.finish_talking().await;
             this.settle();

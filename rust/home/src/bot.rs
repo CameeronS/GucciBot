@@ -99,19 +99,19 @@ use self::{
 };
 pub use self::{
     seats::DeviceId,
-    senses::{Copies, Hotkey, LaunchAtLogin, Senses},
+    senses::{Copies, Hotkey, LaunchAtLogin, LoadEars, LoadVoice, Senses},
     shortcut::joined,
 };
+#[cfg(all(test, unix))]
+use crate::speech::mouth;
 use crate::{
     elsewhere,
-    speech::mouth::{self, Mouth},
+    speech::{Manner, Order},
     view::{Act, Alerts, AppIcon, Attention, Line, Model, Phase, Picture, Shared, View},
-    voice::Progress,
 };
 
 const DEFAULT_VOICE: &str = "Harper";
 const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect again.";
-const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 
 /// The shortest time between two views. The last change always gets there.
 const FRAME: Duration = Duration::from_millis(33);
@@ -1277,18 +1277,17 @@ impl Here {
         if let Some(task) = &self.own().task {
             task.abort();
         }
+        self.drop_recording();
     }
 
     /// Everything stops at once, for after a panic.
     fn break_off(&self) {
         self.stop_doing();
         self.leave_call();
+        self.stop_talking();
         let own = &mut *self.change_own();
         if let Some(preparing) = own.preparing.take() {
             preparing.abort();
-        }
-        if let Ok(mouth) = &own.mouth {
-            mouth.stop();
         }
         for draft in own.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
@@ -1326,17 +1325,18 @@ impl Here {
 
     /// Gets this device's voice, ears and hotkey ready. That's quick when it has them already.
     fn prepare(&self) {
-        if self.own().preparing.as_ref().is_some_and(|task| !task.is_finished()) {
-            return;
+        if self.own().preparing.as_ref().is_none_or(AbortHandle::is_finished) {
+            self.order(Order::GetReady);
         }
-        if self.own().mouth.is_err() && self.device().senses.load_voice.is_some() {
-            self.does(Doing::Loading("Getting the voice ready…".into()));
+    }
+
+    /// The device has the voice and ears that it can get, and these are the reasons why something is missing.
+    fn is_prepared(&self, missing: &[String]) {
+        if !missing.is_empty() {
+            self.problem(format!("{} You can still type to me.", missing.join(" ")));
         }
         let this = self.clone();
         let task = self.spawn(async move {
-            this.load_voice().await;
-            this.load_ears().await;
-            this.say_what_is_missing();
             this.start_hotkey().await;
             this.keep_ready();
             this.change_own().doing.take_if(|doing| matches!(doing, Doing::Loading(_)));
@@ -1345,65 +1345,6 @@ impl Here {
             }
         });
         self.change_own().preparing = Some(task);
-    }
-
-    fn say_what_is_missing(&self) {
-        let can_speak = self.device().senses.load_voice.is_some();
-        let own = &mut *self.change_own();
-        let no_voice = own.mouth.as_ref().err().filter(|_| can_speak);
-        let no_ears = own.ears.as_ref().err().filter(|_| own.has_microphone);
-        let missing: Vec<_> = [no_voice, no_ears].into_iter().flatten().map(Error::to_string).collect();
-        if !missing.is_empty() {
-            own.problem = Some(format!("{} You can still type to me.", missing.join(" ")));
-        }
-    }
-
-    async fn load_voice(&self) {
-        let device = self.device();
-        let Some(load) = device.senses.load_voice.clone().filter(|_| self.own().mouth.is_err()) else { return };
-        let models = self.setup.models();
-        let voice = elsewhere(move || load(&models)).await.map_err(Error::new);
-        let stream = device.senses.elevenlabs.clone().map(crate::voice::elevenlabs::Stream::new);
-        let chosen = self.bot().voice;
-        self.change_own().mouth = voice.map(|voice| Rc::new(Mouth::new(voice, device.senses.line.clone(), &chosen, stream)));
-        self.tune();
-    }
-
-    async fn load_ears(&self) {
-        let device = self.device();
-        let may_listen = (device.senses.may_listen)().await;
-        self.change_own().has_microphone = may_listen;
-        if !may_listen {
-            self.change_own().ears = Err(Error::new(NO_MICROPHONE));
-        }
-        if !may_listen || self.own().ears.is_ok() {
-            return;
-        }
-        self.does(Doing::Loading("Getting speech recognition ready…".into()));
-        let (load, models) = (device.senses.load_ears.clone(), self.setup.models());
-        let (later, id) = (self.later.clone(), self.seat.id.clone());
-        let progress = move |progress: Progress| {
-            let id = id.clone();
-            let show = move |bots: &Rc<Bots>| _ = bots.seat(&id).map(|here| here.show_download(progress));
-            if let Some(later) = later.upgrade() {
-                _ = later.send(Box::new(show));
-            }
-        };
-        let ears = elsewhere(move || load(&models, &progress)).await.map_err(Error::new);
-        self.change_own().ears = ears;
-    }
-
-    fn show_download(&self, Progress { part, bytes }: Progress) {
-        // One that comes late must not bring this back.
-        let is_loading = self.own().ears.is_err() && matches!(self.own().doing, Some(Doing::Loading(_)));
-        if part < 1.0 && is_loading {
-            let percent = (part * 100.0) as u32;
-            // Short enough for one line in the smallest window, with the size kept together.
-            self.does(Doing::Loading(match bytes {
-                Some(it) => format!("Getting speech recognition… {percent}% of {}\u{a0}MB", (it as f64 / 1e6).round()),
-                None => format!("Getting speech recognition ready… {percent}%"),
-            }));
-        }
     }
 
     /// Uses the time before the user's next words to wake the brain and look at every machine.
@@ -1459,13 +1400,12 @@ impl Here {
         state.view.roster.get(&self.own().current).unwrap_or(state.view.roster.current()).clone()
     }
 
-    /// Has the mouth sound like that bot from the next sentence on.
+    /// Has the voice sound like that bot from the next sentence on.
     fn tune(&self) {
         let bot = self.bot();
-        if let Ok(mouth) = &self.own().mouth {
-            mouth.set_voice(&bot.voice);
-            mouth.set_speed(self.now().view.speed_of(&bot));
-        }
+        let speed = self.now().view.speed_of(&bot);
+        let own = &mut *self.seat.change_own();
+        (own.voice, own.speed) = (bot.voice, speed);
     }
 
     fn act(&self, act: Act) {
@@ -1768,24 +1708,19 @@ impl Here {
         }
         self.edit(&bot.id, |bot| bot.voice = name.clone());
         self.others_at(&bot.id).iter().for_each(Here::tune);
-        let Ok(mouth) = self.own().mouth.clone() else { return };
-        if !self.phase().is_open() {
-            return self.tune();
-        }
-        self.interrupt();
-        self.does(Doing::Speaking);
-        self.start_doing(async move |this| {
-            this.tune();
-            mouth.preview_local(&name);
-            mouth.finish().await;
-            this.settle();
-            Ok(())
-        });
+        self.try_out(Manner::Name);
     }
 
     /// Lets the user hear the current bot at its new speed, in the voice it really speaks with.
     fn try_out_speed(&self) {
-        let Ok(mouth) = self.own().mouth.clone() else { return };
+        self.try_out(Manner::Sample);
+    }
+
+    /// Says something as the current bot sounds from now on.
+    fn try_out(&self, manner: Manner) {
+        if self.own().mouth.is_err() {
+            return;
+        }
         if !self.phase().is_open() {
             return self.tune();
         }
@@ -1793,10 +1728,8 @@ impl Here {
         self.does(Doing::Speaking);
         self.start_doing(async move |this| {
             this.tune();
-            if !mouth.preview_elevenlabs() {
-                mouth.preview_local(&this.bot().voice);
-            }
-            mouth.finish().await;
+            this.say_as(manner, "");
+            this.finish_talking().await;
             this.settle();
             Ok(())
         });
@@ -1806,15 +1739,16 @@ impl Here {
         if self.phase() != Phase::Ready || self.now().is_asked(&self.current()) {
             return;
         }
-        let Ok(mouth) = self.own().mouth.clone() else {
+        if self.own().mouth.is_err() {
             return self.problem("The voice isn’t ready. Try restarting GucciBot.");
-        };
-        if !mouth.preview_elevenlabs() {
+        }
+        if !self.seat.speech().has_sample() {
             return;
         }
+        self.say_as(Manner::Sample, "");
         self.does(Doing::Speaking);
         self.start_doing(async move |this| {
-            mouth.finish().await;
+            this.finish_talking().await;
             this.settle();
             Ok(())
         });
