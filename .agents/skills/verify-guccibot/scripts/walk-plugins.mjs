@@ -11,7 +11,7 @@ import { forgetSecrets, open, sleep } from "./native.mjs";
 import { modes, set, start, things } from "./stand-in.mjs";
 
 const { values: given } = parseArgs({ options: Object.fromEntries(["exe", "models", "run", "proof", "ffmpeg", "before"].map((name) => [name, { type: "string" }])) });
-const { origin } = await start(47811), chef = "0A0B0C0D-0000-4000-8000-000000000001";
+const { origin } = await start(47811);
 const results = [];
 let app, failed = 0;
 
@@ -52,7 +52,7 @@ async function step(name, work) {
     await shot(`failed-${name.replace(/\W+/g, "-")}`).catch(() => {});
     if (await app.js(`!!document.querySelector("dialog[open]")`)) await app.press("Escape", 27);
     await app.press("Escape", 27);
-    modes.google = modes.microsoft = modes.notion = modes.t3 = modes.studio = modes.laptop = modes.elevenlabs = "ok";
+    modes.google = modes.microsoft = modes.notion = modes.t3 = modes.elevenlabs = "ok";
   }
 }
 
@@ -96,32 +96,8 @@ async function fresh() {
     await app.click("Try again");
     await app.sees("T3 Code is connected");
     await shot("13-t3code-done");
-    await app.click("Manage");
-    await app.click("Link a computer…");
-    await field("server", `${origin}/connect`);
-    await field("code", "WRONG2");
-    await app.click("Link");
-    await app.until("the wrong code", `!!document.querySelector("dialog .trouble-note")`);
-    await shot("14-link-wrong-code");
-    await app.js(`document.querySelector('dialog input[name="code"]').select()`);
-    await app.type(things.pairCode, 20);
-    await app.click("Link");
-    await app.sees("Mac Studio is linked");
-    await shot("15-link-done");
     await app.click("Done");
-    await app.click("Link a computer…");
-    await pick("address");
-    await field("url", `${origin}/laptop`);
-    await field("secret", things.laptop.secret);
-    await shot("16-link-address");
-    await app.click("Link");
-    await app.sees("Travel laptop is linked");
-    await app.click("Done");
-    await sleep(800);
-    await shot("17-t3code-manage");
-    const view = await app.view();
-    check("T3 Code and both computers are connected", [view.isConnected, view.environments.map((it) => [it.name, it.online])], [true, [["Mac Studio", true], ["Travel laptop", true]]]);
-    check("no secret of a computer is in what the page gets", /secret/i.test(JSON.stringify(view.environments)), false);
+    check("T3 Code is connected", (await app.view()).isConnected, true);
   });
 
   await step("Notion", async () => {
@@ -220,16 +196,6 @@ async function connectTheOldWay() {
   await app.shot(join(given.proof, "before-1-settings.png"));
   await app.click("Connect…");
   await app.until("T3 Code", `[...document.querySelectorAll(".connected")].some((it) => it.textContent.trim() === "Connected")`);
-  for (const name of ["studio", "laptop"]) {
-    await app.click("Link machine");
-    await app.click(`js:document.querySelector('input[value="direct"]')`);
-    for (const [input, text] of [["url", `${origin}/${name}`], ["secret", things[name].secret]]) {
-      await app.click(`js:document.querySelector('.env-link-form input[name="${input}"]')`);
-      await app.type(text, 1);
-    }
-    await app.click(`js:document.querySelector(".env-link-form button.primary")`);
-    await app.sees(things[name].name);
-  }
   await app.click(`js:[...document.querySelectorAll(".mail-settings button")].find((it) => it.textContent.startsWith("Connect"))`);
   await app.sees("you@example.com");
   await app.click(`js:document.querySelector('.mail-settings input[aria-label="Address or domain"]')`);
@@ -242,7 +208,6 @@ async function connectTheOldWay() {
   await app.type(things.notionToken, 1);
   await app.press("Enter", 13);
   await app.sees("Selected pages");
-  await app.act({ do: "setBotHome", bot: chef, environment: things.studio.id });
   await sleep(1500);
   await app.shot(join(given.proof, "before-3-notion.png"));
 }
@@ -254,9 +219,8 @@ const upgraded = () => step("Nothing has to be connected again", async () => {
   await sleep(2500);
   await shot("90-upgraded-plugins");
   const view = await app.view();
-  check("T3 Code, Gmail and what it watches, and both computers are still there", [view.isConnected, view.mail.gmail.account, view.mail.gmail.watches, view.mail.gmail.withheld, view.environments.map((it) => [it.name, it.online])],
-    [true, { is: "connected", what: "you@example.com" }, [{ from: "anna@example.com" }], [], [["Mac Studio", true], ["Travel laptop", true]]]);
-  check("Chef still lives on Mac Studio", view.bots.find((it) => it.id === chef).home, things.studio.id);
+  check("T3 Code, Gmail and what it watches are still there", [view.isConnected, view.mail.gmail.account, view.mail.gmail.watches, view.mail.gmail.withheld],
+    [true, { is: "connected", what: "you@example.com" }, [{ from: "anna@example.com" }], []]);
   check("Potato still has Notion", /Potato/.test(await card("notion")) && /Manage/.test(await card("notion")));
   await app.click("Manage Notion");
   await sleep(400);
@@ -344,9 +308,7 @@ async function use() {
 
 async function trouble() {
   await step("What breaks says so, and Reconnect mends it", async () => {
-    set({ google: "signedOut", microsoft: "signedOut", notion: "signedOut", studio: "off", laptop: "refuse", elevenlabs: "refuse" });
-    await app.act({ do: "retryEnvironment", id: things.studio.id });
-    await app.act({ do: "retryEnvironment", id: things.laptop.id });
+    set({ google: "signedOut", microsoft: "signedOut", notion: "signedOut", elevenlabs: "refuse" });
     await ask("What does Anna want in Gmail?");
     await sleep(5000);
     await ask("Check Outlook, what does Anna want?");
@@ -358,14 +320,7 @@ async function trouble() {
     await sleep(2000);
     await shot("70-plugins-broken");
     for (const [id, name, why] of [["gmail", "Gmail", /signed out/], ["outlook", "Outlook", /signed out/], ["notion", "Notion", /ended this sign-in/]]) check(`${name} says what’s wrong and offers Reconnect`, why.test(await card(id)) && /Reconnect/.test(await card(id)));
-    await app.click("Manage T3 Code");
-    await app.sees("Can’t be reached");
-    await app.sees("Doesn’t accept this link");
-    await shot("71-t3code-computers-broken");
-    Object.assign(modes, { google: "ok", microsoft: "ok", notion: "ok", studio: "ok", laptop: "ok", elevenlabs: "ok" });
-    await app.click("Try again");
-    await app.until("Mac Studio", `/Mac Studio ?\\d+ ms/.test(document.body.innerText.replace(/\\s+/g, " "))`);
-    await plugins();
+    Object.assign(modes, { google: "ok", microsoft: "ok", notion: "ok", elevenlabs: "ok" });
     for (const name of ["Gmail", "Outlook"]) {
       await app.click(`Reconnect ${name}`);
       await app.until(`${name} again`, `/you@/.test(document.querySelector("#plugin-${name.toLowerCase()}").innerText)`);
@@ -391,8 +346,8 @@ async function after() {
     await plugins();
     await sleep(2500);
     await shot("80-after-restart");
-    const { mail, isConnected, environments } = await app.view();
-    check("everything is still connected", [isConnected, mail.gmail.account.is, mail.outlook.account.is, mail.outlook.email, environments.every((it) => it.online)], [true, "connected", "connected", "you@outlook.example", true]);
+    const { mail, isConnected } = await app.view();
+    check("everything is still connected", [isConnected, mail.gmail.account.is, mail.outlook.account.is, mail.outlook.email], [true, "connected", "connected", "you@outlook.example"]);
     const words = saved();
     check("no token is in a file or the log", ["google-access", "google-refresh", "microsoft-access", "microsoft-refresh", "notion-access", things.notionToken, things.elevenLabsKey, "stand-in-client-secret"].filter((it) => words.includes(it)), []);
     check("and no mail either", /canal|evil@example/.test(words), false);
@@ -402,10 +357,6 @@ async function after() {
     for (const [name, id, label] of [["Outlook", "outlook", "Disconnect"], ["Gmail", "gmail", "Disconnect"], ["ElevenLabs", "elevenlabs", "Forget key"], ["T3 Code", "t3code", "Disconnect"]]) {
       await plugins();
       await app.click(`Manage ${name}`);
-      if (id === "t3code") {
-        await app.click("Unlink Mac Studio");
-        await app.click("Unlink");
-      }
       await app.click(`${label}…`);
       await sleep(300);
       await shot(`81-${id}-disconnect`);

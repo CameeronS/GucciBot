@@ -42,7 +42,7 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 
 ### The real app on Windows
 
-`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs, T3 Code, a Connect server and two linked computers, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
+`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs and T3 Code, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
 
 ```sh
 export TAURI_CONFIG='{"identifier":"dev.guccibot.verify"}'   # or it brings the installed app forward and quits
@@ -133,7 +133,7 @@ Always run cleanup at the end of a run — including after failed attempts — s
 ## Helpers
 
 - **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 20.10+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `next`, `home`, `scenarios`, `cleanup` (supports `--dry-run`).
-- **`rust/app/look/plugins.mjs`** — What Rust does with the plugins, for this harness and the page tests: signing in, failing, linking computers. Extend it when an act or command of a plugin changes.
+- **`rust/app/look/plugins.mjs`** — What Rust does with the plugins, for this harness and the page tests: signing in and failing. Extend it when an act or command of a plugin changes.
 - **`rust/app/look/homes.mjs`** — The same for homes and devices, on the JSON of `docs/homes.md`.
 - **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `GET /view`, `POST /act`, and `POST /quit`.
 - **Repo UI regression test suite (cross-platform):**

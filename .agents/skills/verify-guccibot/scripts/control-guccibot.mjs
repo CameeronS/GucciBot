@@ -759,11 +759,6 @@ function applyAct(state, act, plugins) {
       if (v.agents) v.agents.computer = act.computer;
       break;
     }
-    case "setBotHome": {
-      const b = bot(act.bot);
-      if (b) b.home = act.environment || null;
-      break;
-    }
     case "choosePause": v.pause = act.pause; break;
     case "chooseSpeed": v.speed = act.speed; break;
     case "chooseAlerts": v.alerts = act.alerts; break;
@@ -794,7 +789,7 @@ function applyAct(state, act, plugins) {
         attention: null,
         group: null,
         rounds: [],
-        away: false,
+        livesOn: null,
         rules: [],
         replies: { today: { user: 0, bots: 0 }, month: { user: 0, bots: 0 } },
       };
@@ -1923,9 +1918,6 @@ async function cmdState(flags) {
     outlook: mailSummary(state.view.mail?.outlook),
     notionByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, state.notion?.[b.id]?.access ?? "off"])),
     elevenlabs: state.elevenlabs,
-    connectUrl: state.view.connectUrl ?? null,
-    environments: (state.view.environments ?? []).map((e) => ({ id: e.id, name: e.name, online: e.online, latencyMs: e.latencyMs, trouble: e.trouble ?? null })),
-    homeByBot: Object.fromEntries(state.view.bots.map((b) => [b.name, b.home ?? null])),
     secretNames: Object.keys(state.secrets).sort(),
     grantsByBot: state.grantsByBot,
     linksByBot: state.linksByBot,

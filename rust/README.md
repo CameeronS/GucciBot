@@ -178,7 +178,6 @@ Code's tools hears that it isn't set up and does the work itself.
 - Changing runners keeps the active chat. [Chat History](../docs/guide.md#manage-a-bots-chats) starts a separate chat
   for the same bot. GucciBot stores each archive and its optional continuity note together under `history`
   in the app's folder. These archives stay on this computer.
-- The same bots on every computer needs T3 Code's route.
 
 `core/src/direct.rs` says what an agent is. `direct/claude.rs`, `direct/codex.rs`, and `direct/antigravity.rs` run the agents.
 `direct/threads.rs`
@@ -205,7 +204,7 @@ first bot. If another chat is open, the bot is told in the background and gets a
 another bot, the one on the line says in a few words who has news, unless the user turned that off.
 
 News a bot couldn't be told is kept in `settings.json`. The app tries again when the user opens that bot's chat and after
-a restart, and every two minutes while the bot's home computer can't be reached. `home/src/bot/news.rs` does this.
+a restart. `home/src/bot/news.rs` does this.
 
 ## Tagging bots
 
@@ -330,7 +329,7 @@ again: no command gives one back.
   Ask first rules and publishing checks still apply. Other modes require approval or block commands.
 - Rounds only see linked names. In private chat, unlinked secrets require **Allow once** for each command.
   **Unlink** stops future automatic uses. Replacing or forgetting the secret removes all links.
-- For a fixed feed, open a team bot on its home computer and choose **Bot settings → Vault → Read-only requests → Add destination**.
+- For a fixed feed, open a team bot and choose **Bot settings → Vault → Read-only requests → Add destination**.
   Pick one saved secret and **Authorization: Bearer** or **X-API-Key**. Enter the complete HTTPS URL, including
   any query. Keep credentials out of the URL. The bot can see it and a Round saves it in its settings.
   Choose **Review access**, check the bot, secret, header and address, then choose **Always allow**.
@@ -345,7 +344,7 @@ again: no command gives one back.
   the bot's chat history.
 - Each secret is an item of its own: service `dev.guccibot.app.vault` and the name as account in the Keychain, and a
   generic credential `dev.guccibot.app.vault/NAME` in Credential Manager. Links and destination approvals live in separate
-  records in the same system store. Neither secrets nor approvals sync.
+  records in the same system store. Secrets and approvals stay on the home.
 - At startup the app copies what was saved under the old `dev.t3bot.app` names to these, once, and leaves the old
   items where they are. That's `home/src/vault/old_names.rs`.
 - The log may say a secret was asked for, saved or used, by its name.
@@ -375,7 +374,7 @@ In a bot's chat, open **Bot settings → Rounds → Add Round**. Choose a schedu
 - **Weekly** runs on the weekday and at the time you choose.
 - **Interval** repeats after a duration between one minute and seven days.
 
-GucciBot uses the local clock on the bot's home computer. If daylight saving time skips a clock time,
+GucciBot uses the local clock on the computer the bots live on. If daylight saving time skips a clock time,
 GucciBot skips that run. If the time occurs twice, GucciBot runs only at the first occurrence.
 Keep the computer awake and GucciBot running. You can hide the window, and on a Mac you can quit with Command-Q, which
 leaves the bots running. **Run Now** works while
@@ -610,13 +609,7 @@ The user connects everything in **Plugins**. When a connection stops working, it
   accept before it's saved, or a sign-in for the whole workspace. A 401 from Notion, or a refresh it refuses, marks the
   connection as ended until the user connects again. An outage doesn't. A new connection takes the place of the old one, but
   keeps the change Notion didn't confirm, so nobody makes it twice.
-- **Linked computers**: the ones with `guccibot-node`, by address and secret or by a code from a Connect server.
-  `core/src/remote.rs` talks to them, signing each request with the secret, and `home/src/bot/sync.rs` keeps the links. Each
-  says whether it's `unreachable` or `refused`, which is when it doesn't accept the secret. The app looks again every few
-  seconds by itself. The app can't be reached from other computers itself, so only they give codes.
-
-The tests have stand-ins for all of them. `home/src/bot/tests/connecting.rs` has the app's side of T3 Code and of linked
-computers.
+The tests have stand-ins for all of them. `home/src/bot/tests/connecting.rs` has the app's side of T3 Code.
 
 ## Gmail and Outlook
 
@@ -650,50 +643,28 @@ takes in one item, so `home/src/vault.rs` spreads those over several.
 
 Tests use the Google in `home/src/mail/gmail/fake.rs` and the Microsoft in `home/src/mail/outlook/fake.rs`.
 
-## The same bots on every computer
+## What bots look like
 
-A bot made, changed or deleted on one of the user's computers does the same on the others. Each app writes all the
-bots it knows of into an archived project of its own T3 Code, "GucciBot sync", and reads those of the other computers
-over T3 Code's links between machines, every two minutes and soon after a change. It needs the direct connection
-(T3 Code in Plugins) on each computer, and the computers linked in T3 Code.
-
-Name, job, rules, local voice, speech speed, color, icon shape, custom image and group go everywhere, and so do the groups and
-teams themselves. The image is at most 256 pixels.
+An image of the user's own is at most 256 pixels.
 The web views and native icons use the same twelve shapes and thirteen colors: `app/look/faces.mjs` makes their bodies in
 `app/ui/faces` from the SeaGlass artwork, and the eyes are drawn over them from `app/ui/faces.json`.
 The same tool makes GucciBot's own icon in every color, in `app/ui/app-icons`. **App icon** in settings chooses which one
-the Dock or taskbar shows while the app is open, or the current bot's face. The choice stays on this computer. The app's
+the Dock or taskbar shows while the app is open, or the current bot's face. The app's
 file always has the blue one, from `app/icons`, because changing that would break its signature.
-Older profiles without a shape get the one their color comes from. Each part keeps the latest
-change, so a computer that was off catches up when it's back, and changes to different parts made apart all survive.
-Deleting wins over any change and stays, even when a computer that missed it comes back. Two bots made apart with the
-same name: the younger one gets a number. The bot the user is talking to stays each computer's own, and so do
-speech recognition, ElevenLabs preferences and the hotkey.
+Older profiles without a shape get the one their color comes from.
 
-Each bot has one conversation, on its home: the computer that made it. Its thread and project are there, and that
-computer writes the thread's id on its page. The others talk to the bot in that thread over the link: what the user
-types or says goes there, and the replies are read and spoken from there. Every computer's first bot is one bot, and
-its home is the computer whose own first-bot thread is the oldest: each computer writes on its page when its thread
-was started. One that had no thread, or that was untouched when the computer started syncing, claims nothing, and
-neither does a computer still on 0.4.0. A computer whose first bot could claim keeps it until it has read how old
-its own thread is, so a T3 Code hiccup never puts away what may be the real one. A computer whose GucciBot was set up
-again signs with a new name; once only that name's page is in its T3 Code, the old name's claim and threads are
-forgotten, and nothing is archived for it.
+## Bots that were copies
 
-A bot moves to its home's thread only once the home's page tells of it. Until then it keeps talking where it did, so
-a bot whose home is gone (made under an old machine id) or still on 0.4.0 carries on here. When it moves, the
-computer archives the threads and bot project it had made for that bot itself, once, and nothing else; a thread that
-was still starting here then is archived too. The first bot's `brain` project stays, as every computer keeps its own.
+Up to 0.9.8, computers copied each other's bots over T3 Code, and a bot could live on a computer with `guccibot-node`. Now they
+join one home instead, see [docs/homes.md](../docs/homes.md). `home/src/bot/copies.rs` reads what the old way left in
+`settings.json`, once, and writes `livesOn`: which bots were only copies here, and the name of the computer each one lives on.
 
-After a bot has moved, it stays in the list when its home can't be reached and says so ("Overlord lives on Mac,
-which isn't reachable right now"), and typed words stay in the draft: a thread of its own here would split the
-conversation again. When its thread was archived on the home, it's left closed: the bot says so ("Overlord's
-conversation on Mac was closed. I'll pick up the new one in a moment."), keeps the draft and looks again soon for the
-new one. Choosing its brain and sending pictures only work on its home, as T3 Code doesn't take
-pictures to another machine. Deleting a bot archives its thread and project on its home; the other computers only let
-it go.
-
-`core/src/sync.rs` has the rules, `home/src/bot/sync.rs` what the app does with them.
+- A bot that lives here stays as it was. So does one that was sent to a `guccibot-node`: its thread and rounds were always here.
+- A copy stays too, and says in its chat where its own chat is. Messages to it start a new chat here. Its rounds never
+  run here, because they run on the computer it lives on.
+- The old keys stay in the file, so 0.9.8 can still open it. If it does, the next newer version looks at them again.
+- The archived project "GucciBot sync" in T3 Code is left alone. An older version on another computer goes on reading the last
+  page there, and takes nothing for deleted.
 
 ## Checks
 
