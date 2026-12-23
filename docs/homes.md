@@ -13,6 +13,8 @@ This page is what the parts agree on. Change it in the same pull request as the 
 - **Seat:** what the home keeps for one device: the open chat, the drafts, the call, whether the user is looking.
 - **Link:** the encrypted connection between a device and a home.
 - **Relay:** a small server that passes a link along when a device can't reach the home itself. It can't read it.
+- **Account:** an email address and a list of homes, so that a new device finds them. Optional, and it opens none of them.
+- **Ask:** a signed-in device's request to a home to show a code.
 
 ## Who owns what
 
@@ -85,6 +87,27 @@ pub struct Link { /* send, receive, who, route */ }
 pub enum Frame { Json(serde_json::Value), Bytes { id: u64, what: String, data: Vec<u8> } }
 ```
 
+### The account
+
+Someone who signs in on a new device sees their homes there, without a code yet. The account is in the same Worker as
+the relay, and `rust/link/src/account.rs` is the client for it.
+
+- **It opens nothing.** Whoever runs the account server, breaks into it or reads the user's mail could sign in a device
+  of their own. So all that signing in gives is the list of homes, and a way to ask one of them. The home, and every
+  device that joined it, then shows "… wants to join" with an ordinary code. The user types it on the new device, which
+  joins exactly as above. The server passes the question on, and neither the code nor a word about it goes through it.
+- **What it keeps:** the address, each home's id, name, kind and relay, and each signed-in device's name, platform and
+  when it was last used. No chats and no keys. Its tokens and the codes it mails are random and only kept as hashes.
+- **Signing in:** a code of 6 digits comes by mail. It's good once, for 10 minutes and 5 tries, and only on the device
+  that asked for it. The answer is the same whether there's an account or not.
+- **A home listens** only for the account it was added to. Adding it takes a ticket from a signed-in device, good once,
+  and the home's signature. The home itself also counts the asks (5 an hour) and keeps whom the user blocked, since it
+  doesn't trust the server with either. A block is on one sign-in. Someone who reads the user's mail can sign in again
+  and ask again, but still doesn't get the code.
+- **Signing out** ends a device's token at once, from any signed-in device. **Deleting** the account ends all of them and
+  removes all of it. Neither ends a link: devices that joined a home stay joined until they're removed there.
+- **Whoever holds it** saves an `Account` (a device) and a `Membership` (a home) with the other secrets.
+
 ### What goes over it
 
 From the device: `{"hello": {"version": 1, "app": "0.9.9", "name": "…", "platform": "mac|windows|linux|ios|android"}}`,
@@ -111,16 +134,37 @@ and answers the command `homes` with the same:
              "standing": { "is": "connected", "route": "local" } }],  // or "relay"
              // { "is": "connecting" }, { "is": "offline", "since": "…" }, { "is": "refused", "why": "…" }
   "here": {                      // this computer as a home
+    "id": "…",                   // its home id, the same kind as in `list` and `account.homes`
     "name": "…", "isShared": false, "problem": null,
     "invite": null,              // { "code": "7KQ4-M2XP", "qr": "<svg…>", "until": "…" }
     "devices": [{ "id": "…", "name": "…", "platform": "ios", "isOn": true, "lastSeen": "…" }]
   },
-  "joining": null                // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
+  "joining": null,               // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
+  "account": null,               // see below
+  "asks": []                     // who wants to join the home in use, or this computer:
+             // { "id": "…", "home": "this", "name": "…", "platform": "ios", "at": "…", "code": "R8TW-3HNC", "until": "…" }
 }
+```
+
+`account` is one of these:
+
+```jsonc
+null                                                      // no way to sign in: nothing on the page mentions it
+{ "is": "out" }
+{ "is": "code", "email": "…", "until": "…" }              // a code was mailed, and is good until then
+{ "is": "in", "email": "…",
+  "homes": [{ "id": "…", "name": "…", "kind": "mac", "isOn": true }],
+  "devices": [{ "id": "…", "name": "…", "platform": "ios", "isThis": false, "lastSeen": "…" }],
+  "asked": null }                                         // { "home": "…", "is": "waiting", "isOn": true }
+                                                          // or "shown", "declined", "over"
 ```
 
 Commands: `homes`, `invite_device`, `cancel_invite`, `join_home { code }`, `use_home { id }`, `forget_home { id }`,
 `rename_here { name }`, `remove_device { id }`, `share_here { on }`.
+
+For the account: `send_code { email }`, `enter_code { code }`, `cancel_sign_in`, `sign_out`, `delete_account`,
+`end_sign_in { id }` (another device's), `add_home { id }`, `drop_home { id }`, `ask_home { id }`, `cancel_ask`. For who
+asks: `turn_down { id }`, `block_ask { id }`.
 
 What the page counts on:
 
@@ -137,6 +181,18 @@ What the page counts on:
 - **`use_home { "id": "this" }`** goes back to this computer. Forgetting the current home does the same.
 - **An invite** goes back to `null` when it was used, cancelled, tried too often or too old. The page sends `share_here`
   before `invite_device` when this computer isn't shared yet.
+- **Signing in.** `send_code` leads to `code`, and `enter_code` to `in`. A wrong code fails the command and stays in
+  `code`. `cancel_sign_in` goes back to `out`. When the account says `SignedOut`, `account` is `out` again.
+- **`add_home`** takes `here.id`, or the id of a joined home. The app gets the ticket. A joined home gets it over its
+  link, as only the home itself can sign. The page sends `share_here` first when this computer isn't shared yet.
+- **`asked`** stays while the device joins, also when a code was wrong. It's `null` again after `cancel_ask`, or when
+  `use_home` goes to that home. The app then also withdraws the ask. While it's set, `join_home` looks for the code at
+  the relay that the account has for that home.
+- **An ask** leaves `asks` when the device joined, when it was turned down, blocked or withdrawn, or when its code ran
+  out. `home` is `this` or an id in `list`. `code` and `until` are `null` for as long as the code is being made. The home
+  makes one as for `invite_device`, without showing it as `here.invite`. An invite that's open already is used for the
+  ask too, because a new one would end it.
+- Without `account` or `asks` the page takes it as `null` and none.
 - Times are ISO 8601. A command that fails does so with a sentence for the user.
 
 The line to paste on a server is `serverLine` in `rust/app/ui/first-start.js`, the same as in home-server.md. It ends by

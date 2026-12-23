@@ -53,7 +53,50 @@
   .invite { flex-direction: column-reverse; align-items: stretch; gap: 18px; }
   .invite img { align-self: center; width: 180px; height: 180px; }
   .invite-code { font-size: 32px; line-height: 38px; margin-inline: auto; }
+  .ask { grid-template-columns: auto minmax(0, 1fr); }
+  .ask > .invite-code, .ask > .ask-waits, .ask > .ask-ways { grid-column: 1 / -1; }
+  .ask > .invite-code { font-size: 30px; line-height: 36px; margin-block: 4px; }
 }
+
+/* Signing in, which looks the same as joining but isn't read out in groups */
+.sign-in .entry input[type="email"] { font: inherit; font-size: 14px; font-weight: 400; letter-spacing: 0; }
+.sign-in > p, .sign-in > div { grid-column: 1 / -1; }
+.sign-in > p { font-size: 13px; line-height: 19px; color: var(--tool); overflow-wrap: anywhere; }
+.sign-in > .sign-in-other { font-size: 12.5px; color: var(--quiet); }
+.sign-in > div:empty { display: none; }
+.settings .sign-in { padding-top: 2px; }
+.choosing .to-account { margin-top: 18px; font-size: 13px; line-height: 20px; color: var(--tool); overflow-wrap: anywhere; }
+.to-account .link, .sign-in-other .link { font-size: inherit; }
+
+/* The homes in the account, and what came of asking one */
+.account-homes { padding-inline: 16px; }
+.account-homes .row { margin-inline: 0; }
+.account-homes .env-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding-inline: 0; }
+.account-homes .env-meta { flex: 1; min-width: 0; }
+.account-homes .env-row small { display: block; font-size: 12.5px; line-height: 17px; color: var(--quiet); }
+.account-home + .account-home, .account-home + .row, .row + .account-home { border-top: 1px solid var(--rule); }
+.asked { display: grid; gap: 12px; padding: 2px 0 16px; }
+.asked > p { display: flex; align-items: center; gap: 9px; font-size: 13px; line-height: 19px; color: var(--tool); overflow-wrap: anywhere; }
+.asked > p .turning { flex: none; }
+.asked b { font-weight: 550; color: var(--text); }
+.settings .asked .join-home { padding-bottom: 0; }
+.asked-ways { display: flex; }
+.settings .account-leave { justify-content: flex-end; }
+
+/* Who wants to join, over the chat or a page of the settings */
+.asks { container-type: inline-size; }
+.asks > * { margin: 10px 20px 0; }
+.settings > .asks { flex: none; width: min(100% + 8px, 680px); margin-inline: auto; }
+.split .bot-panel > .asks { display: none; }
+.ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 13px 16px; border-radius: var(--r-l); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.ask > .icon { color: var(--accent); }
+.ask-about { min-width: 0; overflow-wrap: anywhere; }
+.ask strong { display: block; font-size: 14px; line-height: 20px; font-weight: 570; }
+.ask small { display: block; font-size: 12.5px; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.ask .invite-code { flex-wrap: nowrap; font-size: 24px; line-height: 30px; column-gap: 12px; }
+.ask-waits { display: flex; align-items: center; gap: 8px; color: var(--tool); }
+.ask-ways { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ask-ways .time-left { margin-right: auto; font-size: 12.5px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 
 /* While it can't be reached: a line, not an alarm */
 .away > div { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; margin: 10px 20px 0; padding: 9px 12px 9px 14px; border-radius: var(--r-m); background: var(--side); box-shadow: inset 0 0 0 1px var(--line); }
@@ -90,9 +133,9 @@
   .places .option { transition: box-shadow var(--fast), scale var(--mid) var(--spring); }
   .places .option:active { scale: .985; }
   .away > div, .device-news p, .held > * { animation: fade var(--mid) var(--out); }
-  .invite { animation: rise var(--mid) var(--out); }
+  .invite, .ask, .asked { animation: rise var(--mid) var(--out); }
 }
 @media (forced-colors: active) {
-  .places .option, .away > div { border: 1px solid; }
+  .places .option, .away > div, .ask { border: 1px solid; }
   .home-button i { forced-color-adjust: none; }
 }

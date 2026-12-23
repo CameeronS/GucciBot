@@ -1,16 +1,17 @@
 // Homes and devices: where the bots live, and what may look at them. See docs/homes.md.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, shareHere, switchHome } from "./app.js";
+import { AccountPart, Asks } from "./account.js";
 import { Icon } from "./icons.js";
 import { Field, Row, Shown, Switch, Turning } from "./parts.js";
 import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 
 const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"], ios: ["iPhone or iPad", "smartphone"], android: ["Android", "smartphone"] };
-const kindOf = (kind) => kinds[kind] ?? ["Device", "monitor"];
+export const kindOf = (kind) => kinds[kind] ?? ["Device", "monitor"];
 
 const time = (at) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** Such as "since 14:02", or "on 22 Dec" for another day. */
-function when(iso, word, ofDay = word) {
+export function when(iso, word, ofDay = word) {
   const at = new Date(iso);
   if (!iso || Number.isNaN(at.getTime())) return "";
   return at.toDateString() === new Date().toDateString() ? ` ${word} ${time(at)}` : ` ${ofDay} ${at.toLocaleDateString([], { day: "numeric", month: "short" })}`;
@@ -22,18 +23,20 @@ export function codeOf(text) {
   return /^[A-Z0-9]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : link ? text.trim() : null;
 }
 
-/** Asks a command of the app for something, and keeps what it says when it can't. */
-function useAsk() {
-  const [trouble, setTrouble] = useState("");
+/** Asks a command of the app for something, and keeps what it says when it can't. The third says whether it's at it. */
+export function useAsk() {
+  const [trouble, setTrouble] = useState(""), [isBusy, setBusy] = useState(false);
   const ask = async (work) => {
     setTrouble("");
+    setBusy(true);
     try {
       await work;
     } catch (reason) {
       setTrouble(typeof reason === "string" ? reason : "That didn’t work. Try again.");
     }
+    setBusy(false);
   };
-  return [trouble, ask];
+  return [trouble, ask, isBusy];
 }
 
 /** Whether the home in use is out of reach. Nothing shows it before two seconds, so a short gap stays unseen. */
@@ -82,7 +85,7 @@ export function JoinHome({ homes, label = "Join", autofocus }) {
   const field = useRef(), [text, setText] = useState(""), [isAsked, setAsked] = useState(false), [isWrong, setWrong] = useState(false), [refused, ask] = useAsk();
   const { joining } = homes, isBusy = joining?.is === "asking";
   const trouble = isWrong ? "That isn’t a code. It has 8 letters and numbers, such as 7KQ4-M2XP." : refused || isAsked && joining?.is === "failed" && joining.why;
-  useEffect(() => { if (autofocus) field.current.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => { if (autofocus) field.current.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     if (isAsked && joining?.is === "joined" && homes.current !== joining.id) ask(switchHome(joining.id));
   }, [joining]);
@@ -124,6 +127,7 @@ export function DevicesPage({ homes, onBack, onClose }) {
   const heading = useRef(), { here } = homes;
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
   return html`
+    <${Asks} homes=${homes} />
     <div class="settings-head">
       ${onBack && html`<button class="tool plugin-back" aria-label="Back to App settings" title="App settings" onClick=${onBack}><${Icon} name="chevron" size=${14} /></button>`}
       <h2 tabindex="-1" ref=${heading}>Devices</h2>
@@ -137,6 +141,7 @@ export function DevicesPage({ homes, onBack, onClose }) {
         <p class="row about">On the computer your bots live on, open Settings → Devices, choose Add a device and enter its code here.</p>
         <${JoinHome} homes=${homes} />
       </${Part}>
+      ${homes.account && html`<${AccountPart} homes=${homes} />`}
     </div></div></div>`;
 }
 
@@ -196,23 +201,37 @@ function Joined({ here: { invite, devices } }) {
   </${Part}>`;
 }
 
-/** The code to enter on the other device, for as long as it's good. */
-function Invite({ invite: { code, qr, until }, onCancel }) {
-  const shown = useRef(), [now, setNow] = useState(Date.now());
+/** A code to type elsewhere, in two groups, and spelled out for screen readers. */
+export function CodeShown({ code, place }) {
+  const groups = code.split("-");
+  return html`<div class="invite-code selectable" ref=${place} tabindex="-1" role="group" aria-label=${`Code: ${groups.map((it) => [...it].join(" ")).join(", ")}`}>
+    ${groups.map((it, i) => html`<span key=${i} aria-hidden="true">${it}</span>`)}</div>`;
+}
+
+export function TimeLeft({ until }) {
+  const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    shown.current.focus({ preventScroll: true });
-    shown.current.closest(".invite").scrollIntoView({ block: "nearest" });
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const left = Math.max(0, Math.round((new Date(until) - now) / 1000)), groups = code.split("-");
+  const left = Math.max(0, Math.round((new Date(until) - now) / 1000));
+  // A screen reader would say it each second.
+  return html`<span class="time-left" aria-live="off">${left ? `Good for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Ran out"}</span>`;
+}
+
+/** The code to enter on the other device, for as long as it's good. */
+function Invite({ invite: { code, qr, until }, onCancel }) {
+  const shown = useRef();
+  useEffect(() => {
+    shown.current.focus({ preventScroll: true });
+    shown.current.closest(".invite").scrollIntoView({ block: "nearest" });
+  }, []);
   return html`<div class="invite">
     ${qr && html`<img src=${`data:image/svg+xml,${encodeURIComponent(qr)}`} alt="QR code with the same code" draggable=${false} />`}
     <div>
-      <p>Open GucciBot on the other device, choose <b>On another computer of mine</b> and enter this code. A phone can also scan the picture.</p>
-      <div class="invite-code selectable" ref=${shown} tabindex="-1" role="group" aria-label=${`Code: ${groups.map((it) => [...it].join(" ")).join(", ")}`}>
-        ${groups.map((it, i) => html`<span key=${i} aria-hidden="true">${it}</span>`)}</div>
-      <div class="invite-foot"><span>${left ? `Good for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Ran out"}</span>
+      <p>Open GucciBot on the other device, choose <b>On another computer of mine</b> and enter this code. A phone can also scan the picture.</p>
+      <${CodeShown} code=${code} place=${shown} />
+      <div class="invite-foot"><${TimeLeft} until=${until} />
         <${CopyButton} text=${code} label="code" /><button class="push" onClick=${onCancel}>Cancel</button></div>
     </div>
   </div>`;
@@ -243,7 +262,7 @@ function Homes({ homes: { current, list, here } }) {
   </${Part}>`;
 }
 
-const Machine = ({ name, icon, isOn, trouble, about, children }) => html`<div class="row env-row" role="group" aria-label=${name}>
+export const Machine = ({ name, icon, isOn, trouble, about, children }) => html`<div class="row env-row" role="group" aria-label=${name}>
   <span class="env-icon" data-online=${isOn ? "" : null} aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>
   <div class="env-meta"><span class="env-name"><${Shown} text=${name} /></span><small class=${trouble ? "env-trouble" : null} role="status">${about}</small></div>
   ${children}

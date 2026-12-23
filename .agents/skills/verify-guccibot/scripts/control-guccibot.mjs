@@ -108,6 +108,19 @@ const SCENARIOS = {
     width: 900,
     height: 700,
   },
+  "account-start": {
+    description: "The same as first-start, where the user can also sign in. The code is always 123456.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
+  account: {
+    description: "The Devices page of someone who signed in. Their account has two homes. `home --is knock` has a device ask to join.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "devices",
+  },
   devices: {
     description: "The Devices page: a phone and a tablet joined this computer, and it knows two homes.",
     page: "main",
@@ -163,7 +176,7 @@ Subcommands:
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
   act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
   next            Choose how the next sign-in or link ends (fail, refuse, hold, close or work)
-  home            Say how the home in use can be reached (connected, connecting, offline, refused), or \`arrive\`
+  home            Say how the home in use can be reached (connected, connecting, offline, refused), \`arrive\` or \`knock\`
   scenarios       List built-in named verification scenarios in JSON
   cleanup         Stop only this run's PIDs and remove its disposable run dir (supports --dry-run)
 
@@ -206,8 +219,8 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   hold     It keeps waiting until it's cancelled in the UI
   close    The user closes the choice of a file (Gmail only)
   work     Forget what was chosen before`,
-  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive> [--why <text>] [--fix <join|updateHere|updateHome>]
-Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows.`,
+  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive|knock> [--why <text>] [--fix <join|updateHere|updateHome>]
+Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows. \`knock\` has one ask to join.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -391,7 +404,7 @@ function applyScenario(view, scenario) {
       ] } });
   } else if (scenario === "attachments") {
     view.draft.images = [{ id: "sample", name: "Reference.png" }];
-  } else if (scenario === "first-start") {
+  } else if (["first-start", "account-start"].includes(scenario)) {
     return firstStart(view);
   }
 }
@@ -446,7 +459,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     linksByBot: {},
     notion: plugins.notion,
     elevenlabs: plugins.elevenlabs,
-    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario]),
+    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
     // What each home shows, and whether the one in use has shown anything yet.
     views: { full },
     isWaiting: scenario === "phone-start",
@@ -913,11 +926,12 @@ async function runDaemon(flags) {
     }
     if (url.pathname === "/__home" && req.method === "POST") {
       const { is, why, fix } = Object.fromEntries(url.searchParams);
-      if (is !== "arrive" && (!state.homes.current || state.homes.current === "this")) {
+      if (!["arrive", "knock"].includes(is) && (!state.homes.current || state.homes.current === "this")) {
         res.writeHead(400);
         return res.end();
       }
       if (is === "arrive") homes.arrive();
+      else if (is === "knock") homes.knock();
       else homes.stand({ is, ...(is === "connected" && { route: "local" }), ...(is === "offline" && { since: new Date().toISOString() }), ...(why && { why }), ...(fix && { fix }) });
       return res.end();
     }
@@ -1909,7 +1923,7 @@ async function cmdAct(flags) {
 }
 
 async function cmdHome(flags) {
-  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive"];
+  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive", "knock"];
   if (!known.includes(flags.is)) throw new Error(`--is has to be one of: ${known.join(", ")}.`);
   const asked = new URLSearchParams(Object.entries(flags).filter(([name]) => ["is", "why", "fix"].includes(name)));
   const res = await fetch(`http://127.0.0.1:${session.httpPort}/__home?${asked}`, { method: "POST" });

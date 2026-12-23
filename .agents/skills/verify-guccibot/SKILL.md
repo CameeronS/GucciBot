@@ -27,7 +27,7 @@ RUN_ID="verify-$(date +%s)"
 
 Optional launch flags:
 - `--native` — launch the real native Tauri desktop binary via `cargo run -p guccibot` with the debug-only loopback control bridge (`GUCCIBOT_VERIFY_FILE`, macOS/Windows only; never run while the user's own GucciBot is open). Pair with `--demo <name>` (e.g. `chat`, `settings`, `call`) to test without T3 Code.
-- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `outlook`, `notion`, `plugins`, `plugins-connected`, `plugins-broken`, `call-bar`, `skills`, `background-turn`, `attachments`, `first-start`, `devices`, `elsewhere`, `away`, `phone-start`, `phone`; run `control-guccibot.mjs scenarios` for descriptions).
+- `--scenario <name>` — built-in Chromium scenario seed (`default`, `approval`, `mail`, `outlook`, `notion`, `plugins`, `plugins-connected`, `plugins-broken`, `call-bar`, `skills`, `background-turn`, `attachments`, `first-start`, `devices`, `elsewhere`, `away`, `phone-start`, `phone`, `account-start`, `account`; run `control-guccibot.mjs scenarios` for descriptions).
 - `--page <main|bar>` — override HTML surface (`main` or `bar`).
 - `--seed <path>` — alternate `View` JSON seed (defaults to `rust/app/look/two-bots.json`).
 - `--width <px> --height <px>` — initial viewport size (defaults to the scenario's width × height).
@@ -96,6 +96,7 @@ H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"
 "$H" resize     --run-id "$RUN_ID" --width 400 --height 700
 "$H" next       --run-id "$RUN_ID" --ends refuse   # the next sign-in or join: fail, refuse, hold, close or work
 "$H" home       --run-id "$RUN_ID" --is offline    # the home in use: connected, connecting, offline or refused
+"$H" home       --run-id "$RUN_ID" --is knock      # another device asks to join (or uses the code that shows: arrive)
 ```
 
 ## Evidence

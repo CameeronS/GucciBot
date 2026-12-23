@@ -206,6 +206,23 @@ export const forgetHome = async (id) => ask("forget_home", { id });
 export const renameHere = async (name) => ask("rename_here", { name });
 export const removeDevice = async (id) => ask("remove_device", { id });
 export const shareHere = async (on) => ask("share_here", { on });
+/** The account. Its server never gets a code to join with. */
+export const sendCode = async (email) => ask("send_code", { email });
+export const enterCode = async (code) => ask("enter_code", { code });
+export const cancelSignIn = async () => ask("cancel_sign_in");
+export const signOut = async () => ask("sign_out");
+export const deleteAccount = async () => ask("delete_account");
+export const endSignIn = async (id) => ask("end_sign_in", { id });
+/** A home hears who asks only while devices can join it. */
+export const addHome = async (id) => {
+  if (id === homes.now.here?.id && !homes.now.here.isShared) await ask("share_here", { on: true });
+  return ask("add_home", { id });
+};
+export const dropHome = async (id) => ask("drop_home", { id });
+export const askHome = async (id) => ask("ask_home", { id });
+export const cancelAsk = async () => ask("cancel_ask");
+export const turnDown = async (id) => ask("turn_down", { id });
+export const blockAsk = async (id) => ask("block_ask", { id });
 
 // What goes wrong here ends up in the journal, up to a point: a page can fail at every redraw.
 let reports = 0;

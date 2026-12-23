@@ -54,7 +54,7 @@
 .phone .controls .round { width: 44px !important; height: 44px !important; }
 .phone .controls .round .icon { width: 17px; height: 17px; }
 .phone .queue button { min-width: 44px; height: 44px; }
-.phone .away > div { margin-inline: 10px; }
+.phone :is(.away > div, .conversation > .asks > *) { margin-inline: 10px; }
 .phone .conversation .reach > .approval, .phone .conversation > .notice, .phone .mail .approval { margin-inline: 10px; }
 .phone :is(.tool-activity button, .recipient) { min-height: 44px; }
 .phone .latest { height: 44px; border-radius: 22px; }

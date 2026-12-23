@@ -62,7 +62,7 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, isFirst, standing }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = homes === "phone";
@@ -77,7 +77,8 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   const shown = () => isWaiting ? null : view;
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
-    state.homes = devices.seedHomes(homes);
+    state.homes = devices.seedHomes(homes, account);
+    if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
     if (standing) state.homes.list.find(({ id }) => id === state.homes.current).standing = standing;
     if (state.homes.current !== "this") views.at = state.homes.current;
     const others = devices.standInHomes(state, { wait: 200, changed: () => tell("homes", state.homes), moved(id) {
@@ -117,7 +118,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
  * switch of a bot, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
- * uses the code, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
+ * uses the code, `{ knock }` for one that asks to join, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -170,6 +171,7 @@ function walk(steps) {
       }
       else if (step.standing) state.others.stand(step.standing);
       else if (step.arrive) state.others.arrive();
+      else if (step.knock) state.others.knock();
       // What a finger can't hit well: less than 44 pixels, also with the label or menu around it.
       else if (step.fingers) kept[step.fingers] = { width: innerWidth, small: [...top().querySelectorAll("button, input, select, summary")]
         .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
@@ -1828,4 +1830,87 @@ test("a phone starts with the code, and everything on it can be touched", { skip
     "Settings", { fingers: "settings" }, "Open Devices", { fingers: "devices" }, { read: "page" }, "Close Devices", "Bot settings", { fingers: "profile" }, "Rules", { fingers: "rules" }], { page: null, homes: "phone", width: 390 });
   for (const name of ["join", "chat", "bots", "settings", "devices", "profile", "rules"]) assert.deepEqual(it[name], { width: 390, small: [] }, name);
   assert.doesNotMatch(it.page.text, /This computer/, "a phone has no bots of its own");
+});
+
+// Signing in is optional, and only there with a server that can send mail.
+
+test("signing in at the first start shows the user's computers, and one of them can be asked for a code", { skip }, async () => {
+  const it = await visit([{ read: "where" }, "Sign in", { read: "email" }, { type: ["email", "nobody"] }, "Send code", { read: "noAddress" }, { type: ["email", " ada@example.com "] }, "Send code", { read: "sent" },
+    { type: ["mailCode", "000 000"] }, "Sign in", { read: "wrong" }, { type: ["mailCode", "123 456"] }, "Sign in", { read: "homes" }, "Ask to join Cameron’s MacBook", { read: "asked" }, { see: "shows a code now" }, { read: "shown" },
+    { type: ["joinCode", "7kq4m2xp"] }, "Connect", { see: "The soup is on" }], { page: null, homes: "alone", account: "out", isFirst: true, width: 400 });
+  assert.match(it.where.text, /On a server.*Have an account\? Sign in$/);
+  assert.equal(it.email.focus, "email");
+  assert.match(it.noAddress.text, /not an email address/);
+  assert.equal(it.noAddress.focus, "email");
+  assert.match(it.sent.text, /We sent a code to ada@example\.com\. It works for 10 minutes\./);
+  assert.deepEqual([it.sent.focus, it.sent.fields], ["mailCode", { mailCode: "" }]);
+  assert.match(it.wrong.text, /That code is wrong/);
+  assert.equal(it.wrong.focus, "mailCode");
+  assert.equal(it.homes.focus, "Your computers");
+  assert.match(it.homes.text, /Cameron’s MacBook On now Ask to join my-vm Can’t be reached now Ask to join/);
+  assert.match(it.asked.text, /Asking Cameron’s MacBook for a code…/);
+  assert.match(it.shown.text, /Cameron’s MacBook shows a code now\. So does every device that joined it\. Enter it here\./);
+  assert.equal(it.shown.focus, "joinCode");
+  assert.deepEqual(asked(it), [["send_code", { email: "nobody" }], ["send_code", { email: "ada@example.com" }], ["enter_code", { code: "000000" }], ["enter_code", { code: "123456" }],
+    ["ask_home", { id: "studio" }], ["join_home", { code: "7KQ4-M2XP" }], ["use_home", { id: "studio" }]]);
+});
+
+test("a home that turns it down or is off says so", { skip }, async () => {
+  const it = await visit([{ ends: "refuse" }, "Ask to join Cameron’s MacBook", { see: "turned this down" }, { read: "declined" }, "Ask again", { see: "shows a code now" }, "Cancel", "Ask to join my-vm", { read: "off" }],
+    { page: "devices", homes: "alone", account: "in" });
+  assert.deepEqual(it.declined.fields.joinCode, "", "the usual field for a code is still there");
+  assert.match(it.off.text, /my-vm can’t be reached now\. Turn it on, and it shows a code\./);
+  assert.deepEqual(asked(it), [["ask_home", { id: "studio" }], ["ask_home", { id: "studio" }], "cancel_ask", ["ask_home", { id: "server" }]]);
+});
+
+test("without a way to sign in, nothing mentions it", { skip }, async () => {
+  const first = await visit([{ read: "where" }], { page: null, homes: "alone", isFirst: true }), page = await visit([{ read: "devices" }], { page: "devices", homes: "devices" });
+  const phone = await visit([{ see: "Connect to your bots" }, { read: "start" }], { page: null, homes: "phone", width: 390 });
+  for (const text of [first.where.text, page.devices.text, phone.start.text]) assert.doesNotMatch(text, /account|sign in/i);
+});
+
+test("the account on the Devices page adds this computer, ends sign-ins, and is deleted after asking", { skip }, async () => {
+  const it = await visit([{ read: "account" }, "Add this computer to your account", { read: "added" }, "Sign out Cameron’s iPhone", { read: "ended" }, "Take my-vm off your account", { read: "takeOff" }, "Take off", { read: "off" },
+    "Delete account…", { read: "delete" }, "Delete", { read: "deleted" }, "Sign in", { read: "form" }], { page: "devices", homes: "alone", account: "in" });
+  assert.match(it.account.text, /cameron@example\.com A new device finds the computers below.*To join one it still needs a code\./);
+  assert.match(it.added.text, /Cameron’s PC This computer/);
+  assert.doesNotMatch(it.added.text, /Add this computer/);
+  assert.match(it.account.text, /Cameron’s iPhone Signed in · Last used/);
+  assert.doesNotMatch(it.ended.text, /Cameron’s iPhone Signed in/);
+  assert.match(it.takeOff.text, /Devices that joined it stay joined\./);
+  assert.doesNotMatch(it.off.text, /my-vm/);
+  assert.match(it.delete.text, /every device is signed out\. Your bots and chats stay/);
+  assert.equal(it.delete.focus, "Cancel");
+  assert.match(it.deleted.text, /Find your computers by signing in Optional\. You can always join with a code instead\./);
+  assert.equal(it.form.focus, "email");
+  assert.deepEqual(asked(it), [["share_here", { on: true }], ["add_home", { id: "pc" }], ["end_sign_in", { id: "a2" }], ["drop_home", { id: "server" }], "delete_account"]);
+});
+
+test("who wants to join shows over the chat and in Devices with a code, and can be turned down or blocked", { skip }, async () => {
+  const steps = [{ knock: true }, { read: "early" }, { see: "Good for" }, { read: "ask" }, "Turn down", { read: "down" }, { knock: true }, { see: "Good for" }, "Block Cameron’s new iPhone", { read: "block" }, "Block", { read: "blocked" }];
+  for (const [page, homes, place] of [[null, "devices", "this computer"], [null, "elsewhere", "Cameron’s MacBook"], ["devices", "devices", "this computer"]]) {
+    const it = await visit(steps, { page, homes, account: "in", width: 400 });
+    assert.ok(it.early.text.includes(`Cameron’s new iPhone wants to join ${place}`), it.early.text);
+    assert.match(it.early.text, /Getting a code…/);
+    assert.match(it.ask.text, /enter this code there\. Don’t give it to anyone else\. R8TW 3HNC Good for (5:00|4:5\d)/);
+    assert.doesNotMatch(it.down.text, /wants to join/);
+    assert.match(it.block.text, /It can’t ask to join any more\./);
+    assert.doesNotMatch(it.blocked.text, /wants to join/);
+    assert.deepEqual(asked(it), [["turn_down", { id: "ask" }], ["block_ask", { id: "ask" }]]);
+  }
+});
+
+test("signing in on a phone can be touched, and goes on where it was", { skip }, async () => {
+  const it = await visit(["Sign in", { fingers: "email" }, { type: ["email", "ada@example.com"] }, "Send code", { fingers: "code" }, "start again", { type: ["email", "ada@example.com"] }, "Send code", { type: ["mailCode", "123456"] }, "Sign in", { fingers: "homes" },
+    "Ask to join Cameron’s MacBook", { see: "shows a code now" }, { fingers: "asked" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { knock: true }, { see: "Good for" }, { fingers: "ask" }, "Settings", "Open Devices", { fingers: "devices" }],
+    { page: null, homes: "phone", account: "out", width: 390 });
+  for (const name of ["email", "code", "homes", "asked", "ask", "devices"]) assert.deepEqual(it[name], { width: 390, small: [] }, name);
+  const { start } = await visit([{ see: "Your computers" }, { read: "start" }, "Back", { see: "Connect to your bots" }, "Show your computers", { see: "Your computers" }], { page: null, homes: "phone", account: "in", width: 390 });
+  assert.match(start.text, /Ask one to join it/);
+  const empty = await visit([{ see: "No computers yet" }, { read: "empty" }], { page: null, homes: "phone", account: "empty", width: 390 });
+  assert.match(empty.empty.text, /sign in under Account and add it/);
+});
+
+test("long names of computers in the account stay in their place", { skip }, async () => {
+  for (const width of [400, 900]) await visit([{ see: "Computer-in" }, "Ask to join Computer-in", { see: "Asking" }, { wait: 300 }], { page: "devices", homes: "alone", account: "in", longNames: true, width });
 });

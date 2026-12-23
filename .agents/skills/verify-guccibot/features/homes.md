@@ -9,6 +9,8 @@ Bots live on one computer, their home, and every other device shows the same one
 - `homes-devices` names and shares this computer, adds a device with a code and a QR code, and removes one after asking.
 - `homes-switch` goes to another home, says which one it waits for, and forgets one after asking.
 - `homes-away` shows a line after two seconds without the home, keeps the chat readable and holds what's sent until it's back.
+- `homes-account` signs in with a mailed code, lists the account's homes, asks one to join, signs out and deletes the account. Without a way to sign in, nothing mentions it.
+- `homes-asks` shows who wants to join over the chat and on every page of the settings, with the code to enter there, and turns down or blocks them.
 - `homes-phone` fits all of it on 390 pixels, with everything to press 44 pixels tall.
 
 ## How to get to it (user POV)
@@ -22,7 +24,7 @@ Bots live on one computer, their home, and every other device shows the same one
 Preconditions:
 
 - `H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"`. On Windows, start it with `node`.
-- Launch with `--scenario first-start`, `devices`, `elsewhere`, `away`, `phone-start` or `phone`.
+- Launch with `--scenario first-start`, `devices`, `elsewhere`, `away`, `phone-start`, `phone`, `account-start` or `account`.
 - `doctor --run-id "$RUN_ID"` exits `0`.
 
 - **Join at the first start (`first-start`).** Run `"$H" click --run-id "$RUN_ID" --role button --name "On another computer of mine"`, `"$H" fill --run-id "$RUN_ID" --selector '[name="joinCode"]' --value "7kq4m2xp"` and `"$H" click --run-id "$RUN_ID" --role button --name "Connect"`. After about two seconds Chef's chat of `Cameron’s MacBook` shows. `state` has `homes.current: "studio"`.
@@ -31,11 +33,14 @@ Preconditions:
 - **Remove it.** Run `"$H" click --run-id "$RUN_ID" --role button --name "Remove Kitchen iPad"`. The question says what it means. Run `"$H" click --run-id "$RUN_ID" --selector "dialog .danger"`.
 - **Lose the home (`elsewhere`).** Run `"$H" home --run-id "$RUN_ID" --is offline` and `"$H" wait --run-id "$RUN_ID" --ms 2300`. The line shows over the chat. Fill `--role textbox --name "Message"` and click `Send Message`: it says `Sends when Cameron’s MacBook is back.` Run `"$H" home --run-id "$RUN_ID" --is connected`. The message and its answer are in the chat.
 - **Be refused.** Run `"$H" home --run-id "$RUN_ID" --is refused --why "This device was removed there." --fix join`. The line has `Join again…`, which opens Devices.
+- **Sign in (`account-start`).** Click `Sign in`, run `"$H" fill --run-id "$RUN_ID" --selector '[name="email"]' --value "cameron@example.com"`, click `Send code`, fill `[name="mailCode"]` with `123456` and click `Sign in`. `Your computers` lists two. Any other code says it's wrong.
+- **Ask to join.** Click `Ask to join Cameron’s MacBook`. About a second later it says that a code shows there. Fill `[name="joinCode"]` with `7kq4m2xp` and click `Connect`.
+- **Be asked (`account`).** Run `"$H" home --run-id "$RUN_ID" --is knock`. `Cameron’s new iPhone wants to join this computer` shows with a code, also after `Close Devices`. Click `Turn down`, or `Block Cameron’s new iPhone` and then `"$H" click --run-id "$RUN_ID" --selector "dialog .danger"`.
 - **Capture proof.** Run `"$H" aria --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/homes/after.aria.txt"`, `"$H" screenshot --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/homes/after.png"` and `"$H" state --run-id "$RUN_ID" --out "build/verify-guccibot/$RUN_ID/homes/state.json"`.
 
 ## Gotchas
 
-- `rust/app/look/homes.mjs` stands in for Rust here and in `switch.test.mjs`. No other computer, network or QR code is real.
+- `rust/app/look/homes.mjs` stands in for Rust here and in `switch.test.mjs`. No other computer, network, mail or QR code is real.
 - `actions.ndjson` has `(given)` for a code, never the code.
 - A window of Edge doesn't get narrower than 500 pixels, so `phone` is only a phone with emulated device sizes, or as in `switch.test.mjs`, in a frame.
 - `view` answers `null` while a home hasn't shown anything yet. The page then says which one it waits for.
