@@ -12,6 +12,8 @@ use super::api::{self, Action, Answer};
 const PLAN: &str = "Choose one Notion action for the user's ask. When whole is false only page title search and open are available. \
     Use null if unsupported, ambiguous, or missing necessary details. Never invent IDs, links or guest addresses. \
     Use page links or IDs from the request. Search by title if looking for a page by name. \
+    To add text to a page known only by its title, use addByTitle, also when it should be created if missing. \
+    The app then finds the page with exactly that title or offers to create it, so never choose search for that. \
     Propose a change only when explicitly requested. A new page without under is private. \
     For createPage, if the user gives only the body, derive a short title from it and keep the body verbatim in text. \
     If the request includes Recent chat context and the user refers to earlier messages (such as \"this\", \"what I sent\", or \"above\"), \
@@ -71,6 +73,7 @@ fn shape(whole: bool) -> Value {
             object(json!({"tool":tool("events"), "from":text, "to":text}), &["tool", "from", "to"]),
             object(json!({"tool":tool("createPage"), "title":text, "text":text, "under":text}), &["tool", "title", "text"]),
             object(json!({"tool":tool("addToPage"), "page":text, "text":text}), &["tool", "page", "text"]),
+            object(json!({"tool":tool("addByTitle"), "title":text, "text":text}), &["tool", "title", "text"]),
             object(json!({"tool":tool("renamePage"), "page":text, "title":text}), &["tool", "page", "title"]),
             object(json!({"tool":tool("createEvent"), "event":event}), &["tool", "event"]),
             object(json!({"tool":tool("changeEvent"), "event":known, "changes":changes}), &["tool", "event", "changes"]),

@@ -123,6 +123,9 @@ Each bot has a connection of its own, and none at first.
 Ask your bot by voice or type `/notion find project notes`. Reads run right away. For a change, check exactly what it writes and
 choose **Approve once** or **Cancel**. If GucciBot isn't sure a change went through, look in Notion before you ask again.
 
+To add to a page, give its exact title or a link, as in `/notion add this to the page Trip`. If no page has that title, GucciBot
+offers to create it. If several do, it asks which one you mean.
+
 GucciBot uses the selected provider's local CLI to plan requests, including when you run your bot through T3 Code. Choose a
 Codex, Gemini (Antigravity) or Claude Code model and sign in to that CLI. Codex and Gemini receive the request in a separate
 session, and GucciBot shows Notion's reply on this computer. Claude Code sums the reply up with its tools off. Keep secrets out
