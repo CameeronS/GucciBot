@@ -174,6 +174,19 @@ struct Taken {
     view: Arc<Mutex<View>>,
 }
 
+/// The bots as a whole, apart from any device.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub bots: Vec<String>,
+    /// What a device sees where nothing goes on.
+    pub phase: Phase,
+    /// What runs them, such as "Claude Code 2.1.352".
+    pub agent: Option<String>,
+    /// Why it can't, in words the user can act on.
+    pub problem: Option<String>,
+}
+
 /// Something to do on the bots' own thread.
 type Job = Box<dyn FnOnce(&Rc<Bots>) + Send>;
 
@@ -389,10 +402,20 @@ impl Home {
         self.run(move |bots| bots.keep_only(&devices));
     }
 
-    /// Ends the bots' programs and then the app.
+    /// How the bots are, for where nobody has a window to see it in.
     #[cfg(feature = "direct")]
-    pub fn quit(&self) {
-        self.run(|bots| bots.quit());
+    pub async fn status(&self) -> Option<Status> {
+        let (done, status) = oneshot::channel();
+        self.run(|bots| _ = done.send(bots.status()));
+        status.await.ok()
+    }
+
+    /// Ends the bots' programs, and then tells every seat [`Change::Quit`]. Whether or not anyone waits for that.
+    #[cfg(feature = "direct")]
+    pub fn quit(&self) -> impl Future<Output = ()> + use<> {
+        let (done, has_ended) = oneshot::channel();
+        self.run(|bots| bots.quit(done));
+        async { _ = has_ended.await }
     }
 
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {

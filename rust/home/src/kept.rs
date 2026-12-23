@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use guccibot_core::place::COMPUTER;
 use guccibot_homes::{HomesFile, HomesSecrets, HostFile, HostSecrets, Outcome, Save, link::Relay};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
@@ -41,6 +42,30 @@ pub fn relay() -> Option<Relay> {
     let own = std::env::var("GUCCIBOT_RELAY").ok().filter(|address| !address.trim().is_empty());
     let Some(own) = own else { return Relay::standard() };
     own.trim().parse().inspect_err(|error| log::warn!("GUCCIBOT_RELAY can't be used: {error}")).ok()
+}
+
+/// What this computer is called on the user's other devices, until they give it another name there.
+pub fn name() -> String {
+    #[cfg(target_os = "macos")]
+    let name = {
+        use core_foundation::{
+            base::TCFType,
+            string::{CFString, CFStringRef},
+        };
+        #[link(name = "SystemConfiguration", kind = "framework")]
+        unsafe extern "C" {
+            fn SCDynamicStoreCopyComputerName(store: *const std::ffi::c_void, encoding: *mut u32) -> CFStringRef;
+        }
+        // The one in Settings, such as "Ada's MacBook Air".
+        let name = unsafe { SCDynamicStoreCopyComputerName(std::ptr::null(), std::ptr::null_mut()) };
+        (!name.is_null()).then(|| unsafe { CFString::wrap_under_create_rule(name) }.to_string())
+    };
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").ok();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let name = fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    let name = name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+    name.unwrap_or_else(|| format!("My {COMPUTER}"))
 }
 
 fn system(name: &str) -> Arc<dyn Vault> {
@@ -185,6 +210,12 @@ mod tests {
         assert_eq!((without.save_secrets)(&HostSecrets::default()), Err(PROBLEM.into()));
         assert_eq!((safe.kept.lock().unwrap().clone(), fs::read(folder.path().join("host.json")).unwrap()), (kept, text));
         assert_eq!(at(folder.path(), &safe).secrets.keys.home_id(), first.secrets.keys.home_id());
+    }
+
+    #[test]
+    fn this_computer_has_a_name() {
+        let name = name();
+        assert!(!name.is_empty() && name.trim() == name, "{name:?}");
     }
 
     #[test]

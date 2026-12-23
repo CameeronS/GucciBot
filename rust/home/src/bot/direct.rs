@@ -36,14 +36,14 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use tokio::{
-    sync::mpsc::UnboundedSender,
+    sync::{mpsc::UnboundedSender, oneshot},
     task::{AbortHandle, yield_now},
     time::timeout,
 };
 
 use super::{
-    Bots, Change, Start, State, Work, chat::Chat, fleet::FleetBridge, permissions::Screen, seats::Here, secrets::Lender,
-    skills::Reader,
+    Bots, Change, Start, State, Status, Work, chat::Chat, fleet::FleetBridge, permissions::Screen, phase::seen, seats::Here,
+    secrets::Lender, skills::Reader,
 };
 use crate::view::{Activity, Approval, Attention, Phase, Runner, Standing};
 
@@ -608,7 +608,17 @@ impl Bots {
         }
     }
 
-    pub(super) fn quit(self: &Rc<Self>) {
+    pub(super) fn status(&self) -> Status {
+        let state = self.now();
+        Status {
+            bots: state.view.roster.bots().iter().map(|bot| bot.name.clone()).collect(),
+            phase: seen(&state.start, None, None, false),
+            agent: state.view.agents.found.clone(),
+            problem: state.view.agents.problem.clone(),
+        }
+    }
+
+    pub(super) fn quit(self: &Rc<Self>, done: oneshot::Sender<()>) {
         let (this, direct) = (self.clone(), self.now().direct.clone());
         self.stop_signing_in();
         self.spawn(async move {
@@ -618,6 +628,7 @@ impl Bots {
                 direct.close().await;
             }
             this.tell(Change::Quit);
+            _ = done.send(());
         });
     }
 }

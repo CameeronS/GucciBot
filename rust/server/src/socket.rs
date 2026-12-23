@@ -64,6 +64,8 @@ pub struct Status {
     /// Of the bots, or why nobody can tell. The same for the devices.
     pub secrets: Result<usize, String>,
     pub devices: Result<usize, String>,
+    /// Why devices can't get here from everywhere.
+    pub reach: Option<String>,
     pub folder: PathBuf,
 }
 
@@ -144,15 +146,17 @@ impl Desk {
     }
 
     async fn status(&self) -> Status {
+        let (bots, doing) = self.engine.status().await;
         Status {
             version: env!("GUCCIBOT_VERSION").into(),
             process: std::process::id(),
             since: self.since,
-            bots: self.engine.bots(),
-            doing: self.engine.doing(),
+            bots,
+            doing,
             agents: agents().await,
             secrets: engine::secrets(),
             devices: self.devices.list().await.map(|all| all.len()),
+            reach: self.devices.problem(),
             folder: place::support(),
         }
     }
@@ -240,6 +244,10 @@ mod tests {
         fn remove(&self, id: String) -> BoxFuture<'_, Result<(), String>> {
             self.0.lock().unwrap().retain(|it| it.id != id);
             ready(Ok(())).boxed()
+        }
+
+        fn problem(&self) -> Option<String> {
+            None
         }
     }
 

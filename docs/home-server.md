@@ -3,7 +3,8 @@
 Your bots can live on a Linux computer without a screen, such as a VM that's always on. They run there with everything
 they know, and your Mac, PC and phone are windows onto them. How that works inside is in [Homes and devices](homes.md).
 
-**Devices can't join yet.** The home installs, runs and keeps your bots, and a later version lets devices in.
+The home has no screen, so everything about your bots is done on a device: the first one that joins also chooses whether
+Claude Code or Codex runs them.
 
 ## Install
 
@@ -32,6 +33,9 @@ guccibot-server invite
 ```
 
 It shows a code, and the same as a QR code. Enter or scan it on the device within 5 minutes. Each code works once.
+
+If `guccibot-server status` says after **Devices** that they only find this computer on its own network, a device has to be on
+that network too, or on the same private one such as Tailscale's.
 
 ## Look after it
 

@@ -2542,6 +2542,7 @@ dependencies = [
  "futures-util",
  "guccibot-core",
  "guccibot-home",
+ "guccibot-homes",
  "jiff",
  "log",
  "qrcode",

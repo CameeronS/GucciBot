@@ -522,7 +522,7 @@ fn quit(app: &AppHandle) {
     // A demo has no bots.
     #[cfg(feature = "direct")]
     if let Some(home) = app.try_state::<Home>() {
-        home.quit();
+        drop(home.quit());
     }
     #[cfg(not(feature = "direct"))]
     app.exit(0)
