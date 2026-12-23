@@ -20,21 +20,21 @@ use jiff::Timestamp;
 use tokio::{sync::oneshot, time::sleep};
 use uuid::Uuid;
 
-use super::{Bot, Bots, bots::put_away, elsewhere, icon};
+use super::{Bots, Seat, bots::put_away, elsewhere, icon, seats::Here};
 
 const FAST_DEBOUNCE: Duration = Duration::from_millis(150);
 const SSE_RECONNECT_ONLINE: Duration = Duration::from_secs(3);
 const SSE_RECONNECT_OFFLINE: Duration = Duration::from_secs(5);
 
-impl Bot {
+impl Seat {
     /// Links another computer and returns its name, or says why it couldn't.
     pub async fn link_environment(
         &self, name: String, url: String, secret: String, code: String,
     ) -> std::result::Result<String, String> {
         let (done, linked) = oneshot::channel();
-        self.run(move |bots| {
-            let this = bots.clone();
-            bots.spawn(async move {
+        self.run(move |here| {
+            let this = here.clone();
+            here.spawn(async move {
                 _ = done.send(this.link_environment(name.trim(), url.trim(), secret.trim(), code.trim()).await);
             });
         });
@@ -219,7 +219,6 @@ impl Bots {
             let state = &mut *self.change();
             state.connect_url = normalized.clone();
             state.view.connect_url = normalized;
-            state.view.problem = None;
         }
         self.save();
     }
@@ -494,17 +493,17 @@ impl Bots {
         let bot = {
             let state = &mut *self.change();
             state.brains.remove(&id);
-            state.pages.remove(&id);
+            state.chat(&id).pages = Default::default();
             self.setup.forget_page(&id);
             state.looks.remove(&id);
-            let is_current = state.current() == id && state.brain.is_some();
-            state.view.roster.get(&id).cloned().filter(|_| is_current)
+            let is_open = state.brain(&id).is_some();
+            state.view.roster.get(&id).cloned().filter(|_| is_open)
         };
         let Some(bot) = bot else { return };
         let Ok(brain) = self.brain_of(&bot) else { return };
-        self.change().brain = Some(brain.clone());
+        self.change().chat(&id).brain = Some(brain.clone());
         // A reply under way finishes with the old one. Otherwise the user sees the conversation it moved to.
-        if self.is_quiet() {
+        if self.seats_at(&id).iter().all(Here::is_quiet) {
             let this = self.clone();
             self.spawn(async move { this.recall(&id, &brain).await });
         }
@@ -540,9 +539,7 @@ impl Bots {
         if before.rules != bot.rules {
             self.follow_rules(&bot.id);
         }
-        if bot.id == self.now().current() {
-            self.now().tune();
-        }
+        self.seats_at(&bot.id).iter().for_each(Here::tune);
         if before.name != bot.name || before.appearance() != bot.appearance() {
             self.shelve(&bot.id);
         }
@@ -585,7 +582,7 @@ impl Bots {
             let png = match known {
                 Some(png) => png,
                 None => {
-                    let Some(icon) = self.shown.icons.lock().unwrap().get(&bot).cloned() else { continue };
+                    let Some(icon) = self.pictures.icons.lock().unwrap().get(&bot).cloned() else { continue };
                     let Some(png) = elsewhere(move || icon::small(&icon)).await else { continue };
                     self.state.borrow_mut().small_pictures.insert(name.clone(), png.clone());
                     png

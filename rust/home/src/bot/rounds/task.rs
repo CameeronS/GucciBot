@@ -2,7 +2,8 @@
 use guccibot_core::direct::threads::TaskTrace;
 use guccibot_core::rounds::{Outcome, RoundMode, TaskReport};
 #[cfg(not(feature = "direct"))]
-type TaskTrace = ();
+#[derive(Default)]
+struct TaskTrace {}
 use std::rc::Rc;
 
 use super::{Bots, Round, now};

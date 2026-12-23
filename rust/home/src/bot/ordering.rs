@@ -20,7 +20,13 @@ use guccibot_core::{
 use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Answer, Asked, Bots, bots::tidy, icon, rules, secrets};
+use super::{
+    Answer, Asked, Bots, Doing,
+    bots::{taken, tidy},
+    icon, rules,
+    seats::Here,
+    secrets,
+};
 use crate::view::{Attention, Phase};
 
 const MOST_EXCHANGES: usize = 6;
@@ -50,19 +56,37 @@ pub struct Undelivered {
     pub input: Input,
 }
 
+impl Here {
+    /// A delivery already under way finishes even if the user interrupts or switches bots. Its confirmation must
+    /// not change the new conversation or make a sound in it. `began` is when the turn did that the orders are from.
+    pub(super) fn carry_out(
+        &self, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input, aloud: bool,
+    ) -> impl Future<Output = ()> + use<> {
+        self.bots.carry_out_for(Some(self.clone()), orders, began, speaker, brain, input, aloud)
+    }
+}
+
 impl Bots {
     /// Has Notion do what's about the calendar when this bot can't use the one in Outlook.
     pub(super) fn find_calendar(&self, bot: &str, orders: Vec<Order>) -> Vec<Order> {
         if self.has_calendar(bot) { orders } else { orders.into_iter().map(Order::in_notion).collect() }
     }
 
-    /// A delivery already under way finishes even if the user interrupts or switches bots. Its confirmation must
-    /// not change the new conversation or make a sound in it. `began` is when the turn did that the orders are from.
+    /// The same as [`Here::carry_out`], for what no device asked for.
     pub(super) fn carry_out(
-        self: &Rc<Self>, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input, aloud: bool,
+        self: &Rc<Self>, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input,
+    ) -> impl Future<Output = ()> + use<> {
+        self.carry_out_for(None, orders, began, speaker, brain, input, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn carry_out_for(
+        self: &Rc<Self>, asker: Option<Here>, orders: Vec<Order>, began: Timestamp, speaker: &str, brain: &Brain, input: Input,
+        aloud: bool,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
-        let (owner, before) = (self.now().turn.clone(), self.restarts_of(&speaker));
+        let owner = self.now().chats.get(&speaker).and_then(|chat| chat.turn.clone());
+        let before = self.restarts_of(&speaker);
         // The turn may also give it another name, but this is the one that started the threads.
         let name = self.now().view.roster.get(&speaker).map(|bot| bot.name.clone());
         let orders = self.find_calendar(&speaker, orders);
@@ -71,27 +95,38 @@ impl Bots {
                 this.sign_out();
             }
             this.file_work();
-            let is_still_here = || {
-                let state = this.now();
+            let is_there = |here: &Here| {
                 let is_stopped = owner.as_ref().is_some_and(|turn| turn.is_stopped.get());
-                state.current() == speaker && !is_stopped && !state.view.is_dictating()
+                here.current() == speaker && !is_stopped && !here.phase().is_dictating()
             };
-            let is_user_talking = || {
-                let state = this.now();
-                let is_heard = state.call.is_none() || state.view.is_hearing_speech;
-                state.view.is_dictating() || state.view.phase == Phase::Listening && is_heard
+            // The one that asked, or else one with the chat open, as long as its user is still there for this.
+            let still_here = || {
+                let here = asker.clone().or_else(|| this.seats_at(&speaker).into_iter().next());
+                here.filter(is_there)
             };
+            // Any of them sees what's new in the chat.
+            let is_seen = || this.seats_at(&speaker).iter().any(is_there);
+            let is_user_talking = |here: &Here| {
+                let (phase, own) = (here.phase(), here.own());
+                phase.is_dictating() || phase == Phase::Listening && (own.call.is_none() || own.is_hearing_speech)
+            };
+            let is_asker_talking = || asker.as_ref().is_some_and(is_user_talking);
             let confirm = |words: &str| {
-                if aloud {
-                    this.change().view.phase = Phase::Speaking;
-                    this.say_aloud(words);
+                if let Some(here) = asker.as_ref().filter(|_| aloud) {
+                    here.does(Doing::Speaking);
+                    here.say_aloud(words);
                 }
             };
             // They asked for another voice or speed, so they hear it, in a call or not.
             let preview = || {
-                if is_still_here() {
-                    this.say_aloud("How's this?");
+                if let Some(here) = still_here() {
+                    here.say_aloud("How's this?");
                 }
+            };
+            let show_problem = |why: &str| {
+                let asker = asker.clone().filter(|here| here.seat.is_here());
+                let seats = asker.map_or_else(|| this.seats_at(&speaker), |here| vec![here]);
+                if seats.is_empty() { this.problem_everywhere(why) } else { seats.iter().for_each(|here| here.problem(why)) }
             };
             // In its next turn, unless it has started over since.
             let tell_bot = |why: String, can_retry: bool| {
@@ -103,29 +138,26 @@ impl Bots {
             // Every order that doesn't work ends here. The user hears of it wherever they are now, and the bot that
             // wrote it hears why, so it can try again or tell them. `not_again` is why it shouldn't try again by itself.
             let refuse = |line: &str, reason: &str, said: &str, not_again: Option<&str>| {
-                let (is_here, is_user_talking) = (is_still_here(), is_user_talking());
-                {
-                    let state = &mut *this.change();
-                    let from = state.view.roster.get(&speaker).map_or("A bot", |bot| &bot.name);
-                    // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
-                    if aloud
-                        && !is_user_talking
-                        && let Ok(mouth) = &state.mouth
-                    {
-                        mouth.say(&format!("Sorry, {} {said}.", if is_here { "I" } else { from }));
-                    }
-                    state.view.problem = Some(if is_here { reason.into() } else { format!("{from}: {reason}") });
+                let is_here = still_here().is_some();
+                let from = this.now().view.roster.get(&speaker).map_or("A bot".into(), |bot| bot.name.clone());
+                // Never talk over them, or into a recording. The bot brings it up in its next reply instead.
+                let can_say = aloud && !is_asker_talking();
+                if let Some(here) = asker.as_ref().filter(|_| can_say) {
+                    here.say_aloud(&format!("Sorry, {} {said}.", if is_here { "I" } else { &from }));
                 }
+                show_problem(&if is_here { reason.into() } else { format!("{from}: {reason}") });
                 let mut why = format!("{line} wasn't carried out. {reason}");
                 if let Some(not_again) = not_again {
                     why += &format!(" {not_again}");
                 }
-                if aloud && is_user_talking {
+                if aloud && !can_say {
                     why += " The user hasn't heard about this yet, so tell them.";
                 }
                 tell_bot(why, not_again.is_none());
             };
             let named = |name: &str| this.now().view.roster.named(&tidy(name)).cloned();
+            // A new bot thinks with the same model as the one they talk to.
+            let like = || asker.as_ref().map_or_else(|| this.first_open(), Here::current);
             // Bots could otherwise keep each other busy without end. The user hears of it once, and the bot of each line.
             let mut has_warned = false;
             let mut is_chatty = |line: &str| {
@@ -133,10 +165,9 @@ impl Bots {
                     return false;
                 }
                 if !std::mem::replace(&mut has_warned, true) {
-                    if aloud && !is_user_talking() {
-                        this.say_aloud(CHATTY);
-                    } else {
-                        this.change().view.problem = Some(CHATTY.into());
+                    match &asker {
+                        Some(here) if aloud && !is_asker_talking() => here.say_aloud(CHATTY),
+                        _ => show_problem(CHATTY),
                     }
                 }
                 tell_bot(format!("{line} wasn't carried out. The bots had gone back and forth a lot. {WHEN_ASKED}"), false);
@@ -163,8 +194,8 @@ impl Bots {
                         }
                     }
                     Order::Back => {
-                        if is_still_here() {
-                            this.change().view.contact = None;
+                        if let Some(here) = still_here() {
+                            here.change_own().contact = None;
                         }
                     }
                     Order::Watch(mut thread) => {
@@ -192,7 +223,11 @@ impl Bots {
                         }
                         this.keep_an_eye_on(&speaker, thread);
                     }
-                    Order::Name(new) => this.rename(&speaker, &new),
+                    Order::Name(new) => {
+                        if !this.rename(&speaker, &new) {
+                            show_problem(&taken(&tidy(&new)));
+                        }
+                    }
                     Order::Tag(tag) => this.edit(&speaker, |bot| bot.tag = tag),
                     // All at once below, as one question.
                     Order::Delete(name) => doomed.push(name),
@@ -246,18 +281,18 @@ impl Bots {
                         }
                         let spoken = question.spoken();
                         this.ask_question(&speaker, question);
-                        if is_still_here() && !is_user_talking() {
+                        if still_here().is_some_and(|here| !is_user_talking(&here)) {
                             confirm(&spoken);
                         }
                     }
                     Order::Job(_) => {
-                        this.change().view.problem = Some(JOB_UNCHANGED.into());
-                        if is_still_here() && !is_user_talking() {
+                        show_problem(JOB_UNCHANGED);
+                        if still_here().is_some_and(|here| !is_user_talking(&here)) {
                             confirm(JOB_UNCHANGED);
                         }
                         tell_bot(JOB_UNCHANGED.into(), false);
                     }
-                    Order::Create { name, job } => match this.make(&name, &job, None, None) {
+                    Order::Create { name, job } => match this.make(&like(), &name, &job, None, None) {
                         Some(id) => {
                             // The job is its first task, from the bot that made it, so it starts now.
                             let bots = {
@@ -282,13 +317,13 @@ impl Bots {
                             refuse(&format!("(switch {name})"), &reason, &format!("couldn't find {name}"), None);
                             continue;
                         };
-                        if !is_still_here() {
+                        let Some(here) = still_here() else {
                             let reason = format!("The user had moved on by then, so they weren't put through to {}.", next.name);
                             let said = format!("couldn't put you through to {}", next.name);
                             refuse(&format!("(switch {name})"), &reason, &said, Some(WHEN_ASKED));
                             continue;
-                        }
-                        this.change().put_through = Some(next.id);
+                        };
+                        here.change_own().put_through = Some(next.id);
                     }
                     Order::Icon(place) if place == icon::ORIGINAL => this.set_icon(None, &subject),
                     Order::Icon(place) => {
@@ -309,11 +344,10 @@ impl Bots {
                         };
                         this.edit(&subject, |bot| bot.voice = new.into());
                         // Another bot gets its voice when the user is put through to it.
-                        if subject != this.now().current() {
-                            continue;
+                        this.seats_at(&subject).iter().for_each(Here::tune);
+                        if subject == speaker {
+                            preview();
                         }
-                        this.now().tune();
-                        preview();
                     }
                     Order::Speed(text) => {
                         let new = match text.parse::<Speed>() {
@@ -324,11 +358,10 @@ impl Bots {
                             }
                         };
                         this.edit(&subject, |bot| bot.speed = Some(new));
-                        if subject != this.now().current() {
-                            continue;
+                        this.seats_at(&subject).iter().for_each(Here::tune);
+                        if subject == speaker {
+                            preview();
                         }
-                        this.now().tune();
-                        preview();
                     }
                     Order::Send { to: name, message } => {
                         let line = format!("(send {name})");
@@ -346,8 +379,10 @@ impl Bots {
                         if is_chatty(&line) {
                             continue;
                         }
-                        if is_still_here() {
-                            this.change().add_line(Kind::Sent(to.name.clone()), &message, vec![]);
+                        if is_seen() {
+                            this.change().add_line(&speaker, Kind::Sent(to.name.clone()), &message, vec![]);
+                        }
+                        if still_here().is_some() {
                             confirm(&format!("Sent to {}.", to.name));
                         }
                         this.send(message, sender, to, input.clone());
@@ -376,13 +411,17 @@ impl Bots {
                         this.read(&speaker, bot);
                     }
                     Order::Tell(thread, message) => {
+                        let talking_to = {
+                            let here = asker.clone().or_else(|| this.seats_at(&speaker).into_iter().next());
+                            here.and_then(|here| here.own().contact.clone())
+                        };
                         let to = {
                             let state = this.now();
-                            let found = state.view.contact.iter().chain(&state.view.contacts).find(|it| it.thread == thread);
+                            let found = talking_to.iter().chain(&state.view.contacts).find(|it| it.thread == thread);
                             let latest = || state.contacts(state.overview.as_ref()?).into_iter().find(|it| it.thread == thread);
                             found.cloned().or_else(latest)
                         };
-                        let is_same = this.now().view.contact.as_ref().is_some_and(|it| it.thread == thread);
+                        let is_same = talking_to.as_ref().is_some_and(|it| it.thread == thread);
                         let name = to.as_ref().map_or("that thread", |to| &to.name).to_string();
                         let place = thread.environment.as_ref().map(|machine| format!(" on {machine}")).unwrap_or_default();
                         let line = format!("(tell {}{place})", thread.id);
@@ -397,12 +436,14 @@ impl Bots {
                             refuse(&line, &error.to_string(), &format!("couldn't send that to {name}"), not_again);
                             continue;
                         }
-                        if is_still_here() {
+                        if is_seen() {
+                            this.change().add_line(&speaker, Kind::SentThread(name.clone()), &message, vec![]);
+                        }
+                        if let Some(here) = still_here() {
                             let contact = Contact { thread: thread.clone(), name: name.clone(), machine: String::new() };
                             {
-                                let state = &mut *this.change();
-                                (state.view.contact, state.last_passed_on) = (to.or(Some(contact)), Timestamp::now());
-                                state.add_line(Kind::SentThread(name.clone()), &message, vec![]);
+                                let own = &mut *here.change_own();
+                                (own.contact, own.last_passed_on) = (to.or(Some(contact)), Timestamp::now());
                             }
                             confirm(&if is_same { "Sent.".into() } else { format!("Sent to {name}.") });
                         }
@@ -443,9 +484,9 @@ impl Bots {
                 }
                 Asked::Deletion(Deletion { speaker: speaker.clone(), bots })
             };
-            if is_still_here() && !is_user_talking() {
+            if let Some(here) = still_here().filter(|here| !is_user_talking(here)) {
                 let question = this.question(&asked);
-                this.ask_about(asked, &question, aloud);
+                here.ask_about(asked, &question, aloud);
             } else if this.restarts_of(&speaker) == before {
                 this.report(&asked, "The user was busy, so they haven't been asked.");
             }
@@ -525,7 +566,7 @@ impl Bots {
                     )
                 };
                 let allowed = outcome.orders.iter().filter(is_allowed).cloned().collect();
-                self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken, false).await;
+                self.carry_out(allowed, outcome.began, &receiver.id, &other, Input::Spoken).await;
                 let speech = outcome.speech();
                 if !speech.starts_with(NOT_FOR_ME) {
                     said.push(speech);

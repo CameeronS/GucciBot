@@ -10,7 +10,8 @@ This page is what the parts agree on. Change it in the same pull request as the 
 
 - **Home:** the engine in `rust/home`, wherever it runs: inside the desktop app, or as `guccibot-server` on a VM.
 - **Device:** something the user looks at. The desktop app is a device of its own home, over no network at all.
-- **Seat:** what the home keeps for one device: the open chat, the drafts, the call, whether the user is looking.
+- **Seat:** what the home keeps for one device: the open chat, the drafts, the call, whether the user is looking, and
+  how they like things there.
 - **Link:** the encrypted connection between a device and a home.
 - **Relay:** a small server that passes a link along when a device can't reach the home itself. It can't read it.
 - **Account:** an email address and a list of homes, so that a new device finds them. Optional, and it opens none of them.
@@ -20,18 +21,25 @@ This page is what the parts agree on. Change it in the same pull request as the 
 
 | The home | The seat | The device |
 | --- | --- | --- |
-| Bots, groups, icons, models, rules, rounds | Which chat is open, and the glance during a call | Hotkey, tray, launch at login, theme, app icon |
-| Every chat's lines, its turn and what it does now | Unsent text and pictures, and whom they're for | Microphone, speakers, speech models |
+| Bots, groups, icons, models, rules, rounds | Which chat is open, and the glance during a call | Microphone, speakers, speech models |
+| Every chat's lines, its turn and what it does now | Unsent text and pictures, and whom they're for | The hotkey, tray and launch at login themselves |
 | Messages waiting for a turn to end | The call and what's being said in it | Which homes it knows, and its own key |
 | Questions, approvals, secrets asked for, mail cards | Its own problem line | |
-| Unseen news and alerts | Whether the user is looking | |
+| Unseen news and alerts, how fast bots talk | Whether the user is looking | |
+| | Theme, app icon, hotkey, tray, pause, speaking up, keeping the microphone ready | |
 
 - A bot has one conversation and at most one turn at a time, whoever started it. Two devices with the same chat open see
   the same lines grow. A message from the second one waits its turn, like any message sent during a reply.
 - Two devices can talk to two bots at once.
 - A question, approval or secret is answered once. The first answer wins, and the card goes away on every device.
 - A bot's news is seen once any device shows its chat while the user looks at it.
-- A reply is only spoken on the device it was asked from.
+- A reply is only spoken on the device it was asked from. News is spoken in the calls with its bot.
+- What a bot asks a yes for, such as a new rule or deleting a bot, is asked per bot. So two devices with two bots can
+  each have such a question open.
+- Stop, Steer and the queue work on the bot's turn, from any device with its chat open. Hanging up, muting, dictating and
+  opening another chat leave a turn alone that another device waits for or sees.
+- Trouble with something a device asked for shows there. Trouble nobody asked for shows where that bot's chat is open, or
+  else everywhere.
 
 ## The engine, for whoever holds it
 
@@ -41,15 +49,39 @@ This page is what the parts agree on. Change it in the same pull request as the 
 /// The bots, wherever they run. Cheap to clone.
 pub struct Home;
 impl Home {
+    /// Wakes the bots up. Whoever sits down first sees `notice`.
     pub fn start(setup: Setup, notice: Option<&str>) -> Home;
-    /// Opens a device's seat. The same id gets the seat it had, with its open chat and drafts.
+    /// Has a device sit down. The same id gets the seat it had, with its open chat and drafts.
     pub fn sit(&self, device: DeviceId, senses: Senses, tell: impl Fn(Change) + Send + Sync + 'static) -> Seat;
+    /// Ends the bots' programs and then tells every seat `Change::Quit`.
+    pub fn quit(&self);
 }
-/// What `Bot` is today, for one device: `view()`, `act()`, `attach()`, `image()`, `icon()`, `answer_secret()`, …
+pub enum DeviceId {
+    /// The computer that the home is on.
+    Home,
+    /// Another one, by the id that the home knows it by.
+    Linked(String),
+}
+/// The bots as one device has them: `view()`, `act()`, `attach()`, `image()`, `icon()`, `answer_secret()`, …
 pub struct Seat;
 ```
 
-A `Seat`'s `View` serializes to the JSON that the page reads today, so the page doesn't know where the home is.
+- A `Seat`'s `View` serializes to the JSON that the page reads today, so the page doesn't know where the home is.
+- The device leaves with the last clone of its `Seat`. That ends its call and what it dictates or records. Its bot's turn
+  and queue go on, and its open chat and drafts are there when it comes back. When the same id sits down while it's
+  still there, the new `Seat` takes over, and dropping the old one does nothing.
+- `Senses` is all that the home gets from a device: its microphone and speakers, voice and ears, hotkey, clipboard and
+  launch at login. `Senses::none()` is for a device that only shows the chats and types.
+- `Setup` is only about the computer that the home is on.
+- `sit` waits for the first view, a moment at most. Nothing else waits.
+- Dropping every `Home` and `Seat` ends the engine. A server keeps its `Home`.
+
+What a linked device has open and how its user likes things is in `settings.json` under `seats`, by its id. The home's own
+device keeps the keys it always had, so an older GucciBot still finds them, and it leaves `seats` as it is. Drafts and
+queues don't outlive the home, as before.
+
+Still to come here: words that a device heard itself, and words for it to say. `Senses` has sound go in and out, which is
+right for the desktop app only.
 
 ## The link
 

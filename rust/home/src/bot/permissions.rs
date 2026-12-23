@@ -23,6 +23,7 @@ use tokio::time::timeout;
 use super::{
     Bots,
     direct::written,
+    seats::Here,
     skills::{Library, Shelf},
 };
 use crate::view::Answer;
@@ -231,7 +232,9 @@ impl Bots {
             known.is_on_team = state.on_team(&bot.id);
         }
     }
+}
 
+impl Here {
     /// Only ever from the user's click. A spoken yes couldn't tell which command it's for.
     pub(super) fn decide(&self, thread: &str, request: &str, answer: Answer) {
         let Some(direct) = self.now().direct.clone() else { return };
@@ -253,12 +256,13 @@ impl Bots {
                 }
                 Reply::Deny(DENIED.into())
             }
-            (Answer::Deny, _) => Reply::Deny(DENIED.into()),
+            (Answer::Deny, Some(_)) => Reply::Deny(DENIED.into()),
             (Answer::Once, Some(_)) => Reply::Allow,
-            (Answer::Once | Answer::Always, _) => return,
+            // They answered it on another device already.
+            (_, None) | (Answer::Always, _) => return,
         };
         if let Err(error) = direct.respond(thread, request, reply) {
-            self.change().view.problem = Some(error.to_string());
+            self.problem(error.to_string());
         }
     }
 }

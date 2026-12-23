@@ -1,5 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
 use guccibot_core::{
     permissions::{Computer, PUBLISHES, allowance_for},
@@ -305,7 +307,7 @@ async fn a_sign_in_can_fail_or_be_given_up() {
 
     // Quitting ends one, too.
     sign_in_to_claude(&world).await;
-    world.bot().quit();
+    world.bot().0.home.quit();
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     world.until("the end of its program", || !is_running()).await;
 }
@@ -773,7 +775,7 @@ async fn codex_runs_the_bots_too() {
     );
     world.act(Act::RunWith { runner: Runner::Codex });
     let view = world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
-    assert!(view.agents.problem.unwrap().contains("isn't signed in"));
+    assert!(view.home.agents.problem.unwrap().contains("isn't signed in"));
     run_with(&world, Runner::T3Code).await;
     assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
 }
@@ -784,7 +786,7 @@ async fn quitting_ends_the_programs() {
     run_with(&world, Runner::Claude).await;
     world.submit("Now dawdle");
     world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
-    world.bot().quit();
+    world.bot().0.home.quit();
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
 }
 
@@ -901,7 +903,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     world.act(Act::RunWith { runner });
     eventually(&world, "ready again", |view| view.agents.runner == runner && view.can_submit()).await;
 
-    world.bot().quit();
+    world.bot().0.home.quit();
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     let left: Vec<_> =
         world.read(&format!("{program}.log")).lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
@@ -1669,7 +1671,7 @@ async fn restarting_mid_task_reports_the_interruption_once_without_running_it_ag
     world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
     for _ in 0..2 {
         // Dropping the handle closes the inbox asynchronously. A restart needs the old settings writer gone.
-        let previous = std::sync::Arc::downgrade(&world.bot().shown);
+        let previous = std::sync::Arc::downgrade(&world.bot().0.home.pictures);
         world.bot = None;
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             while previous.upgrade().is_some() {
@@ -1876,7 +1878,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
     let world = world().await;
     run_with(&world, Runner::Claude).await;
     world.submit("I need to deploy");
-    let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.secret.unwrap();
+    let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.home.secret.unwrap();
     assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
     let value = guccibot_core::vault::Secret::new(FAKE.into());
     world.bot().answer_secret(asked.bot, asked.name, Some(value)).await.unwrap();

@@ -1,4 +1,4 @@
-use super::{Bots, State};
+use super::{Bots, State, Work, seats::Here};
 use crate::{
     notion::{Proposal, Reader},
     view::{Attention, Phase},
@@ -8,7 +8,6 @@ use guccibot_core::{
     brain_model::BrainModel,
     direct::{antigravity, claude, codex, search_path},
 };
-use std::rc::Rc;
 
 const RETRY: &str = "Say “retry Notion” or type /notion retry.";
 const CHANGED: &str = "The bot or provider changed. Ask again.";
@@ -33,55 +32,35 @@ pub(super) fn wants_change(text: &str) -> bool {
 
 impl State {
     fn notion_model(&self, bot: &str) -> Option<&BrainModel> {
-        if self.current() != bot || !self.view.is_open() {
-            return None;
-        }
-        self.models.iter().find(|model| model.id() == self.view.model)
+        let (id, _) = self.models_for(bot);
+        self.models.iter().find(|model| model.id() == id)
     }
 }
 
 impl Bots {
-    async fn notion_reader(&self, bot: &str) -> Result<Reader, String> {
-        let model = self.now().notion_model(bot).cloned().ok_or(CHANGED)?;
-        let path = search_path().await;
-        match model.provider.as_str() {
-            claude::PROVIDER => claude::Claude::new(self.setup.claude.clone(), path).map(Reader::Claude),
-            codex::PROVIDER => {
-                codex::Codex::new(self.setup.codex.clone(), path).map(|agent| Reader::Planner { agent: Box::new(agent), model })
-            }
-            antigravity::PROVIDER => antigravity::Antigravity::new(self.setup.antigravity.clone(), path)
-                .map(|agent| Reader::Planner { agent: Box::new(agent), model }),
-            _ => return Err("Notion needs a Codex, Claude Code or Antigravity model.".into()),
-        }
-        .map_err(|error| error.to_string())
-    }
-
-    fn notion_current(&self, bot: &str, provider: &str) -> bool {
-        self.now().notion_model(bot).is_some_and(|model| model.provider == provider)
-    }
-
-    fn keep_notion_for_retry(&self) -> bool {
-        let mut state = self.state.borrow_mut();
-        let Some(Request::Pending(ask)) = &state.notion_request else { return false };
-        state.notion_request = Some(Request::Dropped(ask.clone()));
+    fn keep_notion_for_retry(&self, bot: &str) -> bool {
+        let state = &mut *self.state.borrow_mut();
+        let Some(request) = state.chats.get_mut(bot).and_then(|chat| chat.notion_request.as_mut()) else { return false };
+        let Request::Pending(ask) = request else { return false };
+        *request = Request::Dropped(ask.clone());
         true
     }
 
-    pub(super) fn dropped_notion(&self) {
-        if self.keep_notion_for_retry() {
+    pub(super) fn dropped_notion(&self, bot: &str) {
+        if self.keep_notion_for_retry(bot) {
             let notice = format!("Notion request stopped before it was sent. {RETRY}");
-            self.change().add_line(Kind::Found, &notice, vec![]);
+            self.change().add_line(bot, Kind::Found, &notice, vec![]);
         }
     }
 
-    fn notion_ask_with_context(&self, ask: &str) -> String {
+    fn notion_ask_with_context(&self, bot: &str, ask: &str) -> String {
         const MAX_LINES: usize = 4;
         const MAX_CHARS: usize = 12_000;
         let state = self.now();
         let trimmed_ask = ask.trim();
         let mut selected: Vec<(&'static str, &str)> = Vec::new();
         let mut total_chars = 0usize;
-        for line in state.view.lines.iter().rev() {
+        for line in state.lines(bot).iter().rev() {
             if selected.len() >= MAX_LINES {
                 break;
             }
@@ -122,8 +101,35 @@ impl Bots {
         out.push_str(ask);
         out
     }
+}
 
-    pub(super) async fn ask_notion(self: &Rc<Self>, bot: &str, ask: &str, aloud: bool) {
+impl Here {
+    /// What this bot thinks with, while its chat is open here.
+    fn notion_model(&self, bot: &str) -> Option<BrainModel> {
+        let is_open = self.current() == bot && self.phase().is_open();
+        self.now().notion_model(bot).cloned().filter(|_| is_open)
+    }
+
+    async fn notion_reader(&self, bot: &str) -> Result<Reader, String> {
+        let model = self.notion_model(bot).ok_or(CHANGED)?;
+        let path = search_path().await;
+        match model.provider.as_str() {
+            claude::PROVIDER => claude::Claude::new(self.setup.claude.clone(), path).map(Reader::Claude),
+            codex::PROVIDER => {
+                codex::Codex::new(self.setup.codex.clone(), path).map(|agent| Reader::Planner { agent: Box::new(agent), model })
+            }
+            antigravity::PROVIDER => antigravity::Antigravity::new(self.setup.antigravity.clone(), path)
+                .map(|agent| Reader::Planner { agent: Box::new(agent), model }),
+            _ => return Err("Notion needs a Codex, Claude Code or Antigravity model.".into()),
+        }
+        .map_err(|error| error.to_string())
+    }
+
+    fn notion_current(&self, bot: &str, provider: &str) -> bool {
+        self.notion_model(bot).is_some_and(|model| model.provider == provider)
+    }
+
+    pub(super) async fn ask_notion(&self, bot: &str, ask: &str, aloud: bool) {
         if self.now().writing_notion {
             self.notion_answer(bot, "Wait for the current Notion change to finish before asking again.", aloud);
             return;
@@ -132,16 +138,16 @@ impl Bots {
             self.notion_answer(bot, "Approve or cancel the pending Notion change before asking again.", aloud);
             return;
         }
-        self.change().notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
-        self.change().view.phase = Phase::Thinking;
-        let planner_ask = self.notion_ask_with_context(ask);
+        self.change().chat(bot).notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
+        self.works(bot, Work::Thinking);
+        let planner_ask = self.notion_ask_with_context(bot, ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;
             let proposal = Proposal::prepare(&self.setup.notion, bot, &planner_ask, &reader).await?;
             if !self.notion_current(bot, proposal.provider) {
                 return Err(CHANGED.into());
             }
-            self.change().notion_request = None;
+            self.change().chat(bot).notion_request = None;
             if proposal.is_write() {
                 self.change().view.notion = Some(proposal);
                 self.notice(bot, Attention::Question);
@@ -150,14 +156,14 @@ impl Bots {
             proposal.execute(&self.setup.notion, &reader, || self.notion_current(bot, reader.provider())).await
         };
         let answer = match run.await {
-            Err(why) if self.keep_notion_for_retry() => format!("{why} {RETRY}"),
+            Err(why) if self.keep_notion_for_retry(bot) => format!("{why} {RETRY}"),
             Ok(answer) | Err(answer) => answer,
         };
         self.notion_answer(bot, &answer, aloud);
     }
 
-    pub(super) fn decide_notion(self: &Rc<Self>, id: &str, approve: bool) {
-        let bot = self.now().current().to_owned();
+    pub(super) fn decide_notion(&self, id: &str, approve: bool) {
+        let bot = self.current();
         let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id);
         let Some(mut proposal) = pending else { return };
         if !approve {
@@ -182,17 +188,14 @@ impl Bots {
             };
             let answer = run.await.unwrap_or_else(|why| why);
             this.change().writing_notion = false;
-            let aloud = this.now().view.phase == Phase::Listening && !this.now().view.is_hearing_speech;
+            let aloud = this.phase() == Phase::Listening && !this.own().is_hearing_speech;
             this.notion_answer(&bot, &answer, aloud);
         });
     }
 
-    pub(super) fn notion_answer(self: &Rc<Self>, bot: &str, words: &str, aloud: bool) {
-        if self.now().current() != bot {
-            return;
-        }
-        self.change().add_line(Kind::Found, words, vec![]);
-        if aloud && self.now().view.is_hands_free {
+    pub(super) fn notion_answer(&self, bot: &str, words: &str, aloud: bool) {
+        self.change().add_line(bot, Kind::Found, words, vec![]);
+        if aloud && self.own().talks_with(bot) {
             self.say_private(words);
         }
     }

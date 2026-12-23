@@ -544,6 +544,34 @@ async fn watcher_tells_once_and_saves() {
 }
 
 #[tokio::test]
+async fn a_watch_goes_only_once_its_news_was_told() {
+    let heard = Heard::default();
+    let (telling, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let saves = heard.saved.clone();
+    let save = move |data: Vec<u8>| {
+        let watches: Vec<Watch> = serde_json::from_slice(&data).unwrap();
+        saves.lock().unwrap().push(watches.into_iter().map(|watch| watch.thread.id).collect());
+    };
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let closed = gate.clone();
+    let tell = move |_| {
+        telling.send(()).unwrap();
+        let gate = closed.clone();
+        Box::pin(async move { gate.acquire().await.unwrap().forget() }) as _
+    };
+    let finished: watcher::Look = Arc::new(|_| Box::pin(async { Ok(look("completed", "r1", 0, 0)) }));
+    let watcher = Watcher::new(None, finished, Arc::new(save), Arc::new(tell));
+    watcher.add(chat("t1"));
+    told.recv().await.unwrap();
+    assert_eq!(*heard.saved.lock().unwrap(), [["t1"]], "quitting now would lose it");
+    gate.add_permits(1);
+    while heard.saved.lock().unwrap().len() < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(heard.saved.lock().unwrap()[1].is_empty());
+}
+
+#[tokio::test]
 async fn a_watch_replaced_while_being_looked_at_is_looked_at_again() {
     let heard = Heard::default();
     let (looking, mut started) = tokio::sync::mpsc::unbounded_channel();

@@ -1,7 +1,4 @@
-use std::rc::Rc;
-
-use super::super::{Asked, Bots};
-use crate::view::Phase;
+use super::super::{Asked, Doing, Work, seats::Here};
 use guccibot_core::{
     brain::Kind,
     roster::Profile,
@@ -58,20 +55,25 @@ impl WeeklySkill {
     }
 }
 
-impl Bots {
-    pub(in crate::bot) fn confirm_round(self: &Rc<Self>, proposal: &Proposal) {
+impl Here {
+    pub(in crate::bot) fn confirm_round(&self, proposal: &Proposal) {
         let id = &proposal.target;
         let current = match &proposal.command {
             Command::Weekly { round, runner } => {
-                self.now().current() == id
+                self.current() == *id
                     && self.owns(id)
                     && self.task_runner() == Some(runner.as_str())
-                    && !self.now().view.roster.current().rounds.iter().any(|r| r.name.eq_ignore_ascii_case(&round.name))
+                    && !self.bot().rounds.iter().any(|r| r.name.eq_ignore_ascii_case(&round.name))
             }
             _ => self.propose_round(&proposal.words).and_then(|(_, p)| p).as_ref() == Some(proposal),
         };
         if !current {
-            self.change().add_line(Kind::Reply, "The bot or round changed. I made no changes. Please ask again.", vec![]);
+            self.change().add_line(
+                &proposal.speaker,
+                Kind::Reply,
+                "The bot or round changed. I made no changes. Please ask again.",
+                vec![],
+            );
             return;
         }
         match &proposal.command {
@@ -93,6 +95,7 @@ impl Bots {
     }
 
     fn propose_round(&self, words: &str) -> Option<(String, Option<Proposal>)> {
+        let here = self.bot();
         let state = self.now();
         let roster = &state.view.roster;
         let request = words.trim().trim_end_matches(['.', '?', '!']);
@@ -108,7 +111,7 @@ impl Bots {
                 })
                 .last()
         });
-        let (target, request) = addressed.unwrap_or((roster.current(), request));
+        let (target, request) = addressed.unwrap_or((&here, request));
         let runner = self.task_runner();
         let Some((text, command)) = interpret(target, request, runner) else {
             if addressed.is_none()
@@ -141,7 +144,7 @@ impl Bots {
             return Some(("Open Rounds to review this task’s custom permissions before changing or running it.".into(), None));
         }
         let proposal = command.map(|command| Proposal {
-            speaker: roster.current().id.clone(),
+            speaker: here.id.clone(),
             words: words.to_owned(),
             target: target.id.clone(),
             question: text.clone(),
@@ -154,7 +157,7 @@ impl Bots {
         let project = request.project()?;
         let day = request.day;
         let task = &request.task;
-        let id = self.now().current().to_owned();
+        let id = self.current();
         if !self.owns(&id) {
             return Err("Schedule this round on the bot’s home computer.".into());
         }
@@ -176,8 +179,7 @@ impl Bots {
         } else {
             (format!("{skill} · {day:?}"), None)
         };
-        let state = self.now();
-        let bot = state.view.roster.current();
+        let bot = self.bot();
         if bot.id != id || self.task_runner() != Some(runner) {
             return Err("The selected bot or runner changed. Please ask again.".into());
         }
@@ -199,7 +201,7 @@ impl Bots {
         Ok(Proposal { speaker: id.clone(), target: id, words: words.into(), question, command })
     }
 
-    pub(in crate::bot) fn round_request(self: &Rc<Self>, words: &str, spoken: bool) -> bool {
+    pub(in crate::bot) fn round_request(&self, words: &str, spoken: bool) -> bool {
         enum Request {
             Weekly(WeeklySkill),
             Spoken(String, Option<Proposal>),
@@ -212,16 +214,13 @@ impl Bots {
             }
             None => return false,
         };
-        let words = words.to_owned();
-        {
-            let mut state = self.change();
-            state.add_line(Kind::User, &words, vec![]);
-            state.view.phase = Phase::Thinking;
-            if !spoken && state.view.draft.pending.take().is_none() {
-                state.view.draft.clear();
-            }
+        let (words, bot) = (words.to_owned(), self.current());
+        self.change().add_line(&bot, Kind::User, &words, vec![]);
+        self.works(&bot, Work::Thinking);
+        if !spoken {
+            self.arrived(&bot);
         }
-        self.start_turn(async move |this| {
+        self.start_turn(&bot.clone(), async move |this| {
             let (text, proposal) = match request {
                 Request::Spoken(text, proposal) => (text, proposal),
                 Request::Weekly(skill) => match this.weekly_proposal(&words, skill).await {
@@ -229,21 +228,21 @@ impl Bots {
                     Err(why) => (why, None),
                 },
             };
-            let aloud = this.now().view.is_hands_free;
-            if let Ok(mouth) = &this.now().mouth {
+            let aloud = this.own().talks_with(&bot);
+            if let Ok(mouth) = &this.own().mouth {
                 mouth.start_reply();
             }
             if let Some(proposal) = proposal {
                 this.ask_about(Asked::Round(proposal), &[text], aloud);
             } else {
-                this.change().add_line(Kind::Reply, &text, vec![]);
+                this.change().add_line(&bot, Kind::Reply, &text, vec![]);
                 if aloud {
-                    this.change().view.phase = Phase::Speaking;
+                    this.does(Doing::Speaking);
                     this.say_aloud(&text);
                 }
             }
             this.finish_talking().await;
-            this.settle();
+            this.finish(&bot);
             Ok(())
         });
         true

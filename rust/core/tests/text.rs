@@ -249,7 +249,7 @@ fn two() -> Pending<&'static str> {
 fn news_talked_over_before_it_made_a_sound_is_told_again_first() {
     let mut news = two();
     news.written(true, |_| true);
-    news.stopped(false);
+    news.stopped(false, |_| true);
     assert_eq!(news.waiting(), ["pstack is done", "login is done"]);
 }
 
@@ -257,8 +257,8 @@ fn news_talked_over_before_it_made_a_sound_is_told_again_first() {
 fn news_that_was_heard_is_not_repeated() {
     let mut news = two();
     news.written(true, |_| true);
-    news.stopped(true);
-    news.stopped(false);
+    news.stopped(true, |_| true);
+    news.stopped(false, |_| true);
     assert_eq!(news.waiting(), ["login is done"]);
 }
 
@@ -266,7 +266,7 @@ fn news_that_was_heard_is_not_repeated() {
 fn news_that_is_only_shown_counts_once_written() {
     let mut news = two();
     news.written(false, |_| true);
-    news.stopped(false);
+    news.stopped(false, |_| true);
     assert_eq!(news.waiting(), ["login is done"]);
 }
 
@@ -274,8 +274,19 @@ fn news_that_is_only_shown_counts_once_written() {
 fn only_the_answer_that_was_written_goes() {
     let mut answers = two();
     answers.written(true, |answer| answer.starts_with("login"));
-    answers.stopped(true);
+    answers.stopped(true, |_| true);
     assert_eq!(answers.waiting(), ["pstack is done"]);
+}
+
+#[test]
+fn two_bots_can_be_telling_something_at_once() {
+    let mut news = two();
+    news.written(true, |item| item.starts_with("pstack"));
+    news.written(true, |item| item.starts_with("login"));
+    news.stopped(true, |item| item.starts_with("login"));
+    assert!(news.waiting().is_empty());
+    news.stopped(false, |item| item.starts_with("pstack"));
+    assert_eq!(news.waiting(), ["pstack is done"]);
 }
 
 #[test]

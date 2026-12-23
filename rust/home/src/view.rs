@@ -1,7 +1,10 @@
 //! What the screens show and what the user can do on them. The screens only draw a `View` and send `Act`s
 //! back, so everything the app knows lives in Rust.
 
-use std::{collections::BTreeMap, mem};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
 
 #[cfg(feature = "direct")]
 use crate::mail::{Access, Appointment, Both, Heading, Service};
@@ -42,6 +45,31 @@ pub enum Phase {
     Thinking,
     Speaking,
     Broken(String),
+}
+
+impl Phase {
+    pub fn is_usable(&self) -> bool {
+        !matches!(self, Self::Loading(_) | Self::Choosing | Self::Broken(_))
+    }
+
+    /// Whether the current bot's chat is there too.
+    pub fn is_open(&self) -> bool {
+        self.is_usable() && *self != Self::Opening
+    }
+
+    pub fn is_dictating(&self) -> bool {
+        matches!(self, Self::Dictating | Self::Transcribing)
+    }
+
+    /// What the user says or writes goes to the bot right away.
+    pub fn can_submit(&self, is_hands_free: bool, is_hearing_speech: bool) -> bool {
+        *self == Self::Ready || *self == Self::Listening && is_hands_free && !is_hearing_speech
+    }
+
+    /// It waits until the bot is done.
+    pub fn can_queue(&self) -> bool {
+        matches!(self, Self::Opening | Self::Thinking | Self::Speaking)
+    }
 }
 
 /// What the bot's face does.
@@ -194,9 +222,6 @@ pub struct Draft {
     pub queued: Vec<Queued>,
     pub is_paused: bool,
     pub steering: Option<Steering>,
-    /// Held until the thread accepts it, so a failed send can put it back.
-    #[serde(skip)]
-    pub pending: Option<Queued>,
 }
 
 /// A rule or skill waiting for the user’s approval.
@@ -520,8 +545,54 @@ pub enum Stage {
     Failed(String),
 }
 
+/// What every device sees alike.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shared {
+    pub roster: Roster,
+    /// The bots with an icon of their own, each with a number that changes along with the picture. The page
+    /// gets it from `guccibot://icon/ID?NUMBER`.
+    pub icons: Vec<(String, u64)>,
+    pub contacts: Vec<Contact>,
+    pub local_projects: Vec<String>,
+    pub voices: Vec<String>,
+    /// What turns are doing now that aren't part of the chat phase, by bot.
+    pub steps: BTreeMap<String, &'static str>,
+    /// Whether T3 Code has approved a direct connection, which makes everything quicker.
+    pub is_connected: bool,
+    pub is_connecting: bool,
+    /// Why there's no direct connection, when that isn't what the user wanted.
+    pub connection_problem: Option<String>,
+    /// How fast bots talk that have no speed of their own.
+    pub speed: Speed,
+    pub running_rounds: std::collections::HashSet<String>,
+    pub round_activity: BTreeMap<String, Vec<guccibot_core::activity::Step>>,
+    pub remote_bots: Vec<String>,
+    /// Linked environments, with secrets omitted.
+    pub environments: Vec<EnvironmentSummary>,
+    /// Optional Connect directory Worker URL for 6-character pairing.
+    pub connect_url: Option<String>,
+    #[cfg(feature = "direct")]
+    pub agents: Agents,
+    #[cfg(feature = "direct")]
+    pub notion: Option<crate::notion::Proposal>,
+    #[cfg(feature = "direct")]
+    pub mail: Mail,
+    /// The most pressing thing each bot has that the user hasn't seen, by bot.
+    pub attention: BTreeMap<String, Attention>,
+    /// Live work and requests that aren't part of the chat phase.
+    pub activity: BTreeMap<String, Activity>,
+    pub alerts: Alerts,
+    /// How many replies each bot wrote, by bot.
+    pub replies: BTreeMap<String, Replies>,
+    pub secret: Option<SecretAsked>,
+    pub question: Option<Asking>,
+}
+
+/// What one device shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
+    /// Its roster's current bot is the one that this device talks to.
+    pub home: Shared,
     pub earlier: Option<Earlier>,
     pub phase: Phase,
     /// The current bot's conversation.
@@ -529,19 +600,12 @@ pub struct View {
     /// What the window shows in place of that, if anything.
     pub glance: Option<Glance>,
     pub problem: Option<String>,
-    pub roster: Roster,
-    /// The bots with an icon of their own, each with a number that changes along with the picture. The page
-    /// gets it from `guccibot://icon/ID?NUMBER`.
-    pub icons: Vec<(String, u64)>,
     pub draft: Draft,
     /// The thread the user's words go to, or none when they're talking to the bot itself.
     pub contact: Option<Contact>,
-    pub contacts: Vec<Contact>,
-    pub local_projects: Vec<String>,
     /// The ones to choose from. Older models are left out, unless one is in use.
     pub models: Vec<Model>,
     pub model: String,
-    pub voices: Vec<String>,
     /// The hold-to-talk keys the way this computer writes them, such as ⌃ ⌥ Space or Ctrl Alt Space.
     pub shortcut: Vec<String>,
     pub has_microphone: bool,
@@ -557,62 +621,29 @@ pub struct View {
     pub can_steer: bool,
     /// What the chat's own turn is doing now.
     pub current_step: Option<&'static str>,
-    /// The same for turns that aren't part of the chat phase, by bot.
-    pub steps: BTreeMap<String, &'static str>,
-    /// Whether T3 Code has approved a direct connection, which makes everything quicker.
-    pub is_connected: bool,
-    pub is_connecting: bool,
-    /// Why there's no direct connection, when that isn't what the user wanted.
-    pub connection_problem: Option<String>,
     pub pause: Pause,
-    /// How fast bots talk that have no speed of their own.
-    pub speed: Speed,
     pub launch_at_login: bool,
     pub round_history: Vec<RoundReport>,
-    pub running_rounds: std::collections::HashSet<String>,
-    pub round_activity: BTreeMap<String, Vec<guccibot_core::activity::Step>>,
-    pub remote_bots: Vec<String>,
-    /// Linked environments, with secrets omitted.
-    pub environments: Vec<EnvironmentSummary>,
-    /// Optional Connect directory Worker URL for 6-character pairing.
-    pub connect_url: Option<String>,
     pub speaks_up: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
     pub app_icon: AppIcon,
-    #[cfg(feature = "direct")]
-    pub agents: Agents,
-    #[cfg(feature = "direct")]
-    pub notion: Option<crate::notion::Proposal>,
-    #[cfg(feature = "direct")]
-    pub mail: Mail,
-    /// The most pressing thing each bot has that the user hasn't seen, by bot.
-    pub attention: BTreeMap<String, Attention>,
-    /// Live work and requests that aren't part of the chat phase.
-    pub activity: BTreeMap<String, Activity>,
-    pub alerts: Alerts,
-    /// How many replies each bot wrote, by bot.
-    pub replies: BTreeMap<String, Replies>,
-    pub proposed: Option<Proposed>,
-    pub secret: Option<SecretAsked>,
-    pub question: Option<Asking>,
     pub provider_question: Option<ProviderQuestion>,
-    /// Whether the chat window is in front, so the user sees what the current bot says. The page doesn't need it.
-    pub is_looking: bool,
+    pub proposed: Option<Proposed>,
 }
 
-/// The lines of a chat that was read again, where the ones the page has already keep their ids. With new ones it would
-/// build the whole chat anew.
-fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
-    let mut before = &before[..];
-    for line in &mut now {
-        let is_same = |old: &Line| (&old.kind, &old.text, &old.images) == (&line.kind, &line.text, &line.images);
-        if let Some(at) = before.iter().position(is_same) {
-            line.id = before[at].id;
-            before = &before[at + 1..];
-        }
+impl Deref for View {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.home
     }
-    now
+}
+
+impl DerefMut for View {
+    fn deref_mut(&mut self) -> &mut Shared {
+        &mut self.home
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -623,31 +654,115 @@ pub enum Earlier {
     Failed,
 }
 
+impl Shared {
+    pub fn new(roster: Roster) -> Self {
+        Self {
+            roster,
+            icons: vec![],
+            contacts: vec![],
+            local_projects: vec![],
+            voices: vec![],
+            steps: BTreeMap::new(),
+            is_connected: false,
+            is_connecting: false,
+            connection_problem: None,
+            speed: Speed::NORMAL,
+            running_rounds: Default::default(),
+            round_activity: BTreeMap::new(),
+            remote_bots: vec![],
+            environments: vec![],
+            connect_url: None,
+            #[cfg(feature = "direct")]
+            agents: Agents::default(),
+            #[cfg(feature = "direct")]
+            notion: None,
+            #[cfg(feature = "direct")]
+            mail: Mail::default(),
+            attention: BTreeMap::new(),
+            activity: BTreeMap::new(),
+            alerts: Alerts::default(),
+            replies: BTreeMap::new(),
+            secret: None,
+            question: None,
+        }
+    }
+
+    /// How fast this bot talks: at its own speed, or everyone's.
+    pub fn speed_of(&self, bot: &Profile) -> Speed {
+        bot.speed.unwrap_or(self.speed)
+    }
+
+    /// Marks a bot as having this for the user. Returns whether that's more pressing than what it had.
+    pub fn notice(&mut self, bot: &str, what: Attention) -> bool {
+        if self.alerts == Alerts::Off || self.roster.get(bot).is_none() {
+            return false;
+        }
+        if self.attention.get(bot).is_some_and(|before| *before >= what) {
+            return false;
+        }
+        self.attention.insert(bot.into(), what);
+        true
+    }
+
+    /// The user has seen what this bot has for them. Returns whether it had anything.
+    pub fn read(&mut self, bot: &str) -> bool {
+        self.attention.remove(bot).is_some()
+    }
+
+    /// Takes back what was saved before a restart, for the bots that are still there.
+    pub fn remember(&mut self, mut saved: BTreeMap<String, Attention>) {
+        if self.alerts == Alerts::Off {
+            return;
+        }
+        saved.retain(|bot, _| self.roster.get(bot).is_some());
+        self.attention = saved;
+    }
+
+    pub fn choose_alerts(&mut self, alerts: Alerts) {
+        self.alerts = alerts;
+        if alerts == Alerts::Off {
+            self.attention.clear();
+        }
+    }
+
+    /// A line for each bot but this one with something the user hasn't seen, for the bot they're talking to.
+    pub fn waiting(&self, except: &str) -> Vec<String> {
+        if self.alerts != Alerts::On {
+            return vec![];
+        }
+        let line = |bot: &Profile| {
+            let what = match self.attention.get(&bot.id)? {
+                Attention::Message => "has a new message for the user",
+                Attention::Finished => "finished something the user hasn't seen",
+                Attention::Question => "has a question for the user",
+            };
+            Some(format!("{} {what}.", bot.name))
+        };
+        self.roster.bots().iter().filter(|bot| bot.id != except).filter_map(line).collect()
+    }
+}
+
 impl View {
-    pub fn lines_for(&mut self, id: &str) -> Option<&mut Vec<Line>> {
+    /// The lines of the chat the window shows, once they're known.
+    pub fn shown_lines(&mut self) -> Option<&mut Vec<Line>> {
         match &mut self.glance {
-            Some(glance) if glance.bot == id => glance.lines.as_mut(),
-            _ if self.roster.current().id == id => Some(&mut self.lines),
-            _ => None,
+            Some(glance) if self.home.roster.get(&glance.bot).is_some() => glance.lines.as_mut(),
+            _ => Some(&mut self.lines),
         }
     }
 
     pub fn new(roster: Roster) -> Self {
         Self {
+            home: Shared::new(roster),
             phase: Phase::Loading("Starting up…".into()),
             earlier: None,
             lines: vec![],
             glance: None,
             problem: None,
-            roster,
-            icons: vec![],
             draft: Draft::default(),
             contact: None,
-            contacts: vec![],
-            local_projects: vec![],
             models: vec![],
             model: String::new(),
-            voices: vec![],
             shortcut: if cfg!(target_os = "macos") { ["⌃", "⌥", "Space"] } else { ["Ctrl", "Alt", "Space"] }
                 .map(String::from)
                 .to_vec(),
@@ -660,38 +775,15 @@ impl View {
             keeps_ready: true,
             can_steer: false,
             current_step: None,
-            steps: BTreeMap::new(),
-            is_connected: false,
-            is_connecting: false,
-            connection_problem: None,
             pause: Pause::default(),
-            speed: Speed::NORMAL,
             launch_at_login: false,
-            remote_bots: vec![],
-            environments: vec![],
-            connect_url: None,
             round_history: Vec::new(),
-            running_rounds: Default::default(),
-            round_activity: BTreeMap::new(),
             speaks_up: true,
             shows_in_tray: true,
             theme: Theme::default(),
             app_icon: AppIcon::default(),
-            #[cfg(feature = "direct")]
-            agents: Agents::default(),
-            #[cfg(feature = "direct")]
-            notion: None,
-            #[cfg(feature = "direct")]
-            mail: Mail::default(),
-            attention: BTreeMap::new(),
-            activity: BTreeMap::new(),
-            alerts: Alerts::default(),
-            replies: BTreeMap::new(),
-            proposed: None,
-            secret: None,
-            question: None,
             provider_question: None,
-            is_looking: false,
+            proposed: None,
         }
     }
 
@@ -738,111 +830,11 @@ impl View {
             && matches!(self.turn_of(self.roster.current()), Some(Activity::Working | Activity::Typing))
     }
 
-    /// Whether the window shows this bot's chat without a turn of the chat's own in it.
-    pub fn shows_at_rest(&self, bot: &str) -> bool {
-        match &self.glance {
-            Some(glance) if glance.bot == bot => true,
-            _ => self.roster.current().id == bot && matches!(self.phase, Phase::Opening | Phase::Ready | Phase::Listening),
-        }
-    }
-
     fn is_waiting(&self, bot: &Profile) -> bool {
-        if self.activity_of(bot) == Some(Activity::Waiting) {
-            return true;
-        }
+        let is_waiting = self.activity_of(bot) == Some(Activity::Waiting);
         #[cfg(feature = "direct")]
-        if self.agents.approvals.iter().any(|approval| approval.title == bot.name) {
-            return true;
-        }
-        false
-    }
-
-    /// Puts a bot's conversation in the window, unless the user has moved on to another one.
-    pub fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
-        match &mut self.glance {
-            Some(glance) if glance.bot == bot => {
-                let before = glance.lines.take().unwrap_or_default();
-                glance.lines = Some(kept(before, lines));
-            }
-            _ if self.roster.current().id == bot => self.lines = kept(mem::take(&mut self.lines), lines),
-            _ => {}
-        }
-    }
-
-    /// How fast this bot talks: at its own speed, or everyone's.
-    pub fn speed_of(&self, bot: &Profile) -> Speed {
-        bot.speed.unwrap_or(self.speed)
-    }
-
-    /// Marks a bot as having this for the user, unless they're looking at it or talking to it already. Returns
-    /// whether that's more pressing than what it had.
-    pub fn notice(&mut self, bot: &str, what: Attention) -> bool {
-        let is_seen = self.is_looking && (bot == self.shown().id || bot == self.roster.current().id);
-        if self.alerts == Alerts::Off || is_seen || self.roster.get(bot).is_none() {
-            return false;
-        }
-        if self.attention.get(bot).is_some_and(|before| *before >= what) {
-            return false;
-        }
-        self.attention.insert(bot.into(), what);
-        true
-    }
-
-    /// The user has seen what this bot has for them. Returns whether it had anything.
-    pub fn read(&mut self, bot: &str) -> bool {
-        self.attention.remove(bot).is_some()
-    }
-
-    /// The chat window came to the front, or left it. Returns whether that read anything.
-    pub fn look(&mut self, on: bool) -> bool {
-        self.is_looking = on;
-        let shown = self.shown().id.clone();
-        on && self.read(&shown)
-    }
-
-    /// Takes back what was saved before a restart, for the bots that are still there.
-    pub fn remember(&mut self, mut saved: BTreeMap<String, Attention>) {
-        if self.alerts == Alerts::Off {
-            return;
-        }
-        saved.retain(|bot, _| self.roster.get(bot).is_some());
-        self.attention = saved;
-    }
-
-    pub fn choose_alerts(&mut self, alerts: Alerts) {
-        self.alerts = alerts;
-        if alerts == Alerts::Off {
-            self.attention.clear();
-        }
-    }
-
-    /// A line for each bot but this one with something the user hasn't seen, for the bot they're talking to.
-    pub fn waiting(&self, except: &str) -> Vec<String> {
-        if self.alerts != Alerts::On {
-            return vec![];
-        }
-        let line = |bot: &Profile| {
-            let what = match self.attention.get(&bot.id)? {
-                Attention::Message => "has a new message for the user",
-                Attention::Finished => "finished something the user hasn't seen",
-                Attention::Question => "has a question for the user",
-            };
-            Some(format!("{} {what}.", bot.name))
-        };
-        self.roster.bots().iter().filter(|bot| bot.id != except).filter_map(line).collect()
-    }
-
-    pub fn is_usable(&self) -> bool {
-        !matches!(self.phase, Phase::Loading(_) | Phase::Choosing | Phase::Broken(_))
-    }
-
-    /// Whether the current bot's chat is there too.
-    pub fn is_open(&self) -> bool {
-        self.is_usable() && self.phase != Phase::Opening
-    }
-
-    pub fn is_dictating(&self) -> bool {
-        matches!(self.phase, Phase::Dictating | Phase::Transcribing)
+        let is_waiting = is_waiting || self.agents.approvals.iter().any(|approval| approval.title == bot.name);
+        is_waiting
     }
 
     /// For the bot, with the hotkey. A call only listens.
@@ -855,13 +847,11 @@ impl View {
     }
 
     pub fn can_submit(&self) -> bool {
-        self.phase == Phase::Ready || self.phase == Phase::Listening && self.is_hands_free && !self.is_hearing_speech
+        self.phase.can_submit(self.is_hands_free, self.is_hearing_speech)
     }
 
     pub fn can_queue(&self) -> bool {
-        matches!(self.phase, Phase::Opening | Phase::Thinking | Phase::Speaking)
-            && !self.draft.is_sending
-            && self.glance.is_none()
+        self.phase.can_queue() && !self.draft.is_sending && self.glance.is_none()
     }
 
     /// The phase as the user should see it. While a chat opens that's what comes next, so nothing changes twice.
@@ -1021,8 +1011,8 @@ impl Serialize for View {
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
-        view.serialize_field("isUsable", &self.is_usable())?;
-        view.serialize_field("isDictating", &self.is_dictating())?;
+        view.serialize_field("isUsable", &self.phase.is_usable())?;
+        view.serialize_field("isDictating", &self.phase.is_dictating())?;
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
@@ -1680,29 +1670,6 @@ mod tests {
         (view.roster.current().id.clone(), chef, coach, view)
     }
 
-    fn line(id: u64, text: &str, images: &[&str]) -> Line {
-        let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
-        let (kind, image_count) = (guccibot_core::brain::Kind::User, images.len());
-        Line { created_at: None, id, kind, text: text.into(), images, image_count }
-    }
-
-    #[test]
-    fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
-        let (max, chef, _, mut view) = three();
-        let again = || vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
-        let shown = |lines: &[Line]| lines.iter().map(|it| it.id).collect::<Vec<_>>();
-        let before = [line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
-        let kept = [2, 3, 4, 10];
-        view.show_lines(&max, before.to_vec());
-        view.show_lines(&max, again());
-        assert_eq!(shown(&view.lines), kept);
-
-        view.glance = Some(Glance { bot: chef.clone(), lines: None });
-        view.show_lines(&chef, before.to_vec());
-        view.show_lines(&chef, again());
-        assert_eq!(shown(view.glance.unwrap().lines.as_ref().unwrap()), kept);
-    }
-
     /// What the page shows for each bot, in order.
     fn marks(view: &View) -> Vec<Value> {
         json!(view)["bots"].as_array().unwrap().iter().map(|bot| bot["attention"].clone()).collect()
@@ -1780,30 +1747,9 @@ mod tests {
     }
 
     #[test]
-    fn the_current_bot_is_marked_only_while_the_user_looks_away() {
+    fn during_a_call_the_page_shows_another_chat() {
         let (max, chef, _, mut view) = three();
-        view.look(true);
-        assert!(!view.notice(&max, Attention::Finished));
-        assert!(view.notice(&chef, Attention::Finished));
-        view.look(false);
-        assert!(view.notice(&max, Attention::Finished));
-        assert_eq!(marks(&view), [json!("finished"), json!("finished"), Value::Null]);
-        // Coming back reads only the bot they see.
-        view.look(true);
-        assert_eq!(marks(&view), [Value::Null, json!("finished"), Value::Null]);
-    }
-
-    #[test]
-    fn during_a_call_the_window_reads_the_chat_it_shows() {
-        let (max, chef, coach, mut view) = three();
-        view.notice(&max, Attention::Finished);
-        view.notice(&chef, Attention::Finished);
         view.glance = Some(Glance { bot: chef.clone(), lines: None });
-        assert!(view.look(true));
-        assert_eq!(marks(&view), [json!("finished"), Value::Null, Value::Null]);
-        // They see one and hear the other.
-        assert!(!view.notice(&chef, Attention::Question) && !view.notice(&max, Attention::Question));
-        assert!(view.notice(&coach, Attention::Message));
         let shown = json!(view);
         assert_eq!((&shown["current"], &shown["glance"]), (&json!(max), &json!({"bot": chef, "lines": null})));
         let put_through = json!({"do":"putThrough", "id":"chef"});

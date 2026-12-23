@@ -4,7 +4,7 @@ use guccibot_core::vault::{Auth, Grant, Secret, SecretName};
 use tauri::{Manager, WebviewWindow};
 
 use crate::{
-    bot::Bot,
+    bot::Seat,
     vault::{BotVault, FAILED},
 };
 
@@ -29,7 +29,7 @@ pub async fn vault_names(window: WebviewWindow) -> Result<Vec<SecretName>, Strin
 
 fn selected(window: &WebviewWindow, bot: &str) -> Result<BotVault, String> {
     let vault = settings_vault(window)?;
-    let view = window.state::<Bot>().view();
+    let view = window.state::<Seat>().view();
     let current = view.roster.current();
     if current.id != bot || current.home.is_some() || view.remote_bots.contains(&current.id) {
         return Err("Open the bot on its home computer.".into());
@@ -48,7 +48,7 @@ pub async fn set_vault_link(
     window: WebviewWindow, bot: String, name: SecretName, linked: bool,
 ) -> Result<Vec<SecretName>, String> {
     let vault = selected(&window, &bot)?;
-    if linked && window.state::<Bot>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
+    if linked && window.state::<Seat>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
         return Err("Only private bots can link secrets.".into());
     }
     away(move || {
@@ -69,7 +69,7 @@ pub async fn grant_destination(
     window: WebviewWindow, bot: String, name: SecretName, url: String, auth: Auth,
 ) -> Result<Vec<Grant>, String> {
     let vault = selected(&window, &bot)?;
-    if !window.state::<Bot>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
+    if !window.state::<Seat>().view().roster.group_of(&bot).is_some_and(|group| group.is_team) {
         return Err("For a private bot, link the secret in Bot settings → Vault.".into());
     }
     away(move || {
@@ -115,7 +115,7 @@ pub async fn forget_secret(window: WebviewWindow, name: SecretName) -> Result<Ve
 /// Save securely or Cancel on the card in a bot's chat. Cancel has no value.
 #[tauri::command]
 pub async fn answer_secret(window: WebviewWindow, bot: String, name: SecretName, value: Option<String>) -> Result<(), String> {
-    let bots = window.try_state::<Bot>().ok_or("GucciBot isn't ready yet.")?;
-    let answered = bots.answer_secret(bot, name, value.map(Secret::new));
+    let seat = window.try_state::<Seat>().ok_or("GucciBot isn't ready yet.")?;
+    let answered = seat.answer_secret(bot, name, value.map(Secret::new));
     answered.await
 }

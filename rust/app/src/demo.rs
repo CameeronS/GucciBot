@@ -124,7 +124,11 @@ pub fn shots() -> Vec<Shot> {
     let muted = || View { is_muted: true, ..call(&[]) };
     let question = "Can we make the call controls look like this?";
     let long = "Here is an example of a long message. ".repeat(10);
-    let unconnected = || View { is_connected: false, contacts: vec![], ..ready(vec![], &[]) };
+    let unconnected = || {
+        let mut view = ready(vec![], &[]);
+        (view.is_connected, view.contacts) = (false, vec![]);
+        view
+    };
     let many = [
         "Chef",
         "Coach",
@@ -154,8 +158,9 @@ pub fn shots() -> Vec<Shot> {
         Line { kind: Kind::Sent("Chef".into()), ..line(false, "We have bananas.") },
     ];
     let renamed = || {
-        let view = demo(Phase::Listening, talk(), "Max", &["Chef", "Coach"]);
-        View { icons: vec![(view.roster.current().id.clone(), 1)], ..view }
+        let mut view = demo(Phase::Listening, talk(), "Max", &["Chef", "Coach"]);
+        view.icons = vec![(view.roster.current().id.clone(), 1)];
+        view
     };
     let narrow = || {
         let to = contact("long", None, "Fix the occasional login failure on the main branch", "This Mac");
@@ -445,8 +450,8 @@ pub fn shots() -> Vec<Shot> {
         const TALL: (u32, u32) = (640, 1400);
         let problem = "Claude Code isn’t signed in.";
         let signed_out = || Provider { runner: Runner::Claude, standing: Standing::SignedOut { problem: None } };
-        let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
-            agents: Agents {
+        let direct = |mut view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| {
+            view.agents = Agents {
                 runner: Runner::Claude,
                 switch_blocked: false,
                 found: found.map(Into::into),
@@ -456,8 +461,8 @@ pub fn shots() -> Vec<Shot> {
                 is_undecided: false,
                 providers: problem.map(|_| signed_out()).into_iter().collect(),
                 has_t3_code: true,
-            },
-            ..view
+            };
+            view
         };
         let vault_round = || {
             use guccibot_core::{

@@ -4,13 +4,13 @@
 use percent_encoding::percent_decode_str;
 use tauri::http::{Response, StatusCode, header};
 
-use crate::bot::Bot;
+use crate::bot::Seat;
 
-pub fn answer(bot: &Bot, path: &str) -> Response<Vec<u8>> {
+pub fn answer(seat: &Seat, path: &str) -> Response<Vec<u8>> {
     let answer = Response::builder().header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let found = match asked(path) {
-        Some(("image", id)) => bot.image(&id),
-        Some(("icon", id)) => bot.icon(&id).map(|icon| ("image/png", icon)),
+        Some(("image", id)) => seat.image(&id),
+        Some(("icon", id)) => seat.icon(&id).map(|icon| ("image/png", icon)),
         _ => None,
     };
     match found {

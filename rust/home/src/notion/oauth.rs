@@ -67,7 +67,7 @@ impl Session {
         self.expired() && self.refresh_token.is_none()
     }
 
-    #[cfg(feature = "direct")]
+    #[cfg(any(feature = "direct", test))]
     pub(super) async fn refresh(&mut self, issuer: &str) -> Result<(), Trouble> {
         let request = client().map_err(Trouble::Other)?.post(format!("{issuer}/token")).form(&[
             ("grant_type", "refresh_token"),

@@ -52,6 +52,7 @@ fn destination(text: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+#[cfg_attr(not(feature = "direct"), expect(dead_code))]
 pub(crate) async fn get(grant: &Grant, secret: Secret, folder: Option<&Path>) -> Result<String, String> {
     let url = destination(&grant.url)?;
     #[cfg(all(test, unix))]
@@ -145,6 +146,7 @@ static TEST_ORIGIN: std::sync::Mutex<Option<std::net::SocketAddr>> = std::sync::
 
 /// The bot integration test crosses runtimes. Only its exact example address uses this server.
 #[cfg(all(test, unix))]
+#[cfg_attr(not(feature = "direct"), expect(dead_code))]
 pub(crate) fn test_origin(addr: std::net::SocketAddr) -> impl Drop {
     struct Origin;
     impl Drop for Origin {

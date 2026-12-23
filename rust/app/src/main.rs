@@ -54,13 +54,13 @@ use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    bot::{Attachment, Bot, Change, Setup},
+    bot::{Attachment, Change, DeviceId, Home, Seat, Setup},
     view::{Act, View},
 };
 
 #[tauri::command]
-fn view(bot: State<Bot>) -> View {
-    bot.view()
+fn view(seat: State<Seat>) -> View {
+    seat.view()
 }
 
 #[tauri::command]
@@ -69,39 +69,39 @@ fn act(app: AppHandle, act: Act) {
     if app.try_state::<windows::Demo>().is_some() {
         return act_in_demo(&app, act);
     }
-    app.state::<Bot>().act(act)
+    app.state::<Seat>().act(act)
 }
 
 #[tauri::command]
 async fn round_skills(app: AppHandle, runner: Option<String>) -> Vec<bot::RoundSkill> {
-    let bot = app.state::<Bot>();
+    let seat = app.state::<Seat>();
     match runner {
-        Some(runner) => bot.skills_with(runner).await,
-        None => bot.round_skills().await,
+        Some(runner) => seat.skills_with(runner).await,
+        None => seat.round_skills().await,
     }
 }
 
 #[tauri::command]
 async fn skill_connections(app: AppHandle, bot: String) -> Result<bot::Connections, String> {
-    app.state::<Bot>().skill_connections(bot).await
+    app.state::<Seat>().skill_connections(bot).await
 }
 
 #[tauri::command]
 async fn bot_notes(app: AppHandle, bot: String) -> Result<Vec<guccibot_core::notes::Note>, String> {
-    app.state::<Bot>().notes(bot).await
+    app.state::<Seat>().notes(bot).await
 }
 
 #[tauri::command]
 async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
     let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
     let Some(file) = dialog.pick_file().await else { return Ok(false) };
-    window.state::<Bot>().import_skill(bot, file.into()).await?;
+    window.state::<Seat>().import_skill(bot, file.into()).await?;
     Ok(true)
 }
 
 #[tauri::command]
 async fn set_skill(app: AppHandle, bot: String, name: String, on: bool) -> Result<(), String> {
-    app.state::<Bot>().set_skill(bot, name, on).await
+    app.state::<Seat>().set_skill(bot, name, on).await
 }
 
 #[tauri::command]
@@ -132,21 +132,21 @@ fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
 #[tauri::command]
 async fn pick_images(window: WebviewWindow) {
     if let Some(files) = pictures_dialog(&window).pick_files().await {
-        window.state::<Bot>().attach(files.into_iter().map(|it| Attachment::File(it.into())).collect());
+        window.state::<Seat>().attach(files.into_iter().map(|it| Attachment::File(it.into())).collect());
     }
 }
 
 #[tauri::command]
 async fn pick_icon(window: WebviewWindow, bot: String) {
     if let Some(file) = pictures_dialog(&window).pick_file().await {
-        window.state::<Bot>().choose_icon(bot, file.into());
+        window.state::<Seat>().choose_icon(bot, file.into());
     }
 }
 
 #[tauri::command]
 async fn pick_bot_folder(window: WebviewWindow, bot: String) {
     if let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose folder").pick_folder().await {
-        window.state::<Bot>().add_bot_folder(bot, folder.into());
+        window.state::<Seat>().add_bot_folder(bot, folder.into());
     }
 }
 
@@ -155,17 +155,17 @@ async fn pick_bot_folder(window: WebviewWindow, bot: String) {
 #[tauri::command]
 async fn pick_gmail_client(window: WebviewWindow) {
     if let Some(file) = stand_in::file() {
-        return window.state::<Bot>().connect_gmail(file);
+        return window.state::<Seat>().connect_gmail(file);
     }
     let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
     if let Some(file) = dialog.pick_file().await {
-        window.state::<Bot>().connect_gmail(file.into());
+        window.state::<Seat>().connect_gmail(file.into());
     }
 }
 
 #[tauri::command]
-fn attach_dropped(bot: State<Bot>) {
-    bot.attach(windows::take_dropped().into_iter().map(Attachment::File).collect());
+fn attach_dropped(seat: State<Seat>) {
+    seat.attach(windows::take_dropped().into_iter().map(Attachment::File).collect());
 }
 
 /// The text of the file dropped on New Bot.
@@ -183,7 +183,7 @@ fn read_dropped() -> Result<String, String> {
 
 #[tauri::command]
 async fn import_bundle(app: AppHandle, json: String) -> Result<(), String> {
-    app.state::<Bot>().import_bundle(json).await
+    app.state::<Seat>().import_bundle(json).await
 }
 
 /// Links another computer by its address and secret, or by a code from there. Returns its name.
@@ -192,19 +192,19 @@ async fn link_environment(
     app: AppHandle, name: Option<String>, url: Option<String>, secret: Option<String>, code: Option<String>,
 ) -> Result<String, String> {
     let given = |text: Option<String>| text.unwrap_or_default();
-    app.state::<Bot>().link_environment(given(name), given(url), given(secret), given(code)).await
+    app.state::<Seat>().link_environment(given(name), given(url), given(secret), given(code)).await
 }
 
 #[tauri::command]
-fn paste_image(bot: State<Bot>, name: String, data: Vec<u8>) {
-    bot.attach(vec![Attachment::Pasted { name, data }]);
+fn paste_image(seat: State<Seat>, name: String, data: Vec<u8>) {
+    seat.attach(vec![Attachment::Pasted { name, data }]);
 }
 
 /// Send or Cancel on the card for a bot's question. Cancel picks nothing.
 #[tauri::command]
 async fn answer_question(window: WebviewWindow, bot: String, picked: Option<Picked>) -> Result<(), String> {
-    let bots = window.try_state::<Bot>().ok_or("GucciBot isn't ready yet.")?;
-    bots.answer_question(bot, picked).await
+    let seat = window.try_state::<Seat>().ok_or("GucciBot isn't ready yet.")?;
+    seat.answer_question(bot, picked).await
 }
 
 #[tauri::command]
@@ -372,7 +372,7 @@ fn main() {
     let app = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| react(app, Change::Front)));
     let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, keys, event| {
         let is_escape = keys.key == Code::Escape && !HOTKEY.lock().unwrap().ends_with("Escape");
-        app.state::<Bot>().act(match event.state {
+        app.state::<Seat>().act(match event.state {
             ShortcutState::Pressed if is_escape => Act::CancelRecording,
             ShortcutState::Released if is_escape => return,
             ShortcutState::Pressed => Act::Talk,
@@ -394,7 +394,7 @@ fn main() {
     });
     let app = app
         .register_uri_scheme_protocol("guccibot", |context, request| {
-            pictures::answer(&context.app_handle().state::<Bot>(), request.uri().path())
+            pictures::answer(&context.app_handle().state::<Seat>(), request.uri().path())
         })
         .invoke_handler(tauri::generate_handler![
             view,
@@ -474,12 +474,15 @@ fn main() {
             #[cfg(not(any(windows, target_os = "macos")))]
             let launch_at_login = None;
             let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
-            let setup = Setup::real(senses::real(Some(elevenlabs)), hotkey, copy, launch_at_login);
+            let senses = bot::Senses { hotkey, copy: Arc::new(copy), launch_at_login, ..senses::real(Some(elevenlabs)) };
+            let setup = Setup::real();
             #[cfg(target_os = "macos")]
             setup.take_over(|| swift::saved().map(|it| it.settings()));
-            let bot = Bot::start(setup, move |change| react(&to, change), notice);
-            let view = bot.view();
-            app.manage(bot);
+            let home = Home::start(setup, notice);
+            let seat = home.sit(DeviceId::Home, senses, move |change| react(&to, change));
+            let view = seat.view();
+            app.manage(home);
+            app.manage(seat);
             #[cfg(debug_assertions)]
             verify::start(app);
             update::start(app);
@@ -498,10 +501,21 @@ fn main() {
     });
 }
 
+/// Ends the bots' programs, and the app once they're gone.
+fn quit(app: &AppHandle) {
+    // A demo has no bots.
+    #[cfg(feature = "direct")]
+    if let Some(home) = app.try_state::<Home>() {
+        home.quit();
+    }
+    #[cfg(not(feature = "direct"))]
+    app.exit(0)
+}
+
 /// A demo has no bots to do anything, but the app's own look can be tried out.
 #[cfg(debug_assertions)]
 fn act_in_demo(app: &AppHandle, act: Act) {
-    let view = app.state::<Bot>().restyled(|view| match act {
+    let view = app.state::<Seat>().restyled(|view| match act {
         Act::ChooseTheme { theme } => view.theme = theme,
         Act::ChooseAppIcon { icon } => view.app_icon = icon,
         _ => {}
@@ -513,7 +527,7 @@ fn act_in_demo(app: &AppHandle, act: Act) {
 #[cfg(debug_assertions)]
 fn show_demo(app: &AppHandle, shot: demo::Shot) -> Result<(), Box<dyn std::error::Error>> {
     let page = serde_json::to_value(&shot)?;
-    app.manage(Bot::showing(shot.view.clone()));
+    app.manage(Seat::showing(shot.view.clone()));
     verify::start(app);
     app.manage(windows::Demo(page.clone()));
     menus::show(app, &shot.view, false)?;

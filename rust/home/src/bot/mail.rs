@@ -21,7 +21,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Bots, Change, State, elsewhere};
+use super::{Bots, Change, State, elsewhere, seats::Here};
 use crate::{
     mail::{
         Access, Account, Appointment, Both, Days, Draft, Drawer, Heading, Letter, NewEvent, Trouble, Watch, address_in, gmail,
@@ -337,164 +337,6 @@ fn now() -> i64 {
 impl Bots {
     // MARK: The accounts
 
-    /// Signs in with the client the user made at Google.
-    pub(super) fn connect_gmail(self: &Rc<Self>, file: PathBuf) {
-        self.begin_sign_in(Service::Gmail, async move |this| {
-            let data = elsewhere(move || {
-                // It's a few hundred bytes. Anything else isn't it.
-                let is_small = file.metadata().is_ok_and(|it| it.is_file() && it.len() <= 65_536);
-                is_small.then(|| std::fs::read(file).ok()).flatten()
-            });
-            let client = gmail::Client::read(&data.await.ok_or("I couldn't read that file.")?)?;
-            this.sign_in_as(Client::Gmail(client), Access::Write).await
-        });
-    }
-
-    /// Signs in as the app with this id at Microsoft, or as the one known already.
-    pub(super) fn connect_outlook(self: &Rc<Self>, id: Option<&str>, access: Access) {
-        let client = match id {
-            Some(id) => outlook::client_id(id).map(Client::Outlook).ok_or(
-                "That isn't an Application (client) ID. Copy it from your app's Overview page at Microsoft. It looks like \
-                 00000000-0000-0000-0000-000000000000.",
-            ),
-            None => {
-                self.now().mailboxes.outlook.client.clone().ok_or("Give the Application (client) ID of your app at Microsoft.")
-            }
-        };
-        match client {
-            Ok(client) => self.begin_sign_in(Service::Outlook, async move |this| this.sign_in_as(client, access).await),
-            Err(why) => self.change().view.problem = Some(why.into()),
-        }
-    }
-
-    pub(super) fn reconnect_mail(self: &Rc<Self>, service: Service) {
-        self.begin_sign_in(service, async move |this| {
-            if this.now().mailboxes[service].is_shut {
-                this.fetch_account(service).await;
-                let mailbox = &this.now().mailboxes[service];
-                if mailbox.is_shut || mailbox.account.is_some() {
-                    return Ok(());
-                }
-            }
-            let (client, access) = {
-                let mailbox = &this.now().mailboxes[service];
-                (mailbox.client.clone(), mailbox.saved.access.unwrap_or_default())
-            };
-            this.sign_in_as(client.ok_or("Connect it again from the start.")?, access).await
-        });
-    }
-
-    /// The account there is stays in use until another takes its place.
-    fn begin_sign_in(self: &Rc<Self>, service: Service, work: impl AsyncFnOnce(&Rc<Self>) -> Result<(), String> + 'static) {
-        if self.now().mailboxes[service].signing_in.is_some() {
-            return;
-        }
-        let this = self.clone();
-        let task = self.spawn(async move {
-            let done = work(&this).await;
-            let state = &mut *this.change();
-            let problem = state.change_mail(service, |mailbox| {
-                mailbox.signing_in = None;
-                let why = done.err()?;
-                if mailbox.account.is_some() && mailbox.trouble.is_none() {
-                    return Some(why);
-                }
-                mailbox.trouble = Some(why);
-                None
-            });
-            if problem.is_some() {
-                state.view.problem = problem;
-            }
-        });
-        self.change().change_mail(service, |mailbox| {
-            mailbox.signing_in = Some(task);
-            if mailbox.account.is_none() && !mailbox.is_shut {
-                mailbox.trouble = None;
-            }
-        });
-    }
-
-    async fn sign_in_as(self: &Rc<Self>, client: Client, access: Access) -> Result<(), String> {
-        let service = client.service();
-        let drawer = self.setup.drawers[service].clone();
-        let open = |page: &str| (self.tell)(Change::Open(page.to_string()));
-        let sign_in = async || match client.clone() {
-            Client::Gmail(client) => {
-                let sign_in = gmail::SignIn::begin(self.setup.google.clone(), client).await?;
-                open(sign_in.address());
-                sign_in.finish().await.map(Account::Gmail)
-            }
-            Client::Outlook(client) => {
-                let sign_in = outlook::SignIn::begin(self.setup.microsoft.clone(), drawer.clone(), client, access).await?;
-                open(sign_in.address());
-                sign_in.finish().await.map(Account::Outlook)
-            }
-        };
-        let account = match sign_in().await {
-            Ok(account) => account,
-            Err(trouble) => {
-                // The service asked the user, so it knows the client.
-                if matches!(trouble, Trouble::Declined | Trouble::Unticked) {
-                    self.remember_client(client.clone());
-                    self.save();
-                }
-                return Err(match (trouble, service) {
-                    (Trouble::Refused, Service::Gmail) => {
-                        "Google refused the sign-in. Check that the Gmail API is on in your Google Cloud project.".into()
-                    }
-                    (Trouble::Refused, Service::Outlook) => "Microsoft refused the sign-in. Check that your app there has \
-                        http://localhost under Mobile and desktop applications, and that your account may use it."
-                        .into(),
-                    (trouble, service) => trouble.words(service),
-                });
-            }
-        };
-        // From here on there's a sign-in to keep, so giving up now is too late.
-        let this = self.clone();
-        let keep = async move {
-            let (disconnects, downgrades) = {
-                let mailbox = &this.now().mailboxes[service];
-                (mailbox.disconnects, mailbox.downgrades)
-            };
-            let mut kept = account.keep(&drawer).await.map_err(String::from);
-            if this.now().mailboxes[service].disconnects != disconnects {
-                kept = drawer.clear().await.map_err(String::from).and(Err(format!("{service} was disconnected meanwhile.")));
-            }
-            if let Err(why) = kept {
-                // Google would end the sign-in still in use along with this one.
-                if this.now().mailboxes[service].account.is_none() {
-                    _ = account.revoke().await;
-                }
-                return Err(why);
-            }
-            this.remember_client(client);
-            this.change().change_mail(service, |mailbox| {
-                let is_same = mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
-                let was_in_use = is_same && mailbox.trouble.is_none();
-                let saved = &mut mailbox.saved;
-                saved.is_connected = true;
-                saved.access = (service == Service::Outlook).then_some(access);
-                if mailbox.downgrades != downgrades
-                    && let Account::Outlook(outlook) = &account
-                {
-                    saved.access = Some(Access::Read);
-                    outlook.only_read();
-                }
-                if !was_in_use {
-                    // What came while it wasn't connected isn't news.
-                    saved.checked = now();
-                    saved.watches.iter_mut().for_each(|watch| watch.since = Timestamp::now().as_millisecond());
-                }
-            });
-            this.use_account(service, account);
-            this.save();
-            Ok(())
-        };
-        self.see_through(keep).await?;
-        (self.tell)(Change::Front);
-        Ok(())
-    }
-
     fn remember_client(&self, client: Client) {
         let own = match &client {
             Client::Outlook(id) => Some(id.clone()).filter(|id| self.setup.microsoft.client.as_ref() != Some(id)),
@@ -530,64 +372,6 @@ impl Bots {
                 mailbox.trouble = Some(signed_out(service));
             }
         });
-    }
-
-    pub(super) fn disconnect_mail(self: &Rc<Self>, service: Service) {
-        self.cancel_mail(service);
-        let (account, was_connected) = {
-            let state = &mut *self.change();
-            state.forget_mail(service);
-            state.change_mail(service, |mailbox| {
-                (mailbox.trouble, mailbox.is_shut) = (None, false);
-                mailbox.disconnects += 1;
-                // It came with a secret, which goes too.
-                mailbox.client.take_if(|client| matches!(client, Client::Gmail(_)));
-                mailbox.saved.access = None;
-                (mailbox.account.take(), std::mem::take(&mut mailbox.saved.is_connected))
-            })
-        };
-        self.save();
-        let (this, drawer) = (self.clone(), self.setup.drawers[service].clone());
-        self.spawn(async move {
-            if let Err(why) = drawer.clear().await {
-                this.change().view.problem = Some(why.into());
-            }
-            let is_still_allowed = match account {
-                // A sign-in Google forgot already needs no word.
-                Some(account) => matches!(account.revoke().await, Err(Trouble::Unreachable | Trouble::NoAnswer)),
-                // It couldn't be read from the vault. Microsoft can't be told in any case, which Plugins says.
-                None => was_connected && service == Service::Gmail,
-            };
-            if is_still_allowed {
-                let why =
-                    "Gmail is disconnected here, but Google couldn't be told. Remove the access in your Google account too.";
-                this.change().view.problem = Some(why.into());
-            }
-        });
-    }
-
-    /// Reading is enough from now on, or the user lets it send and add too, which takes their yes at Microsoft.
-    pub(super) fn choose_mail_access(self: &Rc<Self>, service: Service, access: Access) {
-        let now = self.now().mailboxes[service].saved.access.unwrap_or_default();
-        // Gmail has no choice.
-        if service == Service::Gmail || self.now().mailboxes[service].account.is_none() {
-            return;
-        }
-        match access {
-            Access::Read => {
-                self.cancel_mail(service);
-                self.change().change_mail(service, |mailbox| {
-                    mailbox.saved.access = Some(Access::Read);
-                    mailbox.downgrades += 1;
-                    if let Some(Account::Outlook(account)) = &mailbox.account {
-                        account.only_read();
-                    }
-                });
-                self.save();
-            }
-            Access::Write if now == Access::Write => {}
-            Access::Write => self.connect_outlook(None, Access::Write),
-        }
     }
 
     pub(super) fn let_bot_use_mail(&self, service: Service, bot: String, on: bool) {
@@ -849,30 +633,304 @@ impl Bots {
     /// Says where to look, never what it says: that could be a stranger's words, and a call might hear them as the user's.
     fn point_out_mail(self: &Rc<Self>, bot: &str, words: &str) {
         self.notice(bot, if [TO_CHECK, EVENT_TO_CHECK].contains(&words) { Attention::Question } else { Attention::Message });
-        {
-            let state = &mut *self.state.borrow_mut();
-            if state.view.is_hands_free && (words != NEW || state.view.speaks_up) {
-                state.mentions.push((bot.into(), words.into()));
+        // In a call with another bot they hear of it too, unless someone is on the phone with this one.
+        let has_call = self.seats().iter().any(|here| here.own().talks_with(bot));
+        self.change_all(|own| {
+            let is_meant = if words == NEW { own.likes.speaks_up } else { !has_call || own.current == bot };
+            if own.is_hands_free && is_meant {
+                own.mentions.push((bot.into(), words.into()));
             }
-        }
+        });
         self.speak_up_when_quiet();
     }
 
-    // MARK: Sending and adding
-
-    /// Sends the draft on this card. See [`Self::finish`].
-    pub(super) fn send_mail(self: &Rc<Self>, id: &str) {
-        self.finish(id, |finished| matches!(finished, Finished::Letter(_)));
+    pub(super) fn dismiss_mail(&self, id: &str) {
+        // One on its way still has to say how that went.
+        let is_on_its_way =
+            |note: &Note| matches!(note, Note::Draft { stage: Stage::Sending, .. } | Note::Event { stage: Stage::Sending, .. });
+        self.change().remove_cards(|card| card.id == id && !is_on_its_way(&card.note));
     }
 
-    /// Adds the event on this card. See [`Self::finish`].
-    pub(super) fn add_event(self: &Rc<Self>, id: &str) {
-        self.finish(id, |finished| matches!(finished, Finished::Event(_)));
+    // MARK: New mail
+
+    pub(super) fn unwatch_mail(&self, service: Service, what: &Watched) {
+        self.change().change_mail(service, |mailbox| mailbox.saved.watches.retain(|watch| watch.what != *what));
+        self.save();
+    }
+
+    async fn look_for_new_mail(self: &Rc<Self>, service: Service) {
+        let (account, saved) = {
+            let mailbox = &self.now().mailboxes[service];
+            (mailbox.account.clone(), mailbox.saved())
+        };
+        let Some(account) = account.filter(|_| !saved.watches.is_empty()) else { return };
+        let start = now();
+        let found = account.arrived(&saved.watches, saved.checked).await;
+        // After trouble, the next look goes back to where this one began.
+        let Ok(mut new) = self.watch_for_sign_out(service, &account, found) else { return };
+        {
+            let state = &mut *self.change();
+            let mailbox = &mut state.mailboxes[service];
+            // They disconnected meanwhile, or chose something else, which the next look goes by.
+            let is_same = mailbox.saved.watches.iter().map(|it| &it.what).eq(saved.watches.iter().map(|it| &it.what));
+            let is_same_account = mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
+            if !is_same_account || !is_same {
+                return;
+            }
+            let Saved { checked, seen, .. } = &mut mailbox.saved;
+            // The oldest first, as those are forgotten first.
+            new.sort_by_key(|heading| heading.at);
+            new.retain(|heading| {
+                let is_new = !seen.contains(&heading.id);
+                if is_new {
+                    seen.push(heading.id.clone());
+                }
+                is_new
+            });
+            seen.drain(..seen.len().saturating_sub(MOST_SEEN));
+            *checked = start;
+            new.reverse();
+            let news = &mut state.view.mail.news;
+            news.extend(new.iter().map(|heading| NewMail { service, heading: heading.clone() }));
+            news.sort_by_key(|new| std::cmp::Reverse(new.heading.at));
+            news.truncate(MOST_NEW);
+        }
+        self.save();
+        if !new.is_empty() {
+            self.point_out_mail(&self.first_open(), NEW);
+        }
+    }
+}
+
+impl Here {
+    /// Signs in with the client the user made at Google.
+    pub(super) fn connect_gmail(&self, file: PathBuf) {
+        self.begin_sign_in(Service::Gmail, async move |this| {
+            let data = elsewhere(move || {
+                // It's a few hundred bytes. Anything else isn't it.
+                let is_small = file.metadata().is_ok_and(|it| it.is_file() && it.len() <= 65_536);
+                is_small.then(|| std::fs::read(file).ok()).flatten()
+            });
+            let client = gmail::Client::read(&data.await.ok_or("I couldn't read that file.")?)?;
+            this.sign_in_as(Client::Gmail(client), Access::Write).await
+        });
+    }
+
+    /// Signs in as the app with this id at Microsoft, or as the one known already.
+    pub(super) fn connect_outlook(&self, id: Option<&str>, access: Access) {
+        let client = match id {
+            Some(id) => outlook::client_id(id).map(Client::Outlook).ok_or(
+                "That isn't an Application (client) ID. Copy it from your app's Overview page at Microsoft. It looks like \
+                 00000000-0000-0000-0000-000000000000.",
+            ),
+            None => {
+                self.now().mailboxes.outlook.client.clone().ok_or("Give the Application (client) ID of your app at Microsoft.")
+            }
+        };
+        match client {
+            Ok(client) => self.begin_sign_in(Service::Outlook, async move |this| this.sign_in_as(client, access).await),
+            Err(why) => self.problem(why),
+        }
+    }
+
+    pub(super) fn reconnect_mail(&self, service: Service) {
+        self.begin_sign_in(service, async move |this| {
+            if this.now().mailboxes[service].is_shut {
+                this.fetch_account(service).await;
+                let mailbox = &this.now().mailboxes[service];
+                if mailbox.is_shut || mailbox.account.is_some() {
+                    return Ok(());
+                }
+            }
+            let (client, access) = {
+                let mailbox = &this.now().mailboxes[service];
+                (mailbox.client.clone(), mailbox.saved.access.unwrap_or_default())
+            };
+            this.sign_in_as(client.ok_or("Connect it again from the start.")?, access).await
+        });
+    }
+
+    /// The account there is stays in use until another takes its place.
+    fn begin_sign_in(&self, service: Service, work: impl AsyncFnOnce(&Self) -> Result<(), String> + 'static) {
+        if self.now().mailboxes[service].signing_in.is_some() {
+            return;
+        }
+        let this = self.clone();
+        let task = self.spawn(async move {
+            let done = work(&this).await;
+            let problem = this.change().change_mail(service, |mailbox| {
+                mailbox.signing_in = None;
+                let why = done.err()?;
+                if mailbox.account.is_some() && mailbox.trouble.is_none() {
+                    return Some(why);
+                }
+                mailbox.trouble = Some(why);
+                None
+            });
+            if let Some(problem) = problem {
+                this.problem(problem);
+            }
+        });
+        self.change().change_mail(service, |mailbox| {
+            mailbox.signing_in = Some(task);
+            if mailbox.account.is_none() && !mailbox.is_shut {
+                mailbox.trouble = None;
+            }
+        });
+    }
+
+    async fn sign_in_as(&self, client: Client, access: Access) -> Result<(), String> {
+        let service = client.service();
+        let drawer = self.setup.drawers[service].clone();
+        let open = |page: &str| self.tell(Change::Open(page.to_string()));
+        let sign_in = async || match client.clone() {
+            Client::Gmail(client) => {
+                let sign_in = gmail::SignIn::begin(self.setup.google.clone(), client).await?;
+                open(sign_in.address());
+                sign_in.finish().await.map(Account::Gmail)
+            }
+            Client::Outlook(client) => {
+                let sign_in = outlook::SignIn::begin(self.setup.microsoft.clone(), drawer.clone(), client, access).await?;
+                open(sign_in.address());
+                sign_in.finish().await.map(Account::Outlook)
+            }
+        };
+        let account = match sign_in().await {
+            Ok(account) => account,
+            Err(trouble) => {
+                // The service asked the user, so it knows the client.
+                if matches!(trouble, Trouble::Declined | Trouble::Unticked) {
+                    self.remember_client(client.clone());
+                    self.save();
+                }
+                return Err(match (trouble, service) {
+                    (Trouble::Refused, Service::Gmail) => {
+                        "Google refused the sign-in. Check that the Gmail API is on in your Google Cloud project.".into()
+                    }
+                    (Trouble::Refused, Service::Outlook) => "Microsoft refused the sign-in. Check that your app there has \
+                        http://localhost under Mobile and desktop applications, and that your account may use it."
+                        .into(),
+                    (trouble, service) => trouble.words(service),
+                });
+            }
+        };
+        // From here on there's a sign-in to keep, so giving up now is too late.
+        let this = self.clone();
+        let keep = async move {
+            let (disconnects, downgrades) = {
+                let mailbox = &this.now().mailboxes[service];
+                (mailbox.disconnects, mailbox.downgrades)
+            };
+            let mut kept = account.keep(&drawer).await.map_err(String::from);
+            if this.now().mailboxes[service].disconnects != disconnects {
+                kept = drawer.clear().await.map_err(String::from).and(Err(format!("{service} was disconnected meanwhile.")));
+            }
+            if let Err(why) = kept {
+                // Google would end the sign-in still in use along with this one.
+                if this.now().mailboxes[service].account.is_none() {
+                    _ = account.revoke().await;
+                }
+                return Err(why);
+            }
+            this.remember_client(client);
+            this.change().change_mail(service, |mailbox| {
+                let is_same = mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
+                let was_in_use = is_same && mailbox.trouble.is_none();
+                let saved = &mut mailbox.saved;
+                saved.is_connected = true;
+                saved.access = (service == Service::Outlook).then_some(access);
+                if mailbox.downgrades != downgrades
+                    && let Account::Outlook(outlook) = &account
+                {
+                    saved.access = Some(Access::Read);
+                    outlook.only_read();
+                }
+                if !was_in_use {
+                    // What came while it wasn't connected isn't news.
+                    saved.checked = now();
+                    saved.watches.iter_mut().for_each(|watch| watch.since = Timestamp::now().as_millisecond());
+                }
+            });
+            this.use_account(service, account);
+            this.save();
+            Ok(())
+        };
+        self.see_through(keep).await?;
+        self.tell(Change::Front);
+        Ok(())
+    }
+
+    pub(super) fn disconnect_mail(&self, service: Service) {
+        self.cancel_mail(service);
+        let (account, was_connected) = {
+            let state = &mut *self.change();
+            state.forget_mail(service);
+            state.change_mail(service, |mailbox| {
+                (mailbox.trouble, mailbox.is_shut) = (None, false);
+                mailbox.disconnects += 1;
+                // It came with a secret, which goes too.
+                mailbox.client.take_if(|client| matches!(client, Client::Gmail(_)));
+                mailbox.saved.access = None;
+                (mailbox.account.take(), std::mem::take(&mut mailbox.saved.is_connected))
+            })
+        };
+        self.save();
+        let (this, drawer) = (self.clone(), self.setup.drawers[service].clone());
+        self.spawn(async move {
+            if let Err(why) = drawer.clear().await {
+                this.problem(why);
+            }
+            let is_still_allowed = match account {
+                // A sign-in Google forgot already needs no word.
+                Some(account) => matches!(account.revoke().await, Err(Trouble::Unreachable | Trouble::NoAnswer)),
+                // It couldn't be read from the vault. Microsoft can't be told in any case, which Plugins says.
+                None => was_connected && service == Service::Gmail,
+            };
+            if is_still_allowed {
+                let why =
+                    "Gmail is disconnected here, but Google couldn't be told. Remove the access in your Google account too.";
+                this.problem(why);
+            }
+        });
+    }
+
+    /// Reading is enough from now on, or the user lets it send and add too, which takes their yes at Microsoft.
+    pub(super) fn choose_mail_access(&self, service: Service, access: Access) {
+        let now = self.now().mailboxes[service].saved.access.unwrap_or_default();
+        // Gmail has no choice.
+        if service == Service::Gmail || self.now().mailboxes[service].account.is_none() {
+            return;
+        }
+        match access {
+            Access::Read => {
+                self.cancel_mail(service);
+                self.change().change_mail(service, |mailbox| {
+                    mailbox.saved.access = Some(Access::Read);
+                    mailbox.downgrades += 1;
+                    if let Some(Account::Outlook(account)) = &mailbox.account {
+                        account.only_read();
+                    }
+                });
+                self.save();
+            }
+            Access::Write if now == Access::Write => {}
+            Access::Write => self.connect_outlook(None, Access::Write),
+        }
+    }
+
+    /// Sends the draft on this card. See [`Self::send_off`].
+    pub(super) fn send_mail(&self, id: &str) {
+        self.send_off(id, |finished| matches!(finished, Finished::Letter(_)));
+    }
+
+    /// Adds the event on this card. See [`Self::send_off`].
+    pub(super) fn add_event(&self, id: &str) {
+        self.send_off(id, |finished| matches!(finished, Finished::Event(_)));
     }
 
     /// Only ever from the user's click on the card: no bot, round, thread or spoken word gets here. What goes out is what the
     /// card was made from, and a second click finds it gone.
-    fn finish(self: &Rc<Self>, id: &str, is_meant: impl Fn(&Finished) -> bool) {
+    fn send_off(&self, id: &str, is_meant: impl Fn(&Finished) -> bool) {
         let (service, finished, account) = {
             let state = &mut *self.change();
             let Some(service) = state.card(id).map(|card| card.service) else { return };
@@ -881,8 +939,7 @@ impl Bots {
                 return;
             }
             let Some(account) = mailbox.account.clone() else {
-                state.view.problem = Some(format!("{service} isn't connected. Connect it in Plugins."));
-                return;
+                return self.problem(format!("{service} isn't connected. Connect it in Plugins."));
             };
             let Some(finished) = mailbox.finished.remove(id) else { return };
             state.stage(id, Stage::Sending);
@@ -911,29 +968,16 @@ impl Bots {
         });
     }
 
-    pub(super) fn dismiss_mail(&self, id: &str) {
-        // One on its way still has to say how that went.
-        let is_on_its_way =
-            |note: &Note| matches!(note, Note::Draft { stage: Stage::Sending, .. } | Note::Event { stage: Stage::Sending, .. });
-        self.change().remove_cards(|card| card.id == id && !is_on_its_way(&card.note));
-    }
-
-    // MARK: New mail
-
     pub(super) fn watch_mail(&self, service: Service, what: Watched) {
         let what = match what {
             Watched::From(sender) => match sender_of(&sender) {
                 Some(sender) => Watched::From(sender),
                 None => {
-                    self.change().view.problem = Some("Type a whole address, or what's after the @ for everyone there.".into());
-                    return;
+                    return self.problem("Type a whole address, or what's after the @ for everyone there.");
                 }
             },
             kind if service == Service::Gmail || matches!(kind, Watched::Important | Watched::Primary) => kind,
-            _ => {
-                self.change().view.problem = Some("Outlook doesn't have that kind of mail.".into());
-                return;
-            }
+            _ => return self.problem("Outlook doesn't have that kind of mail."),
         };
         self.change().change_mail(service, |mailbox| {
             let watches = &mut mailbox.saved.watches;
@@ -942,55 +986,6 @@ impl Bots {
             }
         });
         self.save();
-    }
-
-    pub(super) fn unwatch_mail(&self, service: Service, what: &Watched) {
-        self.change().change_mail(service, |mailbox| mailbox.saved.watches.retain(|watch| watch.what != *what));
-        self.save();
-    }
-
-    async fn look_for_new_mail(self: &Rc<Self>, service: Service) {
-        let (account, saved) = {
-            let mailbox = &self.now().mailboxes[service];
-            (mailbox.account.clone(), mailbox.saved())
-        };
-        let Some(account) = account.filter(|_| !saved.watches.is_empty()) else { return };
-        let start = now();
-        let found = account.arrived(&saved.watches, saved.checked).await;
-        // After trouble, the next look goes back to where this one began.
-        let Ok(mut new) = self.watch_for_sign_out(service, &account, found) else { return };
-        let current = {
-            let state = &mut *self.change();
-            let mailbox = &mut state.mailboxes[service];
-            // They disconnected meanwhile, or chose something else, which the next look goes by.
-            let is_same = mailbox.saved.watches.iter().map(|it| &it.what).eq(saved.watches.iter().map(|it| &it.what));
-            let is_same_account = mailbox.account.as_ref().is_some_and(|it| it.email() == account.email());
-            if !is_same_account || !is_same {
-                return;
-            }
-            let Saved { checked, seen, .. } = &mut mailbox.saved;
-            // The oldest first, as those are forgotten first.
-            new.sort_by_key(|heading| heading.at);
-            new.retain(|heading| {
-                let is_new = !seen.contains(&heading.id);
-                if is_new {
-                    seen.push(heading.id.clone());
-                }
-                is_new
-            });
-            seen.drain(..seen.len().saturating_sub(MOST_SEEN));
-            *checked = start;
-            new.reverse();
-            let news = &mut state.view.mail.news;
-            news.extend(new.iter().map(|heading| NewMail { service, heading: heading.clone() }));
-            news.sort_by_key(|new| std::cmp::Reverse(new.heading.at));
-            news.truncate(MOST_NEW);
-            state.current().to_string()
-        };
-        self.save();
-        if !new.is_empty() {
-            self.point_out_mail(&current, NEW);
-        }
     }
 }
 
@@ -1070,7 +1065,7 @@ mod tests {
     use guccibot_core::roster::{Profile, Roster};
 
     use super::*;
-    use crate::{bot::settings::Settings, view::View};
+    use crate::{bot::settings::Settings, view::Shared};
 
     #[test]
     fn a_sender_is_an_address_or_a_domain_and_never_a_search() {
@@ -1103,7 +1098,7 @@ mod tests {
         }});
         std::fs::write(&file, old.to_string()).unwrap();
         let settings = Settings::load(&file);
-        let mut state = State::new(View::new(Roster::new(Profile::new("Max", "Alfie"))));
+        let mut state = State::new(Shared::new(Roster::new(Profile::new("Max", "Alfie"))));
         state.restore_mail(settings.gmail.unwrap(), settings.outlook.unwrap_or_default(), &Microsoft::real());
         let plugin = &state.view.mail.plugins.gmail;
         assert_eq!(plugin.watches, [Watched::From("anna@example.com".into()), Watched::Important]);
@@ -1129,7 +1124,7 @@ mod tests {
     fn a_bot_that_is_gone_is_not_withheld_from_any_more() {
         let mut roster = Roster::new(Profile::new("Max", "Alfie"));
         let chef = roster.add("Chef", "", None, &[]).id.clone();
-        let mut state = State::new(View::new(roster));
+        let mut state = State::new(Shared::new(roster));
         let saved = Saved { withheld: vec![chef.clone(), "gone".into()], ..Default::default() };
         state.restore_mail(saved.clone(), saved, &Microsoft::real());
         assert_eq!(state.view.mail.plugins.outlook.withheld, std::slice::from_ref(&chef));

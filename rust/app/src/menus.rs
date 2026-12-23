@@ -12,7 +12,7 @@ use tauri::{
 };
 
 use crate::{
-    bot::Bot,
+    bot::Seat,
     journal,
     view::{Act, Phase, View},
     windows,
@@ -44,9 +44,9 @@ fn items(view: &View) -> Vec<Item> {
     let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", view.shown().name))];
     let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), named(view, it), it.id == current.id)).collect();
     if bots.len() > 1 {
-        items.push(Item::Bots(bots, view.is_usable()));
+        items.push(Item::Bots(bots, view.phase.is_usable()));
     }
-    if view.is_dictating() {
+    if view.phase.is_dictating() {
         if view.phase == Phase::Dictating {
             items.push(item("finishDictation", "Finish Dictation"));
         }
@@ -55,7 +55,7 @@ fn items(view: &View) -> Vec<Item> {
         items.push(item("mute", if view.is_muted { "Unmute Microphone" } else { "Mute Microphone" }));
         items.push(item("hangUp", "End Call"));
     } else if view.has_microphone {
-        items.push(Item::Do("startCall", "Start Hands-free".into(), view.is_usable()));
+        items.push(Item::Do("startCall", "Start Hands-free".into(), view.phase.is_usable()));
     } else {
         items.push(item("microphone", "Microphone Settings…"));
     }
@@ -125,7 +125,7 @@ fn bar_items(view: &View) -> Vec<Item> {
         items.insert(0, Item::Do("stop", "Stop Reply".into(), true));
     }
     // The bar is what stops a dictation or a recording.
-    if !view.is_dictating() && !view.is_recording() {
+    if !view.phase.is_dictating() && !view.is_recording() {
         items.push(Item::Do("hideBar", "Hide Bar".into(), true));
     }
     items
@@ -134,7 +134,7 @@ fn bar_items(view: &View) -> Vec<Item> {
 /// The bar is too small for a page to draw a menu in.
 pub fn open_on_bar(app: &AppHandle, what: &str) -> tauri::Result<()> {
     let Some(bar) = app.get_webview_window("bar") else { return Ok(()) };
-    let view = app.state::<Bot>().view();
+    let view = app.state::<Seat>().view();
     if what == "people" {
         bar.popup_menu_at(&menu(app, &people(&view))?, tauri::LogicalPosition::new(14., 56.))
     } else {
@@ -180,38 +180,35 @@ pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
 
 /// Does what the user chose in any menu.
 pub fn choose(app: &AppHandle, id: &str) {
-    let bot = app.state::<Bot>();
+    let seat = app.state::<Seat>();
     match id {
         "open" => windows::show_main(app, Some("chat")),
         "settings" => windows::show_main(app, Some("settings")),
         "quit" => {
             journal::closing(format!("the user chose {QUIT}"));
-            #[cfg(feature = "direct")]
-            bot.quit();
-            #[cfg(not(feature = "direct"))]
-            app.exit(0)
+            crate::quit(app)
         }
         #[cfg(target_os = "macos")]
         "background" => windows::go_to_background(app),
         "microphone" => crate::open_microphone_settings(),
-        "newBot" => windows::show_main(app, bot.view().is_usable().then_some("newBot")),
+        "newBot" => windows::show_main(app, seat.view().phase.is_usable().then_some("newBot")),
         "startCall" => {
-            bot.act(Act::StartCall);
+            seat.act(Act::StartCall);
             windows::call_started(app);
         }
-        "finishDictation" => bot.act(Act::FinishDictation),
-        "cancelDictation" => bot.act(Act::CancelDictation),
-        "mute" => bot.act(Act::ToggleMute),
-        "hangUp" => bot.act(Act::HangUp),
-        "stop" => bot.act(Act::Stop),
+        "finishDictation" => seat.act(Act::FinishDictation),
+        "cancelDictation" => seat.act(Act::CancelDictation),
+        "mute" => seat.act(Act::ToggleMute),
+        "hangUp" => seat.act(Act::HangUp),
+        "stop" => seat.act(Act::Stop),
         "hideBar" => windows::close_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
-                bot.act(Act::PutThrough { id: id.into() });
+                seat.act(Act::PutThrough { id: id.into() });
                 // The system has already moved the check mark, even if it's the same bot or the switch fails.
-                _ = show(app, &bot.view(), true);
+                _ = show(app, &seat.view(), true);
             } else if let Some(thread) = id.strip_prefix("talk:").and_then(|it| serde_json::from_str(it).ok()) {
-                bot.act(Act::TalkTo { thread });
+                seat.act(Act::TalkTo { thread });
             }
         }
     }

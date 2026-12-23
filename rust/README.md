@@ -54,8 +54,12 @@ to the front.
 - `src/commands.rs` has the commands for the connections and the Vault.
 - `src/voice` has the microphone and speakers, the speech models and their downloads. `src/senses.rs` is where the bots
   get them from.
-- `../home/src/bot.rs` has the bots. Its `Setup` is all they get from the device they run on. `../home/src/view.rs` says
-  what the pages show and what the user can do there, and `../home/src/voice.rs` what ears, a voice and a line are.
+- `../home/src/bot.rs` has the bots, as a `Home` where every device has a `Seat`. The app is one of those devices, on no
+  other terms than the rest. `Setup` is all the bots get from the computer they run on, and `Senses` all they get from a
+  device. `../home/src/bot/chat.rs` has what every bot has of its own, and `../home/src/bot/seats.rs` what every device
+  has. See [Homes and devices](../docs/homes.md).
+- `../home/src/view.rs` says what the pages show and what the user can do there, and `../home/src/voice.rs` what ears, a
+  voice and a line are.
 - `mac` has the only Swift: FluidAudio's speech to text as a few C functions.
 - `ui` has the pages. They only get the permissions in `capabilities`.
 

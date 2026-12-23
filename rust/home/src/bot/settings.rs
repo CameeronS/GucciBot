@@ -4,10 +4,11 @@ use guccibot_core::{
     environments::Environment, label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News,
 };
 use jiff::Timestamp;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::shortcut;
 use crate::view::{Alerts, AppIcon, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
@@ -59,12 +60,66 @@ pub struct Settings {
     pub gmail: Option<super::mail::Saved>,
     #[cfg(feature = "direct")]
     pub outlook: Option<super::mail::Saved>,
+    /// The seats of the other devices, by their id. The home's own is in the keys above, as it always was.
+    pub seats: Option<BTreeMap<String, Seat>>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
 
+/// What a device's seat has across restarts.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seat {
+    /// The bot whose chat is open.
+    pub bot: Option<String>,
+    #[serde(flatten)]
+    pub likes: Likes,
+}
+
+/// How the user wants GucciBot to be on one device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Likes {
+    pub pause: Pause,
+    pub speaks_up: bool,
+    pub shows_in_tray: bool,
+    pub theme: Theme,
+    pub app_icon: AppIcon,
+    pub keeps_ready: bool,
+    pub shortcut: String,
+}
+
+impl Default for Likes {
+    fn default() -> Self {
+        Self {
+            pause: Pause::default(),
+            speaks_up: true,
+            shows_in_tray: true,
+            theme: Theme::default(),
+            app_icon: AppIcon::default(),
+            keeps_ready: true,
+            shortcut: shortcut::STANDARD.into(),
+        }
+    }
+}
+
 impl Settings {
+    /// What the home's own device had, as the only one there was before there could be several.
+    pub fn own_likes(&self) -> Likes {
+        let usual = Likes::default();
+        Likes {
+            pause: self.pause.unwrap_or(usual.pause),
+            speaks_up: self.speaks_up.unwrap_or(usual.speaks_up),
+            shows_in_tray: self.shows_in_tray.unwrap_or(usual.shows_in_tray),
+            theme: self.theme.unwrap_or(usual.theme),
+            app_icon: self.app_icon.unwrap_or(usual.app_icon),
+            keeps_ready: self.keeps_ready.unwrap_or(usual.keeps_ready),
+            // Another version may know keys that this one doesn't.
+            shortcut: self.shortcut.clone().filter(|keys| shortcut::labels(keys).is_some()).unwrap_or(usual.shortcut),
+        }
+    }
+
     /// What can't be read is left out. The file is then kept under another name, so the next save doesn't lose it.
     pub fn load(file: &Path) -> Self {
         let data = match fs::read(file) {
@@ -104,6 +159,7 @@ impl Settings {
             gmail: take(&mut saved, "gmail", &mut is_whole),
             #[cfg(feature = "direct")]
             outlook: take(&mut saved, "outlook", &mut is_whole),
+            seats: take(&mut saved, "seats", &mut is_whole),
             rest: Map::new(),
         };
         settings.rest = saved;
@@ -197,6 +253,7 @@ impl Settings {
             gmail: None,
             #[cfg(feature = "direct")]
             outlook: None,
+            seats: None,
             rest: Map::new(),
         }
     }
