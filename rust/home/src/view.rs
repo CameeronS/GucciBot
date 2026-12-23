@@ -218,10 +218,22 @@ pub struct Draft {
     pub images: Vec<Picture>,
     pub problem: Option<String>,
     pub is_sending: bool,
-    pub is_importing: bool,
+    /// So many pictures are still being read.
+    #[serde(rename = "isImporting", serialize_with = "is_any")]
+    pub importing: usize,
     pub queued: Vec<Queued>,
     pub is_paused: bool,
     pub steering: Option<Steering>,
+}
+
+impl Draft {
+    pub fn is_importing(&self) -> bool {
+        self.importing > 0
+    }
+}
+
+fn is_any<S: Serializer>(count: &usize, to: S) -> Result<S::Ok, S::Error> {
+    (*count > 0).serialize(to)
 }
 
 /// A rule or skill waiting for the user’s approval.

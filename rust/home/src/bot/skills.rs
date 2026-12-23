@@ -13,6 +13,7 @@ use guccibot_core::bundle::BundleSkill;
 #[cfg(feature = "direct")]
 use guccibot_core::direct::Skills;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
@@ -274,21 +275,23 @@ impl State {
 }
 
 impl Seat {
-    pub async fn skill_connections(&self, bot: String) -> Result<Connections, String> {
-        let (send, receive) = tokio::sync::oneshot::channel();
+    pub fn skill_connections(&self, bot: String) -> impl Future<Output = Result<Connections, String>> + use<> {
+        let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let state = here.now();
             _ = send.send((here.current() == bot).then(|| here.shelf(&state, &bot, state.task_runner())));
         });
-        let Some(shelf) = receive.await.ok().flatten() else {
-            return Err("The selected bot changed.".into());
-        };
-        Ok(elsewhere(move || shelf.connections()).await)
+        async {
+            let Some(shelf) = receive.await.ok().flatten() else {
+                return Err("The selected bot changed.".into());
+            };
+            Ok(elsewhere(move || shelf.connections()).await)
+        }
     }
 
     /// What a round of the current bot can use with this runner.
     pub async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
-        let (send, receive) = tokio::sync::oneshot::channel();
+        let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let state = here.now();
             _ = send.send(here.shelf(&state, &here.current(), Some(&runner)));
@@ -302,9 +305,9 @@ impl Seat {
         self.skill_connections(bot).await.map(Connections::usable).unwrap_or_default()
     }
 
-    pub async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
-        let (name, body) = elsewhere(move || imported_skill(&file)).await?;
-        let (send, receive) = tokio::sync::oneshot::channel();
+    /// Shows the user this skill, and the bot has it once they agree.
+    pub fn import_skill(&self, bot: String, name: String, body: String) -> impl Future<Output = Result<(), String>> + use<> {
+        let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let result = if here.current() != bot || here.now().is_asked(&bot) || !here.is_quiet() {
                 Err("Open the bot’s idle chat and try again.".into())
@@ -316,11 +319,11 @@ impl Seat {
             };
             _ = send.send(result);
         });
-        receive.await.map_err(|_| "The bot is unavailable.")?
+        async { receive.await.map_err(|_| "The bot is unavailable.")? }
     }
 
-    pub async fn set_skill(&self, bot: String, name: String, on: bool) -> Result<(), String> {
-        let (send, receive) = tokio::sync::oneshot::channel();
+    pub fn set_skill(&self, bot: String, name: String, on: bool) -> impl Future<Output = Result<(), String>> + use<> {
+        let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let available = {
                 let state = here.now();
@@ -340,7 +343,7 @@ impl Seat {
                 Err("This skill is no longer available to this bot.".into())
             });
         });
-        receive.await.map_err(|_| "The bot is unavailable.")?
+        async { receive.await.map_err(|_| "The bot is unavailable.")? }
     }
 }
 
@@ -588,7 +591,9 @@ pub(super) fn project_skill(folder: &Path, name: &str) -> Result<Option<String>,
     Ok(None)
 }
 
-fn imported_skill(file: &Path) -> Result<(String, String), String> {
+/// The name and text of the skill in this file, which the user chose. The name is that of its folder. With `runs_here`,
+/// the text also says where its project is, for bots on this computer.
+pub fn read_skill(file: &Path, runs_here: bool) -> Result<(String, String), String> {
     let invalid = "Choose SKILL.md inside a skill folder such as morning-report.";
     let folder = file.parent().ok_or(invalid)?;
     let name = folder.file_name().and_then(|part| part.to_str()).ok_or(invalid)?;
@@ -596,7 +601,8 @@ fn imported_skill(file: &Path) -> Result<(String, String), String> {
         return Err(invalid.into());
     }
     let mut body = read_body(file, name)?.ok_or("That file is no longer available.")?;
-    if let Some(parent) = folder.parent()
+    if runs_here
+        && let Some(parent) = folder.parent()
         && PROJECT_ROOTS.iter().any(|suffix| parent.ends_with(suffix))
         && let Some(root) = parent.ancestors().nth(2)
     {

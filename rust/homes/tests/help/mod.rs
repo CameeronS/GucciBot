@@ -48,6 +48,8 @@ struct All {
     pictures: HashMap<(String, String), Picture>,
     /// Every view that a device could have got.
     views: Vec<Value>,
+    /// The devices that joined, as the bots know them.
+    joined: Vec<String>,
 }
 
 impl Bots {
@@ -96,6 +98,10 @@ impl Bots {
         self.0.all.lock().unwrap().views.clone()
     }
 
+    pub fn joined(&self) -> Vec<String> {
+        self.0.all.lock().unwrap().joined.clone()
+    }
+
     /// Whether anyone sits there, by how many devices are told of changes.
     pub fn who(&self) -> Vec<String> {
         self.0.all.lock().unwrap().tells.keys().cloned().collect()
@@ -115,6 +121,10 @@ impl Engine for Bots {
     fn sit(&self, device: &str, tell: Tell) -> Box<dyn Seat> {
         self.0.all.lock().unwrap().tells.insert(device.into(), tell);
         Box::new(Sitting { bots: self.clone(), device: device.into() })
+    }
+
+    fn keep_only(&self, devices: &[String]) {
+        self.0.all.lock().unwrap().joined = devices.to_vec();
     }
 }
 

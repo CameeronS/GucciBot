@@ -38,6 +38,7 @@ mod voice {
 
 use std::{
     fs,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
         mpsc::{Sender, channel},
@@ -95,7 +96,8 @@ async fn bot_notes(app: AppHandle, bot: String) -> Result<Vec<guccibot_core::not
 async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
     let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
     let Some(file) = dialog.pick_file().await else { return Ok(false) };
-    window.state::<Seat>().import_skill(bot, file.into()).await?;
+    let (name, body) = bot::read_skill(file.path(), true)?;
+    window.state::<Seat>().import_skill(bot, name, body).await?;
     Ok(true)
 }
 
@@ -129,18 +131,32 @@ fn pictures_dialog(window: &WebviewWindow) -> AsyncFileDialog {
     AsyncFileDialog::new().set_parent(window).add_filter("Images", &kinds)
 }
 
-#[tauri::command]
-async fn pick_images(window: WebviewWindow) {
-    if let Some(files) = pictures_dialog(&window).pick_files().await {
-        window.state::<Seat>().attach(files.into_iter().map(|it| Attachment::File(it.into())).collect());
+/// The user may have chosen something else than a file, such as a folder.
+fn read(file: &Path) -> Result<Attachment, String> {
+    if !file.is_file() {
+        return Err("Choose an image file.".into());
     }
+    let data = fs::read(file).map_err(|_| "I couldn’t read that image.")?;
+    Ok(Attachment { name: file.file_name().unwrap_or_default().to_string_lossy().into(), data })
+}
+
+async fn attach(seat: Seat, files: Vec<PathBuf>) -> Result<(), String> {
+    let files = files.iter().map(|file| read(file)).collect::<Result<_, _>>()?;
+    seat.attach(files).await;
+    Ok(())
 }
 
 #[tauri::command]
-async fn pick_icon(window: WebviewWindow, bot: String) {
-    if let Some(file) = pictures_dialog(&window).pick_file().await {
-        window.state::<Seat>().choose_icon(bot, file.into());
-    }
+async fn pick_images(window: WebviewWindow) -> Result<(), String> {
+    let Some(files) = pictures_dialog(&window).pick_files().await else { return Ok(()) };
+    attach(window.state::<Seat>().inner().clone(), files.into_iter().map(Into::into).collect()).await
+}
+
+#[tauri::command]
+async fn pick_icon(window: WebviewWindow, bot: String) -> Result<(), String> {
+    let Some(file) = pictures_dialog(&window).pick_file().await else { return Ok(()) };
+    let picture = read(file.path())?.data;
+    window.state::<Seat>().choose_icon(bot, picture).await
 }
 
 #[tauri::command]
@@ -164,8 +180,8 @@ async fn pick_gmail_client(window: WebviewWindow) {
 }
 
 #[tauri::command]
-fn attach_dropped(seat: State<Seat>) {
-    seat.attach(windows::take_dropped().into_iter().map(Attachment::File).collect());
+async fn attach_dropped(app: AppHandle) -> Result<(), String> {
+    attach(app.state::<Seat>().inner().clone(), windows::take_dropped()).await
 }
 
 /// The text of the file dropped on New Bot.
@@ -196,8 +212,8 @@ async fn link_environment(
 }
 
 #[tauri::command]
-fn paste_image(seat: State<Seat>, name: String, data: Vec<u8>) {
-    seat.attach(vec![Attachment::Pasted { name, data }]);
+async fn paste_image(app: AppHandle, name: String, data: Vec<u8>) {
+    app.state::<Seat>().attach(vec![Attachment { name, data }]).await
 }
 
 /// Send or Cancel on the card for a bot's question. Cancel picks nothing.

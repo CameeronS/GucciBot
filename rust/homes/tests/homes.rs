@@ -321,15 +321,15 @@ async fn pictures_go_both_ways_and_are_kept_while_they_show() {
     // A bot's icon has a number that goes up with each new one.
     for (number, data) in [(1, b"one"), (2, b"two")] {
         host.bots.give("icon", "max", data);
-        host.bots.show("icons", json!([["max", number]]));
-        device.until_view(|view| view["icons"][0][1] == number).await;
+        host.bots.show("bots", json!([{"id": "max", "icon": number}]));
+        device.until_view(|view| view["bots"][0]["icon"] == number).await;
         for _ in 0..2 {
             assert_eq!(&*device.homes.bytes("icon", "max").await.unwrap().data, data);
         }
         assert_eq!(host.bots.count("icon"), number);
     }
-    host.bots.show("icons", json!([]));
-    device.until_view(|view| view["icons"] == json!([])).await;
+    host.bots.show("bots", json!([]));
+    device.until_view(|view| view["bots"] == json!([])).await;
     device.homes.bytes("icon", "max").await.unwrap();
     assert_eq!(host.bots.count("icon"), 3);
 
@@ -418,10 +418,12 @@ async fn a_removed_device_hears_it_and_joins_again() {
     let host = TestHost::start(on_loopback(), None).await;
     let device = TestHomes::joined("Test phone", &host).await;
     let id = host.host.here().borrow().devices[0].id.clone();
+    assert_eq!(host.bots.joined(), std::slice::from_ref(&id));
     let waits = device.homes.command("save_secret", json!({}));
     host.bots.until_done("save_secret", 1).await;
     host.host.remove(&id).unwrap();
     let state = device.until_standing("refused").await;
+    assert!(host.bots.joined().is_empty(), "nothing of it is kept");
     assert_eq!(state["list"][0]["standing"]["fix"], "join");
     let why = state["list"][0]["standing"]["why"].as_str().unwrap().to_string();
     assert_eq!(soon(waits).await, Err(why.clone()));

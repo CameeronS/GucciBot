@@ -7,6 +7,7 @@ mod connecting;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
+mod homes;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;
@@ -888,14 +889,16 @@ async fn a_message_to_another_bot_is_not_sent_again_either() {
 async fn pictures_go_along() {
     let world = World::start(|_, _| done("Nice.")).await;
     let picture = support::image("a.png");
-    let file = world.folder.path().join("from disk.png");
-    write(file.clone(), &picture.data);
-    let pasted = || Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() };
-    world.bot().attach(vec![Attachment::File(file), pasted(), Attachment::File(world.folder.path().join("none"))]);
-    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing).await;
-    assert_eq!(view.draft.problem.as_deref(), Some("Choose an image file."));
+    let named = |name: &str| Attachment { name: name.into(), data: picture.data.to_vec() };
+    let pasted = || named("pasted");
+    world.bot().attach(vec![named("from disk.png")]).await;
+    // Also when one more comes before the others are in.
+    _ = world.bot().attach(vec![pasted()]);
+    world.bot().attach(vec![Attachment { name: "none".into(), data: vec![] }]).await;
+    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing()).await;
+    assert!(view.draft.problem.is_some(), "the last one was no picture");
     assert_eq!(view.draft.images.iter().map(|image| image.name.as_str()).collect::<Vec<_>>(), ["from disk.png", "pasted.png"]);
-    world.bot().attach((0..7).map(|_| pasted()).collect());
+    world.bot().attach((0..7).map(|_| pasted()).collect()).await;
     world.wait("too many", |view| view.draft.problem.as_deref() == Some("Attach up to 8 images per message.")).await;
     world.act(Act::RemoveImage { id: view.draft.images[1].id.clone() });
 
@@ -1137,8 +1140,8 @@ async fn settings_survive_a_restart() {
     let mut world = World::start(|_, _| done("Okay.")).await;
     world.say("Hello").await;
     let picture = support::image("a.png");
-    write(world.folder.path().join("a.png"), &picture.data);
-    world.bot().choose_icon("first".into(), world.folder.path().join("a.png"));
+    assert!(world.bot().choose_icon("first".into(), b"no picture".to_vec()).await.is_err());
+    world.bot().choose_icon("first".into(), picture.data.to_vec()).await.unwrap();
     world.act(Act::ChooseModel { id: "claudeAgent/claude-opus-5-5".into() });
     world.act(Act::ChooseVoice { name: "Alfie".into() });
     let appearance = guccibot_core::roster::Appearance { shape: 3, color: 9 };

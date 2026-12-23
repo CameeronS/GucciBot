@@ -41,7 +41,7 @@ mod trace;
 #[cfg(all(test, unix))]
 mod tests;
 
-pub use skills::Connections;
+pub use skills::{Connections, read_skill};
 
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -136,9 +136,10 @@ pub enum Change {
     Alert,
 }
 
-pub enum Attachment {
-    File(PathBuf),
-    Pasted { name: String, data: Vec<u8> },
+/// A picture that the user chose, dropped or pasted.
+pub struct Attachment {
+    pub name: String,
+    pub data: Vec<u8>,
 }
 
 #[derive(serde::Serialize)]
@@ -157,6 +158,8 @@ pub fn saved_ids(support: &std::path::Path) -> Vec<String> {
 #[derive(Clone)]
 pub struct Home {
     pictures: Arc<Pictures>,
+    vault: crate::vault::BotVault,
+    t3_home: Arc<Path>,
     jobs: mpsc::UnboundedSender<Job>,
 }
 
@@ -307,7 +310,12 @@ impl Home {
         view.environments = environments.iter().map(Environment::summary).collect();
         view.connect_url = saved.connect_url.clone();
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
-        let home = Self { pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }), jobs };
+        let home = Self {
+            pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }),
+            vault: setup.vault.clone(),
+            t3_home: setup.t3_home.as_path().into(),
+            jobs,
+        };
         let (pictures, later, notice) = (home.pictures.clone(), home.jobs.downgrade(), notice.map(String::from));
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -376,6 +384,11 @@ impl Home {
         Seat(Arc::new(Taken { home: self.clone(), device, view }))
     }
 
+    /// Forgets what the devices had that aren't among these any more.
+    pub fn keep_only(&self, devices: Vec<String>) {
+        self.run(move |bots| bots.keep_only(&devices));
+    }
+
     /// Ends the bots' programs and then the app.
     #[cfg(feature = "direct")]
     pub fn quit(&self) {
@@ -399,7 +412,8 @@ impl Seat {
     #[cfg(debug_assertions)]
     pub fn showing(view: View) -> Self {
         let pictures = Arc::new(Pictures { images: Mutex::default(), icons: Mutex::default() });
-        let home = Home { pictures, jobs: mpsc::unbounded_channel().0 };
+        let vault = crate::vault::BotVault::named("dev.guccibot.demo");
+        let home = Home { pictures, vault, t3_home: Path::new("").into(), jobs: mpsc::unbounded_channel().0 };
         Self(Arc::new(Taken { home, device: DeviceId::Home, view: Arc::new(Mutex::new(view)) }))
     }
 
@@ -418,12 +432,18 @@ impl Seat {
         self.run(move |here| here.act(act));
     }
 
-    pub fn attach(&self, files: Vec<Attachment>) {
-        self.run(move |here| here.attach(files));
+    /// Puts these in the draft. Whether or not anyone waits for that.
+    pub fn attach(&self, files: Vec<Attachment>) -> impl Future<Output = ()> + use<> {
+        let (done, added) = oneshot::channel();
+        self.run(move |here| here.attach(files, done));
+        async { _ = added.await }
     }
 
-    pub fn choose_icon(&self, bot: String, file: PathBuf) {
-        self.run(move |here| here.choose_icon(bot, file));
+    /// Makes an icon of this picture. Says why when it couldn't.
+    pub fn choose_icon(&self, bot: String, picture: Vec<u8>) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, chosen) = oneshot::channel();
+        self.run(move |here| here.choose_icon(bot, picture, done));
+        async { chosen.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
     pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
@@ -432,13 +452,13 @@ impl Seat {
         }
     }
 
-    pub async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
+    pub fn notes(&self, id: String) -> impl Future<Output = std::result::Result<Vec<Note>, String>> + use<> {
         let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let found = here.now().view.roster.get(&id).is_some().then(|| here.notes_of(&id));
             _ = send.send(found);
         });
-        receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into())
+        async { receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into()) }
     }
 
     /// Signs in to Gmail with the client in this file, which Google gave the user.
@@ -463,6 +483,14 @@ impl Seat {
         let (done, answered) = oneshot::channel();
         self.run(move |here| _ = done.send(here.answer_question(&bot, picked)));
         async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
+    }
+
+    pub(crate) fn vault(&self) -> &crate::vault::BotVault {
+        &self.0.home.vault
+    }
+
+    pub(crate) fn t3_home(&self) -> &Path {
+        &self.0.home.t3_home
     }
 
     /// A picture in a message or a draft, and its type.
@@ -1296,7 +1324,7 @@ impl Here {
             mouth.stop();
         }
         for draft in own.all_drafts() {
-            (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
+            (draft.is_sending, draft.importing, draft.dictation) = (false, 0, None);
         }
         (own.is_hands_free, own.is_muted, own.glance, own.doing) = (false, false, None, None);
     }

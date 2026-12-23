@@ -37,8 +37,8 @@ async fn edit_and_remove_use_the_message_id_and_keep_its_images_and_thread() {
     world.wait("the threads", |view| !view.contacts.is_empty()).await;
     world.act(Act::TalkTo { thread: Some(ThreadRef { id: "dash".into(), environment: None }) });
     let picture = support::image("a.png");
-    world.bot().attach(vec![Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() }]);
-    world.wait("the image", |view| !view.draft.is_importing && view.draft.images.len() == 1).await;
+    world.bot().attach(vec![Attachment { name: "pasted".into(), data: picture.data.to_vec() }]).await;
+    world.wait("the image", |view| !view.draft.is_importing() && view.draft.images.len() == 1).await;
     world.submit("Look");
     world.act(Act::TalkTo { thread: None });
     world.submit("Remove this");

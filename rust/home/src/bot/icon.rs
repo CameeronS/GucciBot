@@ -149,7 +149,7 @@ async fn download(address: &str) -> Result<Vec<u8>> {
 
 /// A picture that reaches all four edges becomes the whole icon. Anything else, such as an animal on a clear
 /// background, goes on a light tile so it shows up on any background. The result is a PNG.
-fn make(data: &[u8]) -> Result<Vec<u8>> {
+pub fn make(data: &[u8]) -> Result<Vec<u8>> {
     let picture = Some(data).filter(|data| data.len() < MAX_BYTES).and_then(Picture::open).ok_or_else(|| unusable(()))?;
     draw(&picture).ok_or_else(|| unusable(()))
 }

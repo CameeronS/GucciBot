@@ -28,9 +28,9 @@ const SSE_RECONNECT_OFFLINE: Duration = Duration::from_secs(5);
 
 impl Seat {
     /// Links another computer and returns its name, or says why it couldn't.
-    pub async fn link_environment(
+    pub fn link_environment(
         &self, name: String, url: String, secret: String, code: String,
-    ) -> std::result::Result<String, String> {
+    ) -> impl Future<Output = std::result::Result<String, String>> + use<> {
         let (done, linked) = oneshot::channel();
         self.run(move |here| {
             let this = here.clone();
@@ -38,8 +38,10 @@ impl Seat {
                 _ = done.send(this.link_environment(name.trim(), url.trim(), secret.trim(), code.trim()).await);
             });
         });
-        let linked = linked.await.map_err(|_| "GucciBot isn’t ready yet.")?;
-        linked.map_err(|error| error.to_string())
+        async {
+            let linked = linked.await.map_err(|_| "GucciBot isn’t ready yet.")?;
+            linked.map_err(|error| error.to_string())
+        }
     }
 }
 

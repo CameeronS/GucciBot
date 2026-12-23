@@ -221,7 +221,10 @@ async fn importing_a_project_skill_runs_only_the_copy_the_user_reviewed() {
     let file = project.join(".agents/skills/release-rehearsal/SKILL.md");
     write(file.clone(), "Summarize the draft notes.");
     let bot = world.bot();
-    let import = || bot.import_skill("first".into(), file.clone());
+    let import = || {
+        let (name, body) = crate::bot::read_skill(&file, true).unwrap();
+        bot.import_skill("first".into(), name, body)
+    };
     import().await.unwrap();
     let view = world.wait("review", |v| v.proposed.is_some()).await;
     let preview = view.proposed.unwrap().skill.unwrap();

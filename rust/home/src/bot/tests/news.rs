@@ -144,7 +144,8 @@ async fn a_bot_that_could_not_be_told_hears_it_once_the_user_opens_its_chat() {
     world.answer(script);
     world.act(switch("w"));
     world.wait("the news", |view| name(view) == "Waffle" && last(view) == "The login page is fixed.").await;
-    assert!(world.kept().is_empty());
+    // It's saved a moment after it shows.
+    world.until("the end", || world.kept().is_empty()).await;
 }
 
 #[tokio::test]
