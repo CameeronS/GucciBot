@@ -5,7 +5,7 @@ mod help;
 use std::time::Duration;
 
 use guccibot_homes::{
-    link::{Device, Frame, Home, HomeRecord, HomeSetup, Keys, KnownHome, Link, Me, Platform, join},
+    link::{Device, Frame, Home, HomeRecord, HomeSetup, Keys, KnownHome, Link, Listen, Me, Platform, join},
     *,
 };
 use help::*;
@@ -37,14 +37,16 @@ impl Raw {
         self.link.send(Frame::Json(word)).await.unwrap();
     }
 
-    async fn hello(&self) {
-        self.greet(false).await;
+    /// Says hello as this run of the app, and returns the home's ledger for it.
+    async fn hello_from(&self, run: u64) -> u64 {
+        self.say(json!({"hello": {"version": 1, "app": "0.9.9", "name": "Stranger", "platform": "linux", "run": run}})).await;
+        let welcome = self.hear("welcome").await;
+        assert_eq!(welcome, json!({"version": 1, "home": "Mac mini", "ledger": welcome["ledger"]}));
+        welcome["ledger"].as_u64().unwrap()
     }
 
-    async fn greet(&self, knows: bool) {
-        self.say(json!({"hello": {"version": 1, "app": "0.9.9", "name": "Stranger", "platform": "linux", "run": 5}})).await;
-        let welcome = self.hear("welcome").await;
-        assert_eq!(welcome, json!({"version": 1, "home": "Mac mini", "knows": knows}));
+    async fn hello(&self) -> u64 {
+        self.hello_from(5).await
     }
 
     /// The next frame of this kind.
@@ -150,6 +152,30 @@ async fn the_same_act_is_done_once() {
     assert_eq!(host.bots.count("submit"), 1);
 }
 
+/// Its app started anew, and counts what it wants from 1 again. What the last run said is still on its way on a slow link.
+#[tokio::test]
+async fn what_the_last_run_of_an_app_says_late_isnt_done_for_the_next() {
+    let address = free_address().await;
+    let wire = Wire::to(address).await;
+    let host = TestHost::start(Listen::At { address, told: vec![wire.address] }, None).await;
+    let before = Raw::join(&host).await;
+    before.hello().await;
+    wire.delay(Duration::from_millis(400));
+    before.say(json!({"act": {"id": 8, "with": {"do": "submit", "text": "late"}}})).await;
+    before.say(json!({"voice": {"talk": 1, "n": 0, "with": null}})).await;
+
+    let (keys, me, mut known) = before.who.clone();
+    known.card.addresses = vec![address];
+    let after = Raw::start((keys, me, known)).await;
+    after.hello_from(6).await;
+    assert_eq!(host.bots.count("submit"), 0, "it isn't here yet");
+    sleep(Duration::from_millis(600)).await;
+    let answer = after.ask(json!({"act": {"id": 1, "with": {"do": "submit", "text": "new"}}})).await;
+    assert_eq!(answer, json!({"id": 1, "ok": null}));
+    assert_eq!(host.bots.done(), [json!({"do": "submit", "text": "new"})]);
+    assert!(!host.bots.has_talk(), "and it doesn't talk for the next one either");
+}
+
 #[tokio::test]
 async fn a_device_that_doesnt_say_what_it_has_gets_only_a_few_views() {
     let host = TestHost::start(on_loopback(), None).await;
@@ -174,8 +200,6 @@ async fn a_device_that_doesnt_say_what_it_has_gets_only_a_few_views() {
 }
 
 // MARK: Too much
-
-const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
 
 /// Such a device can also just be slow. All it asked for is there once it takes it.
 #[tokio::test(flavor = "multi_thread")]
@@ -204,18 +228,37 @@ async fn a_device_that_takes_nothing_only_holds_up_itself() {
     eventually(|| host.bots.count("image") > asked).await;
 }
 
+/// What still waited for it is gone too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_is_lost_while_much_waits_for_it_leaves_its_seat() {
+    let address = free_address().await;
+    let wire = Wire::to(address).await;
+    let host = TestHost::start(Listen::At { address, told: vec![wire.address] }, None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    host.bots.give("image", "big", &vec![7; 15_000_000]);
+    for id in 1..=9 {
+        raw.say(json!({"ask": {"id": id, "what": "image", "with": {"id": "big"}}})).await;
+    }
+    sleep(Duration::from_secs(1)).await;
+    assert!(host.bots.count("image") < 9, "the home waits until the device takes some");
+    assert_eq!(host.bots.who().len(), 1);
+    wire.turn(Mood::Broken);
+    eventually(|| host.bots.who().is_empty()).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_is_heard_on_a_better_link_while_the_last_one_is_stuck() {
     let host = TestHost::start(on_loopback(), None).await;
     let stuck = Raw::join(&host).await;
-    stuck.hello().await;
+    let ledger = stuck.hello().await;
     host.bots.give("image", "big", &vec![7; 15_000_000]);
     for id in 1..=9 {
         stuck.say(json!({"ask": {"id": id, "what": "image", "with": {"id": "big"}}})).await;
     }
     sleep(Duration::from_secs(1)).await;
     assert!(host.bots.count("image") < 9);
-    Raw::start(stuck.who.clone()).await.greet(true).await;
+    assert_eq!(Raw::start(stuck.who.clone()).await.hello().await, ledger, "it still knows what was asked");
 }
 
 #[tokio::test(flavor = "multi_thread")]

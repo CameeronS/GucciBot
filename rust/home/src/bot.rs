@@ -357,7 +357,7 @@ impl Home {
                 state: RefCell::new(state),
                 seats: RefCell::default(),
                 shelf: Default::default(),
-                last_turn: Cell::new(0),
+                last_turn: Cell::new(first_turn()),
             });
             LocalSet::new().block_on(&runtime, async move {
                 let publisher = bots.clone();
@@ -845,6 +845,12 @@ struct Bots {
     shelf: tokio::sync::Mutex<()>,
     /// The number of the last turn, or of what a device did last without one. See `turn` in `View`.
     last_turn: Cell<u64>,
+}
+
+/// Another one each time, so that no turn has the number of one from before. The page is JavaScript, where a number is only
+/// exact below 2^53.
+fn first_turn() -> u64 {
+    getrandom::u64().expect("the system has random numbers") >> 12
 }
 
 fn not_running() -> Error {

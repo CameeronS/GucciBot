@@ -24,6 +24,8 @@ pub use network::{Mood, SOON, Wire, free_address, on_loopback, soon, within};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+pub const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
+
 // MARK: Bots
 
 /// Bots that do as the tests need. They remember everything that was done.
@@ -123,6 +125,10 @@ impl Bots {
     /// Nobody can talk with these bots.
     pub fn mute(&self) {
         self.0.all.lock().unwrap().is_mute = true;
+    }
+
+    pub fn has_talk(&self) -> bool {
+        !self.0.all.lock().unwrap().talks.is_empty()
     }
 
     /// The talk with the only device there is.
@@ -499,6 +505,13 @@ impl TestHomes {
 
     pub async fn until_standing(&self, is: &str) -> Value {
         self.until(|homes| homes["list"][0]["standing"]["is"] == is).await
+    }
+
+    /// Waits until what the user wants doesn't go to the home any more. The page can hear a moment before that that it's gone.
+    pub async fn until_out_of_reach(&self) {
+        let why = Err("Can’t reach Mac mini now, so nothing was changed. Try again when it’s back.".into());
+        let stop = || self.homes.command("act", json!({"act": {"do": "stop"}}));
+        within(SOON, async { while tokio::time::timeout(Duration::from_millis(100), stop()).await != Ok(why.clone()) {} }).await;
     }
 
     pub async fn until_view(&self, is_it: impl Fn(&Value) -> bool) -> Arc<Value> {

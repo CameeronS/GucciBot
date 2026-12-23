@@ -33,12 +33,16 @@ This page is what the parts agree on. Change it in the same pull request as the 
 
 - A bot has one conversation and at most one turn at a time, whoever started it. Two devices with the same chat open see
   the same lines grow. A message from the second one waits its turn, like any message sent during a reply. When its turn
-  comes while whoever sent it talks to the bot, it waits until the bot has answered what they say.
+  comes while whoever sent it talks to the bot, it waits until the bot has answered what they say. When there's nothing to
+  answer after all, it goes on right then: it was only a noise, they mute or hang up, or their device is gone.
 - Two devices can talk to two bots at once.
 - A question, approval or secret is answered once. The first answer wins, and the card goes away on every device. Each has
   an `id` that's never used again, and the answer names it. So an answer that comes late never counts for what the bot asks
   next. Typed words can answer what the bot asked when they were sent (`asked` in the view, in `submit` and in `steer`).
   Spoken words can answer what was last asked aloud on that device, or what it showed when the user began to talk.
+- Words that come when the bot has asked something the user didn't know of yet leave that open, whatever they say, and the
+  bot doesn't hear them. Typed ones stay in the draft, where `draft.problem` says why they weren't sent. After spoken ones
+  the device shows what the user said and says the question that's open.
 - A bot's news is seen once any device shows its chat while the user looks at it.
 - A reply is only spoken on the device it was asked from. Once its user went on to another bot, it's only shown, also when
   someone else is in a call with the bot that replies. Whoever answers a bot's card has asked for what comes of it. News is
@@ -188,7 +192,7 @@ front. It has a name and never a path. A skill is named after its folder, so `im
 From the home:
 
 ```jsonc
-{ "welcome": { "version": 1, "home": "…", "knows": true } }
+{ "welcome": { "version": 1, "home": "…", "ledger": 5678 } }     // see When the connection breaks
 { "view": { "rev": 1, "all": View } }
 { "view": { "rev": 2, "from": 1, "patch": […] } }               // a JSON Patch, or `all` again when that's smaller
 { "answer": { "id": 9, "ok": … } }                              // or "problem": "…", also for acts and files
@@ -213,7 +217,8 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
   the app and what the pages call, so a new command fails the test until someone decides where it goes.
 - **`turn`** in a view is the number of what the bot does now, or of what goes on at this device alone, such as a voice
-  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`,
+  it tries. No other turn ever gets the same one, also not after a restart: the home counts from a random number each time it
+  starts. What's about this moment names it: `stop { bot, turn }`,
   `steer { bot, id, turn }` for a message that waits, and `submit` for one that's to go into the reply. It can arrive a turn
   too late, after the link broke. The home then leaves the other turn alone, and the message waits for its turn like any
   other.
@@ -224,26 +229,39 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
   longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
 - **Only so much waits**, on both sides, however slow the link is or whatever the other side does:
-  - A device has up to 48 MB of acts, asks and files open. What doesn't fit any more fails at once with "That's too much at
-    once. Wait a moment and try again.". The home counts the same for itself, and does up to 64 things for a device at
-    once. An act counts until the bots have done it.
+  - A device has up to 48 MB of acts, asks and files open. They're counted before they wait for anything, and what doesn't
+    fit any more fails at once with "That's too much at once. Wait a moment and try again.". There's room again as soon as
+    something is answered, given up or forgotten. The home counts the same for itself, and does up to 64 things for a device
+    at once. An act counts until the bots have done it.
   - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
     place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
   - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The
-    device connects again, and gets what it missed as after any lost connection.
+    device connects again, and gets what it missed as after any lost connection. Nothing waits for a link that's over.
   - A device has up to 3 links at a time. The oldest ends when it opens another.
   - Of the answers that may have to be given again, the home keeps the last 256, and up to 16 MB of them.
 
 #### When the connection breaks
 
 `run` is a random number for as long as the device's app runs, and it counts its acts, asks and files in one row from
-there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. When it
-doesn't have that answer any more, the device gets the sentence that says to look whether it worked. After a restart it
-doesn't remember (`knows` is `false`).
+there. The home writes that row down in a ledger, so it never begins one twice, and gives the answer again when it was lost.
+When it doesn't have that answer any more, the device gets the sentence that says to look whether it worked.
+
+Each ledger has a random number of its own, and every `welcome` says which one the home has for this run. The home begins a
+new one when it starts, when sharing is turned on, and when another run of the device says hello. The device remembers which
+ledger was there when the user wanted something, and never sends that to a home with another one:
+
+- What it sent may have been done, and nobody can tell. The user gets the sentence that says to look whether it worked.
+- What it didn't send yet wasn't done, and fails with a sentence that says so. It can be about something that isn't there any
+  more, such as a draft.
+- What only reads is asked again.
+
+It doesn't matter which hello or welcome got lost in between, as the number says it all by itself. What still arrives from the
+run before isn't heard, because that one counted its own row. `rust/homes/tests/orders.rs` goes through the orders in which all
+of this can happen.
 
 | What | While the home is out of reach | Sent, but no answer came |
 | --- | --- | --- |
-| Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done | The same answer after connecting again. If the home restarted, or it takes over 10 seconds, it fails with a sentence that says to look whether it worked |
+| Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done. It fails as soon as the home is back with another ledger | The same answer after connecting again. If the home has another ledger then, it takes over 10 seconds, or the device connects to it anew, such as after `rename_here`, it fails with a sentence that says to look whether it worked |
 | Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
 | `stop` | Fails at once: later there's nothing left to stop | As the first. The reply it was for can be over by then, and it does nothing to another |
 | `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |

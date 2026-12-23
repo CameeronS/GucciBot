@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
-use guccibot_link::{Device, Frame, HomeId, Link, Packed, Standing as Reach};
+use guccibot_link::{Device, Frame, HomeId, Link, MOST_IN_A_FRAME, Packed, Standing as Reach};
 use log::debug;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
     time::{Instant, sleep_until},
 };
 
@@ -20,9 +20,9 @@ use super::{
     state::{Fix, News, Standing},
 };
 use crate::{
-    carry::{Arrived, Hearing, Line, MOST_OPEN, WAITING, carry},
+    carry::{Arrived, Hearing, Line, WAITING, carry},
     engine::{File, Outcome, Picture, Sound, Talk},
-    patch, say,
+    fit, patch, say,
     table::Gap,
     voice::{Count, Voice, at_rest},
     words::{FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
@@ -39,13 +39,36 @@ pub enum Order {
     },
     Do {
         what: What,
-        answer: oneshot::Sender<Outcome<Reply>>,
+        answer: Asker<Reply>,
     },
     /// An act for this device's sound.
     Talk {
         act: Value,
-        answer: oneshot::Sender<Outcome>,
+        answer: Asker<Value>,
     },
+}
+
+/// Who waits for something, with the room it takes in [`MOST_OPEN`](crate::carry::MOST_OPEN). There's room again once this
+/// is gone, however that comes about.
+pub struct Asker<T> {
+    waits: oneshot::Sender<Outcome<T>>,
+    room: OwnedSemaphorePermit,
+}
+
+impl<T> Asker<T> {
+    /// Takes room for so many bytes, unless there's too little.
+    pub fn new(room: &Arc<Semaphore>, size: usize) -> Outcome<(Self, oneshot::Receiver<Outcome<T>>)> {
+        let size = u32::try_from(size).map_err(|_| say::TOO_MUCH)?;
+        let room = room.clone().try_acquire_many_owned(size).map_err(|_| say::TOO_MUCH)?;
+        let (waits, answered) = oneshot::channel();
+        Ok((Self { waits, room }, answered))
+    }
+
+    fn tell(self, outcome: Outcome<T>) {
+        // Whoever has the answer can ask for as much again.
+        drop(self.room);
+        let _ = self.waits.send(outcome);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +80,15 @@ pub enum What {
 }
 
 impl What {
+    /// How many bytes it takes, which is no less than what the home counts for it. It fails for what never fits in a frame.
+    pub fn size(&self) -> Outcome<usize> {
+        let (size, why) = match self {
+            Self::Act(with, _) | Self::Ask(_, with, _) => (fit::size(with), say::TOO_LONG),
+            Self::Give(_, with, File { name, data }) => (fit::size(with) + name.len() + data.len(), say::TOO_BIG),
+        };
+        if size > MOST_IN_A_FRAME { Err(why.into()) } else { Ok(size) }
+    }
+
     /// Whether it may be done twice.
     fn is_safe(&self) -> bool {
         matches!(self, Self::Ask(_, _, true))
@@ -111,6 +143,8 @@ pub struct Visit {
     older: BTreeSet<u64>,
     /// Whether the home said welcome on this line.
     is_welcome: bool,
+    /// Where the home writes down what it gets from here, as its last welcome said.
+    ledger: Option<u64>,
     /// How the page is told that it's connected. It stays through a move from one line to another.
     connected: Option<Standing>,
     /// Another version is there, or the home doesn't want this device.
@@ -126,11 +160,27 @@ struct Request {
     edits: Option<String>,
     /// Whether it may be done twice.
     is_safe: bool,
-    answer: oneshot::Sender<Outcome<Reply>>,
+    answer: Asker<Reply>,
+    /// The home's ledger when the user wanted it. It's never sent to a home with another one.
+    ledger: Option<u64>,
     /// The line it was sent on last.
     sent: Option<u64>,
     /// When to give up on it, while the home is out of reach.
     until: Option<Instant>,
+}
+
+impl Request {
+    /// Whether nobody here can tell if it was done.
+    fn is_unsure(&self) -> bool {
+        self.sent.is_some() && !self.is_safe
+    }
+}
+
+/// The app quits, or connects to this home anew.
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.give_up_on(|_| true);
+    }
 }
 
 /// What the device's sound says, with the number of the talk.
@@ -156,6 +206,7 @@ impl Visit {
             line: None,
             older: BTreeSet::new(),
             is_welcome: false,
+            ledger: None,
             connected: None,
             refused: None,
             view: None,
@@ -191,7 +242,7 @@ impl Visit {
                     Some(Order::Talk { act, answer }) => {
                         // What they say can go after what they typed.
                         self.send_waiting(true);
-                        let _ = answer.send(self.act_aloud(act));
+                        answer.tell(self.act_aloud(act));
                     }
                     None => return,
                 },
@@ -319,15 +370,17 @@ impl Visit {
         } else {
             (say::update_home(&self.name()), Fix::UpdateHome)
         };
+        self.give_up_on(Request::is_unsure);
         self.fail_all(&why);
         self.refused = Some(Standing::Refused { why, fix: Some(fix) });
     }
 
     fn enter(&mut self, welcome: &Welcome, say: &Said) {
-        (self.is_welcome, self.refused) = (true, None);
-        if !welcome.knows {
-            self.doubt_what_was_sent();
-        }
+        (self.is_welcome, self.refused, self.ledger) = (true, None, Some(welcome.ledger));
+        // The home started anew. It may have done what was sent before that, and would do it again. What wasn't sent is about
+        // what the user saw then, such as a draft or a turn that isn't there any more.
+        let is_known = |request: &Request| request.is_safe || request.ledger.is_none_or(|ledger| ledger == welcome.ledger);
+        self.give_up_on(|request| !is_known(request));
         self.send_waiting(true);
         // These come last, as the home takes the numbers in their order.
         self.latest.clone().into_iter().for_each(|act| self.send_latest(act));
@@ -336,14 +389,6 @@ impl Visit {
         } else {
             self.connect();
         }
-    }
-
-    /// The home started anew. It may have done these before that, or not.
-    fn doubt_what_was_sent(&mut self) {
-        let sent = |(_, request): &(&u64, &Request)| request.sent.is_some() && !request.is_safe;
-        let ids: Vec<u64> = self.open.iter().filter(sent).map(|(id, _)| *id).collect();
-        let why = say::unsure(&self.name());
-        ids.into_iter().for_each(|id| self.finish(id, Err(why.clone())));
     }
 
     fn send_latest(&mut self, act: Value) {
@@ -452,10 +497,9 @@ impl Visit {
 
     // MARK: What the user wants from the home
 
-    fn begin(&mut self, what: What, answer: oneshot::Sender<Outcome<Reply>>) {
+    fn begin(&mut self, what: What, answer: Asker<Reply>) {
         if let Some(why) = self.why_not(&what) {
-            let _ = answer.send(Err(why));
-            return;
+            return answer.tell(Err(why));
         }
         if let What::Act(act, Gap::Latest) = &what {
             self.latest.retain(|before| before["do"] != act["do"]);
@@ -464,32 +508,22 @@ impl Visit {
                 self.send_waiting(true);
                 self.send_latest(act.clone());
             }
-            let _ = answer.send(Ok(Reply::Json(Value::Null)));
-            return;
+            return answer.tell(Ok(Reply::Json(Value::Null)));
         }
         let (id, is_safe) = (self.last + 1, what.is_safe());
         let drafts = what.drafts().map(String::from);
         let edits = drafts.clone().filter(|_| what.is_edit());
         let frame = match what.pack(id) {
             Ok(frame) => frame,
-            Err(why) => {
-                let _ = answer.send(Err(why));
-                return;
-            }
+            Err(why) => return answer.tell(Err(why)),
         };
-        let older = drafts.and_then(|bot| self.unsent_edit(&bot));
-        let is_open = |(id, _): &(&u64, &Request)| Some(**id) != older;
-        let open: usize = self.open.iter().filter(is_open).map(|(_, request)| request.frame.size()).sum();
-        if open + frame.size() > MOST_OPEN {
-            let _ = answer.send(Err(say::TOO_MUCH.into()));
-            return;
-        }
-        if let Some(older) = older {
+        if let Some(older) = drafts.and_then(|bot| self.unsent_edit(&bot)) {
             self.finish(older, Ok(Reply::Json(Value::Null)));
         }
         self.last = id;
         let until = (!self.is_welcome).then(|| Instant::now() + PATIENCE);
-        self.open.insert(id, Request { frame, edits, is_safe, answer, sent: None, until });
+        let ledger = self.ledger;
+        self.open.insert(id, Request { frame, edits, is_safe, answer, ledger, sent: None, until });
         self.send_waiting(false);
     }
 
@@ -530,30 +564,37 @@ impl Visit {
 
     fn send(&mut self, id: u64) {
         let (Some(line), Some(request)) = (&self.line, self.open.get_mut(&id)) else { return };
-        (request.sent, request.until) = (Some(line.number), None);
+        (request.ledger, request.sent, request.until) = (self.ledger, Some(line.number), None);
         line.send(request.frame.clone());
     }
 
     fn finish(&mut self, id: u64, outcome: Outcome<Reply>) {
         if let Some(request) = self.open.remove(&id) {
-            let _ = request.answer.send(outcome);
+            request.answer.tell(outcome);
         }
     }
 
     fn give_up(&mut self) {
         let now = Instant::now();
-        let over = |(_, request): &(&u64, &Request)| request.until.is_some_and(|until| until <= now);
-        let over: Vec<(u64, bool)> =
-            self.open.iter().filter(over).map(|(id, request)| (*id, request.sent.is_some() && !request.is_safe)).collect();
+        self.give_up_on(|request| request.until.is_some_and(|until| until <= now));
+    }
+
+    /// Says for each of these whether it may have been done.
+    fn give_up_on(&mut self, is_over: impl Fn(&Request) -> bool) {
+        let over: Vec<u64> = self.open.iter().filter(|(_, request)| is_over(request)).map(|(id, _)| *id).collect();
+        if over.is_empty() {
+            return;
+        }
         let name = self.name();
-        for (id, is_unsure) in over {
-            self.finish(id, Err(if is_unsure { say::unsure(&name) } else { say::out_of_reach(&name) }));
+        for request in over.into_iter().filter_map(|id| self.open.remove(&id)) {
+            let why = if request.is_unsure() { say::unsure(&name) } else { say::out_of_reach(&name) };
+            request.answer.tell(Err(why));
         }
     }
 
     fn fail_all(&mut self, why: &str) {
         for (_, request) in std::mem::take(&mut self.open) {
-            let _ = request.answer.send(Err(why.into()));
+            request.answer.tell(Err(why.into()));
         }
     }
 }
