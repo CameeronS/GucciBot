@@ -29,7 +29,7 @@ const inAccount = {
  * `elsewhere` the bots live on the MacBook. A `phone` has no bots of its own, and hasn't joined a home yet.
  * `account` is "out" where signing in is there, and "in" for who did, with the two homes in it or none for "empty". */
 export function seedHomes(how = "alone", account = null) {
-  return { ...seed(how), offered: null, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
+  return { ...seed(how), offered: null, canScan: false, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
 }
 
 function seed(how) {
@@ -89,6 +89,10 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
         homes.joining = { is: "joined", id: joined.id };
       });
     },
+    scan_code() {
+      const how = [state.next, state.next = null][0];
+      return how === "close" ? null : how ? "https://example.com" : "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+    },
     use_home: ({ id }) => use(id),
     forget_home({ id }) {
       homes.list = homes.list.filter((it) => it.id !== id);
@@ -131,7 +135,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     /** Runs a command as the app does, and tells of what it changed. */
     commands: Object.fromEntries(Object.entries(commands).map(([name, work]) => [name, (args) => {
       const result = work(args ?? {});
-      if (name === "homes") return result;
+      if (["homes", "scan_code"].includes(name)) return result;
       changed();
       return null;
     }])),

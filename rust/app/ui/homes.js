@@ -1,6 +1,6 @@
 // Homes and devices: where the bots live, and what may look at them. See docs/homes.md.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, shareHere, switchHome } from "./app.js";
+import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, scanCode, shareHere, switchHome, useHomes } from "./app.js";
 import { AccountPart, Asks } from "./account.js";
 import { Icon } from "./icons.js";
 import { Field, Row, Shown, Switch, Turning } from "./parts.js";
@@ -8,6 +8,11 @@ import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 
 const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"], ios: ["iPhone or iPad", "smartphone"], android: ["Android", "smartphone"] };
 export const kindOf = (kind) => kinds[kind] ?? ["Device", "monitor"];
+
+/** The view on a phone, or on a computer that uses another home and has no microphone. Those only show the bots: there's no
+ * talking, and nothing to set about the hotkey, the tray, starting at login, updates or the microphone. */
+export const forDevice = (view, homes) => homes && (!homes.here || otherHome(homes) && !view.hasMicrophone)
+  ? { ...view, onlyShows: true, hasMicrophone: false, hasHotkey: false, canDictate: false, canLaunchAtLogin: false } : view;
 
 const time = (at) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** Such as "since 14:02", or "on 22 Dec" for another day. */
@@ -74,8 +79,12 @@ export function awayWords({ name, standing: { is, since, why, fix } }) {
 }
 
 /** The way on, where it isn't just waiting. */
-export const AwayFix = ({ away, onDevices, kind = "" }) => away.standing.fix === "join" ? html`<button class=${`push ${kind}`} onClick=${onDevices}>Join again…</button>`
-  : away.standing.fix === "updateHere" && html`<button class=${`push ${kind}`} onClick=${checkUpdate}>Check for updates</button>`;
+export function AwayFix({ away, onDevices, kind = "" }) {
+  // A phone gets its updates elsewhere.
+  const isPhone = !useHomes()?.here;
+  return away.standing.fix === "join" ? html`<button class=${`push ${kind}`} onClick=${onDevices}>Join again…</button>`
+    : away.standing.fix === "updateHere" && !isPhone && html`<button class=${`push ${kind}`} onClick=${checkUpdate}>Check for updates</button>`;
+}
 
 /** The line at the top of the chat. It's always there for screen readers, which only say what changes. */
 export function AwayLine({ away, onDevices }) {
@@ -122,20 +131,30 @@ export function JoinHome({ homes, label = "Join", autofocus, offered = homes.off
     setWrong(false);
     setText(!code || code.includes(":") ? value : code);
   };
-  const join = (event) => {
-    event.preventDefault();
-    if (isBusy || !isReady) return;
+  const joinWith = (text) => {
     const code = codeOf(text);
     if (!code) return setWrong(true);
     setAsked(true);
-    ask(joinHome(code));
+    return joinHome(code);
   };
+  const join = (event) => {
+    event.preventDefault();
+    if (!isBusy && isReady) ask(joinWith(text));
+  };
+  // They pointed the camera at it themselves, so there's nothing left to ask.
+  const scan = () => ask(scanCode().then((found) => {
+    if (!found) return;
+    setText(codeOf(found) ?? found);
+    setWrong(false);
+    return joinWith(found);
+  }));
   return html`<form class="join-home" autocomplete="off" onSubmit=${join}>
     ${came && text === came && html`<p class="join-from" role="status"><${Icon} name="info" size=${13} /><span>Something outside GucciBot, such as a website or a message, filled this in. Only join if it’s the code of your own computer.</span></p>`}
     <label class="entry">Code
       <input ref=${field} name="joinCode" value=${text} placeholder="7KQ4-M2XP" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"
         readonly=${isBusy} aria-invalid=${trouble ? "true" : null} aria-describedby="join-trouble" onInput=${type} />
     </label>
+    ${homes.canScan && html`<button type="button" class="push scan-code" disabled=${isBusy} onClick=${scan}><${Icon} name="scan" size=${15} />Scan code</button>`}
     <button class="primary" disabled=${isBusy || !isReady || !text.trim()}>${isBusy ? "Joining…" : label}</button>
     <div id="join-trouble"><${Trouble} text=${trouble} /></div>
   </form>`;

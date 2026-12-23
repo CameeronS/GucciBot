@@ -204,6 +204,8 @@ export const inviteDevice = async (home) => {
   return ask("invite_device", home && { home });
 };
 export const cancelInvite = async (home) => ask("cancel_invite", home && { home });
+/** Reads a code with the camera. Gives its text, or nothing when the user closed it. Only where `homes.canScan`. */
+export const scanCode = async () => ask("scan_code");
 export const joinHome = async (code) => ask("join_home", { code });
 /** `this` is this computer. */
 export const switchHome = async (id) => ask("use_home", { id });

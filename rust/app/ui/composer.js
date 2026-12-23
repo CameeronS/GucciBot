@@ -35,7 +35,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const steer = (id) => after("steer", { id });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
-  const showsSend = !isEmpty || (!busy && (draft.isSending || draft.queued.length > 0));
+  const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
   // Only what the user does moves the buttons, not a draft that was there already.
   const atFirst = useRef(showsSend);
   if (atFirst.current !== showsSend) atFirst.current = null;
@@ -172,6 +172,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
           : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
               : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
+              : view.onlyShows ? null
               : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}

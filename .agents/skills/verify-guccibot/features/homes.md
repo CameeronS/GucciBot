@@ -15,6 +15,8 @@ Bots live on one computer, their home, and every other device shows the same one
 - `homes-only-there` says which computer to use for what can't be connected from a device: T3 Code, Gmail, Outlook and all of Notion. A folder is typed in place of picked.
 - `homes-account` signs in with a mailed code, lists the account's homes, asks one to join, signs out and deletes the account. Without a way to sign in, nothing mentions it.
 - `homes-asks` shows who wants to join over the chat and on every page of the settings, with the code to enter there, and turns down or blocks them.
+- `homes-only-shows` leaves out calls, dictation, and the settings for the hotkey, tray, launch at login, updates and microphone on a phone, and on a computer without a microphone that uses another home.
+- `homes-scan` has `Scan code` next to the field where the app has a camera, and joins with what it reads.
 - `homes-phone` fits all of it on 390 pixels, with everything to press 44 pixels tall.
 
 ## How to get to it (user POV)
@@ -28,7 +30,7 @@ Bots live on one computer, their home, and every other device shows the same one
 Preconditions:
 
 - `H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"`. On Windows, start it with `node`.
-- Launch with `--scenario first-start`, `offered`, `devices`, `home-devices`, `home-plugins`, `elsewhere`, `away`, `phone-start`, `phone`, `account-start` or `account`.
+- Launch with `--scenario first-start`, `offered`, `devices`, `home-devices`, `home-plugins`, `elsewhere`, `away`, `no-microphone`, `phone-start`, `phone`, `account-start` or `account`.
 - `doctor --run-id "$RUN_ID"` exits `0`.
 
 - **Join at the first start (`first-start`).** Run `"$H" click --run-id "$RUN_ID" --role button --name "On another computer of mine"`, `"$H" fill --run-id "$RUN_ID" --selector '[name="joinCode"]' --value "7kq4m2xp"` and `"$H" click --run-id "$RUN_ID" --role button --name "Connect"`. After about two seconds Chef's chat of `Cameron’s MacBook` shows. `state` has `homes.current: "studio"`.
@@ -40,6 +42,8 @@ Preconditions:
 - **Lose the home (`elsewhere`).** Run `"$H" home --run-id "$RUN_ID" --is offline` and `"$H" wait --run-id "$RUN_ID" --ms 2300`. The line shows over the chat. Fill `--role textbox --name "Message"` and click `Send Message`: it says `Sends when Cameron’s MacBook is back.` Run `"$H" home --run-id "$RUN_ID" --is connected`. The message and its answer are in the chat.
 - **Have something fail (`elsewhere`).** Run `"$H" home --run-id "$RUN_ID" --is fails`. Whatever you do next says `Can’t reach Cameron’s MacBook now, so nothing was changed.` right there: over the message box after `Send Message`, under the field after adding a rule, in the card of a setting. What you typed is still there, and a switch goes back. After `--is connected` the same works.
 - **See what only works there (`home-plugins`).** `Connect T3 Code`, `Connect Gmail` and `Connect Outlook` are off, with `You can only connect Gmail on Cameron’s MacBook, where your bots live.` on the card. `Connect Notion` works for selected pages, and `Whole Notion` is off with the same words.
+- **Only show the bots (`phone`, `no-microphone`).** The message box has no microphone or call button, and App settings begins with `Speech`.
+- **Scan a code (`phone-start`).** Click `Scan code`. It joins at once. After `next --ends close` nothing happens, and after `next --ends refuse` it says that it isn't a code.
 - **Be refused.** Run `"$H" home --run-id "$RUN_ID" --is refused --why "This device was removed there." --fix join`. The line has `Join again…`, which opens Devices.
 - **Sign in (`account-start`).** Click `Sign in`, run `"$H" fill --run-id "$RUN_ID" --selector '[name="email"]' --value "cameron@example.com"`, click `Send code`, fill `[name="mailCode"]` with `123456` and click `Sign in`. `Your computers` lists two. Any other code says it's wrong.
 - **Ask to join.** Click `Ask to join Cameron’s MacBook`. About a second later it says that a code shows there. Fill `[name="joinCode"]` with `7kq4m2xp` and click `Connect`.

@@ -160,8 +160,14 @@ const SCENARIOS = {
     width: 900,
     height: 700,
   },
+  "no-microphone": {
+    description: "A computer without a microphone that uses the bots on Cameron’s MacBook. It only shows them.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
   "phone-start": {
-    description: "A phone that hasn't joined a home yet.",
+    description: "A phone that hasn't joined a home yet. `Scan code` reads one, or nothing after `next --ends close`.",
     page: "main",
     width: 390,
     height: 844,
@@ -240,7 +246,7 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   decline  The user says no in the browser
   refuse   The other side says no
   hold     It keeps waiting until it's cancelled in the UI
-  close    The user closes the choice of a file (Gmail only)
+  close    The user closes the choice of a file or the camera (Gmail and Scan code)
   work     Forget what was chosen before`,
   home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|fails|arrive|knock|offer> [--why <text>] [--fix <join|updateHere|updateHome>] [--link <guccibot://join/…>]
 Changes what the app says about the home in use. With \`fails\` it stays connected, but whatever the user does fails with --why, until \`connected\`. \`arrive\` has another device use the code that shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
@@ -482,7 +488,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     linksByBot: {},
     notion: plugins.notion,
     elevenlabs: plugins.elevenlabs,
-    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", "home-devices": "elsewhere", "home-plugins": "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
+    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", "home-devices": "elsewhere", "home-plugins": "elsewhere", "no-microphone": "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
     // What each home shows, and whether the one in use has shown anything yet.
     views: { full },
     isWaiting: scenario === "phone-start",
@@ -894,6 +900,8 @@ async function runDaemon(flags) {
   const state = createInitialState(seedPath, scenario, runnerOverride);
   if (scenario === "offered") state.homes.offered = offeredLink;
   if (scenario === "phone") state.homes.here = null;
+  if (scenario === "no-microphone") Object.assign(state.view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
+  state.homes.canScan = ["phone", "phone-start"].includes(scenario);
   if (scenario === "away") Object.assign(state.homes.list[0], { standing: { is: "offline", since: new Date(Date.now() - 600_000).toISOString() }, invite: null, devices: null });
   // Only a phone has a home from the start whose view isn't the seed's own.
   if (state.homes.current !== "this") state.views.at = state.homes.current;

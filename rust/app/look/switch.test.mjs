@@ -62,10 +62,11 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, standing }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, canScan, isDeaf, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = homes === "phone";
+  if (isDeaf) Object.assign(view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
   if (isFirst) views.full = devices.firstStart(view);
   if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
   if (cards) {
@@ -79,6 +80,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
     if (isPhone) state.homes.here = null;
+    state.homes.canScan = !!canScan;
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
     if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
@@ -99,6 +101,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   window.__TAURI__ = {
     core: { convertFileSrc: (path) => path, async invoke(command, args) {
       if (command === "view") return structuredClone(shown());
+      if (command === "update_state") return { stage: "idle" };
       if (command === "act") {
         calls.push(args.act);
         if (state.breaks) throw state.breaks;
@@ -106,7 +109,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
         return tell("view", shown());
       }
       if (state.breaks && ["pick_icon", "pick_images", "usage"].includes(command)) throw state.breaks;
-      if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
+      if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections"].includes(command)) calls.push({ ask: command, ...args });
       try {
         return structuredClone(await app.commands[command]?.(args) ?? null);
       } finally {
@@ -121,7 +124,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
  * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
- * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
+ * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -182,6 +185,7 @@ function walk(steps) {
         .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
         .filter((it) => [it, it.closest("label, .box") ?? it].every((area) => area.getBoundingClientRect().height < 43.5 || area.getBoundingClientRect().width < 43.5))
         .map((it) => `${words(it) || it.name} ${Math.round(it.getBoundingClientRect().width)}×${Math.round(it.getBoundingClientRect().height)}`) };
+      else if (step.labels) kept[step.labels] = [...document.querySelectorAll("button, input, h3, .row, .hint")].filter((it) => it.checkVisibility()).map((it) => `${words(it)} ${it.innerText}`).join(" | ").replace(/\s+/g, " ");
       else if (step.write) {
         const field = document.querySelector('[aria-label="Message"]');
         field.focus();
@@ -1937,6 +1941,39 @@ test("a phone starts with the code, and everything on it can be touched", { skip
 });
 
 // Signing in is optional, and only there with a server that can send mail.
+
+test("a phone, and a computer without a microphone that uses another home, only show the bots", { skip }, async () => {
+  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|at login|system tray|for updates|Up to date|Hold Ctrl/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
+  for (const [more, only] of [[{ homes: "elsewhere", isPhone: true }, true], [{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
+    for (const width of [390, 900]) {
+      const it = await visit(steps, { page: null, width, ...more }), name = JSON.stringify([more, width]);
+      if (!only) {
+        assert.match(it.chat, /Start Hands-free|Microphone Settings/, name);
+        assert.match(it.settings, /Voice input.*at login.*system tray/, name);
+        if (width === 900) assert.match(it.chat, /Check for updates/, name);
+        continue;
+      }
+      assert.doesNotMatch(it.chat, talks, name);
+      assert.match(it.chat, /Send Message/, name);
+      assert.doesNotMatch(it.settings, talks, name);
+      assert.match(it.settings, /Speech.*Appearance/, name);
+    }
+  }
+  const why = "GucciBot there is newer.", phone = await visit([{ see: why }, { read: "line" }], { page: null, homes: "elsewhere", isPhone: true, standing: { is: "refused", why, fix: "updateHere" }, width: 390 });
+  assert.doesNotMatch(phone.line.text, /Check for updates/);
+});
+
+test("a code is scanned where there's a camera, and joins at once", { skip }, async () => {
+  const link = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+  const it = await visit([{ see: "Connect to your bots" }, { fingers: "start" }, { ends: "close" }, "Scan code", { read: "closed" }, { ends: "refuse" }, "Scan code", { read: "wrong" }, "Scan code", { see: "The soup is on" }],
+    { page: null, homes: "phone", canScan: true, width: 390 });
+  assert.deepEqual(it.start, { width: 390, small: [] });
+  assert.equal(it.closed.fields.joinCode, "");
+  assert.match(it.wrong.text, /That isn’t a code/);
+  assert.deepEqual(asked(it), ["scan_code", "scan_code", "scan_code", ["join_home", { code: link }], ["use_home", { id: "studio" }]]);
+  const without = await visit([{ see: "Connect to your bots" }, { read: "start" }], { page: null, homes: "phone", width: 390 });
+  assert.doesNotMatch(without.start.text, /Scan code/);
+});
 
 test("signing in at the first start shows the user's computers, and one of them can be asked for a code", { skip }, async () => {
   const it = await visit([{ read: "where" }, "Sign in", { read: "email" }, { type: ["email", "nobody"] }, "Send code", { read: "noAddress" }, { type: ["email", " ada@example.com "] }, "Send code", { read: "sent" },

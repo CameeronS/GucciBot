@@ -208,6 +208,7 @@ and answers the command `homes` with the same:
   },
   "joining": null,               // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
   "offered": null,               // a "guccibot://join/…" link that something outside GucciBot opened
+  "canScan": false,              // whether this device has a camera for `scan_code`
   "account": null,               // see below
   "asks": []                     // who wants to join the home in use, or this computer:
              // { "id": "…", "home": "this", "name": "…", "platform": "ios", "at": "…", "code": "R8TW-3HNC", "until": "…" }
@@ -228,7 +229,7 @@ null                                                      // no way to sign in: 
 ```
 
 Commands: `homes`, `invite_device`, `cancel_invite`, `join_home { code }`, `use_home { id }`, `forget_home { id }`,
-`rename_here { name }`, `remove_device { id }`, `share_here { on }`.
+`rename_here { name }`, `remove_device { id }`, `share_here { on }`, `scan_code`.
 
 For the account: `send_code { email }`, `enter_code { code }`, `cancel_sign_in`, `sign_out`, `delete_account`,
 `end_sign_in { id }` (another device's), `add_home { id }`, `drop_home { id }`, `ask_home { id }`, `cancel_ask`. For who
@@ -237,6 +238,8 @@ asks: `turn_down { id }`, `block_ask { id }`.
 What the page counts on:
 
 - **No home of its own.** On a phone `here` is `null`. Then `current` is `null` until a home is joined.
+- **Only a window.** On a phone, and on a computer that uses another home while `hasMicrophone` is `false`, the page has no
+  call or dictation buttons, and no settings for the hotkey, the tray, launch at login, updates and the microphone.
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
 - **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
@@ -249,6 +252,9 @@ What the page counts on:
 - **`use_home { "id": "this" }`** goes back to this computer. Forgetting the current home does the same.
 - **`offered`** only fills the field for the code. Any website can open such a link, so joining with it is up to the user.
   It's `null` again at the next `join_home`.
+- **`scan_code`** opens the camera and answers with the text of the QR code, or `null` when the user closed it. The page only
+  offers it while `canScan` is `true`, and sends `join_home` right after, as the user chose that code. Without `canScan` the
+  page takes it as `false`.
 - **A home elsewhere.** `invite_device`, `cancel_invite` and `remove_device` take the `home` they're for, an id in `list`.
   Without it that's this computer, or the home in use where `here` is `null`.
 - **An invite** goes back to `null` when it was used, cancelled, tried too often or too old. The page sends `share_here`

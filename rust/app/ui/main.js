@@ -9,7 +9,7 @@ import { Face, nextAppearance, Portrait, useTint } from "./face.js";
 import { FirstStart, isFirstStart, NoHome } from "./first-start.js";
 import { ChatHistory } from "./history.js";
 import { Asks } from "./account.js";
-import { AwayLine, HomeButton, useAway, useOffered } from "./homes.js";
+import { AwayLine, forDevice, HomeButton, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
@@ -41,8 +41,8 @@ function looking(view) {
 const asleep = (view) => ({ ...view, isUsable: false, canDictate: false, canSteer: false, mood: "asleep",
   phase: ["thinking", "speaking"].includes(view.phase.is) ? { is: "ready" } : view.phase });
 
-function Main({ view: latest, open }) {
-  const homes = useHomes(), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
+function Main({ view: told, open }) {
+  const homes = useHomes(), latest = forDevice(told, homes), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
   const now = isAway ? asleep(latest) : latest, view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
   // Joining another home from there is still a part of it, although a home is known by then.
@@ -217,11 +217,11 @@ function Main({ view: latest, open }) {
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings}
         plugins=${active === "plugins"} onPlugins=${active === "plugins" ? closePanel : () => showPlugins()} onMake=${make} onPalette=${() => setPalette(true)}
-        onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /><${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
+        onSwitch=${showChat} onDelete=${setLeaving}>${!view.onlyShows && html`<${UpdateButton} sidebar />`}<${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
-      ${!showsSidebar && html`<${UpdateButton} />`}
+      ${!showsSidebar && !view.onlyShows && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />
@@ -320,7 +320,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
       ` : html`
           <button class="picker" ref=${picker} data-activity=${view.mood === "awake" && bot.activity === "round" ? "round" : null}
-            aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
+            aria-label=${["Switch bots", bot.name, !(view.onlyShows && isIdle) && view.status].filter(Boolean).join(", ")} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
             <${Face} bot=${bot} mood=${view.mood} size=${28} live />
             <span class=${`who ${isUnderName ? "fixed" : ""}`}>
               <strong><${Middle} text=${bot.name} shrinks /></strong>

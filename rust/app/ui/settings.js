@@ -48,7 +48,7 @@ const Section = ({ icon, children, ...more }) => html`
   </section>`;
 
 const sectionsOf = (page, view, homes) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
-  : ["mic", "voice", "bell", view.agents && "monitor", homes && "smartphone", "plug", "palette"].filter(Boolean);
+  : [!view.onlyShows && "mic", "voice", "bell", view.agents && "monitor", homes && "smartphone", "plug", "palette"].filter(Boolean);
 
 /** The section that's in view in `pane`, and a way to go to another one. */
 function useSections(pane, sections) {
@@ -156,7 +156,7 @@ const Segments = ({ label, options, value, onChange }) => html`
 
 const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
   <div class="settings-column">
-    <${Section} icon="mic">
+    ${!view.onlyShows && html`<${Section} icon="mic">
       ${view.hasMicrophone ? html`
         ${!isHandheld && html`<${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
           <${Recorder} keys=${view.shortcut} />
@@ -169,7 +169,7 @@ const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
       <${Segments} label="Reply after" options=${pauses} value=${view.pause} onChange=${(pause) => act("choosePause", { pause })} />
       ${isMac && view.isHandsFree && !view.isMuted && html`
         <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
-    </${Section}>
+    </${Section}>`}
     <${Section} icon="voice">
       <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
       <${LifelikeVoice} ...${plugins} />
@@ -239,7 +239,7 @@ function AppPreferences({ view, version }) {
       ${!isHandheld && html`<${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />`}
       ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}${isDevelopment && " (dev build)"}</span></${Row}>`}
       <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
-      ${!isHandheld && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
+      ${!isHandheld && !view.onlyShows && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
     </${Section}>`;
 }
 
