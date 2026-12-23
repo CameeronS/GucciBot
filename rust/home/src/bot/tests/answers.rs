@@ -39,23 +39,31 @@ fn blue() -> Option<Picked> {
     Some(Picked { options: vec![0], other: None })
 }
 
-impl World {
-    fn answers(&self) -> usize {
-        self.sent_to("main").iter().filter(|message| message.starts_with(ANSWER)).count()
-    }
-
+impl Device {
     /// The user picks Blue on GucciBot's card.
     async fn pick_blue(&self) {
         self.say("Ask me").await;
         self.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
         self.bot().answer_question("first".into(), blue()).await.unwrap();
     }
+}
 
-    /// GucciBot has the user's answer, and there's a thread it can watch.
-    async fn guccibot_thinks_about_the_answer() -> Self {
+impl World {
+    fn answers(&self) -> usize {
+        self.sent_to("main").iter().filter(|message| message.starts_with(ANSWER)).count()
+    }
+
+    /// There's a thread that GucciBot can watch.
+    async fn with_login_thread() -> Self {
         let world = kitchen(&[], thinking).await;
         world.threads.start("login", "Fix the login page", None);
         world.login(json!({"status": "running", "latestRunId": "1"}));
+        world
+    }
+
+    /// GucciBot has the user's answer.
+    async fn guccibot_thinks_about_the_answer() -> Self {
+        let world = Self::with_login_thread().await;
         world.pick_blue().await;
         world.until("the answer", || world.answers() == 1).await;
         world
@@ -243,4 +251,121 @@ async fn an_answer_in_a_new_conversation_does_not_wait_for_one_in_the_old() {
     let is_new = |(thread, message): &(String, String)| thread != "main" && message.starts_with(ANSWER);
     world.until("the next answer", || world.threads.sent.lock().unwrap().iter().any(is_new)).await;
     assert_eq!(world.answers(), 1);
+}
+
+// MARK: Two devices
+
+impl World {
+    /// GucciBot's chat is open here and on a phone, and it has the answer from the phone.
+    async fn guccibot_thinks_about_an_answer_from_the_phone() -> (Self, Device) {
+        let world = Self::with_login_thread().await;
+        let phone = world.phone_at("first").await;
+        phone.pick_blue().await;
+        world.until("the answer", || world.answers() == 1).await;
+        world.wait("thinking", |view| view.phase == Phase::Thinking).await;
+        (world, phone)
+    }
+
+    /// GucciBot heard the answer once and did once what it said. Both devices show its reply once.
+    async fn both_show_one_reply(&self, phone: &Device) {
+        self.guccibot_watches_the_thread().await;
+        for device in [&self.desk, phone] {
+            let view = device.wait("the end", |view| view.can_submit() && last(view) == "The login page is fixed.").await;
+            assert_eq!(texts(&view).iter().filter(|text| **text == "Blue it is.").count(), 1, "{:?}", texts(&view));
+        }
+        let news = self.sent_to("main").iter().filter(|message| message.starts_with(NEWS)).count();
+        assert_eq!((self.answers(), news), (1, 1));
+    }
+}
+
+#[tokio::test]
+async fn an_answer_goes_on_for_the_other_device_when_the_one_that_gave_it_leaves() {
+    for disconnects in [false, true] {
+        let (world, mut phone) = World::guccibot_thinks_about_an_answer_from_the_phone().await;
+        if disconnects {
+            phone.bot = None;
+        } else {
+            phone.go_to("z").await;
+        }
+        assert_eq!(world.now().await.phase, Phase::Thinking);
+        world.answer(replied);
+        world.wait("the reply", |view| texts(view).contains(&"Blue it is.")).await;
+        if disconnects {
+            world.sits_again(&mut phone, "phone");
+        } else {
+            phone.act(switch("first"));
+        }
+        world.both_show_one_reply(&phone).await;
+    }
+}
+
+#[tokio::test]
+async fn stop_on_one_device_does_not_lose_an_answer_from_the_other() {
+    let (world, phone) = World::guccibot_thinks_about_an_answer_from_the_phone().await;
+    world.act(Act::Stop);
+    for device in [&world.desk, &phone] {
+        device.wait("quiet", View::can_submit).await;
+    }
+    world.answer(replied);
+    world.both_show_one_reply(&phone).await;
+}
+
+/// Whether the one that gave the answer is still there or not.
+#[tokio::test]
+async fn a_device_that_opens_the_chat_before_the_reply_does_not_send_the_answer_again() {
+    for leaves in [false, true] {
+        let world = World::guccibot_thinks_about_the_answer().await;
+        let phone = world.phone_at("z").await;
+        if leaves {
+            world.go_to("w").await;
+        }
+        phone.act(switch("first"));
+        phone.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
+        world.answer(replied);
+        phone.wait("the reply", |view| texts(view).contains(&"Blue it is.")).await;
+        if leaves {
+            world.act(switch("first"));
+        }
+        world.both_show_one_reply(&phone).await;
+    }
+}
+
+#[tokio::test]
+async fn only_the_device_that_gave_an_answer_aloud_hears_the_reply() {
+    let world = voice::answered_in_a_call("Which color?").await;
+    let phone = world.other("phone");
+    phone.see("the chat", |view| view.phase == Phase::Thinking).await;
+    phone.act(Act::StartCall);
+    phone.see("the call", |view| view.is_hands_free).await;
+    world.answer(voice::green);
+    world.hears("Green it is.").await;
+    for device in [&world.desk, &phone] {
+        let view = device.see("listening", |view| view.phase == Phase::Listening).await;
+        assert_eq!(texts(&view).iter().filter(|text| **text == "Green it is.").count(), 1, "{:?}", texts(&view));
+    }
+    assert_eq!((world.answers(), world.times_heard("Green it is."), phone.pretend.heard()), (1, 1, vec![]));
+}
+
+/// The phone has seen the chat, but that's not where they talk.
+#[tokio::test]
+async fn a_reply_they_talk_over_comes_up_again_whatever_the_other_device_does() {
+    for leaves in [false, true] {
+        let world = voice::answered_in_a_call("Which color?").await;
+        let phone = world.other("phone");
+        phone.see("the chat", |view| view.phase == Phase::Thinking).await;
+        if leaves {
+            phone.act(switch("z"));
+            phone.see("Zebra", |view| name(view) == "Zebra").await;
+        }
+        world.pretend.say("One more thing.");
+        world.see("hearing them", |view| view.is_hearing_speech).await;
+        world.answer(voice::green);
+        // Time enough to bring it up while they still talk.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!((world.answers(), world.pretend.heard().contains(&"Green it is.".into())), (1, false));
+        world.pretend.quiet(5).await;
+        world.hears("Green it is.").await;
+        world.see("listening", |view| view.phase == Phase::Listening && !view.is_hearing_speech).await;
+        assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
+    }
 }

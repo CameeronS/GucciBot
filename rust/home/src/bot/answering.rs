@@ -961,14 +961,21 @@ impl Here {
                 state.news_for(bot).is_some(),
             )
         };
-        if can_retry {
-            self.asker(bot).retry();
+        let (here, start): (Here, fn(&Here)) = if can_retry {
+            (self.asker(bot), Here::retry)
         } else if has_answer {
-            self.asker(bot).pass_on_answer();
+            (self.asker(bot), Here::pass_on_answer)
         } else if has_news {
-            self.listener(bot).announce();
-        } else if !self.mention_news() {
-            self.send_next();
+            (self.listener(bot), Here::announce)
+        } else {
+            if !self.mention_news() {
+                self.send_next();
+            }
+            return;
+        };
+        // They may be talking on the device that hears it. That one goes on by itself once they're done.
+        if here.is(&self.seat) || here.is_quiet() {
+            start(&here);
         }
     }
 

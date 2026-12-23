@@ -1,6 +1,6 @@
 //! Two devices of one user with the same bots.
 
-use guccibot_core::question::Picked;
+use guccibot_core::{orders::ThreadRef, question::Picked, watcher::News};
 
 use super::*;
 use crate::view::Attention;
@@ -11,12 +11,20 @@ fn is_called(view: &View, expected: &str) -> bool {
     name(view) == expected && view.can_submit()
 }
 
+impl World {
+    /// A phone with this bot's chat open.
+    pub(super) async fn phone_at(&self, bot: &str) -> Device {
+        let phone = self.other("phone");
+        phone.act(switch(bot));
+        phone.wait("the phone", |view| view.roster.current().id == bot && view.can_submit()).await;
+        phone
+    }
+}
+
 /// The desk and a phone with the same chat open, or with this bot's.
 async fn with_phone(bot: &str, script: impl Fn(&str, &str) -> Reply + Send + 'static) -> (World, Device) {
     let world = World::start(script).await;
-    let phone = world.other("phone");
-    phone.act(switch(bot));
-    phone.wait("the phone", |view| view.roster.current().id == bot && view.can_submit()).await;
+    let phone = world.phone_at(bot).await;
     (world, phone)
 }
 
@@ -645,6 +653,26 @@ async fn news_is_told_once_and_said_only_where_they_talk_with_its_bot() {
     assert_eq!((world.pretend.heard().len(), phone.pretend.heard()), (0, vec!["Dashboard is done.".into()]));
     let news = world.sent_to("main").into_iter().filter(|message| message.starts_with("[News from a thread]"));
     assert_eq!(news.count(), 1);
+}
+
+/// The phone is quiet, but that's not where they'd hear it.
+#[tokio::test]
+async fn news_waits_while_they_talk_to_its_bot_on_one_device() {
+    let (world, _phone) = with_phone("first", voice::with_news).await;
+    world.call().await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.bot().run(|bots| {
+        let (thread, name) = (ThreadRef { id: "dash".into(), environment: None }, "Dashboard".into());
+        let (status, text) = ("completed".into(), "The dark theme is in.".into());
+        let news = News { owner: Some("first".into()), thread, name, needs_answer: false, status, text };
+        bots.change().news.add(news);
+        bots.pass_on_news();
+        bots.speak_up_when_quiet();
+    });
+    assert_eq!(world.now().await.phase, Phase::Listening);
+    world.pretend.quiet(5).await;
+    world.hears("Dashboard is done.").await;
 }
 
 #[tokio::test]

@@ -37,6 +37,9 @@ This page is what the parts agree on. Change it in the same pull request as the 
 - A question, approval or secret is answered once. The first answer wins, and the card goes away on every device.
 - A bot's news is seen once any device shows its chat while the user looks at it.
 - A reply is only spoken on the device it was asked from. News is spoken in the calls with its bot.
+- What a bot has yet to hear, such as the user's answer on a card, reaches it once, however many devices have its chat
+  open and also once none has. If the user talks over the reply before it makes a sound, it comes up again on that
+  device, but never while they still talk there.
 - What a bot asks a yes for, such as a new rule or deleting a bot, is asked per bot. So two devices with two bots can
   each have such a question open.
 - Stop, Steer and the queue work on the bot's turn, from any device with its chat open. Hanging up, muting, dictating and

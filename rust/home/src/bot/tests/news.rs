@@ -18,13 +18,15 @@ fn script(thread: &str, message: &str) -> Reply {
     })
 }
 
-impl World {
+impl Device {
     pub(super) async fn go_to(&self, id: &str) -> View {
         self.act(switch(id));
         let is_there = |view: &View| view.roster.current().id == id && view.can_submit();
         self.wait(&format!("{id}'s chat"), is_there).await
     }
+}
 
+impl World {
     pub(super) fn login(&self, what: Value) {
         let mut started = self.threads.started.lock().unwrap();
         let thread = started.iter_mut().find(|it| it["threadId"] == "login").unwrap();

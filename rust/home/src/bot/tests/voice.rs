@@ -1171,7 +1171,7 @@ async fn a_spoken_choice_answers_the_question_read_aloud() {
 }
 
 /// GucciBot asks this in a call and has heard the answer, but hasn't replied yet.
-async fn answered_in_a_call(question: &'static str) -> World {
+pub(super) async fn answered_in_a_call(question: &'static str) -> World {
     let world = World::start(move |_, message| match message {
         _ if message.starts_with("[The user's answer]") => running(""),
         _ if message.starts_with("Ask me") => (format!("(ask {question} | Blue | Green)"), "completed"),
@@ -1188,7 +1188,7 @@ async fn answered_in_a_call(question: &'static str) -> World {
     world
 }
 
-fn green(_: &str, message: &str) -> Reply {
+pub(super) fn green(_: &str, message: &str) -> Reply {
     done(if message.starts_with("[The user's answer]") { "Green it is." } else { "Okay." })
 }
 
