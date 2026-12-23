@@ -27,7 +27,7 @@ describe("an account", { concurrency: true }, () => {
     assert.deepEqual(says(await enter(url, request, code)), [410, "codeOver"]);
     const me = await call(url, "GET", "/me", { token });
     assert.deepEqual([me.email, me.device, me.homes], ["ada@example.com", device, []]);
-    assert.deepEqual(me.devices.map(({ id, name, platform }) => [id, name, platform]), [[device, "Test phone", "ios"]]);
+    assert.deepEqual(me.devices.map(({ id, name, platform }) => [id, name, platform]), [[device, "Test PC", "windows"]]);
   });
 
   it("takes a code once, also when it's entered twice at the same moment", async () => {
@@ -125,7 +125,7 @@ describe("an account", { concurrency: true }, () => {
     assert.equal(early.isOn, false);
     const line = hear(url, home.token);
     const { asks } = await line.next();
-    assert.deepEqual(asks.map(({ id, device, name, platform }) => ({ id, device, name, platform })), [{ id: early.id, device, name: "Test phone", platform: "ios" }]);
+    assert.deepEqual(asks.map(({ id, device, name, platform }) => ({ id, device, name, platform })), [{ id: early.id, device, name: "Test PC", platform: "windows" }]);
     assert.equal((await call(url, "POST", "/asks", { token, body: { home: home.id } })).id, early.id, "asking twice is asking once");
     const state = () => call(url, "GET", `/asks/${early.id}`, { token });
     assert.deepEqual([(await state()).is, (await state()).isOn], ["waiting", true]);

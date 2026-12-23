@@ -41,12 +41,21 @@ pub fn update_home(home: &str) -> String {
 /// The words of guccibot-link, without those that only its makers know.
 pub fn why(error: &Error) -> String {
     match error {
-        Error::NoRelay => {
-            "A typed code only works on some networks so far. Scan the picture next to it on the same network instead.".into()
-        }
+        Error::NoRelay => "A typed code only works on some networks so far.".into(),
         Error::NotARelay => "That code can’t be used here. Get a new one.".into(),
         Error::RelayUnreachable => "Couldn’t reach the internet. Check your connection.".into(),
         Error::NotSaved(why) => format!("Couldn’t save that: {why}"),
         other => other.to_string(),
+    }
+}
+
+/// Why joining failed. The link has the home's address, so it also works where the other computer can't be found by its code.
+pub fn why_not_joined(error: &Error, is_typed: bool) -> String {
+    let why = why(error);
+    match error {
+        Error::NoRelay | Error::RelayUnreachable | Error::NoSuchCode if is_typed => {
+            format!("{why} If both computers are on the same network, copy the link there and paste it here instead.")
+        }
+        _ => why,
     }
 }

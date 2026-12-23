@@ -62,10 +62,10 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, canScan, isDeaf, standing }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isDeaf, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
-  let isWaiting = homes === "phone";
+  let isWaiting = false;
   if (isDeaf) Object.assign(view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
   if (isFirst) views.full = devices.firstStart(view);
   if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
@@ -79,8 +79,6 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
-    if (isPhone) state.homes.here = null;
-    state.homes.canScan = !!canScan;
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
     if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
@@ -124,7 +122,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
  * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
- * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
+ * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -180,11 +178,6 @@ function walk(steps) {
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
       else if (step.offer) state.others.offer(step.offer);
-      // What a finger can't hit well: less than 44 pixels, also with the label or menu around it.
-      else if (step.fingers) kept[step.fingers] = { width: innerWidth, small: [...top().querySelectorAll("button, input, select, summary")]
-        .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
-        .filter((it) => [it, it.closest("label, .box") ?? it].every((area) => area.getBoundingClientRect().height < 43.5 || area.getBoundingClientRect().width < 43.5))
-        .map((it) => `${words(it) || it.name} ${Math.round(it.getBoundingClientRect().width)}×${Math.round(it.getBoundingClientRect().height)}`) };
       else if (step.labels) kept[step.labels] = [...document.querySelectorAll("button, input, h3, .row, .hint")].filter((it) => it.checkVisibility()).map((it) => `${words(it)} ${it.innerText}`).join(" | ").replace(/\s+/g, " ");
       else if (step.write) {
         const field = document.querySelector('[aria-label="Message"]');
@@ -1770,13 +1763,14 @@ test("Devices opens from App settings, renames and shares this computer, and goe
 });
 
 test("a device is added with a code that's read out in groups, can be cancelled, and says who came", { skip }, async () => {
-  const it = await visit(["Add a device", { see: "Good for" }, { read: "code" }, "Cancel", { read: "cancelled" }, "Add a device", { see: "Good for" }, { arrive: true }, { see: "was added" }, { read: "added" }],
+  const it = await visit(["Add a device", { see: "Good for" }, { read: "code" }, "Copy link", { read: "copied" }, "Cancel", { read: "cancelled" }, "Add a device", { see: "Good for" }, { arrive: true }, { see: "was added" }, { read: "added" }],
     { page: "devices", homes: "alone", width: 400 });
   assert.equal(it.code.focus, "Code: 7 K Q 4, M 2 X P");
-  assert.match(it.code.text, /7KQ4 M2XP Good for (5:00|4:5\d)/);
+  assert.match(it.code.text, /7KQ4 M2XP Or copy the link and paste it on the other computer\. .*Good for (5:00|4:5\d) Copy link Cancel/);
+  assert.match(it.copied.text, /Copied/);
   assert.doesNotMatch(it.cancelled.text, /Good for|ran out|was added/);
-  assert.match(it.added.text, /Kitchen iPad iPhone or iPad · On now.*Kitchen iPad was added\./);
-  assert.deepEqual(asked(it), [["share_here", { on: true }], "invite_device", "cancel_invite", "invite_device"]);
+  assert.match(it.added.text, /Kitchen laptop Mac · On now.*Kitchen laptop was added\./);
+  assert.deepEqual(asked(it), [["share_here", { on: true }], "invite_device", ["copy", { text: "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711" }], "cancel_invite", "invite_device"]);
 });
 
 test("a code from outside opens the right page and fills in the field, and only the user's own press joins", { skip }, async () => {
@@ -1799,39 +1793,35 @@ test("a code from outside opens the right page and fills in the field, and only 
   assert.equal(chat.closed.focus, "Message", "the page doesn't come back");
   assert.deepEqual(asked(chat), []);
 
-  const phone = await visit([{ see: "Your computers" }, { offer: link }, { see: "Connect to your bots" }, { read: "filled" }], { page: null, homes: "phone", account: "in", width: 390 });
-  assert.equal(phone.filled.fields.joinCode, link);
+  const signedIn = await visit([{ see: "Your computers" }, { offer: link }, { see: "Connect to your bots" }, { read: "filled" }], { page: null, homes: "alone", account: "in", isFirst: true, width: 400 });
+  assert.equal(signedIn.filled.fields.joinCode, link);
 });
 
 test("removing a device and forgetting a home ask first, and say what it means", { skip }, async () => {
-  const it = await visit([{ read: "all" }, "Remove Cameron’s iPhone", { read: "remove" }, "Cancel", "Remove Cameron’s iPhone", "Remove", { read: "removed" },
+  const it = await visit([{ read: "all" }, "Remove Cameron’s laptop", { read: "remove" }, "Cancel", "Remove Cameron’s laptop", "Remove", { read: "removed" },
     "Forget my-vm", { read: "forget" }, "Forget", { read: "forgotten" }], { page: "devices", homes: "devices" });
-  assert.match(it.all.text, /Cameron’s iPhone iPhone or iPad · On now.*Old tablet Android · Last seen on/);
+  assert.match(it.all.text, /Cameron’s laptop Windows PC · On now.*Old laptop Device · Last seen on/);
   assert.match(it.all.text, /Cameron’s MacBook Connected on your network.*my-vm Connected over the internet/);
   assert.match(it.remove.text, /It can’t see or use the bots on this computer any more\. Your bots and chats stay\./);
   assert.equal(it.remove.focus, "Cancel");
-  assert.doesNotMatch(it.removed.text, /Cameron’s iPhone/);
+  assert.doesNotMatch(it.removed.text, /Cameron’s laptop/);
   assert.match(it.forget.text, /This device stops showing the bots and chats on my-vm\. They stay there, and keep working\./);
   assert.doesNotMatch(it.forgotten.text, /my-vm/);
-  assert.deepEqual(asked(it), [["remove_device", { id: "phone" }], ["forget_home", { id: "server" }]]);
+  assert.deepEqual(asked(it), [["remove_device", { id: "laptop" }], ["forget_home", { id: "server" }]]);
   assert.notEqual(it.focus, "nowhere");
 });
 
 test("a device that uses another home adds and removes the devices of that home, apart from this computer's", { skip }, async () => {
-  const it = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { read: "code" }, { arrive: true }, { see: "was added" }, { read: "added" }, "Remove Kitchen iPad", { read: "remove" }, "Remove", { read: "removed" },
+  const it = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { read: "code" }, { arrive: true }, { see: "was added" }, { read: "added" }, "Remove Kitchen laptop", { read: "remove" }, "Remove", { read: "removed" },
     "Add a device", { see: "Good for" }, "Cancel", { standing: away }, { read: "away" }], { page: "devices", homes: "elsewhere", width: 400 });
-  assert.match(it.all.text, /Devices that joined Cameron’s MacBook Cameron’s PC .*Cameron’s iPhone .*to use the bots on Cameron’s MacBook.*This computer Name on.*Devices that joined this computer No other device yet/);
-  assert.match(it.code.text, /7KQ4 M2XP Good for/);
-  assert.match(it.added.text, /Kitchen iPad was added\..*Devices that joined this computer No other device yet/);
+  assert.match(it.all.text, /Devices that joined Cameron’s MacBook Cameron’s PC .*Cameron’s laptop .*to use the bots on Cameron’s MacBook.*This computer Name on.*Devices that joined this computer No other device yet/);
+  assert.match(it.code.text, /7KQ4 M2XP Or copy the link .*Good for/);
+  assert.match(it.added.text, /Kitchen laptop was added\..*Devices that joined this computer No other device yet/);
   assert.match(it.remove.text, /can’t see or use the bots on Cameron’s MacBook any more/);
-  assert.doesNotMatch(it.removed.text, /Kitchen iPad iPhone/);
+  assert.doesNotMatch(it.removed.text, /Kitchen laptop Mac/);
   assert.match(it.away.text, /Devices that joined Cameron’s MacBook They show here, and you can add one, once Cameron’s MacBook can be reached\./);
-  assert.deepEqual(asked(it), [["invite_device", { home: "studio" }], ["remove_device", { id: "ipad", home: "studio" }], ["invite_device", { home: "studio" }], ["cancel_invite", { home: "studio" }]]);
+  assert.deepEqual(asked(it), [["invite_device", { home: "studio" }], ["remove_device", { id: "kitchen", home: "studio" }], ["invite_device", { home: "studio" }], ["cancel_invite", { home: "studio" }]]);
 
-  const phone = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { fingers: "code" }], { page: "devices", homes: "elsewhere", isPhone: true, width: 390 });
-  assert.doesNotMatch(phone.all.text, /this computer/i, "a phone has no bots of its own");
-  assert.deepEqual(phone.code, { width: 390, small: [] });
-  assert.deepEqual(asked(phone), [["invite_device", { home: "studio" }]]);
   await visit([{ see: "Computer-in" }, "Add a device", { see: "Good for" }], { page: "devices", homes: "elsewhere", longNames: true, width: 400 });
 });
 
@@ -1933,49 +1923,27 @@ test("what only the home's own computer can connect says so before it's pressed,
   await visit([{ see: "Computer-in" }], { ...open, longNames: true });
 });
 
-test("a phone starts with the code, and everything on it can be touched", { skip }, async () => {
-  const it = await visit([{ see: "Connect to your bots" }, { fingers: "join" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { fingers: "chat" }, "Show bots", { fingers: "bots" }, "Potato",
-    "Settings", { fingers: "settings" }, "Open Devices", { fingers: "devices" }, { read: "page" }, "Close Devices", "Bot settings", { fingers: "profile" }, "Rules", { fingers: "rules" }], { page: null, homes: "phone", width: 390 });
-  for (const name of ["join", "chat", "bots", "settings", "devices", "profile", "rules"]) assert.deepEqual(it[name], { width: 390, small: [] }, name);
-  assert.doesNotMatch(it.page.text, /This computer/, "a phone has no bots of its own");
-});
-
-// Signing in is optional, and only there with a server that can send mail.
-
-test("a phone, and a computer without a microphone that uses another home, only show the bots", { skip }, async () => {
-  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|Hold Ctrl/, computers = /at login|system tray|for updates|Up to date/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
-  for (const [more, only] of [[{ homes: "elsewhere", isPhone: true }, true], [{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
-    for (const width of [390, 900]) {
+test("a computer without a microphone that uses another home only shows the bots", { skip }, async () => {
+  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|Hold Ctrl/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
+  for (const [more, only] of [[{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
+    for (const width of [400, 900]) {
       const it = await visit(steps, { page: null, width, ...more }), name = JSON.stringify([more, width]);
+      assert.match(it.settings, /at login.*system tray/, name);
+      if (width === 900) assert.match(it.chat, /Check for updates/, name);
       if (!only) {
         assert.match(it.chat, /Start Hands-free|Microphone Settings/, name);
-        assert.match(it.settings, /Voice input.*at login.*system tray/, name);
-        if (width === 900) assert.match(it.chat, /Check for updates/, name);
+        assert.match(it.settings, /Voice input/, name);
         continue;
       }
       assert.doesNotMatch(it.chat, talks, name);
       assert.match(it.chat, /Send Message/, name);
       assert.doesNotMatch(it.settings, talks, name);
       assert.match(it.settings, /Speech.*Appearance/, name);
-      if (more.isPhone) for (const seen of [it.chat, it.settings]) assert.doesNotMatch(seen, computers, name);
-      else assert.match(it.settings, /at login.*system tray/, name);
     }
   }
-  const why = "GucciBot there is newer.", phone = await visit([{ see: why }, { read: "line" }], { page: null, homes: "elsewhere", isPhone: true, standing: { is: "refused", why, fix: "updateHere" }, width: 390 });
-  assert.doesNotMatch(phone.line.text, /Check for updates/);
 });
 
-test("a code is scanned where there's a camera, and joins at once", { skip }, async () => {
-  const link = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
-  const it = await visit([{ see: "Connect to your bots" }, { fingers: "start" }, { ends: "close" }, "Scan code", { read: "closed" }, { ends: "refuse" }, "Scan code", { read: "wrong" }, "Scan code", { see: "The soup is on" }],
-    { page: null, homes: "phone", canScan: true, width: 390 });
-  assert.deepEqual(it.start, { width: 390, small: [] });
-  assert.equal(it.closed.fields.joinCode, "");
-  assert.match(it.wrong.text, /That isn’t a code/);
-  assert.deepEqual(asked(it), ["scan_code", "scan_code", "scan_code", ["join_home", { code: link }], ["use_home", { id: "studio" }]]);
-  const without = await visit([{ see: "Connect to your bots" }, { read: "start" }], { page: null, homes: "phone", width: 390 });
-  assert.doesNotMatch(without.start.text, /Scan code/);
-});
+// Signing in is optional, and only there with a server that can send mail.
 
 test("signing in at the first start shows the user's computers, and one of them can be asked for a code", { skip }, async () => {
   const it = await visit([{ read: "where" }, "Sign in", { read: "email" }, { type: ["email", "nobody"] }, "Send code", { read: "noAddress" }, { type: ["email", " ada@example.com "] }, "Send code", { read: "sent" },
@@ -2008,18 +1976,17 @@ test("a home that turns it down or is off says so", { skip }, async () => {
 
 test("without a way to sign in, nothing mentions it", { skip }, async () => {
   const first = await visit([{ read: "where" }], { page: null, homes: "alone", isFirst: true }), page = await visit([{ read: "devices" }], { page: "devices", homes: "devices" });
-  const phone = await visit([{ see: "Connect to your bots" }, { read: "start" }], { page: null, homes: "phone", width: 390 });
-  for (const text of [first.where.text, page.devices.text, phone.start.text]) assert.doesNotMatch(text, /account|sign in/i);
+  for (const text of [first.where.text, page.devices.text]) assert.doesNotMatch(text, /account|sign in/i);
 });
 
 test("the account on the Devices page adds this computer, ends sign-ins, and is deleted after asking", { skip }, async () => {
-  const it = await visit([{ read: "account" }, "Add this computer to your account", { read: "added" }, "Sign out Cameron’s iPhone", { read: "ended" }, "Take my-vm off your account", { read: "takeOff" }, "Take off", { read: "off" },
+  const it = await visit([{ read: "account" }, "Add this computer to your account", { read: "added" }, "Sign out Cameron’s laptop", { read: "ended" }, "Take my-vm off your account", { read: "takeOff" }, "Take off", { read: "off" },
     "Delete account…", { read: "delete" }, "Delete", { read: "deleted" }, "Sign in", { read: "form" }], { page: "devices", homes: "alone", account: "in" });
   assert.match(it.account.text, /cameron@example\.com A new device finds the computers below.*To join one it still needs a code\./);
   assert.match(it.added.text, /Cameron’s PC This computer/);
   assert.doesNotMatch(it.added.text, /Add this computer/);
-  assert.match(it.account.text, /Cameron’s iPhone Signed in · Last used/);
-  assert.doesNotMatch(it.ended.text, /Cameron’s iPhone Signed in/);
+  assert.match(it.account.text, /Cameron’s laptop Signed in · Last used/);
+  assert.doesNotMatch(it.ended.text, /Cameron’s laptop Signed in/);
   assert.match(it.takeOff.text, /Devices that joined it stay joined\./);
   assert.doesNotMatch(it.off.text, /my-vm/);
   assert.match(it.delete.text, /every device is signed out\. Your bots and chats stay/);
@@ -2030,10 +1997,10 @@ test("the account on the Devices page adds this computer, ends sign-ins, and is 
 });
 
 test("who wants to join shows over the chat and in Devices with a code, and can be turned down or blocked", { skip }, async () => {
-  const steps = [{ knock: true }, { read: "early" }, { see: "Good for" }, { read: "ask" }, "Turn down", { read: "down" }, { knock: true }, { see: "Good for" }, "Block Cameron’s new iPhone", { read: "block" }, "Block", { read: "blocked" }];
+  const steps = [{ knock: true }, { read: "early" }, { see: "Good for" }, { read: "ask" }, "Turn down", { read: "down" }, { knock: true }, { see: "Good for" }, "Block Cameron’s new laptop", { read: "block" }, "Block", { read: "blocked" }];
   for (const [page, homes, place] of [[null, "devices", "this computer"], [null, "elsewhere", "Cameron’s MacBook"], ["devices", "devices", "this computer"]]) {
     const it = await visit(steps, { page, homes, account: "in", width: 400 });
-    assert.ok(it.early.text.includes(`Cameron’s new iPhone wants to join ${place}`), it.early.text);
+    assert.ok(it.early.text.includes(`Cameron’s new laptop wants to join ${place}`), it.early.text);
     assert.match(it.early.text, /Getting a code…/);
     assert.match(it.ask.text, /enter this code there\. Don’t give it to anyone else\. R8TW 3HNC Good for (5:00|4:5\d)/);
     assert.doesNotMatch(it.down.text, /wants to join/);
@@ -2043,14 +2010,12 @@ test("who wants to join shows over the chat and in Devices with a code, and can 
   }
 });
 
-test("signing in on a phone can be touched, and goes on where it was", { skip }, async () => {
-  const it = await visit(["Sign in", { fingers: "email" }, { type: ["email", "ada@example.com"] }, "Send code", { fingers: "code" }, "start again", { type: ["email", "ada@example.com"] }, "Send code", { type: ["mailCode", "123456"] }, "Sign in", { fingers: "homes" },
-    "Ask to join Cameron’s MacBook", { see: "shows a code now" }, { fingers: "asked" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { knock: true }, { see: "Good for" }, { fingers: "ask" }, "Settings", "Open Devices", { fingers: "devices" }],
-    { page: null, homes: "phone", account: "out", width: 390 });
-  for (const name of ["email", "code", "homes", "asked", "ask", "devices"]) assert.deepEqual(it[name], { width: 390, small: [] }, name);
-  const { start } = await visit([{ see: "Your computers" }, { read: "start" }, "Back", { see: "Connect to your bots" }, "Show your computers", { see: "Your computers" }], { page: null, homes: "phone", account: "in", width: 390 });
+test("someone who began to sign in at the first start goes on where they were", { skip }, async () => {
+  const it = await visit(["Sign in", { type: ["email", "ada@example.com"] }, "Send code", "start again", { read: "again" }], { page: null, homes: "alone", account: "out", isFirst: true, width: 400 });
+  assert.equal(it.again.focus, "email");
+  const { start } = await visit([{ see: "Your computers" }, { read: "start" }, "Back", { see: "Where should your bots live?" }, "Show your computers", { see: "Your computers" }], { page: null, homes: "alone", account: "in", isFirst: true, width: 400 });
   assert.match(start.text, /Ask one to join it/);
-  const empty = await visit([{ see: "No computers yet" }, { read: "empty" }], { page: null, homes: "phone", account: "empty", width: 390 });
+  const empty = await visit([{ see: "No computers yet" }, { read: "empty" }], { page: null, homes: "alone", account: "empty", isFirst: true, width: 400 });
   assert.match(empty.empty.text, /sign in under Account and add it/);
 });
 

@@ -32,7 +32,7 @@ pub trait Devices: Send + Sync {
 pub struct Invite {
     /// Such as 7KQ4-M2XP.
     pub code: String,
-    /// The same as a `guccibot://join/…` address, for a QR code.
+    /// `guccibot://join/…`, to paste on the device. It also works without the internet, on the same network.
     pub link: String,
     pub until: Timestamp,
 }
@@ -42,7 +42,7 @@ pub struct Invite {
 pub struct Device {
     pub id: String,
     pub name: String,
-    /// mac, windows, linux, ios or android.
+    /// mac, windows or linux.
     pub platform: String,
     pub is_on: bool,
     pub last_seen: Option<Timestamp>,

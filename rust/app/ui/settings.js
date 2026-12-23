@@ -4,7 +4,7 @@ import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./fac
 import { Asks } from "./account.js";
 import { AwayLine, DevicesEntry, DevicesPage } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isHandheld, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
+import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
 import { BotPlugins, PluginsEntry, PluginsPage, pluginStatus } from "./plugins.js";
 import { SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { SkillConnections } from "./skill-connections.js";
@@ -37,7 +37,7 @@ function SpeechSpeed({ speed, defaultSpeed, onChange }) {
 const alerts = { on: "On", quiet: "Badges only", off: "Off" };
 
 const groups = {
-  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", smartphone: "Devices", plug: "Plugins", palette: "App",
+  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", laptop: "Devices", plug: "Plugins", palette: "App",
   robot: "Identity", book: "Notebook", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills",
 };
 
@@ -48,7 +48,7 @@ const Section = ({ icon, children, ...more }) => html`
   </section>`;
 
 const sectionsOf = (page, view, homes) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
-  : [!view.onlyShows && "mic", "voice", "bell", view.agents && "monitor", homes && "smartphone", "plug", "palette"].filter(Boolean);
+  : [!view.onlyShows && "mic", "voice", "bell", view.agents && "monitor", homes && "laptop", "plug", "palette"].filter(Boolean);
 
 /** The section that's in view in `pane`, and a way to go to another one. */
 function useSections(pane, sections) {
@@ -158,9 +158,9 @@ const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
   <div class="settings-column">
     ${!view.onlyShows && html`<${Section} icon="mic">
       ${view.hasMicrophone ? html`
-        ${!isHandheld && html`<${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
+        <${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
           <${Recorder} keys=${view.shortcut} />
-        </${Row}>`}
+        </${Row}>
         <${Switch} label="Keep microphone ready" help="Your microphone stays in use so you can speak right away."
           isOn=${view.keepsReady} onChange=${(on) => act("keepReady", { on })} />` : html`
         <${Row} label="Microphone off" help=${microphoneHelp}>
@@ -194,7 +194,7 @@ const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
           onChange=${(computer) => act("chooseComputer", { computer })} />
         </fieldset>
       </${Section}>`}
-    ${homes && html`<${Section} icon="smartphone"><${DevicesEntry} homes=${homes} onOpen=${onDevices} /></${Section}>`}
+    ${homes && html`<${Section} icon="laptop"><${DevicesEntry} homes=${homes} onOpen=${onDevices} /></${Section}>`}
     <${Section} icon="plug"><${PluginsEntry} ...${plugins} /></${Section}>
     <${AppPreferences} view=${view} version=${version} />
   </div>`;
@@ -236,10 +236,10 @@ function AppPreferences({ view, version }) {
       <${Choice} label="Appearance" value=${view.theme} shown=${themes[view.theme]} onChange=${(theme) => act("chooseTheme", { theme })}>
         ${Object.entries(themes).map(([id, name]) => html`<option value=${id}>${name}</option>`)}
       </${Choice}>
-      ${!isHandheld && html`<${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />`}
+      <${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />
       ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}${isDevelopment && " (dev build)"}</span></${Row}>`}
       <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
-      ${!isHandheld && !view.isPhone && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
+      <${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />
     </${Section}>`;
 }
 

@@ -35,7 +35,7 @@ pub struct HostSecrets {
 #[serde(default)]
 pub struct HomesFile {
     pub homes: Vec<KnownHome>,
-    /// The one in use. Nothing for this computer, or for a phone without a home.
+    /// The one in use. Nothing for this computer.
     pub current: Option<HomeId>,
 }
 

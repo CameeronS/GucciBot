@@ -3,7 +3,7 @@
 //!
 //! The computer with the bots is a [`Host`], which gives each device a seat of its [`Engine`]. Whatever shows the pages
 //! keeps [`Homes`], which joins homes, shows the one in use and brings it what the user does. The desktop app has both, a
-//! server only the first and a phone only the second. Nothing here has a window or a place to save things.
+//! server only the first. Nothing here has a window or a place to save things.
 
 mod carry;
 mod engine;

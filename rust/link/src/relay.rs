@@ -240,7 +240,7 @@ fn tls() -> Arc<ClientConfig> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     let config = CONFIG.get_or_init(|| {
         let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        #[expect(deprecated, reason = "the other one needs more to build for Windows and phones, and what's inside is encrypted")]
+        #[expect(deprecated, reason = "the other one needs more to build for Windows, and what's inside is encrypted")]
         let builder = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()));
         let builder = builder.with_safe_default_protocol_versions().expect("ring has them");
         Arc::new(builder.with_root_certificates(roots).with_no_client_auth())

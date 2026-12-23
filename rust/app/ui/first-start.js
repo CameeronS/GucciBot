@@ -14,7 +14,7 @@ import { ChooseProvider } from "./providers.js";
 export const serverLine = "curl -fsSL https://github.com/CameeronS/GucciBot/releases/latest/download/install-home.sh | sh";
 
 /** Nobody who has bots, or a home, or devices, is asked where the bots should live. */
-export const isFirstStart = (view, homes) => !!homes?.here && homes.current === "this" && !homes.list.length && !homes.here.devices.length
+export const isFirstStart = (view, homes) => homes?.current === "this" && !homes.list.length && !homes.here.devices.length
   && view.bots.length === 1 && !view.lines.length && !view.bots[0].rules.length && !view.bots[0].replies.month.user;
 
 const places = [
@@ -85,31 +85,29 @@ function AccountStep({ homes, onBack }) {
   </${Step}>`;
 }
 
-const JoinStep = ({ homes, onBack, children }) => html`<${Step} title="Connect to your bots" focuses=${!!homes.offered} onBack=${onBack}
+const JoinStep = ({ homes, onBack }) => html`<${Step} title="Connect to your bots" focuses=${!!homes.offered} onBack=${onBack}
     about=${html`On the computer they live on, open <b>Settings → Devices</b> in GucciBot and choose <b>Add a device</b>. It shows a code to enter here.`}>
   <${JoinHome} homes=${homes} label="Connect" autofocus />
-  ${children}
 </${Step}>`;
 
-/** The window while there's nothing to show from the home in use, or on a phone that has none yet. */
+/** The window while there's nothing to show from the home in use. */
 export function NoHome() {
-  const homes = useHomes(), away = useAway(homes), [isManaging, setManaging] = useState(false), [wantsAccount, setWantsAccount] = useState(null);
+  const homes = useHomes(), away = useAway(homes), [isManaging, setManaging] = useState(false);
   const home = otherHome(homes), words = home && awayWords(away?.isShown ? away : { ...home, standing: { is: "connecting" } });
   const isRefused = away?.standing.is === "refused", devices = () => setManaging(true);
-  useOffered(homes, () => home ? devices() : setWantsAccount(false));
+  useOffered(homes, devices);
   return html`<div class="window">
     <header data-tauri-drag-region><div class="creation-title" data-tauri-drag-region>GucciBot</div><div class="call" data-tauri-drag-region /><${WindowButtons} /></header>
     <main>
-      <div class="conversation" inert=${isManaging}><${Asks} homes=${homes} />${home ? html`<div class="choosing"><div class="reaching">
+      <div class="conversation" inert=${isManaging}><${Asks} homes=${homes} />${home && html`<div class="choosing"><div class="reaching">
           <span class="reaching-mark">${isRefused ? html`<${Icon} name="warning" size=${26} />` : html`<${Turning} />`}</span>
           <div role="status"><h1><${Shown} text=${words.title} /></h1><p>${words.about && html`<${Shown} text=${words.about} />`}</p></div>
           <div class="reaching-ways">
             ${away && html`<${AwayFix} away=${away} onDevices=${devices} kind="large default" />`}
-            ${homes.here && html`<button class="push large" onClick=${() => attempt(switchHome("this"))}>Use the bots on this computer</button>`}
+            <button class="push large" onClick=${() => attempt(switchHome("this"))}>Use the bots on this computer</button>
             <button class="push large" onClick=${devices}>Devices</button>
           </div>
-        </div></div>` : homes && (homes.account && (wantsAccount ?? isSigning(homes)) ? html`<${AccountStep} homes=${homes} onBack=${() => setWantsAccount(false)} />`
-          : html`<${JoinStep} homes=${homes}><${ToAccount} homes=${homes} onClick=${() => setWantsAccount(true)} /></${JoinStep}>`)}<${Failed} isLast /></div>
+        </div></div>`}<${Failed} isLast /></div>
       ${isManaging && html`<aside class="app-settings settings plugins" aria-label="Devices"><${DevicesPage} homes=${homes} onClose=${() => setManaging(false)} /></aside>`}
     </main>
   </div>`;

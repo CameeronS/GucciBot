@@ -299,7 +299,7 @@ impl TestHomes {
     pub fn restart(self) -> Self {
         let (file, secrets) = (self.file.lock().unwrap().clone(), self.secrets.lock().unwrap().clone());
         drop(self);
-        Self::with("Test phone", None, None, file, secrets)
+        Self::with("Test PC", None, None, file, secrets)
     }
 
     pub async fn joined(name: &str, host: &TestHost) -> Self {
@@ -308,7 +308,7 @@ impl TestHomes {
         device
     }
 
-    /// Joins with the picture of the code, goes there and waits until it's connected.
+    /// Joins with the link, goes there and waits until it's connected.
     pub async fn join(&self, host: &TestHost) {
         self.done("join_home", json!({"code": host.link().await})).await;
         self.until(|homes| homes["joining"]["is"] == "joined").await;

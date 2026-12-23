@@ -1,8 +1,8 @@
 # Homes and devices
 
 One computer is the home. It owns the bots, their chats, their rules, rounds, secrets and sign-ins, and it runs them.
-Every other computer or phone is a device: a window onto the home. Nothing is copied between devices, so nothing has to
-be synced. A Mac or PC with GucciBot on it is its own home until the user joins it to another.
+Every other computer is a device: a window onto the home. Nothing is copied between devices, so nothing has to be
+synced. A Mac or PC with GucciBot on it is its own home until the user joins it to another.
 
 This page is what the parts agree on. Change it in the same pull request as the code when one of them has to differ.
 
@@ -98,9 +98,9 @@ right for the desktop app only.
   other 5 are one of 33,554,432. A hash of the whole code would give it away, as all codes can be tried in minutes. So
   the relay itself, or anyone else, can only try to join, and 5 tries are a chance of 1 in 6.7 million for each code
   that's shown. A relay that wants to pass for the home gets one more try each time the user types a code.
-- **A QR code** holds a `guccibot://join/…` link with the code, the home's addresses on its networks and its relay. So it
-  also works without a relay, on the same network, and a typed code doesn't. Any website can open such a link, so the
-  app asks before it joins with one that the user didn't scan or paste.
+- **The link** `guccibot://join/…` has the code, the home's addresses on its networks and its relay. The user copies it
+  there and pastes it here. So it also works without a relay or the internet, on the same network, and a typed code
+  doesn't. Any website can open such a link, so the app asks before it joins with one that the user didn't paste.
 - **After that** every link is Noise `KK` with the keys they know. Messages are JSON, or bytes for pictures and sound, of
   up to 16 MB. Nobody can tell from outside which device it is.
 - **Ways there.** The device tries the home's addresses on the local network and the relay at once, and uses the first
@@ -143,12 +143,12 @@ the relay, and `rust/link/src/account.rs` is the client for it.
 ### What goes over it
 
 `rust/homes` (`guccibot-homes`) speaks this on both sides. The computer with the bots is a `Host`. Whatever shows the
-pages keeps `Homes`. The desktop app has both, a server only the first and a phone only the second.
+pages keeps `Homes`. The desktop app has both, a server only the first.
 
 From the device:
 
 ```jsonc
-{ "hello": { "version": 1, "app": "0.9.9", "name": "…", "platform": "mac",    // windows, linux, ios, android
+{ "hello": { "version": 1, "app": "0.9.9", "name": "…", "platform": "mac",    // windows, linux, other
              "run": 1234, "sits": true } }
 { "act": { "id": 8, "with": { "do": "submit", … } } }           // an `Act`, as the page sends it
 { "ask": { "id": 9, "what": "bot_notes", "with": { … } } }      // what has an answer, with the page's arguments
@@ -235,15 +235,14 @@ and answers the command `homes` with the same:
   "here": {                      // this computer as a home
     "id": "…",                   // its home id, the same kind as in `list` and `account.homes`
     "name": "…", "isShared": false, "problem": null,
-    "invite": null,              // { "code": "7KQ4-M2XP", "qr": "<svg…>", "until": "…" }
-    "devices": [{ "id": "…", "name": "…", "platform": "ios", "isOn": true, "lastSeen": "…" }]
+    "invite": null,              // { "code": "7KQ4-M2XP", "link": "guccibot://join/…", "until": "…" }
+    "devices": [{ "id": "…", "name": "…", "platform": "windows", "isOn": true, "lastSeen": "…" }]
   },
   "joining": null,               // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
   "offered": null,               // a "guccibot://join/…" link that something outside GucciBot opened
-  "canScan": false,              // whether this device has a camera for `scan_code`
   "account": null,               // see below
   "asks": []                     // who wants to join the home in use, or this computer:
-             // { "id": "…", "home": "this", "name": "…", "platform": "ios", "at": "…", "code": "R8TW-3HNC", "until": "…" }
+             // { "id": "…", "home": "this", "name": "…", "platform": "windows", "at": "…", "code": "R8TW-3HNC", "until": "…" }
 }
 ```
 
@@ -255,13 +254,13 @@ null                                                      // no way to sign in: 
 { "is": "code", "email": "…", "until": "…" }              // a code was mailed, and is good until then
 { "is": "in", "email": "…",
   "homes": [{ "id": "…", "name": "…", "kind": "mac", "isOn": true }],
-  "devices": [{ "id": "…", "name": "…", "platform": "ios", "isThis": false, "lastSeen": "…" }],
+  "devices": [{ "id": "…", "name": "…", "platform": "windows", "isThis": false, "lastSeen": "…" }],
   "asked": null }                                         // { "home": "…", "is": "waiting", "isOn": true }
                                                           // or "shown", "declined", "over"
 ```
 
 Commands: `homes`, `invite_device`, `cancel_invite`, `join_home { code }`, `use_home { id }`, `forget_home { id }`,
-`rename_here { name }`, `remove_device { id }`, `share_here { on }`, `scan_code`.
+`rename_here { name }`, `remove_device { id }`, `share_here { on }`.
 
 For the account: `send_code { email }`, `enter_code { code }`, `cancel_sign_in`, `sign_out`, `delete_account`,
 `end_sign_in { id }` (another device's), `add_home { id }`, `drop_home { id }`, `ask_home { id }`, `cancel_ask`. For who
@@ -269,10 +268,8 @@ asks: `turn_down { id }`, `block_ask { id }`.
 
 What the page counts on:
 
-- **No home of its own.** On a phone `here` is `null`. Then `current` is `null` until a home is joined.
-- **Only a window.** On a phone, and on a computer that uses another home while `hasMicrophone` is `false`, the page has no
-  call or dictation buttons, and no settings for the hotkey and the microphone. A phone also has none for the tray, launch
-  at login and updates.
+- **Only a window.** On a computer that uses another home while `hasMicrophone` is `false`, the page has no call or
+  dictation buttons, and no settings for the hotkey and the microphone.
 - **`isThis`** marks the device itself in the `devices` of a home it joined, so the page warns before the user removes it.
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
@@ -282,15 +279,13 @@ What the page counts on:
   for a different `version`. `why` is a whole sentence for the user. Without `fix` the page only shows `why`.
 - **Joining.** `join_home` takes `7KQ4-M2XP`, or a whole `guccibot://join/…` link when there's more than a code in it. The
   page tidies up what was typed. Each try starts with `asking`, also after a failed one. It only joins: the page then sends
-  `use_home`. How it ended stays in `joining` until the next try.
+  `use_home`. How it ended stays in `joining` until the next try. Where a typed code finds no home, `why` also says to
+  copy the link there and paste it here.
 - **`use_home { "id": "this" }`** goes back to this computer. Forgetting the current home does the same.
 - **`offered`** only fills the field for the code. Any website can open such a link, so joining with it is up to the user.
   It's `null` again at the next `join_home`.
-- **`scan_code`** opens the camera and answers with the text of the QR code, or `null` when the user closed it. The page only
-  offers it while `canScan` is `true`, and sends `join_home` right after, as the user chose that code. Without `canScan` the
-  page takes it as `false`.
 - **A home elsewhere.** `invite_device`, `cancel_invite` and `remove_device` take the `home` they're for, an id in `list`.
-  Without it that's this computer, or the home in use where `here` is `null`.
+  Without it that's this computer.
 - **An invite** goes back to `null` when it was used, cancelled, tried too often or too old. The page sends `share_here`
   before `invite_device` when this computer isn't shared yet.
 - **Signing in.** `send_code` leads to `code`, and `enter_code` to `in`. A wrong code fails the command and stays in

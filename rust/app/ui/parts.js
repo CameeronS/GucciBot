@@ -40,17 +40,7 @@ export function ComputerChoice({ label, agents, computer, inherit, onChange }) {
 }
 
 const root = document.documentElement.classList;
-/** A phone or tablet, with no hotkeys, tray or window buttons. */
-export const isHandheld = /iPhone|iPad|Android/.test(navigator.userAgent);
-// No window on a computer gets this narrow.
-const narrowest = matchMedia("(max-width: 399.9px)");
-const showPhone = () => root.toggle("phone", isHandheld || narrowest.matches);
-narrowest.addEventListener("change", showPhone);
-showPhone();
 root.add(isMac ? "mac" : "windows");
-// An iPhone lays its keyboard over the page instead of making it shorter.
-visualViewport?.addEventListener("resize", () => visualViewport.scale === 1
-  && document.documentElement.style.setProperty("--height", `${visualViewport.height}px`));
 
 // A window the user isn't working in looks calmer.
 const showFront = () => root.toggle("front", document.hasFocus());
@@ -340,7 +330,7 @@ function SizeButtons() {
 }
 
 /** The window's own buttons, where the system doesn't draw them. */
-export const WindowButtons = () => isMac || isHandheld ? null : html`
+export const WindowButtons = () => isMac ? null : html`
   <div class="window-buttons">
     <${SizeButtons} />
     <button class="close" aria-label="Close" onClick=${() => thisWindow?.close()}><${Icon} name="close" size=${15} /></button>

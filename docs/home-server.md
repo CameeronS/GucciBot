@@ -1,7 +1,7 @@
 # A home on a VM
 
 Your bots can live on a Linux computer without a screen, such as a VM that's always on. They run there with everything
-they know, and your Mac, PC and phone are windows onto them. How that works inside is in [Homes and devices](homes.md).
+they know, and your Mac and PC are windows onto them. How that works inside is in [Homes and devices](homes.md).
 
 **Devices can't join yet.** The home installs, runs and keeps your bots, and a later version lets devices in.
 
@@ -31,7 +31,8 @@ If your terminal can't find `guccibot-server` right after installing, log in aga
 guccibot-server invite
 ```
 
-It shows a code, and the same as a QR code. Enter or scan it on the device within 5 minutes. Each code works once.
+It shows a code, and a link with the same code. Enter the code or paste the link on the device within 5 minutes. On the same
+network the link also works without the internet. Each code works once.
 
 ## Look after it
 
@@ -39,7 +40,7 @@ It shows a code, and the same as a QR code. Enter or scan it on the device withi
 | --- | --- |
 | `guccibot-server status` | How the home is, which bots it has and what's running them |
 | `guccibot-server devices` | The devices that joined |
-| `guccibot-server remove <device>` | Lets a device in no more, such as a phone you lost |
+| `guccibot-server remove <device>` | Lets a device in no more, such as a laptop you lost |
 | `guccibot-server update` | Gets the newest version. The install line does the same. Your bots stay |
 | `journalctl --user -u guccibot-server` | What happened, when something went wrong |
 

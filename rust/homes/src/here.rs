@@ -22,12 +22,12 @@ pub struct Here {
 pub struct ShownInvite {
     /// Such as 7KQ4-M2XP.
     pub code: String,
-    /// An SVG.
-    pub qr: String,
+    /// `guccibot://join/…`, to paste on the other computer. It has the code too.
+    pub link: String,
     pub until: Timestamp,
 }
 
-/// Leaves out the code, which lets anyone in.
+/// Leaves out the code and the link, which let anyone in.
 impl std::fmt::Debug for ShownInvite {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.debug_struct("ShownInvite").field("until", &self.until).finish_non_exhaustive()
@@ -36,7 +36,7 @@ impl std::fmt::Debug for ShownInvite {
 
 impl From<&Invite> for ShownInvite {
     fn from(invite: &Invite) -> Self {
-        Self { code: invite.code.clone(), qr: invite.qr.clone(), until: invite.until }
+        Self { code: invite.code.clone(), link: invite.link.clone(), until: invite.until }
     }
 }
 

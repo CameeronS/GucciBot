@@ -87,39 +87,39 @@ account_tests! {
         assert_eq!((&homes[0]["id"], &homes[0]["name"]), (&json!(host.id()), &json!("Mac mini")));
         assert!(host.secrets.lock().unwrap().membership.is_some());
 
-        let phone = server.device("Test phone", None);
-        phone.until(|homes| homes["account"]["is"] == "out").await;
-        phone.done("send_code", json!({"email": "ada@example.com"})).await;
+        let pc = server.device("Test PC", None);
+        pc.until(|homes| homes["account"]["is"] == "out").await;
+        pc.done("send_code", json!({"email": "ada@example.com"})).await;
         let code = server.code();
         let wrong = if code == "000000" { "000001" } else { "000000" };
-        assert!(phone.command("enter_code", json!({"code": wrong})).await.is_err());
-        assert_eq!(phone.state()["account"]["is"], "code");
-        phone.done("enter_code", json!({"code": code})).await;
-        let account = phone.state()["account"].clone();
+        assert!(pc.command("enter_code", json!({"code": wrong})).await.is_err());
+        assert_eq!(pc.state()["account"]["is"], "code");
+        pc.done("enter_code", json!({"code": code})).await;
+        let account = pc.state()["account"].clone();
         assert_eq!((account["homes"].as_array().unwrap().len(), account["devices"].as_array().unwrap().len()), (1, 2));
 
-        phone.done("ask_home", json!({"id": host.id()})).await;
-        assert_eq!(phone.state()["account"]["asked"]["home"], host.id());
+        pc.done("ask_home", json!({"id": host.id()})).await;
+        assert_eq!(pc.state()["account"]["asked"]["home"], host.id());
         let asked = mac.until(|homes| homes["asks"][0]["code"].is_string()).await;
         let ask = &asked["asks"][0];
-        assert_eq!((&ask["home"], &ask["name"]), (&json!("this"), &json!("Test phone")));
+        assert_eq!((&ask["home"], &ask["name"]), (&json!("this"), &json!("Test PC")));
         assert_eq!(asked["here"]["invite"], Value::Null, "only the ask shows it");
-        phone.until(|homes| homes["account"]["asked"]["is"] == "shown").await;
-        phone.done("join_home", json!({"code": ask["code"]})).await;
-        phone.until(|homes| homes["joining"]["is"] == "joined").await;
-        assert_eq!(phone.state()["account"]["asked"]["home"], host.id());
-        phone.done("use_home", json!({"id": host.id()})).await;
-        assert_eq!(phone.state()["account"]["asked"], Value::Null);
-        phone.until_connected().await;
+        pc.until(|homes| homes["account"]["asked"]["is"] == "shown").await;
+        pc.done("join_home", json!({"code": ask["code"]})).await;
+        pc.until(|homes| homes["joining"]["is"] == "joined").await;
+        assert_eq!(pc.state()["account"]["asked"]["home"], host.id());
+        pc.done("use_home", json!({"id": host.id()})).await;
+        assert_eq!(pc.state()["account"]["asked"], Value::Null);
+        pc.until_connected().await;
         mac.until(|homes| homes["asks"] == json!([])).await;
 
         // A joined device hears of the next one too, and turns it down.
         let laptop = server.device("Laptop", None);
         server.sign_in(&laptop).await;
         laptop.done("ask_home", json!({"id": host.id()})).await;
-        let ask = phone.until(|homes| homes["asks"][0]["code"].is_string()).await["asks"][0].clone();
+        let ask = pc.until(|homes| homes["asks"][0]["code"].is_string()).await["asks"][0].clone();
         assert_eq!((&ask["home"], &ask["name"]), (&json!(host.id()), &json!("Laptop")));
-        phone.done("turn_down", json!({"id": ask["id"]})).await;
+        pc.done("turn_down", json!({"id": ask["id"]})).await;
         mac.until(|homes| homes["asks"] == json!([])).await;
         laptop.until(|homes| homes["account"]["asked"]["is"] == "declined").await;
         laptop.done("cancel_ask", json!({})).await;
@@ -132,23 +132,23 @@ account_tests! {
         mac.until(|homes| homes["asks"] == json!([])).await;
 
         // Signing out leaves the joined home alone.
-        phone.done("sign_out", json!({})).await;
-        assert_eq!(phone.state()["account"], json!({"is": "out"}));
-        assert!(phone.secrets.lock().unwrap().account.is_none());
-        assert_eq!(phone.standing()["is"], "connected");
+        pc.done("sign_out", json!({})).await;
+        assert_eq!(pc.state()["account"], json!({"is": "out"}));
+        assert!(pc.secrets.lock().unwrap().account.is_none());
+        assert_eq!(pc.standing()["is"], "connected");
     }
 
     async fn a_joined_device_adds_the_home_to_its_account() {
         let server = Server::start().await;
         let host = TestHost::start(on_loopback(), Some(server.worker.relay.clone())).await;
-        let phone = server.device("Test phone", None);
-        phone.join(&host).await;
-        assert!(phone.command("add_home", json!({"id": host.id()})).await.is_err(), "not signed in");
-        server.sign_in(&phone).await;
-        phone.done("add_home", json!({"id": host.id()})).await;
-        assert_eq!(phone.state()["account"]["homes"][0]["id"], host.id());
-        phone.done("drop_home", json!({"id": host.id()})).await;
-        assert_eq!(phone.state()["account"]["homes"], json!([]));
+        let pc = server.device("Test PC", None);
+        pc.join(&host).await;
+        assert!(pc.command("add_home", json!({"id": host.id()})).await.is_err(), "not signed in");
+        server.sign_in(&pc).await;
+        pc.done("add_home", json!({"id": host.id()})).await;
+        assert_eq!(pc.state()["account"]["homes"][0]["id"], host.id());
+        pc.done("drop_home", json!({"id": host.id()})).await;
+        assert_eq!(pc.state()["account"]["homes"], json!([]));
 
         // Signed out from elsewhere.
         let laptop = server.device("Laptop", None);
@@ -157,8 +157,8 @@ account_tests! {
         let id = devices.as_array().unwrap().iter().find(|device| device["isThis"] == false).unwrap()["id"].clone();
         laptop.done("end_sign_in", json!({"id": id})).await;
         assert_eq!(laptop.state()["account"]["devices"].as_array().unwrap().len(), 1);
-        phone.homes.wake();
-        phone.until(|homes| homes["account"]["is"] == "out").await;
+        pc.homes.wake();
+        pc.until(|homes| homes["account"]["is"] == "out").await;
         laptop.done("delete_account", json!({})).await;
         assert_eq!(laptop.state()["account"], json!({"is": "out"}));
     }
@@ -166,12 +166,12 @@ account_tests! {
     async fn joins_with_a_typed_code_through_the_server() {
         let server = Server::start().await;
         let host = TestHost::start(guccibot_homes::link::Listen::Off, Some(server.worker.relay.clone())).await;
-        let phone = server.device("Test phone", None);
+        let pc = server.device("Test PC", None);
         let code = host.host.invite().await.unwrap().code;
-        phone.done("join_home", json!({"code": code})).await;
-        phone.until(|homes| homes["joining"]["is"] == "joined").await;
-        phone.done("use_home", json!({"id": host.id()})).await;
-        phone.until_connected().await;
-        assert_eq!(phone.standing()["route"], "relay");
+        pc.done("join_home", json!({"code": code})).await;
+        pc.until(|homes| homes["joining"]["is"] == "joined").await;
+        pc.done("use_home", json!({"id": host.id()})).await;
+        pc.until_connected().await;
+        assert_eq!(pc.standing()["route"], "relay");
     }
 }

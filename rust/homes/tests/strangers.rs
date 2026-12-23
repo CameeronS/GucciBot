@@ -124,7 +124,7 @@ async fn nonsense_does_no_harm() {
     let answer = raw.ask(json!({"ask": {"id": 20, "what": "bot_notes", "with": {"bot": "max"}}})).await;
     assert_eq!(answer["ok"]["of"], "max");
     // The home and its other devices go on.
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     device.done("bot_notes", json!({})).await;
 }
 
@@ -174,7 +174,7 @@ async fn a_home_says_its_version_to_an_older_or_newer_device() {
 #[tokio::test]
 async fn says_which_side_to_update() {
     for (version, fix, side) in [(2, "updateHere", "on this device"), (0, "updateHome", "Update GucciBot there")] {
-        let device = TestHomes::start("Test phone");
+        let device = TestHomes::start("Test PC");
         let setup = HomeSetup {
             keys: Keys::new(),
             name: "Mac mini".into(),
@@ -207,7 +207,7 @@ async fn says_which_side_to_update() {
 
 #[tokio::test]
 async fn a_view_that_doesnt_fit_is_asked_for_again() {
-    let device = TestHomes::start("Test phone");
+    let device = TestHomes::start("Test PC");
     let (keys, listen) = (Keys::new(), on_loopback());
     let setup = HomeSetup {
         keys,

@@ -9,7 +9,6 @@ use std::{
 
 use guccibot_core::place;
 use jiff::{Timestamp, tz::TimeZone};
-use qrcode::{QrCode, render::unicode::Dense1x2};
 
 use crate::{
     link::{Device, Invite},
@@ -153,26 +152,20 @@ fn time(at: Timestamp, zone: &TimeZone) -> String {
 
 fn invite() -> Result<(), String> {
     let Answer::Invite(invite) = ask(Ask::Invite)? else { return Err(ODD.into()) };
-    say(invitation(&invite, Timestamp::now(), io::stdout().is_terminal())?)
+    say(invitation(&invite, Timestamp::now()))
 }
 
-fn invitation(invite: &Invite, now: Timestamp, with_picture: bool) -> Result<String, String> {
+fn invitation(invite: &Invite, now: Timestamp) -> String {
     let minutes = (invite.until.duration_since(now).as_secs() + 59) / 60;
-    let picture = if with_picture { format!("{}\n\n", picture(&invite.link)?) } else { String::new() };
     let unit = if minutes == 1 { "minute" } else { "minutes" };
-    Ok(format!(
-        "To join a device, open GucciBot on it, choose “On another computer of mine” and enter this code:\n\n  {}\n\n{picture}\
+    format!(
+        "To join a device, open GucciBot on it, choose “On another computer of mine” and enter this code:\n\n  {}\n\n\
+         Or paste this link there. On the same network, that works even without the internet:\n\n  {}\n\n\
          It works once, for {minutes} {unit}. For another one: {}",
         invite.code,
+        invite.link,
         command("invite")
-    ))
-}
-
-/// Black on white whatever the terminal's colors are, or some cameras don't see it.
-fn picture(link: &str) -> Result<String, String> {
-    let code = QrCode::new(link).map_err(|error| format!("The QR code can't be drawn: {error}"))?;
-    let drawn = code.render::<Dense1x2>().build();
-    Ok(drawn.lines().map(|line| format!("\x1b[30;107m{line}\x1b[0m")).collect::<Vec<_>>().join("\n"))
+    )
 }
 
 fn devices() -> Result<(), String> {
@@ -331,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_device_can_be_removed_by_a_name_with_spaces() {
-        assert_eq!(parse(&["remove", "Cameron's", "iPhone"]), Some(Command::Remove("Cameron's iPhone".into())));
+        assert_eq!(parse(&["remove", "Cameron's", "laptop"]), Some(Command::Remove("Cameron's laptop".into())));
         assert_eq!(parse(&["remove"]), None);
     }
 
@@ -344,17 +337,12 @@ mod tests {
     }
 
     #[test]
-    fn an_invitation_has_the_code_how_long_it_works_and_a_picture_only_in_a_terminal() {
+    fn an_invitation_has_the_code_the_link_and_how_long_it_works() {
         let link = "guccibot://join/7KQ4M2XP".into();
         let invite = Invite { code: "7KQ4-M2XP".into(), link, until: at("2026-12-22T12:05:00Z") };
-        let now = at("2026-12-22T12:00:00.5Z");
-        let text = invitation(&invite, now, false).unwrap();
+        let text = invitation(&invite, at("2026-12-22T12:00:00.5Z"));
         assert!(text.contains("\n  7KQ4-M2XP\n") && text.contains("for 5 minutes"), "{text}");
-        assert!(!text.contains('\x1b'));
-        let drawn = invitation(&invite, now, true).unwrap();
-        let rows: Vec<_> = drawn.lines().filter(|line| line.starts_with("\x1b[30;107m")).collect();
-        // Two rows of dots to a line, and the white edge that cameras need.
-        assert!(rows.len() > 12 && !rows[0].contains(['█', '▀', '▄']), "{drawn}");
+        assert!(text.contains("\n  guccibot://join/7KQ4M2XP\n"), "{text}");
     }
 
     #[test]
@@ -368,9 +356,9 @@ mod tests {
         };
         let seen = Some("2026-12-22T12:05:00Z");
         let all =
-            [device("MacBook", "mac", true, seen), device("Pixel", "android", false, seen), device("PC", "windows", false, None)];
+            [device("MacBook", "mac", true, seen), device("Studio", "linux", false, seen), device("PC", "windows", false, None)];
         let expected = "MacBook  mac      connected now\n\
-                        Pixel    android  last seen 2026-12-22 12:05\n\
+                        Studio   linux    last seen 2026-12-22 12:05\n\
                         PC       windows  never connected";
         assert_eq!(list(&all, &TimeZone::UTC), expected);
     }

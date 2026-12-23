@@ -55,7 +55,7 @@ pub enum Standing {
 }
 
 /// Joins this device to the home that shows the code. The holder saves the result and starts a [`Device`] with it.
-/// `relay` is where a typed code is looked for: usually [`Relay::standard`]. A QR code brings its own.
+/// `relay` is where a typed code is looked for: usually [`Relay::standard`]. A link brings its own.
 pub async fn join(keys: &Keys, me: &Me, ticket: &Ticket, relay: Option<&Relay>) -> Result<KnownHome> {
     let relay = ticket.relay.as_ref().or(relay);
     let mut ways: Vec<BoxFuture<Result<(Pipe, _)>>> = vec![];
@@ -99,7 +99,7 @@ async fn introduce(keys: &Keys, me: &Me, mut pipe: Pipe, shared: &[u8; 32]) -> R
     }
 }
 
-/// This computer or phone as a device of one home. It keeps a link to it for as long as it exists, by whatever way
+/// This computer as a device of one home. It keeps a link to it for as long as it exists, by whatever way
 /// works, and lets go when it's dropped. It has to be started inside tokio.
 #[derive(Debug)]
 pub struct Device {

@@ -203,7 +203,6 @@ pub const TABLE: &[(&str, Way)] = &[
     ("attach_dropped", Device),
     ("pick_images", Device),
     ("read_dropped", Device),
-    ("scan_code", Device),
 
     // MARK: Homes and devices
 

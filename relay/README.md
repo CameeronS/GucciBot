@@ -1,6 +1,6 @@
 # GucciBot relay
 
-It connects a device to its home when the two can't reach each other, for example a phone on mobile data and a Mac behind
+It connects a device to its home when the two can't reach each other, for example a laptop in a café and a Mac behind
 a router. Both dial out to it and it passes their messages along. Those are encrypted from the device to the home, so
 the relay sees who is connected, when, and how much they send, but not what. It stores and logs none of that.
 

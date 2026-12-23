@@ -20,7 +20,7 @@ pub enum Current {
     /// On this computer, so the app has them itself.
     This,
     Home(HomeId),
-    /// On a phone that hasn't joined a home yet.
+    /// Without a host, and no home joined yet.
     Nowhere,
 }
 

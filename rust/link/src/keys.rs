@@ -50,7 +50,7 @@ macro_rules! public_bytes {
 }
 
 public_bytes! {
-    /// A computer's or phone's X25519 key, which is also what a home knows its devices by.
+    /// A computer's X25519 key, which is also what a home knows its devices by.
     PublicKey
 }
 public_bytes! {

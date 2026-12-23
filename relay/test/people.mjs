@@ -32,7 +32,7 @@ export async function call(url, method, path, { token, body, from = `203.0.113.$
 /** Another code than `code`. */
 export const wrong = (code) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 
-export const enter = (url, request, code, name = "Test phone") => call(url, "POST", "/sign-ins", { body: { request, code, name, platform: "ios" } });
+export const enter = (url, request, code, name = "Test PC") => call(url, "POST", "/sign-ins", { body: { request, code, name, platform: "windows" } });
 
 export async function signIn(url, box, email, name) {
   const { request } = await call(url, "POST", "/codes", { body: { email } });

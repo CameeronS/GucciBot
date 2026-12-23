@@ -125,7 +125,7 @@ function Main({ view: told, open }) {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
       { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,environments,computers,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
-      homes && { id: "devices", label: "Devices", icon: "smartphone", keywords: "homes,computer,phone,server,join,add a device,code,qr,connect,account,sign in,email", run: showDevices },
+      homes && { id: "devices", label: "Devices", icon: "laptop", keywords: "homes,computer,server,join,add a device,code,link,connect,account,sign in,email", run: showDevices },
       { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
     ].filter(Boolean);
@@ -217,11 +217,11 @@ function Main({ view: told, open }) {
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings}
         plugins=${active === "plugins"} onPlugins=${active === "plugins" ? closePanel : () => showPlugins()} onMake=${make} onPalette=${() => setPalette(true)}
-        onSwitch=${showChat} onDelete=${setLeaving}>${!view.isPhone && html`<${UpdateButton} sidebar />`}<${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
+        onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /><${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
-      ${!showsSidebar && !view.isPhone && html`<${UpdateButton} />`}
+      ${!showsSidebar && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />

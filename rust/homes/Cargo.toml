@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Phones use it too, so nothing here is only for computers.
 [dependencies]
 futures-util = "0.3.34"
 getrandom = "0.4.4"

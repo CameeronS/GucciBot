@@ -158,7 +158,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
       <div class="writing">
         <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} skills=${skills.inline}
           projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating || isHeld} />
-        <textarea ref=${field} rows="1" aria-label="Message" enterkeyhint="send" value=${shown} readonly=${draft.isSending || isDictating || isHeld} onInput=${write} onKeyDown=${press} onPaste=${paste} ...${menus} />
+        <textarea ref=${field} rows="1" aria-label="Message" value=${shown} readonly=${draft.isSending || isDictating || isHeld} onInput=${write} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       ${isDropping && canAttach && html`<div class="drop"><${Icon} name="photo" size=${15} />Drop to attach</div>`}

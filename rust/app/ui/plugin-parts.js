@@ -33,8 +33,8 @@ export const Part = ({ icon, title, children, ...more }) => html`
     <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
-/** Copies `text` and says so for a moment. */
-export function CopyButton({ text, label }) {
+/** Copies `text` and says so for a moment. `label` is what that is, for screen readers. */
+export function CopyButton({ text, label, children = "Copy" }) {
   const [copied, setCopied] = useState(false), timer = useRef();
   useEffect(() => () => clearTimeout(timer.current), []);
   const press = () => {
@@ -44,7 +44,7 @@ export function CopyButton({ text, label }) {
     timer.current = setTimeout(() => setCopied(false), 1600);
   };
   return html`<button type="button" class="push copies" data-copied=${copied ? "" : null} aria-label=${label && !copied ? `Copy ${label}` : null} onClick=${press}>
-    <${Icon} key=${copied} name=${copied ? "check" : "copy"} size=${11} /><span aria-live="polite">${copied ? "Copied" : "Copy"}</span>
+    <${Icon} key=${copied} name=${copied ? "check" : "copy"} size=${11} /><span aria-live="polite">${copied ? "Copied" : children}</span>
   </button>`;
 }
 
