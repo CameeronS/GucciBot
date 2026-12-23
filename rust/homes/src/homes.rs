@@ -13,15 +13,16 @@ use futures_util::{
 use guccibot_link::{Device, HomeId, KnownHome, Me, Platform, Relay, Ticket, join};
 use log::warn;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 pub use state::Current;
 use state::{Entry, Joining, Mention, News, SignIn, Standing, State, Task, Try};
-use visit::{Order, Reply, Visit, What};
+use visit::{Asker, Order, Reply, Visit, What};
 
 use crate::{
-    carry::MOST_BYTES,
+    carry::{MOST_BYTES, MOST_OPEN},
     engine::{File, Outcome, Picture, Sound},
+    fit,
     host::Host,
     kept::{HomesFile, HomesSecrets, Kept, Save},
     say,
@@ -298,6 +299,7 @@ impl Inside {
             view,
             pictures: Default::default(),
             orders,
+            room: Arc::new(Semaphore::new(MOST_OPEN)),
             _task: Task(task),
         };
         match before {
@@ -579,7 +581,7 @@ impl Inside {
 
     fn act_aloud(&self, at: Option<Value>, act: Value) -> BoxFuture<'static, Outcome> {
         match self.home_in_use(at) {
-            Ok(id) => self.send(id, |answer| Order::Talk { act, answer }).boxed(),
+            Ok(id) => self.send(id, Ok(fit::size(&act)), |answer| Order::Talk { act, answer }).boxed(),
             Err(why) => ready(Err(why)).boxed(),
         }
     }
@@ -598,22 +600,22 @@ impl Inside {
     }
 
     fn order(&self, home: HomeId, what: What) -> impl Future<Output = Outcome<Reply>> + Send + use<> {
-        self.send(home, |answer| Order::Do { what, answer })
+        self.send(home, what.size(), |answer| Order::Do { what, answer })
     }
 
-    /// Gives it to the visit right away, so that things stay in their order.
-    fn send<T: Send, F: FnOnce(oneshot::Sender<Outcome<T>>) -> Order>(
-        &self, home: HomeId, order: F,
+    /// Gives it to the visit right away, so that things stay in their order. What there's no room for never gets there.
+    fn send<T: Send, F: FnOnce(Asker<T>) -> Order>(
+        &self, home: HomeId, size: Outcome<usize>, order: F,
     ) -> impl Future<Output = Outcome<T>> + Send + use<T, F> {
-        let (answer, answered) = oneshot::channel();
-        let is_known = self.lock().find(&home).is_some_and(|entry| entry.orders.send(order(answer)).is_ok());
-        async move {
-            if !is_known {
-                return Err(say::FORGOTTEN.into());
-            }
-            // The visit ends when the home is forgotten or joined again.
-            answered.await.unwrap_or_else(|_| Err(say::FAILED.into()))
-        }
+        let sent = size.and_then(|size| {
+            let state = self.lock();
+            let entry = state.find(&home).ok_or(say::FORGOTTEN)?;
+            let (asker, answered) = Asker::new(&entry.room, size)?;
+            entry.orders.send(order(asker)).map_err(|_| say::FORGOTTEN)?;
+            Ok(answered)
+        });
+        // The visit ends when the home is forgotten or joined again.
+        async move { sent?.await.unwrap_or_else(|_| Err(say::FAILED.into())) }
     }
 
     async fn bytes(&self, what: &str, id: &str) -> Outcome<Picture> {

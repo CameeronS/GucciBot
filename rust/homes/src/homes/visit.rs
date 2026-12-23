@@ -6,12 +6,12 @@ use std::{
     time::Duration,
 };
 
-use guccibot_link::{Device, Frame, HomeId, Link, Packed, Standing as Reach};
+use guccibot_link::{Device, Frame, HomeId, Link, MOST_IN_A_FRAME, Packed, Standing as Reach};
 use log::debug;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
     time::{Instant, sleep_until},
 };
 
@@ -20,9 +20,9 @@ use super::{
     state::{Fix, News, Standing},
 };
 use crate::{
-    carry::{Arrived, Hearing, Line, MOST_OPEN, WAITING, carry},
+    carry::{Arrived, Hearing, Line, WAITING, carry},
     engine::{File, Outcome, Picture, Sound, Talk},
-    patch, say,
+    fit, patch, say,
     table::Gap,
     voice::{Count, Voice, at_rest},
     words::{FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
@@ -39,13 +39,36 @@ pub enum Order {
     },
     Do {
         what: What,
-        answer: oneshot::Sender<Outcome<Reply>>,
+        answer: Asker<Reply>,
     },
     /// An act for this device's sound.
     Talk {
         act: Value,
-        answer: oneshot::Sender<Outcome>,
+        answer: Asker<Value>,
     },
+}
+
+/// Who waits for something, with the room it takes in [`MOST_OPEN`](crate::carry::MOST_OPEN). There's room again once this
+/// is gone, however that comes about.
+pub struct Asker<T> {
+    waits: oneshot::Sender<Outcome<T>>,
+    room: OwnedSemaphorePermit,
+}
+
+impl<T> Asker<T> {
+    /// Takes room for so many bytes, unless there's too little.
+    pub fn new(room: &Arc<Semaphore>, size: usize) -> Outcome<(Self, oneshot::Receiver<Outcome<T>>)> {
+        let size = u32::try_from(size).map_err(|_| say::TOO_MUCH)?;
+        let room = room.clone().try_acquire_many_owned(size).map_err(|_| say::TOO_MUCH)?;
+        let (waits, answered) = oneshot::channel();
+        Ok((Self { waits, room }, answered))
+    }
+
+    fn tell(self, outcome: Outcome<T>) {
+        // Whoever has the answer can ask for as much again.
+        drop(self.room);
+        let _ = self.waits.send(outcome);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +80,15 @@ pub enum What {
 }
 
 impl What {
+    /// How many bytes it takes, which is no less than what the home counts for it. It fails for what never fits in a frame.
+    pub fn size(&self) -> Outcome<usize> {
+        let (size, why) = match self {
+            Self::Act(with, _) | Self::Ask(_, with, _) => (fit::size(with), say::TOO_LONG),
+            Self::Give(_, with, File { name, data }) => (fit::size(with) + name.len() + data.len(), say::TOO_BIG),
+        };
+        if size > MOST_IN_A_FRAME { Err(why.into()) } else { Ok(size) }
+    }
+
     /// Whether it may be done twice.
     fn is_safe(&self) -> bool {
         matches!(self, Self::Ask(_, _, true))
@@ -128,7 +160,7 @@ struct Request {
     edits: Option<String>,
     /// Whether it may be done twice.
     is_safe: bool,
-    answer: oneshot::Sender<Outcome<Reply>>,
+    answer: Asker<Reply>,
     /// The home's ledger when the user wanted it. It's never sent to a home with another one.
     ledger: Option<u64>,
     /// The line it was sent on last.
@@ -210,7 +242,7 @@ impl Visit {
                     Some(Order::Talk { act, answer }) => {
                         // What they say can go after what they typed.
                         self.send_waiting(true);
-                        let _ = answer.send(self.act_aloud(act));
+                        answer.tell(self.act_aloud(act));
                     }
                     None => return,
                 },
@@ -465,10 +497,9 @@ impl Visit {
 
     // MARK: What the user wants from the home
 
-    fn begin(&mut self, what: What, answer: oneshot::Sender<Outcome<Reply>>) {
+    fn begin(&mut self, what: What, answer: Asker<Reply>) {
         if let Some(why) = self.why_not(&what) {
-            let _ = answer.send(Err(why));
-            return;
+            return answer.tell(Err(why));
         }
         if let What::Act(act, Gap::Latest) = &what {
             self.latest.retain(|before| before["do"] != act["do"]);
@@ -477,27 +508,16 @@ impl Visit {
                 self.send_waiting(true);
                 self.send_latest(act.clone());
             }
-            let _ = answer.send(Ok(Reply::Json(Value::Null)));
-            return;
+            return answer.tell(Ok(Reply::Json(Value::Null)));
         }
         let (id, is_safe) = (self.last + 1, what.is_safe());
         let drafts = what.drafts().map(String::from);
         let edits = drafts.clone().filter(|_| what.is_edit());
         let frame = match what.pack(id) {
             Ok(frame) => frame,
-            Err(why) => {
-                let _ = answer.send(Err(why));
-                return;
-            }
+            Err(why) => return answer.tell(Err(why)),
         };
-        let older = drafts.and_then(|bot| self.unsent_edit(&bot));
-        let is_open = |(id, _): &(&u64, &Request)| Some(**id) != older;
-        let open: usize = self.open.iter().filter(is_open).map(|(_, request)| request.frame.size()).sum();
-        if open + frame.size() > MOST_OPEN {
-            let _ = answer.send(Err(say::TOO_MUCH.into()));
-            return;
-        }
-        if let Some(older) = older {
+        if let Some(older) = drafts.and_then(|bot| self.unsent_edit(&bot)) {
             self.finish(older, Ok(Reply::Json(Value::Null)));
         }
         self.last = id;
@@ -550,7 +570,7 @@ impl Visit {
 
     fn finish(&mut self, id: u64, outcome: Outcome<Reply>) {
         if let Some(request) = self.open.remove(&id) {
-            let _ = request.answer.send(outcome);
+            request.answer.tell(outcome);
         }
     }
 
@@ -568,13 +588,13 @@ impl Visit {
         let name = self.name();
         for request in over.into_iter().filter_map(|id| self.open.remove(&id)) {
             let why = if request.is_unsure() { say::unsure(&name) } else { say::out_of_reach(&name) };
-            let _ = request.answer.send(Err(why));
+            request.answer.tell(Err(why));
         }
     }
 
     fn fail_all(&mut self, why: &str) {
         for (_, request) in std::mem::take(&mut self.open) {
-            let _ = request.answer.send(Err(why.into()));
+            request.answer.tell(Err(why.into()));
         }
     }
 }

@@ -4,6 +4,7 @@ mod help;
 
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use guccibot_homes::{
     link::{Listen, Platform},
     *,
@@ -452,9 +453,58 @@ async fn what_doesnt_fit_any_more_says_so() {
     };
     let given = futures_util::future::join_all((0..5).map(give));
     let given = within(SOON * 3, given).await;
-    let too_much = Err("That’s too much at once. Wait a moment and try again.".into());
+    let too_much = Err(TOO_MUCH.into());
     assert_eq!(given[..], [Ok(json!("0.png")), Ok(json!("1.png")), Ok(json!("2.png")), too_much.clone(), too_much]);
     assert_eq!(within(SOON * 3, give(5)).await, Ok(json!("5.png")));
+}
+
+/// It's counted before it waits for anything. Otherwise all of it would be there, for however long the rest takes.
+#[tokio::test]
+async fn what_doesnt_fit_is_refused_before_it_waits() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let give = |n: usize| {
+        let file = File::new(&format!("{n}.png"), vec![7; 13_000_000]);
+        device.homes.give("paste_image", json!({}), file)
+    };
+    // Nothing else gets to run here before the test waits.
+    let given: Vec<_> = (0..4).map(give).collect();
+    let given: Vec<_> = given.into_iter().map(|mut given| given.as_mut().now_or_never().ok_or(given)).collect();
+    let refused: Vec<_> = given.iter().map(|given| given.as_ref().ok().cloned()).collect();
+    assert_eq!(refused, [None, None, None, Some(Err(TOO_MUCH.into()))]);
+    let fit = futures_util::future::join_all(given.into_iter().filter_map(Result::err));
+    assert_eq!(within(SOON * 3, fit).await, ["0.png", "1.png", "2.png"].map(|name| Ok(json!(name))));
+}
+
+#[tokio::test]
+async fn there_is_room_again_however_something_ends() {
+    let (host, wire, listen) = behind_a_wire().await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let some = "a".repeat(1_000_000);
+    let secret = json!({"value": some});
+    assert_eq!(device.command("skill_connections", json!({"bot": some})).await, Ok(Value::Null));
+    assert!(device.command("vault_names", json!({"bot": some})).await.is_err(), "the bots refuse it");
+    assert!(device.command("round_skills", json!({"runner": some})).await.is_err(), "the bots break");
+    drop(device.homes.command("save_secret", secret.clone()));
+    let unsure = device.homes.command("save_secret", secret);
+    host.bots.until_done("save_secret", 2).await;
+    let _host = host.restart(listen).await;
+    device.homes.wake();
+    let says = "The connection to Mac mini broke just then. Look whether it worked before you try again.";
+    assert_eq!(soon(unsure).await, Err(says.into()));
+    device.until_connected().await;
+
+    wire.turn(Mood::Broken);
+    device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
+    sleep(Duration::from_millis(100)).await;
+    // Only just three of these fit, and only when nothing else is open. Out of reach, each is refused without being sent.
+    let act = json!({"act": {"do": "stop", "text": "a".repeat(16_770_000)}});
+    let away = Err("Can’t reach Mac mini now, so nothing was changed. Try again when it’s back.".into());
+    for _ in 0..2 {
+        let all: Vec<_> = (0..4).map(|_| device.homes.command("act", act.clone())).collect();
+        let all = soon(futures_util::future::join_all(all)).await;
+        assert_eq!(all, [away.clone(), away.clone(), away.clone(), Err(TOO_MUCH.into())]);
+    }
 }
 
 // MARK: Gaps
