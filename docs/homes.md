@@ -56,8 +56,12 @@ impl Home {
     pub fn start(setup: Setup, notice: Option<&str>) -> Home;
     /// Has a device sit down. The same id gets the seat it had, with its open chat and drafts.
     pub fn sit(&self, device: DeviceId, senses: Senses, tell: impl Fn(Change) + Send + Sync + 'static) -> Seat;
-    /// Ends the bots' programs and then tells every seat `Change::Quit`.
-    pub fn quit(&self);
+    /// Forgets what the devices had that aren't among these any more.
+    pub fn keep_only(&self, devices: Vec<String>);
+    /// How the bots are, for a server, which has no window to see it in.
+    pub async fn status(&self) -> Option<Status>;
+    /// Ends the bots' programs and then tells every seat `Change::Quit`. It can be waited for.
+    pub fn quit(&self) -> impl Future<Output = ()>;
 }
 pub enum DeviceId {
     /// The computer that the home is on.
@@ -80,8 +84,8 @@ pub struct Seat;
 - Dropping every `Home` and `Seat` ends the engine. A server keeps its `Home`.
 
 What a linked device has open and how its user likes things is in `settings.json` under `seats`, by its id. The home's own
-device keeps the keys it always had, so an older GucciBot still finds them, and it leaves `seats` as it is. Drafts and
-queues don't outlive the home, as before.
+device keeps the keys it always had, so an older GucciBot still finds them, and it leaves `seats` as it is. The entry of a
+device goes when it's removed. Drafts and queues don't outlive the home, as before.
 
 Still to come here: words that a device heard itself, and words for it to say. `Senses` has sound go in and out, which is
 right for the desktop app only.
@@ -148,6 +152,9 @@ the relay, and `rust/link/src/account.rs` is the client for it.
 `rust/homes` (`guccibot-homes`) speaks this on both sides. The computer with the bots is a `Host`. Whatever shows the
 pages keeps `Homes`. The desktop app has both, a server only the first.
 
+It knows the bots only by its traits `Engine` and `Seat`. `rust/home/src/engine.rs` implements them for the real `Home`,
+and the app and the server both use that.
+
 From the device:
 
 ```jsonc
@@ -160,7 +167,7 @@ From the device:
 ```
 
 A file is a frame of bytes with its own `id`, and `{ "what": "paste_image", "name": "cat.png", "with": { … } }` as text in
-front. It has a name and never a path.
+front. It has a name and never a path. A skill is named after its folder, so `import_skill` has that as `name` in `with`.
 
 From the home:
 
@@ -221,7 +228,32 @@ app icon, the clipboard, file dialogs, the microphone, speech and the ElevenLabs
 some of them (`theme`, `appIcon`, `shortcut`, `launchAtLogin`, `showsInTray`, `keepsReady`, `hasHotkey`, `hasMicrophone`),
 and the app puts its own values there before the page gets it.
 
-Speech stays on the device. It sends the words it heard, and gets the words to say. No sound goes to the home.
+Speech stays on the device. It sends the words it heard, and gets the words to say. No sound goes to the home. Until that
+is built, the app adds `cantTalk` to the view of another home: a sentence that the page shows at the voice buttons, which
+are off. The hotkey only talks to this computer's own bots, and only while they're shown.
+
+#### In the desktop app
+
+- `rust/app/src/bots.rs` is the only place that knows which home is in use. The pages' commands, the menus, the tray, the
+  windows, notifications and pictures all go through it. It answers what's this computer's own itself and sends the rest
+  to the home by `TABLE`.
+- This computer's own bots go on with their rounds and answers while the windows show another home.
+- The computer only listens for devices once the user shares it. On Windows the firewall asks then, and the page says so
+  before. A computer that was shared listens again when the app starts.
+- `guccibot://join/…` links are registered by the app's bundle on a Mac and by its installer on Windows. The app that runs
+  takes them as `offered`.
+- It calls `wake` after sleep and when the network changes (`rust/app/src/waking.rs`).
+
+#### Where it's kept
+
+| | |
+| --- | --- |
+| `host.json`, next to `settings.json` | This computer as a home: its name, port and devices |
+| `homes.json`, next to it | The homes this computer knows, and which one is in use |
+| The secrets `host` and `homes`, with the other ones | Their keys and tokens. They're made with the first thing that's saved, so whoever never joins anything has none |
+
+`GUCCIBOT_RELAY` gives another relay than the usual one. There is no usual one yet, so until then a typed code needs this,
+and a link works on the same network.
 
 ## What the page is told
 
@@ -277,7 +309,10 @@ What the page counts on:
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
 - **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
-  the draft that was typed meanwhile, as `type`, and the message that waited, as `submit`.
+  the draft that was typed meanwhile, as `type`, and the message that waited, as `submit`. A home that started again isn't
+  ready at once, so the message goes on waiting until the view says `canSubmit`.
+- **A server that nobody has set up** has the phase `choosing`. The page then asks for the provider on the first device that
+  joins, also when that device was at its own first start.
 - **`refused`** can say what helps: `{ "is": "refused", "why": "…", "fix": "join" }`, or `"updateHere"` or `"updateHome"`
   for a different `version`. `why` is a whole sentence for the user. Without `fix` the page only shows `why`.
 - **Joining.** `join_home` takes `7KQ4-M2XP`, or a whole `guccibot://join/…` link when there's more than a code in it. The

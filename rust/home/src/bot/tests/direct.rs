@@ -252,6 +252,36 @@ async fn a_new_install_starts_with_what_the_user_chooses() {
     assert_eq!(saved_runner(&world).as_deref(), Some("codex"));
 }
 
+/// As on a server: the first device that joins it chooses.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_without_a_screen_waits_for_its_first_device() {
+    let world = new_install().await;
+    install(&world);
+    let home = Home::start(world.setup(), None);
+    let is = async |phase: Phase| {
+        let start = std::time::Instant::now();
+        loop {
+            let status = home.status().await.unwrap();
+            if status.phase == phase {
+                return status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "not {phase:?}: {status:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    assert_eq!(is(Phase::Choosing).await.agent, None);
+    let mut laptop = Device::default();
+    laptop.sit(&home, DeviceId::Linked("laptop".into()), Senses::none());
+    let view = laptop.wait("Codex", |view| is_ready(view, Runner::Codex)).await;
+    let Standing::Ready { model, .. } = stands(&view, Runner::Codex) else { unreachable!() };
+    laptop.act(Act::StartWith { runner: Runner::Codex, model: model.clone() });
+    laptop.wait("the start", View::can_submit).await;
+    drop(laptop);
+    let status = is(Phase::Ready).await;
+    assert_eq!((status.agent.as_deref(), status.problem, status.bots.len()), (Some("Codex 0.179.0"), None, 1));
+    tokio::time::timeout(Duration::from_secs(15), home.quit()).await.expect("the end, with nobody there to hear of it");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_install_signs_in_to_both_at_once() {
     let mut world = new_install().await;
@@ -307,7 +337,7 @@ async fn a_sign_in_can_fail_or_be_given_up() {
 
     // Quitting ends one, too.
     sign_in_to_claude(&world).await;
-    world.bot().0.home.quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     world.until("the end of its program", || !is_running()).await;
 }
@@ -786,7 +816,7 @@ async fn quitting_ends_the_programs() {
     run_with(&world, Runner::Claude).await;
     world.submit("Now dawdle");
     world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
-    world.bot().0.home.quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
 }
 
@@ -903,7 +933,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     world.act(Act::RunWith { runner });
     eventually(&world, "ready again", |view| view.agents.runner == runner && view.can_submit()).await;
 
-    world.bot().0.home.quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     let left: Vec<_> =
         world.read(&format!("{program}.log")).lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();

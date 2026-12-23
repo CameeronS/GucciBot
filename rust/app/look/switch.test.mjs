@@ -96,7 +96,10 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
     return () => heard[name].delete(then);
   };
   window.initialPanel = page;
-  window.app = { state, calls };
+  window.app = { state, calls, show(changes) {
+    Object.assign(state.view, changes);
+    tell("view", shown());
+  } };
   window.__TAURI__ = {
     core: { convertFileSrc: (path) => path, async invoke(command, args) {
       if (command === "view") return structuredClone(shown());
@@ -176,6 +179,7 @@ function walk(steps) {
         place.dispatchEvent(new Event("scroll"));
       }
       else if (step.standing) state.others.stand(step.standing);
+      else if (step.view) window.app.show(step.view);
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
       else if (step.offer) state.others.offer(step.offer);
@@ -1699,6 +1703,13 @@ test("a server takes one line to paste, and then its code", { skip }, async () =
   assert.deepEqual(asked(it), [["copy", { text: line }], ["join_home", { code: "R8TW-3HNC" }], ["use_home", { id: "server" }]]);
 });
 
+test("the first device that joins a new server chooses who runs its bots", { skip }, async () => {
+  const it = await visit(["On a server", { type: ["joinCode", "R8TW3HNC"] }, "Connect", { see: "The soup is on" }, { view: { phase: { is: "choosing" } } }, { wait: 100 }, { read: "asked" }],
+    { page: null, homes: "alone", isFirst: true });
+  assert.match(it.asked.text, /Choose a provider Your bots on my-vm think with it/);
+  assert.doesNotMatch(it.asked.text, /Set up your server|Where should your bots live/);
+});
+
 test("someone who has bots is never asked where they live", { skip }, async () => {
   const { chat } = await visit([{ read: "chat" }], { page: null, homes: "alone" });
   assert.match(chat.text, /The dashboard tests are running/);
@@ -1808,6 +1819,16 @@ test("while the home can't be reached the chat stays readable, and a message wai
   assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
 });
 
+test("a message that waited goes out once a home that started again can take it", { skip }, async () => {
+  const back = { standing: { is: "connected", route: "local" } };
+  const it = await visit([{ standing: away }, { write: "Are you back yet?" }, "Send Message", { view: { canSubmit: false } }, back, { wait: 100 }, { read: "starting" }, { view: { canSubmit: true } }, { wait: 100 }, { read: "ready" }],
+    { page: null, homes: "elsewhere" });
+  assert.match(it.starting.text, /Sends when Potato is ready\./);
+  assert.equal(it.starting.fields.Message, "Are you back yet?");
+  assert.doesNotMatch(it.ready.text, /Sends when/);
+  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Are you back yet?" }], ["submit", { bot: potato }]], "nothing goes out before that");
+});
+
 test("a home that refuses says why and what to do", { skip }, async () => {
   const why = "This device was removed there. Get a new code to join it again.";
   const removed = await visit([{ see: why }, "Join again…", { read: "devices" }], { page: null, homes: "elsewhere", standing: { is: "refused", why, fix: "join" } });
@@ -1879,7 +1900,7 @@ test("a computer without a microphone that uses another home only shows the bots
   for (const [more, only] of [[{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
     for (const width of [400, 900]) {
       const it = await visit(steps, { page: null, width, ...more }), name = JSON.stringify([more, width]);
-      assert.match(it.settings, /at login.*system tray/, name);
+      assert.match(it.settings, /at login.*(system tray|menu bar)/, name);
       if (width === 900) assert.match(it.chat, /Check for updates/, name);
       if (!only) {
         assert.match(it.chat, /Start Hands-free|Microphone Settings/, name);

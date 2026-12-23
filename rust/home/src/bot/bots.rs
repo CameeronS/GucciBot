@@ -1,6 +1,6 @@
 //! The user's bots: making, changing and deleting them, and how they look in T3 Code.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use guccibot_core::{
     Error, Result,
@@ -18,17 +18,20 @@ use guccibot_core::{
     watcher::Watcher,
 };
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use tokio::sync::oneshot;
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::{Bots, Seat, Work, elsewhere, icon, seats::Here, settings::write_whole};
 
 impl Seat {
-    pub async fn import_bundle(&self, json: String) -> std::result::Result<(), String> {
-        let bundle = BotBundle::parse(&json)?;
-        let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |here| _ = send.send(here.install_bundle(bundle)));
-        receive.await.map_err(|_| "GucciBot isn’t ready yet.")?.map(drop)
+    pub fn import_bundle(&self, json: String) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (send, receive) = oneshot::channel();
+        let bundle = BotBundle::parse(&json).map(|bundle| self.run(move |here| _ = send.send(here.install_bundle(bundle))));
+        async {
+            bundle?;
+            receive.await.map_err(|_| "GucciBot isn’t ready yet.")?.map(drop)
+        }
     }
 }
 
@@ -787,13 +790,12 @@ impl Here {
         });
     }
 
-    pub(super) fn choose_icon(&self, bot: String, file: PathBuf) {
+    pub(super) fn choose_icon(&self, bot: String, picture: Vec<u8>, done: oneshot::Sender<std::result::Result<(), String>>) {
         let this = self.clone();
         self.spawn(async move {
-            match icon::get(&file.to_string_lossy(), &[this.setup.folder(super::FIRST_ID)]).await {
-                Ok(icon) => this.set_icon(Some(icon), &bot),
-                Err(error) => this.problem(error.to_string()),
-            }
+            let icon = elsewhere(move || icon::make(&picture)).await;
+            let set = icon.map(|icon| this.set_icon(Some(icon), &bot));
+            _ = done.send(set.map_err(|error| error.to_string()));
         });
     }
 }

@@ -160,7 +160,7 @@ impl Own {
         let (draft, contact) = self.drafts.remove(bot).unwrap_or_default();
         let (draft, before) = (mem::replace(&mut self.draft, draft), mem::replace(&mut self.contact, contact));
         // Remember which thread a draft is for, but don't go back to one without a draft.
-        let destination = before.filter(|_| !draft.is_empty() || draft.is_importing);
+        let destination = before.filter(|_| !draft.is_empty() || draft.is_importing());
         let old = mem::replace(&mut self.current, bot.into());
         self.drafts.insert(old, (draft, destination));
         (self.put_through, self.problem, self.glance) = (None, None, None);
@@ -477,6 +477,22 @@ impl Bots {
         let mut seats: Vec<_> = self.seats().into_iter().filter(|here| here.own().current == bot).collect();
         seats.sort_by_key(|here| (!here.own().is_hands_free, !here.seat.is_here()));
         seats
+    }
+
+    /// Forgets the seats of devices that aren't among these any more.
+    pub(super) fn keep_only(self: &Rc<Self>, devices: &[String]) {
+        let is_gone = |device: &String| !devices.contains(device);
+        for here in self.seats() {
+            if matches!(&here.seat.id, DeviceId::Linked(device) if is_gone(device)) {
+                here.leave();
+                self.seats.borrow_mut().retain(|seat| !here.is(seat));
+            }
+        }
+        let is_saved = self.now().seats_saved.keys().any(is_gone);
+        if is_saved {
+            self.state.borrow_mut().seats_saved.retain(|device, _| !is_gone(device));
+        }
+        self.save();
     }
 
     /// The bot for what isn't about any one of them: the one the first device talks to.

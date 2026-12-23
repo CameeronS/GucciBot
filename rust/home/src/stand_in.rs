@@ -24,14 +24,35 @@ pub fn address(name: &str, real: &str) -> String {
     origin().map_or_else(|| real.into(), |origin| format!("{origin}{name}"))
 }
 
-/// The service that a secret of the app's own is kept under, such as `dev.guccibot.app.gmail`.
+/// The service that a secret of the app's own is kept under, such as `dev.guccibot.app.gmail`. Two copies that are verified
+/// beside each other have names of their own with `GUCCIBOT_STAND_IN_NAME`.
 pub fn secret(kind: &str) -> String {
-    format!("{}.{kind}", if is_on() { "dev.guccibot.verify" } else { "dev.guccibot.app" })
+    // A test never finds a real one.
+    let owner = if cfg!(test) { Some("dev.guccibot.test".into()) } else { identifier() };
+    format!("{}.{kind}", owner.as_deref().unwrap_or("dev.guccibot.app"))
 }
 
-/// What the user picks in a file dialog, which only the system can click through.
+/// What a copy that's being verified is called to the system. None for the user's own app.
+pub fn identifier() -> Option<String> {
+    is_on().then(|| match std::env::var("GUCCIBOT_STAND_IN_NAME") {
+        Ok(name) => format!("dev.guccibot.verify.{name}"),
+        Err(_) => "dev.guccibot.verify".into(),
+    })
+}
+
+/// What this computer is called to others, so the real name isn't in the pictures of a verification.
+pub fn computer() -> Option<String> {
+    origin().and_then(|_| std::env::var("GUCCIBOT_STAND_IN_COMPUTER").ok())
+}
+
+/// What the user picks in a file dialog, which only the system can click through: this file, or the first one in this
+/// folder, so what's picked can change while the app runs.
 pub fn file() -> Option<std::path::PathBuf> {
-    origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE")).map(Into::into)
+    let mut file = std::path::PathBuf::from(origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE"))?);
+    while file.is_dir() {
+        file = std::fs::read_dir(&file).ok()?.next()?.ok()?.path();
+    }
+    Some(file)
 }
 
 /// Opens a page in the user's browser, or has the stand-in visit it.

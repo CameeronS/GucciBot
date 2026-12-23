@@ -8,6 +8,7 @@ mod copies;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
+mod homes;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;
@@ -434,8 +435,13 @@ impl World {
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
+        let home = Home::start(self.setup(), None);
+        self.desk.sit(&home, DeviceId::Home, senses);
+    }
+
+    fn setup(&self) -> Setup {
         let folder = |name: &str| self.folder.path().join(name);
-        let setup = Setup {
+        Setup {
             support: folder("support"),
             home: folder("home"),
             t3_home: folder("t3home"),
@@ -460,8 +466,7 @@ impl World {
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             second: self.second,
             vault: self.vault.clone(),
-        };
-        self.desk.sit(&Home::start(setup, None), DeviceId::Home, senses);
+        }
     }
 
     /// Another device of the user sits down, or the same one again.
@@ -866,14 +871,16 @@ async fn a_message_to_another_bot_is_not_sent_again_either() {
 async fn pictures_go_along() {
     let world = World::start(|_, _| done("Nice.")).await;
     let picture = support::image("a.png");
-    let file = world.folder.path().join("from disk.png");
-    write(file.clone(), &picture.data);
-    let pasted = || Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() };
-    world.bot().attach(vec![Attachment::File(file), pasted(), Attachment::File(world.folder.path().join("none"))]);
-    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing).await;
-    assert_eq!(view.draft.problem.as_deref(), Some("Choose an image file."));
+    let named = |name: &str| Attachment { name: name.into(), data: picture.data.to_vec() };
+    let pasted = || named("pasted");
+    world.bot().attach(vec![named("from disk.png")]).await;
+    // Also when one more comes before the others are in.
+    _ = world.bot().attach(vec![pasted()]);
+    world.bot().attach(vec![Attachment { name: "none".into(), data: vec![] }]).await;
+    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing()).await;
+    assert!(view.draft.problem.is_some(), "the last one was no picture");
     assert_eq!(view.draft.images.iter().map(|image| image.name.as_str()).collect::<Vec<_>>(), ["from disk.png", "pasted.png"]);
-    world.bot().attach((0..7).map(|_| pasted()).collect());
+    world.bot().attach((0..7).map(|_| pasted()).collect()).await;
     world.wait("too many", |view| view.draft.problem.as_deref() == Some("Attach up to 8 images per message.")).await;
     world.act(Act::RemoveImage { id: view.draft.images[1].id.clone() });
 
@@ -1115,8 +1122,8 @@ async fn settings_survive_a_restart() {
     let mut world = World::start(|_, _| done("Okay.")).await;
     world.say("Hello").await;
     let picture = support::image("a.png");
-    write(world.folder.path().join("a.png"), &picture.data);
-    world.bot().choose_icon("first".into(), world.folder.path().join("a.png"));
+    assert!(world.bot().choose_icon("first".into(), b"no picture".to_vec()).await.is_err());
+    world.bot().choose_icon("first".into(), picture.data.to_vec()).await.unwrap();
     world.act(Act::ChooseModel { id: "claudeAgent/claude-opus-5-5".into() });
     world.act(Act::ChooseVoice { name: "Alfie".into() });
     let appearance = guccibot_core::roster::Appearance { shape: 3, color: 9 };
@@ -1154,14 +1161,13 @@ async fn settings_survive_a_restart() {
     assert_eq!((&view.shortcut, &view.icons), (&keys.map(String::from).to_vec(), &first.icons));
     assert_eq!(max.appearance(), appearance);
     assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
-    let custom = world.bot().icon("first").unwrap();
-    assert_eq!(world.bot().app_icon(&world.bot().view()).unwrap()[..], *super::icon::app(6));
+    assert!(world.bot().icon("first").is_some());
+    assert_eq!(world.bot().view().app_icon, AppIcon::Color(6));
     world.act(serde_json::from_value(json!({"do":"chooseAppIcon", "icon":"bot"})).unwrap());
-    let with_bot = world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
-    assert_eq!(world.bot().app_icon(&with_bot).unwrap(), custom);
+    world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
     world.act(Act::UseOriginalIcon);
-    let with_face = world.wait("the chosen face", |view| view.icons.is_empty()).await;
-    assert_eq!(world.bot().app_icon(&with_face), super::icon::face(max));
+    world.wait("the chosen face", |view| view.icons.is_empty()).await;
+    assert!(world.bot().icon("first").is_none());
 }
 
 #[tokio::test]

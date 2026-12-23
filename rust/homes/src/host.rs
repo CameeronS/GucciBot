@@ -72,6 +72,8 @@ pub(crate) struct Inside {
     turn: AsyncMutex<()>,
     here: watch::Sender<Here>,
     about: watch::Sender<AtHome>,
+    /// The devices that the engine was told of last.
+    devices: Mutex<Option<Vec<String>>>,
 }
 
 struct Open {
@@ -107,6 +109,7 @@ impl Host {
             turn: AsyncMutex::new(()),
             here: watch::Sender::new(here),
             about: watch::Sender::default(),
+            devices: Mutex::default(),
         });
         if is_shared {
             inside.open().await;
@@ -249,6 +252,13 @@ impl Inside {
                 }
             }
         };
+        let devices: Vec<String> = here.devices.iter().map(|device| device.id.clone()).collect();
+        let mut known = self.devices.lock().unwrap();
+        if known.as_ref() != Some(&devices) {
+            self.engine.keep_only(&devices);
+            *known = Some(devices);
+        }
+        drop(known);
         let about = AtHome { invite: here.invite.clone(), devices: here.devices.clone(), asks: here.asks.clone() };
         set(&self.about, about);
         set(&self.here, here);

@@ -74,6 +74,12 @@ export const MuteButton = ({ view, size }) => html`
 export const HangUpButton = ({ size }) => html`
   <${Round} size=${size} icon="hangUp" kind="red" label="End Call" onClick=${() => act("hangUp")} />`;
 
+/** In place of the voice buttons where the bots can't be talked to. `why` is for the user. A button that's off may not say
+ * it itself, so what's around them does. */
+export const CantTalk = ({ why, size = 34, icon = "voice", isBusy }) => html`<span class="pair" data-tooltip=${why}>
+  ${!isBusy && html`<${Round} size=${size} icon="mic" label=${`Dictate. ${why}`} help=${why} disabled />`}
+  <${Round} size=${size} icon=${icon} label=${`Start Hands-free. ${why}`} help=${why} disabled /></span>`;
+
 export const DictationControls = ({ view, size = 34 }) => html`
   <${Round} size=${size} icon="cross" label="Cancel Dictation" onClick=${() => act("cancelDictation")} />
   ${view.phase.is === "dictating"

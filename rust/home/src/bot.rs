@@ -41,7 +41,7 @@ mod trace;
 #[cfg(all(test, unix))]
 mod tests;
 
-pub use skills::Connections;
+pub use skills::{Connections, read_skill};
 
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -98,12 +98,13 @@ use self::{
     settings::Settings,
 };
 pub use self::{
+    icon::{app_icon, face},
     seats::DeviceId,
     senses::{Copies, Hotkey, LaunchAtLogin, Senses},
     shortcut::joined,
 };
 use crate::{
-    view::{Act, Alerts, AppIcon, Attention, Line, Model, Phase, Picture, Shared, View},
+    view::{Act, Alerts, Attention, Line, Model, Phase, Picture, Shared, View},
     voice::Progress,
 };
 
@@ -134,9 +135,10 @@ pub enum Change {
     Alert,
 }
 
-pub enum Attachment {
-    File(PathBuf),
-    Pasted { name: String, data: Vec<u8> },
+/// A picture that the user chose, dropped or pasted.
+pub struct Attachment {
+    pub name: String,
+    pub data: Vec<u8>,
 }
 
 #[derive(serde::Serialize)]
@@ -155,6 +157,8 @@ pub fn saved_ids(support: &std::path::Path) -> Vec<String> {
 #[derive(Clone)]
 pub struct Home {
     pictures: Arc<Pictures>,
+    vault: crate::vault::BotVault,
+    t3_home: Arc<Path>,
     jobs: mpsc::UnboundedSender<Job>,
 }
 
@@ -167,6 +171,19 @@ struct Taken {
     home: Home,
     device: DeviceId,
     view: Arc<Mutex<View>>,
+}
+
+/// The bots as a whole, apart from any device.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub bots: Vec<String>,
+    /// What a device sees where nothing goes on.
+    pub phase: Phase,
+    /// What runs them, such as "Claude Code 2.1.352".
+    pub agent: Option<String>,
+    /// Why it can't, in words the user can act on.
+    pub problem: Option<String>,
 }
 
 /// Something to do on the bots' own thread.
@@ -300,7 +317,12 @@ impl Home {
         }
 
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
-        let home = Self { pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }), jobs };
+        let home = Self {
+            pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }),
+            vault: setup.vault.clone(),
+            t3_home: setup.t3_home.as_path().into(),
+            jobs,
+        };
         let (pictures, later, notice) = (home.pictures.clone(), home.jobs.downgrade(), notice.map(String::from));
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -364,10 +386,25 @@ impl Home {
         Seat(Arc::new(Taken { home: self.clone(), device, view }))
     }
 
-    /// Ends the bots' programs and then the app.
+    /// Forgets what the devices had that aren't among these any more.
+    pub fn keep_only(&self, devices: Vec<String>) {
+        self.run(move |bots| bots.keep_only(&devices));
+    }
+
+    /// How the bots are, for where nobody has a window to see it in.
     #[cfg(feature = "direct")]
-    pub fn quit(&self) {
-        self.run(|bots| bots.quit());
+    pub async fn status(&self) -> Option<Status> {
+        let (done, status) = oneshot::channel();
+        self.run(|bots| _ = done.send(bots.status()));
+        status.await.ok()
+    }
+
+    /// Ends the bots' programs, and then tells every seat [`Change::Quit`]. Whether or not anyone waits for that.
+    #[cfg(feature = "direct")]
+    pub fn quit(&self) -> impl Future<Output = ()> + use<> {
+        let (done, has_ended) = oneshot::channel();
+        self.run(|bots| bots.quit(done));
+        async { _ = has_ended.await }
     }
 
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
@@ -387,7 +424,8 @@ impl Seat {
     #[cfg(debug_assertions)]
     pub fn showing(view: View) -> Self {
         let pictures = Arc::new(Pictures { images: Mutex::default(), icons: Mutex::default() });
-        let home = Home { pictures, jobs: mpsc::unbounded_channel().0 };
+        let vault = crate::vault::BotVault::named("dev.guccibot.demo");
+        let home = Home { pictures, vault, t3_home: Path::new("").into(), jobs: mpsc::unbounded_channel().0 };
         Self(Arc::new(Taken { home, device: DeviceId::Home, view: Arc::new(Mutex::new(view)) }))
     }
 
@@ -406,12 +444,18 @@ impl Seat {
         self.run(move |here| here.act(act));
     }
 
-    pub fn attach(&self, files: Vec<Attachment>) {
-        self.run(move |here| here.attach(files));
+    /// Puts these in the draft. Whether or not anyone waits for that.
+    pub fn attach(&self, files: Vec<Attachment>) -> impl Future<Output = ()> + use<> {
+        let (done, added) = oneshot::channel();
+        self.run(move |here| here.attach(files, done));
+        async { _ = added.await }
     }
 
-    pub fn choose_icon(&self, bot: String, file: PathBuf) {
-        self.run(move |here| here.choose_icon(bot, file));
+    /// Makes an icon of this picture. Says why when it couldn't.
+    pub fn choose_icon(&self, bot: String, picture: Vec<u8>) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, chosen) = oneshot::channel();
+        self.run(move |here| here.choose_icon(bot, picture, done));
+        async { chosen.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
     pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
@@ -420,13 +464,13 @@ impl Seat {
         }
     }
 
-    pub async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
+    pub fn notes(&self, id: String) -> impl Future<Output = std::result::Result<Vec<Note>, String>> + use<> {
         let (send, receive) = oneshot::channel();
         self.run(move |here| {
             let found = here.now().view.roster.get(&id).is_some().then(|| here.notes_of(&id));
             _ = send.send(found);
         });
-        receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into())
+        async { receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into()) }
     }
 
     /// Signs in to Gmail with the client in this file, which Google gave the user.
@@ -453,6 +497,14 @@ impl Seat {
         async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
+    pub(crate) fn vault(&self) -> &crate::vault::BotVault {
+        &self.0.home.vault
+    }
+
+    pub(crate) fn t3_home(&self) -> &Path {
+        &self.0.home.t3_home
+    }
+
     /// A picture in a message or a draft, and its type.
     pub fn image(&self, id: &str) -> Option<(&'static str, Arc<[u8]>)> {
         self.0.home.pictures.images.lock().unwrap().get(id).map(|image| (image.mime_type, image.data.clone()))
@@ -461,17 +513,6 @@ impl Seat {
     /// A bot's own icon, as a PNG.
     pub fn icon(&self, id: &str) -> Option<Arc<[u8]>> {
         self.0.home.pictures.icons.lock().unwrap().get(id).cloned()
-    }
-
-    /// The picture for the Dock or taskbar.
-    pub fn app_icon(&self, view: &View) -> Option<Arc<[u8]>> {
-        match view.app_icon {
-            AppIcon::Color(color) => Some(icon::app(color).into()),
-            AppIcon::Bot => {
-                let bot = view.roster.current();
-                self.icon(&bot.id).or_else(|| icon::face(bot))
-            }
-        }
     }
 
     fn run(&self, job: impl FnOnce(&Here) + Send + 'static) {
@@ -1235,7 +1276,7 @@ impl Here {
             mouth.stop();
         }
         for draft in own.all_drafts() {
-            (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
+            (draft.is_sending, draft.importing, draft.dictation) = (false, 0, None);
         }
         (own.is_hands_free, own.is_muted, own.glance, own.doing) = (false, false, None, None);
     }

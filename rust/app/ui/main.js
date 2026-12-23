@@ -45,7 +45,7 @@ function Main({ view: told, open }) {
   const homes = useHomes(), latest = forDevice(told, homes), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
   const now = isAway ? asleep(latest) : latest, view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
-  // Joining another home from there is still a part of it, although a home is known by then.
+  // Joining another home from there is still a part of it, until that home is the one in use.
   const isFirst = useRef(false);
   if (isFirstStart(view, homes)) isFirst.current = true;
   const isChoosing = view.phase.is === "choosing", signIn = isBroken && signInOf(view);
@@ -227,7 +227,7 @@ function Main({ view: told, open }) {
           <${AwayLine} away=${away} onDevices=${showDevices} />
           ${homes && html`<${Asks} homes=${homes} />`}
           ${bot.livesOn && html`<${CopyNote} bot=${bot} onDevices=${homes && showDevices} />`}
-          ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
+          ${isChoosing ? isFirst.current && homes.current === "this" ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
           <${Failed} isLast />
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
@@ -421,8 +421,8 @@ function Welcome({ view, bot, isBroken, working, show }) {
       <${Portrait} bot=${bot} mood=${view.mood} size=${96} live />
       ${ready ? html`<h1>Hi, I’m ${bot.name}</h1>
           <p class="lead" title=${bot.job || null}>${bot.job || "How can I help?"}</p>
-          <p class="hint" role=${working ? "status" : null}>${working ? progress(bot) : !view.hasMicrophone ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>
-          <div class="starters">${[...starters, view.hasMicrophone ? talking : keeping].map(({ icon, title, about, page }) => html`
+          <p class="hint" role=${working ? "status" : null}>${working ? progress(bot) : !view.hasMicrophone || view.cantTalk ? "Type a message or attach an image" : view.hasHotkey ? html`Hold <${HotkeyLabel} keys=${view.shortcut} /> to talk from anywhere` : "Pick a hotkey in settings to talk from anywhere"}</p>
+          <div class="starters">${[...starters, view.hasMicrophone && !view.cantTalk ? talking : keeping].map(({ icon, title, about, page }) => html`
             <button key=${title} disabled=${!page && !view.isUsable} onClick=${() => page ? show(page) : act("startCall")}>
               <i><${Icon} name=${icon} size=${14} /></i><span><strong>${title}</strong><small>${about}</small></span>
             </button>`)}

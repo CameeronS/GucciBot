@@ -40,12 +40,29 @@ Set `CHROME=/path/to/chromium` if Chromium/Chrome/Edge is in a non-standard loca
 
 **On Windows,** run the script with `node` from PowerShell: `node .agents/skills/verify-guccibot/scripts/control-guccibot.mjs launch …`. It uses Edge, which every PC has. From Git Bash, Edge started by hand quits at once. Node 20.10 or newer is enough.
 
-### The real app on Windows
+### The real app
 
-`scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. `scripts/native.mjs` gives the copy its own folders, its own single-instance name and its own names in Credential Manager. `scripts/stand-in.mjs` plays Google, Microsoft, Notion, ElevenLabs and T3 Code, and `scripts/stand-in-claude.mjs` plays Claude Code. Nothing reaches a real account or the user's own GucciBot. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
+`scripts/native.mjs` runs a debug build of the real app beside the installed one, on a Mac and on Windows, and drives its page. Each copy has its own folders, identifier and secrets: on a Mac also its own home folder with its own keychain, and it leaves the hotkey, the microphone and the user's clipboard alone. `scripts/stand-in.mjs` and `stand-in-claude.mjs` play everything on the web and Claude Code. The app only takes the stand-ins (`GUCCIBOT_STAND_IN`, see `rust/home/src/stand_in.rs`) in a debug build.
+
+**Two copies beside each other.** `scripts/walk-homes.mjs` runs a home and a laptop that joins it with a code, and drives both: a reply that grows in both, a draft, a question, pictures, a new bot, a rename and a delete, quitting the home and starting it again, removing the laptop, joining with a link, and going back. The relay is the real Worker, run on this computer by `wrangler dev`, so it needs no account.
 
 ```sh
-export TAURI_CONFIG='{"identifier":"dev.guccibot.verify"}'   # or it brings the installed app forward and quits
+(cd relay && npm ci)
+(cd rust && cargo build -p guccibot)
+node .agents/skills/verify-guccibot/scripts/walk-homes.mjs --exe "$PWD/rust/target/debug/guccibot" --run RUN --proof PROOF [--film] [--server COMMAND]
+```
+
+- It takes about 80 seconds, ends with `0` when all of it worked, and leaves `walk.json` and pictures of both windows in `PROOF`. `--only WORDS` runs the steps with these words in their name.
+- `RUN` gets a folder for each copy (`studio`, `laptop`, `fresh`), which is thrown away at the start and after a run that worked. Give it an empty folder outside the repo.
+- `--film` also takes pictures while the reply grows. `swift scripts/film.swift PROOF/film/story OUT.mp4` puts them side by side.
+- `--server` also joins a `guccibot-server` that nobody has set up yet, and has the first device choose the provider. The script says what it needs.
+- On Windows add `--experimental-websocket` and `--models MODELS`, and copy the DLLs next to the `.exe`, as below.
+- On a Mac, clicks and keys go into the page and not through the system, so the user's screen, pointer and keys stay theirs. File dialogs take what's in the folder `GUCCIBOT_STAND_IN_FILE`.
+- A link is opened with `open -a` for this copy. That macOS finds the app for `guccibot://` by itself isn't covered.
+
+**Every plugin, on Windows.** `scripts/walk-plugins.mjs` runs a debug build of the real app beside the installed one and connects, uses, breaks, reconnects and disconnects every plugin. Nothing reaches a real account or the user's own GucciBot.
+
+```sh
 cargo build --manifest-path rust/Cargo.toml -p guccibot
 mkdir -p RUN/app && cp rust/target/debug/guccibot.exe rust/target/debug/*.dll RUN/app
 node --experimental-websocket .agents/skills/verify-guccibot/scripts/walk-plugins.mjs   --exe RUN/app/guccibot.exe --models MODELS --run RUN/data --proof RUN/proof [--ffmpeg ffmpeg.exe] [--before OLD/guccibot.exe]
@@ -53,7 +70,7 @@ node --experimental-websocket .agents/skills/verify-guccibot/scripts/walk-plugin
 
 - `MODELS` is a copy of the `models` folder in the app's data folder, about 700 MB, so nothing is downloaded.
 - The screenshots, `walk.json` with each check and what every stand-in was asked, and `plugins.mp4` with `--ffmpeg` end up in `--proof`.
-- `--before` takes an older debug build that has `stand_in.rs`. It connects everything its own way, and the walk checks that the new build still has all of it without a new sign-in.
+- `--before` takes an older debug build that has `stand_in.rs`. It connects everything its own way, and the walk checks that the new build still has all of it without a new sign-in. A build from before `GUCCIBOT_STAND_IN_NAME` needs `TAURI_CONFIG='{"identifier":"dev.guccibot.verify"}'` when it's built, or it brings the installed app forward and quits.
 - Copy the DLLs next to the `.exe`. Otherwise Windows loads its own old `onnxruntime.dll`, and the app closes without a word.
 
 ## Doctor
@@ -135,7 +152,7 @@ Always run cleanup at the end of a run — including after failed attempts — s
 - **`.agents/skills/verify-guccibot/scripts/control-guccibot.mjs`** — Executable Node 20.10+ CLI (zero npm dependencies). Run `--help` or `<subcommand> --help` for full usage. Subcommands: `launch` (supports `--native` on macOS/Windows), `doctor`, `click`, `fill`, `select`, `press`, `resize`, `wait`, `aria`, `screenshot`, `frames`, `trace`, `state`, `act`, `next`, `home`, `scenarios`, `cleanup` (supports `--dry-run`).
 - **`rust/app/look/plugins.mjs`** — What Rust does with the plugins, for this harness and the page tests: signing in and failing. Extend it when an act or command of a plugin changes.
 - **`rust/app/look/homes.mjs`** — The same for homes and devices, on the JSON of `docs/homes.md`.
-- **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `GET /view`, `POST /act`, and `POST /quit`.
+- **Debug-only native control bridge (`rust/app/src/verify.rs`):** Compiled only under `#[cfg(debug_assertions)]` and activated only when `GUCCIBOT_VERIFY_FILE` is set. Binds an ephemeral `127.0.0.1` port with a per-launch bearer token for `GET /health`, `/view` and `/menu`, and `POST /act`, `/command` (a command of the page), `/page` (JavaScript in a window), `/size`, `/shot` (a picture of a page, on a Mac), `/invite` (a code to join with) and `/quit`.
 - **Repo UI regression test suite (cross-platform):**
   ```sh
   CHROME=/usr/bin/chromium node --test rust/app/look/switch.test.mjs

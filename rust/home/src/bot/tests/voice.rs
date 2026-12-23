@@ -851,9 +851,9 @@ async fn nothing_in_the_window_touches_the_chat_behind_it() {
     world.see("listening", is_listening).await;
     world.glance("w").await;
     world.act(Act::NewConversation);
-    world.bot().attach(vec![Attachment::Pasted { name: "a.png".into(), data: vec![] }]);
+    world.bot().attach(vec![Attachment { name: "a.png".into(), data: vec![] }]).await;
     let view = world.see("the call", is_listening).await;
-    assert_eq!((texts(&view).len(), view.draft.problem, view.draft.is_importing), (2, None, false));
+    assert_eq!((texts(&view).len(), &view.draft.problem, view.draft.is_importing()), (2, &None, false));
     // A new bot doesn't take the call either.
     world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.see("Max", |view| view.shown().name == "Max").await;

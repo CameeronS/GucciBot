@@ -6,7 +6,7 @@ use std::{
     mem,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread,
@@ -21,9 +21,10 @@ use tauri::{
 };
 
 use crate::{
-    bot::Seat,
+    bot::{app_icon, face},
+    bots::{self, Shown},
     journal, menus, update,
-    view::{self, Act, AppIcon, Icon, Phase, View},
+    view::{self, Act, AppIcon, Icon, Phase},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -53,7 +54,7 @@ fn page<'a>(app: &'a AppHandle, name: &str) -> Builder<'a> {
 /// Opens a window whose page goes up to its top edge. On a Mac the system's buttons sit on top of the page,
 /// on Windows the page draws them.
 fn open(app: &AppHandle, window: Builder) -> tauri::Result<WebviewWindow> {
-    let window = window.theme(chosen(app.state::<Seat>().view().theme));
+    let window = window.theme(chosen(bots::of(app).shown().theme));
     #[cfg(target_os = "macos")]
     let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     #[cfg(windows)]
@@ -142,21 +143,47 @@ pub fn open_main(app: &AppHandle, panel: Option<&str>) -> tauri::Result<()> {
 static WORN: Mutex<Option<(AppIcon, Option<Icon>)>> = Mutex::new(None);
 
 /// The Dock and the taskbar show the icon the user chose while the app is open.
-pub fn show_icon(app: &AppHandle, view: &View) {
-    let look = || {
-        let bot = view.roster.current();
-        let own = view.icons.iter().find(|(id, _)| *id == bot.id).map(|(_, version)| *version);
-        Icon::for_bot(bot, own)
-    };
-    let new = (view.app_icon, (view.app_icon == AppIcon::Bot).then(look));
+pub fn show_icon(app: &AppHandle, shown: &Shown) {
+    let bot = shown.bot().filter(|_| shown.app_icon == AppIcon::Bot);
+    let new = (shown.app_icon, bot.map(|bot| bot.look()));
     {
         let mut worn = WORN.lock().unwrap();
         if worn.as_ref() == Some(&new) {
             return;
         }
-        *worn = Some(new);
+        *worn = Some(new.clone());
     }
-    let icon = app.state::<Seat>().app_icon(view);
+    match (shown.app_icon, bot) {
+        (AppIcon::Color(color), _) => wear(app, Some(app_icon(color).into())),
+        (AppIcon::Bot, None) => wear(app, None),
+        (AppIcon::Bot, Some(bot)) if bot.icon.is_none() => wear(app, face(bot.appearance)),
+        // It may have to come from the computer that the bot lives on.
+        (AppIcon::Bot, Some(bot)) => {
+            let (app, face) = (app.clone(), face(bot.appearance));
+            let picture = bots::of(&app).picture("icon", bot.id.clone());
+            tauri::async_runtime::spawn(async move {
+                let picture = picture.await.map(|picture| picture.data);
+                let to = app.clone();
+                _ = app.run_on_main_thread(move || {
+                    let mut worn = WORN.lock().unwrap();
+                    if worn.as_ref() != Some(&new) {
+                        return;
+                    }
+                    if picture.is_none() {
+                        // The next view tries again.
+                        *worn = None;
+                    }
+                    drop(worn);
+                    wear(&to, picture.or(face));
+                });
+            });
+        }
+    }
+}
+
+/// None is the app's own icon.
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
+fn wear(app: &AppHandle, icon: Option<Arc<[u8]>>) {
     #[cfg(target_os = "macos")]
     unsafe {
         use objc2::{AnyThread, MainThreadMarker};
@@ -199,21 +226,15 @@ pub fn go_to_background(app: &AppHandle) {
         return;
     }
     log::info!("The user quit, so GucciBot runs on in the background");
-    let seat = app.state::<Seat>();
-    let view = seat.view();
-    if view.is_hands_free {
-        seat.act(Act::HangUp);
-    }
-    if view.is_recording() {
-        seat.act(Act::CancelRecording);
-    }
+    let bots = bots::of(app);
+    bots.hush();
     if let Some(chat) = app.get_webview_window("main")
         && !put_away(&chat.as_ref().window())
     {
         _ = chat.destroy();
     }
     hide_bar(app);
-    _ = menus::show(app, &view, false);
+    _ = menus::show(app, &bots.shown(), false);
     // Hiding the whole app gives the keyboard back to the one the user was in before.
     _ = app.hide();
     _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -226,11 +247,11 @@ fn leave_background(app: &AppHandle) {
     }
     _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     _ = app.show();
-    let view = app.state::<Seat>().view();
-    _ = menus::show(app, &view, false);
+    let shown = bots::of(app).shown();
+    _ = menus::show(app, &shown, false);
     // The Dock makes a new icon, which starts as the app's own.
     *WORN.lock().unwrap() = None;
-    show_icon(app, &view);
+    show_icon(app, &shown);
 }
 
 /// Brings the main window forward. Without a menu action, keep the current screen.
@@ -282,18 +303,18 @@ fn is_focused(window: &Window) -> bool {
 /// empty screen behind.
 fn put_away(window: &Window) -> bool {
     let app = window.app_handle();
-    let seat = app.state::<Seat>();
-    seat.act(Act::Look { on: false });
-    let view = seat.view();
+    let bots = bots::of(app);
+    bots.look(false);
+    let shown = bots.shown();
     let can_hide = !window.is_fullscreen().unwrap_or(false);
     if can_hide {
         // The user can close the bar too, and without the tray icon only the taskbar would be left.
-        let needs_taskbar = cfg!(windows) && view.is_hands_free && !view.shows_in_tray;
+        let needs_taskbar = cfg!(windows) && shown.is_hands_free && !shown.shows_in_tray;
         _ = if needs_taskbar { window.minimize() } else { window.hide() };
         _ = app.emit_to("main", "window-hidden", true);
     }
-    if view.phase == Phase::Dictating {
-        seat.act(Act::FinishDictation);
+    if shown.phase == Phase::Dictating {
+        bots.voice(Act::FinishDictation);
     }
     can_hide
 }
@@ -310,17 +331,17 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         // WebView2 can still report document.visibilityState as visible while minimized.
         let hidden = is_hidden(window);
         _ = app.emit_to("main", "window-hidden", hidden);
-        app.state::<Seat>().act(Act::Look { on: !hidden && is_focused(window) });
+        bots::of(app).look(!hidden && is_focused(window));
     }
     match (window.label(), event) {
         ("main", WindowEvent::CloseRequested { api, .. }) => {
             if put_away(window) {
                 api.prevent_close();
             }
-            let view = app.state::<Seat>().view();
-            if view.is_hands_free {
+            let shown = bots::of(app).shown();
+            if shown.is_hands_free {
                 show_bar(app)
-            } else if cfg!(windows) && !view.shows_in_tray {
+            } else if cfg!(windows) && !shown.shows_in_tray {
                 // Nothing would be left on the screen to open or quit it with. A Mac has the Dock.
                 journal::closing("the user closed its window, and it has no tray icon");
                 crate::quit(app)
@@ -330,6 +351,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         }
         ("main", WindowEvent::Focused(true)) => {
             update::recheck(app);
+            bots::of(app).wake();
             chat_is_back(app)
         }
         #[cfg(windows)]
@@ -344,7 +366,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             }
             _ => {}
         },
-        ("bar", WindowEvent::ThemeChanged(_)) => _ = menus::show(app, &app.state::<Seat>().view(), true),
+        ("bar", WindowEvent::ThemeChanged(_)) => _ = menus::show(app, &bots::of(app).shown(), true),
         (name, WindowEvent::ThemeChanged(theme)) => {
             if let Some(window) = app.get_webview_window(name) {
                 paint(&window, *theme);
@@ -484,7 +506,7 @@ fn is_in_front(app: &AppHandle) -> bool {
 /// Brings back a bar the user closed, once they leave GucciBot for another app.
 fn follow_front(app: &AppHandle, is_in_front: bool) {
     let has_left = IS_IN_FRONT.swap(is_in_front, Relaxed) && !is_in_front;
-    if has_left && IS_CLOSED.swap(false, Relaxed) && (app.state::<Seat>().view().is_hands_free || is_chat_minimized(app)) {
+    if has_left && IS_CLOSED.swap(false, Relaxed) && (bots::of(app).shown().is_hands_free || is_chat_minimized(app)) {
         show_bar(app);
     }
 }
@@ -531,7 +553,7 @@ fn hide_bar(app: &AppHandle) {
 /// During a call the bar also stays next to the chat: going to another app or desktop can leave the chat in
 /// view, and the system doesn't always tell.
 fn chat_is_back(app: &AppHandle) {
-    if !app.state::<Seat>().view().is_hands_free {
+    if !bots::of(app).shown().is_hands_free {
         hide_bar(app);
     }
 }
@@ -574,12 +596,12 @@ fn is_chat_minimized(app: &AppHandle) -> bool {
 
 /// With nobody holding the hotkey, something has to show that it's still recording, and stop it. A bar the user
 /// closed comes back just for that.
-pub fn follow_locked(app: &AppHandle, view: &View) {
+pub fn follow_locked(app: &AppHandle, shown: &Shown) {
     static SHOWN: AtomicBool = AtomicBool::new(false);
     let is_in_chat = || app.get_webview_window("main").is_some_and(|it| is_looking(&it.as_ref().window()));
     let is_there = || app.get_webview_window("bar").is_some_and(|it| it.is_visible().unwrap_or(false));
-    if !view.is_locked {
-        let has_reason = view.is_hands_free || is_chat_minimized(app);
+    if !shown.is_locked {
+        let has_reason = shown.is_hands_free || is_chat_minimized(app);
         if SHOWN.swap(false, Relaxed) && (IS_CLOSED.load(Relaxed) || !has_reason) {
             hide_bar(app);
         }
@@ -654,7 +676,9 @@ fn place(bar: &WebviewWindow) {
         return put(bar, Area { x, y, ..now });
     }
     #[cfg(target_os = "macos")]
-    if let Some((x, y)) = crate::swift::call_bar() {
+    if !guccibot_home::stand_in::is_on()
+        && let Some((x, y)) = crate::swift::call_bar()
+    {
         ns_window(bar).setFrameOrigin(objc2_foundation::NSPoint::new(x, y));
         return put(bar, area(bar).unwrap_or(now));
     }

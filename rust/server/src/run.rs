@@ -47,7 +47,7 @@ async fn serve(folder: &Path) -> Result<(), String> {
     let mut stop = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     log::info!("GucciBot's home {} starts, process {}", env!("GUCCIBOT_VERSION"), std::process::id());
     let engine = Arc::new(Engine::start());
-    let desk = Desk { engine: engine.clone(), devices: link::open(&engine), since: Timestamp::now() };
+    let desk = Desk { engine: engine.clone(), devices: link::open(&engine, folder).await, since: Timestamp::now() };
     tokio::select! {
         () = socket::serve(listener, desk) => {}
         _ = stop.recv() => {}

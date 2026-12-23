@@ -5,6 +5,8 @@
   !define OLD_PRODUCTNAME "T3Bot"
 !endif
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; Links with a code to join another computer, such as guccibot://join/7KQ4M2XP.
+!define LINK_KEY "Software\Classes\guccibot"
 
 Var OldOpensAtLogin
 Var OldHasMenuShortcut
@@ -55,12 +57,20 @@ Var OldHasDesktopShortcut
   ${If} $OldOpensAtLogin != ""
     WriteRegStr HKCU "${RUN_KEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe"'
   ${EndIf}
+  ; An update writes them too, for whoever had a version that didn't open links.
+  WriteRegStr HKCU "${LINK_KEY}" "" "URL:GucciBot"
+  WriteRegStr HKCU "${LINK_KEY}" "URL Protocol" ""
+  WriteRegStr HKCU "${LINK_KEY}\DefaultIcon" "" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr HKCU "${LINK_KEY}\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 !macroend
 
 ; Tauri's "Delete the application data" box only removes the folders named after the identifier. The bots, their
 ; sign-in and the speech models are in %APPDATA%\GucciBot, or still in %APPDATA%\T3Bot on a computer that had T3Bot, so
 ; take those too, but only when the box is ticked.
 !macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    DeleteRegKey HKCU "${LINK_KEY}"
+  ${EndIf}
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     RmDir /r "$APPDATA\${PRODUCTNAME}"

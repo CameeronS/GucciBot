@@ -126,6 +126,7 @@ fn status() -> Result<(), String> {
 
 fn written(status: &Status, zone: &TimeZone) -> String {
     let count = |count: &Result<usize, String>| count.as_ref().map_or_else(Clone::clone, usize::to_string);
+    let devices = [Some(count(&status.devices)), status.reach.clone()].into_iter().flatten().collect::<Vec<_>>().join(". ");
     let lines = [
         ("Version", status.version.clone()),
         ("Running since", time(status.since, zone)),
@@ -133,7 +134,7 @@ fn written(status: &Status, zone: &TimeZone) -> String {
         ("Now", status.doing.clone()),
         ("Agents", agents(&status.agents)),
         ("Secrets", count(&status.secrets)),
-        ("Devices", count(&status.devices)),
+        ("Devices", devices),
         ("Folder", status.folder.display().to_string()),
     ];
     let lines = lines.map(|(name, what)| format!("  {name:<15}{what}"));

@@ -15,6 +15,9 @@ pub type Tell = Arc<dyn Fn(Change) + Send + Sync>;
 pub trait Engine: Send + Sync + 'static {
     /// Opens the seat of a device. The same `device` gets the seat it had, with its open chat and drafts.
     fn sit(&self, device: &str, tell: Tell) -> Box<dyn Seat>;
+    /// These are all the devices that joined, told at the start and whenever one more joined or was removed. What the
+    /// engine kept for any other one can go. It may not wait for the host.
+    fn keep_only(&self, devices: &[String]);
 }
 
 /// What the home keeps for one device. Dropping it means that nobody looks there any more, until the device comes back.
@@ -30,7 +33,8 @@ pub trait Seat: Send + Sync {
     fn ask(&self, what: &str, with: Value) -> BoxFuture<'static, Outcome>;
     /// A picture in a message or a draft by its id (`image`), or a bot's own icon (`icon`).
     fn bytes(&self, what: &str, id: &str) -> Option<Picture>;
-    /// Takes a file: a picture for the draft (`paste_image`), a skill for a bot (`import_skill`) or its icon (`pick_icon`).
+    /// Takes a file: a picture for the draft (`paste_image`), a skill for a bot (`import_skill`, whose `name` is in `with`)
+    /// or a bot's icon (`pick_icon`).
     fn take(&self, what: &str, with: Value, file: File) -> BoxFuture<'static, Outcome>;
 }
 

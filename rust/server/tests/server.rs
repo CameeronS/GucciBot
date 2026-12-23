@@ -3,7 +3,11 @@
 
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    io::{BufRead, BufReader, Write},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt, symlink},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread::sleep,
@@ -12,6 +16,8 @@ use std::{
 
 use guccibot_core::vault::{Secret, SecretName};
 use guccibot_home::vault::{BotVault, keep_in};
+use guccibot_homes::{Homes, HomesFile, HomesSecrets, HomesSetup};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// Signed in, says hello as Claude Code does, and has nothing to say to anything else.
@@ -22,6 +28,7 @@ sed -n 's/^< //p' "$RECORDING"
 while read -r line; do
   case $line in *'"type":"user"'*)
     echo '{"type": "system", "subtype": "init"}'
+    echo '{"type": "assistant", "message": {"id": "1", "role": "assistant", "content": [{"type": "text", "text": "Got it."}]}}'
     echo '{"type": "result", "subtype": "success", "is_error": false, "result": "Got it."}' ;;
   esac
 done
@@ -76,6 +83,28 @@ impl Computer {
             sleep(Duration::from_millis(50));
         }
     }
+
+    /// The `guccibot://join/…` link, which the program itself only shows as a picture.
+    fn invite(&self) -> String {
+        let mut stream = UnixStream::connect(self.folder().join("server.sock")).unwrap();
+        stream.write_all(b"\"invite\"\n").unwrap();
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer).unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        answer["Ok"]["invite"]["link"].as_str().unwrap_or_else(|| panic!("no link in {answer}")).into()
+    }
+}
+
+/// Waits until there's something like this.
+async fn until<T>(what: &str, mut find: impl FnMut() -> Option<T>) -> T {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(found) = find() {
+            return found;
+        }
+        assert!(Instant::now() < until, "still not {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 struct Server(Child);
@@ -107,8 +136,6 @@ fn it_runs_the_bots_and_has_everything_after_a_crash() {
     let status = computer.status_with("Ready, with Claude Code 2.1.352.");
     assert!(status.contains("Claude Code found") && status.contains("Secrets        0"), "{status}");
     assert_eq!((mode(&folder), mode(&folder.join("server.sock"))), (0o700, 0o600));
-    let invite = computer.ask(&["invite"]);
-    assert!(!invite.status.success() && said(&invite).contains("can't let devices in yet"), "{invite:?}");
     let second = computer.ask(&["run"]);
     assert!(!second.status.success() && said(&second).contains("runs already"), "{second:?}");
 
@@ -164,4 +191,65 @@ fn removing_it_asks_first() {
     let computer = Computer::new();
     let refused = computer.ask(&["uninstall"]);
     assert!(!refused.status.success() && said(&refused).contains("--yes"), "{refused:?}");
+}
+
+/// Nobody sits at this home, so everything from the first choice on is done on a device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_joins_and_uses_its_bots() {
+    let computer = Computer::new();
+    let server = computer.start();
+    computer.status_with("Waiting for you to choose what runs the bots, on a device you join.");
+    let invite = computer.ask(&["invite"]);
+    assert!(invite.status.success(), "{invite:?}");
+
+    let laptop = Homes::start(HomesSetup {
+        name: "Laptop".into(),
+        app: "test".into(),
+        relay: None,
+        host: None,
+        file: HomesFile::default(),
+        secrets: HomesSecrets::default(),
+        save_file: Box::new(|_| Ok(())),
+        save_secrets: Box::new(|_| Ok(())),
+        tell: Box::new(|_| ()),
+    });
+    laptop.command("join_home", json!({"code": computer.invite()})).await.unwrap();
+    let joining = || Some(laptop.state()["joining"].clone()).filter(|it| it["is"] != "asking");
+    let joining = until("an answer to the code", joining).await;
+    assert_eq!(joining["is"], "joined", "{joining}");
+    laptop.command("use_home", json!({"id": joining["id"]})).await.unwrap();
+
+    let view = |is_right: fn(&Value) -> bool| laptop.view().filter(|view| is_right(view));
+    let act = |act: Value| laptop.command("act", json!({"act": act}));
+    let model = || {
+        let view = view(|view| view["phase"]["is"] == "choosing")?;
+        let claude = view["agents"]["providers"].as_array()?.iter().find(|it| it["runner"] == "claude" && it["is"] == "ready")?;
+        Some(claude["model"].clone())
+    };
+    let model = until("the choice", model).await;
+    act(json!({"do": "startWith", "runner": "claude", "model": model})).await.unwrap();
+    let bot = until("the bots", || view(|view| view["canSubmit"] == true)).await["current"].clone();
+    computer.status_with("Ready, with Claude Code 2.1.352.");
+    act(json!({"do": "type", "bot": bot, "text": "Hi there"})).await.unwrap();
+    act(json!({"do": "submit", "bot": bot})).await.unwrap();
+    let is_answered =
+        |view: &Value| view["lines"].as_array().is_some_and(|lines| lines.last().is_some_and(|line| line["text"] == "Got it."));
+    until("the answer", || view(is_answered)).await;
+    let devices = || String::from_utf8(computer.ask(&["devices"]).stdout).unwrap();
+    assert!(devices().contains("Laptop"), "{}", devices());
+
+    // It comes back by itself, and the chat is still there.
+    drop(server);
+    let standing = || laptop.state()["list"][0]["standing"]["is"].clone();
+    until("out of reach", || (standing() != "connected").then_some(())).await;
+    let _server = computer.start();
+    computer.status_with("Ready, with Claude Code 2.1.352.");
+    laptop.wake();
+    until("back", || (standing() == "connected").then_some(())).await;
+    until("the same chat", || view(is_answered)).await;
+
+    let removed = computer.ask(&["remove", "laptop"]);
+    assert!(removed.status.success(), "{removed:?}");
+    until("not let in", || (standing() == "refused").then_some(())).await;
+    assert!(!devices().contains("Laptop"), "{}", devices());
 }

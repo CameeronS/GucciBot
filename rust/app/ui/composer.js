@@ -4,7 +4,7 @@ import { act, onDropping, pasteImage, pickImages, tryAct, usePlace } from "./app
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { ComposeGuide } from "./compose-guide.js";
-import { PromptLabel, DictationControls, Failed, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, SoundLevel, Spinner, taskRunners, useEscape } from "./parts.js";
+import { CantTalk, PromptLabel, DictationControls, Failed, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, SoundLevel, Spinner, taskRunners, useEscape } from "./parts.js";
 import { projectMention, useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
@@ -35,7 +35,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const steer = (id) => after("steer", { id });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
-  const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
+  const showsSend = !isEmpty || (!busy && (view.onlyShows || view.cantTalk || draft.isSending || draft.queued.length > 0));
   // Only what the user does moves the buttons, not a draft that was there already.
   const atFirst = useRef(showsSend);
   if (atFirst.current !== showsSend) atFirst.current = null;
@@ -75,13 +75,14 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     // It's still in the field, so there's nothing to tell yet.
     tryAct("type", { bot: bot.id, text }).catch(() => { typed.current = true; });
   };
-  // Its home is back.
+  // Its home is back. One that just started takes a moment before it can have a message.
+  const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
-    if (away) return;
+    if (!isBack) return;
     if (isHeld) after("submit");
     else if (typed.current) type(text);
     hold(false);
-  }, [!away]);
+  }, [isBack]);
 
   useLayoutEffect(() => {
     grow(field.current, most);
@@ -131,7 +132,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   };
 
   return html`<div class="composer">
-    <div class="held" role="status">${isHeld && away?.isShown && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away.name} is back.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
+    <div class="held" role="status">${isHeld && (away ? away.isShown : !view.canSubmit) && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away ? `${away.name} is back` : `${bot.name} is ready`}.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
     ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
     ${draft.queued.length > 0 && html`<section class="queue" data-paused=${draft.isPaused} aria-label="Queued messages">
       <div><${Icon} name=${draft.isPaused ? "pause" : "chat"} size=${14} /><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>
@@ -170,9 +171,10 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
         <i />
         ${view.isDictating ? html`${view.phase.is === "dictating" && html`<${SoundLevel} bot=${bot} />`}<${DictationControls} view=${view} />`
           : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
-              : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
+              : !view.cantTalk && (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
               : view.onlyShows ? null
+              : view.cantTalk ? html`<${CantTalk} why=${view.cantTalk} />`
               : !view.hasMicrophone ? html`<${MicrophoneButton} size=${34} />`
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}

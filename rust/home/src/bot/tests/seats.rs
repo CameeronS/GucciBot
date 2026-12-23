@@ -488,8 +488,8 @@ async fn a_device_that_comes_back_has_its_chat_and_its_draft() {
     phone.act(switch("z"));
     phone.wait("Zebra", |view| is_called(view, "Zebra")).await;
     let picture = support::image("a.png");
-    phone.bot().attach(vec![Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() }]);
-    phone.wait("the picture", |view| view.draft.images.len() == 1 && !view.draft.is_importing).await;
+    phone.bot().attach(vec![Attachment { name: "pasted".into(), data: picture.data.to_vec() }]).await;
+    phone.wait("the picture", |view| view.draft.images.len() == 1 && !view.draft.is_importing()).await;
     phone.submit("Take your time");
     phone.see("the reply", |view| view.lines.len() == 2).await;
     phone.submit("And hurry");

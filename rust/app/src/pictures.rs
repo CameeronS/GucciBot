@@ -1,23 +1,28 @@
-//! Answers `guccibot://image/ID` and `guccibot://icon/ID` with the pictures the bots have in memory, and with
-//! nothing else.
+//! Answers `guccibot://image/ID` and `guccibot://icon/ID` with the pictures the bots have, and with nothing
+//! else.
 
 use percent_encoding::percent_decode_str;
-use tauri::http::{Response, StatusCode, header};
+use tauri::{
+    UriSchemeResponder,
+    http::{Response, StatusCode, header},
+};
 
-use crate::bot::Seat;
+use crate::bots::Bots;
 
-pub fn answer(seat: &Seat, path: &str) -> Response<Vec<u8>> {
-    let answer = Response::builder().header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    let found = match asked(path) {
-        Some(("image", id)) => seat.image(&id),
-        Some(("icon", id)) => seat.icon(&id).map(|icon| ("image/png", icon)),
-        _ => None,
-    };
-    match found {
-        Some((kind, data)) => answer.header(header::CONTENT_TYPE, kind).body(data.to_vec()),
-        None => answer.status(StatusCode::NOT_FOUND).body(vec![]),
-    }
-    .unwrap()
+pub fn answer(bots: &Bots, path: &str, to: UriSchemeResponder) {
+    let found = asked(path).map(|(what, id)| bots.picture(what, id));
+    tauri::async_runtime::spawn(async move {
+        let answer = Response::builder().header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+        let found = match found {
+            Some(found) => found.await,
+            None => None,
+        };
+        let answer = match found {
+            Some(it) => answer.header(header::CONTENT_TYPE, it.kind).body(it.data.to_vec()),
+            None => answer.status(StatusCode::NOT_FOUND).body(vec![]),
+        };
+        to.respond(answer.unwrap());
+    });
 }
 
 /// What kind of picture and which one. The page sends both as one part, so `/image%2FID`. An ID is never a

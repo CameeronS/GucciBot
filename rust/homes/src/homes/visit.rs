@@ -310,7 +310,11 @@ impl Visit {
             return;
         }
         self.hello.sits = sits;
-        (self.connected, self.view) = (None, None);
+        self.view = None;
+        // Going there takes until its view is here. Leaving takes nothing, as the link stays.
+        if sits {
+            self.connected = None;
+        }
         if self.line.is_some() {
             self.say_hello();
         }

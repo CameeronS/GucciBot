@@ -1,0 +1,706 @@
+//! The bots that the windows show: this computer's own, or those of another home that the user went to. Whatever the
+//! pages, the menus and the windows want of them goes through here, so nothing else has to know where they live. See
+//! docs/homes.md.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use futures_util::{
+    FutureExt,
+    future::{BoxFuture, ready},
+};
+use guccibot_core::{orders::ThreadRef, place, roster::Appearance};
+use guccibot_home::kept::{self, Kept};
+use guccibot_homes::{
+    Current, File, Homes, HomesSetup, Host, HostSetup, Outcome, Picture, Seat as _, TABLE, Told, Way, link::Listen, way,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager, ipc::Invoke, ipc::InvokeBody};
+
+use crate::{
+    bot::{Change, Home, Seat},
+    menus,
+    view::{Act, AppIcon, Attention, Icon, Phase, Theme, View},
+    windows,
+};
+
+/// Until a device can send the words it heard and say the ones it gets.
+const CANT_TALK: &str = "You can’t talk to bots on another computer yet. You can type to them.";
+const IN_A_WINDOW: &str = "Open GucciBot’s window to do that.";
+const ON_THE_WAY: &str = "You just went to other bots. Try again.";
+#[cfg(debug_assertions)]
+const IN_A_DEMO: &str = "That doesn’t work in demos.";
+
+pub struct Bots {
+    app: AppHandle,
+    /// This computer's own bots, which go on while the windows show others. A demo has none.
+    #[cfg_attr(not(feature = "direct"), allow(dead_code))]
+    home: Option<Home>,
+    /// This computer's seat at its own bots. Its microphone, hotkey and looks belong to that one.
+    seat: Seat,
+    /// All the homes this computer knows, and itself as one. A demo has none.
+    homes: Option<Homes>,
+    #[cfg(debug_assertions)]
+    pub host: Option<Host>,
+    now: Mutex<Now>,
+}
+
+struct Now {
+    /// The home that the windows show. The pages are told first, so it changes a moment after `Homes` did.
+    place: Current,
+    own: Own,
+    /// The last view of another home.
+    there: Option<Arc<Value>>,
+    /// Why nothing can be done at the other home right now, in a few words.
+    away: Option<String>,
+    shown: Arc<Shown>,
+    is_looking: bool,
+}
+
+/// What's this computer's own business in a view, wherever the bots live.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Own {
+    theme: Theme,
+    app_icon: AppIcon,
+    shortcut: Vec<String>,
+    can_launch_at_login: bool,
+    launch_at_login: bool,
+    shows_in_tray: bool,
+    keeps_ready: bool,
+    has_hotkey: bool,
+    has_microphone: bool,
+}
+
+impl Own {
+    fn new(view: &View) -> Self {
+        Self {
+            theme: view.theme,
+            app_icon: view.app_icon,
+            shortcut: view.shortcut.clone(),
+            can_launch_at_login: cfg!(any(windows, target_os = "macos")),
+            launch_at_login: view.launch_at_login,
+            shows_in_tray: view.shows_in_tray,
+            keeps_ready: view.keeps_ready,
+            has_hotkey: view.has_hotkey,
+            has_microphone: view.has_microphone,
+        }
+    }
+
+    /// The view of another home as this computer's pages get it.
+    fn over(&self, view: &Value) -> Value {
+        let mut view = view.clone();
+        if let (Value::Object(view), Value::Object(own)) = (&mut view, json!(self)) {
+            view.extend(own);
+            view.insert("cantTalk".into(), CANT_TALK.into());
+        }
+        view
+    }
+}
+
+/// What the menus, the icons and the bar need of a view. It's read from what the pages get, so both say the same.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shown {
+    pub status: String,
+    pub phase: Phase,
+    pub bots: Vec<Bot>,
+    current: String,
+    glance: Option<Glance>,
+    pub contact: Option<Contact>,
+    pub contacts: Vec<Contact>,
+    pub is_recording: bool,
+    pub is_hands_free: bool,
+    pub is_muted: bool,
+    pub is_locked: bool,
+    pub has_microphone: bool,
+    pub shows_in_tray: bool,
+    pub theme: Theme,
+    pub app_icon: AppIcon,
+    cant_talk: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Bot {
+    pub id: String,
+    pub name: String,
+    /// Which one of its pictures it has now, if any.
+    pub icon: Option<u64>,
+    #[serde(flatten)]
+    pub appearance: Appearance,
+    pub attention: Option<Attention>,
+}
+
+impl Bot {
+    pub fn look(&self) -> Icon {
+        self.icon.map_or(Icon::Face(self.appearance), Icon::Picture)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct Glance {
+    bot: String,
+}
+
+/// Someone to talk to in place of the bot.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Contact {
+    pub thread: ThreadRef,
+    pub name: String,
+    pub machine: String,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self {
+            status: String::new(),
+            phase: Phase::Loading(String::new()),
+            bots: vec![],
+            current: String::new(),
+            glance: None,
+            contact: None,
+            contacts: vec![],
+            is_recording: false,
+            is_hands_free: false,
+            is_muted: false,
+            is_locked: false,
+            has_microphone: false,
+            shows_in_tray: false,
+            theme: Theme::default(),
+            app_icon: AppIcon::default(),
+            cant_talk: None,
+        }
+    }
+}
+
+impl Shown {
+    pub fn read(view: &Value) -> Self {
+        // Without what it was, as that may be something the user said.
+        Self::deserialize(view).unwrap_or_else(|_| {
+            log::warn!("The menus can't make anything of this view");
+            Self::default()
+        })
+    }
+
+    /// Another home that can't be reached. Its bots stay in the menus, and nothing can be done with them.
+    fn away(self, why: String) -> Self {
+        Self { status: why.clone(), phase: Phase::Loading(why), ..self }
+    }
+
+    /// The bot whose chat the user is in. None before the first view of another home.
+    pub fn bot(&self) -> Option<&Bot> {
+        self.bots.iter().find(|bot| self.is_current(bot))
+    }
+
+    pub fn is_current(&self, bot: &Bot) -> bool {
+        bot.id == self.current
+    }
+
+    /// The bot whose chat is on the screen, which can be another one during a call.
+    pub fn seen(&self) -> Option<&Bot> {
+        let glanced = self.glance.as_ref().and_then(|glance| self.bots.iter().find(|bot| bot.id == glance.bot));
+        glanced.or_else(|| self.bot())
+    }
+
+    pub fn can_talk(&self) -> bool {
+        self.phase.is_usable() && self.cant_talk.is_none()
+    }
+}
+
+pub fn of(app: &AppHandle) -> tauri::State<'_, Bots> {
+    app.state()
+}
+
+/// Does this with the bots on the main thread, one after the other. While the app starts it waits for them.
+pub fn with(app: &AppHandle, work: impl FnOnce(&Bots) + Send + 'static) {
+    let to = app.clone();
+    _ = app.run_on_main_thread(move || _ = to.try_state::<Bots>().map(|bots| work(&bots)));
+}
+
+/// Links that were opened before the bots were there.
+static EARLY: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Something outside GucciBot opened this link. A code to join with waits in the window for the user.
+pub fn open(app: &AppHandle, link: &str) {
+    match app.try_state::<Bots>() {
+        Some(bots) => bots.offer(link),
+        None => EARLY.lock().unwrap().push(link.into()),
+    }
+}
+
+/// For those, and for the one that Windows started the app with.
+pub fn open_early(app: &AppHandle) {
+    let given = std::env::args().skip(1).filter(|_| cfg!(windows));
+    let early = std::mem::take(&mut *EARLY.lock().unwrap());
+    early.into_iter().chain(given).for_each(|link| of(app).offer(&link));
+}
+
+/// Has the pages' commands go to the bots, wherever those live. What's left is for the windows.
+pub fn before(windows: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let webview = invoke.message.webview_ref();
+        let with = if let InvokeBody::Json(with) = invoke.message.payload() { with.clone() } else { Value::Null };
+        let bots = webview.try_state::<Bots>();
+        match bots.and_then(|bots| bots.answer(invoke.message.command(), with, webview.label() == "main")) {
+            Some(answer) => {
+                invoke.resolver.respond_async(answer.map(|outcome| outcome.map_err(Into::into)));
+                true
+            }
+            None => windows(invoke),
+        }
+    }
+}
+
+impl Bots {
+    /// The app takes devices in once the user shares its bots, and only then listens for any.
+    pub fn start(app: &AppHandle, home: Home, seat: Seat) -> Self {
+        let folder = place::support();
+        let tell = app.clone();
+        let (host, homes) = tauri::async_runtime::block_on(async {
+            let Kept { file, secrets, save_file, save_secrets } = kept::host(&folder);
+            let host = Host::start(HostSetup {
+                engine: Arc::new(home.clone()),
+                name: kept::name(),
+                relay: kept::relay(),
+                listen: Listen::Network,
+                file,
+                secrets,
+                save_file,
+                save_secrets,
+            });
+            let host = host.await;
+            let Kept { file, secrets, save_file, save_secrets } = kept::homes(&folder);
+            let homes = Homes::start(HomesSetup {
+                name: kept::name(),
+                app: app.package_info().version.to_string(),
+                relay: kept::relay(),
+                host: Some(host.clone()),
+                file,
+                secrets,
+                save_file,
+                save_secrets,
+                tell: Box::new(move |told| self::with(&tell, |bots| bots.told(told))),
+            });
+            (host, homes)
+        });
+        #[cfg(not(debug_assertions))]
+        drop(host);
+        let (view, place) = (seat.view(), homes.current());
+        let now = Now {
+            place,
+            own: Own::new(&view),
+            there: None,
+            away: None,
+            shown: Arc::new(Shown::read(&json!(view))),
+            is_looking: false,
+        };
+        let bots = Self {
+            app: app.clone(),
+            home: Some(home),
+            seat,
+            homes: Some(homes),
+            #[cfg(debug_assertions)]
+            host: Some(host),
+            now: Mutex::new(now),
+        };
+        if !bots.are_here() {
+            let now = &mut *bots.now();
+            now.away = bots.homes.as_ref().and_then(|homes| away(&homes.state()));
+            now.shown = Arc::new(now.shown_there());
+        }
+        bots
+    }
+
+    /// Only shows this, for trying out the screens.
+    #[cfg(debug_assertions)]
+    pub fn showing(app: &AppHandle, view: View) -> Self {
+        let now = Now {
+            place: Current::This,
+            own: Own::new(&view),
+            there: None,
+            away: None,
+            shown: Arc::new(Shown::read(&json!(view))),
+            is_looking: false,
+        };
+        Self { app: app.clone(), home: None, seat: Seat::showing(view), homes: None, host: None, now: Mutex::new(now) }
+    }
+
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap()
+    }
+
+    /// This computer's own bots.
+    #[cfg(feature = "direct")]
+    pub fn home(&self) -> Option<&Home> {
+        self.home.as_ref()
+    }
+
+    /// For what can only be done where the bots live.
+    pub fn own(&self) -> &Seat {
+        &self.seat
+    }
+
+    /// Whether the windows show this computer's own bots.
+    pub fn are_here(&self) -> bool {
+        self.now().place == Current::This
+    }
+
+    pub fn shown(&self) -> Arc<Shown> {
+        self.now().shown.clone()
+    }
+
+    /// What the pages show. Nothing before another home sent any.
+    pub fn view(&self) -> Value {
+        match &*self.now() {
+            Now { place: Current::This, .. } => json!(self.seat.view()),
+            Now { own, there, .. } => there.as_ref().map_or(Value::Null, |view| own.over(view)),
+        }
+    }
+
+    // MARK: What happens to the bots. All of it is on the main thread, in the order it happened.
+
+    /// Something happened to this computer's own bots.
+    pub fn hear(&self, change: Change) {
+        let (app, are_here) = (&self.app, self.are_here());
+        match change {
+            Change::View(view) => {
+                let own = Own::new(&view);
+                let is_new = std::mem::replace(&mut self.now().own, own.clone()) != own;
+                if are_here {
+                    self.show(json!(view));
+                } else if is_new {
+                    self.show_there();
+                }
+            }
+            Change::Level(level) => _ = app.emit("level", level),
+            Change::Heard => crate::play_heard(),
+            Change::Open(address) => crate::open_link(address),
+            Change::Front => windows::show_main(app, None),
+            Change::Alert if are_here => windows::flash(app),
+            Change::Alert => {}
+            #[cfg(feature = "direct")]
+            Change::Quit => app.exit(0),
+        }
+    }
+
+    /// Something happened to the homes this computer knows, or to the bots of the one it shows.
+    fn told(&self, told: Told) {
+        let app = &self.app;
+        match told {
+            Told::Homes(homes) => {
+                self.now().away = away(&homes);
+                self.go(match homes["current"].as_str() {
+                    Some("this") => Current::This,
+                    Some(id) => id.parse().map_or(Current::Nowhere, Current::Home),
+                    None => Current::Nowhere,
+                });
+                // The page asks for the view as soon as it hears of another home, so that comes after `go`.
+                _ = app.emit("homes", homes);
+                if !self.are_here() {
+                    self.follow_there();
+                }
+            }
+            Told::View(view) => {
+                self.now().there = Some(view);
+                self.show_there();
+            }
+            Told::Open(address) => crate::open_link(address),
+            Told::Copy(text) => {
+                if let Err(error) = crate::copy(text) {
+                    log::warn!("Couldn't copy what the home gave: {error}");
+                }
+            }
+            Told::Front => windows::show_main(app, None),
+            Told::Alert => windows::flash(app),
+        }
+    }
+
+    /// The user went to other bots, or came back to this computer's own.
+    fn go(&self, place: Current) {
+        let is_looking = {
+            let now = &mut *self.now();
+            if now.place == place {
+                return;
+            }
+            (now.place, now.there) = (place, None);
+            now.is_looking
+        };
+        let are_here = place == Current::This;
+        if !are_here {
+            self.hush();
+        }
+        self.seat.act(Act::Look { on: is_looking && are_here });
+        if are_here {
+            self.show(json!(self.seat.view()));
+        }
+    }
+
+    fn show_there(&self) {
+        let view = self.view();
+        if !view.is_null() {
+            _ = self.app.emit("view", view);
+        }
+        self.follow_there();
+    }
+
+    fn follow_there(&self) {
+        let shown = self.now().shown_there();
+        self.follow(shown);
+    }
+
+    fn show(&self, view: Value) {
+        let shown = Shown::read(&view);
+        _ = self.app.emit("view", view);
+        self.follow(shown);
+    }
+
+    /// Has the menus, the icons and the bar show this too.
+    fn follow(&self, shown: Shown) {
+        let (app, shown) = (&self.app, Arc::new(shown));
+        self.now().shown = shown.clone();
+        _ = menus::show(app, &shown, false);
+        windows::show_icon(app, &shown);
+        windows::follow_call(app, shown.is_hands_free);
+        windows::follow_theme(app, shown.theme);
+        windows::follow_locked(app, &shown);
+        crate::follow_recording(app, shown.is_recording);
+    }
+
+    // MARK: What the user does
+
+    /// Ends the call, the recording and the dictation, before the user can't see those bots any more.
+    pub fn hush(&self) {
+        let view = self.seat.view();
+        if view.is_hands_free {
+            self.seat.act(Act::HangUp);
+        }
+        if view.is_recording() {
+            self.seat.act(Act::CancelRecording);
+        }
+        if view.phase == Phase::Dictating {
+            self.seat.act(Act::FinishDictation);
+        }
+    }
+
+    /// Whether the user looks at the window. Only the bots they see there count as seen.
+    pub fn look(&self, on: bool) {
+        if std::mem::replace(&mut self.now().is_looking, on) == on {
+            return;
+        }
+        self.seat.act(Act::Look { on: on && self.are_here() });
+        // It remembers this for whichever home the user goes to next.
+        self.does(json!({"do": "look", "on": on}));
+    }
+
+    /// For what the user says and hears here. Other bots can't be talked to yet.
+    pub fn voice(&self, act: Act) {
+        if self.are_here() {
+            self.seat.act(act);
+        }
+    }
+
+    /// Something from a menu, as the pages would send it.
+    pub fn does(&self, act: Value) {
+        let act = match (act["do"].as_str(), &self.homes) {
+            (Some("look"), Some(homes)) => homes.command("act", json!({"act": act})),
+            _ => self.act(act),
+        };
+        tauri::async_runtime::spawn(async move {
+            if let Err(why) = act.await {
+                log::warn!("Something from a menu didn't work: {why}");
+            }
+        });
+    }
+
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome> {
+        #[cfg(debug_assertions)]
+        if self.home.is_none() {
+            return ready(serde_json::from_value(act).map(|act| self.act_in_demo(act)).map_err(|it| it.to_string())).boxed();
+        }
+        let here = |act| ready(guccibot_homes::Seat::act(&self.seat, act).map(|()| Value::Null)).boxed();
+        if self.are_here() {
+            return here(act);
+        }
+        let name = act["do"].as_str().unwrap_or_default();
+        match way(name, &act) {
+            Some(Way::Device) if ["startCall", "startDictation", "talk"].contains(&name) => fail(CANT_TALK),
+            Some(Way::Device) => here(act),
+            _ => self.there(|homes| homes.command("act", json!({"act": act}))),
+        }
+    }
+
+    /// Only the home that the user sees gets what they do.
+    fn there(&self, ask: impl FnOnce(&Homes) -> BoxFuture<'static, Outcome>) -> BoxFuture<'static, Outcome> {
+        match &self.homes {
+            Some(homes) if homes.current() == self.now().place => ask(homes),
+            _ => fail(ON_THE_WAY),
+        }
+    }
+
+    /// What comes of a page's command, or nothing when it's for the windows.
+    pub fn answer(&self, name: &str, with: Value, is_main: bool) -> Option<BoxFuture<'static, Outcome>> {
+        let are_here = self.are_here();
+        // Some can only be done where the bots live. There nothing is left out.
+        let way = if are_here { TABLE.iter().find(|(known, _)| *known == name)?.1 } else { way(name, &with)? };
+        Some(match (name, way) {
+            ("view", _) => ready(Ok(self.view())).boxed(),
+            ("act", _) => self.act(with["act"].clone()),
+            (_, Way::Device | Way::File) => return None,
+            (_, Way::AtHome(_)) if are_here => return None,
+            // The call bar only shows the bots.
+            _ if !is_main && name != "homes" => fail(IN_A_WINDOW),
+            #[cfg(debug_assertions)]
+            _ if self.home.is_none() => self.ask_in_demo(name),
+            (_, Way::Homes | Way::Host) => self.homes.as_ref()?.command(name, with),
+            (_, Way::AtHome(why)) => fail(why),
+            _ if are_here => self.seat.ask(name, with),
+            _ => self.there(|homes| homes.command(name, with)),
+        })
+    }
+
+    /// Gives the bots a file, for a command that's [`Way::File`]. What's given first arrives first, whether or not anyone
+    /// waits for it.
+    pub fn give(&self, name: &str, with: Value, file: File) -> BoxFuture<'static, Outcome> {
+        if self.are_here() { self.seat.take(name, with, file) } else { self.there(|homes| homes.give(name, with, file)) }
+    }
+
+    /// An `image` in a message or a draft, or a bot's own `icon`.
+    pub fn picture(&self, what: &'static str, id: String) -> BoxFuture<'static, Option<Picture>> {
+        match &self.homes {
+            Some(homes) if !self.are_here() => {
+                let homes = homes.clone();
+                async move { homes.bytes(what, &id).await.ok() }.boxed()
+            }
+            _ => ready(self.seat.bytes(what, &id)).boxed(),
+        }
+    }
+
+    fn offer(&self, link: &str) {
+        if self.homes.as_ref().is_some_and(|homes| homes.offer(link)) {
+            windows::show_main(&self.app, None);
+        }
+    }
+
+    /// The computer woke up, the network changed or the user came back to the app.
+    pub fn wake(&self) {
+        if let Some(homes) = &self.homes {
+            homes.wake();
+        }
+    }
+
+    /// A demo has no bots to do anything, but the app's own look can be tried out.
+    #[cfg(debug_assertions)]
+    fn act_in_demo(&self, act: Act) -> Value {
+        let view = self.seat.restyled(|view| match act {
+            Act::ChooseTheme { theme } => view.theme = theme,
+            Act::ChooseAppIcon { icon } => view.app_icon = icon,
+            _ => {}
+        });
+        with(&self.app, |bots| bots.hear(Change::View(Box::new(view))));
+        Value::Null
+    }
+
+    #[cfg(debug_assertions)]
+    fn ask_in_demo(&self, name: &str) -> BoxFuture<'static, Outcome> {
+        // The bots in a demo are made up, but the first one has the same id as the user's own.
+        let off = |bot: &Bot| guccibot_home::notion::Access::off(bot.id.clone());
+        match name {
+            "notion_connections" => ready(Ok(json!(self.shown().bots.iter().map(off).collect::<Vec<_>>()))).boxed(),
+            _ => fail(IN_A_DEMO),
+        }
+    }
+}
+
+impl Now {
+    /// Before the first view there are no bots to show, only this computer's own ways.
+    fn shown_there(&self) -> Shown {
+        let nothing = json!({});
+        let shown = Shown::read(&self.own.over(self.there.as_deref().unwrap_or(&nothing)));
+        match &self.away {
+            Some(why) => shown.away(why.clone()),
+            None => shown,
+        }
+    }
+}
+
+/// Why the home in use can't be reached, for the menus. Nothing while it can, and for this computer.
+fn away(homes: &Value) -> Option<String> {
+    let home = homes["list"].as_array()?.iter().find(|home| home["id"] == homes["current"])?;
+    let name = home["name"].as_str().unwrap_or("your bots");
+    match home["standing"]["is"].as_str()? {
+        "connected" => None,
+        "connecting" => Some(format!("Connecting to {name}…")),
+        "refused" => Some(format!("Can’t use the bots on {name}")),
+        _ => Some(format!("Can’t reach {name}")),
+    }
+}
+
+fn fail(why: &str) -> BoxFuture<'static, Outcome> {
+    ready(Err(why.into())).boxed()
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    fn view(shot: &str) -> View {
+        crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view
+    }
+
+    #[test]
+    fn the_menus_read_what_the_pages_get() {
+        for shot in crate::demo::shots() {
+            let read: Result<Shown, _> = Shown::deserialize(&json!(shot.view));
+            let shown = read.unwrap_or_else(|why| panic!("{}: {why}", shot.name));
+            assert_eq!(shown.status, shot.view.status(), "{}", shot.name);
+            assert_eq!(shown.bot().unwrap().id, shot.view.roster.current().id);
+            assert_eq!(shown.seen().unwrap().id, shot.view.shown().id);
+            assert_eq!((&shown.phase, shown.is_recording), (&shot.view.phase, shot.view.is_recording()));
+        }
+    }
+
+    #[test]
+    fn another_home_leaves_this_computer_its_own_ways() {
+        let mut here = view("chat");
+        (here.theme, here.app_icon, here.launch_at_login) = (Theme::Dark, AppIcon::Color(4), true);
+        (here.has_microphone, here.has_hotkey, here.shortcut) = (true, true, vec!["F5".into()]);
+        let mut there = here.clone();
+        (there.theme, there.app_icon, there.has_microphone) = (Theme::Light, AppIcon::Bot, false);
+        there.roster.get_mut(&here.roster.current().id).unwrap().name = "Ada".into();
+        let page = Own::new(&here).over(&json!(there));
+        for own in ["theme", "appIcon", "shortcut", "launchAtLogin", "canLaunchAtLogin", "hasHotkey", "hasMicrophone"] {
+            assert_eq!(page[own], json!(here)[own], "{own}");
+        }
+        assert_eq!((&page["bots"], &page["lines"]), (&json!(there)["bots"], &json!(there)["lines"]));
+        assert_eq!(page["cantTalk"], CANT_TALK);
+        let shown = Shown::deserialize(&page).unwrap();
+        assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", false));
+        assert!(Shown::read(&json!(here)).can_talk());
+    }
+
+    #[test]
+    fn the_menus_say_when_a_home_is_out_of_reach() {
+        let homes = |standing: Value| json!({"current": "a", "list": [{"id": "a", "name": "Studio", "standing": standing}]});
+        assert_eq!(away(&homes(json!({"is": "connected", "route": "local"}))), None);
+        assert_eq!(away(&homes(json!({"is": "connecting"}))).unwrap(), "Connecting to Studio…");
+        assert_eq!(away(&homes(json!({"is": "offline", "since": "2026-12-22T12:00:00Z"}))).unwrap(), "Can’t reach Studio");
+        assert_eq!(away(&json!({"current": "this", "list": []})), None);
+
+        let own = Own::new(&view("chat"));
+        let mut now = Now {
+            place: Current::Nowhere,
+            own,
+            there: None,
+            away: Some("Connecting to Studio…".into()),
+            shown: Arc::default(),
+            is_looking: false,
+        };
+        let nothing_yet = now.shown_there();
+        assert_eq!((nothing_yet.bot(), nothing_yet.status.as_str()), (None, "Connecting to Studio…"));
+        now.there = Some(Arc::new(json!(view("chat"))));
+        let gone = now.shown_there();
+        assert!(gone.bot().is_some() && !gone.phase.is_usable(), "its bots are still named, and nothing can be asked of them");
+        now.away = None;
+        assert!(now.shown_there().phase.is_usable());
+    }
+}

@@ -121,11 +121,10 @@ impl Mention {
     pub fn all(view: &Value) -> Vec<Self> {
         let mut found = vec![];
         find_images(view, &mut found);
-        let icons = view["icons"].as_array().into_iter().flatten();
-        found
-            .extend(icons.filter_map(|icon| {
-                Some(Self { what: "icon".into(), id: icon[0].as_str()?.into(), revision: icon[1].as_u64()? })
-            }));
+        let bots = view["bots"].as_array().into_iter().flatten();
+        found.extend(bots.filter_map(|bot| {
+            Some(Self { what: "icon".into(), id: bot["id"].as_str()?.into(), revision: bot["icon"].as_u64()? })
+        }));
         found
     }
 }
@@ -289,7 +288,7 @@ mod tests {
             "lines": [{"id": 1, "images": [{"id": "a", "name": "a.png"}]}, {"id": 2, "images": []}],
             "glance": {"lines": [{"images": [{"id": "b"}]}]},
             "draft": {"images": [{"id": "c"}], "queued": [{"images": [{"id": "d"}]}]},
-            "icons": [["max", 3]],
+            "bots": [{"id": "max", "icon": 3}, {"id": "ada", "icon": null}],
         });
         let mut found: Vec<_> = Mention::all(&view).into_iter().map(|it| (it.what, it.id, it.revision)).collect();
         found.sort();
