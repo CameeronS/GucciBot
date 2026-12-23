@@ -23,7 +23,7 @@ pub struct Senses {
 pub type Hotkey = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 
 /// Puts this on the clipboard, or says why it couldn't.
-pub type Copies = fn(String) -> Result<(), String>;
+pub type Copies = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 
 /// Whether the system opens the app when the user logs in. A device that can't has none of this.
 pub struct LaunchAtLogin {
@@ -48,7 +48,7 @@ impl Senses {
             load_voice: None,
             load_ears: Arc::new(|_, _| Err(NOTHING_HERE.into())),
             hotkey: Arc::new(|_| false),
-            copy: |_| Err(NOTHING_HERE.into()),
+            copy: Arc::new(|_| Err(NOTHING_HERE.into())),
             launch_at_login: None,
         }
     }

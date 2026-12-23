@@ -113,6 +113,15 @@ async fn each_device_has_its_own_preferences() {
     assert_eq!((theirs(&view), name(&view)), (usual, "GucciBot"));
 }
 
+#[tokio::test]
+async fn a_copied_bot_goes_to_the_clipboard_of_the_device_that_asked() {
+    let (world, phone) = with_phone("z", |_, _| done("Okay.")).await;
+    phone.act(Act::ExportBundle { id: "z".into() });
+    phone.now().await;
+    assert!(phone.pretend.desk().copied[0].contains("Zebra"));
+    assert!(world.pretend.desk().copied.is_empty());
+}
+
 // MARK: The same bot
 
 #[tokio::test]

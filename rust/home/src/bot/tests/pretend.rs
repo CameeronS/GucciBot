@@ -50,6 +50,8 @@ pub struct Desk {
     pub is_deaf: bool,
     pub panics: bool,
     pub denies_microphone: bool,
+    /// What went to the clipboard.
+    pub copied: Vec<String>,
 }
 
 impl Desk {
@@ -85,7 +87,7 @@ impl Pretend {
     }
 
     pub fn senses(&self) -> Senses {
-        let (voice, ears) = (self.clone(), self.clone());
+        let (voice, ears, clipboard) = (self.clone(), self.clone(), self.clone());
         let is_allowed = !self.desk().denies_microphone;
         Senses {
             elevenlabs: None,
@@ -103,7 +105,10 @@ impl Pretend {
                 }
             }),
             hotkey: Arc::new(|_| true),
-            copy: |_| Ok(()),
+            copy: Arc::new(move |text| {
+                clipboard.desk().copied.push(text);
+                Ok(())
+            }),
             launch_at_login: None,
         }
     }

@@ -709,7 +709,7 @@ impl Here {
     }
 
     pub(super) fn copy_bundle(&self, id: &str) {
-        if let Err(error) = self.export_bundle(id).and_then(self.device().senses.copy) {
+        if let Err(error) = self.export_bundle(id).and_then(|text| (self.device().senses.copy)(text)) {
             self.problem(error);
         }
     }

@@ -474,7 +474,7 @@ fn main() {
             #[cfg(not(any(windows, target_os = "macos")))]
             let launch_at_login = None;
             let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
-            let senses = bot::Senses { hotkey, copy, launch_at_login, ..senses::real(Some(elevenlabs)) };
+            let senses = bot::Senses { hotkey, copy: Arc::new(copy), launch_at_login, ..senses::real(Some(elevenlabs)) };
             let setup = Setup::real();
             #[cfg(target_os = "macos")]
             setup.take_over(|| swift::saved().map(|it| it.settings()));

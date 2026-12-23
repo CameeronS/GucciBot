@@ -397,7 +397,7 @@ async fn a_call_with_the_real_ears_and_voice() {
         load_voice: Some(Arc::new(move |_| Ok(bots_voice.clone()))),
         load_ears: Arc::new(move |_, _| Ok(ears.clone())),
         hotkey: Arc::new(|_| true),
-        copy: |_| Ok(()),
+        copy: Arc::new(|_| Ok(())),
         launch_at_login: None,
     })
     .await;
