@@ -2,7 +2,7 @@
 import { createStickToBottom } from "./vendor/ui-sdk.js";
 import "./tooltips.js";
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, otherHome, pickImages, showSidebar, start, useElevenLabs, useHomes, useUpdate } from "./app.js";
+import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, otherHome, pickImages, showSidebar, start, tryAct, useElevenLabs, useHomes, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, doing, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait, useTint } from "./face.js";
@@ -14,7 +14,7 @@ import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
-import { Activity, toolIcons, tools, Turning, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Activity, toolIcons, tools, Turning, DictationControls, Failed, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
@@ -228,6 +228,7 @@ function Main({ view: latest, open }) {
           ${homes && html`<${Asks} homes=${homes} />`}
           ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
+          <${Failed} isLast />
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
@@ -240,8 +241,8 @@ function Main({ view: latest, open }) {
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
           ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
           ${view.providerQuestion?.bot === bot.id && html`<${QuestionCard} key=${view.providerQuestion.request} heading=${`${bot.name} asks in T3 Code`}
-              question=${view.providerQuestion} onAnswer=${(picked) => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
-              onCancel=${() => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
+              question=${view.providerQuestion} onAnswer=${(picked) => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
+              onCancel=${() => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
           ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
               question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
           </fieldset>

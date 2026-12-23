@@ -1,10 +1,14 @@
 // The one place that talks to Rust. Without it, as in `look.sh`, the pages draw `window.demo` instead.
+import { attempt, onFailed } from "./failures.js";
 import { html, render, useEffect, useRef, useState } from "./preact.js";
 
 const tauri = window.__TAURI__;
 
-/** Sends something the user did, such as `act("switchTo", { id })`. See `Act` in view.rs. */
-export const act = (what, more = {}) => tauri ? tauri.core.invoke("act", { act: { do: what, ...more } }) : console.log(what, more);
+/** Sends something the user did, such as `act("switchTo", { id })`. See `Act` in view.rs. When it fails, it tells the user
+ * where they did it. Gives whether it worked, so what they typed can stay until it did. */
+export const act = (what, more) => attempt(tryAct(what, more));
+/** The same for what tells the user itself: it fails with the reason. */
+export const tryAct = async (what, more = {}) => tauri ? tauri.core.invoke("act", { act: { do: what, ...more } }) : console.log(what, more);
 
 /** Asks for something only the windows can do, by the name of a command in main.rs. */
 const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : console.log(command, more));
@@ -29,14 +33,14 @@ export const setSkill = async (bot, name, on) => {
   window.demo.skills = [...list.owned, ...list.private].filter((skill) => list.enabled.includes(skill.name));
 };
 export const usage = async () => tauri ? ask("usage") : window.demo?.usage ?? [];
-export const pickImages = () => ask("pick_images");
-export const pickIcon = (bot) => ask("pick_icon", { bot });
-export const pickBotFolder = (bot) => ask("pick_bot_folder", { bot });
+export const pickImages = () => attempt(ask("pick_images"));
+export const pickIcon = (bot) => attempt(ask("pick_icon", { bot }));
+export const pickBotFolder = (bot) => attempt(ask("pick_bot_folder", { bot }));
 /** Asks for the file Google gave the user for their own client, and signs in to Gmail with it. Done once there's a file
  * or the user closed the choice. */
 export const pickGmailClient = () => ask("pick_gmail_client");
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
-export const pasteImage = async (file) => ask("paste_image", { name: file.name, data: [...new Uint8Array(await file.arrayBuffer())] });
+export const pasteImage = (file) => attempt(file.arrayBuffer().then((data) => ask("paste_image", { name: file.name, data: [...new Uint8Array(data)] })));
 export const openMicrophoneSettings = () => ask("open_microphone_settings");
 /** The choice between Voice Isolation and the others, on a Mac. */
 export const showMicrophoneModes = () => ask("show_microphone_modes");
@@ -63,7 +67,7 @@ const hear = (level) => {
 export const onDropping = (tell) => tauri?.event.listen("dropping", (event) => tell(event.payload));
 /** Calls back when they're dropped. Rust keeps them until `attachDropped` or `readDropped` takes them. */
 export const onDropped = (tell) => tauri?.event.listen("dropped", () => tell());
-export const attachDropped = () => ask("attach_dropped");
+export const attachDropped = () => attempt(ask("attach_dropped"));
 export const readDropped = () => ask("read_dropped");
 /** Makes the bot in a bundle and opens its chat, or fails with what's wrong with the bundle. */
 export const importBundle = async (json) => ask("import_bundle", { json });
@@ -140,7 +144,7 @@ export const notionConnections = async () => tauri ? ask("notion_connections") :
 export const notionConnect = (bot, mode, token) => tauri ? ask("notion_connect", { bot, mode, token })
   : Promise.reject("Open the desktop app to connect Notion.");
 /** Gives up on the page in the browser. */
-export const notionCancel = () => ask("notion_cancel");
+export const notionCancel = () => attempt(ask("notion_cancel"));
 /** Gives the name of the computer, or fails with what to do about it. */
 export const linkEnvironment = (computer) => tauri ? ask("link_environment", computer)
   : Promise.reject("Open the desktop app to link a computer.");
@@ -238,7 +242,8 @@ addEventListener("unhandledrejection", ({ reason }) => report(`${reason}${reason
 export async function start(Page, Waiting = () => null) {
   const Root = ({ first }) => {
     const [view, setView] = useState(first), current = useHomes()?.current;
-    const open = useRef(window.initialPanel ?? window.demo?.open);
+    const open = useRef(window.initialPanel ?? window.demo?.open), [, redraw] = useState();
+    useEffect(() => onFailed(() => redraw({})), []);
     useEffect(() => {
       if (!tauri) return;
       const stops = [tauri.event.listen("view", (event) => setView(event.payload)), tauri.event.listen("level", (event) => hear(event.payload))];

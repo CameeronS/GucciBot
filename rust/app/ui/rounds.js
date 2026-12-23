@@ -2,7 +2,7 @@ import { html, useState } from "./preact.js";
 import { act, usePlace } from "./app.js";
 import { useArrivals } from "./arrivals.js";
 import { Face } from "./face.js";
-import { Activity, Dialog, Glide, Notice, taskRunners } from "./parts.js";
+import { Activity, Dialog, Failed, Glide, Notice, taskRunners, useSend } from "./parts.js";
 import { Icon } from "./icons.js";
 import { Destination } from "./vault.js";
 import { SkillInput } from "./skill-input.js";
@@ -51,6 +51,7 @@ export function Rounds({ view, bot, open, suspended, onClose }) {
       <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
         : `${bot.name} runs these rounds while GucciBot is open and ${computer} is awake.`}</p>
     </div>
+    <${Failed} />
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
     ${!rounds.length ? !away && html`<div class="rounds-empty">
       <div class="dial" aria-hidden="true"><${Face} bot=${bot} size=${46} still /></div><h3>No rounds yet</h3>
@@ -150,7 +151,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onClose }) {
   const [task, setTask] = useState(round?.source.task ?? "");
   const [check, setCheck] = useState(typeof round?.source === "string" ? round.source : "activity");
   const [runIn, setRunIn] = useState(round?.runIn ?? "chat");
-  const [draft, setDraft] = useState(() => scheduleDraft(round));
+  const [draft, setDraft] = useState(() => scheduleDraft(round)), send = useSend();
   if (suspended) return null;
   const schedule = timing(draft);
   const length = Array.from(name.trim()).length;
@@ -168,7 +169,7 @@ function RoundDialog({ id, round, agents, busy, suspended, onClose }) {
     const access = isTask
       ? { ...defaultAccess, ...round?.access, webSearch: runner === "Codex" }
       : defaultAccess;
-    act("saveRound", {
+    send(() => act("saveRound", {
       id,
       round: round?.id ?? null,
       name: name.trim(),
@@ -179,13 +180,9 @@ function RoundDialog({ id, round, agents, busy, suspended, onClose }) {
       access,
       vault: isTask ? (round?.vault ?? null) : null,
       consent: isTask ? runner : null,
-    });
-    onClose();
+    }), onClose);
   };
-  const remove = () => {
-    act("removeRound", { id, round: round.id });
-    onClose();
-  };
+  const remove = () => send(() => act("removeRound", { id, round: round.id }), onClose);
   const field = (set) => (event) => set(event.target.value);
   const cancel = removing ? () => setRemoving(false) : onClose;
   return html`<${Dialog} label=${title} onClose=${cancel}>

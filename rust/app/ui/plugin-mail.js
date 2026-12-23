@@ -1,8 +1,8 @@
 // Gmail and Outlook: connecting them, which bots may use them, and whose new mail the user wants to hear about.
 import { html, useRef, useState } from "./preact.js";
-import { act, openLink, pickGmailClient, usePlace } from "./app.js";
+import { act, openLink, pickGmailClient, tryAct, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
-import { Row, Shown } from "./parts.js";
+import { Row, Shown, useSend } from "./parts.js";
 import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useHalfway, useSignIn, Values, Waits } from "./plugin-parts.js";
 import { store } from "./vault.js";
 
@@ -43,7 +43,7 @@ const mailPlugin = (id, Setup) => ({
     if (account.is === "off") return { is: "off" };
     // Without an address nobody was signed in yet, so it's the first try that went wrong.
     const again = { label: email ? "Reconnect" : "Try again" };
-    return { is: "broken", what: account.what, hasMore: true, main: isSetUp ? { ...again, run: () => act("reconnectMail", { service: id }) } : { ...again, setup: {} } };
+    return { is: "broken", what: account.what, hasMore: true, main: isSetUp ? { ...again, run: () => tryAct("reconnectMail", { service: id }) } : { ...again, setup: {} } };
   },
   cancel: () => giveUp(id),
   forBot({ view }, bot) {
@@ -78,7 +78,7 @@ function SetupGmail({ app, onClose, onManage }) {
     }
   };
   const unverified = html`Google warns that it hasn’t verified the app, because it’s your own. Choose <b>Advanced</b>, go on to it, and allow both reading and sending.`;
-  const signingIn = { heading: "Sign in with Google", next: "Sign in", trouble: signIn.trouble, run: () => signIn.start(() => act("reconnectMail", { service: "gmail" })),
+  const signingIn = { heading: "Sign in with Google", next: "Sign in", trouble: signIn.trouble, run: () => signIn.start(() => tryAct("reconnectMail", { service: "gmail" })),
     body: html`<p>GucciBot still knows your Google client, so there’s nothing to set up. ${kept(place)}</p><p>${unverified}</p>`,
     more: html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 4 })}>Use another client file</button>` };
   const file = { heading: "Choose the file you downloaded", next: isChoosing ? "Choosing…" : "Choose file…", isBusy: isChoosing, run: choose, trouble: signIn.trouble,
@@ -115,7 +115,7 @@ function SetupOutlook({ app, onClose, onManage }) {
     keep({ client: looksWrong(text.trim()) ? "" : text });
   };
   const last = { heading: "What may bots do?", next: "Sign in with Microsoft", trouble: signIn.trouble,
-    run: () => signIn.start(() => act("connectOutlook", { client: knows ? null : id, access })),
+    run: () => signIn.start(() => tryAct("connectOutlook", { client: knows ? null : id, access })),
     body: html`<${Options} label="What bots may do" options=${accesses} value=${access} onChange=${(access) => keep({ access })} /><p>${kept(place, "You can change this later.")}</p>`,
     more: knows && html`<button type="button" class="link" onClick=${() => keep({ wantsOther: true, at: 0 })}>Use another app</button>` };
   const steps = knows ? [last] : [
@@ -181,7 +181,7 @@ function isSender(text) {
 
 /** Whose new mail the user wants to hear about. */
 function Watches({ id, watches }) {
-  const [sender, setSender] = useState(""), [isWrong, setWrong] = useState(false), field = useRef(), { kinds } = services[id];
+  const [sender, setSender] = useState(""), [isWrong, setWrong] = useState(false), field = useRef(), send = useSend(), { kinds } = services[id];
   const senders = watches.filter((it) => it.from), other = Object.keys(kinds).filter((kind) => !watches.includes(kind));
   const add = (event) => {
     event.preventDefault();
@@ -190,8 +190,7 @@ function Watches({ id, watches }) {
       setWrong(true);
       return field.current.focus({ preventScroll: true });
     }
-    act("watchMail", { service: id, what: { from: sender } });
-    setSender("");
+    send(() => act("watchMail", { service: id, what: { from: sender } }), () => setSender(""));
   };
   const watched = (what, name) => html`<div class="row" key=${name}><span class="selectable">${name}</span>
     <button class="tool" aria-label=${`Stop watching ${name}`} title="Remove" onClick=${() => act("unwatchMail", { service: id, what })}><${Icon} name="cross" size=${11} /></button></div>`;

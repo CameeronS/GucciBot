@@ -192,7 +192,7 @@ Subcommands:
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
   act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
   next            Choose how the next sign-in or link ends (fail, refuse, hold, close or work)
-  home            Say how the home in use can be reached (connected, connecting, offline, refused), \`arrive\`, \`knock\` or \`offer\`
+  home            Say how the home in use can be reached (connected, connecting, offline, refused, fails), \`arrive\`, \`knock\` or \`offer\`
   scenarios       List built-in named verification scenarios in JSON
   cleanup         Stop only this run's PIDs and remove its disposable run dir (supports --dry-run)
 
@@ -235,8 +235,8 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   hold     It keeps waiting until it's cancelled in the UI
   close    The user closes the choice of a file (Gmail only)
   work     Forget what was chosen before`,
-  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive|knock|offer> [--why <text>] [--fix <join|updateHere|updateHome>] [--link <guccibot://join/…>]
-Changes what the app says about the home in use. \`arrive\` has another device use the code that shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
+  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|fails|arrive|knock|offer> [--why <text>] [--fix <join|updateHere|updateHome>] [--link <guccibot://join/…>]
+Changes what the app says about the home in use. With \`fails\` it stays connected, but whatever the user does fails with --why, until \`connected\`. \`arrive\` has another device use the code that shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -947,6 +947,8 @@ async function runDaemon(flags) {
         res.writeHead(400);
         return res.end();
       }
+      state.breaks = is === "fails" ? why || "Can’t reach Cameron’s MacBook now, so nothing was changed. Try again when it’s back." : null;
+      if (is === "fails") return res.end();
       if (is === "arrive") homes.arrive();
       else if (is === "knock") homes.knock();
       else if (is === "offer") homes.offer(link || offeredLink);
@@ -960,6 +962,10 @@ async function runDaemon(flags) {
         try {
           const { command, args } = JSON.parse(raw || "{}");
           recordAction({ command, args: withoutSecrets(args) });
+          if (state.breaks && !["view", "homes", "report", "update_state", "elevenlabs_settings", "show_sidebar"].includes(command)) {
+            res.writeHead(400, { "content-type": "application/json" });
+            return res.end(JSON.stringify({ error: state.breaks }));
+          }
           const work = plugins.commands[command] ?? homes.commands[command];
           if (work) {
             try {
@@ -1941,7 +1947,7 @@ async function cmdAct(flags) {
 }
 
 async function cmdHome(flags) {
-  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive", "knock", "offer"];
+  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "fails", "arrive", "knock", "offer"];
   if (!known.includes(flags.is)) throw new Error(`--is has to be one of: ${known.join(", ")}.`);
   const asked = new URLSearchParams(Object.entries(flags).filter(([name]) => ["is", "why", "fix", "link"].includes(name)));
   const res = await fetch(`http://127.0.0.1:${session.httpPort}/__home?${asked}`, { method: "POST" });

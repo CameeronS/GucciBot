@@ -65,7 +65,7 @@
 .settings .row.plugin-buttons { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
 .settings .row.plugin-waits { color: var(--side-text); font-weight: 400; }
 .settings .row.about + .row.about { padding-top: 0; margin-top: -4px; }
-.plugin-leave { display: flex; justify-content: flex-end; margin-top: -8px; }
+.plugin-leave { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: -8px; }
 .plugins .options { margin: 14px 0; }
 
 .trouble-note {

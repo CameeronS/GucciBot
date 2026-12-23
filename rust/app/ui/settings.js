@@ -1,10 +1,10 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, usePlace, useUpdate, useVersion } from "./app.js";
+import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, tryAct, usePlace, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Asks } from "./account.js";
 import { AwayLine, DevicesEntry, DevicesPage } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Choice, ComputerChoice, Field, Glide, HotkeyLabel, isDirect, isHandheld, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning } from "./parts.js";
+import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isHandheld, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
 import { BotPlugins, PluginsEntry, PluginsPage, pluginStatus } from "./plugins.js";
 import { SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { SkillConnections } from "./skill-connections.js";
@@ -44,7 +44,7 @@ const groups = {
 const Section = ({ icon, children, ...more }) => html`
   <section ...${more}>
     <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}</h3>
-    <div class="settings-card">${children}</div>
+    <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
 const sectionsOf = (page, view, homes) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
@@ -117,6 +117,7 @@ export function Settings({ view, homes, away, chat, bot, page, setPage, suspende
     <aside id=${ownPage ? page : app ? "app-settings" : "bot-panel"} class=${ownPage ? "app-settings settings plugins" : app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
       aria-label=${ownPage ? ownPage : app ? "App settings" : "Bot settings"} data-page=${page}>
       ${page !== "devices" && html`<${AwayLine} away=${away} onDevices=${() => setPage("devices")} /><${Asks} homes=${homes} />`}
+      <${Failed} />
       ${page === "devices" ? homes && html`<${DevicesPage} homes=${homes} onBack=${() => setPage("settings")} onClose=${onClose} />`
         : ownPage ? html`<fieldset class="reach" role="presentation" disabled=${isAway}><${PluginsPage} ...${plugins} onClose=${onClose} /></fieldset>` : html`<div class="settings-head">
         <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
@@ -277,8 +278,8 @@ function Profile({ view, bot, plugins, onClose }) {
     else if (name !== bot.name) act("rename", { id: bot.id, name });
   };
   const changeJob = () => job.trim() !== bot.job && act("changeJob", { id: bot.id, job });
-  const exportBundle = () => {
-    act("exportBundle", { id: bot.id });
+  const exportBundle = async () => {
+    if (!await act("exportBundle", { id: bot.id })) return;
     setBundleCopied(true);
     clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setBundleCopied(false), 2500);
@@ -367,11 +368,10 @@ function Profile({ view, bot, plugins, onClose }) {
 
 /** A folder on another computer can't be picked from here, so the user writes where it is. */
 function FolderThere({ bot, place }) {
-  const [folder, setFolder] = useState("");
+  const [folder, setFolder] = useState(""), send = useSend();
   const add = (event) => {
     event.preventDefault();
-    act("addBotFolder", { id: bot.id, folder: folder.trim() });
-    setFolder("");
+    send(() => act("addBotFolder", { id: bot.id, folder: folder.trim() }), () => setFolder(""));
   };
   return html`<form class="row env-connect" autocomplete="off" onSubmit=${add}>
     <label class="entry">Where it is on ${place}
@@ -401,7 +401,7 @@ function Notebook({ bot }) {
     setBusy(true);
     setError("");
     try {
-      await act("removeNote", { bot: bot.id, note: note.id });
+      await tryAct("removeNote", { bot: bot.id, note: note.id });
       setNotes(await botNotes(bot.id));
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "Couldn’t delete note.");

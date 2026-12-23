@@ -3,9 +3,10 @@ import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { AccountHomes, Asks, sentWords, SignIn } from "./account.js";
 import { otherHome, signOut, switchHome, useHomes } from "./app.js";
 import { Portrait } from "./face.js";
+import { attempt } from "./failures.js";
 import { AwayFix, awayWords, DevicesPage, JoinHome, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Shown, Turning, WindowButtons } from "./parts.js";
+import { Failed, Shown, Turning, WindowButtons } from "./parts.js";
 import { Command } from "./plugin-parts.js";
 import { ChooseProvider } from "./providers.js";
 
@@ -80,7 +81,7 @@ function AccountStep({ homes, onBack }) {
   return html`<${Step} key="account" title=${account.homes.length ? "Your computers" : "No computers yet"} onBack=${onBack}
       about=${account.homes.length ? "Ask one to join it. It then shows a code to enter here." : html`On the computer your bots live on, open <b>Settings → Devices</b>, sign in under <b>Account</b> and add it.`}>
     ${account.homes.length > 0 && html`<div class="settings-card account-homes"><${AccountHomes} homes=${homes} /></div>`}
-    <p class="to-account"><${Shown} text=${account.email} /> <button type="button" class="link" onClick=${signOut}>Sign out</button></p>
+    <p class="to-account"><${Shown} text=${account.email} /> <button type="button" class="link" onClick=${() => attempt(signOut())}>Sign out</button></p>
   </${Step}>`;
 }
 
@@ -104,11 +105,11 @@ export function NoHome() {
           <div role="status"><h1><${Shown} text=${words.title} /></h1><p>${words.about && html`<${Shown} text=${words.about} />`}</p></div>
           <div class="reaching-ways">
             ${away && html`<${AwayFix} away=${away} onDevices=${devices} kind="large default" />`}
-            ${homes.here && html`<button class="push large" onClick=${() => switchHome("this")}>Use the bots on this computer</button>`}
+            ${homes.here && html`<button class="push large" onClick=${() => attempt(switchHome("this"))}>Use the bots on this computer</button>`}
             <button class="push large" onClick=${devices}>Devices</button>
           </div>
         </div></div>` : homes && (homes.account && (wantsAccount ?? isSigning(homes)) ? html`<${AccountStep} homes=${homes} onBack=${() => setWantsAccount(false)} />`
-          : html`<${JoinStep} homes=${homes}><${ToAccount} homes=${homes} onClick=${() => setWantsAccount(true)} /></${JoinStep}>`)}</div>
+          : html`<${JoinStep} homes=${homes}><${ToAccount} homes=${homes} onClick=${() => setWantsAccount(true)} /></${JoinStep}>`)}<${Failed} isLast /></div>
       ${isManaging && html`<aside class="app-settings settings plugins" aria-label="Devices"><${DevicesPage} homes=${homes} onClose=${() => setManaging(false)} /></aside>`}
     </main>
   </div>`;

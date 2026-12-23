@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { copy, openLink } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Dialog, Shown, Spinner } from "./parts.js";
+import { Dialog, Failed, Shown, Spinner } from "./parts.js";
 
 // Gmail, Notion and ElevenLabs from Simple Icons (https://simpleicons.org, CC0). The other two are our own drawings.
 const marks = {
@@ -30,7 +30,7 @@ export const Tile = ({ id, size = 42 }) => html`
 export const Part = ({ icon, title, children, ...more }) => html`
   <section aria-label=${title} ...${more}>
     <h3><${Icon} name=${icon} size=${13} />${title}</h3>
-    <div class="settings-card">${children}</div>
+    <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
 /** Copies `text` and says so for a moment. */
@@ -95,6 +95,7 @@ export function Disconnect({ name, label = "Disconnect", ...question }) {
   return html`<div class="plugin-leave">
     <button class="push danger" onClick=${() => setAsking(true)}>${label}…</button>
     ${isAsking && html`<${Confirm} title=${`${label} ${name}?`} label=${label} ...${question} onClose=${() => setAsking(false)} />`}
+    <${Failed} />
   </div>`;
 }
 
@@ -119,10 +120,15 @@ export function useSignIn(account) {
     return () => clearTimeout(late);
   }, [asked, now]);
   /** `isQuiet` is for when the user can still change their mind, such as while they choose a file. */
-  const start = (work, isQuiet = false) => {
+  const start = async (work, isQuiet = false) => {
     setCame(null);
     setAsked({ before: now, isQuiet });
-    return work();
+    try {
+      await work();
+    } catch (reason) {
+      setAsked(null);
+      setCame({ is: "broken", what: typeof reason === "string" ? reason : "That didn’t work. Try again." });
+    }
   };
   return { start, isWaiting: isConnecting || !!asked && !asked.isQuiet, isDone: came?.is === "connected", trouble: came?.is === "broken" ? came.what : "" };
 }

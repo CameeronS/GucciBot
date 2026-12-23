@@ -11,6 +11,7 @@ Bots live on one computer, their home, and every other device shows the same one
 - `homes-devices-there` does the same for the home in use on another computer, apart from this computer's own devices.
 - `homes-switch` goes to another home, says which one it waits for, and forgets one after asking.
 - `homes-away` shows a line after two seconds without the home, keeps the chat readable and holds what's sent until it's back.
+- `homes-fails` says so where the user did something that didn't work, in the words the app gives, and keeps what they typed.
 - `homes-account` signs in with a mailed code, lists the account's homes, asks one to join, signs out and deletes the account. Without a way to sign in, nothing mentions it.
 - `homes-asks` shows who wants to join over the chat and on every page of the settings, with the code to enter there, and turns down or blocks them.
 - `homes-phone` fits all of it on 390 pixels, with everything to press 44 pixels tall.
@@ -36,6 +37,7 @@ Preconditions:
 - **Remove it.** Run `"$H" click --run-id "$RUN_ID" --role button --name "Remove Kitchen iPad"`. The question says what it means. Run `"$H" click --run-id "$RUN_ID" --selector "dialog .danger"`.
 - **Add a device to a home elsewhere (`home-devices`).** The first `Add a device` is under `Devices that joined Cameron’s MacBook`: `"$H" click --run-id "$RUN_ID" --selector 'section[aria-label="Devices that joined Cameron’s MacBook"] .add-device button'`. `state` has the code in `homes.list[0].invite`, and `homes.here.invite` stays `null`. `home --is arrive` and `Remove Kitchen iPad` work as above.
 - **Lose the home (`elsewhere`).** Run `"$H" home --run-id "$RUN_ID" --is offline` and `"$H" wait --run-id "$RUN_ID" --ms 2300`. The line shows over the chat. Fill `--role textbox --name "Message"` and click `Send Message`: it says `Sends when Cameron’s MacBook is back.` Run `"$H" home --run-id "$RUN_ID" --is connected`. The message and its answer are in the chat.
+- **Have something fail (`elsewhere`).** Run `"$H" home --run-id "$RUN_ID" --is fails`. Whatever you do next says `Can’t reach Cameron’s MacBook now, so nothing was changed.` right there: over the message box after `Send Message`, under the field after adding a rule, in the card of a setting. What you typed is still there, and a switch goes back. After `--is connected` the same works.
 - **Be refused.** Run `"$H" home --run-id "$RUN_ID" --is refused --why "This device was removed there." --fix join`. The line has `Join again…`, which opens Devices.
 - **Sign in (`account-start`).** Click `Sign in`, run `"$H" fill --run-id "$RUN_ID" --selector '[name="email"]' --value "cameron@example.com"`, click `Send code`, fill `[name="mailCode"]` with `123456` and click `Sign in`. `Your computers` lists two. Any other code says it's wrong.
 - **Ask to join.** Click `Ask to join Cameron’s MacBook`. About a second later it says that a code shows there. Fill `[name="joinCode"]` with `7kq4m2xp` and click `Connect`.

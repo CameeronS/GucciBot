@@ -95,7 +95,7 @@ H=".agents/skills/verify-guccibot/scripts/control-guccibot.mjs"
 "$H" press      --run-id "$RUN_ID" --key "Enter"
 "$H" resize     --run-id "$RUN_ID" --width 400 --height 700
 "$H" next       --run-id "$RUN_ID" --ends refuse   # the next sign-in or join: fail, refuse, hold, close or work
-"$H" home       --run-id "$RUN_ID" --is offline    # the home in use: connected, connecting, offline or refused
+"$H" home       --run-id "$RUN_ID" --is offline    # the home in use: connected, connecting, offline, refused or fails
 "$H" home       --run-id "$RUN_ID" --is knock      # another device asks to join (or uses the code that shows: arrive; or a website opens a link to join with: offer)
 ```
 

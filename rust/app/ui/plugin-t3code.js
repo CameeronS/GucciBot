@@ -1,6 +1,6 @@
 // T3 Code: the sign-in for its threads, and the user's other computers, where bots can live too.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, linkEnvironment, openLink, usePlace } from "./app.js";
+import { act, linkEnvironment, openLink, tryAct, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, Glide, isDirect, Row, runners, Shown } from "./parts.js";
 import { Command, Confirm, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
@@ -33,7 +33,7 @@ const setupHelp = html`<p>GucciBot needs <b>Full access</b> to write in its own 
 
 function Setup({ app, options, onClose, onManage }) {
   const { view } = app, signIn = useSignIn(account(view));
-  const connect = () => signIn.start(() => act("connect"));
+  const connect = () => signIn.start(() => tryAct("connect"));
   useEffect(() => { if (options.begins) connect(); }, []);
   const steps = [{
     heading: "Get a sign-in code", next: signIn.trouble ? "Try again" : "Open T3 Code", isReady: view.isUsable, run: connect, trouble: signIn.trouble,
@@ -135,7 +135,7 @@ function LinkComputer({ again, address, onClose }) {
     setBusy(true);
     setError("");
     try {
-      if (isCode && tidy(server) !== address) await act("setConnectUrl", { url: tidy(server) });
+      if (isCode && tidy(server) !== address) await tryAct("setConnectUrl", { url: tidy(server) });
       setLinked(await linkEnvironment(isCode ? { name: "", url: "", secret: "", code: code.trim() }
         : { name: name.trim(), url: tidy(url), secret: secret.current.value.trim(), code: null }));
     } catch (reason) {

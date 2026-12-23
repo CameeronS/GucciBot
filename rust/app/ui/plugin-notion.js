@@ -112,10 +112,8 @@ function Setup({ app, options, onClose, onManage }) {
     wasBusy.current = isBusy;
   }, [isBusy]);
   const connect = async () => {
-    const value = isWhole ? null : token.current.value.trim();
     // It goes from the field to Rust and nowhere else.
-    if (token.current) token.current.value = "";
-    setHasToken(false);
+    const value = isWhole ? null : token.current.value.trim();
     setError("");
     try {
       await change(bot, mode, value);

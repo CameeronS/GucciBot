@@ -1,10 +1,10 @@
 // Where the user writes a message.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, onDropping, pasteImage, pickImages } from "./app.js";
+import { act, onDropping, pasteImage, pickImages, tryAct } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { ComposeGuide } from "./compose-guide.js";
-import { PromptLabel, DictationControls, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, SoundLevel, Spinner, taskRunners, useEscape } from "./parts.js";
+import { PromptLabel, DictationControls, Failed, grow, HangUpButton, isDirect, isMac, MicrophoneButton, MuteButton, Notice, Round, Shown, SoundLevel, Spinner, taskRunners, useEscape } from "./parts.js";
 import { projectMention, useSkills } from "./skill-input.js";
 import { Mirror, useTags } from "./tags.js";
 
@@ -23,8 +23,16 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && !isHeld && view.canSubmit && !needsConnection && !isRemote;
-  const send = () => away ? hold(true) : act("submit", { bot: bot.id });
-  const steer = (id) => act("steer", { bot: bot.id, id });
+  /** What was typed and didn't get there goes along first, or something older would be sent. */
+  const after = async (what, more) => {
+    if (typed.current) {
+      typed.current = false;
+      if (!await act("type", { bot: bot.id, text })) return typed.current = true;
+    }
+    act(what, { bot: bot.id, ...more });
+  };
+  const send = () => away ? hold(true) : after("submit");
+  const steer = (id) => after("steer", { id });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (draft.isSending || draft.queued.length > 0));
@@ -62,12 +70,16 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
 
+  const type = (text) => {
+    typed.current = false;
+    // It's still in the field, so there's nothing to tell yet.
+    tryAct("type", { bot: bot.id, text }).catch(() => { typed.current = true; });
+  };
   // Its home is back.
   useEffect(() => {
     if (away) return;
-    if (typed.current) act("type", { bot: bot.id, text });
-    if (isHeld) act("submit", { bot: bot.id });
-    typed.current = false;
+    if (isHeld) after("submit");
+    else if (typed.current) type(text);
     hold(false);
   }, [!away]);
 
@@ -89,12 +101,12 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   useEscape(!settings && view.isDictating, () => act("cancelDictation"));
   useEscape(!settings && view.isRecording, () => act("cancelRecording"));
 
-  const type = (event) => {
+  const write = (event) => {
     setText(event.target.value);
     tags.onInput(event);
     skills.onInput(event);
     if (away) typed.current = true;
-    else act("type", { bot: bot.id, text: event.target.value });
+    else type(event.target.value);
   };
   const press = (event) => {
     if (tags.onKeyDown(event) || skills.onKeyDown(event)) return;
@@ -138,13 +150,14 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onConnect}>Connect…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
+    <${Failed} />
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}${skills.menu}
       ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
       <div class="writing">
         <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} skills=${skills.inline}
           projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating || isHeld} />
-        <textarea ref=${field} rows="1" aria-label="Message" enterkeyhint="send" value=${shown} readonly=${draft.isSending || isDictating || isHeld} onInput=${type} onKeyDown=${press} onPaste=${paste} ...${menus} />
+        <textarea ref=${field} rows="1" aria-label="Message" enterkeyhint="send" value=${shown} readonly=${draft.isSending || isDictating || isHeld} onInput=${write} onKeyDown=${press} onPaste=${paste} ...${menus} />
         ${!shown && html`<span aria-hidden="true">${view.isDictating ? view.status : `Message ${contact?.name ?? bot.name}…`}</span>`}
       </div>
       ${isDropping && canAttach && html`<div class="drop"><${Icon} name="photo" size=${15} />Drop to attach</div>`}

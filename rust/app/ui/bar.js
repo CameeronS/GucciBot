@@ -1,22 +1,26 @@
 // The small bar that floats over other apps during a call.
-import { html } from "./preact.js";
+import { html, useLayoutEffect, useState } from "./preact.js";
 import { act, closeBar, openBarMenu, openWindow, start, thisWindow } from "./app.js";
 import { Face, useTint } from "./face.js";
+import { tellAt } from "./failures.js";
 import { Icon } from "./icons.js";
 import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
 function Bar({ view }) {
   const bot = view.bots.find((it) => it.id === view.current), phase = view.phase.is, name = view.contact?.name ?? bot.name;
   const hears = (phase === "listening" || phase === "dictating") && !view.isMuted;
+  // What failed takes the place of what the bot does.
+  const [why, setWhy] = useState(""), status = why || view.status;
+  useLayoutEffect(() => tellAt(document.body, setWhy), []);
   useTint(bot);
   const isBusy = phase === "thinking" || phase === "speaking";
   useEscape(view.isDictating, () => act("cancelDictation"));
   useEscape(view.isRecording, () => act("cancelRecording"));
   return html`<div class="bar">
     <button class="plain" aria-label=${`Talking to ${name}`} title=${`Talking to ${name}`} aria-haspopup="menu" disabled=${!view.isUsable} onClick=${() => openBarMenu("people")}><${Face} bot=${bot} mood=${view.mood} size=${40} live /></button>
-    <div class="activity" role="img" aria-label=${view.status} title=${view.problem ?? view.status} onContextMenu=${() => openBarMenu("bar")}>
+    <div class="activity" role="img" aria-label=${status} title=${why || (view.problem ?? view.status)} onContextMenu=${() => openBarMenu("bar")}>
       <strong><${Middle} text=${name} /></strong>
-      ${hears ? html`<${SoundLevel} bot=${bot} />` : html`<small><${Middle} text=${view.status} /></small>`}
+      ${hears ? html`<${SoundLevel} bot=${bot} />` : html`<small><${Middle} text=${status} /></small>`}
     </div>
     <${Round} size=${32} icon="gear" kind="ghost" label="Settings" onClick=${() => openWindow("settings")} />
     <${Round} size=${32} icon="chat" kind="ghost" label="Open Chat" onClick=${() => openWindow("chat")} />

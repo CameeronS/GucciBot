@@ -61,7 +61,7 @@ function pretendApp() {
 }
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
- * `homes` it does the same for homes and devices, as in `homes.mjs`. */
+ * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
 function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
@@ -101,9 +101,11 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
       if (command === "view") return structuredClone(shown());
       if (command === "act") {
         calls.push(args.act);
+        if (state.breaks) throw state.breaks;
         app.act(args.act);
         return tell("view", shown());
       }
+      if (state.breaks && ["pick_icon", "pick_images", "usage"].includes(command)) throw state.breaks;
       if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
       try {
         return structuredClone(await app.commands[command]?.(args) ?? null);
@@ -118,7 +120,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
- * switch of a bot, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
+ * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
  * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
@@ -151,7 +153,7 @@ function walk(steps) {
         button.focus();
         button.click();
       } else if (step.type) {
-        const field = await until(() => top().querySelector(`[name="${step.type[0]}"]`), step.type[0]);
+        const field = await until(() => top().querySelector(`:is([name="${step.type[0]}"], [aria-label="${step.type[0]}"])`), step.type[0]);
         field.focus();
         field.value = step.type[1];
         field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -161,6 +163,7 @@ function walk(steps) {
         await pause(100);
       } else if (step.see) await until(() => text().includes(step.see), step.see);
       else if (step.ends) state.next = step.ends;
+      else if ("breaks" in step) state.breaks = step.breaks;
       else if (step.press) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: step.press, bubbles: true, cancelable: true }));
       else if (step.double) (await control(step.double)).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
       else if (step.toggle) document.querySelector(`.plugins [role="switch"][aria-label="${step.toggle}"]`).click();
@@ -187,7 +190,8 @@ function walk(steps) {
       }
       else if (step.wait) await pause(step.wait);
       else if (step.read) kept[step.read] = { text: text(), focus: document.activeElement === document.body ? "nowhere" : words(document.activeElement) || document.activeElement.name,
-        fields: Object.fromEntries([...top().querySelectorAll("input[name]:not([type=radio])")].map((it) => [it.name, it.value])),
+        fields: Object.fromEntries([...top().querySelectorAll("textarea[aria-label], input:is([name], [aria-label]):not([type=radio], [type=checkbox])")].map((it) => [it.name || words(it), it.value])),
+        on: [...top().querySelectorAll("[role=switch]:checked")].map(words),
         disabled: [...top().querySelectorAll("button:disabled")].map(words), calls: calls.length };
       await pause(60);
       // A panel that's still coming in is off to the side, and without a screen it can stay there. A spinner has no end.
@@ -1867,6 +1871,36 @@ test("a home that refuses says why and what to do", { skip }, async () => {
   const update = await visit([{ see: older }, "Check for updates", { read: "line" }], { page: null, homes: "elsewhere", standing: { is: "refused", why: older, fix: "updateHere" }, width: 400 });
   assert.match(update.line.text, /GucciBot needs an update here/);
   assert.deepEqual(asked(update), ["check_update"]);
+});
+
+test("what doesn't work says so where the user did it, and what they typed stays", { skip }, async () => {
+  const why = "Can’t reach Cameron’s MacBook now, so nothing was changed. Try again when it’s back.", open = { homes: "elsewhere" };
+  const works = { breaks: null }, breaks = { breaks: why }, says = { see: why };
+
+  const rules = await visit([{ read: "before" }, breaks, { type: ["New rule", "No spoilers"] }, "Add", says, { read: "failed" }, "Dismiss", { read: "dismissed" }, "Turn off:", says, { read: "switched" }, works, "Add", { wait: 100 }, { read: "worked" }], { ...open, page: "rules", width: 1240 });
+  assert.equal(rules.failed.fields["New rule"], "No spoilers");
+  assert.match(rules.failed.text, /Add Can’t reach/, "under the field, not in the chat next to it");
+  assert.ok(!rules.dismissed.text.includes(why));
+  assert.ok(rules.before.on.length > 1);
+  assert.deepEqual(rules.switched.on, rules.before.on, "a switch that did nothing goes back");
+  assert.ok(!rules.worked.text.includes(why));
+  assert.equal(rules.worked.fields["New rule"], "");
+
+  const chat = await visit([breaks, { write: "Is dinner ready?" }, "Send Message", says, { read: "failed" }, works, "Send Message", { wait: 100 }, { read: "worked" }], { ...open, page: null, width: 400 });
+  assert.equal(chat.failed.fields.Message, "Is dinner ready?");
+  assert.ok(!acts(chat).slice(0, chat.failed.calls).some(([name]) => name === "submit"), "no older draft is sent in its place");
+  assert.deepEqual(acts(chat).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+  assert.ok(!chat.worked.text.includes(why));
+
+  const bot = await visit(["New Bot", "Code Scout", breaks, "Create Bot", says, { read: "failed" }, works, "Create Bot", { wait: 100 }, { read: "worked" }, breaks, "New Group", says, "Usage", { wait: 300 }, { read: "usage" }], { ...open, page: null });
+  assert.match(bot.failed.text, /voice Create Bot Can’t reach/);
+  assert.doesNotMatch(bot.worked.text, /Create Bot/);
+  assert.match(bot.usage.text, /^Usage .*Can’t reach/);
+
+  const mail = await visit([breaks, "Disconnect", "Disconnect", says, { read: "failed" }], { ...open, plugins: "connected", page: "plugins:gmail", width: 400 });
+  assert.match(mail.failed.text, /Connected as you@example\.com/);
+  const t3 = await visit(["Connect T3 Code", breaks, "Open T3 Code", says, { read: "failed" }], {});
+  assert.match(t3.failed.text, /Get a sign-in code .*Can’t reach .*Try again$/);
 });
 
 test("a phone starts with the code, and everything on it can be touched", { skip }, async () => {

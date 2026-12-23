@@ -2,6 +2,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, levels, openMicrophoneSettings, thisWindow } from "./app.js";
 import { faceColor } from "./face.js";
+import { tellAt } from "./failures.js";
 import { Icon } from "./icons.js";
 
 export const isMac = navigator.platform.startsWith("Mac");
@@ -116,6 +117,27 @@ export const Notice = ({ text, dismiss, children }) => html`
     ${children}
     <button class="plain" aria-label="Dismiss" onClick=${dismiss}><${Icon} name="cross" size=${11} /></button>
   </div>`;
+
+/** Tells what the user did in its parent that didn't work, for as long as it's there or until they try something else in
+ * it. With `isLast` it's for everything that no other one is for. */
+export function Failed({ isLast }) {
+  const mark = useRef(), [why, setWhy] = useState("");
+  useLayoutEffect(() => tellAt(isLast ? document.body : mark.current.parentElement, setWhy), []);
+  useLayoutEffect(() => { if (why) mark.current.nextElementSibling.scrollIntoView({ block: "nearest" }); }, [why]);
+  return html`<i hidden ref=${mark} />${why && html`<${Notice} text=${why} dismiss=${() => setWhy("")} />`}`;
+}
+
+/** For what the user typed: does `work` only once at a time, and `then` when it worked. Until then it stays there. */
+export function useSend() {
+  const isBusy = useRef(false);
+  return async (work, then) => {
+    if (isBusy.current) return;
+    isBusy.current = true;
+    const worked = await work();
+    isBusy.current = false;
+    if (worked) then();
+  };
+}
 
 export const HotkeyLabel = ({ keys }) => html`
   <span class="keys" role="img" aria-label=${keys.join(" ")}>${keys.map((key) => html`<kbd>${key}</kbd>`)}</span>`;
@@ -260,7 +282,7 @@ export function Dialog({ by, label, onClose, children, ...more }) {
   }, []);
   // Anything on the dialog itself and not on what's in it is a click outside.
   return html`<dialog ref=${place} class=${by ? "popover" : "sheet"} aria-label=${label} onCancel=${(event) => (event.preventDefault(), onClose())}
-    onPointerDown=${(event) => by && event.target === place.current && onClose()} ...${more}>${children}</dialog>`;
+    onPointerDown=${(event) => by && event.target === place.current && onClose()} ...${more}>${children}<${Failed} /></dialog>`;
 }
 
 /** Moves between the rows of a menu with the arrow keys. */
