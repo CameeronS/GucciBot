@@ -62,7 +62,7 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isDeaf, isTwin, standing, livesOn, move }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isDeaf, isTwin, standing, livesOn }) {
   const heard = {}, calls = [], went = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = false;
@@ -82,7 +82,6 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
-    Object.assign(state, move);
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
     if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
@@ -1823,55 +1822,6 @@ test("removing a device and forgetting a home ask first, and say what it means",
   assert.doesNotMatch(it.forgotten.text, /my-vm/);
   assert.deepEqual(asked(it), [["remove_device", { id: "laptop" }], ["forget_home", { id: "server" }]]);
   assert.notEqual(it.focus, "nowhere");
-});
-
-test("moving the bots to another home says first what goes, shows how it goes and ends there", { skip }, async () => {
-  const it = await visit(["Move my bots to my-vm", { see: "keeps a copy" }, { read: "terms" }, "Cancel", { read: "cancelled" }, "Move my bots to my-vm", { ends: "hold" }, { see: "keeps a copy" }, "Move", { see: "Stop" }, { read: "going" }, "Stop", { read: "stopped" },
-    "Move my bots to my-vm", { see: "keeps a copy" }, "Move", { see: "live on my-vm now" }, { read: "done" }, { see: "The soup is on" }, { read: "chat" }, "OK", { read: "over" }],
-    { page: "devices", homes: "devices", move: { missing: ["/Users/cam/shop"] }, width: 400 });
-  assert.match(it.terms.text, /Move your bots to my-vm\? Potato, Waffle and Zebra go there with all chats, also the archived ones, and everything else about them, such as rounds, skills and notes\./);
-  assert.match(it.terms.text, /only on my-vm, each in a new conversation that knows the old one\. This computer keeps a copy of them and their chats, for you to read\./);
-  assert.match(it.terms.text, /Sign in to Codex and Gmail on my-vm\. .*Add SHOP_TOKEN to the Vault on my-vm\. Files in the bots’ folders stay on this computer\./);
-  assert.doesNotMatch(it.terms.text, /time zone/);
-  assert.equal(it.terms.focus, "Cancel");
-  assert.equal(it.cancelled.calls, 1, "nothing but the look");
-  assert.match(it.going.text, /Moving your bots to my-vm….*Stop/);
-  assert.doesNotMatch(it.going.text, /Move my bots there/);
-  assert.doesNotMatch(it.stopped.text, /Moving your bots/);
-  assert.match(it.chat.text, /Your bots live on my-vm now They use folders that aren’t on my-vm: \/Users\/cam\/shop\. Copy them there/);
-  assert.doesNotMatch(it.over.text, /Your bots live on my-vm now/);
-  const to = { from: "this", to: "server" }, look = ["look_at_move", to], go = ["move_bots", { ...to, partly: false }];
-  assert.deepEqual(asked(it), [look, look, go, "end_move", look, go, "end_move"]);
-});
-
-test("a move says why it can't begin, why it failed and what it waits for", { skip }, async () => {
-  const open = { page: "devices", homes: "devices" }, first = ["Move my bots to my-vm", { see: "Check again" }, { read: "why" }];
-  const busy = await visit(first, { ...open, move: { look: { busy: "Potato is still busy. Try again when it’s done." } } });
-  assert.match(busy.why.text, /Potato is still busy\. Try again when it’s done\. Close Check again$/);
-  const old = await visit(first, { ...open, move: { look: "my-vm has an older version. Update GucciBot there, then move your bots." } });
-  assert.match(old.why.text, /^Move your bots to my-vm\? my-vm has an older version\./);
-  const partly = await visit([...first, "Move anyway", { see: "Stop" }], { ...open, move: { look: { partly: ["Waffle"], staying: ["Pumpkin"], otherClock: true }, next: "hold" } });
-  assert.match(partly.why.text, /another time zone\. Pumpkin stays, as it lives on another computer\. Not all of the chat with Waffle in T3 Code can be read now\./);
-  assert.deepEqual(asked(partly)[1], ["move_bots", { from: "this", to: "server", partly: true }]);
-  const copies = await visit(["Move my bots to my-vm", { see: "only copies" }, { read: "why" }], { ...open, move: { look: { bots: [], staying: ["Potato"] } } });
-  assert.match(copies.why.text, /The bots on this computer are only copies\. They live on another computer\. Close$/);
-
-  const begin = ["Move my bots to my-vm", { see: "keeps a copy" }, "Move"];
-  const failed = await visit([...begin, { see: "didn’t move" }, { read: "why" }, "Close Devices", { read: "chat" }, "OK", { read: "over" }], { ...open, move: { next: "fail" } });
-  for (const { text } of [failed.why, failed.chat]) assert.match(text, /Your bots didn’t move, and nothing has changed There isn’t enough space for your bots on the new home\. OK/);
-  assert.doesNotMatch(failed.over.text, /didn’t move/);
-  const waiting = await visit([...begin, { see: "on their way" }, { read: "why" }, "Forget my-vm", { read: "forget" }], { ...open, move: { next: "close" } });
-  assert.match(waiting.why.text, /Your bots are on their way to my-vm They arrive once my-vm can be reached\. This goes on by itself\./);
-  assert.doesNotMatch(waiting.why.text, /Stop/);
-  assert.match(waiting.forget.text, /They will live on this computer again\. If they did arrive, they live there too/);
-});
-
-test("the bots of another home can come here, and long names stay in place", { skip }, async () => {
-  const it = await visit([{ read: "all" }, "Move my bots to this computer", { see: "keeps a copy" }, { read: "terms" }, "Move", { see: "live on this computer now" }], { page: "devices", homes: "elsewhere", width: 400 });
-  assert.match(it.all.text, /With its own bots Move my bots here….*my-vm Connected over the internet Move my bots there…/);
-  assert.match(it.terms.text, /Cameron’s MacBook keeps a copy.*stay on Cameron’s MacBook/);
-  assert.deepEqual(asked(it)[1], ["move_bots", { from: "studio", to: "this", partly: false }]);
-  await visit(["Move my bots to Computer-in", { see: "keeps a copy" }, "Move", { see: "Moving your bots" }], { page: "devices", homes: "devices", longNames: true, width: 400 });
 });
 
 test("a device that uses another home adds and removes the devices of that home, apart from this computer's", { skip }, async () => {

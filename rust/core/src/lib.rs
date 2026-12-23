@@ -16,7 +16,6 @@ pub mod direct;
 pub mod error;
 pub mod handoff;
 pub mod label;
-pub mod lasting;
 pub mod lean_workspace;
 pub mod manners;
 pub mod notes;

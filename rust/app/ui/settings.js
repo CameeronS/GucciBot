@@ -2,7 +2,6 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, tryAct, usePlace, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Asks } from "./account.js";
-import { MoveNote } from "./moving.js";
 import { AwayLine, DevicesEntry, DevicesPage } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
@@ -117,7 +116,7 @@ export function Settings({ view, homes, away, chat, bot, page, setPage, suspende
   return html`
     <aside id=${ownPage ? page : app ? "app-settings" : "bot-panel"} class=${ownPage ? "app-settings settings plugins" : app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
       aria-label=${ownPage ? ownPage : app ? "App settings" : "Bot settings"} data-page=${page}>
-      ${page !== "devices" && html`<${AwayLine} away=${away} onDevices=${() => setPage("devices")} /><${MoveNote} homes=${homes} /><${Asks} homes=${homes} />`}
+      ${page !== "devices" && html`<${AwayLine} away=${away} onDevices=${() => setPage("devices")} /><${Asks} homes=${homes} />`}
       <${Failed} />
       ${page === "devices" ? homes && html`<${DevicesPage} homes=${homes} onBack=${() => setPage("settings")} onClose=${onClose} />`
         : ownPage ? html`<fieldset class="reach" role="presentation" disabled=${isAway}><${PluginsPage} ...${plugins} onClose=${onClose} /></fieldset>` : html`<div class="settings-head">

@@ -2,14 +2,11 @@
 
 use std::sync::Arc;
 
-use futures_util::{
-    FutureExt,
-    future::{BoxFuture, ready},
-};
+use futures_util::future::BoxFuture;
 use guccibot_link::Packed;
 use serde_json::{Value, json};
 
-use crate::{moving::Step, say};
+use crate::say;
 
 /// What came of something, or why it didn't work, in a sentence for the user.
 pub type Outcome<T = Value> = Result<T, String>;
@@ -31,10 +28,6 @@ pub trait Engine: Send + Sync + 'static {
     /// These are all the devices that joined, told at the start and whenever one more joined or was removed. What the
     /// engine kept for any other one can go. It may not wait for the host.
     fn keep_only(&self, devices: &[String]);
-    /// One step of moving the bots between this home and another. Its work goes on when nobody waits for it any more.
-    fn step(&self, _step: Step) -> BoxFuture<'static, Outcome> {
-        ready(Err(say::NOT_KNOWN.into())).boxed()
-    }
 }
 
 /// What the home keeps for one device. Dropping it means that nobody looks there any more, until the device comes back.

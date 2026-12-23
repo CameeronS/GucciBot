@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use super::visit::Order;
-use crate::{engine::Picture, here::Here, kept::Move, words::AtHome};
+use crate::{engine::Picture, here::Here, words::AtHome};
 
 /// Where the bots are that the page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,41 +84,6 @@ pub struct Try {
     pub number: u64,
     pub joining: Joining,
     pub _task: Option<Task>,
-}
-
-/// The bots on their way from one home to another, or how that ended.
-pub struct Moving {
-    pub a_move: Move,
-    pub progress: Progress,
-    pub _task: Task,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "is", rename_all = "lowercase")]
-pub enum Progress {
-    Packing,
-    Sending {
-        /// From 0 to 1.
-        part: f64,
-    },
-    Finishing,
-    /// It can't go on yet.
-    Waiting {
-        why: String,
-    },
-    Done {
-        /// The folders that the new home doesn't have.
-        missing: Vec<String>,
-    },
-    Failed {
-        why: String,
-    },
-}
-
-impl Progress {
-    pub fn is_over(&self) -> bool {
-        matches!(self, Self::Done { .. } | Self::Failed { .. })
-    }
 }
 
 /// Stops a task when it's dropped.
@@ -211,7 +176,6 @@ pub struct State {
     pub joining: Option<Try>,
     /// A link from outside, for the field where the user enters a code.
     pub offered: Option<String>,
-    pub moving: Option<Moving>,
     pub sign_in: SignIn,
     /// Acts of which only the last counts, for whichever home is used next.
     pub latest: Vec<Value>,
@@ -249,7 +213,6 @@ impl State {
             "here": here,
             "joining": self.joining.as_ref().map(|last| &last.joining),
             "offered": self.offered,
-            "moving": self.moving,
             "account": self.account_json(),
             "asks": self.asks_json(here),
         })

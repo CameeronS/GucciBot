@@ -23,13 +23,8 @@ fn now() -> i64 {
 impl Bots {
     /// Whether the bot's rounds are this computer's to run, and not those of the computer it was copied from.
     fn owns(&self, id: &str) -> bool {
-        let state = self.now();
-        // One that's due while the bots are leaving waits, and runs where they live after that.
-        #[cfg(feature = "direct")]
-        if state.hold.is_some() {
-            return false;
-        }
-        state.view.roster.get(id).is_some() && !state.view.lives_on.contains_key(id)
+        let view = &self.now().view;
+        view.roster.get(id).is_some() && !view.lives_on.contains_key(id)
     }
 }
 

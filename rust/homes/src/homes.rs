@@ -1,7 +1,6 @@
 //! The homes that a device knows, the one it shows, and what the page can do with them.
 
 mod account;
-mod moving;
 mod state;
 mod visit;
 
@@ -107,13 +106,12 @@ impl Homes {
             homes: vec![],
             joining: None,
             offered: None,
-            moving: None,
             sign_in: SignIn::Unknown,
             latest: vec![],
             count: 0,
             told: Value::Null,
         };
-        let (known, a_move) = (file.homes.clone(), file.moving.clone());
+        let known = file.homes.clone();
         let inside = Arc::new_cyclic(|this| Inside {
             this: this.clone(),
             name,
@@ -133,9 +131,6 @@ impl Homes {
             let mut state = inside.lock();
             for home in known {
                 inside.visit(&mut state, home);
-            }
-            if let Some(a_move) = a_move {
-                inside.go_on_moving(&mut state, a_move);
             }
             inside.publish(&mut state);
         }
@@ -396,9 +391,8 @@ impl Inside {
         Ok(())
     }
 
-    async fn forget_home(&self, id: &str) -> Outcome<()> {
+    fn forget_home(&self, id: &str) -> Outcome<()> {
         let Ok(id) = id.parse::<HomeId>() else { return Ok(()) };
-        self.give_up_move(id).await?;
         if self.lock().current == Current::Home(id) {
             self.go(if self.host.is_some() { Current::This } else { Current::Nowhere })?;
         }
@@ -475,10 +469,7 @@ impl Inside {
         let text = |name: &str| with[name].as_str().ok_or(say::NOT_WHOLE);
         match name {
             "use_home" => self.use_home(text("id")?)?,
-            "forget_home" => self.forget_home(text("id")?).await?,
-            "look_at_move" => return self.look_at_move(&with).await,
-            "move_bots" => self.move_bots(&with)?,
-            "end_move" => self.end_move()?,
+            "forget_home" => self.forget_home(text("id")?)?,
             "join_home" => self.join_home(text("code")?),
             "rename_here" => self.rename_here(text("name")?)?,
             "share_here" => {

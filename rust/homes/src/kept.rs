@@ -37,17 +37,6 @@ pub struct HomesFile {
     pub homes: Vec<KnownHome>,
     /// The one in use. Nothing for this computer.
     pub current: Option<HomeId>,
-    /// The bots are leaving one home for another, and nobody has heard yet that they arrived.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub moving: Option<Move>,
-}
-
-/// Bots on their way from one home to another. Nothing stands for this computer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Move {
-    pub id: String,
-    pub from: Option<HomeId>,
-    pub to: Option<HomeId>,
 }
 
 /// For the vault: this device.

@@ -10,7 +10,7 @@ use guccibot_link::{Frame, Link, Packed, PublicKey};
 use log::{debug, warn};
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{Notify, mpsc, watch},
     task::JoinSet,
     time::{Instant, sleep_until},
 };
@@ -59,7 +59,6 @@ pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<L
         ledger: Ledger::new(0),
         running: JoinSet::new(),
         open: 0,
-        steps: Arc::new(Semaphore::new(1)),
     };
     guest.run(links, arrived, happened, said)
 }
@@ -87,7 +86,6 @@ struct Guest {
     running: JoinSet<Finished>,
     /// How many bytes the running ones were asked with.
     open: usize,
-    steps: Arc<Semaphore>,
 }
 
 /// The view that the device got last on this line.
@@ -103,8 +101,6 @@ struct Finished {
     run: u64,
     ask: Asked,
     answer: Answer,
-    /// Until the answer is on its way.
-    _step: Option<OwnedSemaphorePermit>,
 }
 
 /// Something that the device wants done.
@@ -120,8 +116,6 @@ enum Kind {
     Reads,
     /// It's in the ledger, and done once.
     Changes,
-    /// A step of a move. Its answer can be as big as a frame, so there's only one at a time.
-    Step,
 }
 
 impl Guest {
@@ -383,10 +377,7 @@ impl Guest {
             }
             Some(Way::Host) => {
                 let (host, what) = (self.host.clone(), what.to_string());
-                // Its answers are too big to remember, and it can be done twice.
-                let is_step = what == "move_step";
-                let begin = move |_: &Self| async move { host.command(&what, with).await }.boxed();
-                if is_step { self.start(Asked { id, size, kind: Kind::Step }, begin) } else { self.change(id, size, begin) }
+                self.change(id, size, move |_| async move { host.command(&what, with).await }.boxed());
             }
             Some(Way::Bytes) => self.give(id, what, &with),
             other => self.refuse_way(id, what, other),
@@ -428,17 +419,12 @@ impl Guest {
         self.open += ask.size;
         // It begins here, so that one thing begins after the other.
         let work = if fits { begin(self) } else { ready(Err(say::TOO_MUCH.into())).boxed() };
-        let steps = (ask.kind == Kind::Step).then(|| self.steps.clone());
         let mut work = async move {
-            let step = match steps {
-                Some(steps) => steps.acquire_owned().await.ok(),
-                None => None,
-            };
             let outcome = AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|_| {
                 warn!("The engine failed at something that a device asked for");
                 Err(say::FAILED.into())
             });
-            Finished { run, ask, answer: Answer::new(id, outcome), _step: step }
+            Finished { run, ask, answer: Answer::new(id, outcome) }
         }
         .boxed();
         match work.as_mut().now_or_never() {
@@ -447,7 +433,7 @@ impl Guest {
         }
     }
 
-    fn finish(&mut self, Finished { run, ask, answer, .. }: Finished) {
+    fn finish(&mut self, Finished { run, ask, answer }: Finished) {
         self.open -= ask.size;
         // The device started anew meanwhile, and its numbers mean something else now.
         if run != self.ledger.run {

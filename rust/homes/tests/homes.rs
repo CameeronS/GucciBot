@@ -29,7 +29,8 @@ async fn behind_a_wire() -> (TestHost, Wire, Listen) {
 async fn joins_and_sees_the_bots() {
     let host = TestHost::start(on_loopback(), None).await;
     let device = TestHomes::start("Test PC");
-    let nothing = json!({"current": null, "list": [], "here": null, "joining": null, "offered": null, "account": null, "moving": null, "asks": []});
+    let nothing =
+        json!({"current": null, "list": [], "here": null, "joining": null, "offered": null, "account": null, "asks": []});
     assert_eq!(device.state(), nothing);
     assert_eq!(device.done("view", json!({})).await, Value::Null);
     assert_eq!(device.act(json!({"do": "submit"})).await, Err("This device hasn’t joined a home yet.".into()));

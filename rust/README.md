@@ -662,7 +662,6 @@ join one home instead, see [docs/homes.md](../docs/homes.md). `home/src/bot/copi
 - A bot that lives here stays as it was. So does one that was sent to a `guccibot-node`: its thread and rounds were always here.
 - A copy stays too, and says in its chat where its own chat is. Messages to it start a new chat here. Its rounds never
   run here, because they run on the computer it lives on.
-- Bots that moved to another home become copies in the same way. See "Moving the bots" in docs/homes.md.
 - The old keys stay in the file, so 0.9.8 can still open it. If it does, the next newer version looks at them again.
 - The archived project "GucciBot sync" in T3 Code is left alone. An older version on another computer goes on reading the last
   page there, and takes nothing for deleted.

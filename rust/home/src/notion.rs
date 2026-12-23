@@ -125,11 +125,6 @@ pub struct Access {
 }
 
 impl Access {
-    #[cfg(feature = "direct")]
-    pub fn is_on(&self) -> bool {
-        ["selected", "whole"].contains(&self.access)
-    }
-
     pub fn off(bot: String) -> Self {
         Self::new(bot, Ok(None))
     }

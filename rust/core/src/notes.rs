@@ -141,8 +141,7 @@ impl Notebook {
         }
     }
 
-    /// Takes the place of all of them.
-    pub fn write(&self, notes: &[Note]) -> Result<()> {
+    fn write(&self, notes: &[Note]) -> Result<()> {
         let data = serde_json::to_vec_pretty(notes).map_err(|error| Error::new(error.to_string()))?;
         write_whole(&self.path, &data).map_err(|error| Error::new(format!("Couldn't save {NOTES_FILE}: {error}")))
     }

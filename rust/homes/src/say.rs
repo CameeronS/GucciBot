@@ -27,10 +27,6 @@ pub const NO_SOUND: &str = "Talking doesn’t work on this device.";
 pub const NO_TALK: &str = "Your bots can’t hear this device yet. Try again in a moment.";
 pub const OLD_ASK: &str = "It doesn’t ask to join any more.";
 
-pub const MOVE_GOING: &str = "Your bots are moving already. Wait until that’s done.";
-pub const MOVE_CLOSED: &str = "GucciBot was closed before your bots had moved.";
-pub const MOVE_FINISHING: &str = "Your bots have left already, so this can’t be stopped any more.";
-
 /// For something that was never sent.
 pub fn out_of_reach(home: &str) -> String {
     format!("Can’t reach {home} now, so nothing was changed. Try again when it’s back.")
@@ -43,10 +39,6 @@ pub fn unsure(home: &str) -> String {
 
 pub fn update_here(home: &str) -> String {
     format!("{home} has a newer version. Update GucciBot on this device to see your bots.")
-}
-
-pub fn update_to_move(home: &str) -> String {
-    format!("{home} has an older version. Update GucciBot there, then move your bots.")
 }
 
 pub fn update_home(home: &str) -> String {

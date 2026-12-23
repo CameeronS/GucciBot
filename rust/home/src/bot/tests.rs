@@ -14,8 +14,6 @@ mod joined;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;
-#[cfg(feature = "direct")]
-mod moving;
 mod news;
 #[cfg(feature = "direct")]
 mod notion;

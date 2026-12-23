@@ -212,12 +212,6 @@ export const joinHome = async (code) => ask("join_home", { code });
 /** `this` is this computer. */
 export const switchHome = async (id) => ask("use_home", { id });
 export const forgetHome = async (id) => ask("forget_home", { id });
-/** Of the bots that live in one home, what would go to another and what wouldn't. */
-export const lookAtMove = async (from, to) => ask("look_at_move", { from, to });
-/** `partly` says that the user knows that some of a chat can't be read. How it goes comes with `moving`. */
-export const moveBots = async (from, to, partly) => ask("move_bots", { from, to, partly });
-/** Stops a move, or takes away how it ended. */
-export const endMove = async () => ask("end_move");
 export const renameHere = async (name) => ask("rename_here", { name });
 export const removeDevice = async (id, home) => ask("remove_device", { id, ...(home && { home }) });
 export const shareHere = async (on) => ask("share_here", { on });

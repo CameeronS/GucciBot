@@ -10,7 +10,6 @@ import { FirstStart, isFirstStart, NoHome } from "./first-start.js";
 import { ChatHistory } from "./history.js";
 import { Asks } from "./account.js";
 import { AwayLine, forDevice, HomeButton, useAway, useOffered } from "./homes.js";
-import { MoveNote } from "./moving.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
@@ -231,7 +230,7 @@ function Main({ view: told, open }) {
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />
-          ${homes && html`<${MoveNote} homes=${homes} /><${Asks} homes=${homes} />`}
+          ${homes && html`<${Asks} homes=${homes} />`}
           ${bot.livesOn && html`<${CopyNote} bot=${bot} onDevices=${homes && showDevices} />`}
           ${isChoosing ? isFirst.current && homes.current === "this" ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}

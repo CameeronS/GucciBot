@@ -2,7 +2,7 @@
 //! made up.
 
 #[path = "../../../../link/tests/help/mod.rs"]
-pub(super) mod network;
+mod network;
 
 use std::sync::atomic::AtomicUsize;
 
