@@ -210,7 +210,7 @@ async fn either_device_steers_what_the_other_asked_for() {
             type_in(&phone, "first", "Go left");
             None
         };
-        phone.act(Act::Steer { bot: "first".into(), id });
+        phone.act(Act::Steer { bot: "first".into(), id, asked: None });
         for device in [&world.desk, &phone] {
             let view = device.see("the new reply", |view| view.phase == Phase::Ready && view.lines.len() == 4).await;
             assert_eq!(texts(&view), ["First", BUSY.trim(), "Go left", "Revised."]);
@@ -283,9 +283,10 @@ async fn proposed() -> (World, Device) {
 async fn the_first_answer_to_a_proposal_wins() {
     for yes in [true, false] {
         let (world, phone) = proposed().await;
-        phone.act(Act::AnswerProposal { yes });
+        let late = Act::AnswerProposal { id: world.now().await.proposed.unwrap().id, yes: !yes };
+        phone.answer_proposal(yes);
         phone.see("the answer", |view| view.proposed.is_none()).await;
-        world.act(Act::AnswerProposal { yes: !yes });
+        world.act(late);
         for device in [&world.desk, &phone] {
             let view = device.see("one answer", |view| view.proposed.is_none() && view.phase == Phase::Ready).await;
             assert_eq!(view.roster.current().rules.len(), usize::from(yes), "{:?}", texts(&view));
@@ -310,7 +311,7 @@ async fn two_devices_can_each_have_something_to_say_yes_to() {
     let asks = |view: &View, bot: &str| view.proposed.as_ref().is_some_and(|it| it.bot == bot) && view.can_submit();
     world.see("the desk's question", |view| asks(view, "first")).await;
     phone.see("the phone's question", |view| asks(view, "z")).await;
-    phone.act(Act::AnswerProposal { yes: true });
+    phone.answer_proposal(true);
     let rules = |view: &View, bot: &str| view.roster.get(bot).unwrap().rules.len();
     let view = phone.see("the phone's rule", |view| rules(view, "z") == 1).await;
     assert_eq!(rules(&view, "first"), 0);
@@ -318,7 +319,7 @@ async fn two_devices_can_each_have_something_to_say_yes_to() {
     assert_eq!(json!(view)["bots"][0]["activity"], "waiting");
     let view = world.now().await;
     assert!(asks(&view, "first"), "{:?}", view.proposed);
-    world.act(Act::AnswerProposal { yes: true });
+    world.answer_proposal(true);
     world.see("the desk's rule", |view| rules(view, "first") == 1).await;
 }
 
@@ -336,8 +337,9 @@ async fn a_question_on_a_card_is_answered_once() {
         assert_eq!(view.home.question.unwrap().question.text, "Which topping?");
     }
     let pick = |option| Some(Picked { options: vec![option], other: None });
-    phone.bot().answer_question("first".into(), pick(1)).await.unwrap();
-    let late = world.bot().answer_question("first".into(), pick(0)).await;
+    let card = world.now().await.home.question.unwrap().id;
+    phone.answer_question(pick(1)).await.unwrap();
+    let late = world.bot().answer_question(card, pick(0)).await;
     assert_eq!(late.unwrap_err(), "This question is no longer open.");
     for device in [&world.desk, &phone] {
         let view = device.see("the answer", |view| view.can_submit() && last(view) == "Okay.").await;
@@ -346,6 +348,89 @@ async fn a_question_on_a_card_is_answered_once() {
     assert!(elsewhere.now().await.question.is_none());
     let heard = world.sent_to("main").concat();
     assert!(heard.contains("“Which topping?”: Ham.") && !heard.contains(": Cheese."), "{heard}");
+}
+
+/// The bot asks for one thing, and for another once the user didn't want that.
+fn asking_twice(first: &'static str, second: &'static str) -> impl Fn(&str, &str) -> Reply + Send + 'static {
+    move |_, message| {
+        done(match message {
+            _ if message.starts_with("Do this") => first,
+            _ if message.starts_with("Something else") => second,
+            _ => "Okay.",
+        })
+    }
+}
+
+/// The desk's answer is on its way while the phone says no and the bot asks for something else.
+#[tokio::test]
+async fn a_late_yes_is_not_for_what_the_bot_proposes_next() {
+    let (world, phone) =
+        with_phone("first", asking_twice("(rule add Never push to main)", "(rule add Always push to main)")).await;
+    let asks = |view: &View, rule: &str| view.can_submit() && view.proposed.as_ref().is_some_and(|it| it.question.contains(rule));
+    world.submit("Do this");
+    world.see("the first card", |view| asks(view, "Never")).await;
+    let late = Act::AnswerProposal { id: world.now().await.proposed.unwrap().id, yes: true };
+    phone.see("the first card", |view| asks(view, "Never")).await;
+    phone.answer_proposal(false);
+    phone.submit("Something else");
+    phone.see("the second card", |view| asks(view, "Always")).await;
+    world.act(late);
+    for device in [&world.desk, &phone] {
+        let view = device.now().await;
+        assert!(view.roster.current().rules.is_empty(), "nobody agreed to {:?}", view.roster.current().rules[0].text);
+        assert!(asks(&view, "Always"), "it's still open");
+    }
+}
+
+#[tokio::test]
+async fn a_late_answer_is_not_for_the_next_question() {
+    let (world, phone) =
+        with_phone("first", asking_twice("(ask Which color? | Blue | Red)", "(ask Delete what? | All | None)")).await;
+    let asks = |view: &View, text: &str| view.can_submit() && view.question.as_ref().is_some_and(|it| it.question.text == text);
+    world.submit("Do this");
+    let card = world.see("the first card", |view| asks(view, "Which color?")).await.home.question.unwrap().id;
+    phone.see("the first card", |view| asks(view, "Which color?")).await;
+    phone.answer_question(None).await.unwrap();
+    phone.submit("Something else");
+    phone.see("the second card", |view| asks(view, "Delete what?")).await;
+    let blue = Some(Picked { options: vec![0], other: None });
+    let late = world.bot().answer_question(card, blue).await;
+    assert_eq!(late.unwrap_err(), "This question is no longer open.");
+    assert!(asks(&world.now().await, "Delete what?"));
+}
+
+/// There's no card for this one, so they type or say it.
+#[tokio::test]
+async fn a_late_typed_yes_deletes_nobody_else() {
+    let (world, phone) = with_phone("first", asking_twice("(delete Waffle)", "(delete Zebra)")).await;
+    let asks = |view: &View, question: &str| view.can_submit() && last(view).ends_with(question);
+    world.submit("Do this");
+    let asked = world.see("the first question", |view| asks(view, "Should I delete Waffle?")).await.asked;
+    type_in(&world, "first", "Yes");
+    let late = Act::Submit { bot: "first".into(), asked };
+    phone.say("No").await;
+    phone.submit("Something else");
+    phone.see("the second question", |view| asks(view, "Should I delete Zebra?")).await;
+    world.act(late);
+    world.see("the bot to hear it", |view| last(view) == "Okay." && view.can_submit()).await;
+    assert_eq!(names(&world.now().await), EVERYONE);
+}
+
+#[tokio::test]
+async fn a_spoken_yes_is_for_what_was_asked_aloud_there() {
+    let (world, phone) =
+        with_phone("first", asking_twice("(rule add Never push to main)", "(rule add Always push to main)")).await;
+    world.call().await;
+    world.tell("Do this for me.").await;
+    world.hears("Add the rule “Never push to main”?").await;
+    world.see("their turn", |view| view.phase == Phase::Listening && view.proposed.is_some()).await;
+    phone.answer_proposal(false);
+    phone.submit("Something else");
+    phone.see("the second card", |view| view.can_submit() && view.proposed.is_some()).await;
+    assert!(!world.pretend.heard().iter().any(|it| it.contains("Always")), "the desk only shows it");
+    world.tell("Yes.").await;
+    world.hears("Okay.").await;
+    assert!(world.now().await.roster.current().rules.is_empty());
 }
 
 #[tokio::test]
@@ -407,10 +492,8 @@ async fn an_approval_and_a_secret_are_answered_once() {
     }
     let secret = secret.unwrap();
     let value = || Some(guccibot_core::vault::Secret::new("not-a-real-one".into()));
-    let (first, second) = tokio::join!(
-        world.bot().answer_secret(secret.bot.clone(), secret.name.clone(), value()),
-        phone.bot().answer_secret(secret.bot.clone(), secret.name.clone(), None),
-    );
+    let (first, second) =
+        tokio::join!(world.bot().answer_secret(secret.id, value()), phone.bot().answer_secret(secret.id, None),);
     assert_eq!((first, second), (Ok(()), Err("This request is no longer open.".into())));
     for device in [&world.desk, &phone] {
         let view = device.see("the bot to hear", |view| view.secret.is_none() && last(view) == "Claude here.").await;

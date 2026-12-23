@@ -7,20 +7,22 @@ use guccibot_core::{
 };
 
 use super::{Answer, Bots, seats::Here};
-use crate::view::Asking;
+use crate::view::{AskId, Asking};
 
 impl Bots {
     /// Shows the card until the user answers or cancels.
-    pub(super) fn ask_question(&self, bot: &str, question: Question) {
+    pub(super) fn ask_question(&self, bot: &str, question: Question) -> AskId {
         log::info!("A bot asks the user a question");
-        self.change().view.question = Some(Asking { bot: bot.into(), question });
+        let id = AskId::fresh();
+        self.change().view.question = Some(Asking { id, bot: bot.into(), question });
         self.save();
+        id
     }
 
     /// Puts the card away. The chat keeps a note of the answer, and the bot hears it once it's quiet. Without a pick it
     /// was cancelled.
     pub(super) fn close_question(&self, asking: &Asking, picked: Option<&Picked>) {
-        let Asking { bot, question } = asking;
+        let Asking { bot, question, .. } = asking;
         let (note, text) = match picked {
             Some(picked) => {
                 let answer = question.answer(picked);
@@ -45,8 +47,8 @@ impl Bots {
 
 impl Here {
     /// Send, with what the user picked, or Cancel on the card.
-    pub(super) fn answer_question(&self, bot: &str, picked: Option<Picked>) -> Result<(), String> {
-        let asking = self.now().view.question.clone().filter(|asking| asking.bot == bot && self.own().current == bot);
+    pub(super) fn answer_question(&self, id: AskId, picked: Option<Picked>) -> Result<(), String> {
+        let asking = self.now().view.question.clone().filter(|asking| asking.id == id);
         let asking = asking.ok_or("This question is no longer open.")?;
         let picked = picked.map(|picked| asking.question.check(picked)).transpose()?;
         self.close_question(&asking, picked.as_ref());

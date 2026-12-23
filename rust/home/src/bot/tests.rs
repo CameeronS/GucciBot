@@ -53,6 +53,7 @@ use guccibot_core::{
     brain::{Kind, lesson},
     connection::T3Connection,
     orders::ThreadRef,
+    question::Picked,
     sign_in,
     speed::Speed,
 };
@@ -607,9 +608,24 @@ impl Device {
     }
 
     fn submit(&self, text: &str) {
-        let bot = self.bot().view().roster.current().id.clone();
-        self.act(Act::Type { bot: bot.clone(), text: text.into() });
-        self.act(Act::Submit { bot });
+        let text = text.to_string();
+        self.bot().run(move |here| {
+            let (bot, asked) = (here.current(), here.draw().asked);
+            here.act(Act::Type { bot: bot.clone(), text });
+            here.act(Act::Submit { bot, asked });
+        });
+    }
+
+    /// Approve or Decline on the card it shows.
+    fn answer_proposal(&self, yes: bool) {
+        self.bot().run(move |here| here.answer_proposal(here.draw().proposed.unwrap().id, yes));
+    }
+
+    /// What they pick on the card it shows, or Cancel.
+    fn answer_question(&self, picked: Option<Picked>) -> impl Future<Output = Result<(), String>> + use<> {
+        let (done, answered) = tokio::sync::oneshot::channel();
+        self.bot().run(move |here| _ = done.send(here.answer_question(here.draw().home.question.unwrap().id, picked)));
+        async { answered.await.unwrap() }
     }
 
     /// Types this and waits until the bot is done with it.
@@ -812,7 +828,7 @@ async fn a_failed_send_keeps_the_draft() {
     assert!(view.can_submit() && view.lines.is_empty());
 
     world.threads.is_failing.store(false, SeqCst);
-    world.act(Act::Submit { bot: "first".into() });
+    world.act(Act::Submit { bot: "first".into(), asked: None });
     let view = world.wait("the answer", |view| view.can_submit() && view.lines.len() == 2).await;
     assert_eq!((texts(&view), &view.problem), (vec!["Are you there?", "Here."], &None));
 }

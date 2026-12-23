@@ -135,10 +135,10 @@ export const revokeDestination = async (bot, id) => {
   if (tauri) return ask("revoke_destination", { bot, id });
   return window.demo.grants = (await vaultGrants(bot)).filter((grant) => grant.id !== id);
 };
-/** Save securely with the value, or Cancel with null, on a bot's card. */
-export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
-/** Send with what the user picked, `{ options, other }`, or Cancel with null, on a bot's question. */
-export const answerQuestion = (bot, picked) => tauri ? tauri.core.invoke("answer_question", { bot, picked }) : Promise.reject("Questions can’t be answered in demos.");
+/** Save securely with the value, or Cancel with null, on the card with this id. */
+export const answerSecret = (id, value) => tauri ? tauri.core.invoke("answer_secret", { id, value }) : Promise.reject("There’s no Vault in demos.");
+/** Send with what the user picked, `{ options, other }`, or Cancel with null, on the question with this id. */
+export const answerQuestion = (id, picked) => tauri ? tauri.core.invoke("answer_question", { id, picked }) : Promise.reject("Questions can’t be answered in demos.");
 /** What each bot may do in Notion, and where. */
 export const notionConnections = async () => tauri ? ask("notion_connections") : window.demo?.notion ?? [];
 export const notionConnect = (bot, mode, token) => tauri ? ask("notion_connect", { bot, mode, token })

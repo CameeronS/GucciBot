@@ -139,7 +139,7 @@ async fn only_the_owner_can_run_a_skill_on_a_team_in_chat_a_round_or_by_itself()
     team(&world).await;
     let card = world.say("Save this workflow as your skill").await.proposed.unwrap();
     assert_eq!(card.question, "Save /morning-report for GucciBot only?");
-    world.act(Act::AnswerProposal { yes: true });
+    world.answer_proposal(true);
     world.wait("saved", |v| last(v).contains("Saved /morning-report")).await;
     world.open();
     world.wait("the next start", View::can_submit).await;
@@ -230,13 +230,13 @@ async fn importing_a_project_skill_runs_only_the_copy_the_user_reviewed() {
     let preview = view.proposed.unwrap().skill.unwrap();
     assert!(preview.contains("Summarize the draft notes.") && preview.contains(&project.display().to_string()));
     assert!(world.bot().round_skills().await.is_empty());
-    world.act(Act::AnswerProposal { yes: false });
+    world.answer_proposal(false);
     world.wait("declined", |v| v.proposed.is_none()).await;
     assert!(world.bot().round_skills().await.is_empty());
 
     import().await.unwrap();
     write(file, "These changes were never approved.");
-    world.act(Act::AnswerProposal { yes: true });
+    world.answer_proposal(true);
     world.wait("saved", |v| last(v).contains("Saved /release-rehearsal")).await;
     world.say("Run the release skill").await;
     let said = world.read("claude.said");

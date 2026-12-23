@@ -62,15 +62,16 @@ async fn no_answer_adds_nothing() {
 async fn the_window_approves_or_declines_it() {
     let world = World::start(proposing).await;
     world.say("From now on, never push to main").await;
-    world.act(Act::AnswerProposal { yes: false });
+    world.answer_proposal(false);
     let view = world.wait("no", |view| view.proposed.is_none()).await;
     assert_eq!(last(&view), "Okay, I'll leave my rules as they are.");
     world.say("Hello").await;
     assert!(world.last_sent().contains("The user said no."));
     assert!(rules_of(&world.view(), "first").is_empty());
 
-    world.say("From now on, never push to main").await;
-    world.act(Act::AnswerProposal { yes: true });
+    let card = world.say("From now on, never push to main").await.proposed.unwrap();
+    let clicked = Act::AnswerProposal { id: card.id, yes: true };
+    world.act(clicked.clone());
     let view = world.wait("the rule", |view| !rules_of(view, "first").is_empty() && view.can_submit()).await;
     assert_eq!(rules_of(&view, "first")[0].added_by, Author::Bot("GucciBot".into()));
     world
@@ -79,7 +80,7 @@ async fn the_window_approves_or_declines_it() {
         })
         .await;
     // Nothing is waiting for an answer, so another click does nothing.
-    world.act(Act::AnswerProposal { yes: true });
+    world.act(clicked);
     assert_eq!(rules_of(&world.say("Hello").await, "first").len(), 1);
 }
 

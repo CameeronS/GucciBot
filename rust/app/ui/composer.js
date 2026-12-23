@@ -17,7 +17,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
-  const [isHeld, hold] = useState(false), place = usePlace(), typed = useRef(false);
+  const [isHeld, hold] = useState(false), asked = useRef(), place = usePlace(), typed = useRef(false);
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
@@ -31,8 +31,12 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     }
     act(what, { bot: bot.id, ...more });
   };
-  const send = () => away ? hold(true) : after("submit");
-  const steer = (id) => after("steer", { id });
+  // What the bot asked them by then goes along, so that their words can't answer something else that it asks meanwhile.
+  const send = () => {
+    asked.current = view.asked;
+    return away ? hold(true) : after("submit", { asked: view.asked });
+  };
+  const steer = (id) => after("steer", { id, asked: view.asked });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
@@ -79,7 +83,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
     if (!isBack) return;
-    if (isHeld) after("submit");
+    if (isHeld) after("submit", { asked: asked.current });
     else if (typed.current) type(text);
     hold(false);
   }, [isBack]);

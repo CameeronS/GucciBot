@@ -1912,6 +1912,18 @@ test("a message that waited goes out once a home that started again can take it"
   assert.deepEqual(acts(it), [["type", { bot: potato, text: "Are you back yet?" }], ["submit", { bot: potato }]], "nothing goes out before that");
 });
 
+test("an answer names its card, and a message what the bot asked when it was sent", { skip }, async () => {
+  const it = await visit([
+    { view: { proposed: { id: "rule", bot: potato, question: "Add the rule?" } } }, { wait: 700 }, "Approve",
+    { view: { proposed: null, question: { id: "topping", bot: potato, text: "Which topping?", options: ["Cheese", "Ham"], several: false } } }, { wait: 700 }, "Ham", "Send",
+    { view: { question: null, secret: { id: "token", bot: potato, name: "TOKEN", why: "to deploy" } } }, { wait: 700 }, "Cancel",
+    { view: { secret: null, asked: "first" } }, { standing: away }, { write: "Yes" }, "Send Message", { view: { asked: "second" } },
+    { standing: { is: "connected", route: "local" } }, { wait: 100 }], { page: null, homes: "elsewhere" });
+  assert.deepEqual(acts(it), [["answerProposal", { id: "rule", yes: true }], ["type", { bot: potato, text: "Yes" }], ["submit", { bot: potato, asked: "first" }]]);
+  assert.deepEqual(it.calls.filter(({ ask }) => /^answer_/.test(ask)),
+    [{ ask: "answer_question", id: "topping", picked: { options: [1], other: null } }, { ask: "answer_secret", id: "token", value: null }]);
+});
+
 test("a home that refuses says why and what to do", { skip }, async () => {
   const why = "This device was removed there. Get a new code to join it again.";
   const removed = await visit([{ see: why }, "Join again…", { read: "devices" }], { page: null, homes: "elsewhere", standing: { is: "refused", why, fix: "join" } });

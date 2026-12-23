@@ -34,7 +34,10 @@ This page is what the parts agree on. Change it in the same pull request as the 
 - A bot has one conversation and at most one turn at a time, whoever started it. Two devices with the same chat open see
   the same lines grow. A message from the second one waits its turn, like any message sent during a reply.
 - Two devices can talk to two bots at once.
-- A question, approval or secret is answered once. The first answer wins, and the card goes away on every device.
+- A question, approval or secret is answered once. The first answer wins, and the card goes away on every device. Each has
+  an `id` that's never used again, and the answer names it. So an answer that comes late never counts for what the bot asks
+  next. Typed words can answer what the bot asked when they were sent (`asked` in the view, in `submit` and in `steer`).
+  Spoken words can answer what was last asked aloud on that device, or what it showed when the user began to talk.
 - A bot's news is seen once any device shows its chat while the user looks at it.
 - A reply is only spoken on the device it was asked from. News is spoken in the calls with its bot.
 - What a bot has yet to hear, such as the user's answer on a card, reaches it once, however many devices have its chat
@@ -284,7 +287,7 @@ What the device says, in `with`:
 
 | Word | Meaning |
 | --- | --- |
-| `{ "began": { "take": 1, "to": "talk" } }` | The microphone is open for this: `talk`, `dictation` or `call`. The device counts its takes, and later words name theirs |
+| `{ "began": { "take": 1, "to": "talk", "asked": null } }` | The microphone is open for this: `talk`, `dictation` or `call`. The device counts its takes, and later words name theirs. `asked` is the id of what the bot asked by then, as far as the device knows |
 | `{ "muted": 2 }`, `{ "unmuted": 3 }` | The call goes on under this number |
 | `"hungUp"`, `"cutIn"` | The user hung up, or pressed the key in a call so that the bot stops |
 | `{ "listening": 1 }` | The microphone of a call works |
@@ -304,7 +307,7 @@ What the home says:
 | `{ "say": { "words": "…", "voice": "Harper", "speed": 1.0, "manner": "usual", "after": 7 } }` | Say this next. `manner` can be `private` (not with ElevenLabs), `name` or `sample` |
 | `"stopTalking"` | Go quiet, and forget the rest |
 | `{ "stopListening": 1 }` | The home can't use this take, or no longer |
-| `{ "now": { "stage": "speaking", "isAsked": false, "pause": "normal" } }` | What the turns in a call depend on |
+| `{ "now": { "stage": "speaking", "isAsked": false, "asked": null, "pause": "normal" } }` | What the turns in a call depend on, and the id of what the bot asks |
 
 - **`after`** is how many messages of the device the home had heard when it said this. The device skips a sentence from
   before the user last cut in, and still counts it in `spoken`.

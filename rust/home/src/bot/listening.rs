@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     speech::{Above, FromDevice, Manner, Moment, Order, QUIET_CALL, Report, Sentence, Stage, Take, Use},
-    view::Phase,
+    view::{AskId, Phase},
 };
 
 /// A call that goes on, with the microphone or without it.
@@ -26,6 +26,12 @@ pub(super) enum Call {
     Open(Take),
     /// With what ends the call when nobody comes back to it.
     Muted(Take, AbortHandle),
+}
+
+/// A device elsewhere opened its microphone, and this is what its screen asked then.
+struct Begun {
+    take: Take,
+    asked: Option<AskId>,
 }
 
 /// A device's seat, as its sound knows it. It doesn't keep the seat.
@@ -88,9 +94,15 @@ impl Here {
             Phase::Loading(_) | Phase::Opening => Stage::Away,
             _ => Stage::Other,
         };
-        let own = self.own();
-        let is_asked = self.now().is_asked(&own.current);
-        Moment { stage, is_asked, is_hearing: own.is_hearing_speech, is_late: false, pause: own.likes.pause }
+        let (state, own) = (self.now(), self.own());
+        Moment {
+            stage,
+            is_asked: state.is_asked(&own.current),
+            asked: state.open_ask(&own.current),
+            is_hearing: own.is_hearing_speech,
+            is_late: false,
+            pause: own.likes.pause,
+        }
     }
 
     /// The device's sound has something to tell. Nobody waits any more for words from an earlier take.
@@ -138,7 +150,7 @@ impl Here {
                 let is_hearing = self.own().is_hearing_speech;
                 if is_hearing || !words.is_empty() && self.listen_to_them() {
                     self.change_own().is_hearing_speech = false;
-                    if words.is_empty() { self.settle() } else { self.reply(Message::spoken(words)) }
+                    if words.is_empty() { self.settle() } else { self.reply(self.spoken(words)) }
                 }
             }
             Report::Aside(take, words) if is_call(take) => {
@@ -156,12 +168,12 @@ impl Here {
     /// A device elsewhere tells what its user did there. It opened its own microphone, and closes it when it's of no use.
     pub(super) fn came(&self, word: FromDevice) {
         let take = match word {
-            FromDevice::Began { take, to } => {
+            FromDevice::Began { take, to, asked } => {
                 match to {
-                    Use::Talk if self.own().call.is_none() => self.record(Some(take)),
+                    Use::Talk if self.own().call.is_none() => self.record(Some(Begun { take, asked })),
                     Use::Talk => {}
                     Use::Dictation => self.dictate(Some(take)),
-                    Use::Call => self.go_hands_free(true, Some(take)),
+                    Use::Call => self.go_hands_free(true, Some(Begun { take, asked })),
                 }
                 take
             }
@@ -185,6 +197,21 @@ impl Here {
         if !is_wanted {
             self.order(Order::StopListening(take));
         }
+    }
+
+    /// What the user said, which can answer what they were asked here.
+    fn spoken(&self, words: String) -> Message {
+        Message::spoken(words, self.own().asked)
+    }
+
+    /// They begin to talk, with this on the screen. Returns the take, when it has one already.
+    fn begins(&self, begun: Option<Begun>) -> Option<Take> {
+        let asked = match &begun {
+            Some(begun) => begun.asked,
+            None => self.now().open_ask(&self.current()),
+        };
+        self.seat.change_own().asked = asked;
+        begun.map(|begun| begun.take)
     }
 
     fn next_take(&self) -> Take {
@@ -231,7 +258,7 @@ impl Here {
         }
         match result {
             Ok(words) if words.is_empty() => self.settle(),
-            Ok(words) => self.reply(Message::spoken(words)),
+            Ok(words) => self.reply(self.spoken(words)),
             Err(error) => self.fail(error),
         }
     }
@@ -264,7 +291,7 @@ impl Here {
         self.record(None);
     }
 
-    fn record(&self, begun: Option<Take>) {
+    fn record(&self, begun: Option<Begun>) {
         let (phase, is_call) = (self.phase(), self.own().call.is_some());
         let is_recording = phase == Phase::Listening && !is_call;
         if !phase.is_open() || phase.is_dictating() || is_recording {
@@ -285,7 +312,8 @@ impl Here {
         self.does(Doing::Recording);
         self.change_own().problem = None;
         self.get_ready();
-        self.listen(Use::Talk, begun);
+        let take = self.begins(begun);
+        self.listen(Use::Talk, take);
     }
 
     /// The key was let go. After two taps the recording goes on until the next one.
@@ -453,7 +481,7 @@ impl Here {
         self.go_hands_free(on, None);
     }
 
-    fn go_hands_free(&self, on: bool, begun: Option<Take>) {
+    fn go_hands_free(&self, on: bool, begun: Option<Begun>) {
         if self.phase().is_dictating() || !self.now().is_up() || on == self.own().is_hands_free {
             return;
         }
@@ -472,7 +500,8 @@ impl Here {
             if is_listening {
                 self.interrupt();
             }
-            self.listen(Use::Call, begun);
+            let take = self.begins(begun);
+            self.listen(Use::Call, take);
         } else {
             self.leave_call();
             if is_listening {

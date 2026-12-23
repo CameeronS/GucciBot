@@ -262,7 +262,7 @@ impl Here {
             }
         }
         let asking: Vec<_> = self.now().chats.keys().cloned().collect();
-        asking.iter().for_each(|bot| self.set_asked(bot, None));
+        asking.iter().for_each(|bot| _ = self.set_asked(bot, None));
         for here in self.seats() {
             here.interrupt();
             here.leave_call();

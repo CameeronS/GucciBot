@@ -9,7 +9,8 @@ use guccibot_core::{
 use tokio::{sync::mpsc, task::AbortHandle};
 
 use super::{
-    Asked, Bots, State, Work,
+    Bots, State, Work,
+    answering::Ask,
     history::Pages,
     seats::{Here, Sitting},
 };
@@ -35,7 +36,7 @@ pub(super) struct Chat {
     pub can_steer: bool,
     pub provider_question: Option<ProviderQuestion>,
     /// What the bot has asked the user to say yes to, and the card for it if there's one.
-    pub asked: Option<Asked>,
+    pub asked: Option<Ask>,
     pub proposed: Option<Proposed>,
     pub waiting_for_answer: Option<AbortHandle>,
     pub queue: Queue,
@@ -83,6 +84,13 @@ impl Chat {
     /// Nobody looks at it any more. What waits in its queue stays.
     pub fn close(&mut self) {
         *self = Self { queue: mem::take(&mut self.queue), has_retried: self.has_retried, ..Self::default() };
+    }
+
+    /// The user answered, or doesn't have to any more.
+    pub fn stop_waiting(&mut self) {
+        if let Some(waiting) = self.waiting_for_answer.take() {
+            waiting.abort();
+        }
     }
 
     pub fn is_typing(&self) -> bool {
@@ -169,6 +177,7 @@ impl State {
         let bot = &view.home.roster.current().id;
         view.provider_question = self.card_for(bot, |chat| chat.provider_question.as_ref());
         view.proposed = self.card_for(bot, |chat| chat.proposed.as_ref());
+        view.asked = self.open_ask(bot);
         let Some(chat) = self.chats.get(bot) else { return };
         view.lines = chat.lines.clone().unwrap_or_default();
         (view.current_step, view.can_steer) = (chat.step, chat.can_steer);

@@ -244,9 +244,23 @@ fn is_any<S: Serializer>(count: &usize, to: S) -> Result<S::Ok, S::Error> {
     (*count > 0).serialize(to)
 }
 
+/// Tells one thing that a bot asks the user from everything else that was ever asked, also from the same thing asked again. An
+/// answer says which one it's for. So one that comes late, after another device answered, can't count for what came next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AskId(uuid::Uuid);
+
+impl AskId {
+    /// One that nothing had before.
+    pub fn fresh() -> Self {
+        Self(uuid::Uuid::new_v4())
+    }
+}
+
 /// A rule or skill waiting for the user’s approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Proposed {
+    pub id: AskId,
     pub bot: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
@@ -256,6 +270,7 @@ pub struct Proposed {
 /// A secret a bot asked for, while its card waits for the user to type it. The value never comes here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SecretAsked {
+    pub id: AskId,
     pub bot: String,
     pub name: SecretName,
     pub why: String,
@@ -274,6 +289,9 @@ pub struct ProviderQuestion {
 /// The question a bot asked, while its card waits for the user's answer. It's kept over a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asking {
+    /// Older versions saved none.
+    #[serde(default = "AskId::fresh")]
+    pub id: AskId,
     pub bot: String,
     #[serde(flatten)]
     pub question: Question,
@@ -647,6 +665,8 @@ pub struct View {
     pub app_icon: AppIcon,
     pub provider_question: Option<ProviderQuestion>,
     pub proposed: Option<Proposed>,
+    /// What the current bot asks that the user's next words can answer, on a card or only in the chat.
+    pub asked: Option<AskId>,
 }
 
 impl Deref for View {
@@ -799,6 +819,7 @@ impl View {
             app_icon: AppIcon::default(),
             provider_question: None,
             proposed: None,
+            asked: None,
         }
     }
 
@@ -1016,7 +1037,7 @@ impl Serialize for View {
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 54 } else { 51 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -1070,6 +1091,7 @@ impl Serialize for View {
         #[cfg(feature = "direct")]
         view.serialize_field("mail", &self.mail)?;
         view.serialize_field("alerts", &self.alerts)?;
+        view.serialize_field("asked", &self.asked)?;
         view.serialize_field("proposed", &self.proposed)?;
         view.serialize_field("secret", &self.secret)?;
         view.serialize_field("providerQuestion", &self.provider_question)?;
@@ -1132,10 +1154,13 @@ pub enum Act {
     },
     Submit {
         bot: String,
+        /// What the bot asked when the user sent this, if anything. Their words can't answer something else.
+        asked: Option<AskId>,
     },
     Steer {
         bot: String,
         id: Option<String>,
+        asked: Option<AskId>,
     },
     EditQueued {
         id: String,
@@ -1263,8 +1288,9 @@ pub enum Act {
         rules: Vec<String>,
         to: Vec<String>,
     },
-    /// Approve or Decline for the change to its rules a bot proposed.
+    /// Approve or Decline on the card with this id, for a rule or skill that a bot proposed.
     AnswerProposal {
+        id: AskId,
         yes: bool,
     },
     UseOriginalIcon,
@@ -1521,7 +1547,11 @@ mod tests {
             read(json!({"do":"copyRules", "id":"max", "rules":["r1", "r2"], "to":["w"]})),
             Act::CopyRules { id: "max".into(), rules: vec!["r1".into(), "r2".into()], to: vec!["w".into()] }
         );
-        assert_eq!(read(json!({"do":"answerProposal", "yes":true})), Act::AnswerProposal { yes: true });
+        let asked = AskId::fresh();
+        assert_eq!(read(json!({"do":"answerProposal", "id":asked, "yes":true})), Act::AnswerProposal { id: asked, yes: true });
+        assert_eq!(read(json!({"do":"submit", "bot":"max"})), Act::Submit { bot: "max".into(), asked: None });
+        let sent = json!({"do":"submit", "bot":"max", "asked":asked});
+        assert_eq!(read(sent), Act::Submit { bot: "max".into(), asked: Some(asked) });
 
         let mut view = three().3;
         let added_by = guccibot_core::rules::Author::Bot("Potato".into());
@@ -1536,14 +1566,15 @@ mod tests {
         };
         let asks = Rule { id: "r2".into(), text: "Ask before releasing".into(), is_on: true, ..rule.clone() };
         view.roster.current_mut().rules = vec![rule, asks];
-        view.proposed = Some(Proposed { skill: None, bot: view.roster.current().id.clone(), question: "Should I?".into() });
+        view.proposed =
+            Some(Proposed { id: asked, skill: None, bot: view.roster.current().id.clone(), question: "Should I?".into() });
         let shown = json!(view);
         let expected = json!([{"id": "r1", "text": "Never push to main", "isOn": false,
             "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "remember"},
             {"id": "r2", "text": "Ask before releasing", "isOn": true,
             "addedBy": {"type": "bot", "name": "Potato"}, "addedAt": 5, "kind": "askFirst"}]);
         assert_eq!((&shown["bots"][0]["rules"], &shown["bots"][1]["rules"]), (&expected, &json!([])));
-        assert_eq!(shown["proposed"]["question"], "Should I?");
+        assert_eq!((&shown["proposed"]["question"], &shown["proposed"]["id"]), (&json!("Should I?"), &json!(asked)));
     }
 
     #[cfg(feature = "direct")]
@@ -1693,7 +1724,7 @@ mod tests {
         view.activity.insert(max, Activity::Typing);
         assert_eq!(activity(&view)[0], "typing");
         view.phase = Phase::Speaking;
-        view.proposed = Some(Proposed { skill: None, bot: chef, question: "Add the rule?".into() });
+        view.proposed = Some(Proposed { id: AskId::fresh(), skill: None, bot: chef, question: "Add the rule?".into() });
         assert_eq!(activity(&view), [json!("speaking"), json!("waiting"), Value::Null]);
 
         view.phase = Phase::Listening;
@@ -1782,8 +1813,12 @@ mod tests {
     fn waiting_lists_bots_with_pending_prompts() {
         let (max, chef, _, mut view) = three();
         assert_eq!(json!(view)["waiting"], json!([]));
-        view.secret =
-            Some(SecretAsked { bot: chef.clone(), name: SecretName::parse("API_KEY").unwrap(), why: "Needed for round".into() });
+        view.secret = Some(SecretAsked {
+            id: AskId::fresh(),
+            bot: chef.clone(),
+            name: SecretName::parse("API_KEY").unwrap(),
+            why: "Needed for round".into(),
+        });
         assert_eq!(json!(view)["waiting"], json!([chef]));
         view.activity.insert(max.clone(), Activity::Waiting);
         assert_eq!(json!(view)["waiting"], json!([max, chef]));

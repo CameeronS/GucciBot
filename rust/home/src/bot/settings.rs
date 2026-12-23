@@ -297,17 +297,23 @@ mod tests {
 
     #[test]
     fn an_open_question_survives_a_restart_and_a_broken_one_is_left_out() {
+        use crate::view::AskId;
         use guccibot_core::question::Question;
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
         assert_eq!(Settings::load(&file).question, None);
         let question = Question::parse("several: Which toppings? | Cheese | Ham").unwrap();
-        let asking = Asking { bot: "first".into(), question };
+        let asking = Asking { id: AskId::fresh(), bot: "first".into(), question: question.clone() };
         Settings { question: Some(asking.clone()), ..Settings::default() }.save(&file).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        let shape = serde_json::json!({"bot": "first", "text": "Which toppings?", "options": ["Cheese", "Ham"], "several": true});
+        let shape = serde_json::json!({"id": asking.id, "bot": "first", "text": "Which toppings?", "options": ["Cheese", "Ham"], "several": true});
         assert_eq!(saved["question"], shape);
-        assert_eq!(Settings::load(&file).question, Some(asking));
+        assert_eq!(Settings::load(&file).question, Some(asking.clone()));
+        // Older versions saved no id.
+        let mut older = saved.clone();
+        older["question"].as_object_mut().unwrap().remove("id");
+        fs::write(&file, older.to_string()).unwrap();
+        assert_eq!(Settings::load(&file).question.map(|it| it.question), Some(question));
         fs::write(&file, r#"{"question": {"bot": "first"}, "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.question, saved.speaks_up), (None, Some(false)));

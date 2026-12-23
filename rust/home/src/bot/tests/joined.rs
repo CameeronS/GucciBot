@@ -1276,7 +1276,7 @@ fn says_these_words() {
         (ToDevice::StopTalking, json!("stopTalking")),
         (
             ToDevice::Now(Moment { stage: Stage::Thinking, ..Default::default() }),
-            json!({"now": {"stage": "thinking", "isAsked": false, "pause": "normal"}}),
+            json!({"now": {"stage": "thinking", "isAsked": false, "asked": null, "pause": "normal"}}),
         ),
     ];
     for (word, expected) in to_device {
@@ -1285,7 +1285,7 @@ fn says_these_words() {
     }
     let spoken = Spoken { got: 3, made: 2, heard: 1, is_talking: true };
     let from_device = [
-        (FromDevice::Began { take: 1, to: Use::Talk }, json!({"began": {"take": 1, "to": "talk"}})),
+        (FromDevice::Began { take: 1, to: Use::Talk, asked: None }, json!({"began": {"take": 1, "to": "talk", "asked": null}})),
         (FromDevice::Muted(2), json!({"muted": 2})),
         (FromDevice::Unmuted(3), json!({"unmuted": 3})),
         (FromDevice::HungUp, json!("hungUp")),

@@ -44,7 +44,7 @@ impl Device {
     async fn pick_blue(&self) {
         self.say("Ask me").await;
         self.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
-        self.bot().answer_question("first".into(), blue()).await.unwrap();
+        self.answer_question(blue()).await.unwrap();
     }
 }
 
@@ -149,7 +149,7 @@ async fn an_answer_that_did_not_arrive_while_its_chat_was_closed_is_sent_when_it
     let world = kitchen(&[], replied).await;
     world.say("Ask me").await;
     world.threads.is_slow.store(true, SeqCst);
-    world.bot().answer_question("first".into(), blue()).await.unwrap();
+    world.answer_question(blue()).await.unwrap();
     world.wait("thinking", |view| view.phase == Phase::Thinking).await;
     world.act(switch("z"));
     world.wait("Zebra", |view| name(view) == "Zebra").await;
@@ -170,7 +170,7 @@ async fn an_answer_is_not_lost_when_they_leave_right_after_it() {
     let world = kitchen(&[], replied).await;
     world.say("Ask me").await;
     world.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
-    let answered = world.bot().answer_question("first".into(), blue());
+    let answered = world.answer_question(blue());
     world.act(switch("z"));
     answered.await.unwrap();
     world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
@@ -204,7 +204,7 @@ async fn an_answer_that_fails_does_not_take_the_next_one_with_it() {
     world.until("Waffle's turn", || !world.sent_to("w").is_empty()).await;
     world.say("Ask me").await;
     world.threads.is_slow.store(true, SeqCst);
-    world.bot().answer_question("first".into(), blue()).await.unwrap();
+    world.answer_question(blue()).await.unwrap();
     world.wait("thinking", |view| view.phase == Phase::Thinking).await;
     world.answer(asking_both(done("Blue it is."), done("Eggs.")));
     // Time enough for Waffle's answer to get in line.
@@ -233,7 +233,7 @@ async fn an_answer_does_not_wait_for_what_its_bot_does_for_another_one() {
     world.say("Ask Zebra").await;
     world.until("Zebra's work", || world.sent_to("z").len() == 2).await;
     world.go_to("z").await;
-    world.bot().answer_question("z".into(), blue()).await.unwrap();
+    world.answer_question(blue()).await.unwrap();
     world.wait("the reply", |view| view.can_submit() && last(view) == "Blue it is.").await;
     assert_eq!(world.sent_to("z").iter().filter(|message| message.starts_with(ANSWER)).count(), 1);
 }
@@ -247,7 +247,7 @@ async fn an_answer_in_a_new_conversation_does_not_wait_for_one_in_the_old() {
     world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
     world.say("Ask me").await;
     world.wait("the card", |view| view.question.is_some()).await;
-    world.bot().answer_question("first".into(), blue()).await.unwrap();
+    world.answer_question(blue()).await.unwrap();
     let is_new = |(thread, message): &(String, String)| thread != "main" && message.starts_with(ANSWER);
     world.until("the next answer", || world.threads.sent.lock().unwrap().iter().any(is_new)).await;
     assert_eq!(world.answers(), 1);

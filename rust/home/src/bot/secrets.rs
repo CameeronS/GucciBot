@@ -26,7 +26,7 @@ use super::permissions::Policy;
 use super::{Answer, Bots};
 #[cfg(feature = "direct")]
 use crate::vault::BotVault;
-use crate::view::SecretAsked;
+use crate::view::{AskId, SecretAsked};
 
 pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 
@@ -57,7 +57,7 @@ impl Bots {
     /// Shows the bot's card where the user types the secret, click and type only.
     pub(super) fn ask_for_secret(&self, bot: &str, name: SecretName, why: String) {
         log::info!("A bot asks for the secret {name}");
-        self.change().view.secret = Some(SecretAsked { bot: bot.into(), name, why });
+        self.change().view.secret = Some(SecretAsked { id: AskId::fresh(), bot: bot.into(), name, why });
     }
 
     /// Shows the bot's secret card and notifies `reply` when the user saves or cancels.
@@ -86,28 +86,26 @@ impl Bots {
 
     /// Save securely, with the value, or Cancel on the card. The value goes straight to the system's store, and the
     /// bot only hears whether it's there.
-    pub(super) fn answer_secret(
-        self: &Rc<Self>, bot: &str, name: &SecretName, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>,
-    ) {
-        let is_open = self.now().view.secret.as_ref().is_some_and(|asked| asked.bot == bot && asked.name == *name);
+    pub(super) fn answer_secret(self: &Rc<Self>, id: AskId, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>) {
+        let asked = self.now().view.secret.clone().filter(|asked| asked.id == id && !self.now().is_saving_secret);
         // Another device may have answered just now.
-        if !is_open || self.now().is_saving_secret {
+        let Some(SecretAsked { bot, name, .. }) = asked else {
             _ = done.send(Err("This request is no longer open.".into()));
             return;
-        }
+        };
         let Some(value) = value else {
             log::info!("The user didn't give the secret {name}");
             #[cfg(feature = "direct")]
-            let had_waiters = resolve_secret_waiters(bot, name, SecretRequestOutcome::Declined);
+            let had_waiters = resolve_secret_waiters(&bot, &name, SecretRequestOutcome::Declined);
             #[cfg(not(feature = "direct"))]
             let had_waiters = false;
-            self.close_secret(bot, format!("The user cancelled, so {name} wasn't saved."), !had_waiters);
+            self.close_secret(&bot, format!("The user cancelled, so {name} wasn't saved."), !had_waiters);
             _ = done.send(Ok(()));
             return;
         };
         self.change().is_saving_secret = true;
-        let is_private = !self.now().view.roster.group_of(bot).is_some_and(|group| group.is_team);
-        let (this, vault, bot, name) = (self.clone(), self.setup.vault.clone(), bot.to_string(), name.clone());
+        let is_private = !self.now().view.roster.group_of(&bot).is_some_and(|group| group.is_team);
+        let (this, vault) = (self.clone(), self.setup.vault.clone());
         self.spawn(async move {
             let saving = name.clone();
             let bot_for_vault = bot.clone();

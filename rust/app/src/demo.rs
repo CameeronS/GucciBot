@@ -9,7 +9,7 @@ use guccibot_core::{
 };
 use serde::Serialize;
 
-use crate::view::{Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
+use crate::view::{AskId, Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 #[cfg(feature = "direct")]
 use crate::{
     mail::{Access, Appointment, Both, Heading, Service},
@@ -261,7 +261,8 @@ pub fn shots() -> Vec<Shot> {
         let question = "Add the rule “Run the tests before every commit”?";
         let lines = vec![line(true, "From now on, always run the tests before you commit."), line(false, question)];
         let mut view = potato(rules(), lines);
-        view.proposed = Some(Proposed { skill: None, bot: view.roster.current().id.clone(), question: question.into() });
+        view.proposed =
+            Some(Proposed { id: AskId::fresh(), skill: None, bot: view.roster.current().id.clone(), question: question.into() });
         view
     };
 
@@ -343,6 +344,7 @@ pub fn shots() -> Vec<Shot> {
     let mut skills = demo(Phase::Ready, vec![line(true, "Save this workflow as your skill.")], "Scout", &["Editor"]);
     shot("skills", "main", (800, 700), true, Some("profile"), skills.clone());
     skills.proposed = Some(Proposed {
+        id: AskId::fresh(),
         bot: skills.roster.current().id.clone(),
         question: "Save /morning-report for Scout only?".into(),
         skill: Some("Review overnight test failures.\nList each failed test and the most recent passing build.".into()),
@@ -404,7 +406,7 @@ pub fn shots() -> Vec<Shot> {
         ];
         let mut view = potato(rules(), lines);
         let (bot, name) = (view.roster.current().id.clone(), guccibot_core::vault::SecretName::parse("GITHUB_TOKEN").unwrap());
-        view.secret = Some(SecretAsked { bot, name, why: "To open the pull request on GitHub.".into() });
+        view.secret = Some(SecretAsked { id: AskId::fresh(), bot, name, why: "To open the pull request on GitHub.".into() });
         view
     };
     shot("secret", "main", USUAL, true, None, secret());
@@ -414,7 +416,7 @@ pub fn shots() -> Vec<Shot> {
     let asking = |text: &str, lines| {
         let mut view = potato(rules(), lines);
         let bot = view.roster.current().id.clone();
-        view.question = Some(Asking { bot, question: Question::parse(text).unwrap() });
+        view.question = Some(Asking { id: AskId::fresh(), bot, question: Question::parse(text).unwrap() });
         view
     };
     shot(

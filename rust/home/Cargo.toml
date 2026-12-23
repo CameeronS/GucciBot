@@ -36,7 +36,7 @@ tokio = { version = "1.54.2", features = ["rt", "net", "io-util", "macros", "tim
 unicode-properties = "0.1.5"
 unicode-segmentation = "1.14.0"
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

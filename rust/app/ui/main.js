@@ -240,13 +240,13 @@ function Main({ view: told, open }) {
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
           ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
           ${view.notion?.bot === bot.id && html`<${Notion} key=${view.notion.id} request=${view.notion} />`}
-          ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
-          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
+          ${view.proposed?.bot === bot.id && html`<${Proposal} key=${view.proposed.id} proposed=${view.proposed} bot=${bot} />`}
+          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.id} asked=${view.secret} bot=${bot} />`}
           ${view.providerQuestion?.bot === bot.id && html`<${QuestionCard} key=${view.providerQuestion.request} heading=${`${bot.name} asks in T3 Code`}
               question=${view.providerQuestion} onAnswer=${(picked) => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
               onCancel=${() => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
-          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
-              question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
+          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${view.question.id} heading=${`${bot.name} asks`}
+              question=${view.question} onAnswer=${(picked) => answerQuestion(view.question.id, picked)} onCancel=${() => answerQuestion(view.question.id, null)} />`}
           </fieldset>
           ${isChoosing ? null
             : signIn?.is === "signingIn" ? html`<div class="signing-in">

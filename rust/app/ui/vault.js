@@ -23,7 +23,7 @@ export function SecretCard({ asked, bot }) {
     setBusy(true);
     setError("");
     try {
-      await answerSecret(bot.id, asked.name, value);
+      await answerSecret(asked.id, value);
     } catch (reason) {
       setError(problem(reason));
       setBusy(false);

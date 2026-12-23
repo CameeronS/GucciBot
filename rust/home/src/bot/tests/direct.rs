@@ -659,7 +659,7 @@ async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
         world.submit("What else?");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert_eq!(
@@ -688,7 +688,7 @@ async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty() && !view.can_steer).await;
         let asked = view.agents.approvals[0].clone();
         world.act(Act::Type { bot: "first".into(), text: "What else?".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
         let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         assert_eq!(view.draft.queued[0].text, "What else?");
         assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
@@ -1321,7 +1321,7 @@ async fn queued_and_steered_skills_reach_the_bot_too() {
         world.submit("/check later");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "/check Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert!(
@@ -1555,7 +1555,7 @@ async fn a_saved_skill_asks_in_chat_and_when_its_hourly_round_comes_due() {
     let card = world.say("Save that rehearsal").await.proposed.unwrap();
     assert_eq!(card.skill.as_deref(), Some("Report the rehearsal result. Then ship the release."));
     assert!(world.bot().round_skills().await.is_empty());
-    world.act(Act::AnswerProposal { yes: true });
+    world.answer_proposal(true);
     world.wait("saved", |v| last(v).contains("Saved /rehearsal")).await;
 
     world.submit("/rehearsal");
@@ -1925,7 +1925,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
     let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.home.secret.unwrap();
     assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
     let value = guccibot_core::vault::Secret::new(FAKE.into());
-    world.bot().answer_secret(asked.bot, asked.name, Some(value)).await.unwrap();
+    world.bot().answer_secret(asked.id, Some(value)).await.unwrap();
     let view =
         world.wait("the bot to hear", |view| view.secret.is_none() && view.can_submit() && last(view) == "Claude here.").await;
     assert!(texts(&view).contains(&"Saved TOKEN securely."), "{:?}", texts(&view));

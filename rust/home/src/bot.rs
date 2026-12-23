@@ -74,7 +74,7 @@ use guccibot_core::{
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
-    vault::{Secret, SecretName},
+    vault::Secret,
     voices,
     watcher::{News, Watcher},
 };
@@ -90,7 +90,7 @@ use uuid::Uuid;
 
 pub(crate) use self::settings::write_whole;
 use self::{
-    answering::Asked,
+    answering::{Ask, Asked},
     bots::tidy,
     chat::{Chat, Turn},
     ordering::Undelivered,
@@ -109,7 +109,7 @@ use crate::speech::mouth;
 use crate::{
     elsewhere,
     speech::{Manner, Order},
-    view::{Act, Alerts, Attention, Line, Model, Phase, Picture, Shared, View},
+    view::{Act, Alerts, AskId, Asking, Attention, Line, Model, Phase, Picture, Shared, View},
 };
 
 const DEFAULT_VOICE: &str = "Harper";
@@ -505,21 +505,21 @@ impl Seat {
         self.run(move |here| here.connect_gmail(client));
     }
 
-    /// Save securely, with the value, or Cancel on a bot's card for a secret. Says why when it couldn't be saved.
+    /// Save securely, with the value, or Cancel on this card for a secret. Says why when it couldn't be saved.
     pub fn answer_secret(
-        &self, bot: String, name: SecretName, value: Option<Secret>,
+        &self, id: AskId, value: Option<Secret>,
     ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let (done, answered) = oneshot::channel();
-        self.run(move |here| here.answer_secret(&bot, &name, value, done));
+        self.run(move |here| here.answer_secret(id, value, done));
         async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
-    /// Send, with what the user picked, or Cancel on a bot's card for a question. Says why when it wasn't taken.
+    /// Send, with what the user picked, or Cancel on this card for a question. Says why when it wasn't taken.
     pub fn answer_question(
-        &self, bot: String, picked: Option<Picked>,
+        &self, id: AskId, picked: Option<Picked>,
     ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let (done, answered) = oneshot::channel();
-        self.run(move |here| _ = done.send(here.answer_question(&bot, picked)));
+        self.run(move |here| _ = done.send(here.answer_question(id, picked)));
         async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
     }
 
@@ -700,14 +700,23 @@ impl State {
         }
     }
 
-    /// Whether this bot has a question open, so the user's next words to it are its answer.
+    /// The question this bot has open, for the user to answer on its card or in words.
+    fn question_of(&self, bot: &str) -> Option<&Asking> {
+        self.view.question.as_ref().filter(|asking| asking.bot == bot)
+    }
+
     fn is_asking(&self, bot: &str) -> bool {
-        self.view.question.as_ref().is_some_and(|asking| asking.bot == bot)
+        self.question_of(bot).is_some()
     }
 
     /// What this bot wants the user to say yes to.
-    fn asked_of(&self, bot: &str) -> Option<&Asked> {
+    fn asked_of(&self, bot: &str) -> Option<&Ask> {
         self.chats.get(bot)?.asked.as_ref()
+    }
+
+    /// What the user's next words to this bot can answer.
+    fn open_ask(&self, bot: &str) -> Option<AskId> {
+        self.question_of(bot).map(|asking| asking.id).or_else(|| self.asked_of(bot).map(|ask| ask.id))
     }
 
     fn is_asked(&self, bot: &str) -> bool {
@@ -1471,16 +1480,16 @@ impl Here {
                     self.reply_to_provider(&bot, &request, picked);
                 }
             }
-            Act::Submit { bot } => {
+            Act::Submit { bot, asked } => {
                 if bot == current {
-                    self.submit(false);
+                    self.submit(false, asked);
                 }
             }
-            Act::Steer { bot, id } => {
+            Act::Steer { bot, id, asked } => {
                 if bot == current {
                     match id {
                         Some(id) => self.steer(&id),
-                        None => self.submit(true),
+                        None => self.submit(true, asked),
                     }
                 }
             }
@@ -1580,7 +1589,7 @@ impl Here {
                 }
             }
             Act::CopyRules { id, rules, to } => self.copy_rules(&id, &rules, &to),
-            Act::AnswerProposal { yes } => self.answer_proposal(yes),
+            Act::AnswerProposal { id, yes } => self.answer_proposal(id, yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
             Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),
             Act::MakeGroup { bot } => self.regroup(|roster| roster.make_group(bot.as_deref())),

@@ -101,14 +101,14 @@ async fn late_actions_from_another_chat_cannot_send_the_current_draft_or_queue()
     let world = busy().await;
     world.submit("Second");
     world.act(Act::Type { bot: "first".into(), text: "Still private".into() });
-    world.act(Act::Submit { bot: "z".into() });
+    world.act(Act::Submit { bot: "z".into(), asked: None });
     world.act(Act::Stop);
     let stopped = world.wait("the pause", |view| view.can_submit() && view.draft.is_paused).await;
     assert_eq!(stopped.draft.queued.len(), 1);
     assert_eq!(stopped.draft.text, "Still private");
     world.answer(|_, _| done("Okay."));
     world.act(Act::ResumeQueue { bot: "z".into() });
-    world.act(Act::Submit { bot: "z".into() });
+    world.act(Act::Submit { bot: "z".into(), asked: None });
     world.act(Act::RemoveQueued { id: stopped.draft.queued[0].id.clone() });
     let view = world.wait("the removal", |view| view.can_submit() && view.draft.queued.is_empty()).await;
     assert_eq!(view.draft.text, "Still private");
@@ -177,7 +177,7 @@ async fn send_now_follows_the_run_t3_code_returns_and_keeps_the_draft() {
     world.submit("Change direction");
     let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
     world.act(Act::Type { bot: "first".into(), text: "Still writing".into() });
-    world.act(Act::Steer { bot: "first".into(), id: Some(view.draft.queued[0].id.clone()) });
+    world.act(Act::Steer { bot: "first".into(), id: Some(view.draft.queued[0].id.clone()), asked: None });
     let view = world.wait("the replacement run", View::can_submit).await;
     assert_eq!(texts(&view), ["First", "One moment.", "Change direction", "Revised."]);
     assert_eq!(view.draft.text, "Still writing");
@@ -193,7 +193,7 @@ async fn an_unconfirmed_steer_is_never_sent_again() {
     world.wait("can steer", |view| view.can_steer).await;
     world.threads.is_failing.store(true, SeqCst);
     world.act(Act::Type { bot: "first".into(), text: "Change direction".into() });
-    world.act(Act::Steer { bot: "first".into(), id: None });
+    world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
     let view = world.wait("uncertain delivery", |view| view.draft.problem.is_some()).await;
     assert!(view.draft.problem.unwrap().contains("may have arrived"));
     assert!(view.draft.queued.is_empty());
@@ -218,7 +218,7 @@ async fn without_a_connection_even_a_steer_waits_for_the_reply() {
     let view = world.wait("the command", |view| last(view) == "Thinking.").await;
     assert!(!view.can_steer && !view.is_connected);
     world.act(Act::Type { bot: "first".into(), text: "Wait for me".into() });
-    world.act(Act::Steer { bot: "first".into(), id: None });
+    world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
     world.wait("the queue", |view| view.draft.queued.len() == 1).await;
     assert!(!world.read("t3.said").contains("Wait for me"));
     fs::remove_file(world.folder.path().join("t3.hold")).unwrap();
@@ -233,7 +233,7 @@ async fn stop_during_a_steer_preserves_only_the_unsent_messages() {
     world.submit("Keep this");
     world.threads.is_slow.store(true, SeqCst);
     world.act(Act::Type { bot: "first".into(), text: "In flight".into() });
-    world.act(Act::Steer { bot: "first".into(), id: None });
+    world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
     world
         .until("the provider received the steer", || world.server.sends().iter().any(|request| request.args()["mode"] == "auto"))
         .await;

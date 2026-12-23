@@ -19,6 +19,7 @@ use crate::{
     bot::{Attachment, Change, DeviceId, Home, Seat, Senses},
     notion::{self, Access, Mode},
     usage, vault,
+    view::AskId,
 };
 
 const NOT_KNOWN: &str = "This version of GucciBot can’t do that.";
@@ -97,12 +98,13 @@ impl Seat {
         let field = |name: &str| with[name].clone();
         let bot = || given::<String>(field("bot"));
         let name = || given::<SecretName>(field("name"));
+        let asked = || given::<AskId>(field("id"));
         let vault = self.vault().clone();
         Ok(match what {
-            "answer_question" => done(self.answer_question(bot()?, given::<Option<Picked>>(field("picked"))?)),
+            "answer_question" => done(self.answer_question(asked()?, given::<Option<Picked>>(field("picked"))?)),
             "answer_secret" => {
                 let value = given::<Option<String>>(field("value"))?.map(Secret::new);
-                done(self.answer_secret(bot()?, name()?, value))
+                done(self.answer_secret(asked()?, value))
             }
             "bot_notes" => done(self.notes(bot()?)),
             "import_bundle" => done(self.import_bundle(given(field("json"))?)),

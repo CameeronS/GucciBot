@@ -387,6 +387,11 @@ impl Joined {
         self.state.get().last_take
     }
 
+    /// Tells the home what opened the microphone, and what the user has been asked by then.
+    fn began(&self, take: Take, to: Use) -> FromDevice {
+        FromDevice::Began { take, to, asked: self.moment().asked }
+    }
+
     /// The home hears of it before anything that comes of it.
     fn listen(&self, take: Take, to: Use, word: &FromDevice) {
         if to == Use::Talk {
@@ -400,7 +405,7 @@ impl Joined {
     fn record(&self, to: Use) {
         let take = self.next_take();
         self.change(|state| state.recording = Some(Recording { take, to, is_locked: false, is_let_go: false }));
-        self.listen(take, to, &FromDevice::Began { take, to });
+        self.listen(take, to, &self.began(take, to));
     }
 
     /// The recording for this, while it goes on. With `is_let_go` also while its words are being made out.
@@ -478,7 +483,7 @@ impl Joined {
         }
         let take = self.next_take();
         self.change(|state| state.call = Some(Call { take, is_muted: false }));
-        self.listen(take, Use::Call, &FromDevice::Began { take, to: Use::Call });
+        self.listen(take, Use::Call, &self.began(take, Use::Call));
     }
 
     fn hang_up(self: &Rc<Self>) {

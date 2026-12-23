@@ -428,7 +428,7 @@ async fn dictated_words_go_into_the_draft() {
     assert_eq!(view.draft.text, "Dear Ann, thanks for the lovely flowers. See you soon.");
     assert_eq!((view.draft.dictation, view.draft.revision, view.draft.problem), (None, 1, None));
     assert_eq!((view.lines.len(), world.pretend.microphone(), world.levels().last()), (0, None, Some(&None)));
-    world.act(Act::Submit { bot: "first".into() });
+    world.act(Act::Submit { bot: "first".into(), asked: None });
     world.see("the answer", |view| last(view) == "Okay.").await;
     assert!(world.pretend.heard().is_empty());
 }
@@ -457,7 +457,7 @@ async fn saying_at_tags_a_bot_wherever_they_talk() {
     world.act(Act::HangUp);
     world.ready().await;
     world.act(Act::Type { bot: "first".into(), text: "Meet at Waffle".into() });
-    world.act(Act::Submit { bot: "first".into() });
+    world.act(Act::Submit { bot: "first".into(), asked: None });
     world.see("the typed words", |view| texts(view)[4..] == ["Meet at Waffle", "Okay."]).await;
 }
 

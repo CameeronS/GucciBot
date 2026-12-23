@@ -112,10 +112,12 @@ impl Bots {
             };
             let is_asker_talking = || asker.as_ref().is_some_and(is_user_talking);
             let confirm = |words: &str| {
-                if let Some(here) = asker.as_ref().filter(|_| aloud) {
+                let here = asker.as_ref().filter(|_| aloud);
+                if let Some(here) = here {
                     here.does(Doing::Speaking);
                     here.say_aloud(words);
                 }
+                here
             };
             // They asked for another voice or speed, so they hear it, in a call or not.
             let preview = || {
@@ -269,9 +271,11 @@ impl Bots {
                             continue;
                         }
                         let spoken = question.spoken();
-                        this.ask_question(&speaker, question);
-                        if still_here().is_some_and(|here| !is_user_talking(&here)) {
-                            confirm(&spoken);
+                        let id = this.ask_question(&speaker, question);
+                        if still_here().is_some_and(|here| !is_user_talking(&here))
+                            && let Some(here) = confirm(&spoken)
+                        {
+                            here.change_own().asked = Some(id);
                         }
                     }
                     Order::Job(_) => {

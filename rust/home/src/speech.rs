@@ -14,7 +14,7 @@ use guccibot_core::speed::Speed;
 use serde::{Deserialize, Serialize};
 
 pub use self::{far::Far, joined::JoinedSound, near::Near};
-use crate::view::Pause;
+use crate::view::{AskId, Pause};
 
 /// How many quiet seconds end a call.
 pub const QUIET_CALL: u32 = 300;
@@ -130,6 +130,8 @@ pub struct Moment {
     pub stage: Stage,
     /// Whether the bot waits for a yes.
     pub is_asked: bool,
+    /// What the user's words can answer, as the device's screen shows it.
+    pub asked: Option<AskId>,
     /// Whether the seat knows that someone is talking.
     #[serde(skip)]
     pub is_hearing: bool,
@@ -231,6 +233,8 @@ pub enum FromDevice {
     Began {
         take: Take,
         to: Use,
+        /// What its screen asked the user then. The home may be further along by now.
+        asked: Option<AskId>,
     },
     /// The call goes on under this number, without the microphone or with it again.
     Muted(Take),

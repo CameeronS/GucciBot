@@ -25,7 +25,8 @@ export function Proposal({ proposed, bot }) {
   useLayoutEffect(() => {
     const wait = setTimeout(() => setReady(true), 600);
     return () => clearTimeout(wait);
-  }, [proposed.question]);
+  }, []);
+  const answer = (yes) => act("answerProposal", { id: proposed.id, yes });
   const action = proposed.skill ? "wants to save a skill" : "wants to change its rules";
   return html`<section class="approval proposal" aria-label=${`${bot.name} ${action}`}>
     <${PromptLabel} icon="rules">Review changes<//>
@@ -33,8 +34,8 @@ export function Proposal({ proposed, bot }) {
     <p class="selectable">${proposed.question}</p>
     ${proposed.skill && html`<p class="input selectable">${proposed.skill}</p>`}
     <div class="answers">
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: false })}>Decline</button>
-      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: true })}>Approve</button>
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => answer(false)}>Decline</button>
+      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => answer(true)}>Approve</button>
     </div>
   </section>`;
 }
@@ -92,7 +93,7 @@ export function Rules({ view, bot, open, suspended, text, setText }) {
       <h2>Rules</h2>
       <p>${bot.name} goes by these over its job. They count when it’s about to do something, not with every message.</p>
     </div>
-    ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
+    ${proposed && html`<${Proposal} key=${proposed.id} proposed=${proposed} bot=${bot} />`}
     ${view.agents && html`<div class="bot-access">
       <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${bot.computer}
         inherit=${{ from: "default", mode: view.agents.computer }}

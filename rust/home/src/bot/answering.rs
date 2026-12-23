@@ -28,7 +28,7 @@ use super::{
     Answer, Bots, Change, Doing, ORIGINAL_NAME, State, Work, chat::Waiting, ordering::Undelivered, progress::label, rules,
     seats::Here,
 };
-use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
+use crate::view::{AskId, Asking, Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -42,18 +42,32 @@ pub struct Message {
     /// The bot whose draft it was.
     drafted_for: String,
     contact: Option<Contact>,
+    /// What they were asked when they sent or said it. It can't answer anything else.
+    asked: Option<AskId>,
     /// The instructions of the skills it names with a command, and how to use them.
     skill: Option<String>,
 }
 
 impl Message {
-    pub fn spoken(text: String) -> Self {
-        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new(), contact: None, skill: None }
+    pub fn spoken(text: String, asked: Option<AskId>) -> Self {
+        Self { text, input: Input::Spoken, pictures: vec![], drafted_for: String::new(), contact: None, asked, skill: None }
     }
 
     fn is_spoken(&self) -> bool {
         self.input == Input::Spoken
     }
+
+    /// Whether these words are for what was asked under this id.
+    fn is_for(&self, id: AskId) -> bool {
+        self.asked == Some(id) && self.pictures.is_empty()
+    }
+}
+
+/// Something a bot asked that waits for the user's yes.
+#[derive(Clone)]
+pub(super) struct Ask {
+    pub id: AskId,
+    pub what: Asked,
 }
 
 /// What the app asked the user to say yes to. Only their own yes carries it out, so no bot can.
@@ -159,7 +173,7 @@ impl State {
 
 /// What becomes of a message when the user sends it.
 enum Sent {
-    Now(Message),
+    Now(Box<Message>),
     /// It waits under this id.
     Later(String),
 }
@@ -187,6 +201,7 @@ impl Here {
             pictures: pictures.to_vec(),
             drafted_for: bot.id.clone(),
             contact: contact.clone(),
+            asked: None,
             skill: if contact.is_none() && !text.trim().starts_with("/notion ") {
                 self.chat_skill(state, &bot.id, text.trim())?
             } else {
@@ -233,9 +248,9 @@ impl Here {
         }
     }
 
-    pub(super) fn submit(&self, steer: bool) {
-        match self.send_draft(steer) {
-            Some(Sent::Now(message)) => self.reply(message),
+    pub(super) fn submit(&self, steer: bool, asked: Option<AskId>) {
+        match self.send_draft(steer, asked) {
+            Some(Sent::Now(message)) => self.reply(*message),
             Some(Sent::Later(id)) if steer => {
                 self.steer(&id);
                 self.speak_up_when_quiet();
@@ -244,7 +259,7 @@ impl Here {
         }
     }
 
-    fn send_draft(&self, steer: bool) -> Option<Sent> {
+    fn send_draft(&self, steer: bool, asked: Option<AskId>) -> Option<Sent> {
         let (bot, can_submit, can_queue) = (self.current(), self.can_submit(), self.can_queue());
         let state = &mut *self.change();
         let own = &mut *self.change_own();
@@ -252,14 +267,14 @@ impl Here {
             return None;
         }
         let message = match self.typed(state, &bot, &own.draft.text, &own.draft.images, &own.contact) {
-            Ok(message) => message,
+            Ok(message) => Message { asked, ..message },
             Err(error) => {
                 own.problem = Some(error.to_string());
                 return None;
             }
         };
         // An answer to the bot's question needn't wait for it to finish talking.
-        let answers = state.is_asking(&bot) && message.pictures.is_empty();
+        let answers = state.question_of(&bot).is_some_and(|asking| message.is_for(asking.id));
         let is_opening = state.work_of(&bot) == Some(&Work::Opening);
         let is_asked = state.is_asked(&bot);
         let (draft, queue) = (&mut own.draft, &mut state.chat(&bot).queue);
@@ -279,7 +294,7 @@ impl Here {
         if !is_asked {
             queue.is_paused = false;
         }
-        Some(Sent::Now(message))
+        Some(Sent::Now(message.into()))
     }
 
     pub(super) fn resume_queue(&self) {
@@ -308,8 +323,11 @@ impl Here {
             let from = Here { seat: next.seat.clone(), ..self.clone() };
             let here = if from.own().current == bot { from } else { self.clone() };
             let Queued { text, images, contact, .. } = &next.message;
-            let message =
-                if next.is_spoken { Ok(Message::spoken(text.clone())) } else { here.typed(state, &bot, text, images, contact) };
+            let message = if next.is_spoken {
+                Ok(Message::spoken(text.clone(), None))
+            } else {
+                here.typed(state, &bot, text, images, contact)
+            };
             if message.is_ok() {
                 let queue = &mut state.chat(&bot).queue;
                 queue.pending = Some(queue.waiting.remove(0)).filter(|it| !it.is_spoken);
@@ -350,7 +368,7 @@ impl Here {
         }
         let is_no = message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
         let has_declined =
-            self.now().asked_of(&bot).is_some_and(|asked| matches!(asked, Asked::Round(_) | Asked::Skill(_))) && is_no;
+            is_no && self.asked_by(&message).is_some_and(|ask| matches!(ask.what, Asked::Round(_) | Asked::Skill(_)));
         self.call_off(&bot, "The user didn't say yes.");
         if has_declined {
             {
@@ -1088,23 +1106,24 @@ impl Bots {
 
     // MARK: Asking the user
 
-    pub(super) fn set_asked(&self, bot: &str, asked: Option<Asked>) {
+    /// Has this wait for the user's yes, under an id of its own.
+    pub(super) fn set_asked(&self, bot: &str, asked: Option<Asked>) -> Option<AskId> {
+        let id = AskId::fresh();
         let state = &mut *self.change();
         let proposed = match &asked {
             Some(Asked::Rules(proposal)) => {
                 let rules = state.view.roster.get(&proposal.speaker).map_or(&[][..], |bot| &bot.rules);
-                Some(Proposed { bot: proposal.speaker.clone(), question: proposal.question(rules).join(" "), skill: None })
+                Some(Proposed { id, bot: proposal.speaker.clone(), question: proposal.question(rules).join(" "), skill: None })
             }
             Some(Asked::Skill(p)) => {
-                Some(Proposed { bot: p.speaker.clone(), question: p.question(), skill: Some(p.body.clone()) })
+                Some(Proposed { id, bot: p.speaker.clone(), question: p.question(), skill: Some(p.body.clone()) })
             }
             _ => None,
         };
         let chat = state.chat(bot);
-        (chat.asked, chat.proposed) = (asked, proposed);
-        if let Some(waiting) = chat.waiting_for_answer.take() {
-            waiting.abort();
-        }
+        (chat.asked, chat.proposed) = (asked.map(|what| Ask { id, what }), proposed);
+        chat.stop_waiting();
+        chat.asked.as_ref().map(|ask| ask.id)
     }
 
     /// The question, last, as the app asks it now.
@@ -1117,7 +1136,7 @@ impl Bots {
         if self.now().chats.get(bot).is_some_and(|chat| chat.waiting_for_answer.is_some()) {
             return;
         }
-        let seconds = if matches!(self.now().asked_of(bot), Some(Asked::Skill(_))) { 600 } else { 30 };
+        let seconds = if matches!(self.now().asked_of(bot), Some(Ask { what: Asked::Skill(_), .. })) { 600 } else { 30 };
         let (this, id) = (self.clone(), bot.to_string());
         let waiting = self.spawn(async move {
             sleep(this.setup.second * seconds).await;
@@ -1133,10 +1152,10 @@ impl Bots {
 
     /// Takes back what this bot asked, if it did.
     pub(super) fn call_off(&self, bot: &str, reason: &str) {
-        let asked = self.now().asked_of(bot).cloned();
-        if let Some(asked) = asked {
+        let ask = self.now().asked_of(bot).cloned();
+        if let Some(ask) = ask {
             self.set_asked(bot, None);
-            self.report(&asked, reason);
+            self.report(&ask.what, reason);
         }
     }
 
@@ -1163,14 +1182,24 @@ impl Bots {
 impl Here {
     /// Says something in the app's own words, such as the question whether to delete these bots.
     pub(super) fn ask_about(&self, asked: Asked, sentences: &[String], aloud: bool) {
-        self.change().add_line(asked.speaker(), Kind::Reply, &sentences.join(" "), vec![]);
-        let is_heard = aloud && self.own().talks_with(asked.speaker());
-        let speaker = asked.speaker().to_string();
-        self.set_asked(&speaker, Some(asked));
-        if is_heard {
+        let bot = asked.speaker().to_string();
+        let id = self.set_asked(&bot, Some(asked));
+        self.say_about(id, &bot, sentences, aloud);
+    }
+
+    /// Says this about what the bot asked under this id.
+    fn say_about(&self, id: Option<AskId>, bot: &str, sentences: &[String], aloud: bool) {
+        self.change().add_line(bot, Kind::Reply, &sentences.join(" "), vec![]);
+        if aloud && self.own().talks_with(bot) {
+            self.change_own().asked = id;
             self.does(Doing::Speaking);
             sentences.iter().for_each(|sentence| self.say_aloud(sentence));
         }
+    }
+
+    /// What the bot they talk to asked, if these words are for that.
+    fn asked_by(&self, message: &Message) -> Option<Ask> {
+        self.now().asked_of(&self.current()).filter(|ask| message.is_for(ask.id)).cloned()
     }
 
     /// Does what the user said yes to. Returns a bot and brain whose rules should be synced right away.
@@ -1204,8 +1233,7 @@ impl Here {
     /// Takes the user's words when they answer the question, and returns whether they did.
     fn answer(&self, message: &Message) -> bool {
         let bot = self.current();
-        let asked = self.now().asked_of(&bot).filter(|_| message.pictures.is_empty()).cloned();
-        let Some(asked) = asked else { return false };
+        let Some(Ask { id, what: asked }) = self.asked_by(message) else { return false };
         let answer = asked.answer(&message.text);
         if answer == deletion::Answer::Other {
             return false;
@@ -1214,6 +1242,7 @@ impl Here {
         {
             let state = &mut *self.change();
             let line = state.add_line(&bot, Kind::User, &message.text, vec![]);
+            state.chat(&bot).stop_waiting();
             let own = &mut *self.change_own();
             own.problem = None;
             if message.is_spoken() {
@@ -1225,12 +1254,12 @@ impl Here {
         self.start_turn(&bot.clone(), async move |this| {
             this.start_reply();
             let is_yes = answer == deletion::Answer::Yes;
-            this.ask_about(asked.clone(), &[asked.reply(is_yes)], true);
+            this.say_about(Some(id), &bot, &[asked.reply(is_yes)], true);
             // They can still stop it while the bot says so.
             this.finish_talking().await;
-            // Another device may have answered on the card meanwhile.
-            let asked = this.now().asked_of(&bot).cloned();
-            if let Some(asked) = asked.filter(|_| is_yes) {
+            // Another device may have answered on the card meanwhile, and the bot asked for something else.
+            let is_open = this.now().asked_of(&bot).is_some_and(|ask| ask.id == id);
+            if is_yes && is_open {
                 this.set_asked(&bot, None);
                 if let Some((id, brain)) = this.grant(&asked) {
                     this.sync_rules_now(&id, &brain).await?;
@@ -1242,13 +1271,10 @@ impl Here {
         true
     }
 
-    /// Takes the user's words as their answer when the bot they talk to has a question open. Returns whether they did.
+    /// Takes the user's words as their answer when they were asked the question that's open. Returns whether they did.
     fn answer_question_in_words(&self, message: &Message) -> bool {
         let bot = self.current();
-        let asking = {
-            let state = self.now();
-            state.view.question.clone().filter(|_| state.is_asking(&bot) && message.pictures.is_empty())
-        };
+        let asking: Option<Asking> = self.now().question_of(&bot).filter(|asking| message.is_for(asking.id)).cloned();
         let Some(asking) = asking else { return false };
         {
             let state = &mut *self.change();
@@ -1269,10 +1295,11 @@ impl Here {
         true
     }
 
-    /// Approve or Decline on the card in the window, which only the user can click.
-    pub(super) fn answer_proposal(&self, is_yes: bool) {
-        let asked = self.now().asked_of(self.own().shown()).cloned();
-        let Some(asked @ (Asked::Rules(_) | Asked::Skill(_))) = asked else { return };
+    /// Approve or Decline on the card in the window, which only the user can click. Once another device has answered it,
+    /// this does nothing.
+    pub(super) fn answer_proposal(&self, id: AskId, is_yes: bool) {
+        let ask = self.now().chats.values().filter_map(|chat| chat.asked.as_ref()).find(|ask| ask.id == id).cloned();
+        let Some(Ask { what: asked @ (Asked::Rules(_) | Asked::Skill(_)), .. }) = ask else { return };
         self.set_asked(asked.speaker(), None);
         if is_yes {
             self.change().add_line(asked.speaker(), Kind::Reply, &asked.reply(true), vec![]);

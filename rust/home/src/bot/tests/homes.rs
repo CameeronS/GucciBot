@@ -74,11 +74,14 @@ impl Joined {
     }
 }
 
+/// A card that isn't there any more.
+const GONE: &str = "3f2b8c1e-5d0a-4b57-9c86-1f0e7a2d9b44";
+
 /// What the pages ask for, one of each, and what comes back: a part of it, or of the reason why not.
 fn asks() -> Vec<(&'static str, Value, Result<&'static str, &'static str>)> {
     vec![
-        ("answer_question", json!({"bot": "first", "picked": null}), Err("no longer open")),
-        ("answer_secret", json!({"bot": "first", "name": "TOKEN", "value": null}), Err("no longer open")),
+        ("answer_question", json!({"id": GONE, "picked": null}), Err("no longer open")),
+        ("answer_secret", json!({"id": GONE, "value": null}), Err("no longer open")),
         ("bot_notes", json!({"bot": "first"}), Ok("Likes tea")),
         ("save_secret", json!({"name": "TOKEN", "value": "hidden"}), Ok(r#"["TOKEN"]"#)),
         ("vault_names", json!({}), Ok(r#"["TOKEN"]"#)),

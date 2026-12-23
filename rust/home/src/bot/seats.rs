@@ -30,7 +30,7 @@ use super::{
 };
 use crate::{
     speech::{Far, Near, Silent, Speech, Take},
-    view::{Activity, Draft, Glance, Phase, View},
+    view::{Activity, AskId, Draft, Glance, Phase, View},
 };
 
 const NOT_READY: &str = "I'm still getting ready.";
@@ -107,6 +107,8 @@ pub(super) struct Own {
     pub launch_at_login: bool,
     /// The bot the user asked for, once the current one is done talking.
     pub put_through: Option<String>,
+    /// What a bot last asked them here: aloud, or on the screen as they began to talk. What they say can only answer that.
+    pub asked: Option<AskId>,
     /// What to say in a call about the news other bots got, with the bot.
     pub mentions: Vec<(String, String)>,
     pub round_speech: Vec<(String, String, String)>,
@@ -145,6 +147,7 @@ impl Own {
             has_hotkey: true,
             launch_at_login: false,
             put_through: None,
+            asked: None,
             mentions: vec![],
             round_speech: vec![],
             last_passed_on: Timestamp::MIN,
@@ -413,6 +416,7 @@ impl Here {
             app_icon: own.likes.app_icon,
             provider_question: None,
             proposed: None,
+            asked: None,
         };
         state.show_chats(&mut view);
         state.show_reports(&self.setup, &mut view);
