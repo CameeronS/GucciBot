@@ -2470,6 +2470,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "guccibot-homes"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.4.4",
+ "guccibot-link",
+ "jiff",
+ "json-patch",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "guccibot-link"
 version = "0.1.0"
 dependencies = [
