@@ -1,10 +1,10 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, usePlace, useUpdate, useVersion } from "./app.js";
+import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, tryAct, usePlace, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
 import { Asks } from "./account.js";
 import { AwayLine, DevicesEntry, DevicesPage } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Choice, ComputerChoice, Field, Glide, HotkeyLabel, isDirect, isHandheld, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning } from "./parts.js";
+import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isHandheld, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
 import { BotPlugins, PluginsEntry, PluginsPage, pluginStatus } from "./plugins.js";
 import { SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { SkillConnections } from "./skill-connections.js";
@@ -44,11 +44,11 @@ const groups = {
 const Section = ({ icon, children, ...more }) => html`
   <section ...${more}>
     <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}</h3>
-    <div class="settings-card">${children}</div>
+    <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
 const sectionsOf = (page, view, homes) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
-  : ["mic", "voice", "bell", view.agents && "monitor", homes && "smartphone", "plug", "palette"].filter(Boolean);
+  : [!view.onlyShows && "mic", "voice", "bell", view.agents && "monitor", homes && "smartphone", "plug", "palette"].filter(Boolean);
 
 /** The section that's in view in `pane`, and a way to go to another one. */
 function useSections(pane, sections) {
@@ -117,6 +117,7 @@ export function Settings({ view, homes, away, chat, bot, page, setPage, suspende
     <aside id=${ownPage ? page : app ? "app-settings" : "bot-panel"} class=${ownPage ? "app-settings settings plugins" : app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
       aria-label=${ownPage ? ownPage : app ? "App settings" : "Bot settings"} data-page=${page}>
       ${page !== "devices" && html`<${AwayLine} away=${away} onDevices=${() => setPage("devices")} /><${Asks} homes=${homes} />`}
+      <${Failed} />
       ${page === "devices" ? homes && html`<${DevicesPage} homes=${homes} onBack=${() => setPage("settings")} onClose=${onClose} />`
         : ownPage ? html`<fieldset class="reach" role="presentation" disabled=${isAway}><${PluginsPage} ...${plugins} onClose=${onClose} /></fieldset>` : html`<div class="settings-head">
         <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
@@ -155,7 +156,7 @@ const Segments = ({ label, options, value, onChange }) => html`
 
 const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
   <div class="settings-column">
-    <${Section} icon="mic">
+    ${!view.onlyShows && html`<${Section} icon="mic">
       ${view.hasMicrophone ? html`
         ${!isHandheld && html`<${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
           <${Recorder} keys=${view.shortcut} />
@@ -168,7 +169,7 @@ const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
       <${Segments} label="Reply after" options=${pauses} value=${view.pause} onChange=${(pause) => act("choosePause", { pause })} />
       ${isMac && view.isHandsFree && !view.isMuted && html`
         <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
-    </${Section}>
+    </${Section}>`}
     <${Section} icon="voice">
       <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
       <${LifelikeVoice} ...${plugins} />
@@ -238,7 +239,7 @@ function AppPreferences({ view, version }) {
       ${!isHandheld && html`<${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />`}
       ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}${isDevelopment && " (dev build)"}</span></${Row}>`}
       <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
-      ${!isHandheld && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
+      ${!isHandheld && !view.onlyShows && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
     </${Section}>`;
 }
 
@@ -277,8 +278,8 @@ function Profile({ view, bot, plugins, onClose }) {
     else if (name !== bot.name) act("rename", { id: bot.id, name });
   };
   const changeJob = () => job.trim() !== bot.job && act("changeJob", { id: bot.id, job });
-  const exportBundle = () => {
-    act("exportBundle", { id: bot.id });
+  const exportBundle = async () => {
+    if (!await act("exportBundle", { id: bot.id })) return;
     setBundleCopied(true);
     clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setBundleCopied(false), 2500);
@@ -367,11 +368,10 @@ function Profile({ view, bot, plugins, onClose }) {
 
 /** A folder on another computer can't be picked from here, so the user writes where it is. */
 function FolderThere({ bot, place }) {
-  const [folder, setFolder] = useState("");
+  const [folder, setFolder] = useState(""), send = useSend();
   const add = (event) => {
     event.preventDefault();
-    act("addBotFolder", { id: bot.id, folder: folder.trim() });
-    setFolder("");
+    send(() => act("addBotFolder", { id: bot.id, folder: folder.trim() }), () => setFolder(""));
   };
   return html`<form class="row env-connect" autocomplete="off" onSubmit=${add}>
     <label class="entry">Where it is on ${place}
@@ -401,7 +401,7 @@ function Notebook({ bot }) {
     setBusy(true);
     setError("");
     try {
-      await act("removeNote", { bot: bot.id, note: note.id });
+      await tryAct("removeNote", { bot: bot.id, note: note.id });
       setNotes(await botNotes(bot.id));
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "Couldn’t delete note.");

@@ -2,7 +2,7 @@
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { act, copy, openLink, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
-import { runners, Turning } from "./parts.js";
+import { runners, Turning, useSend } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 
 const installs = { claude: "https://claude.com/claude-code", codex: "https://github.com/openai/codex" };
@@ -17,13 +17,15 @@ export const SignInButton = ({ provider: { runner, is }, kind = "" }) => html`
 
 /** The way on for a user whose browser didn't open, with a field for the code that the page can give them. */
 export function SignInHelp({ provider: { runner, page, takesCode } }) {
-  const [open, setOpen] = useState(window.demo?.open === "signInHelp"), [sent, setSent] = useState(false);
+  const [open, setOpen] = useState(window.demo?.open === "signInHelp"), [sent, setSent] = useState(false), give = useSend();
   if (!page) return null;
   const send = (event) => {
     event.preventDefault();
-    act("giveCode", { runner, code: new FormData(event.target).get("code") });
-    event.target.reset();
-    setSent(true);
+    const form = event.target;
+    give(() => act("giveCode", { runner, code: new FormData(form).get("code") }), () => {
+      form.reset();
+      setSent(true);
+    });
   };
   return html`<div class="sign-in-help">
     <button type="button" class="link" aria-expanded=${open} onClick=${() => setOpen(!open)}>Browser didn’t open?</button>

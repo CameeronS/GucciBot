@@ -5,7 +5,7 @@ import { Dragged, holdFor, homesOf, takeOut, useDrag } from "./drag.js";
 import { Appearance, Face, faceColor, Portrait } from "./face.js";
 import { Icon } from "./icons.js";
 import { PaletteButton } from "./palette.js";
-import { Dialog, Glide, isDirect, isMac, onArrows, Shown } from "./parts.js";
+import { Dialog, Failed, Glide, isDirect, isMac, onArrows, Shown, useSend } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 import { Usage } from "./usage.js";
 
@@ -53,7 +53,10 @@ function useGroups(view, onDelete, onTag) {
     known.current = null;
     setEditing(made.id);
   }, [view.groups]);
-  const make = (bot = null) => (expect(), act("makeGroup", { bot }));
+  const make = async (bot = null) => {
+    expect();
+    if (!await act("makeGroup", { bot })) known.current = null;
+  };
   const close = () => setMenu(null);
   return {
     expect, make,
@@ -81,7 +84,7 @@ function useGroups(view, onDelete, onTag) {
   };
 }
 
-/** Return or clicking away keeps the change, and Escape leaves it as it was. */
+/** Return or clicking away keeps the change, and Escape leaves it as it was. It stays open when it couldn't be kept. */
 function InlineEdit({ label, initial: value, onSave, onClose, ...more }) {
   const field = useRef(), initial = useRef(value).current;
   useLayoutEffect(() => {
@@ -92,10 +95,11 @@ function InlineEdit({ label, initial: value, onSave, onClose, ...more }) {
     addEventListener("pointerdown", leave, true);
     return () => removeEventListener("pointerdown", leave, true);
   }, []);
-  const keep = ({ target: { value } }) => {
-    if (value !== initial) onSave(value);
+  const keep = async ({ target: { value } }) => {
+    if (value !== initial && await onSave(value) === false) return;
     onClose();
-    document.querySelector("main textarea")?.focus({ preventScroll: true });
+    // They can be somewhere else by now.
+    if ([document.body, null].includes(document.activeElement)) document.querySelector("main textarea")?.focus({ preventScroll: true });
   };
   const press = (event) => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -231,6 +235,7 @@ export function Sidebar({ view, creating, settings, onSettings, plugins, onPlugi
       <${Glide} to="[aria-current]" />
     </div>
     ${homes.length > 0 && html`<div ref=${strip} class=${drop?.mark?.out ? "take-out target" : "take-out"}><span>${takeOut(homes)}</span></div>`}
+    <${Failed} />
     ${children}
     <div class="preferences">
       <button class="tool settings-button plugins-button" aria-label="Plugins" title="Plugins" aria-pressed=${plugins} onClick=${onPlugins}><${Icon} name="plug" size=${13.5} />Plugins</button>
@@ -447,7 +452,7 @@ function useRoom(place) {
 
 export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const place = useRef(), { wide, count } = useRoom(place);
-  const nameField = useRef(), [name, setName] = useState(""), [job, setJob] = useState(""), [voice, setVoice] = useState("");
+  const nameField = useRef(), send = useSend(), [name, setName] = useState(""), [job, setJob] = useState(""), [voice, setVoice] = useState("");
   const [opened, setDetails] = useState(false), [page, setPage] = useState(0), details = wide || opened;
   const [importing, setImporting] = useState(false), [bundle, setBundle] = useState({ json: "", error: "" });
   const load = (text) => text.then((json) => setBundle({ json, error: "" }),
@@ -469,8 +474,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
   const make = (event) => {
     event.preventDefault();
     if (!canMake) return;
-    act("make", { name, job, voice, appearance });
-    onClose();
+    send(() => act("make", { name, job, voice, appearance }), onClose);
   };
   const suggest = (item) => {
     let next = item.name, n = 2;
@@ -522,6 +526,7 @@ export function NewBot({ view, speech, appearance, onChange, onClose }) {
             onClick=${() => setDetails(!details)}>Role & voice<${Icon} name="down" size=${10} /></button>`}
           <button class="primary" disabled=${!canMake}>Create Bot<${Icon} name="next" size=${12} /></button>
         </div>
+        <${Failed} />
       </div>
     </form>
     <section class="suggestions" aria-label="Suggestions">

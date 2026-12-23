@@ -61,11 +61,12 @@ function pretendApp() {
 }
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
- * `homes` it does the same for homes and devices, as in `homes.mjs`. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, standing }) {
+ * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, canScan, isDeaf, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = homes === "phone";
+  if (isDeaf) Object.assign(view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
   if (isFirst) views.full = devices.firstStart(view);
   if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
   if (cards) {
@@ -78,8 +79,10 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
+    if (isPhone) state.homes.here = null;
+    state.homes.canScan = !!canScan;
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
-    if (standing) state.homes.list.find(({ id }) => id === state.homes.current).standing = standing;
+    if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
     const others = devices.standInHomes(state, { wait: 200, changed: () => tell("homes", state.homes), moved(id) {
       isWaiting = id === null;
@@ -98,12 +101,15 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   window.__TAURI__ = {
     core: { convertFileSrc: (path) => path, async invoke(command, args) {
       if (command === "view") return structuredClone(shown());
+      if (command === "update_state") return { stage: "idle" };
       if (command === "act") {
         calls.push(args.act);
+        if (state.breaks) throw state.breaks;
         app.act(args.act);
         return tell("view", shown());
       }
-      if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections", "update_state"].includes(command)) calls.push({ ask: command, ...args });
+      if (state.breaks && ["pick_icon", "pick_images", "usage"].includes(command)) throw state.breaks;
+      if (!["homes", "show_sidebar", "elevenlabs_settings", "notion_connections"].includes(command)) calls.push({ ask: command, ...args });
       try {
         return structuredClone(await app.commands[command]?.(args) ?? null);
       } finally {
@@ -117,8 +123,8 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
- * switch of a bot, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
- * uses the code, `{ knock }` for one that asks to join, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
+ * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
+ * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -150,7 +156,7 @@ function walk(steps) {
         button.focus();
         button.click();
       } else if (step.type) {
-        const field = await until(() => top().querySelector(`[name="${step.type[0]}"]`), step.type[0]);
+        const field = await until(() => top().querySelector(`:is([name="${step.type[0]}"], [aria-label="${step.type[0]}"])`), step.type[0]);
         field.focus();
         field.value = step.type[1];
         field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -160,6 +166,7 @@ function walk(steps) {
         await pause(100);
       } else if (step.see) await until(() => text().includes(step.see), step.see);
       else if (step.ends) state.next = step.ends;
+      else if ("breaks" in step) state.breaks = step.breaks;
       else if (step.press) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: step.press, bubbles: true, cancelable: true }));
       else if (step.double) (await control(step.double)).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
       else if (step.toggle) document.querySelector(`.plugins [role="switch"][aria-label="${step.toggle}"]`).click();
@@ -172,11 +179,13 @@ function walk(steps) {
       else if (step.standing) state.others.stand(step.standing);
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
+      else if (step.offer) state.others.offer(step.offer);
       // What a finger can't hit well: less than 44 pixels, also with the label or menu around it.
       else if (step.fingers) kept[step.fingers] = { width: innerWidth, small: [...top().querySelectorAll("button, input, select, summary")]
         .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
         .filter((it) => [it, it.closest("label, .box") ?? it].every((area) => area.getBoundingClientRect().height < 43.5 || area.getBoundingClientRect().width < 43.5))
         .map((it) => `${words(it) || it.name} ${Math.round(it.getBoundingClientRect().width)}×${Math.round(it.getBoundingClientRect().height)}`) };
+      else if (step.labels) kept[step.labels] = [...document.querySelectorAll("button, input, h3, .row, .hint")].filter((it) => it.checkVisibility()).map((it) => `${words(it)} ${it.innerText}`).join(" | ").replace(/\s+/g, " ");
       else if (step.write) {
         const field = document.querySelector('[aria-label="Message"]');
         field.focus();
@@ -185,7 +194,8 @@ function walk(steps) {
       }
       else if (step.wait) await pause(step.wait);
       else if (step.read) kept[step.read] = { text: text(), focus: document.activeElement === document.body ? "nowhere" : words(document.activeElement) || document.activeElement.name,
-        fields: Object.fromEntries([...top().querySelectorAll("input[name]:not([type=radio])")].map((it) => [it.name, it.value])),
+        fields: Object.fromEntries([...top().querySelectorAll("textarea[aria-label], input:is([name], [aria-label]):not([type=radio], [type=checkbox])")].map((it) => [it.name || words(it), it.value])),
+        on: [...top().querySelectorAll("[role=switch]:checked")].map(words),
         disabled: [...top().querySelectorAll("button:disabled")].map(words), calls: calls.length };
       await pause(60);
       // A panel that's still coming in is off to the side, and without a screen it can stay there. A spinner has no end.
@@ -1769,6 +1779,30 @@ test("a device is added with a code that's read out in groups, can be cancelled,
   assert.deepEqual(asked(it), [["share_here", { on: true }], "invite_device", "cancel_invite", "invite_device"]);
 });
 
+test("a code from outside opens the right page and fills in the field, and only the user's own press joins", { skip }, async () => {
+  const from = /Something outside GucciBot, such as a website or a message, filled this in\. Only join if it’s the code of your own computer\./;
+  const first = await visit([{ see: "Where should your bots live?" }, { offer: "guccibot://join/7KQ4M2XP" }, { see: "Something outside" }, { read: "filled" }, { press: "Enter" }, { wait: 700 }, { read: "later" }, "Connect", { see: "The soup is on" }],
+    { page: null, homes: "alone", isFirst: true, width: 400 });
+  assert.match(first.filled.text, from);
+  assert.deepEqual([first.filled.fields.joinCode, first.filled.focus], ["7KQ4-M2XP", "Connect to your bots"]);
+  assert.ok(first.filled.disabled.includes("Connect"), "a click that was meant for something else can't join");
+  assert.equal(first.later.calls, 0, "nothing joins by itself");
+  assert.deepEqual(asked(first), [["join_home", { code: "7KQ4-M2XP" }], ["use_home", { id: "studio" }]]);
+
+  const link = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+  const chat = await visit([{ write: "Half a message" }, { offer: link }, { see: "Something outside" }, { read: "filled" }, { type: ["joinCode", "R8TW3HNC"] }, { read: "own" }, "Close Devices", { read: "closed" }],
+    { page: null, homes: "devices", width: 400 });
+  assert.match(chat.filled.text, /Devices .*Join another home/);
+  assert.match(chat.filled.text, from);
+  assert.deepEqual([chat.filled.fields.joinCode, chat.filled.focus], [link, "Devices"]);
+  assert.doesNotMatch(chat.own.text, from, "what they type themselves came from nowhere else");
+  assert.equal(chat.closed.focus, "Message", "the page doesn't come back");
+  assert.deepEqual(asked(chat), []);
+
+  const phone = await visit([{ see: "Your computers" }, { offer: link }, { see: "Connect to your bots" }, { read: "filled" }], { page: null, homes: "phone", account: "in", width: 390 });
+  assert.equal(phone.filled.fields.joinCode, link);
+});
+
 test("removing a device and forgetting a home ask first, and say what it means", { skip }, async () => {
   const it = await visit([{ read: "all" }, "Remove Cameron’s iPhone", { read: "remove" }, "Cancel", "Remove Cameron’s iPhone", "Remove", { read: "removed" },
     "Forget my-vm", { read: "forget" }, "Forget", { read: "forgotten" }], { page: "devices", homes: "devices" });
@@ -1781,6 +1815,24 @@ test("removing a device and forgetting a home ask first, and say what it means",
   assert.doesNotMatch(it.forgotten.text, /my-vm/);
   assert.deepEqual(asked(it), [["remove_device", { id: "phone" }], ["forget_home", { id: "server" }]]);
   assert.notEqual(it.focus, "nowhere");
+});
+
+test("a device that uses another home adds and removes the devices of that home, apart from this computer's", { skip }, async () => {
+  const it = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { read: "code" }, { arrive: true }, { see: "was added" }, { read: "added" }, "Remove Kitchen iPad", { read: "remove" }, "Remove", { read: "removed" },
+    "Add a device", { see: "Good for" }, "Cancel", { standing: away }, { read: "away" }], { page: "devices", homes: "elsewhere", width: 400 });
+  assert.match(it.all.text, /Devices that joined Cameron’s MacBook Cameron’s PC .*Cameron’s iPhone .*to use the bots on Cameron’s MacBook.*This computer Name on.*Devices that joined this computer No other device yet/);
+  assert.match(it.code.text, /7KQ4 M2XP Good for/);
+  assert.match(it.added.text, /Kitchen iPad was added\..*Devices that joined this computer No other device yet/);
+  assert.match(it.remove.text, /can’t see or use the bots on Cameron’s MacBook any more/);
+  assert.doesNotMatch(it.removed.text, /Kitchen iPad iPhone/);
+  assert.match(it.away.text, /Devices that joined Cameron’s MacBook They show here, and you can add one, once Cameron’s MacBook can be reached\./);
+  assert.deepEqual(asked(it), [["invite_device", { home: "studio" }], ["remove_device", { id: "ipad", home: "studio" }], ["invite_device", { home: "studio" }], ["cancel_invite", { home: "studio" }]]);
+
+  const phone = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { fingers: "code" }], { page: "devices", homes: "elsewhere", isPhone: true, width: 390 });
+  assert.doesNotMatch(phone.all.text, /this computer/i, "a phone has no bots of its own");
+  assert.deepEqual(phone.code, { width: 390, small: [] });
+  assert.deepEqual(asked(phone), [["invite_device", { home: "studio" }]]);
+  await visit([{ see: "Computer-in" }, "Add a device", { see: "Good for" }], { page: "devices", homes: "elsewhere", longNames: true, width: 400 });
 });
 
 test("switching homes shows who it waits for, then that home's bots, and Settings says which computer it means", { skip }, async () => {
@@ -1825,6 +1877,62 @@ test("a home that refuses says why and what to do", { skip }, async () => {
   assert.deepEqual(asked(update), ["check_update"]);
 });
 
+test("what doesn't work says so where the user did it, and what they typed stays", { skip }, async () => {
+  const why = "Can’t reach Cameron’s MacBook now, so nothing was changed. Try again when it’s back.", open = { homes: "elsewhere" };
+  const works = { breaks: null }, breaks = { breaks: why }, says = { see: why };
+
+  const rules = await visit([{ read: "before" }, breaks, { type: ["New rule", "No spoilers"] }, "Add", says, { read: "failed" }, "Dismiss", { read: "dismissed" }, "Turn off:", says, { read: "switched" }, works, "Add", { wait: 100 }, { read: "worked" }], { ...open, page: "rules", width: 1240 });
+  assert.equal(rules.failed.fields["New rule"], "No spoilers");
+  assert.match(rules.failed.text, /Add Can’t reach/, "under the field, not in the chat next to it");
+  assert.ok(!rules.dismissed.text.includes(why));
+  assert.ok(rules.before.on.length > 1);
+  assert.deepEqual(rules.switched.on, rules.before.on, "a switch that did nothing goes back");
+  assert.ok(!rules.worked.text.includes(why));
+  assert.equal(rules.worked.fields["New rule"], "");
+
+  const chat = await visit([breaks, { write: "Is dinner ready?" }, "Send Message", says, { read: "failed" }, works, "Send Message", { wait: 100 }, { read: "worked" }], { ...open, page: null, width: 400 });
+  assert.equal(chat.failed.fields.Message, "Is dinner ready?");
+  assert.ok(!acts(chat).slice(0, chat.failed.calls).some(([name]) => name === "submit"), "no older draft is sent in its place");
+  assert.deepEqual(acts(chat).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+  assert.ok(!chat.worked.text.includes(why));
+
+  const bot = await visit(["New Bot", "Code Scout", breaks, "Create Bot", says, { read: "failed" }, works, "Create Bot", { wait: 100 }, { read: "worked" }, breaks, "New Group", says, "Usage", { wait: 300 }, { read: "usage" }], { ...open, page: null });
+  assert.match(bot.failed.text, /voice Create Bot Can’t reach/);
+  assert.doesNotMatch(bot.worked.text, /Create Bot/);
+  assert.match(bot.usage.text, /^Usage .*Can’t reach/);
+
+  const mail = await visit([breaks, "Disconnect", "Disconnect", says, { read: "failed" }], { ...open, plugins: "connected", page: "plugins:gmail", width: 400 });
+  assert.match(mail.failed.text, /Connected as you@example\.com/);
+  const t3 = await visit(["Connect T3 Code", breaks, "Open T3 Code", says, { read: "failed" }], {});
+  assert.match(t3.failed.text, /Get a sign-in code .*Can’t reach .*Try again$/);
+});
+
+test("what only the home's own computer can connect says so before it's pressed, and the rest works from here", { skip }, async () => {
+  const open = { homes: "elsewhere", width: 400 }, there = (what) => `You can only ${what} on Cameron’s MacBook, where your bots live. Open GucciBot there.`;
+  const none = await visit([{ read: "list" }, "Manage T3 Code", { read: "t3" }, "All plugins", "Connect Notion", "Next", { read: "notion" }, "Next", { type: ["token", "ntn_right"] }, "Connect", { see: "Notion is connected" }], open);
+  for (const name of ["T3 Code", "Gmail", "Outlook"]) {
+    assert.ok(none.list.disabled.includes(`Connect ${name}`), name);
+    assert.ok(none.list.text.includes(there(`connect ${name}`)), name);
+  }
+  assert.ok(!none.list.disabled.includes("Connect Notion"));
+  assert.ok(none.t3.disabled.includes("Connect…") && none.t3.text.includes(there("connect T3 Code")));
+  assert.ok(none.notion.text.includes(`Whole Notion ${there("give a bot this")}`));
+  assert.deepEqual(none.calls.filter((call) => call.ask === "notion_connect").map(({ mode }) => mode), ["selected"]);
+
+  const broken = await visit([{ see: "usage limit" }, { read: "list" }, "Manage Gmail", { read: "gmail" }, "All plugins", "Manage Notion", { read: "notion" }], { ...open, plugins: "broken" });
+  assert.deepEqual(broken.list.disabled.filter((name) => /^(Connect|Reconnect)/.test(name)), ["Reconnect T3 Code", "Reconnect Notion", "Reconnect Gmail", "Reconnect Outlook"]);
+  assert.match(broken.list.text, /Google ended this sign-in/, "what's wrong is still there");
+  assert.ok(broken.gmail.disabled.includes("Reconnect") && broken.gmail.text.includes(there("connect Gmail")));
+  assert.ok(broken.notion.disabled.includes("Reconnect") && broken.notion.text.includes(there("connect a bot to your whole Notion")));
+
+  const outlook = await visit(["Read mail and calendar", { wait: 100 }, { read: "less" }, "Disconnect", { read: "sure" }], { ...open, plugins: "connected", page: "plugins:outlook" });
+  assert.ok(outlook.less.text.includes(there("let bots send or add")));
+  assert.match(outlook.sure.text, /You can only connect it again on Cameron’s MacBook\./);
+  const here = await visit([{ read: "list" }], { homes: "devices" });
+  assert.doesNotMatch(here.list.text, /You can only/);
+  await visit([{ see: "Computer-in" }], { ...open, longNames: true });
+});
+
 test("a phone starts with the code, and everything on it can be touched", { skip }, async () => {
   const it = await visit([{ see: "Connect to your bots" }, { fingers: "join" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { fingers: "chat" }, "Show bots", { fingers: "bots" }, "Potato",
     "Settings", { fingers: "settings" }, "Open Devices", { fingers: "devices" }, { read: "page" }, "Close Devices", "Bot settings", { fingers: "profile" }, "Rules", { fingers: "rules" }], { page: null, homes: "phone", width: 390 });
@@ -1833,6 +1941,39 @@ test("a phone starts with the code, and everything on it can be touched", { skip
 });
 
 // Signing in is optional, and only there with a server that can send mail.
+
+test("a phone, and a computer without a microphone that uses another home, only show the bots", { skip }, async () => {
+  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|at login|system tray|for updates|Up to date|Hold Ctrl/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
+  for (const [more, only] of [[{ homes: "elsewhere", isPhone: true }, true], [{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
+    for (const width of [390, 900]) {
+      const it = await visit(steps, { page: null, width, ...more }), name = JSON.stringify([more, width]);
+      if (!only) {
+        assert.match(it.chat, /Start Hands-free|Microphone Settings/, name);
+        assert.match(it.settings, /Voice input.*at login.*system tray/, name);
+        if (width === 900) assert.match(it.chat, /Check for updates/, name);
+        continue;
+      }
+      assert.doesNotMatch(it.chat, talks, name);
+      assert.match(it.chat, /Send Message/, name);
+      assert.doesNotMatch(it.settings, talks, name);
+      assert.match(it.settings, /Speech.*Appearance/, name);
+    }
+  }
+  const why = "GucciBot there is newer.", phone = await visit([{ see: why }, { read: "line" }], { page: null, homes: "elsewhere", isPhone: true, standing: { is: "refused", why, fix: "updateHere" }, width: 390 });
+  assert.doesNotMatch(phone.line.text, /Check for updates/);
+});
+
+test("a code is scanned where there's a camera, and joins at once", { skip }, async () => {
+  const link = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+  const it = await visit([{ see: "Connect to your bots" }, { fingers: "start" }, { ends: "close" }, "Scan code", { read: "closed" }, { ends: "refuse" }, "Scan code", { read: "wrong" }, "Scan code", { see: "The soup is on" }],
+    { page: null, homes: "phone", canScan: true, width: 390 });
+  assert.deepEqual(it.start, { width: 390, small: [] });
+  assert.equal(it.closed.fields.joinCode, "");
+  assert.match(it.wrong.text, /That isn’t a code/);
+  assert.deepEqual(asked(it), ["scan_code", "scan_code", "scan_code", ["join_home", { code: link }], ["use_home", { id: "studio" }]]);
+  const without = await visit([{ see: "Connect to your bots" }, { read: "start" }], { page: null, homes: "phone", width: 390 });
+  assert.doesNotMatch(without.start.text, /Scan code/);
+});
 
 test("signing in at the first start shows the user's computers, and one of them can be asked for a code", { skip }, async () => {
   const it = await visit([{ read: "where" }, "Sign in", { read: "email" }, { type: ["email", "nobody"] }, "Send code", { read: "noAddress" }, { type: ["email", " ada@example.com "] }, "Send code", { read: "sent" },

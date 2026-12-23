@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { copy, openLink } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { Dialog, Shown, Spinner } from "./parts.js";
+import { Dialog, Failed, Shown, Spinner } from "./parts.js";
 
 // Gmail, Notion and ElevenLabs from Simple Icons (https://simpleicons.org, CC0). The other two are our own drawings.
 const marks = {
@@ -30,7 +30,7 @@ export const Tile = ({ id, size = 42 }) => html`
 export const Part = ({ icon, title, children, ...more }) => html`
   <section aria-label=${title} ...${more}>
     <h3><${Icon} name=${icon} size=${13} />${title}</h3>
-    <div class="settings-card">${children}</div>
+    <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
 /** Copies `text` and says so for a moment. */
@@ -50,17 +50,23 @@ export function CopyButton({ text, label }) {
 
 export const Command = ({ text }) => html`<div class="command"><code class="selectable">${text}</code><${CopyButton} text=${text} /></div>`;
 
+/** For what only works on the computer the bots live on, as the page in the browser comes back to that one. `home` is what
+ * it's called, for a device that joined it. */
+export const onlyThere = (home, what) => `You can only ${what} on ${home}, where your bots live. Open GucciBot there.`;
+export const againThere = (home) => `You can only connect it again on ${home}.`;
+export const OnlyThere = ({ home, what, ...more }) => html`<p class="only-there" ...${more}><${Icon} name="info" size=${12} /><span><${Shown} text=${onlyThere(home, what)} /></span></p>`;
+
 /** What went wrong, where the user can do something about it. */
 export const Trouble = ({ text, children }) => text ? html`
   <div class="trouble-note" role="alert"><span><${Icon} name="warning" size=${12} /><span><${Shown} text=${text} /></span></span>${children}</div>` : null;
 
-/** One of a few, with what each one means. */
+/** One of a few, with what each one means. One that `isOff` can't be picked. */
 export const Options = ({ label, options, value, disabled, onChange }) => html`
   <div class="options" role="radiogroup" aria-label=${label}>
-    ${options.map(({ id, name, about, picture }) => html`<label key=${id} class="option">
+    ${options.map(({ id, name, about, picture, isOff }) => html`<label key=${id} class="option" data-off=${isOff ? "" : null}>
       ${picture}
       <span><strong>${name}</strong>${about && html`<small>${about}</small>`}</span>
-      <input type="radio" name=${label} value=${id} checked=${value === id} disabled=${disabled} onChange=${() => onChange(id)} />
+      <input type="radio" name=${label} value=${id} checked=${value === id} disabled=${disabled || isOff} onChange=${() => onChange(id)} />
     </label>`)}
   </div>`;
 
@@ -95,6 +101,7 @@ export function Disconnect({ name, label = "Disconnect", ...question }) {
   return html`<div class="plugin-leave">
     <button class="push danger" onClick=${() => setAsking(true)}>${label}…</button>
     ${isAsking && html`<${Confirm} title=${`${label} ${name}?`} label=${label} ...${question} onClose=${() => setAsking(false)} />`}
+    <${Failed} />
   </div>`;
 }
 
@@ -119,10 +126,15 @@ export function useSignIn(account) {
     return () => clearTimeout(late);
   }, [asked, now]);
   /** `isQuiet` is for when the user can still change their mind, such as while they choose a file. */
-  const start = (work, isQuiet = false) => {
+  const start = async (work, isQuiet = false) => {
     setCame(null);
     setAsked({ before: now, isQuiet });
-    return work();
+    try {
+      await work();
+    } catch (reason) {
+      setAsked(null);
+      setCame({ is: "broken", what: typeof reason === "string" ? reason : "That didn’t work. Try again." });
+    }
   };
   return { start, isWaiting: isConnecting || !!asked && !asked.isQuiet, isDone: came?.is === "connected", trouble: came?.is === "broken" ? came.what : "" };
 }

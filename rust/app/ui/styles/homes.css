@@ -28,6 +28,12 @@
 .join-home .entry input { height: 40px; font: 500 16px/20px var(--mono); letter-spacing: .06em; border-radius: 10px; }
 .join-home .entry input:not(:placeholder-shown) { text-overflow: ellipsis; }
 .join-home .primary { min-height: 40px; min-width: 92px; }
+.join-from { grid-column: 1 / -1; display: flex; gap: 9px; font-size: 12.5px; line-height: 18px; color: var(--tool); text-wrap: pretty; }
+.choosing .join-from { margin: 0; }
+.join-from .icon { flex: none; margin-top: 2.5px; color: var(--accent); }
+/* With the camera next to the field, joining gets a line of its own. */
+.join-home .scan-code { height: 40px; padding-inline: 14px; border-radius: 10px; }
+.join-home .scan-code + .primary { grid-column: 1 / -1; }
 #join-trouble { grid-column: 1 / -1; }
 #join-trouble:empty { display: none; }
 .settings .join-home { padding-bottom: 16px; }

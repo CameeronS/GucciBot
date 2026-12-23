@@ -3,9 +3,10 @@ import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { AccountHomes, Asks, sentWords, SignIn } from "./account.js";
 import { otherHome, signOut, switchHome, useHomes } from "./app.js";
 import { Portrait } from "./face.js";
-import { AwayFix, awayWords, DevicesPage, JoinHome, useAway } from "./homes.js";
+import { attempt } from "./failures.js";
+import { AwayFix, awayWords, DevicesPage, JoinHome, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Shown, Turning, WindowButtons } from "./parts.js";
+import { Failed, Shown, Turning, WindowButtons } from "./parts.js";
 import { Command } from "./plugin-parts.js";
 import { ChooseProvider } from "./providers.js";
 
@@ -38,12 +39,13 @@ function Step({ title, about, bot, onBack, focuses = true, children }) {
 const Back = ({ onClick }) => html`<button type="button" class="step-back" onClick=${onClick}><${Icon} name="chevron" size=${11} />Back</button>`;
 
 /** The choice when there's nothing yet, and after "this computer" the provider as always. */
-export function FirstStart({ view, homes }) {
+export function FirstStart({ view, homes, isCovered }) {
   const [place, pick] = useState(isSigning(homes) ? "account" : null), [isBack, setIsBack] = useState(false);
   const back = () => {
     pick(null);
     setIsBack(true);
   };
+  useOffered(isCovered ? null : homes, () => pick("join"));
   if (place === "here") return html`<${ChooseProvider} providers=${view.agents.providers} before=${html`<${Back} onClick=${back} />`} />`;
   if (place === "account" && homes.account) return html`<${AccountStep} homes=${homes} onBack=${back} />`;
   if (place === "join") return html`<${JoinStep} key="join" homes=${homes} onBack=${back} />`;
@@ -79,11 +81,11 @@ function AccountStep({ homes, onBack }) {
   return html`<${Step} key="account" title=${account.homes.length ? "Your computers" : "No computers yet"} onBack=${onBack}
       about=${account.homes.length ? "Ask one to join it. It then shows a code to enter here." : html`On the computer your bots live on, open <b>Settings → Devices</b>, sign in under <b>Account</b> and add it.`}>
     ${account.homes.length > 0 && html`<div class="settings-card account-homes"><${AccountHomes} homes=${homes} /></div>`}
-    <p class="to-account"><${Shown} text=${account.email} /> <button type="button" class="link" onClick=${signOut}>Sign out</button></p>
+    <p class="to-account"><${Shown} text=${account.email} /> <button type="button" class="link" onClick=${() => attempt(signOut())}>Sign out</button></p>
   </${Step}>`;
 }
 
-const JoinStep = ({ homes, onBack, children }) => html`<${Step} title="Connect to your bots" focuses=${false} onBack=${onBack}
+const JoinStep = ({ homes, onBack, children }) => html`<${Step} title="Connect to your bots" focuses=${!!homes.offered} onBack=${onBack}
     about=${html`On the computer they live on, open <b>Settings → Devices</b> in GucciBot and choose <b>Add a device</b>. It shows a code to enter here.`}>
   <${JoinHome} homes=${homes} label="Connect" autofocus />
   ${children}
@@ -94,6 +96,7 @@ export function NoHome() {
   const homes = useHomes(), away = useAway(homes), [isManaging, setManaging] = useState(false), [wantsAccount, setWantsAccount] = useState(null);
   const home = otherHome(homes), words = home && awayWords(away?.isShown ? away : { ...home, standing: { is: "connecting" } });
   const isRefused = away?.standing.is === "refused", devices = () => setManaging(true);
+  useOffered(homes, () => home ? devices() : setWantsAccount(false));
   return html`<div class="window">
     <header data-tauri-drag-region><div class="creation-title" data-tauri-drag-region>GucciBot</div><div class="call" data-tauri-drag-region /><${WindowButtons} /></header>
     <main>
@@ -102,11 +105,11 @@ export function NoHome() {
           <div role="status"><h1><${Shown} text=${words.title} /></h1><p>${words.about && html`<${Shown} text=${words.about} />`}</p></div>
           <div class="reaching-ways">
             ${away && html`<${AwayFix} away=${away} onDevices=${devices} kind="large default" />`}
-            ${homes.here && html`<button class="push large" onClick=${() => switchHome("this")}>Use the bots on this computer</button>`}
+            ${homes.here && html`<button class="push large" onClick=${() => attempt(switchHome("this"))}>Use the bots on this computer</button>`}
             <button class="push large" onClick=${devices}>Devices</button>
           </div>
         </div></div>` : homes && (homes.account && (wantsAccount ?? isSigning(homes)) ? html`<${AccountStep} homes=${homes} onBack=${() => setWantsAccount(false)} />`
-          : html`<${JoinStep} homes=${homes}><${ToAccount} homes=${homes} onClick=${() => setWantsAccount(true)} /></${JoinStep}>`)}</div>
+          : html`<${JoinStep} homes=${homes}><${ToAccount} homes=${homes} onClick=${() => setWantsAccount(true)} /></${JoinStep}>`)}<${Failed} isLast /></div>
       ${isManaging && html`<aside class="app-settings settings plugins" aria-label="Devices"><${DevicesPage} homes=${homes} onClose=${() => setManaging(false)} /></aside>`}
     </main>
   </div>`;

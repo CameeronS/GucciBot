@@ -22,7 +22,7 @@
 .phone .link { min-width: 44px; padding-inline: 8px; }
 /* In a sentence it can be pressed around the words without moving the lines apart. */
 .phone p .link { min-height: 0; padding-block: 13px; margin-block: -13px; }
-.phone .join-home :is(input, .primary) { height: 44px; }
+.phone .join-home :is(input, .primary, .scan-code) { height: 44px; }
 .phone .segments :is(label, span) { min-width: 44px; min-height: 44px; }
 .phone .speech-speed input { height: 44px; }
 /* What the system draws the menu of can be pressed around it. */

@@ -74,7 +74,7 @@
 .settings :is(.row.about, .row small, .computer-help) { font-size: 12px; line-height: 17px; font-weight: 400; color: var(--quiet); text-wrap: pretty; }
 /* What a row needs to say more about follows it without a line. */
 .settings :is(.row.about, .computer-help) { min-height: 0; border-top: 0; padding: 0 0 13px; margin-top: -4px; }
-.settings-card > .row.about:first-child { margin-top: 0; padding-block: 13px; }
+.settings-card > .row.about:first-child, .settings-card > .reach:first-child > .row.about:first-child { margin-top: 0; padding-block: 13px; }
 .settings .row[role="alert"] { color: var(--danger); }
 .settings .value { font-weight: 400; color: var(--quiet); text-align: right; font-variant-numeric: tabular-nums; }
 

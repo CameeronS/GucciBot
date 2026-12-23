@@ -2,6 +2,7 @@
 // `homes.account` there's nothing to sign in to, and nothing here shows.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 import { addHome, askHome, blockAsk, cancelAsk, cancelSignIn, deleteAccount, dropHome, endSignIn, enterCode, sendCode, signOut, turnDown } from "./app.js";
+import { attempt } from "./failures.js";
 import { CodeShown, JoinHome, kindOf, Machine, TimeLeft, useAsk, when } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Row, Shown, Turning } from "./parts.js";
@@ -44,8 +45,8 @@ function Asked({ homes, name, onAgain }) {
     : isOn ? html`Asking <b>${name}</b> for a code…` : html`<b>${name}</b> can’t be reached now. Turn it on, and it shows a code.`;
   return html`<div class="asked">
     <p role="status">${is === "waiting" && html`<${Turning} />`}<span>${words}</span></p>
-    ${isOpen && html`<${JoinHome} homes=${homes} label="Connect" autofocus=${is === "shown"} key=${is} />`}
-    <div class="asked-ways">${isOpen ? html`<button class="push" onClick=${cancelAsk}>Cancel</button>` : html`<button class="push" onClick=${onAgain}>Ask again</button>`}</div>
+    ${isOpen && html`<${JoinHome} homes=${homes} label="Connect" offered=${null} autofocus=${is === "shown"} key=${is} />`}
+    <div class="asked-ways">${isOpen ? html`<button class="push" onClick=${() => attempt(cancelAsk())}>Cancel</button>` : html`<button class="push" onClick=${onAgain}>Ask again</button>`}</div>
   </div>`;
 }
 

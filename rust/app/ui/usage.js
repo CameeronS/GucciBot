@@ -32,12 +32,13 @@ function Limit({ label, usedPercent, windowDurationMins, resetsAt }) {
 }
 
 export function Usage({ direct, onClose }) {
-  const [reports, setReports] = useState(null), [busy, setBusy] = useState(true), [shown, show] = useState(false);
+  const [reports, setReports] = useState(null), [busy, setBusy] = useState(true), [shown, show] = useState(false), [why, setWhy] = useState("");
   async function refresh() {
     setBusy(true);
     try {
       setReports(await usage());
-    } catch {
+    } catch (reason) {
+      setWhy(typeof reason === "string" ? reason : "Couldn’t read T3 Code usage.");
       setReports(null);
     } finally {
       setBusy(false);
@@ -50,7 +51,7 @@ export function Usage({ direct, onClose }) {
     return () => clearTimeout(timer);
   }, []);
   if (!shown) return null;
-  const empty = !reports ? busy ? "Reading usage…" : "Couldn’t read T3 Code usage."
+  const empty = !reports ? busy ? "Reading usage…" : why
     : "No reports found. Open T3 Code to check provider usage.";
   return html`<${Dialog} label="Usage" onClose=${onClose} onKeyDown=${(event) => event.stopPropagation()}>
     <div class="usage">
