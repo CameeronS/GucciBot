@@ -11,7 +11,7 @@ use guccibot_core::{
     question::Picked,
     vault::{Auth, Secret, SecretName},
 };
-use guccibot_homes::{Engine, File, Outcome, Picture, Tell};
+use guccibot_homes::{Engine, File, Hears, Outcome, Picture, Say, Tell};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -78,6 +78,10 @@ impl guccibot_homes::Seat for Seat {
 
     fn take(&self, what: &str, with: Value, file: File) -> BoxFuture<'static, Outcome> {
         self.receive(what, with, file).unwrap_or_else(|why| ready(Err(why)).boxed())
+    }
+
+    fn speech(&self, say: Say) -> Option<Hears> {
+        Some(Seat::speech(self, say))
     }
 }
 

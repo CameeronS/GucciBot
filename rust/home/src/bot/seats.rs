@@ -6,26 +6,31 @@ use std::{
     collections::HashMap,
     mem,
     ops::Deref,
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
     rc::Rc,
     sync::{Arc, Mutex},
 };
 
-use guccibot_core::{Error, Result, overview::Contact};
+use guccibot_core::{Error, Result, overview::Contact, speed::Speed};
 use jiff::Timestamp;
-use tokio::task::AbortHandle;
+use serde_json::Value;
+use tokio::{
+    sync::mpsc,
+    task::{AbortHandle, yield_now},
+};
 
 use super::{
     Bots, Change, Chat, Doing, Work,
-    listening::Microphone,
-    mouth::Mouth,
+    listening::{Call, Listener},
     phase::seen,
     senses::{NOTHING_HERE, Senses},
     settings::Likes,
     shortcut,
 };
 use crate::{
+    speech::{Far, Near, Silent, Speech, Take},
     view::{Activity, Draft, Glance, Phase, View},
-    voice::Ears,
 };
 
 const NOT_READY: &str = "I'm still getting ready.";
@@ -45,12 +50,13 @@ pub(super) struct Sitting {
     own: RefCell<Own>,
     /// One that hears, says and shows nothing while the device is gone.
     device: RefCell<Rc<Device>>,
+    /// What the device hears and says.
+    speech: RefCell<Rc<dyn Speech>>,
 }
 
 /// The device itself, from when it sits down until it leaves.
 pub(super) struct Device {
     pub senses: Senses,
-    pub microphone: Microphone,
     tell: Box<dyn Fn(Change)>,
     /// What it shows, for any thread to look at. None once it's gone.
     shown: Option<Arc<Mutex<View>>>,
@@ -75,19 +81,25 @@ pub(super) struct Own {
     pub doing: Option<Doing>,
     /// Whether the call has the microphone, so they can start talking.
     pub is_on_the_line: bool,
-    /// What the user records or listens to. A turn is its bot's.
+    /// What the user listens to, or imports. A turn is its bot's.
     pub task: Option<AbortHandle>,
-    /// Gets the voice and ears ready.
+    /// Gets the rest ready once there's a voice and ears.
     pub preparing: Option<AbortHandle>,
-    /// Listens for as long as a call goes on, alongside every reply.
-    pub call: Option<AbortHandle>,
+    /// What the user records with the hotkey or for the draft, until its words are there.
+    pub recording: Option<Take>,
+    /// Goes on alongside every reply.
+    pub call: Option<Call>,
+    pub last_take: Take,
     pub is_hands_free: bool,
     pub is_muted: bool,
     pub is_hearing_speech: bool,
     pub is_locked: bool,
-    /// Or why there's none. The same goes for the mouth.
-    pub ears: Result<Arc<dyn Ears>>,
-    pub mouth: Result<Rc<Mouth>>,
+    /// Whether the device can make out words, or why not. The same goes for the mouth.
+    pub ears: Result<()>,
+    pub mouth: Result<()>,
+    /// How the bot they talk to sounds.
+    pub voice: String,
+    pub speed: Speed,
     pub has_microphone: bool,
     pub has_hotkey: bool,
     pub launch_at_login: bool,
@@ -115,13 +127,17 @@ impl Own {
             is_on_the_line: false,
             task: None,
             preparing: None,
+            recording: None,
             call: None,
+            last_take: 0,
             is_hands_free: false,
             is_muted: false,
             is_hearing_speech: false,
             is_locked: false,
             ears: Err(Error::new(NOT_READY)),
             mouth: Err(Error::new(NOT_READY)),
+            voice: String::new(),
+            speed: Speed::default(),
             has_microphone: true,
             has_hotkey: true,
             launch_at_login: false,
@@ -181,7 +197,12 @@ impl Own {
 
 impl Sitting {
     pub fn new(id: DeviceId, current: String, likes: Likes) -> Self {
-        Self { id, own: RefCell::new(Own::new(current, likes)), device: RefCell::new(Rc::new(Device::gone())) }
+        Self {
+            id,
+            own: RefCell::new(Own::new(current, likes)),
+            device: RefCell::new(Rc::new(Device::gone())),
+            speech: RefCell::new(Rc::new(Silent)),
+        }
     }
 
     pub fn own(&self) -> Ref<'_, Own> {
@@ -192,6 +213,16 @@ impl Sitting {
         self.own.borrow_mut()
     }
 
+    /// Only for right now. It should end when the device leaves.
+    pub fn speech(&self) -> Rc<dyn Speech> {
+        self.speech.borrow().clone()
+    }
+
+    /// Whether that's this one, and no other took its place.
+    fn has_speech(&self, far: &Rc<Far>) -> bool {
+        ptr::addr_eq(Rc::as_ptr(&self.speech.borrow()), Rc::as_ptr(far))
+    }
+
     pub fn is_here(&self) -> bool {
         self.device.borrow().shown.is_some()
     }
@@ -199,7 +230,7 @@ impl Sitting {
 
 impl Device {
     fn new(senses: Senses, tell: Box<dyn Fn(Change)>, shown: Option<Arc<Mutex<View>>>) -> Self {
-        Self { microphone: Microphone::new(senses.line.clone()), senses, tell, shown, keys: Default::default() }
+        Self { senses, tell, shown, keys: Default::default() }
     }
 
     fn gone() -> Self {
@@ -305,6 +336,7 @@ impl Here {
 
     /// Shows the device what changed since the last time. Returns whether anything did.
     pub fn show(&self) -> bool {
+        self.seat.speech().know(self.moment());
         let device = self.device();
         let Some(shown) = &device.shown else { return false };
         let view = self.draw();
@@ -386,26 +418,68 @@ impl Here {
 
     /// The device left. What its user typed stays, and so does what its bot does for them.
     fn leave(&self) {
+        let glance = self.lose_speech();
+        self.change_own().is_looking = false;
+        *self.seat.device.borrow_mut() = Rc::new(Device::gone());
+        self.go_back_to(glance);
+    }
+
+    /// The device is on another computer, and hears and speaks there for as long as `words` can come.
+    pub fn hear_afar(&self, say: impl Fn(Value) + 'static, mut words: mpsc::UnboundedReceiver<Value>) {
+        let glance = self.lose_speech();
+        self.go_back_to(glance);
+        let far = Rc::new(Far::new(say));
+        self.seat.speech.replace(far.clone());
+        // Its app knows its keys, and says which they are.
+        self.change_own().has_hotkey = false;
+        if self.now().knows_models() {
+            self.prepare();
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            while let Some(word) = words.recv().await {
+                if !this.seat.has_speech(&far) {
+                    return;
+                }
+                let hear = || far.hear(word).into_iter().for_each(|word| this.came(word));
+                if catch_unwind(AssertUnwindSafe(hear)).is_err() {
+                    this.break_down();
+                }
+                // A slow link can bring several at once. Whoever waited for this one goes on before the next, as they
+                // would have here.
+                yield_now().await;
+            }
+            if this.seat.has_speech(&far) {
+                let glance = this.lose_speech();
+                this.go_back_to(glance);
+            }
+        });
+    }
+
+    /// Ends the call and what's being recorded, said or got ready. Returns what they saw during the call.
+    fn lose_speech(&self) -> Option<Glance> {
         if self.phase().is_dictating() {
             self.discard_dictation();
         }
         self.stop_doing();
         self.leave_call();
+        self.stop_talking();
         let glance = {
             let own = &mut *self.change_own();
             if let Some(preparing) = own.preparing.take() {
                 preparing.abort();
             }
-            if let Ok(mouth) = &own.mouth {
-                mouth.stop();
-            }
-            (own.is_hands_free, own.is_muted, own.is_locked, own.is_looking) = (false, false, false, false);
+            (own.is_hands_free, own.is_muted, own.is_locked) = (false, false, false);
             (own.doing, own.is_on_the_line, own.is_hearing_speech) = (None, false, false);
             (own.ears, own.mouth) = (Err(Error::new(NOT_READY)), Err(Error::new(NOT_READY)));
             own.glance.take()
         };
-        *self.seat.device.borrow_mut() = Rc::new(Device::gone());
-        // The call is over, so they come back to the chat they saw. The bot they talked to may still be at it.
+        self.seat.speech.replace(Rc::new(Silent));
+        glance
+    }
+
+    /// The call is over, so they come back to the chat they saw. The bot they talked to may still be at it.
+    fn go_back_to(&self, glance: Option<Glance>) {
         if let Some(glance) = glance.filter(|_| self.now().work_of(&self.current()).is_none()) {
             _ = self.choose(&glance.bot);
         }
@@ -430,6 +504,8 @@ impl Bots {
         if senses.load_voice.is_none() {
             here.change_own().mouth = Err(Error::new(NOTHING_HERE));
         }
+        let near = Near::new(&senses, self.setup.models(), self.setup.second, Rc::new(Listener::new(&here)));
+        here.seat.speech.replace(Rc::new(near));
         let shown = Arc::new(Mutex::new(here.draw()));
         *here.seat.device.borrow_mut() = Rc::new(Device::new(senses, Box::new(tell), Some(shown.clone())));
         if self.now().knows_models() {

@@ -185,12 +185,13 @@ await step("A link opened on the laptop fills in the code, and the user joins", 
   check("Its tray lists the home's bots", ["Potato", "Chef"].every((name) => JSON.stringify(menu).includes(name)) && !JSON.stringify(menu).includes("Biscuit"));
 });
 
-await step("Talking to these bots is off, with the reason", async () => {
-  const off = await laptop.js(`[...document.querySelectorAll("main button:disabled")].map((it) => it.closest("[data-tooltip]")?.dataset.tooltip ?? it.title)`);
-  check("The button says why", off.some((it) => /can’t talk to bots on another computer/.test(it)));
-  const { ok, why } = await laptop.act({ do: "startDictation" });
-  check("So does the app when asked", [ok, /can’t talk to bots on another computer/.test(why)], [false, true]);
-  await shots("no-voice", laptop);
+await step("A call with these bots is only on the computer it began on", async () => {
+  await laptop.click("Start Hands-free");
+  await laptop.until("the call", `!!${laptop.find("End Call")}`);
+  check("The home isn't in it", await studio.js(`!!${studio.find("Start Hands-free")}`));
+  await shots("in-a-call");
+  await laptop.click("End Call");
+  await laptop.until("the end of the call", `!!${laptop.find("Start Hands-free")}`);
 });
 
 await step("A reply grows on both at once", async () => {

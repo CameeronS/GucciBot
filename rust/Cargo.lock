@@ -2447,6 +2447,7 @@ dependencies = [
  "getrandom 0.4.4",
  "guccibot-core",
  "guccibot-homes",
+ "guccibot-link",
  "image",
  "jiff",
  "log",

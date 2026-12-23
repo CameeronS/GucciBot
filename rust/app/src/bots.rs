@@ -9,7 +9,10 @@ use futures_util::{
     future::{BoxFuture, ready},
 };
 use guccibot_core::{orders::ThreadRef, place, roster::Appearance};
-use guccibot_home::kept::{self, Kept};
+use guccibot_home::{
+    JoinedSound,
+    kept::{self, Kept},
+};
 use guccibot_homes::{
     Current, File, Homes, HomesSetup, Host, HostSetup, Outcome, Picture, Seat as _, TABLE, Told, Way, link::Listen, way,
 };
@@ -24,8 +27,6 @@ use crate::{
     windows,
 };
 
-/// Until a device can send the words it heard and say the ones it gets.
-const CANT_TALK: &str = "You can’t talk to bots on another computer yet. You can type to them.";
 const IN_A_WINDOW: &str = "Open GucciBot’s window to do that.";
 const ON_THE_WAY: &str = "You just went to other bots. Try again.";
 #[cfg(debug_assertions)]
@@ -40,6 +41,8 @@ pub struct Bots {
     seat: Seat,
     /// All the homes this computer knows, and itself as one. A demo has none.
     homes: Option<Homes>,
+    /// What the user says to the bots of another home, and hears from them. A demo has none.
+    sound: Option<Arc<JoinedSound>>,
     #[cfg(debug_assertions)]
     pub host: Option<Host>,
     now: Mutex<Now>,
@@ -92,7 +95,6 @@ impl Own {
         let mut view = view.clone();
         if let (Value::Object(view), Value::Object(own)) = (&mut view, json!(self)) {
             view.extend(own);
-            view.insert("cantTalk".into(), CANT_TALK.into());
         }
         view
     }
@@ -117,7 +119,6 @@ pub struct Shown {
     pub shows_in_tray: bool,
     pub theme: Theme,
     pub app_icon: AppIcon,
-    cant_talk: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -168,7 +169,6 @@ impl Default for Shown {
             shows_in_tray: false,
             theme: Theme::default(),
             app_icon: AppIcon::default(),
-            cant_talk: None,
         }
     }
 }
@@ -203,7 +203,7 @@ impl Shown {
     }
 
     pub fn can_talk(&self) -> bool {
-        self.phase.is_usable() && self.cant_talk.is_none()
+        self.phase.is_usable()
     }
 }
 
@@ -253,7 +253,7 @@ pub fn before(windows: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl 
 
 impl Bots {
     /// The app takes devices in once the user shares its bots, and only then listens for any.
-    pub fn start(app: &AppHandle, home: Home, seat: Seat) -> Self {
+    pub fn start(app: &AppHandle, home: Home, seat: Seat, sound: Arc<JoinedSound>) -> Self {
         let folder = place::support();
         let tell = app.clone();
         let (host, homes) = tauri::async_runtime::block_on(async {
@@ -275,6 +275,7 @@ impl Bots {
                 app: app.package_info().version.to_string(),
                 relay: kept::relay(),
                 host: Some(host.clone()),
+                sound: Some(sound.clone()),
                 file,
                 secrets,
                 save_file,
@@ -299,6 +300,7 @@ impl Bots {
             home: Some(home),
             seat,
             homes: Some(homes),
+            sound: Some(sound),
             #[cfg(debug_assertions)]
             host: Some(host),
             now: Mutex::new(now),
@@ -322,7 +324,15 @@ impl Bots {
             shown: Arc::new(Shown::read(&json!(view))),
             is_looking: false,
         };
-        Self { app: app.clone(), home: None, seat: Seat::showing(view), homes: None, host: None, now: Mutex::new(now) }
+        Self {
+            app: app.clone(),
+            home: None,
+            seat: Seat::showing(view),
+            homes: None,
+            sound: None,
+            host: None,
+            now: Mutex::new(now),
+        }
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -364,6 +374,9 @@ impl Bots {
         let (app, are_here) = (&self.app, self.are_here());
         match change {
             Change::View(view) => {
+                if let Some(sound) = &self.sound {
+                    sound.keep_ready(view.keeps_ready);
+                }
                 let own = Own::new(&view);
                 let is_new = std::mem::replace(&mut self.now().own, own.clone()) != own;
                 if are_here {
@@ -380,6 +393,15 @@ impl Bots {
             Change::Alert => {}
             #[cfg(feature = "direct")]
             Change::Quit => app.exit(0),
+        }
+    }
+
+    /// The same for the sound of this computer while it uses another home. There's nothing else that it tells.
+    pub fn hear_there(&self, change: Change) {
+        match change {
+            Change::Level(level) => _ = self.app.emit("level", level),
+            Change::Heard => crate::play_heard(),
+            _ => {}
         }
     }
 
@@ -482,6 +504,24 @@ impl Bots {
         }
     }
 
+    /// The same for the bots of another home. Going away from those ends all of it by itself.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn hush_there(&self) {
+        let shown = self.shown();
+        if self.are_here() {
+            return;
+        }
+        if shown.is_hands_free {
+            self.voice("hangUp");
+        }
+        if shown.is_recording {
+            self.voice("cancelRecording");
+        }
+        if shown.phase == Phase::Dictating {
+            self.voice("finishDictation");
+        }
+    }
+
     /// Whether the user looks at the window. Only the bots they see there count as seen.
     pub fn look(&self, on: bool) {
         if std::mem::replace(&mut self.now().is_looking, on) == on {
@@ -492,11 +532,9 @@ impl Bots {
         self.does(json!({"do": "look", "on": on}));
     }
 
-    /// For what the user says and hears here. Other bots can't be talked to yet.
-    pub fn voice(&self, act: Act) {
-        if self.are_here() {
-            self.seat.act(act);
-        }
+    /// For what the user says, by the name of the act.
+    pub fn voice(&self, act: &str) {
+        self.does(json!({"do": act}));
     }
 
     /// Something from a menu, as the pages would send it.
@@ -523,7 +561,6 @@ impl Bots {
         }
         let name = act["do"].as_str().unwrap_or_default();
         match way(name, &act) {
-            Some(Way::Device) if ["startCall", "startDictation", "talk"].contains(&name) => fail(CANT_TALK),
             Some(Way::Device) => here(act),
             _ => self.there(|homes| homes.command("act", json!({"act": act}))),
         }
@@ -672,9 +709,8 @@ mod tests {
             assert_eq!(page[own], json!(here)[own], "{own}");
         }
         assert_eq!((&page["bots"], &page["lines"]), (&json!(there)["bots"], &json!(there)["lines"]));
-        assert_eq!(page["cantTalk"], CANT_TALK);
         let shown = Shown::deserialize(&page).unwrap();
-        assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", false));
+        assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", true));
         assert!(Shown::read(&json!(here)).can_talk());
     }
 

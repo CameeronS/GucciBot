@@ -3,7 +3,10 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -12,8 +15,8 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::watch,
-    time::timeout,
+    sync::{mpsc, watch},
+    time::{Instant, sleep_until, timeout},
 };
 
 /// Long enough for anything but the waits a test is about.
@@ -145,6 +148,10 @@ pub async fn until<T: Clone>(watched: &mut watch::Receiver<T>, limit: Duration, 
 pub struct Wire {
     pub address: SocketAddr,
     mood: watch::Sender<Mood>,
+    /// How many bytes went to the target, and came from there.
+    carried: Arc<[AtomicUsize; 2]>,
+    /// How long each byte is on its way.
+    delay: watch::Sender<Duration>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,21 +167,26 @@ impl Wire {
     pub async fn to(target: SocketAddr) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mood = watch::Sender::new(Mood::Works);
-        let wire = Self { address, mood: mood.clone() };
+        let (mood, delay) = (watch::Sender::new(Mood::Works), watch::Sender::new(Duration::ZERO));
+        let wire = Self { address, mood: mood.clone(), carried: Arc::default(), delay: delay.clone() };
+        let carried = wire.carried.clone();
         tokio::spawn(async move {
             while let Ok((near, _)) = listener.accept().await {
-                let mood = mood.subscribe();
+                let (mood, delay, carried) = (mood.subscribe(), delay.subscribe(), carried.clone());
                 tokio::spawn(async move {
                     if *mood.borrow() == Mood::Broken {
                         return;
                     }
                     let Ok(far) = TcpStream::connect(target).await else { return };
+                    // As the ends themselves do, or small messages would wait for each other here.
+                    for end in [&near, &far] {
+                        end.set_nodelay(true).unwrap();
+                    }
                     let ((near_in, near_out), (far_in, far_out)) = (near.into_split(), far.into_split());
                     let mut end = mood.clone();
                     tokio::select! {
-                        () = carry(near_in, far_out, mood.clone()) => {}
-                        () = carry(far_in, near_out, mood) => {}
+                        () = carry(near_in, far_out, mood.clone(), delay.clone(), &carried[0]) => {}
+                        () = carry(far_in, near_out, mood, delay, &carried[1]) => {}
                         _ = end.wait_for(|mood| *mood == Mood::Broken) => {}
                     }
                 });
@@ -187,18 +199,52 @@ impl Wire {
         log::debug!(target: "guccibot_test", "The network: {mood:?}");
         self.mood.send_replace(mood);
     }
+
+    /// Everything takes this long from now on, in each direction.
+    pub fn delay(&self, time: Duration) {
+        self.delay.send_replace(time);
+    }
+
+    /// How many bytes went to the target so far, and came from there.
+    pub fn carried(&self) -> [usize; 2] {
+        [&self.carried[0], &self.carried[1]].map(|bytes| bytes.load(Relaxed))
+    }
 }
 
-async fn carry(mut from: impl AsyncReadExt + Unpin, mut to: impl AsyncWriteExt + Unpin, mut mood: watch::Receiver<Mood>) {
-    let mut bytes = vec![0; 1 << 16];
-    while let Ok(length @ 1..) = from.read(&mut bytes).await {
-        // What was lost in silence stays lost.
-        if *mood.borrow_and_update() == Mood::Silent {
-            std::future::pending::<()>().await;
+async fn carry(
+    mut from: impl AsyncReadExt + Unpin, mut to: impl AsyncWriteExt + Unpin, mut mood: watch::Receiver<Mood>,
+    delay: watch::Receiver<Duration>, carried: &AtomicUsize,
+) {
+    let (to_deliver, mut deliveries) = mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
+    let take = async {
+        let mut bytes = vec![0; 1 << 16];
+        while let Ok(length @ 1..) = from.read(&mut bytes).await {
+            // What was lost in silence stays lost.
+            if *mood.borrow_and_update() == Mood::Silent {
+                std::future::pending::<()>().await;
+            }
+            carried.fetch_add(length, Relaxed);
+            let due = Instant::now() + *delay.borrow();
+            _ = to_deliver.send((due, bytes[..length].to_vec()));
         }
-        if to.write_all(&bytes[..length]).await.is_err() {
-            return;
+        // What's still on its way arrives.
+        drop(to_deliver);
+        std::future::pending().await
+    };
+    let deliver = async {
+        while let Some((due, bytes)) = deliveries.recv().await {
+            // A timer is only good to a millisecond, so there's none without a delay.
+            if due > Instant::now() {
+                sleep_until(due).await;
+            }
+            if to.write_all(&bytes).await.is_err() {
+                return;
+            }
         }
+    };
+    tokio::select! {
+        () = take => {}
+        () = deliver => {}
     }
 }
 

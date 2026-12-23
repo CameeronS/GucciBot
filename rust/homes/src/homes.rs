@@ -21,7 +21,7 @@ use visit::{Order, Reply, Visit, What};
 
 use crate::{
     carry::MOST_BYTES,
-    engine::{File, Outcome, Picture},
+    engine::{File, Outcome, Picture, Sound},
     host::Host,
     kept::{HomesFile, HomesSecrets, Kept, Save},
     say,
@@ -41,6 +41,8 @@ pub struct HomesSetup {
     pub relay: Option<Relay>,
     /// This computer as a home. The desktop app always has one.
     pub host: Option<Host>,
+    /// What this device hears and says with, for the bots of a home elsewhere. Without it nobody can talk with them here.
+    pub sound: Option<Arc<dyn Sound>>,
     pub file: HomesFile,
     pub secrets: HomesSecrets,
     /// Neither may call the homes.
@@ -79,6 +81,7 @@ struct Inside {
     app: String,
     relay: Option<Relay>,
     host: Option<Host>,
+    sound: Option<Arc<dyn Sound>>,
     file: Arc<Kept<HomesFile>>,
     secrets: Kept<HomesSecrets>,
     state: Mutex<State>,
@@ -90,7 +93,7 @@ struct Inside {
 
 impl Homes {
     pub fn start(setup: HomesSetup) -> Self {
-        let HomesSetup { name, app, relay, host, file, secrets, save_file, save_secrets, tell } = setup;
+        let HomesSetup { name, app, relay, host, sound, file, secrets, save_file, save_secrets, tell } = setup;
         let (told, mut to_tell) = mpsc::unbounded_channel();
         let is_known = |id: &HomeId| file.homes.iter().any(|home| home.card.id == *id);
         let current = match file.current.filter(is_known) {
@@ -115,6 +118,7 @@ impl Homes {
             app,
             relay,
             host,
+            sound,
             file: Arc::new(Kept::new(file, save_file)),
             secrets: Kept::new(secrets, save_secrets),
             state: Mutex::new(state),
@@ -272,7 +276,7 @@ impl Inside {
         let save = move |home: &KnownHome| homes.upgrade().map_or(Ok(()), |homes| homes.learn(home));
         let device = Device::start(self.secrets.get().keys, me, home.clone(), save);
         let latest = if sits { state.latest.clone() } else { vec![] };
-        let visit = Visit::new(self.this.clone(), id, number, device, hello, latest);
+        let visit = Visit::new(self.this.clone(), id, number, device, hello, latest, self.sound.clone());
         let (orders, to_do) = mpsc::unbounded_channel();
         let task = tokio::spawn(visit.run(to_do, self.woken.subscribe())).abort_handle();
         let before = state.homes.iter().position(|entry| entry.known.card.id == id);
@@ -533,6 +537,7 @@ impl Inside {
         let name = act["do"].as_str().unwrap_or_default();
         let gap = match way(name, &act) {
             Some(Way::Act(gap)) => gap,
+            Some(Way::Voice) => return self.act_aloud(act),
             Some(Way::AtHome(why)) => return ready(Err(why.into())).boxed(),
             Some(_) => return ready(Err(say::NOT_FROM_HERE.into())).boxed(),
             None => return ready(Err(say::NOT_KNOWN.into())).boxed(),
@@ -549,27 +554,45 @@ impl Inside {
     }
 
     fn ask(&self, what: What) -> BoxFuture<'static, Outcome> {
-        let current = self.lock().current;
-        match current {
-            Current::Home(id) => {
-                let answer = self.order(id, what);
-                async move {
-                    match answer.await? {
-                        Reply::Json(answer) => Ok(answer),
-                        Reply::Bytes(_) => Err(say::FAILED.into()),
-                    }
-                }
-                .boxed()
+        let id = match self.home_in_use() {
+            Ok(id) => id,
+            Err(why) => return ready(Err(why)).boxed(),
+        };
+        let answer = self.order(id, what);
+        async move {
+            match answer.await? {
+                Reply::Json(answer) => Ok(answer),
+                Reply::Bytes(_) => Err(say::FAILED.into()),
             }
-            Current::This => ready(Err(say::LIVE_HERE.into())).boxed(),
-            Current::Nowhere => ready(Err(say::NO_HOME.into())).boxed(),
+        }
+        .boxed()
+    }
+
+    fn act_aloud(&self, act: Value) -> BoxFuture<'static, Outcome> {
+        match self.home_in_use() {
+            Ok(id) => self.send(id, |answer| Order::Talk { act, answer }).boxed(),
+            Err(why) => ready(Err(why)).boxed(),
         }
     }
 
-    /// Gives it to the visit right away, so that things stay in their order.
+    fn home_in_use(&self) -> Outcome<HomeId> {
+        match self.lock().current {
+            Current::Home(id) => Ok(id),
+            Current::This => Err(say::LIVE_HERE.into()),
+            Current::Nowhere => Err(say::NO_HOME.into()),
+        }
+    }
+
     fn order(&self, home: HomeId, what: What) -> impl Future<Output = Outcome<Reply>> + Send + use<> {
+        self.send(home, |answer| Order::Do { what, answer })
+    }
+
+    /// Gives it to the visit right away, so that things stay in their order.
+    fn send<T: Send, F: FnOnce(oneshot::Sender<Outcome<T>>) -> Order>(
+        &self, home: HomeId, order: F,
+    ) -> impl Future<Output = Outcome<T>> + Send + use<T, F> {
         let (answer, answered) = oneshot::channel();
-        let is_known = self.lock().find(&home).is_some_and(|entry| entry.orders.send(Order::Do { what, answer }).is_ok());
+        let is_known = self.lock().find(&home).is_some_and(|entry| entry.orders.send(order(answer)).is_ok());
         async move {
             if !is_known {
                 return Err(say::FORGOTTEN.into());

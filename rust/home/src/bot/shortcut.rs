@@ -14,7 +14,8 @@ impl Here {
     }
 
     pub(super) async fn start_hotkey(&self) {
-        if self.own().has_microphone {
+        // Another computer has its own keys.
+        if self.own().has_microphone && !self.seat.speech().is_far() {
             let device = self.device();
             let _turn = device.keys.lock().await;
             self.listen_for_saved().await;

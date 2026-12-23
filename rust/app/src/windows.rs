@@ -24,7 +24,7 @@ use crate::{
     bot::{app_icon, face},
     bots::{self, Shown},
     journal, menus, update,
-    view::{self, Act, AppIcon, Icon, Phase},
+    view::{self, AppIcon, Icon, Phase},
 };
 
 type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
@@ -228,6 +228,7 @@ pub fn go_to_background(app: &AppHandle) {
     log::info!("The user quit, so GucciBot runs on in the background");
     let bots = bots::of(app);
     bots.hush();
+    bots.hush_there();
     if let Some(chat) = app.get_webview_window("main")
         && !put_away(&chat.as_ref().window())
     {
@@ -314,7 +315,7 @@ fn put_away(window: &Window) -> bool {
         _ = app.emit_to("main", "window-hidden", true);
     }
     if shown.phase == Phase::Dictating {
-        bots.voice(Act::FinishDictation);
+        bots.voice("finishDictation");
     }
     can_hide
 }

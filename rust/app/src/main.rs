@@ -60,7 +60,6 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 use crate::{
     bot::{DeviceId, Home, Setup},
     bots::Bots,
-    view::Act,
 };
 
 /// The file the user picks.
@@ -345,10 +344,10 @@ fn main() {
     let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, keys, event| {
         let is_escape = keys.key == Code::Escape && !HOTKEY.lock().unwrap().ends_with("Escape");
         let act = match event.state {
-            ShortcutState::Pressed if is_escape => Act::CancelRecording,
+            ShortcutState::Pressed if is_escape => "cancelRecording",
             ShortcutState::Released if is_escape => return,
-            ShortcutState::Pressed => Act::Talk,
-            ShortcutState::Released => Act::SendRecording,
+            ShortcutState::Pressed => "talk",
+            ShortcutState::Released => "sendRecording",
         };
         if let Some(bots) = app.try_state::<Bots>() {
             bots.voice(act);
@@ -426,6 +425,8 @@ fn main() {
             #[cfg(not(any(windows, target_os = "macos")))]
             let launch_at_login = None;
             let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
+            // For while the windows show the bots of another home. It has its own line, as each one counts its sentences.
+            let (sounds, heard) = (senses::real(Some(elevenlabs.clone())), app.clone());
             let senses = bot::Senses { hotkey, copy: Arc::new(copy), launch_at_login, ..senses::real(Some(elevenlabs)) };
             let setup = Setup::real();
             // A copy that's being verified leaves the user's own settings alone.
@@ -433,9 +434,11 @@ fn main() {
             if !stand_in::is_on() {
                 setup.take_over(|| swift::saved().map(|it| it.settings()));
             }
+            let hear = move |change| bots::with(&heard, |bots| bots.hear_there(change));
+            let sound = Arc::new(guccibot_home::JoinedSound::start(&setup, sounds, hear));
             let home = Home::start(setup, notice);
             let seat = home.sit(DeviceId::Home, senses, move |change| bots::with(&to, |bots| bots.hear(change)));
-            app.manage(Bots::start(app, home, seat));
+            app.manage(Bots::start(app, home, seat, sound));
             bots::open_early(app);
             waking::start(app);
             #[cfg(debug_assertions)]

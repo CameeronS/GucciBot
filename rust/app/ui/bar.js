@@ -4,7 +4,7 @@ import { act, closeBar, openBarMenu, openWindow, start, thisWindow } from "./app
 import { Face, useTint } from "./face.js";
 import { tellAt } from "./failures.js";
 import { Icon } from "./icons.js";
-import { CantTalk, DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
+import { DictationControls, HangUpButton, MicrophoneButton, Middle, MuteButton, Round, SoundLevel, useEscape } from "./parts.js";
 
 function Bar({ view }) {
   const bot = view.bots.find((it) => it.id === view.current), phase = view.phase.is, name = view.contact?.name ?? bot.name;
@@ -26,8 +26,6 @@ function Bar({ view }) {
     <${Round} size=${32} icon="chat" kind="ghost" label="Open Chat" onClick=${() => openWindow("chat")} />
     ${view.isDictating ? html`<${DictationControls} view=${view} size=${40} />`
       : view.isHandsFree ? html`<${MuteButton} view=${view} size=${40} /><${HangUpButton} size=${40} />`
-      : view.cantTalk ? html`
-        ${isBusy && html`<${Round} size=${40} icon="stop" label="Stop" onClick=${() => act("stop")} />`}<${CantTalk} why=${view.cantTalk} size=${40} icon="phone" isBusy=${isBusy} />`
       : !view.hasMicrophone && phase === "ready" ? html`<${MicrophoneButton} size=${40} />`
       : html`
         ${isBusy ? html`<${Round} size=${40} icon="stop" label="Stop" onClick=${() => act("stop")} />`

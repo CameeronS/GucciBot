@@ -18,6 +18,8 @@ pub const FORGOTTEN: &str = "This device doesn’t know that home any more. Join
 pub const THIS_COMPUTER: &str = "That’s the code of this computer. Enter it on another device.";
 pub const NO_NAME: &str = "Enter a name first.";
 pub const NOT_SIGNED_IN: &str = "Sign in first.";
+pub const NO_SOUND: &str = "Talking doesn’t work on this device.";
+pub const NO_TALK: &str = "Your bots can’t hear this device yet. Try again in a moment.";
 pub const OLD_ASK: &str = "It doesn’t ask to join any more.";
 
 /// For something that was never sent.

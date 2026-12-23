@@ -15,7 +15,6 @@ Bots live on one computer, their home, and every other device shows the same one
 - `homes-only-there` says which computer to use for what can't be connected from a device: T3 Code, Gmail, Outlook and all of Notion. A folder is typed in place of picked.
 - `homes-account` signs in with a mailed code, lists the account's homes, asks one to join, signs out and deletes the account. Without a way to sign in, nothing mentions it.
 - `homes-asks` shows who wants to join over the chat and on every page of the settings, with the code to enter there, and turns down or blocks them.
-- `homes-cant-talk` has the voice buttons off while a home elsewhere is in use, and says why there.
 - `homes-server` asks the first device that joins a new server for its provider.
 - `homes-only-shows` leaves out calls, dictation, and the settings for the hotkey and microphone on a computer without a microphone that uses another home.
 

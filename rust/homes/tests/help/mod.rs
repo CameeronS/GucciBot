@@ -6,6 +6,7 @@ pub mod network;
 
 use std::{
     collections::{BTreeMap, HashMap},
+    panic::AssertUnwindSafe,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -50,6 +51,9 @@ struct All {
     views: Vec<Value>,
     /// The devices that joined, as the bots know them.
     joined: Vec<String>,
+    /// The talk with each device.
+    talks: HashMap<String, Spoken>,
+    is_mute: bool,
 }
 
 impl Bots {
@@ -108,13 +112,29 @@ impl Bots {
     }
 
     pub async fn until_done(&self, what: &str, times: usize) {
-        within(SOON, async {
-            while self.count(what) < times {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
+        eventually(|| self.count(what) >= times).await;
     }
+
+    /// Nobody can talk with these bots.
+    pub fn mute(&self) {
+        self.0.all.lock().unwrap().is_mute = true;
+    }
+
+    /// The talk with the only device there is.
+    pub fn talk(&self) -> Spoken {
+        let all = self.0.all.lock().unwrap();
+        assert_eq!(all.talks.len(), 1);
+        all.talks.values().next().unwrap().clone()
+    }
+}
+
+pub async fn eventually(is_it: impl Fn() -> bool) {
+    within(SOON, async {
+        while !is_it() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
 }
 
 impl Engine for Bots {
@@ -207,6 +227,84 @@ impl Seat for Sitting {
         self.mine("images", json!([{"id": file.name}]));
         ready(Ok(json!(file.name))).boxed()
     }
+
+    fn speech(&self, say: Say) -> Option<Hears> {
+        let mut all = self.bots.0.all.lock().unwrap();
+        if all.is_mute {
+            return None;
+        }
+        let spoken = all.talks.entry(self.device.clone()).or_default().clone();
+        let ear = spoken.begin(say);
+        Some(Box::new(move |word| ear.hear(word)))
+    }
+}
+
+// MARK: Talking
+
+/// One side of the talks that a device and its seat have. It remembers all that it heard, with "begins" and "ends" around
+/// each talk.
+#[derive(Clone, Default)]
+pub struct Spoken(Arc<Mutex<(Vec<Value>, Option<Say>)>>);
+
+impl Spoken {
+    fn begin(&self, say: Say) -> Ear {
+        let mut inside = self.0.lock().unwrap();
+        inside.0.push(json!("begins"));
+        inside.1 = Some(say);
+        Ear(self.clone())
+    }
+
+    fn note(&self, word: Value) {
+        self.0.lock().unwrap().0.push(word);
+    }
+
+    pub fn say(&self, word: Value) {
+        let say = self.0.lock().unwrap().1.clone().expect("a talk began");
+        say(word);
+    }
+
+    pub fn heard(&self) -> Vec<Value> {
+        self.0.lock().unwrap().0.clone()
+    }
+
+    /// Waits until it heard exactly these.
+    pub async fn until(&self, all: &Value) {
+        let is_it = async { eventually(|| json!(self.heard()) == *all).await };
+        assert!(AssertUnwindSafe(is_it).catch_unwind().await.is_ok(), "still {:?}", self.heard());
+    }
+}
+
+struct Ear(Spoken);
+
+impl Ear {
+    fn hear(&self, word: Value) {
+        self.0.note(word);
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        self.0.note(json!("ends"));
+    }
+}
+
+impl Sound for Spoken {
+    fn begin(&self, say: Say) -> Box<dyn Talk> {
+        Box::new(Spoken::begin(self, say))
+    }
+}
+
+impl Talk for Ear {
+    fn hear(&self, word: Value) {
+        Ear::hear(self, word);
+    }
+
+    /// Does it here, and tells the home then.
+    fn act(&self, act: Value) -> Outcome<()> {
+        self.0.note(act.clone());
+        self.0.say(json!({"did": act["do"]}));
+        Ok(())
+    }
 }
 
 // MARK: A home
@@ -284,6 +382,18 @@ impl TestHomes {
     }
 
     pub fn with(name: &str, host: Option<Host>, relay: Option<Relay>, file: HomesFile, secrets: HomesSecrets) -> Self {
+        Self::all_with(name, host, relay, None, file, secrets)
+    }
+
+    /// A device that can hear and speak.
+    pub fn with_sound(name: &str, sound: impl Sound) -> Self {
+        Self::all_with(name, None, None, Some(Arc::new(sound)), HomesFile::default(), HomesSecrets::default())
+    }
+
+    fn all_with(
+        name: &str, host: Option<Host>, relay: Option<Relay>, sound: Option<Arc<dyn Sound>>, file: HomesFile,
+        secrets: HomesSecrets,
+    ) -> Self {
         let (file, secrets) = (Saved::new(Mutex::new(file)), Saved::new(Mutex::new(secrets)));
         let told = Saved::<Vec<Told>>::default();
         let (counted, count) = watch::channel(0);
@@ -293,6 +403,7 @@ impl TestHomes {
             app: "0.9.9".into(),
             relay,
             host,
+            sound,
             file: file.lock().unwrap().clone(),
             secrets: secrets.lock().unwrap().clone(),
             save_file: save(&file),

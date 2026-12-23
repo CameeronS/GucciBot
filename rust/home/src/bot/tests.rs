@@ -9,6 +9,7 @@ mod copies;
 mod direct;
 mod history;
 mod homes;
+mod joined;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;

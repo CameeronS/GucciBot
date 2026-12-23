@@ -14,7 +14,7 @@ use tauri::{
 use crate::{
     bots::{self, Bot, Shown},
     journal,
-    view::{Act, Phase},
+    view::Phase,
     windows,
 };
 
@@ -193,13 +193,13 @@ pub fn choose(app: &AppHandle, id: &str) {
         "microphone" => crate::open_microphone_settings(),
         "newBot" => windows::show_main(app, bots.shown().phase.is_usable().then_some("newBot")),
         "startCall" => {
-            bots.voice(Act::StartCall);
+            bots.voice("startCall");
             windows::call_started(app);
         }
-        "finishDictation" => bots.voice(Act::FinishDictation),
-        "cancelDictation" => bots.voice(Act::CancelDictation),
-        "mute" => bots.voice(Act::ToggleMute),
-        "hangUp" => bots.voice(Act::HangUp),
+        "finishDictation" => bots.voice("finishDictation"),
+        "cancelDictation" => bots.voice("cancelDictation"),
+        "mute" => bots.voice("toggleMute"),
+        "hangUp" => bots.voice("hangUp"),
         "stop" => bots.does(stop()),
         "hideBar" => windows::close_bar(app),
         _ => {
@@ -374,6 +374,7 @@ fn as_text(items: Vec<Item>) -> String {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::view::Act;
 
     fn view(shot: &str) -> Shown {
         Shown::read(&json!(crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view))
@@ -409,14 +410,6 @@ mod tests {
         let known =
             [Act::Stop, Act::PutThrough { id: "max".into() }, Act::TalkTo { thread: None }, Act::TalkTo { thread: Some(thread) }];
         assert_eq!(acts, known);
-    }
-
-    #[test]
-    fn a_call_can_only_begin_where_the_bots_can_be_talked_to() {
-        let mut page = json!(crate::demo::shots().into_iter().find(|it| it.name == "chat").unwrap().view);
-        assert!(written(&Shown::read(&page)).contains(", Start Hands-free, "));
-        page["cantTalk"] = "Not yet.".into();
-        assert!(written(&Shown::read(&page)).contains(", [Start Hands-free], "));
     }
 
     #[test]

@@ -35,6 +35,7 @@ impl Joined {
             app: "test".into(),
             relay: None,
             host: None,
+            sound: None,
             file: HomesFile::default(),
             secrets: HomesSecrets::default(),
             save_file: Box::new(|_| Ok(())),
@@ -130,7 +131,7 @@ async fn a_joined_device_can_do_everything_on_the_list() {
                 assert_eq!(joined.give(name, with, file, data).await, Ok(Value::Null), "{name}");
             }
             Way::Bytes => assert!(["icon", "image"].contains(name), "try {name} below too"),
-            Way::Host | Way::Homes | Way::Device | Way::AtHome(_) => continue,
+            Way::Host | Way::Homes | Way::Device | Way::Voice | Way::AtHome(_) => continue,
         }
         count += 1;
     }

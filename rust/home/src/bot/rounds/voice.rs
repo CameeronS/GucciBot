@@ -229,9 +229,7 @@ impl Here {
                 },
             };
             let aloud = this.own().talks_with(&bot);
-            if let Ok(mouth) = &this.own().mouth {
-                mouth.start_reply();
-            }
+            this.start_reply();
             if let Some(proposal) = proposal {
                 this.ask_about(Asked::Round(proposal), &[text], aloud);
             } else {

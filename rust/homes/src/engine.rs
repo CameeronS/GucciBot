@@ -11,6 +11,12 @@ pub type Outcome<T = Value> = Result<T, String>;
 /// Tells what happened at a seat. It may be called from any thread, and never waits.
 pub type Tell = Arc<dyn Fn(Change) + Send + Sync>;
 
+/// Says something to the other side while the user talks with the bots. It may be called from any thread, and never waits.
+pub type Say = Arc<dyn Fn(Value) + Send + Sync>;
+
+/// Takes what the other side says, in the order it was said. No more comes once this is dropped.
+pub type Hears = Box<dyn Fn(Value) + Send + Sync>;
+
 /// The bots, wherever they run.
 pub trait Engine: Send + Sync + 'static {
     /// Opens the seat of a device. The same `device` gets the seat it had, with its open chat and drafts.
@@ -36,6 +42,30 @@ pub trait Seat: Send + Sync {
     /// Takes a file: a picture for the draft (`paste_image`), a skill for a bot (`import_skill`, whose `name` is in `with`)
     /// or a bot's icon (`pick_icon`).
     fn take(&self, what: &str, with: Value, file: File) -> BoxFuture<'static, Outcome>;
+    /// The device has a [`Sound`] of its own, so the user can talk with the bots there. `say` is for what the bots want
+    /// from it, and what it returns hears the rest. Both are only words: no sound goes over the link.
+    ///
+    /// Dropping what it returns ends the talk, and with it a call and whatever is being recorded or said. The device begins
+    /// another one when it can, which takes the place of the last. None where the bots can't talk.
+    fn speech(&self, _say: Say) -> Option<Hears> {
+        None
+    }
+}
+
+/// A device's microphone and speakers, with what turns sound into words and words into sound. The app gives it to
+/// [`Homes`](crate::Homes).
+pub trait Sound: Send + Sync + 'static {
+    /// The device is in touch with the home it uses. `say` is for its seat there.
+    fn begin(&self, say: Say) -> Box<dyn Talk>;
+}
+
+/// A device in touch with its seat. Dropping it ends the call and whatever is being recorded or said, at once.
+pub trait Talk: Send + Sync {
+    /// The seat says this.
+    fn hear(&self, word: Value);
+    /// The user did this, one of the acts that are [`Way::Voice`](crate::Way::Voice). It happens on the device first, so
+    /// nothing has to come back from the home before the microphone opens or the bot goes quiet.
+    fn act(&self, act: Value) -> Outcome<()>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

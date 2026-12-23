@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::{
     engine::Outcome,
     here::{Knock, Machine, ShownInvite},
+    voice::Voice,
 };
 
 /// Goes up when a device and a home of different ages can't understand each other any more.
@@ -30,6 +31,9 @@ pub enum FromDevice {
     Saw(u64),
     /// A patch didn't fit, so it needs the whole view.
     Again,
+    Voice(Voice),
+    /// The talk with this number is over.
+    Over(u64),
 }
 
 /// Said first on every link, and again when the user goes to this home or leaves it.
@@ -71,6 +75,8 @@ pub enum FromHome {
     Copy(String),
     Front,
     Alert,
+    Voice(Voice),
+    Over(u64),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
