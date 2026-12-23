@@ -21,6 +21,14 @@ use crate::{
 /// Two minutes is plenty for one turn, and stops a noisy room from going on forever.
 const TOO_LONG: usize = RATE * 120;
 
+/// What the words so far are to the bot.
+enum Meant {
+    Nothing,
+    /// Only something if the bot is done by now. The seat on the other computer knows.
+    Perhaps(String),
+    Surely(String),
+}
+
 /// What someone is saying in a call.
 struct Words {
     ears: Arc<dyn Ears>,
@@ -47,6 +55,15 @@ impl Pause {
 impl Moment {
     fn is(&self, stage: Stage) -> bool {
         self.stage == stage
+    }
+
+    /// Whether the bot goes on when someone says this. While it talks, words have to be worth stopping for.
+    pub fn goes_on_after(&self, words: &str) -> bool {
+        match self.stage {
+            Stage::Speaking => !manners::is_cutting_in(words),
+            Stage::Thinking => manners::is_nod(words),
+            _ => false,
+        }
     }
 }
 
@@ -109,20 +126,19 @@ impl Inside {
                         // Keep checking, until it's clear that they mean it.
                         if !words.is_sure && turns.silence == 0.0 && turns.voice >= check_at {
                             check_at = turns.voice + 0.9;
-                            words.is_sure = !self.understand(&turns, &words).await?.is_empty();
+                            words.is_sure = matches!(self.understand(&turns, &words).await?, Meant::Surely(_));
                         }
                     }
-                    Step::Paused => {
-                        words.text = self.understand(&turns, &words).await?;
-                        if words.text.is_empty() {
+                    Step::Paused => match self.understand(&turns, &words).await? {
+                        Meant::Surely(text) => (words.text, words.is_sure) = (text, true),
+                        Meant::Perhaps(text) => words.text = text,
+                        Meant::Nothing => {
                             forget(&mut turns, &mut words);
                             if self.above.moment().is_hearing {
                                 self.tell(Report::Nobody(take));
                             }
-                        } else {
-                            words.is_sure = true
                         }
-                    }
+                    },
                 }
                 let moment = self.above.moment();
                 if words.is_sure && !moment.is_hearing {
@@ -139,16 +155,20 @@ impl Inside {
                 let extra = if manners::sounds_unfinished(&words.text) { 1.0 } else { 0.0 };
                 let is_done = turns.silence >= moment.pause.seconds() + extra;
                 let is_too_long = turns.turn.len() > TOO_LONG;
-                if words.is_sure && turns.is_talking && (is_done || is_too_long) {
+                let has_words = words.is_sure || !words.text.is_empty();
+                if has_words && turns.is_talking && (is_done || is_too_long) {
                     if is_too_long {
-                        words.text = self.understand(&turns, &words).await?;
+                        words.text = match self.understand(&turns, &words).await? {
+                            Meant::Surely(text) | Meant::Perhaps(text) => text,
+                            Meant::Nothing => String::new(),
+                        };
                     }
-                    let said = mem::take(&mut words.text);
-                    if !said.is_empty() {
+                    let (said, is_sure) = (mem::take(&mut words.text), words.is_sure);
+                    if is_sure && !said.is_empty() {
                         words.usual = turns.loudness;
                     }
                     forget(&mut turns, &mut words);
-                    self.tell(Report::Words(take, said));
+                    self.tell(if is_sure { Report::Words(take, said) } else { Report::Aside(take, said) });
                 }
             }
             let is_quiet = self.above.moment().is(Stage::Listening) && !turns.is_talking;
@@ -168,24 +188,31 @@ impl Inside {
     }
 
     /// Words from someone other than the bot. While it talks, they also have to be worth stopping for.
-    async fn understand(&self, turns: &TurnDetector, so_far: &Words) -> Result<String> {
+    async fn understand(&self, turns: &TurnDetector, so_far: &Words) -> Result<Meant> {
         if self.is_faint(turns, so_far) {
-            return Ok(String::new());
+            return Ok(Meant::Nothing);
         }
         let (mouth, moment) = (&so_far.mouth, self.above.moment());
-        let was_replying = mouth.is_talking() || so_far.overlap > 0.0 || moment.is(Stage::Speaking);
-        let was_thinking = moment.is(Stage::Thinking);
+        let was_talking = mouth.is_talking() || so_far.overlap > 0.0;
         let heard = make_out(&so_far.ears, turns.turn.clone()).await?;
         let recent = mouth.recent_words();
         let is_itself = if turns.voice - so_far.overlap < ENOUGH_VOICE {
             manners::is_echo(&heard, &recent)
         } else {
-            was_replying && recent.to_lowercase().contains(&heard.to_lowercase()) && heard.split_whitespace().count() >= 3
+            (was_talking || moment.is(Stage::Speaking))
+                && recent.to_lowercase().contains(&heard.to_lowercase())
+                && heard.split_whitespace().count() >= 3
         };
-        let is_ignored = is_itself
-            || (was_replying || mouth.is_talking()) && !manners::is_cutting_in(&heard)
-            || was_thinking && manners::is_nod(&heard);
-        Ok(if is_ignored { String::new() } else { heard })
+        let is_talked_over = (was_talking || mouth.is_talking()) && !manners::is_cutting_in(&heard);
+        Ok(if heard.is_empty() || is_itself || is_talked_over {
+            Meant::Nothing
+        } else if !moment.goes_on_after(&heard) {
+            Meant::Surely(heard)
+        } else if moment.is_late {
+            Meant::Perhaps(heard)
+        } else {
+            Meant::Nothing
+        })
     }
 }
 

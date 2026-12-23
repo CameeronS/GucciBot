@@ -90,7 +90,7 @@ impl Here {
         };
         let own = self.own();
         let is_asked = self.now().is_asked(&own.current);
-        Moment { stage, is_asked, is_hearing: own.is_hearing_speech, pause: own.likes.pause }
+        Moment { stage, is_asked, is_hearing: own.is_hearing_speech, is_late: false, pause: own.likes.pause }
     }
 
     /// The device's sound has something to tell. Nobody waits any more for words from an earlier take.
@@ -139,6 +139,11 @@ impl Here {
                 if is_hearing || !words.is_empty() && self.listen_to_them() {
                     self.change_own().is_hearing_speech = false;
                     if words.is_empty() { self.settle() } else { self.reply(Message::spoken(words)) }
+                }
+            }
+            Report::Aside(take, words) if is_call(take) => {
+                if !self.moment().goes_on_after(&words) {
+                    self.hear(Report::Words(take, words));
                 }
             }
             Report::Quiet(take) if is_call(take) => self.end_quiet_call(),

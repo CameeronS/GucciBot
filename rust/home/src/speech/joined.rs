@@ -288,7 +288,7 @@ impl Joined {
 
     fn moment(&self) -> Moment {
         let now = self.seat().map(|seat| seat.now.get()).unwrap_or_default();
-        Moment { is_hearing: self.state.get().is_hearing, ..now }
+        Moment { is_hearing: self.state.get().is_hearing, is_late: true, ..now }
     }
 
     fn hear(&self, report: Report) {
@@ -309,6 +309,8 @@ impl Joined {
             }
             Report::Words(..) | Report::Nobody(_) => self.change(|state| state.is_hearing = false),
             Report::Failed(take, _) | Report::Quiet(take) => self.leave_call(*take),
+            // Whether it counts depends on whether they had heard everything.
+            Report::Aside(..) => _ = self.tell_spoken(),
             Report::SpokeUp(_) => {
                 self.change(|state| state.is_hearing = true);
                 return self.talk_over(&FromDevice::Report(report));

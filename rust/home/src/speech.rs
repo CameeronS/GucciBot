@@ -109,6 +109,9 @@ pub enum Report {
     Words(Take, String),
     /// The recording or call ended because this went wrong.
     Failed(Take, String),
+    /// A turn in a call that wouldn't stop the bot, such as “yes”. It counts if the bot was done, which only the seat knows
+    /// when it's on another computer.
+    Aside(Take, String),
     /// Someone talks in the call and means it. If the bot was talking, it has stopped or is about to.
     SpokeUp(Take),
     /// That was nobody after all.
@@ -130,6 +133,9 @@ pub struct Moment {
     /// Whether the seat knows that someone is talking.
     #[serde(skip)]
     pub is_hearing: bool,
+    /// Whether the seat is on another computer, so that it can be further along by now.
+    #[serde(skip)]
+    pub is_late: bool,
     /// How long a silence means that they're done.
     pub pause: Pause,
 }

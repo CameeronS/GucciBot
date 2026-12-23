@@ -278,6 +278,7 @@ What the device says, in `with`:
 | `{ "makingOut": 1 }`, `{ "goesOn": 1 }`, `{ "locked": 1 }`, `{ "dropped": 1 }` | The words come next, or they went on after all, or two taps keep it open, or nobody wants the words after a tap or Escape |
 | `{ "soFar": [1, "…"] }`, `{ "words": [1, "…"] }` | The words of a dictation up to now, and all of them. In a call `words` is one turn |
 | `{ "spokeUp": 1 }`, `{ "nobody": 1 }` | Someone talks in the call and means it, or it was nobody after all |
+| `{ "aside": [1, "Yes."] }` | A turn in a call that wouldn't stop the bot, while the bot was at it as far as the device knows |
 | `{ "quiet": 1 }`, `{ "failed": [1, "…"] }` | The call ended because nobody spoke for 5 minutes, or a take ended for this reason |
 | `{ "spoken": { "got": 3, "made": 3, "heard": 2, "isTalking": true } }` | How many sentences of this talk it got, how many have all their sound, and how many were heard or are being said |
 | `{ "gettingReady": "…" }`, `{ "voice": null }`, `{ "ears": null }`, `{ "microphone": true }`, `{ "ready": [] }` | What it loads, whether each works (or why not), and what is missing at the end |
@@ -294,6 +295,9 @@ What the home says:
 
 - **`after`** is how many messages of the device the home had heard when it said this. The device skips a sentence from
   before the user last cut in, and still counts it in `spoken`.
+- **`aside`** is for a quick answer on a slow link. For one trip there and back after a question ends, the device doesn't
+  know that it's the user's turn. A "yes" in that time could be an answer or a nod. The device first says how much was
+  heard, and then the home decides. It takes the words as `words` when the bot was done, and ignores them when it wasn't.
 - **Takes** keep late words apart. A `stopListening` for an earlier take does nothing, and neither do its words.
 - A side that doesn't know a word ignores it.
 

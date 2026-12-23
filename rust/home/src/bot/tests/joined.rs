@@ -119,20 +119,26 @@ impl Shared {
         let unused = Pretend::default();
         unused.desk().denies_microphone = true;
         let bots = Bots { home: world.bot().0.home.clone(), unused, carried: Carried::default() };
-        let address = free_address().await;
-        let wire = Wire::to(address).await;
-        let host = Host::start(HostSetup {
-            engine: Arc::new(bots.clone()),
-            name: "Mac".into(),
-            relay: None,
-            listen: Listen::At { address, told: vec![wire.address] },
-            file: HostFile { is_shared: true, ..Default::default() },
-            secrets: HostSecrets::default(),
-            save_file: Box::new(|_| Ok(())),
-            save_secrets: Box::new(|_| Ok(())),
-        })
-        .await;
-        Self { world, bots, host, wire }
+        loop {
+            let address = free_address().await;
+            let wire = Wire::to(address).await;
+            let host = Host::start(HostSetup {
+                engine: Arc::new(bots.clone()),
+                name: "Mac".into(),
+                relay: None,
+                listen: Listen::At { address, told: vec![wire.address] },
+                file: HostFile { is_shared: true, ..Default::default() },
+                secrets: HostSecrets::default(),
+                save_file: Box::new(|_| Ok(())),
+                save_secrets: Box::new(|_| Ok(())),
+            })
+            .await;
+            // Another test can have taken the port by now, and then nobody can join.
+            if host.invite().await.is_ok() {
+                host.cancel_invite().await;
+                return Self { world, bots, host, wire };
+            }
+        }
     }
 
     /// A PC that joined, once its user can talk with the bots.
@@ -157,6 +163,22 @@ impl Shared {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         pc.see("ready", |view| view["phase"]["is"] == "ready" && view["hasMicrophone"] == has_ears).await;
+    }
+
+    /// Waits until the bot is done with what it was just heard to say. Their page can still be at the turn before that, so
+    /// the home has to be done too.
+    async fn listens(&self, pc: &Pc) -> Value {
+        let start = Instant::now();
+        loop {
+            let here = self.far_seat(|here| json!(here.draw())).await;
+            let there = pc.view();
+            let is_same = |view: &Value| view["current"] == there["current"] && lines(view) == lines(&there);
+            if is_listening(&there) && here.iter().any(|view| is_listening(view) && is_same(view)) {
+                return there;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "{} {:?}", there["phase"], lines(&there));
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
     }
 
     fn carried(&self, way: Way) -> Vec<Value> {
@@ -520,12 +542,12 @@ async fn a_call_from_there_goes_on_for_several_turns() {
     assert_eq!(pc.see("hearing them", |view| view["isHearingSpeech"] == true).await["status"], "Hearing you…");
     pc.pretend.quiet(5).await;
     pc.hears("Fine, thanks.").await;
-    pc.see("listening again", is_listening).await;
+    shared.listens(&pc).await;
     // Typed words get a spoken answer too, and a cough none at all.
     pc.does(json!({"do": "type", "bot": "first", "text": "Got to go"})).await;
     pc.does(json!({"do": "submit", "bot": "first"})).await;
     pc.hears("Bye for now.").await;
-    pc.see("listening again", is_listening).await;
+    shared.listens(&pc).await;
     pc.pretend.say_as("Ahem", NEAR, COUGH);
     pc.pretend.quiet(8).await;
     pc.tell("I said bye.").await;
@@ -570,14 +592,14 @@ async fn cutting_in_silences_the_bot_before_its_home_knows() {
     assert!(!pc.pretend.has_heard("The end."));
 
     // The key does the same without a word.
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.pretend.stay_at("Once upon a time.");
     pc.tell("Tell me a story again.").await;
     pc.until("the story again", || pc.times_heard("Once upon a time.") == 2).await;
     pc.act("talk").await;
     pc.until("silence", || pc.is_quiet()).await;
     assert!(!shared.carried(Way::ToHome).contains(&json!("cutIn")));
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.pretend.go_on();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(pc.is_quiet() && !pc.pretend.has_heard("The end."));
@@ -599,20 +621,75 @@ async fn a_question_read_aloud_there_is_answered_there() {
     pc.tell("Ask me").await;
     pc.pretend.quiet(4).await;
     pc.until("both options", || pc.pretend.heard().join(" ").contains("Blue. 2, Green")).await;
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.tell("The second one.").await;
     pc.hears("Okay.").await;
     assert!(shared.last_sent().contains("Which color?”: Green"));
 
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.tell("Delete Waffle please").await;
     pc.pretend.quiet(4).await;
     pc.hears("Should I delete Waffle?").await;
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.tell("Yes.").await;
     pc.hears("Okay, deleting Waffle.").await;
     pc.see("one less", |view| names(view) == ["GucciBot", "Zebra", "Pumpkin"]).await;
     shared.check_only_words();
+}
+
+/// The home hears late that the question ended, and says late that it's their turn. They answer before that.
+#[tokio::test]
+async fn a_quick_yes_counts_there_on_a_slow_link() {
+    let shared =
+        Shared::start(|_, message| done(if message.starts_with("Delete Waffle") { "(delete Waffle)" } else { "Okay." })).await;
+    let pc = shared.pc().await;
+    pc.call().await;
+    let answer = async |ask: &str, question: &str| {
+        pc.pretend.stay_at(question);
+        pc.tell(ask).await;
+        pc.hears(question).await;
+        // Its last progress has to be home before the link gets slow.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared.wire.delay(Duration::from_millis(400));
+        pc.pretend.go_on();
+        pc.until("silence", || pc.is_quiet()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        pc.tell("Yes.").await;
+        assert!(!is_listening(&pc.view()), "the home can't have said so yet");
+    };
+    let round = "Add sweep for Waffle to report on bot activity every 2 hours while GucciBot is open?";
+    answer("Waffle, sweep every 2 hours.", round).await;
+    pc.see("the round", |view| view["bots"][1]["rounds"][0]["minutes"] == 120).await;
+    shared.wire.delay(Duration::ZERO);
+    shared.listens(&pc).await;
+    answer("Delete Waffle please.", "Should I delete Waffle?").await;
+    pc.hears("Okay, deleting Waffle.").await;
+    shared.check_only_words();
+}
+
+/// The same word is only a nod while the bot is still at it, and the home knows that.
+#[tokio::test]
+async fn a_nod_there_stops_nothing_on_a_slow_link() {
+    let shared = Shared::start(|_, _| done("Okay.")).await;
+    let pc = shared.pc().await;
+    shared.answer(|_, _| running("Let me look. Then"));
+    pc.call().await;
+    pc.pretend.stay_at("Let me look.");
+    pc.tell("Check the weather please.").await;
+    pc.hears("Let me look.").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    shared.wire.delay(Duration::from_millis(400));
+    pc.pretend.go_on();
+    pc.until("silence", || pc.is_quiet()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    pc.tell("Uh-huh.").await;
+    // There and back, and a little more.
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    shared.answer(|_, _| done("Let me look. Then I'll say it's sunny."));
+    pc.hears("Then I'll say it's sunny.").await;
+    shared.listens(&pc).await;
+    assert_eq!(lines(&pc.view()), ["Check the weather please.", "Let me look. Then I'll say it's sunny."]);
+    assert_eq!(shared.sent_to("main").len(), 1);
 }
 
 #[tokio::test]
@@ -630,12 +707,12 @@ async fn a_call_from_there_moves_to_another_bot_with_the_nearest_voice() {
     pc.call().await;
     pc.tell("Put Waffle on please.").await;
     pc.hears("Here's Waffle.").await;
-    pc.see("Waffle", |view| view["current"] == "w" && is_listening(view)).await;
+    assert_eq!(shared.listens(&pc).await["current"], "w");
     pc.tell("Hello Waffle, how's it going?").await;
     pc.hears("Waffle here.").await;
     let made = pc.pretend.desk().made.clone();
     assert_eq!(made, [("Here's Waffle.".into(), "Harper".into()), ("Waffle here.".into(), "Alfie".into())]);
-    let view = pc.see("listening", is_listening).await;
+    let view = shared.listens(&pc).await;
     assert_eq!((&view["problem"], &shared.view().roster.current().name), (&Value::Null, &"GucciBot".to_string()));
 
     // So does a preview, whichever voice they look at.
@@ -657,7 +734,8 @@ async fn two_computers_talk_with_two_bots_at_the_same_time() {
         tokio::join!(one.tell("Hello, how's it going?"), two.tell("Tell me who you are."));
         one.until("GucciBot", || one.times_heard("GucciBot here.") == turn).await;
         two.until("Waffle", || two.times_heard("Waffle here.") == turn).await;
-        tokio::join!(one.see("listening", is_listening), two.see("listening", is_listening));
+        shared.listens(&one).await;
+        shared.listens(&two).await;
     }
     // One of them cuts in, and the other goes on.
     one.pretend.stay_at("GucciBot here.");
@@ -688,13 +766,13 @@ async fn a_round_speaks_there() {
     pc.call().await;
     run_round(&pc).await;
     pc.hears(LIMIT).await;
-    pc.see("listening again", is_listening).await;
+    shared.listens(&pc).await;
     assert!(shared.pretend.heard().is_empty());
 
     // And one can be made by voice.
     pc.tell("Waffle, sweep every 2 hours.").await;
     pc.hears("Add sweep for Waffle to report on bot activity every 2 hours while GucciBot is open?").await;
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     pc.tell("Yes.").await;
     pc.see("saved", |view| view["bots"][1]["rounds"][0]["minutes"] == 120).await;
     assert!(shared.sent_to("main").is_empty());
@@ -953,7 +1031,7 @@ async fn no_sound_goes_over_the_link() {
     // Twenty seconds of it.
     pc.tell(&words).await;
     pc.hears("This is quite a long answer to a rather long question.").await;
-    pc.see("listening", is_listening).await;
+    shared.listens(&pc).await;
     let after = shared.wire.carried();
     let [there, back] = [after[0] - before[0], after[1] - before[1]];
     let heard = 80 * crate::voice::BLOCK * size_of::<f32>();
@@ -1136,9 +1214,14 @@ async fn what_the_home_said_before_it_knew_is_never_heard() {
 
 #[tokio::test]
 async fn words_that_come_all_at_once_count_as_if_they_had_not() {
-    let world =
-        World::start(|_, message| done(if message.starts_with("Delete Waffle please") { "(delete Waffle)" } else { "Okay." }))
-            .await;
+    let world = World::start(|_, message| {
+        done(match message {
+            _ if message.starts_with("Delete Waffle please") => "(delete Waffle)",
+            _ if message.starts_with("Delete Zebra please") => "(delete Zebra)",
+            _ => "Okay.",
+        })
+    })
+    .await;
     let unused = Pretend::default();
     let seat = world.bot().0.home.sit(DeviceId::Linked("pc".into()), Senses { load_voice: None, ..unused.senses() }, |_| ());
     let said = Arc::<Mutex<Vec<Value>>>::default();
@@ -1150,12 +1233,28 @@ async fn words_that_come_all_at_once_count_as_if_they_had_not() {
     tell(json!([{"voice": null}, {"microphone": true}, {"ears": null}, {"ready": []}, {"began": {"take": 1, "to": "call"}}]));
     tell(json!([{"listening": 1}, {"spokeUp": 1}, {"words": [1, "Delete Waffle please"]}]));
     world.until("the question", || sentences().last().is_some_and(|it| it == "Should I delete Waffle?")).await;
-    // That it was heard to its end arrives along with the answer.
+    // Hearing it takes longer than what the home still does for this turn. Then that it was heard to its end arrives along
+    // with the answer.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let count = sentences().len();
     let spoken = json!({"got": count, "made": count, "heard": count, "isTalking": false});
     tell(json!([{"spoken": spoken}, {"spokeUp": 1}, {"words": [1, "Yes."]}]));
     world.until("the answer", || sentences().len() > count).await;
     assert_eq!(sentences()[count], "Okay, deleting Waffle.");
+
+    // The same when the device didn't know yet that the bot was done.
+    let spoken = |count| json!({"spoken": {"got": count, "made": count, "heard": count, "isTalking": false}});
+    let count = sentences().len();
+    tell(json!([spoken(count), {"spokeUp": 1}, {"words": [1, "Delete Zebra please"]}]));
+    world.until("the next question", || sentences().last().is_some_and(|it| it == "Should I delete Zebra?")).await;
+    // It's no answer before the question was heard.
+    let count = sentences().len();
+    tell(json!([{"aside": [1, "Yes."]}]));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(sentences().len(), count);
+    tell(json!([spoken(count), {"aside": [1, "Yes."]}]));
+    world.until("the answer", || sentences().len() > count).await;
+    assert_eq!(sentences()[count..], ["Okay, deleting Zebra."]);
 }
 
 /// The home and the device could be of different ages, and these are what they agree on.
@@ -1203,6 +1302,7 @@ fn says_these_words() {
         (FromDevice::Report(Report::SoFar(1, "Hi".into())), json!({"soFar": [1, "Hi"]})),
         (FromDevice::Report(Report::Words(1, "Hi".into())), json!({"words": [1, "Hi"]})),
         (FromDevice::Report(Report::Failed(1, "No.".into())), json!({"failed": [1, "No."]})),
+        (FromDevice::Report(Report::Aside(1, "Yes".into())), json!({"aside": [1, "Yes"]})),
         (FromDevice::Report(Report::SpokeUp(1)), json!({"spokeUp": 1})),
         (FromDevice::Report(Report::Nobody(1)), json!({"nobody": 1})),
         (FromDevice::Report(Report::Quiet(1)), json!({"quiet": 1})),
