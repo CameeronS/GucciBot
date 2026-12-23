@@ -40,9 +40,19 @@ pub fn identifier() -> Option<String> {
     })
 }
 
-/// What the user picks in a file dialog, which only the system can click through.
+/// What this computer is called to others, so the real name isn't in the pictures of a verification.
+pub fn computer() -> Option<String> {
+    origin().and_then(|_| std::env::var("GUCCIBOT_STAND_IN_COMPUTER").ok())
+}
+
+/// What the user picks in a file dialog, which only the system can click through: this file, or the first one in this
+/// folder, so what's picked can change while the app runs.
 pub fn file() -> Option<std::path::PathBuf> {
-    origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE")).map(Into::into)
+    let mut file = std::path::PathBuf::from(origin().and_then(|_| std::env::var_os("GUCCIBOT_STAND_IN_FILE"))?);
+    while file.is_dir() {
+        file = std::fs::read_dir(&file).ok()?.next()?.ok()?.path();
+    }
+    Some(file)
 }
 
 /// Opens a page in the user's browser, or has the stand-in visit it.

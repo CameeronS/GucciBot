@@ -68,6 +68,7 @@ async fn serve(app: AppHandle, path: PathBuf) {
         .route("/act", post(act))
         .route("/command", post(command))
         .route("/page", post(page))
+        .route("/size", post(size))
         .route("/shot", post(shot))
         .route("/invite", post(invite))
         .route("/menu", get(menu))
@@ -159,17 +160,36 @@ async fn page(State(state): State<Bridge>, headers: HeaderMap, Json(it): Json<Va
     Ok(Json(serde_json::from_str(&came).unwrap_or(Value::Null)))
 }
 
+/// Puts the main window here, this big. Two windows shouldn't cover each other, as a page that nobody can see isn't drawn.
+async fn size(State(state): State<Bridge>, headers: HeaderMap, Json(it): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    authorized(&headers, &state.token)?;
+    let window = state.app.get_webview_window("main").ok_or(StatusCode::NOT_FOUND)?;
+    let side = |name: &str| it[name].as_f64().ok_or(StatusCode::BAD_REQUEST);
+    let size = tauri::LogicalSize::new(side("width")?, side("height")?);
+    let place = tauri::LogicalPosition::new(side("x")?, side("y")?);
+    window.set_size(size).and_then(|()| window.set_position(place)).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// A picture of the page in a window, as a PNG. It's the page's own, so the user's screen is never in it and macOS doesn't
-/// ask for anything. On Windows the page's debugger gives one.
+/// ask for anything. `width` makes it that wide, in points, and
+/// `raw` leaves it a TIFF, which is ready sooner. On Windows the page's debugger gives one.
 async fn shot(State(state): State<Bridge>, headers: HeaderMap, Json(it): Json<Value>) -> Result<Vec<u8>, StatusCode> {
     authorized(&headers, &state.token)?;
     let window = state.app.get_webview_window(it["window"].as_str().unwrap_or("main")).ok_or(StatusCode::NOT_FOUND)?;
     #[cfg(target_os = "macos")]
     {
         let (done, came) = tokio::sync::oneshot::channel();
-        window.with_webview(move |page| snapshot(page.inner().cast(), done)).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let width = it["width"].as_f64();
+        window
+            .with_webview(move |page| snapshot(page.inner().cast(), width, done))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let tiff = tokio::time::timeout(Duration::from_secs(10), came).await.ok().and_then(Result::ok);
-        let picture = image::load_from_memory(&tiff.ok_or(StatusCode::GATEWAY_TIMEOUT)?);
+        let tiff = tiff.ok_or(StatusCode::GATEWAY_TIMEOUT)?;
+        if it["raw"] == true {
+            return Ok(tiff);
+        }
+        let picture = image::load_from_memory(&tiff);
         let mut png = std::io::Cursor::new(vec![]);
         let written = picture.and_then(|it| it.write_to(&mut png, image::ImageFormat::Png));
         written.map(|()| png.into_inner()).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
@@ -182,7 +202,7 @@ async fn shot(State(state): State<Bridge>, headers: HeaderMap, Json(it): Json<Va
 }
 
 #[cfg(target_os = "macos")]
-fn snapshot(page: *mut objc2::runtime::AnyObject, done: tokio::sync::oneshot::Sender<Vec<u8>>) {
+fn snapshot(page: *mut objc2::runtime::AnyObject, width: Option<f64>, done: tokio::sync::oneshot::Sender<Vec<u8>>) {
     let done = Mutex::new(Some(done));
     let taken = block2::RcBlock::new(move |image: *mut objc2_app_kit::NSImage, _: *mut objc2_foundation::NSError| {
         // SAFETY: WebKit gives an image that's there at least until this returns, or none.
@@ -191,9 +211,14 @@ fn snapshot(page: *mut objc2::runtime::AnyObject, done: tokio::sync::oneshot::Se
             _ = done.send(tiff.to_vec());
         }
     });
-    let config: *const objc2::runtime::AnyObject = std::ptr::null();
+    let width = width.map(objc2_foundation::NSNumber::new_f64);
     // SAFETY: `page` is the window's WKWebView, and this is on the main thread, where Tauri hands it out.
-    let () = unsafe { objc2::msg_send![page, takeSnapshotWithConfiguration: config, completionHandler: &*taken] };
+    unsafe {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        let config: Retained<AnyObject> = msg_send![class!(WKSnapshotConfiguration), new];
+        let () = msg_send![&config, setSnapshotWidth: width.as_deref()];
+        let () = msg_send![page, takeSnapshotWithConfiguration: &*config, completionHandler: &*taken];
+    }
 }
 
 /// A code to join this computer with, and its link, which the page only shows as a picture.

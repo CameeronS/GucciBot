@@ -46,6 +46,9 @@ pub fn relay() -> Option<Relay> {
 
 /// What this computer is called on the user's other devices, until they give it another name there.
 pub fn name() -> String {
+    if let Some(name) = stand_in::computer() {
+        return name;
+    }
     #[cfg(target_os = "macos")]
     let name = {
         use core_foundation::{

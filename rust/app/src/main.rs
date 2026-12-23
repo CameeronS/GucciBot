@@ -63,12 +63,20 @@ use crate::{
     view::Act,
 };
 
+/// The file the user picks.
+async fn picked(dialog: AsyncFileDialog) -> Option<PathBuf> {
+    if let Some(file) = stand_in::file() {
+        return Some(file);
+    }
+    dialog.pick_file().await.map(Into::into)
+}
+
 #[tauri::command]
 async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
     let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
-    let Some(file) = dialog.pick_file().await else { return Ok(false) };
+    let Some(file) = picked(dialog).await else { return Ok(false) };
     let bots = bots::of(window.app_handle());
-    let (name, body) = bot::read_skill(file.path(), bots.are_here())?;
+    let (name, body) = bot::read_skill(&file, bots.are_here())?;
     let given = bots.give("import_skill", json!({"bot": bot, "name": name}), File::new("SKILL.md", body.into_bytes()));
     given.await?;
     Ok(true)
@@ -120,14 +128,17 @@ async fn attach(app: &AppHandle, files: Vec<PathBuf>) -> Result<(), String> {
 
 #[tauri::command]
 async fn pick_images(window: WebviewWindow) -> Result<(), String> {
-    let Some(files) = pictures_dialog(&window).pick_files().await else { return Ok(()) };
-    attach(window.app_handle(), files.into_iter().map(Into::into).collect()).await
+    let files = match stand_in::file() {
+        Some(file) => vec![file],
+        None => pictures_dialog(&window).pick_files().await.into_iter().flatten().map(Into::into).collect(),
+    };
+    attach(window.app_handle(), files).await
 }
 
 #[tauri::command]
 async fn pick_icon(window: WebviewWindow, bot: String) -> Result<Value, String> {
-    let Some(file) = pictures_dialog(&window).pick_file().await else { return Ok(Value::Null) };
-    let given = bots::of(window.app_handle()).give("pick_icon", json!({"bot": bot}), read(file.path())?);
+    let Some(file) = picked(pictures_dialog(&window)).await else { return Ok(Value::Null) };
+    let given = bots::of(window.app_handle()).give("pick_icon", json!({"bot": bot}), read(&file)?);
     given.await
 }
 
@@ -142,12 +153,9 @@ async fn pick_bot_folder(window: WebviewWindow, bot: String) {
 #[cfg(feature = "direct")]
 #[tauri::command]
 async fn pick_gmail_client(window: WebviewWindow) {
-    if let Some(file) = stand_in::file() {
-        return bots::of(window.app_handle()).own().connect_gmail(file);
-    }
     let dialog = AsyncFileDialog::new().set_parent(&window).add_filter("JSON", &["json"]);
-    if let Some(file) = dialog.pick_file().await {
-        bots::of(window.app_handle()).own().connect_gmail(file.into());
+    if let Some(file) = picked(dialog).await {
+        bots::of(window.app_handle()).own().connect_gmail(file);
     }
 }
 
@@ -243,6 +251,10 @@ fn play_heard() {
 
 /// Has the system tell the app about these keys, also while another app is in front. It waits for the main thread.
 fn listen_for(app: &AppHandle, keys: Option<&str>) -> bool {
+    // A copy that's being verified would take them from the app that the user has on this Mac.
+    if cfg!(target_os = "macos") && stand_in::is_on() {
+        return true;
+    }
     let hotkey = app.global_shortcut();
     _ = hotkey.unregister_all();
     let is_given = keys.is_none_or(|keys| hotkey.register(keys).is_ok());
