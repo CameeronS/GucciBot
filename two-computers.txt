@@ -1,13 +1,16 @@
-05:40:04 PASS Before joining it has its own bot 
-05:40:04 PASS Joined the Mac {"is":"joined"} in 152 ms
-05:40:05 PASS The Mac's bots show Potato,Chef after 63 ms
-05:40:05 PASS Over the network, not a relay {"is":"connected","route":"local"}
-05:40:16 PASS The reply grew here 69 81 86 93 99 104 111 117 123 128 134 147 153 165 171 177 183 189 194 201 206 213 219 230 237 249 255 267 273 278 285 291 297 308 315 327 333 339 351 357 363 369 375 381 387 393 399 411
-05:40:22 PASS What's typed on the Mac shows here after 5477 ms
-05:40:23 PASS A bot made here is on the Mac 
-05:40:27 PASS And goes again 
-05:40:28 PASS A call begins 
-05:40:29 the laptop quits
-05:40:35 PASS After a restart it's back with the same chat after 9 ms
-05:40:35 PASS Forgotten, it has its own bot again 
+09:31:15 PASS Before joining it has its own bot 
+09:31:15 PASS Joined the Mac {"is":"joined"} in 80 ms
+09:31:15 PASS The Mac's bots show Potato,Chef after 57 ms
+09:31:15 PASS Over the network, not a relay {"is":"connected","route":"local"}
+09:31:26 PASS The reply grew here 69 81 86 93 99 104 111 123 128 140 147 153 158 165 171 177 183 189 201 206 219 225 230 237 243 249 255 261 267 278 285 291 302 308 320 327 333 339 344 357 363 369 381 387 393 399 405 411
+09:33:23 PASS What's typed on the Mac shows here after 115363 ms
+09:33:23 PASS A bot made here is on the Mac 
+09:33:27 PASS And goes again 
+09:33:27 PASS A call begins 
+09:33:34 PASS The Mac's home quits 
+09:33:39 PASS What waits isn't in its own bot's chat 
+09:34:01 PASS It arrives once when the Mac is back after 17412 ms, 1 time(s)
+09:34:01 the laptop quits
+09:34:07 PASS After a restart it's back with the same chat after 8 ms
+09:34:08 PASS Forgotten, it has its own bot again 
 all of it worked
