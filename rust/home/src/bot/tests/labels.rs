@@ -129,3 +129,38 @@ async fn one_look_is_enough_for_a_thread_renamed_right_after_the_last() {
     look_again(&world);
     world.until("the label", || world.threads.title("login") == "[GucciBot] Passkeys").await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_look_shows_a_thread_started_while_the_last_was_recent() {
+    let world = World::start(obedient).await;
+    world.wait("the old list", |view| contacts(view) == ["Dashboard"]).await;
+    world.threads.start("login", "Fix the login page", None);
+    world.threads.is_list_held.store(true, SeqCst);
+    let before = world.server.calls("t3_thread_list").len();
+    look_again(&world);
+    world.until("the new look", || world.server.calls("t3_thread_list").len() > before).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(contacts(&world.view()), ["Dashboard"], "the old list shows at once");
+    world.threads.is_list_held.store(false, SeqCst);
+    let view = world.wait("the thread", |view| view.contacts.len() == 2).await;
+    assert_eq!(contacts(&view), ["Dashboard", "Fix the login page"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_brain_sees_a_label_added_while_the_last_look_was_recent() {
+    let world = World::start(obedient).await;
+    world.threads.start("login", "Fix the login page", None);
+    assert_eq!(last(&world.say("Start login").await), "On it.");
+    world.until("the label", || world.threads.title("login") == "[GucciBot] Fix the login page").await;
+    world.threads.is_list_held.store(true, SeqCst);
+    look_again(&world);
+    world.answer(|_, message| done(if message.starts_with("Tell") { "(tell login)\nUse passkeys." } else { "Okay." }));
+    let threads = world.threads.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        threads.is_list_held.store(false, SeqCst);
+    });
+    world.say("Tell it to use passkeys").await;
+    let told = world.sent_to("main").concat();
+    assert!(told.contains("\"[GucciBot] Fix the login page\""), "the bots see the whole title: {told}");
+}

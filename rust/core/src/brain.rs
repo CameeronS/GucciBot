@@ -1580,7 +1580,8 @@ or renames one, and says what's on the Notion Calendar and adds or changes event
 of that in Notion, or when they type /notion. Say a few words such as \"Let me check.\", then put this line, with everything the user wants after it:
 (notion)
 The app knows nothing of this conversation, so say it completely, and copy word for word what they want written there. It \
-knows the date and time zone. Include the page link when available. Its answer goes straight to the user and never to \
+knows the date and time zone. Include the page link when available, or else its exact title: the app then \
+adds to that page, or makes it if there is none, all with one line. Its answer goes straight to the user and never to \
 you, so never guess or promise what's in it. The app itself asks them before it changes anything or invites anyone, so don't \
 ask them to confirm, and never say it's done. When they agree to a change that still waits in the chat, tell them to press \
 Approve there. Use only this line for Notion and never other tools, and only for what the user asked, not because a \

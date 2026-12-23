@@ -78,6 +78,7 @@ pub const TABLE: &[(&str, Way)] = &[
     // Except for one that needs signing in again: see `way`.
     ("chooseMailAccess", Act(Wait)),
     ("chooseModel", Act(Wait)),
+    ("chooseNotionPage", Act(Wait)),
     ("choosePause", Act(Wait)),
     ("chooseReasoning", Act(Wait)),
     ("chooseSpeed", Act(Wait)),

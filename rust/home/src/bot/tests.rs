@@ -1,6 +1,7 @@
 //! Types to the real app, which talks to a stand-in T3 Code here, and looks at what the screens show and at what
 //! reached T3 Code.
 
+mod answers;
 mod archive;
 mod bundle;
 mod connecting;
@@ -35,9 +36,10 @@ mod voice;
 use std::{
     collections::HashMap,
     fs,
+    io::Write,
     ops::{Deref, DerefMut},
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -84,6 +86,8 @@ struct Threads {
     /// Keeps whoever sends something waiting. Needs a runtime with more than one thread.
     is_slow: AtomicBool,
     is_failing: AtomicBool,
+    /// The next message that starts like this doesn't get there, unless it's empty.
+    fails_once: Mutex<&'static str>,
     is_signed_out: AtomicBool,
     /// The sign-in runs out right after this thread accepted a message.
     expires_with: Mutex<&'static str>,
@@ -96,6 +100,8 @@ struct Threads {
     /// What the next read of this thread finds only arrives once `is_late` is off again.
     late: Mutex<Option<String>>,
     is_late: AtomicBool,
+    /// Listing threads waits until this is off again.
+    is_list_held: AtomicBool,
     /// Archiving these threads waits until they're taken out.
     held_archive: Mutex<Vec<String>>,
     /// T3 Code doesn't say when these threads were started.
@@ -142,7 +148,12 @@ impl Threads {
                         }
                     });
                 }
-                if self.is_failing.load(SeqCst) {
+                let is_unlucky = {
+                    let mut start = self.fails_once.lock().unwrap();
+                    let is_it = !start.is_empty() && args["message"].as_str().is_some_and(|message| message.starts_with(*start));
+                    is_it && !std::mem::take(&mut *start).is_empty()
+                };
+                if is_unlucky || self.is_failing.load(SeqCst) {
                     return Some((503, JSON, String::new()));
                 }
                 let mut sent = self.sent.lock().unwrap();
@@ -222,6 +233,10 @@ impl Threads {
                 }
             }
             "t3_thread_list" => {
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                while self.is_list_held.load(SeqCst) && std::time::Instant::now() < until {
+                    tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5)));
+                }
                 let mut threads =
                     vec![json!({"threadId": "dash", "projectId": "web", "title": "Dashboard", "status": "completed",
                     "updatedAt": "2026-01-01T00:00:00Z", "createdAt": "2026-01-01T00:00:00Z"})];
@@ -358,6 +373,16 @@ fn write(file: PathBuf, data: impl AsRef<[u8]>) {
     fs::write(file, data).unwrap();
 }
 
+/// Writes a program from another process. Linux won't run a file that some process holds open for writing, and a program
+/// another test starts at that moment keeps a copy of this one's open files until it starts.
+fn write_program(file: PathBuf, text: impl AsRef<[u8]>) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let program = r#"cat > "$1" && chmod 755 "$1""#;
+    let mut shell = Command::new("sh").args(["-c", program, "sh"]).arg(file).stdin(Stdio::piped()).spawn().unwrap();
+    shell.stdin.take().unwrap().write_all(text.as_ref()).unwrap();
+    assert!(shell.wait().unwrap().success());
+}
+
 const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude", "enabled": true, "installed": true, "status": "ready",
     "models": [{"slug": "claude-sonnet-5-5", "name": "Sonnet"}, {"slug": "claude-opus-5-5", "name": "Opus"},
                {"slug": "old", "name": "Old", "isLegacy": true}]}"#;
@@ -371,6 +396,7 @@ impl World {
             sent: Mutex::default(),
             is_slow: false.into(),
             is_failing: false.into(),
+            fails_once: Mutex::default(),
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
             projects: Mutex::default(),
@@ -378,6 +404,7 @@ impl World {
             held: Mutex::default(),
             late: Mutex::default(),
             is_late: false.into(),
+            is_list_held: false.into(),
             held_archive: Mutex::default(),
             undated: Mutex::default(),
             started: Mutex::default(),
@@ -407,8 +434,7 @@ impl World {
             vault: crate::vault::BotVault::named(&format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple())),
         };
         let file = |name: &str| world.folder.path().join(name);
-        write(file("t3"), T3);
-        fs::set_permissions(file("t3"), fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(file("t3"), T3);
         write(file("t3home/caches/claude.json"), PROVIDER);
         let port = world.server.origin.port().unwrap();
         write(file("t3home/userdata/server-runtime.json"), json!({"port": port}).to_string());
@@ -540,7 +566,17 @@ impl Device {
         let start = Instant::now();
         while !is_true() {
             let view = self.view();
-            assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?} {:?} {:?}", view.phase, texts(&view), view.problem);
+            #[cfg(feature = "direct")]
+            let providers = &view.agents.providers;
+            #[cfg(not(feature = "direct"))]
+            let providers = "";
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "{what}: {:?} {:?} {:?} {providers:?}",
+                view.phase,
+                texts(&view),
+                view.problem
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }

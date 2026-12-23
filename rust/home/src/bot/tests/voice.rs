@@ -840,8 +840,7 @@ async fn an_answer_for_the_bot_they_only_look_at_is_shown_and_not_said() {
     world.glance("first").await;
     // GucciBot asked Waffle something before they moved on, and now hears back.
     world.bot().run(|bots| {
-        let (to, from, text) = ("first".into(), "Waffle".into(), "Say hi.".into());
-        bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer });
+        bots.change().answers.add(Answer::new("first", "Waffle", "Say hi.".into(), Heard::Answer));
         bots.look_again();
         bots.speak_up_when_quiet();
     });
@@ -1169,6 +1168,126 @@ async fn a_spoken_choice_answers_the_question_read_aloud() {
     world.hears("Okay.").await;
     assert!(world.last_sent().contains("Which color?”: Green"));
     assert!(world.now().await.question.is_none());
+}
+
+/// GucciBot asks this in a call and has heard the answer, but hasn't replied yet.
+async fn answered_in_a_call(question: &'static str) -> World {
+    let world = World::start(move |_, message| match message {
+        _ if message.starts_with("[The user's answer]") => running(""),
+        _ if message.starts_with("Ask me") => (format!("(ask {question} | Blue | Green)"), "completed"),
+        _ => done("Okay."),
+    })
+    .await;
+    world.call().await;
+    world.tell("Ask me").await;
+    world.pretend.quiet(4).await;
+    world.until("both options", || world.pretend.heard().join(" ").contains("Blue. 2, Green")).await;
+    world.see("listening", is_listening).await;
+    world.tell("The second one.").await;
+    world.until("the answer", || world.last_sent().starts_with("[The user's answer]")).await;
+    world
+}
+
+fn green(_: &str, message: &str) -> Reply {
+    done(if message.starts_with("[The user's answer]") { "Green it is." } else { "Okay." })
+}
+
+/// All they heard so far is that it's running a command.
+#[tokio::test]
+async fn a_reply_to_their_answer_they_cut_off_before_it_started_comes_up_again() {
+    let world = answered_in_a_call("Check my build?").await;
+    world.hears("Running a command.").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(green);
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.see("listening", is_listening).await;
+    assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
+}
+
+#[tokio::test]
+async fn a_reply_to_their_answer_they_talk_over_before_it_makes_a_sound_comes_up_again() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.wait_before("Green it is.");
+    world.answer(green);
+    world.see("the reply", |view| last(view) == "Green it is." && view.phase == Phase::Speaking).await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.pretend.go_on();
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.see("listening", is_listening).await;
+    assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
+}
+
+/// They didn't talk over it but went elsewhere, so the reply is in the chat for when they're back.
+#[tokio::test]
+async fn moving_the_call_to_another_bot_and_back_does_not_send_their_answer_again() {
+    let world = answered_in_a_call("Which color?").await;
+    world.act(Act::PutThrough { id: "w".into() });
+    world.see("Waffle", |view| name(view) == "Waffle" && is_listening(view)).await;
+    world.act(Act::PutThrough { id: "first".into() });
+    world.see("GucciBot", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
+    world.answer(green);
+    world.see("the reply", |view| last(view) == "Green it is." && is_listening(view)).await;
+    let is_answer = |message: &&String| message.starts_with("[The user's answer]");
+    assert_eq!(world.sent_to("main").iter().filter(is_answer).count(), 1);
+}
+
+/// The repeated reply orders the same again, and Waffle hears of it once.
+#[tokio::test]
+async fn orders_in_a_reply_they_talk_over_are_not_carried_out_twice() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "Sure.",
+            _ if message.starts_with("[The user's answer]") => "Green it is.\n(send Waffle)\nPaint it green.",
+            _ => "Okay.",
+        })
+    });
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.hears("Okay.").await;
+    let waffle = || world.sent_to("new-1");
+    world.until("the message for Waffle", || !waffle().is_empty()).await;
+    world.until("Waffle's answer", || world.sent_to("main").iter().any(|m| m.starts_with("[Answer from another bot]"))).await;
+    world.see("listening", is_listening).await;
+    assert_eq!(waffle().len(), 1, "{:?}", waffle());
+}
+
+/// It couldn't put them through while they talked.
+#[tokio::test]
+async fn a_reply_that_comes_up_again_still_puts_them_through() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|_, message| {
+        done(if message.starts_with("[The user's answer]") { "Waffle knows.\n(switch Waffle)" } else { "Okay." })
+    });
+    world.pretend.quiet(5).await;
+    world.hears("Waffle knows.").await;
+    let view = world.see("Waffle", |view| name(view) == "Waffle").await;
+    assert_eq!(view.problem, None);
+}
+
+/// Waffle's answer waits in line when the call ends, and GucciBot is busy with their words.
+#[tokio::test]
+async fn nothing_is_said_after_they_hang_up() {
+    let world = World::start(|_, message| match message {
+        _ if message.starts_with("[Answer from another bot]") => done("Waffle has eggs."),
+        _ => running(""),
+    })
+    .await;
+    world.call().await;
+    world.tell("Think about it.").await;
+    world.until("their words", || world.last_sent().starts_with("Think about it.")).await;
+    world.bot().run(|bots| bots.change().answers.add(Answer::new("first", "Waffle", "Eggs.".into(), Heard::Answer)));
+    world.act(Act::HangUp);
+    world.see("the reply", |view| last(view) == "Waffle has eggs." && view.can_submit()).await;
+    assert!(world.pretend.heard().is_empty(), "{:?}", world.pretend.heard());
 }
 
 // MARK: Rules by voice

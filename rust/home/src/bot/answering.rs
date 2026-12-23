@@ -1,6 +1,12 @@
 //! The user's words, the bot's answers, and whatever it brings up by itself.
 
-use std::{mem, pin::pin, rc::Rc, time::Duration};
+use std::{
+    mem,
+    pin::pin,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
 
 use guccibot_core::{
     Error, Result,
@@ -19,7 +25,8 @@ use tokio::{sync::mpsc, time::sleep};
 #[cfg(feature = "direct")]
 use super::notion::{Request, Retry, wants_change};
 use super::{
-    Bots, Change, Doing, ORIGINAL_NAME, State, Work, chat::Waiting, ordering::Undelivered, progress::label, rules, seats::Here,
+    Answer, Bots, Change, Doing, ORIGINAL_NAME, State, Work, chat::Waiting, ordering::Undelivered, progress::label, rules,
+    seats::Here,
 };
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
@@ -115,6 +122,10 @@ impl Asked {
 }
 
 impl State {
+    fn is_delivering(&self, bot: &str) -> bool {
+        self.delivering.get(bot).is_some_and(|restarts| *restarts == self.restarts.get(bot).copied())
+    }
+
     fn finish_segment(&mut self, bot: &str, answer: Option<u64>, shown: &[brain::Line], rows: &[brain::Line]) {
         let mut rows = rows.iter().enumerate().filter_map(|(i, row)| {
             let text = match shown.get(i).and_then(|line| row.text.strip_prefix(&line.text)) {
@@ -866,14 +877,16 @@ impl Here {
     pub(super) fn interrupt(&self) {
         let bot = self.current();
         if !self.is_for_another(&bot) {
-            let is_busy = self.seat.speech().is_talking() || matches!(self.phase(), Phase::Thinking | Phase::Speaking);
+            let phase = self.phase();
+            let is_busy = self.seat.speech().is_talking() || matches!(phase, Phase::Thinking | Phase::Speaking);
             self.stop_work(&bot);
             // Until the bot is done talking, they may not know what they'd be saying yes to.
             if is_busy {
                 self.call_off(&bot, "The user cut in.");
             }
-            // News or an answer they talked over before it made a sound comes up again later.
-            self.told(&bot, !self.heard_of_reply().is_empty());
+            // News or an answer they talked over before it made a sound comes up again later. Until the bot speaks, all
+            // they can have heard is what it was doing.
+            self.told(&bot, phase == Phase::Speaking && !self.heard_of_reply().is_empty());
         }
         self.hush();
     }
@@ -943,7 +956,8 @@ impl Here {
             let has_retried = state.chats.get(bot).is_some_and(|chat| chat.has_retried);
             (
                 !has_retried && state.undelivered.iter().any(is_failed),
-                state.answers.waiting().iter().any(|answer| answer.to == bot),
+                // One at a time, so the chat shows the reply to each.
+                !state.is_delivering(bot) && state.answers.waiting().iter().any(|answer| answer.to == bot),
                 state.news_for(bot).is_some(),
             )
         };
@@ -1003,6 +1017,66 @@ impl Bots {
         let told: Vec<_> = state.news.unheard().iter().filter(|news| state.owner_of(news) == bot).cloned().collect();
         state.news.stopped(heard, |news| told.contains(news));
         state.answers.stopped(heard, |answer| answer.to == bot);
+    }
+
+    // MARK: Answers
+
+    /// Has a bot hear an answer, to the end, even when the user leaves its chat or presses Stop meanwhile. The open chat
+    /// carries out its orders after the reply. Otherwise they're carried out here.
+    async fn deliver_answer(
+        self: &Rc<Self>, answer: Answer, brain: &Brain, events: mpsc::UnboundedSender<Event>,
+    ) -> Result<Outcome> {
+        let (this, brain, restarts) = (self.clone(), brain.clone(), self.restarts_of(&answer.to));
+        self.state.borrow_mut().delivering.insert(answer.to.clone(), restarts);
+        self.see_through(async move {
+            let bot = &answer.to;
+            let has_arrived = AtomicBool::new(false);
+            let hear = async |progress: mpsc::UnboundedSender<Event>| {
+                let note = |event| {
+                    if event == Event::Submitted {
+                        has_arrived.store(true, Relaxed);
+                    }
+                    // Once they've left the chat that showed the reply, it's a turn like any other.
+                    _ = if events.is_closed() { progress.send(event) } else { events.send(event) };
+                };
+                brain.hear(&answer.text, &answer.from, answer.heard, note).await
+            };
+            let told = this.show_progress(bot, hear).await;
+            this.remember_told_rules(bot, &brain);
+            // Deleted or started over meanwhile, it has nothing more to do with this.
+            let is_gone = this.restarts_of(bot) != restarts || this.now().view.roster.get(bot).is_none();
+            if !is_gone {
+                this.state.borrow_mut().delivering.remove(bot);
+            }
+            if !events.is_closed() {
+                return told;
+            }
+            if !is_gone {
+                this.end_unseen(&answer, &brain, &told, has_arrived.into_inner()).await;
+            }
+            this.look_again();
+            this.speak_up_when_quiet();
+            told
+        })
+        .await
+    }
+
+    /// Sees to what's left of an answer whose reply no open chat has shown to the end.
+    async fn end_unseen(self: &Rc<Self>, answer: &Answer, brain: &Brain, told: &Result<Outcome>, has_arrived: bool) {
+        let bot = &answer.to;
+        // They talked over the reply, so it comes up again, and its orders with it.
+        if self.now().answers.waiting().contains(answer) {
+            return;
+        }
+        if !has_arrived {
+            // It's told once its chat is open.
+            return self.state.borrow_mut().answers.add(answer.clone());
+        }
+        let outcome = told.as_ref().ok().filter(|outcome| outcome.ending != Ending::Stopped);
+        let is_question = outcome.is_some_and(|outcome| outcome.ending == Ending::Asking);
+        self.notice(bot, if is_question { Attention::Question } else { Attention::Message });
+        let Some(Outcome { orders, began, .. }) = outcome else { return };
+        self.carry_out(orders.clone(), *began, bot, brain, Input::Spoken).await;
     }
 
     // MARK: Asking the user
@@ -1238,20 +1312,16 @@ impl Here {
         let (brain, answer) = {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == bot);
-            let Some((brain, answer)) = state.brain(&bot).cloned().zip(answer) else { return };
-            (brain, (answer.text.clone(), answer.from.clone(), answer.heard))
+            let Some(next) = state.brain(&bot).cloned().zip(answer.cloned()) else { return };
+            next
         };
         self.works(&bot, Work::Thinking);
         self.start_turn(&bot.clone(), async move |this| {
-            let (text, from, heard) = answer;
             let aloud = this.own().talks_with(&bot);
-            let written = || this.state.borrow_mut().answers.written(aloud, |answer| answer.to == bot);
-            let ask = async |events: mpsc::UnboundedSender<Event>| {
-                brain.hear(&text, &from, heard, |event| _ = events.send(event)).await
-            };
-            let said = this.say(&bot, aloud, None, written, ask).await;
-            this.remember_told_rules(&bot, &brain);
-            match said {
+            // Its delivery starts right now, so it no longer waits. In a call it does again if they talk over the reply.
+            this.state.borrow_mut().answers.written(aloud, |it| *it == answer);
+            let ask = async |events| this.deliver_answer(answer, &brain, events).await;
+            match this.say(&bot, aloud, None, || (), ask).await {
                 Ok((outcome, _)) => {
                     this.see_through(this.carry_out(outcome.orders, outcome.began, &bot, &brain, Input::Spoken, aloud)).await;
                     this.finish_talking().await;
@@ -1260,8 +1330,8 @@ impl Here {
                     Ok(())
                 }
                 Err(error) => {
-                    // Drop it, or a lasting fault would bring it up forever.
-                    this.state.borrow_mut().answers.remove_all(|answer| answer.to == bot);
+                    // A lasting fault would bring it up forever.
+                    this.state.borrow_mut().answers.stopped(true, |answer| answer.to == bot);
                     Err(error)
                 }
             }

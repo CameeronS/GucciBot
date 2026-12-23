@@ -143,17 +143,24 @@ impl Here {
         let planner_ask = self.notion_ask_with_context(bot, ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;
-            let proposal = Proposal::prepare(&self.setup.notion, bot, &planner_ask, &reader).await?;
+            let current = || self.notion_current(bot, reader.provider());
+            let proposal = Proposal::prepare(&self.setup.notion, bot, &planner_ask, &reader, current).await?;
             if !self.notion_current(bot, proposal.provider) {
                 return Err(CHANGED.into());
             }
             self.change().chat(bot).notion_request = None;
-            if proposal.is_write() {
+            let is_choice = !proposal.pages.is_empty();
+            if is_choice || proposal.is_write() {
                 self.change().view.notion = Some(proposal);
                 self.notice(bot, Attention::Question);
-                return Ok("Review the Notion change in chat.".to_owned());
+                let next = if is_choice {
+                    "Several pages have that title. Choose one in chat."
+                } else {
+                    "Review the Notion change in chat."
+                };
+                return Ok(next.to_owned());
             }
-            proposal.execute(&self.setup.notion, &reader, || self.notion_current(bot, reader.provider())).await
+            proposal.execute(&self.setup.notion, &reader, current).await
         };
         let answer = match run.await {
             Err(why) if self.keep_notion_for_retry(bot) => format!("{why} {RETRY}"),
@@ -162,9 +169,16 @@ impl Here {
         self.notion_answer(bot, &answer, aloud);
     }
 
+    pub(super) fn choose_notion_page(&self, id: &str, page: &str) {
+        let bot = self.current();
+        if let Some(proposal) = self.change().view.notion.as_mut().filter(|p| p.bot == bot && p.id == id) {
+            proposal.choose(page);
+        }
+    }
+
     pub(super) fn decide_notion(&self, id: &str, approve: bool) {
         let bot = self.current();
-        let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id);
+        let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id && (!approve || p.pages.is_empty()));
         let Some(mut proposal) = pending else { return };
         if !approve {
             self.notion_answer(&bot, "Cancelled. I didn't send this change to Notion.", false);

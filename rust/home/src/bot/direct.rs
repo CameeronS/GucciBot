@@ -422,11 +422,14 @@ impl Bots {
             }
         }
         let this = self.clone();
-        self.spawn(async move {
+        let task = self.spawn(async move {
             let path = search_path().await;
             let all = [Runner::Claude, Runner::Codex, Runner::Antigravity, Runner::T3Code];
             join_all(all.map(|runner| this.look_at(runner, path.clone()))).await;
         });
+        if let Some(older) = self.state.borrow_mut().checking.replace(task) {
+            older.abort();
+        }
     }
 
     async fn look_at(&self, runner: Runner, path: OsString) {

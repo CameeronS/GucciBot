@@ -672,6 +672,11 @@ impl Here {
                 return;
             }
         }
+        // The bot they leave still gets its answer, and the reply is in its chat when they come back. What another device
+        // hears of it is up to that one.
+        if !self.is_for_another(&current) {
+            self.state.borrow_mut().answers.stopped(true, |answer| answer.to == current);
+        }
         self.let_go();
         // Another device may have this chat open, and then there's nothing to read.
         let is_open = self.now().brain(id).is_some();

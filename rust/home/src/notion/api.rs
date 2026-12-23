@@ -18,15 +18,42 @@ const MOST_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    Search { query: String },
-    Open { page: Page },
+    Search {
+        query: String,
+    },
+    Open {
+        page: Page,
+    },
     Calendars {},
-    Events { from: Date, to: Date },
-    CreatePage { title: Words, text: String, under: Option<Page> },
-    AddToPage { page: Page, text: Words },
-    RenamePage { page: Page, title: Words },
-    CreateEvent { event: Event },
-    ChangeEvent { event: KnownEvent, changes: Changes },
+    Events {
+        from: Date,
+        to: Date,
+    },
+    CreatePage {
+        title: Words,
+        text: String,
+        under: Option<Page>,
+    },
+    AddToPage {
+        page: Page,
+        text: Words,
+    },
+    /// Only looks for pages with this title. `Proposal` makes the result an `AddToPage` or a `CreatePage`.
+    AddByTitle {
+        title: Words,
+        text: Words,
+    },
+    RenamePage {
+        page: Page,
+        title: Words,
+    },
+    CreateEvent {
+        event: Event,
+    },
+    ChangeEvent {
+        event: KnownEvent,
+        changes: Changes,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,6 +161,52 @@ impl Page {
     pub fn link(&self) -> String {
         format!("https://www.notion.so/{}", self.0.simple())
     }
+}
+
+/// A page with the title the user gave.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Match {
+    #[serde(rename = "id")]
+    pub page: Page,
+    pub link: String,
+    /// Where it is and when it was last edited, to tell pages with the same title apart.
+    pub place: String,
+}
+
+/// The pages in the answer to a search that have exactly this title, apart from case and spacing. None when it can't be
+/// read, which doesn't mean that there's no such page.
+pub(super) fn matches(answer: &str, title: &Words) -> Option<Vec<Match>> {
+    #[derive(Deserialize)]
+    struct Found {
+        results: Vec<Item>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+        title: String,
+        r#type: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        timestamp: String,
+    }
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let wanted = plain(&title.0);
+    let mut pages = Vec::<Match>::new();
+    for item in serde_json::from_str::<Found>(answer).ok()?.results {
+        if item.r#type != "page" || plain(&item.title) != wanted {
+            continue;
+        }
+        let page = Page::try_from(item.id).ok()?;
+        if pages.iter().any(|it| it.page == page) {
+            continue;
+        }
+        let edited = item.timestamp.get(..10).map(|day| format!("edited {day}"));
+        let parts = [Some(item.path), edited].into_iter().flatten().filter(|part| !part.trim().is_empty());
+        let place = parts.collect::<Vec<_>>().join(" · ").chars().filter(|&c| !is_hidden(c) && c != '\n').collect();
+        pages.push(Match { link: page.link(), page, place });
+    }
+    Some(pages)
 }
 
 /// When an event is, in the user's time zone.
@@ -247,6 +320,12 @@ pub fn time_zone() -> TimeZone {
     if here.iana_name().is_some() { here } else { TimeZone::UTC }
 }
 
+/// Whether it can make a text look different from what it is.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        || (c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
 fn is_raw_json_body(body: &str) -> bool {
     let trimmed = body.trim();
     if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
@@ -316,6 +395,7 @@ impl Action {
                 format!("Create “{title}” {destination}\n{text}")
             }
             Self::AddToPage { page, text } => format!("Append to {}\n{text}", page.link()),
+            Self::AddByTitle { title, text } => format!("Append to a page called “{title}”\n{text}"),
             Self::RenamePage { page, title } => format!("Rename {} to “{title}”", page.link()),
             Self::CreateEvent { event } => {
                 let target = event.calendar.as_ref().map_or_else(|| "your primary calendar".to_owned(), ToString::to_string);
@@ -352,17 +432,14 @@ impl Action {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.is_write() {
+        if self.is_write() || matches!(self, Self::AddByTitle { .. }) {
             let preview = self.preview();
-            if preview.chars().any(|c| {
-                matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                    || (c.is_control() && !matches!(c, '\n' | '\t'))
-            }) {
+            if preview.chars().any(is_hidden) {
                 return Err("Remove hidden control characters from the change.");
             }
             let body = match self {
                 Self::CreatePage { text, .. } => Some(text.as_str()),
-                Self::AddToPage { text, .. } => Some(text.0.as_str()),
+                Self::AddToPage { text, .. } | Self::AddByTitle { text, .. } => Some(text.0.as_str()),
                 Self::CreateEvent { event } => event.notes.as_ref().map(|w| w.0.as_str()),
                 Self::ChangeEvent { changes, .. } => changes.notes.as_ref().map(|w| w.0.as_str()),
                 _ => None,
@@ -410,7 +487,7 @@ impl Action {
     /// Whether it changes something, so the user has to approve it.
     pub fn is_write(&self) -> bool {
         match self {
-            Self::Search { .. } | Self::Open { .. } | Self::Calendars {} | Self::Events { .. } => false,
+            Self::Search { .. } | Self::Open { .. } | Self::Calendars {} | Self::Events { .. } | Self::AddByTitle { .. } => false,
             Self::CreatePage { .. }
             | Self::AddToPage { .. }
             | Self::RenamePage { .. }
@@ -437,6 +514,10 @@ impl Action {
         let guests = |guests: &[Email]| guests.iter().map(|email| json!({"email": email})).collect::<Value>();
         match self {
             Self::Search { query } => ("notion-search", json!({"query": query})),
+            // The most it gives, as the page with this very title isn't always the first.
+            Self::AddByTitle { title, .. } => {
+                ("notion-search", json!({"query": title, "page_size": 50, "max_highlight_length": 0}))
+            }
             Self::Open { page } => ("notion-fetch", json!({"id": page})),
             Self::Calendars {} => ("notion-calendar-list-calendars", json!({})),
             Self::Events { from, to } => {
@@ -768,6 +849,30 @@ mod tests {
         for part in ["Trip", "primary calendar", "guest@example.org", "23:45", "00:15", &zone()] {
             assert!(create.preview().contains(part));
         }
+    }
+
+    #[test]
+    fn only_pages_with_exactly_the_title_match() {
+        const OTHER: &str = "3f20509d-d76d-81a9-8a48-ebb7c86a786f";
+        let title = Words("Trip to Rome".into());
+        let item = |id: &str, title: &str, kind: &str| json!({"id":id,"title":title,"type":kind,"path":"Home\u{202e}","timestamp":"2026-03-01T10:00:00.000Z"});
+        let found = |results: Value| matches(&json!({"results":results,"type":"workspace_search"}).to_string(), &title);
+        let results = json!([
+            item(OTHER, "Trip to Rome and back", "page"),
+            item(OTHER, "Trip to Rome", "database"),
+            item(ID, "trip  to rome ", "page"),
+            item(ID, "Trip to Rome", "page"),
+        ]);
+        let page = Page::try_from(ID.to_owned()).unwrap();
+        assert_eq!(found(results), Some(vec![Match { link: page.link(), page, place: "Home · edited 2026-03-01".into() }]));
+        assert_eq!(found(json!([])), Some(vec![]));
+        assert_eq!(found(json!([{"id":ID}])), None);
+        assert_eq!(matches("Trip to Rome", &title), None);
+
+        let add = action(json!({"tool":"addByTitle","title":"Trip to Rome","text":"Pack boots."}));
+        assert!(!add.is_write() && !add.is_for_selected_pages());
+        assert_eq!(add.call().0, "notion-search");
+        assert!(action(json!({"tool":"addByTitle","title":"bad\u{202e}name","text":"Pack boots."})).validate().is_err());
     }
 
     #[test]

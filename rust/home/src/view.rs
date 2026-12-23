@@ -1427,6 +1427,12 @@ pub enum Act {
         id: String,
         approve: bool,
     },
+    /// Which of the pages on this card a change is for. It still has to be approved.
+    #[cfg(feature = "direct")]
+    ChooseNotionPage {
+        id: String,
+        page: String,
+    },
     /// Sends the draft on this card, just as it is.
     #[cfg(feature = "direct")]
     SendMail {

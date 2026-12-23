@@ -542,11 +542,20 @@ impl Seat {
 }
 
 /// What a bot said to another, until the one who asked can tell the user.
+#[derive(Clone, PartialEq)]
 struct Answer {
+    /// Tells it from another one with the same words.
+    id: Uuid,
     to: String,
     from: String,
     text: String,
     heard: Heard,
+}
+
+impl Answer {
+    fn new(to: &str, from: &str, text: String, heard: Heard) -> Self {
+        Self { id: Uuid::new_v4(), to: to.into(), from: from.into(), text, heard }
+    }
 }
 
 /// What the home has, and with it every device. What each has of its own is in its seat.
@@ -573,6 +582,9 @@ struct State {
     parked: direct::Parked,
     #[cfg(feature = "direct")]
     signing_in: BTreeMap<crate::view::Runner, direct::SigningIn>,
+    /// Looks at what could run the bots. A new look stops it, so an older answer can't replace a newer one.
+    #[cfg(feature = "direct")]
+    checking: Option<AbortHandle>,
     /// What was said in T3 Code, by bot.
     #[cfg(feature = "direct")]
     kept: HashMap<String, Arc<guccibot_core::handoff::Kept>>,
@@ -596,6 +608,9 @@ struct State {
     /// The bots that aren't told their news now.
     holds: HashMap<String, news::Hold>,
     answers: Pending<Answer>,
+    /// The bots with an answer on its way, until their reply ends, also when nobody has their chat open any more. With how
+    /// often the bot had started over then.
+    delivering: HashMap<String, Option<usize>>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
     /// Held while a bot hears something from another one.
@@ -636,6 +651,8 @@ impl State {
             #[cfg(feature = "direct")]
             signing_in: BTreeMap::new(),
             #[cfg(feature = "direct")]
+            checking: None,
+            #[cfg(feature = "direct")]
             kept: HashMap::new(),
             #[cfg(feature = "direct")]
             policy: Arc::default(),
@@ -652,6 +669,7 @@ impl State {
             news: Pending::default(),
             holds: HashMap::new(),
             answers: Pending::default(),
+            delivering: HashMap::new(),
             exchanges: 0,
             hearing: HashMap::new(),
             followed: HashMap::new(),
@@ -895,7 +913,11 @@ impl Bots {
             self.stop_work(bot);
             self.change().chat(bot).brain = None;
         }
-        self.change().holds.clear();
+        {
+            let state = &mut *self.change();
+            state.holds.clear();
+            state.delivering.clear();
+        }
         self.starts(Start::Broken("Something went wrong inside GucciBot. Try again to start over.".into()));
     }
 
@@ -1190,25 +1212,28 @@ impl Bots {
         let this = self.clone();
         self.spawn(async move {
             overview.refresh();
+            // What's known first, then what this look found.
+            this.show_contacts(&overview);
             overview.report(Duration::from_secs(6)).await;
-            let contacts = this.now().contacts(&overview);
-            // Pick up a new nickname.
-            this.change_all(|own| {
-                let thread = own.contact.as_ref().map(|contact| &contact.thread);
-                if let Some(now) = contacts.iter().find(|it| Some(&it.thread) == thread) {
-                    own.contact = Some(now.clone());
-                }
-            });
-            {
-                let view = &mut this.change().view;
-                view.contacts = contacts;
-                view.local_projects = overview.local_project_names();
-            }
-            // The titles from before may miss a rename.
-            overview.catch_up(Duration::from_secs(6)).await;
+            this.show_contacts(&overview);
             let unlabelled = this.now().unlabelled(&overview);
             this.label(unlabelled);
         });
+    }
+
+    /// Shows the threads as far as the overview knows them.
+    fn show_contacts(&self, overview: &Overview) {
+        let contacts = self.now().contacts(overview);
+        // Pick up a new nickname.
+        self.change_all(|own| {
+            let thread = own.contact.as_ref().map(|contact| &contact.thread);
+            if let Some(now) = contacts.iter().find(|it| Some(&it.thread) == thread) {
+                own.contact = Some(now.clone());
+            }
+        });
+        let view = &mut self.change().view;
+        view.contacts = contacts;
+        view.local_projects = overview.local_project_names();
     }
 
     /// Wakes the brain of a bot whose chat is open.
@@ -1657,6 +1682,8 @@ impl Here {
             Act::UnwatchMail { service, what } => self.unwatch_mail(service, &what),
             #[cfg(feature = "direct")]
             Act::DecideNotion { id, approve } => self.decide_notion(&id, approve),
+            #[cfg(feature = "direct")]
+            Act::ChooseNotionPage { id, page } => self.choose_notion_page(&id, &page),
             #[cfg(feature = "direct")]
             Act::SendMail { id } => self.send_mail(&id),
             #[cfg(feature = "direct")]

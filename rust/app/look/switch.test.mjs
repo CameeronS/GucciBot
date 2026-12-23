@@ -604,6 +604,27 @@ function drive(steps) {
         }
         return seen;
       }
+      if (steps[0] === "notion") {
+        const offered = async (text) => {
+          show(`${text}|`);
+          await isOpen();
+          return options();
+        };
+        const seen = { start: await offered("/"), later: await offered("Check /"), weekly: await offered("Every Sunday, run /") };
+        // Only its name counts, or "/pr" would find "approve" and Enter wouldn't send.
+        seen.described = await offered("/pr");
+        window.demo.skills = [{ name: "notion", description: "An installed skill" }, { name: "style", description: "Run lint checks" }];
+        await offered("/");
+        await wait('#skills [title="Run lint checks"]');
+        seen.installed = options();
+        window.demo.skills = [];
+        await offered("/not");
+        // The list of skills is read again every second.
+        await wait('#skills button:only-child[aria-selected="true"]');
+        press("Tab");
+        await settle();
+        return { ...seen, picked: field.value, chips: removable(), sent: actions.includes("submit") };
+      }
       if (steps[0] === "opening") {
         const paste = (text) => {
           field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
@@ -1249,6 +1270,18 @@ test("a slash inside a sentence offers skills, and one pick puts the name there 
     offered: ["/poteto-mode"], matches: ["/poteto-mode"], accepted: true, closed: true,
     picked: `${text}poteto-mode |`, undone: `${text}pot`, sent: false,
   });
+});
+
+test("the slash menu offers /notion at the start of a message", { skip }, async () => {
+  assert.deepEqual(await run({ open: "skills", steps: ["notion"] }), {
+    start: ["/poteto-mode", "/notion"], later: ["/poteto-mode"], weekly: ["/poteto-mode"],
+    described: [], installed: ["/style", "/notion"], picked: "/notion ", chips: ["Remove /notion"], sent: false,
+  });
+});
+
+test("the slash menu has /notion for the bots of another home too, which asks Notion itself", { skip }, async () => {
+  const it = await visit([{ see: "The dashboard tests are running" }, { write: "/" }, { see: "/notion" }], { page: null, homes: "elsewhere" });
+  assert.match(it.end, /Plugins \/notion Find and read pages, and change them once you approve\./);
 });
 
 test("a skill clicked in the menu goes where the slash is and keeps the text around it", { skip }, async () => {

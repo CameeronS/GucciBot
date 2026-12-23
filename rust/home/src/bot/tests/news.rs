@@ -19,13 +19,13 @@ fn script(thread: &str, message: &str) -> Reply {
 }
 
 impl World {
-    async fn go_to(&self, id: &str) -> View {
+    pub(super) async fn go_to(&self, id: &str) -> View {
         self.act(switch(id));
         let is_there = |view: &View| view.roster.current().id == id && view.can_submit();
         self.wait(&format!("{id}'s chat"), is_there).await
     }
 
-    fn login(&self, what: Value) {
+    pub(super) fn login(&self, what: Value) {
         let mut started = self.threads.started.lock().unwrap();
         let thread = started.iter_mut().find(|it| it["threadId"] == "login").unwrap();
         thread.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
