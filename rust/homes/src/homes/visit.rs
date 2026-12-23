@@ -1,7 +1,7 @@
 //! What a device has going with one home: the link whenever there's one, the last view, and what it asked for.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -21,9 +21,10 @@ use super::{
 };
 use crate::{
     carry::{Arrived, Line, WAITING, carry},
-    engine::{File, Outcome, Picture},
+    engine::{File, Outcome, Picture, Sound, Talk},
     patch, say,
     table::Gap,
+    voice::{Count, Voice, at_rest},
     words::{FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
 };
 
@@ -39,6 +40,11 @@ pub enum Order {
     Do {
         what: What,
         answer: oneshot::Sender<Outcome<Reply>>,
+    },
+    /// An act for this device's sound.
+    Talk {
+        act: Value,
+        answer: oneshot::Sender<Outcome>,
     },
 }
 
@@ -71,7 +77,14 @@ pub struct Visit {
     reach: watch::Receiver<Reach>,
     hello: Hello,
     latest: Vec<Value>,
+    sound: Option<Arc<dyn Sound>>,
+    /// What goes on by voice while this home is in use.
+    talk: Option<(Count, Box<dyn Talk>)>,
+    /// How many talks there were.
+    talks: u64,
     line: Option<Line>,
+    /// The numbers of the lines before, which can still bring something.
+    older: BTreeSet<u64>,
     /// Whether the home said welcome on this line.
     is_welcome: bool,
     /// How the page is told that it's connected. It stays through a move from one line to another.
@@ -92,8 +105,14 @@ struct Request {
     until: Option<Instant>,
 }
 
+/// What the device's sound says, with the number of the talk.
+type Said = mpsc::UnboundedSender<(u64, Value)>;
+
 impl Visit {
-    pub fn new(homes: Weak<Inside>, home: HomeId, number: u64, device: Device, hello: Hello, latest: Vec<Value>) -> Self {
+    pub fn new(
+        homes: Weak<Inside>, home: HomeId, number: u64, device: Device, hello: Hello, latest: Vec<Value>,
+        sound: Option<Arc<dyn Sound>>,
+    ) -> Self {
         let reach = device.standing();
         Self {
             homes,
@@ -103,7 +122,11 @@ impl Visit {
             reach,
             hello,
             latest,
+            sound,
+            talk: None,
+            talks: 0,
             line: None,
+            older: BTreeSet::new(),
             is_welcome: false,
             connected: None,
             refused: None,
@@ -115,6 +138,7 @@ impl Visit {
 
     pub async fn run(mut self, mut orders: mpsc::UnboundedReceiver<Order>, mut wakes: watch::Receiver<u64>) {
         let (to_us, mut arrived) = mpsc::channel::<Arrived>(WAITING);
+        let (say, mut said) = mpsc::unbounded_channel();
         let (mut count, mut is_removed) = (0, false);
         loop {
             self.tell_standing();
@@ -128,16 +152,18 @@ impl Visit {
                     None => is_removed = true,
                 },
                 Some((number, frame)) = arrived.recv() => match frame {
-                    Some(Frame::Json(word)) => self.hear(number, word),
+                    Some(Frame::Json(word)) => self.hear(number, word, &say),
                     Some(Frame::Bytes { id, what, data }) =>
                         self.finish(id, Ok(Reply::Bytes(Picture { kind: what, data: data.into() }))),
-                    None => self.lose(number),
+                    None => self.lose(number, &say),
                 },
                 order = orders.recv() => match order {
                     Some(Order::Sit { sits, latest }) => self.sit(sits, latest),
                     Some(Order::Do { what, answer }) => self.begin(what, answer),
+                    Some(Order::Talk { act, answer }) => _ = answer.send(self.act_aloud(act)),
                     None => return,
                 },
+                Some((talk, word)) = said.recv() => self.say_aloud(talk, word),
                 Ok(()) = self.reach.changed() => self.look_at_reach(),
                 Ok(()) = wakes.changed() => self.device.wake(),
                 () = async { sleep_until(give_up.unwrap()).await }, if give_up.is_some() => self.give_up(),
@@ -184,8 +210,13 @@ impl Visit {
     // MARK: The link
 
     fn greet(&mut self, link: Link, number: u64, to_us: &mpsc::Sender<Arrived>) {
-        self.line = Some(carry(link, number, to_us.clone()));
+        let before = self.line.replace(carry(link, number, to_us.clone()));
+        self.older.extend(before.map(|line| line.number));
         self.say_hello();
+        // So the home notices on this line when something was lost on the one before.
+        if let Some(talk) = self.talk.as_ref().map(|(count, _)| count.talk) {
+            self.say_aloud(talk, Value::Null);
+        }
     }
 
     fn say_hello(&mut self) {
@@ -204,9 +235,16 @@ impl Visit {
         self.line.as_ref().is_some_and(|line| line.number == number)
     }
 
-    fn lose(&mut self, number: u64) {
+    fn lose(&mut self, number: u64, say: &Said) {
         if !self.is_on(number) {
-            return;
+            self.older.remove(&number);
+            return self.check_talk(say);
+        }
+        self.talk = None;
+        // The page would show a call that nobody is in until the link is back.
+        let view = self.view.as_ref().filter(|_| self.hello.sits).and_then(|(_, view)| at_rest(view));
+        if let Some(view) = view {
+            self.tell(News::View(Arc::new(view)));
         }
         (self.line, self.is_welcome, self.connected) = (None, false, None);
         for request in self.open.values_mut() {
@@ -214,16 +252,22 @@ impl Visit {
         }
     }
 
-    fn hear(&mut self, number: u64, word: Value) {
+    fn hear(&mut self, number: u64, word: Value, say: &Said) {
         // Read by itself, as a later version may say welcome in another way.
         if let Some(version) = word["welcome"]["version"].as_u64().filter(|version| *version != u64::from(VERSION)) {
             return self.refuse_version(version);
         }
         match serde_json::from_value(word) {
             Ok(FromHome::Answer(answer)) => self.finish(answer.id, answer.outcome().map(Reply::Json)),
+            Ok(FromHome::Voice(voice)) => self.hear_voice(voice, say),
+            Ok(FromHome::Over(talk)) => {
+                if self.talk.take_if(|(count, _)| count.talk == talk).is_some() {
+                    self.begin_talk(say);
+                }
+            }
             // The rest is about how things are, which the newest line knows best.
             Ok(_) if !self.is_on(number) => {}
-            Ok(FromHome::Welcome(welcome)) => self.enter(&welcome),
+            Ok(FromHome::Welcome(welcome)) => self.enter(&welcome, say),
             Ok(FromHome::View(shown)) => self.see(shown),
             Ok(FromHome::Home(about)) => self.tell(News::About(about)),
             Ok(FromHome::Open(address)) => self.tell(News::Open(address)),
@@ -244,7 +288,7 @@ impl Visit {
         self.refused = Some(Standing::Refused { why, fix: Some(fix) });
     }
 
-    fn enter(&mut self, welcome: &Welcome) {
+    fn enter(&mut self, welcome: &Welcome, say: &Said) {
         let Some(line) = &self.line else { return };
         let number = line.number;
         (self.is_welcome, self.refused) = (true, None);
@@ -255,7 +299,9 @@ impl Visit {
         waiting.into_iter().for_each(|id| self.send(id));
         // These come last, as the home takes the numbers in their order.
         self.latest.clone().into_iter().for_each(|act| self.send_latest(act));
-        if !self.hello.sits {
+        if self.hello.sits {
+            self.begin_talk(say);
+        } else {
             self.connect();
         }
     }
@@ -310,10 +356,61 @@ impl Visit {
             return;
         }
         self.hello.sits = sits;
-        (self.connected, self.view) = (None, None);
+        (self.connected, self.view, self.talk) = (None, None, None);
         if self.line.is_some() {
             self.say_hello();
         }
+    }
+
+    // MARK: Talking
+
+    /// Has the device's sound ready for this home, unless it is already.
+    fn begin_talk(&mut self, say: &Said) {
+        if self.talk.is_some() || !self.is_welcome {
+            return;
+        }
+        let Some(sound) = self.sound.clone() else { return };
+        self.talks += 1;
+        let (talk, say) = (self.talks, say.clone());
+        let device = sound.begin(Arc::new(move |word| _ = say.send((talk, word))));
+        self.talk = Some((Count::new(talk), device));
+        self.say_aloud(talk, Value::Null);
+    }
+
+    fn say_aloud(&mut self, talk: u64, word: Value) {
+        if let Some((count, _)) = self.talk.as_mut().filter(|(count, _)| count.talk == talk) {
+            let voice = count.say(word);
+            self.say(&FromDevice::Voice(voice));
+        }
+    }
+
+    fn hear_voice(&mut self, Voice { talk, n, with }: Voice, say: &Said) {
+        if let Some((count, device)) = self.talk.as_mut().filter(|(count, _)| count.talk == talk) {
+            count.hear(n, with).into_iter().for_each(|word| device.hear(word));
+            self.check_talk(say);
+        }
+    }
+
+    /// Something is missing for good once no older line is left that could still bring it.
+    fn check_talk(&mut self, say: &Said) {
+        let is_lost = |(count, _): &mut (Count, _)| count.has_gap() && self.older.is_empty();
+        // The device's end of it is gone before another begins.
+        let lost = self.talk.take_if(is_lost).map(|(count, _)| count.talk);
+        if let Some(talk) = lost {
+            self.say(&FromDevice::Over(talk));
+            self.begin_talk(say);
+        }
+    }
+
+    fn act_aloud(&self, act: Value) -> Outcome {
+        if self.sound.is_none() {
+            return Err(say::NO_SOUND.into());
+        }
+        if let Some(why) = self.why_not_now() {
+            return Err(why);
+        }
+        let talk = self.talk.as_ref().filter(|(count, _)| count.is_answered());
+        talk.ok_or(say::NO_TALK)?.1.act(act).map(|()| Value::Null)
     }
 
     // MARK: What the user wants from the home
@@ -341,16 +438,20 @@ impl Visit {
     }
 
     fn why_not(&self, what: &What) -> Option<String> {
-        match &*self.reach.borrow() {
-            Reach::Refused { why } => return Some(why.clone()),
-            _ => {
-                if let Some(Standing::Refused { why, .. }) = &self.refused {
-                    return Some(why.clone());
-                }
-            }
-        }
         let is_now = matches!(what, What::Act(_, Gap::Now));
-        (is_now && !self.is_welcome).then(|| say::out_of_reach(&self.name()))
+        if is_now { self.why_not_now() } else { self.why_refused() }
+    }
+
+    fn why_refused(&self) -> Option<String> {
+        match (&*self.reach.borrow(), &self.refused) {
+            (Reach::Refused { why }, _) | (_, Some(Standing::Refused { why, .. })) => Some(why.clone()),
+            _ => None,
+        }
+    }
+
+    /// For what can't wait until the home is back.
+    fn why_not_now(&self) -> Option<String> {
+        self.why_refused().or_else(|| (!self.is_welcome).then(|| say::out_of_reach(&self.name())))
     }
 
     fn send(&mut self, id: u64) {

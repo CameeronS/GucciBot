@@ -160,6 +160,88 @@ async fn a_device_that_doesnt_say_what_it_has_gets_only_a_few_views() {
     }
 }
 
+// MARK: Talking
+
+#[tokio::test]
+async fn a_talk_with_something_missing_is_over() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    let say = async |talk: u64, n: u64, with: Value| raw.say(json!({"voice": {"talk": talk, "n": n, "with": with}})).await;
+    // It never began.
+    say(1, 3, json!("who?")).await;
+    assert_eq!(raw.hear("over").await, 1);
+    say(2, 0, Value::Null).await;
+    assert_eq!(raw.hear("voice").await, json!({"talk": 2, "n": 0, "with": null}));
+    say(2, 1, json!("a")).await;
+    say(2, 1, json!("a")).await;
+    say(1, 0, json!("late")).await;
+    host.bots.talk().until(&json!(["begins", "a"])).await;
+    // The one before this can't come any more, as there's no other line.
+    say(2, 3, json!("c")).await;
+    assert_eq!(raw.hear("over").await, 2);
+    host.bots.talk().until(&json!(["begins", "a", "ends"])).await;
+
+    // A new one takes the place of the last, and the device can end it.
+    say(3, 0, Value::Null).await;
+    say(4, 0, json!("b")).await;
+    host.bots.talk().until(&json!(["begins", "a", "ends", "begins", "ends", "begins", "b"])).await;
+    raw.say(json!({"over": 3})).await;
+    raw.say(json!({"over": 4})).await;
+    host.bots.talk().until(&json!(["begins", "a", "ends", "begins", "ends", "begins", "b", "ends"])).await;
+}
+
+#[tokio::test]
+async fn a_device_begins_again_when_the_home_lost_the_talk() {
+    let sound = Spoken::default();
+    let device = TestHomes::with_sound("Test PC", sound.clone());
+    let setup = HomeSetup {
+        keys: Keys::new(),
+        name: "Mac mini".into(),
+        record: HomeRecord::default(),
+        relay: None,
+        listen: on_loopback(),
+        save: Box::new(|_| Ok(())),
+    };
+    let home = Home::start(setup).await;
+    let code = home.invite().await.unwrap().link;
+    device.done("join_home", json!({"code": code})).await;
+    let state = device.until(|homes| homes["joining"]["is"] == "joined").await;
+    let link = soon(home.next()).await.unwrap();
+    device.done("use_home", json!({"id": state["joining"]["id"]})).await;
+    let say = async |word: Value| link.send(Frame::Json(word)).await.unwrap();
+    let hear = async |kind: &str| {
+        soon(async {
+            loop {
+                if let Some(Frame::Json(word)) = link.receive().await
+                    && let Some(said) = word.get(kind)
+                {
+                    return said.clone();
+                }
+            }
+        })
+        .await
+    };
+    say(json!({"welcome": {"version": 1, "home": "Mac mini"}})).await;
+    say(json!({"view": {"rev": 1, "all": {}}})).await;
+    assert_eq!(hear("voice").await, json!({"talk": 1, "n": 0, "with": null}));
+    // Nobody knows yet whether the bots listen.
+    let talk = device.act(json!({"do": "talk"})).await;
+    assert_eq!(talk, Err("Your bots can’t hear this device yet. Try again in a moment.".into()));
+    say(json!({"voice": {"talk": 1, "n": 0}})).await;
+    say(json!({"voice": {"talk": 1, "n": 1, "with": "hi"}})).await;
+    say(json!({"voice": {"talk": 9, "n": 0, "with": "another"}})).await;
+    say(json!({"voice": "nonsense"})).await;
+    sound.until(&json!(["begins", "hi"])).await;
+    say(json!({"over": 1})).await;
+    assert_eq!(hear("voice").await, json!({"talk": 2, "n": 0, "with": null}));
+    // Here it's the home's words that have a gap.
+    say(json!({"voice": {"talk": 2, "n": 2, "with": "lost one"}})).await;
+    assert_eq!(hear("over").await, 2);
+    assert_eq!(hear("voice").await, json!({"talk": 3, "n": 0, "with": null}));
+    sound.until(&json!(["begins", "hi", "ends", "begins", "ends", "begins"])).await;
+}
+
 // MARK: Versions
 
 #[tokio::test]

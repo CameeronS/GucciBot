@@ -21,9 +21,10 @@ use super::{
 };
 use crate::{
     carry::{Arrived, Line, MOST_BYTES, WAITING, carry},
-    engine::{Change, File, Outcome, Seat, Tell},
+    engine::{Change, File, Hears, Outcome, Seat, Tell},
     patch, say,
     table::{Asking, Way, way},
+    voice::{Count, Voice},
     words::{Answer, AtHome, FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
 };
 
@@ -38,6 +39,7 @@ const MOST_RUNNING: usize = 64;
 pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<Link>) -> impl Future<Output = ()> {
     let (to_us, arrived) = mpsc::channel(WAITING);
     let (events, happened) = mpsc::unbounded_channel();
+    let (say, said) = mpsc::unbounded_channel();
     let guest = Guest {
         about: host.about.subscribe(),
         host,
@@ -46,14 +48,16 @@ pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<L
         to_us,
         greeted: None,
         seat: None,
+        talk: None,
         has_changed: Arc::new(Notify::new()),
         events,
+        say,
         is_new: false,
         shown: None,
         ledger: Ledger::new(0),
         running: JoinSet::new(),
     };
-    guest.run(links, arrived, happened)
+    guest.run(links, arrived, happened, said)
 }
 
 struct Guest {
@@ -65,8 +69,12 @@ struct Guest {
     /// The line on which the device said hello last. That one gets the answers and the views.
     greeted: Option<u64>,
     seat: Option<Box<dyn Seat>>,
+    /// What goes on by voice, for as long as the seat has it.
+    talk: Option<(Count, Hears)>,
     has_changed: Arc<Notify>,
     events: mpsc::UnboundedSender<Change>,
+    /// What the seat says, with the number of the talk.
+    say: mpsc::UnboundedSender<(u64, Value)>,
     /// Whether the seat's view may be another one than what was sent last.
     is_new: bool,
     shown: Option<Sent>,
@@ -94,7 +102,7 @@ struct Finished {
 impl Guest {
     async fn run(
         mut self, mut links: mpsc::UnboundedReceiver<Link>, mut arrived: mpsc::Receiver<Arrived>,
-        mut happened: mpsc::UnboundedReceiver<Change>,
+        mut happened: mpsc::UnboundedReceiver<Change>, mut said: mpsc::UnboundedReceiver<(u64, Value)>,
     ) {
         let mut count = 0;
         let has_changed = self.has_changed.clone();
@@ -115,6 +123,7 @@ impl Guest {
                 },
                 () = has_changed.notified() => self.is_new = true,
                 Some(change) = happened.recv() => self.pass_on(change),
+                Some((talk, word)) = said.recv() => self.say_aloud(talk, word),
                 Ok(()) = self.about.changed() => self.tell_about(),
                 Some(finished) = self.running.join_next() => if let Ok(finished) = finished { self.finish(finished) },
                 () = async { sleep_until(view_at.unwrap()).await }, if view_at.is_some() => self.show(),
@@ -138,8 +147,14 @@ impl Guest {
             self.greeted = None;
         }
         if self.lines.is_empty() {
-            self.seat = None;
+            self.stand_up();
         }
+        self.check_talk();
+    }
+
+    /// The device isn't here any more, or its user went to another home.
+    fn stand_up(&mut self) {
+        (self.talk, self.seat) = (None, None);
     }
 
     fn hear(&mut self, number: u64, word: Value) {
@@ -163,6 +178,8 @@ impl Guest {
             }
             Ok(FromDevice::Again) => (self.shown, self.is_new) = (None, true),
             Ok(FromDevice::Saw(_)) => {}
+            Ok(FromDevice::Voice(voice)) => self.hear_voice(voice),
+            Ok(FromDevice::Over(talk)) => _ = self.talk.take_if(|(count, _)| count.talk == talk),
             Err(_) => {
                 debug!("A device said something that nobody knows");
                 if let Some(id) = id {
@@ -184,14 +201,61 @@ impl Guest {
         let knows = self.ledger.run == hello.run;
         if !knows {
             self.ledger = Ledger::new(hello.run);
+            // Its talks are counted anew too.
+            self.talk = None;
         }
         (self.greeted, self.shown, self.is_new) = (Some(number), None, true);
         self.say(&self.welcome(knows));
         self.tell_about();
         if !hello.sits {
-            self.seat = None;
+            self.stand_up();
         } else if self.seat.is_none() {
             self.seat = Some(self.host.engine.sit(&self.who.to_string(), self.teller()));
+        }
+        // So the device notices on its new line when something was lost on the one before.
+        if let Some(talk) = self.talk.as_ref().map(|(count, _)| count.talk) {
+            self.say_aloud(talk, Value::Null);
+        }
+    }
+
+    // MARK: Talking
+
+    fn say_aloud(&mut self, talk: u64, word: Value) {
+        if let Some((count, _)) = self.talk.as_mut().filter(|(count, _)| count.talk == talk) {
+            let voice = count.say(word);
+            self.say(&FromHome::Voice(voice));
+        }
+    }
+
+    fn hear_voice(&mut self, Voice { talk, n, with }: Voice) {
+        let Some(seat) = &self.seat else { return };
+        let now = self.talk.as_ref().map(|(count, _)| count.talk);
+        if now.is_some_and(|now| now > talk) {
+            return;
+        }
+        if now != Some(talk) {
+            if n > 0 {
+                // This one is over here, or never began. The device then begins another one.
+                return self.say(&FromHome::Over(talk));
+            }
+            self.talk = None;
+            let say = self.say.clone();
+            let Some(hears) = seat.speech(Arc::new(move |word| _ = say.send((talk, word)))) else { return };
+            self.talk = Some((Count::new(talk), hears));
+            // The first one says that the bots listen.
+            self.say_aloud(talk, Value::Null);
+        }
+        if let Some((count, hears)) = &mut self.talk {
+            count.hear(n, with).into_iter().for_each(hears);
+        }
+        self.check_talk();
+    }
+
+    /// Something is missing for good once no older line is left that could still bring it.
+    fn check_talk(&mut self) {
+        let is_lost = |(count, _): &mut (Count, Hears)| count.has_gap() && self.lines.len() <= 1;
+        if let Some((count, _)) = self.talk.take_if(is_lost) {
+            self.say(&FromHome::Over(count.talk));
         }
     }
 

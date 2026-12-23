@@ -23,7 +23,10 @@ pub enum Way {
     Host,
     /// About the homes this device knows. [`Homes::command`](crate::Homes::command) does it.
     Homes,
-    /// The app does it by itself: it's about this device's windows, sound, keys or clipboard.
+    /// Something the user did to talk, an act by its `do`. This device's [`Sound`](crate::Sound) does it at once and then
+    /// tells the home, by way of [`Homes::command`](crate::Homes::command) like any other act.
+    Voice,
+    /// The app does it by itself: it's about this device's windows, keys or clipboard, or how it sounds.
     Device,
     /// Not from a joined device, for the reason that the user reads.
     AtHome(&'static str),
@@ -102,6 +105,8 @@ pub const TABLE: &[(&str, Way)] = &[
     ("makeGroup", Act(Wait)),
     ("newChat", Act(Wait)),
     ("place", Act(Wait)),
+    // The home has the device say something, with the device's own voice.
+    ("previewVoice", Act(Now)),
     ("putThrough", Act(Wait)),
     ("removeBotFolder", Act(Wait)),
     ("removeGroup", Act(Wait)),
@@ -147,24 +152,25 @@ pub const TABLE: &[(&str, Way)] = &[
     ("connectOutlook", AtHome(COMES_BACK)),
     ("reconnectMail", AtHome(COMES_BACK)),
 
-    // The microphone, the speakers, the hotkey and how the app looks.
-    ("cancelDictation", Device),
-    ("cancelRecording", Device),
+    // The home never opens a microphone. Only these do, on the device they were done on.
+    ("cancelDictation", Voice),
+    ("cancelRecording", Voice),
+    ("finishDictation", Voice),
+    ("hangUp", Voice),
+    ("sendRecording", Voice),
+    ("startCall", Voice),
+    ("startDictation", Voice),
+    ("talk", Voice),
+    ("toggleMute", Voice),
+
+    // The hotkey, whether the microphone stands by, and how the app looks.
     ("chooseAppIcon", Device),
     ("chooseShortcut", Device),
     ("chooseTheme", Device),
-    ("finishDictation", Device),
-    ("hangUp", Device),
     ("keepReady", Device),
     ("launchAtLogin", Device),
     ("pauseHotkey", Device),
-    ("previewVoice", Device),
-    ("sendRecording", Device),
     ("showInTray", Device),
-    ("startCall", Device),
-    ("startDictation", Device),
-    ("talk", Device),
-    ("toggleMute", Device),
 
     // MARK: What has an answer from the bots
 

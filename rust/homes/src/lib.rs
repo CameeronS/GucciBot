@@ -14,9 +14,10 @@ mod kept;
 mod patch;
 mod say;
 mod table;
+mod voice;
 mod words;
 
-pub use engine::{Change, Engine, File, Outcome, Picture, Seat, Tell};
+pub use engine::{Change, Engine, File, Hears, Outcome, Picture, Say, Seat, Sound, Talk, Tell};
 pub use guccibot_link as link;
 pub use here::{Here, Knock, Machine, ShownInvite};
 pub use homes::{Current, Homes, HomesSetup, Told};
