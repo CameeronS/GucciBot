@@ -270,7 +270,9 @@ of this can happen.
 | Acts to talk, such as `startCall` | Fails at once, and the microphone stays closed | They have no answer from the home. The call or recording ends on both sides |
 
 Nothing is lost silently, as each has an answer or a problem. Messages that wait longer than 10 seconds are the page's to
-keep: it sends them once it's `connected`.
+keep: it sends them once it's `connected`. Their pictures are only at the home, and gone when it started again. The page then
+sends nothing, keeps the words in the field, also those of a message that wasn't waiting, and says that the pictures have to be
+attached again.
 
 #### What a joined device can't do
 

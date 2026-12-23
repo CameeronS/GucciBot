@@ -1883,6 +1883,55 @@ test("a message that waited goes out once a home that started again can take it"
   assert.deepEqual(acts(it), [sent("Are you back yet?")], "nothing goes out before that");
 });
 
+/** The draft that the home has. One that just started has none, and its `revision` is 0 again. */
+const draft = (more) => ({ view: { isConnected: true, draft: { ...view.draft, ...more } } });
+const cat = { id: "cat", name: "cat.png" }, dog = { id: "dog", name: "dog.png" };
+const there = { standing: { is: "connected", route: "local" } }, pause = { wait: 100 };
+const lost = "Cameron’s MacBook doesn’t have the image for this message any more. Attach it again before you send this.";
+
+test("a message that waited for its home isn't sent without its pictures", { skip }, async () => {
+  const send = [{ write: "Which breed is it?" }, "Send Message"];
+  const it = await visit([draft({ images: [cat], revision: 2 }), { standing: away }, ...send, draft({}), there, pause, { read: "back" },
+    draft({ images: [dog] }), { read: "again" }, "Send Message", pause, { read: "sent" }], { page: null, homes: "elsewhere" });
+  assert.ok(it.back.text.includes(lost), it.back.text);
+  assert.equal(it.back.fields.Message, "Which breed is it?");
+  assert.doesNotMatch(it.again.text + it.sent.text, /any more/);
+  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Which breed is it?" }], sent("Which breed is it?")], "once it's there again");
+
+  const only = await visit([draft({ images: [cat, dog] }), { standing: away }, "Send Message", draft({}), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.match(only.back.text, /doesn’t have the images for this message any more\. Attach them again before you send this\./, "a message of only pictures doesn't vanish without a word");
+  assert.deepEqual(acts(only).filter(([name]) => name === "submit"), []);
+
+  // They change their mind while the home starts.
+  const kept = await visit([draft({ images: [cat] }), { standing: away }, ...send, { view: { canSubmit: false, draft: view.draft } }, there, pause, "Don’t send", pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.ok(kept.back.text.includes(lost), kept.back.text);
+});
+
+test("a message that waited goes out with its pictures when the home still has them", { skip }, async () => {
+  const it = await visit([draft({ images: [cat, dog] }), { standing: away }, { write: "Which breed is it?" }, "Send Message", "Remove dog.png", draft({ images: [cat] }), there, pause, { read: "back" }],
+    { page: null, homes: "elsewhere" });
+  assert.doesNotMatch(it.back.text, /any more/);
+  assert.deepEqual(acts(it), [["removeImage", { id: "dog" }], sent("Which breed is it?")]);
+});
+
+test("a draft keeps its words when its home starts again, and says that the pictures are gone", { skip }, async () => {
+  const words = "Which breed is it?", before = draft({ text: words, images: [cat], revision: 2 });
+  const it = await visit([before, { standing: away }, pause, draft({}), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.equal(it.back.fields.Message, words);
+  assert.ok(it.back.text.includes(lost), it.back.text);
+  assert.deepEqual(acts(it), [["type", { bot: potato, text: words }]], "the home has the words again too");
+
+  const typed = await visit([before, { standing: away }, { write: "And its age?" }, draft({}), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.equal(typed.back.fields.Message, "And its age?");
+  assert.ok(typed.back.text.includes(lost), typed.back.text);
+
+  // It went out, and the page only hears of that now.
+  const gone = await visit([before, { standing: away }, pause, draft({ revision: 3 }), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.equal(gone.back.fields.Message, "");
+  assert.doesNotMatch(gone.back.text, /any more/);
+  assert.deepEqual(acts(gone), []);
+});
+
 /** From the bots of another computer to those of this one, and back. The first bot has the same id on both. */
 const toHere = ["Your bots live on", "Use this computer", "Close Devices", { wait: 100 }];
 const backThere = ["Settings", "Open Devices", "Use Cameron’s MacBook", { wait: 500 }];

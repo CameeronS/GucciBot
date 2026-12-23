@@ -12,7 +12,8 @@ import { Mirror, useTags } from "./tags.js";
 const most = 132;
 
 /** What the user wrote that its home doesn't have yet, by whose chat it is: a home and a bot. So it outlives a look at other
- * bots, and never goes to them. It `isOnItsWay` until the home answers, and `isHeld` if it's sent as soon as that can be. */
+ * bots, and never goes to them. It `isOnItsWay` until the home answers, and `isHeld` if it's sent as soon as that can be.
+ * `images` are the ids of its pictures, which only the home has. With a `revision` it's what the home had with that one. */
 const unsent = new Map();
 
 /** `whose` says which bot of which home this is for. `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
@@ -22,19 +23,26 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
   const [isHeld, setHeld] = useState(!!kept()?.isHeld), place = usePlace();
+  /** How many pictures its home doesn't have any more. */
+  const [lost, setLost] = useState(0);
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && !isHeld && view.canSubmit && !needsConnection && !isRemote;
+  const keep = (more) => {
+    // While it's away or just started, the home can't say which pictures these words are with.
+    const images = (away || isHeld) && kept()?.images || draft.images.map(({ id }) => id);
+    unsent.set(whose, { text, images, ...more });
+    return kept();
+  };
   const hold = (isHeld) => {
-    unsent.set(whose, { text, isHeld, asked: view.asked });
+    keep({ isHeld, asked: view.asked });
     setHeld(isHeld);
   };
   /** Gives the home what's in the field. What doesn't get there stays for later. */
   const give = async (how, what, text, more) => {
-    const edit = { text, isOnItsWay: true };
-    unsent.set(whose, edit);
+    const edit = keep({ text, isOnItsWay: true, revision: more?.revision });
     const isThere = await how(what, { bot: bot.id, text, ...more });
     edit.isOnItsWay = false;
     if (isThere && kept() === edit) unsent.delete(whose);
@@ -43,7 +51,10 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
   const type = (text) => give((...what) => tryAct(...what).then(() => true, () => false), "type", text);
   /** The message goes along, so nothing older is sent in its place. So does what the bot asked them by then, or their words
    * could answer something else that it asks meanwhile. With a `turn` the bot hears it in the middle of that. */
-  const submit = (turn = null, asked = view.asked) => give(act, "submit", text, { revision: draft.revision, turn, asked });
+  const submit = (turn = null, asked = view.asked) => {
+    setLost(0);
+    give(act, "submit", text, { revision: draft.revision, turn, asked });
+  };
   const send = () => away ? hold(true) : submit();
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
@@ -82,13 +93,26 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
 
+  // Its home may start again meanwhile, and doesn't have the draft then.
+  useEffect(() => {
+    if (away && !kept() && !isEmpty) keep({ revision: draft.revision });
+  }, [!!away]);
   // Its home is back. One that just started takes a moment before it can have a message.
   const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
     if (!isBack) return;
-    if (isHeld) submit(null, kept()?.asked);
-    else if (kept() && !kept().isOnItsWay) type(kept().text);
+    const mine = kept()?.isOnItsWay ? null : kept();
+    const gone = mine?.images.filter((id) => !draft.images.some((it) => it.id === id)) ?? [];
     setHeld(false);
+    if (mine?.revision < draft.revision) {
+      // It went out after all, and the page hears of that only now.
+      unsent.delete(whose);
+      setText(draft.text);
+    } else if (isHeld && !gone.length) submit(null, mine.asked);
+    else if (mine) {
+      setLost(gone.length);
+      type(mine.text);
+    }
   }, [isBack]);
 
   useLayoutEffect(() => {
@@ -113,7 +137,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     setText(event.target.value);
     tags.onInput(event);
     skills.onInput(event);
-    if (away) unsent.set(whose, { text: event.target.value });
+    if (away) keep({ text: event.target.value });
     else type(event.target.value);
   };
   const press = (event) => {
@@ -138,6 +162,11 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     field.current.focus({ preventScroll: true });
   };
 
+  const removeImage = (id) => {
+    if (kept()) kept().images = kept().images.filter((it) => it !== id);
+    act("removeImage", { id });
+  };
+
   return html`<div class="composer">
     <div class="held" role="status">${isHeld && (away ? away.isShown : !view.canSubmit) && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away ? `${away.name} is back` : `${bot.name} is ready`}.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
     ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
@@ -156,13 +185,15 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
+      : lost && !draft.images.length ? html`<${Notice} dismiss=${() => setLost(0)}
+          text=${`${place} doesn’t have the ${lost === 1 ? "image" : "images"} for this message any more. Attach ${lost === 1 ? "it" : "them"} again before you send this.`} />`
       : needsConnection && place !== "this computer" ? html`<div class="tip center">To send images, connect T3 Code on ${place}, where your bots live.</div>`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onConnect}>Connect…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <${Failed} />
     <div class=${`box ${isDropping ? "dropping" : ""}`} onMouseDown=${aim}>
       ${tags.menu}${skills.menu}
-      ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${(id) => act("removeImage", { id })} />`}
+      ${draft.images.length > 0 && html`<${Images} images=${draft.images} disabled=${draft.isSending} onRemove=${removeImage} />`}
       <div class="writing">
         <${Mirror} field=${field} text=${shown} bots=${view.bots} skill=${skills.skill} skills=${skills.inline}
           projectNames=${projects ? view.localProjects ?? [] : null} readOnly=${draft.isSending || isDictating || isHeld} />
