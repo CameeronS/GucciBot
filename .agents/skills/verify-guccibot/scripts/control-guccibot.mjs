@@ -141,6 +141,13 @@ const SCENARIOS = {
     height: 760,
     open: "devices",
   },
+  "home-plugins": {
+    description: "The Plugins page of a device that uses the bots on Cameron’s MacBook. T3 Code, Gmail and Outlook can only be connected there.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "plugins",
+  },
   elsewhere: {
     description: "The bots live on Cameron’s MacBook, which is connected. `home --is offline` takes it away.",
     page: "main",
@@ -429,7 +436,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
   const view = JSON.parse(readFileSync(seedPath, "utf8"));
   const isConnected = view.isConnected, how = { "plugins-connected": "connected", "plugins-broken": "broken", mail: "connected", outlook: "connected" }[scenario];
   const plugins = seed(view, how);
-  if (!scenario?.startsWith("plugins")) view.isConnected = isConnected;
+  if (!scenario?.includes("plugins")) view.isConnected = isConnected;
   let full;
   if (scenario && scenario !== "default") {
     full = applyScenario(view, scenario);
@@ -475,7 +482,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     linksByBot: {},
     notion: plugins.notion,
     elevenlabs: plugins.elevenlabs,
-    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", "home-devices": "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
+    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", "home-devices": "elsewhere", "home-plugins": "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
     // What each home shows, and whether the one in use has shown anything yet.
     views: { full },
     isWaiting: scenario === "phone-start",

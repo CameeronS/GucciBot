@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act, linkEnvironment, openLink, tryAct, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Dialog, Glide, isDirect, Row, runners, Shown } from "./parts.js";
-import { Command, Confirm, Disconnect, Onboarding, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
+import { againThere, Command, Confirm, Disconnect, Onboarding, OnlyThere, Part, Tile, Todo, Trouble, useSignIn, Waits } from "./plugin-parts.js";
 
 const codeCommand = "t3 auth pairing create --ttl 5m";
 /** How to set up the server for pairing codes and what runs on the other computer. */
@@ -11,6 +11,7 @@ const guide = "https://github.com/CameeronS/GucciBot/blob/main/docs/connecting-d
 const inBrowser = "Finish in your browser. Paste a sign-in code there and pick Full access.";
 const account = ({ isConnected, isConnecting, connectionProblem: what }) =>
   isConnecting ? { is: "connecting" } : isConnected ? { is: "connected" } : what ? { is: "broken", what } : { is: "off" };
+const thereNow = (home) => `Someone is connecting this on ${home}.`;
 const notYet = "You can connect once GucciBot has started.";
 const computers = (count) => (count === 1 ? "1 linked computer" : `${count} linked computers`);
 const named = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -19,14 +20,15 @@ const named = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -
 const why = (view) => isDirect(view) || view.agents?.isUndecided ? "Optional. Connect so your bots can start, follow and answer threads."
   : "Connect for image attachments, faster replies and threads on your other computers.";
 
-function status({ view }) {
+function status({ view, home }) {
   const { is, what } = account(view), linked = view.environments ?? [], away = linked.filter((it) => !it.online).length;
   const refused = linked.find((it) => it.trouble === "refused");
-  if (is === "connecting") return { is, what: inBrowser };
-  if (is === "broken") return { is, what, hasMore: true, main: { label: "Reconnect", setup: { begins: true } } };
+  const onlyThere = "connect T3 Code";
+  if (is === "connecting") return { is, what: home ? thereNow(home) : inBrowser };
+  if (is === "broken") return { is, what, hasMore: true, onlyThere, main: { label: "Reconnect", setup: { begins: true } } };
   if (refused) return { is: "broken", what: `${refused.name} doesn’t accept this link any more. Link it again.`, main: { label: "Manage", manages: true } };
-  if (is === "off") return { is, what: !view.isUsable ? notYet : linked.length ? computers(linked.length) : "", hasMore: true };
-  return { is, what: ["This computer", linked.length && computers(linked.length), away && (away === linked.length ? "can’t be reached" : `${away} can’t be reached`)].filter(Boolean).join(" · ") };
+  if (is === "off") return { is, what: !view.isUsable ? notYet : linked.length ? computers(linked.length) : "", hasMore: true, onlyThere };
+  return { is, what: [home ?? "This computer", linked.length && computers(linked.length), away && (away === linked.length ? "can’t be reached" : `${away} can’t be reached`)].filter(Boolean).join(" · ") };
 }
 
 const setupHelp = html`<p>GucciBot needs <b>Full access</b> to write in its own threads. The approval lasts 30 days. You can end it in T3 Code under <b>Settings → Sharing &\u00a0access</b>.</p>`;
@@ -51,15 +53,16 @@ function Manage({ app, onSetup }) {
   return html`
     <${Part} icon="threads" title="Threads">
       <${Row} label="T3 Code">${is === "connected" ? html`<span class="connected"><${Icon} name="done" size=${13} />Connected</span>`
-        : is === "off" ? html`<button class="push default" disabled=${!view.isUsable} onClick=${() => onSetup()}>Connect…</button>` : html`<span class="value">Not connected</span>`}</${Row}>
-      ${is === "connecting" && html`<${Waits} text=${inBrowser} onCancel=${() => act("cancelConnect")} />`}
-      ${is !== "connecting" && html`<${Trouble} text=${view.connectionProblem}>${is === "broken" && html`<button class="push" onClick=${() => onSetup({ begins: true })}>Reconnect</button>`}</${Trouble}>`}
+        : is === "off" ? html`<button class="push default" disabled=${!!app.home || !view.isUsable} onClick=${() => onSetup()}>Connect…</button>` : html`<span class="value">Not connected</span>`}</${Row}>
+      ${is === "connecting" && html`<${Waits} text=${app.home ? thereNow(app.home) : inBrowser} onCancel=${() => act("cancelConnect")} />`}
+      ${is !== "connecting" && html`<${Trouble} text=${view.connectionProblem}>${is === "broken" && html`<button class="push" disabled=${!!app.home} onClick=${() => onSetup({ begins: true })}>Reconnect</button>`}</${Trouble}>`}
+      ${app.home && ["off", "broken"].includes(is) && html`<${OnlyThere} home=${app.home} what="connect T3 Code" />`}
       ${is === "off" && !view.isUsable && html`<div class="row about" role="status">${notYet}</div>`}
       <div class="row about">${is === "connected" ? "Your bots can start, follow and answer threads." : why(view)}</div>
     </${Part}>
     <${Part} icon="environments" title="Computers" class="environments">
       <${Machine} icon="laptop" name=${place === "this computer" ? "This computer" : place} isOnline about=${html`<small>Bots live here unless you give them another home.</small>`} />
-      ${linked.map((it) => html`<${Linked} key=${it.id} computer=${it} bots=${view.bots.filter((bot) => bot.home === it.id)} onLink=${() => setLinking(it)} />`)}
+      ${linked.map((it) => html`<${Linked} key=${it.id} computer=${it} place=${place} bots=${view.bots.filter((bot) => bot.home === it.id)} onLink=${() => setLinking(it)} />`)}
       <div class="row env-actions">
         <button class="push" onClick=${() => setLinking({})}><${Icon} name="link" size=${11} />Link a computer…</button>
       </div>
@@ -68,7 +71,7 @@ function Manage({ app, onSetup }) {
     </${Part}>
     ${is === "connected" && html`<${Disconnect} name="T3 Code" onYes=${() => act("disconnectT3")}
       stops=${isDirect(view) ? "Your bots can’t start, follow or answer threads any more." : "Replies get slower, and images and threads on other computers stop working."}
-      stays="Your threads, bots and linked computers stay." />`}
+      stays=${`Your threads, bots and linked computers stay.${app.home ? ` ${againThere(app.home)}` : ""}`} />`}
     ${linking && html`<${LinkComputer} again=${linking} address=${view.connectUrl ?? ""} onClose=${() => setLinking(null)} />`}`;
 }
 
@@ -80,7 +83,7 @@ const Machine = ({ icon, name, isOnline, about, children }) => html`<div class="
 
 const troubles = { unreachable: "Can’t be reached. It may be asleep or offline.", refused: "Doesn’t accept this link any more. Get a new code there and link it again." };
 
-function Linked({ computer, bots, onLink }) {
+function Linked({ computer, bots, place, onLink }) {
   const { id, name, online, trouble, latencyMs, runners: found = [] } = computer;
   const [isAsking, setAsking] = useState(false);
   // The trouble goes away at once when it's tried again, until there's an answer.
@@ -94,7 +97,7 @@ function Linked({ computer, bots, onLink }) {
       <button class="tool" aria-label=${`Unlink ${name}`} title="Unlink" onClick=${() => setAsking(true)}><${Icon} name="trash" size=${12} /></button>
     </${Machine}>
     ${isAsking && html`<${Confirm} title=${`Unlink ${name}?`} label="Unlink" onYes=${() => act("unlinkEnvironment", { id })} onClose=${() => setAsking(false)}
-      stops=${bots.length ? `${lives} ${bots.length === 1 ? "lives" : "live"} there and ${bots.length === 1 ? "moves" : "move"} back to this computer.` : "No bot lives there. This computer stops talking to it."}
+      stops=${bots.length ? `${lives} ${bots.length === 1 ? "lives" : "live"} there and ${bots.length === 1 ? "moves" : "move"} back to ${place}.` : `No bot lives there. ${place === "this computer" ? "This computer" : place} stops talking to it.`}
       stays="What’s on the other computer stays there. You can link it again later." />`}`;
 }
 

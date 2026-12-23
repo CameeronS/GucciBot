@@ -24,6 +24,7 @@
 .plugin-main { min-width: 84px; }
 .plugin-buttons .link { color: var(--tool); }
 .plugin-status { grid-column: 2 / -1; display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 17px; color: var(--quiet); overflow-wrap: anywhere; }
+.plugin-card > .only-there { grid-column: 2 / -1; margin-top: 7px; }
 .plugin-status:not(:empty) { margin-top: 7px; }
 .plugin-status > .icon { margin-top: 1.5px; }
 .plugin-status > .spinner { margin-top: 1.5px; }
@@ -44,7 +45,7 @@
   .plugin-card > .plugin-about { display: contents; }
   .plugin-card h3 { grid-row: 1; grid-column: 2; }
   .plugin-about p { grid-column: 1 / -1; margin-top: 9px; }
-  .plugin-status { grid-column: 1 / -1; }
+  .plugin-status, .plugin-card > .only-there { grid-column: 1 / -1; }
   .plugin-buttons { gap: 11px; }
   .plugin-main { min-width: 76px; }
 }
@@ -67,6 +68,10 @@
 .settings .row.about + .row.about { padding-top: 0; margin-top: -4px; }
 .plugin-leave { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: -8px; }
 .plugins .options { margin: 14px 0; }
+
+.only-there { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 17px; color: var(--tool); overflow-wrap: anywhere; text-wrap: pretty; }
+.only-there > .icon { flex: none; margin-top: 2.5px; color: var(--accent); }
+.settings-card > .only-there { padding: 0 0 13px; }
 
 .trouble-note {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 17px;
@@ -97,7 +102,8 @@
 .option:hover { background: var(--hover); }
 .option:has(:checked) { background: var(--selected); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--bot) 50%, transparent); }
 .option:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
-.option:has(:disabled) { opacity: .6; }
+.option:has(:disabled):not([data-off]) { opacity: .6; }
+.option[data-off] :is(strong, input) { opacity: .5; }
 .option > span:not(.face) { flex: 1; min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
 .option strong { display: block; font-weight: 550; }
 .option small { display: block; margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--quiet); text-wrap: pretty; }

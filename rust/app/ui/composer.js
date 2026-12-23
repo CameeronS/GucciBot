@@ -1,6 +1,6 @@
 // Where the user writes a message.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, onDropping, pasteImage, pickImages, tryAct } from "./app.js";
+import { act, onDropping, pasteImage, pickImages, tryAct, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { ComposeGuide } from "./compose-guide.js";
@@ -17,7 +17,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
-  const [isHeld, hold] = useState(false), typed = useRef(false);
+  const [isHeld, hold] = useState(false), place = usePlace(), typed = useRef(false);
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
@@ -148,6 +148,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
       </div>`)}
     </section>`}
     ${draft.problem ? html`<${Notice} text=${draft.problem} dismiss=${() => act("dismissDraftProblem")} />`
+      : needsConnection && place !== "this computer" ? html`<div class="tip center">To send images, connect T3 Code on ${place}, where your bots live.</div>`
       : needsConnection ? html`<div class="tip"><span>Connect to T3 Code to send images.</span><button class="push" onClick=${onConnect}>Connect…</button></div>`
       : isRemote && html`<div class="tip center">Images can only go to threads on this ${isMac ? "Mac" : "computer"}.</div>`}
     <${Failed} />

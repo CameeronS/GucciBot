@@ -172,7 +172,9 @@ keep: it sends them once it's `connected`.
 
 #### What a joined device can't do
 
-The page gets a sentence that says so.
+The page gets a sentence that says so. It doesn't let it come to that: the button is off, and next to it is which computer
+to use. Letting bots send or add with Outlook signs in once more, so that choice (`chooseMailAccess` with `write`) is off
+too.
 
 | Left out | Why |
 | --- | --- |

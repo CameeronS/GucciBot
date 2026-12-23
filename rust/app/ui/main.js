@@ -75,7 +75,7 @@ function Main({ view: latest, open }) {
   }, []);
   useTint(isMaking && !active ? appearance : bot);
   const appSettings = active === "settings", isPage = appSettings || ["plugins", "devices"].includes(active);
-  const notion = useNotion(active === "plugins" || active === "profile", view.bots), app = { view: now, speech, notion };
+  const notion = useNotion(active === "plugins" || active === "profile", view.bots), app = { view: now, speech, notion, home: home?.name };
   const covered = isMaking || isPage || (!!active && !split);
   /** `which` is the plugin to manage, for `plugins`. */
   const show = (name, which = null) => {

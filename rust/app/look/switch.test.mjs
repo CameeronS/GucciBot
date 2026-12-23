@@ -1903,6 +1903,32 @@ test("what doesn't work says so where the user did it, and what they typed stays
   assert.match(t3.failed.text, /Get a sign-in code .*Can’t reach .*Try again$/);
 });
 
+test("what only the home's own computer can connect says so before it's pressed, and the rest works from here", { skip }, async () => {
+  const open = { homes: "elsewhere", width: 400 }, there = (what) => `You can only ${what} on Cameron’s MacBook, where your bots live. Open GucciBot there.`;
+  const none = await visit([{ read: "list" }, "Manage T3 Code", { read: "t3" }, "All plugins", "Connect Notion", "Next", { read: "notion" }, "Next", { type: ["token", "ntn_right"] }, "Connect", { see: "Notion is connected" }], open);
+  for (const name of ["T3 Code", "Gmail", "Outlook"]) {
+    assert.ok(none.list.disabled.includes(`Connect ${name}`), name);
+    assert.ok(none.list.text.includes(there(`connect ${name}`)), name);
+  }
+  assert.ok(!none.list.disabled.includes("Connect Notion"));
+  assert.ok(none.t3.disabled.includes("Connect…") && none.t3.text.includes(there("connect T3 Code")));
+  assert.ok(none.notion.text.includes(`Whole Notion ${there("give a bot this")}`));
+  assert.deepEqual(none.calls.filter((call) => call.ask === "notion_connect").map(({ mode }) => mode), ["selected"]);
+
+  const broken = await visit([{ see: "usage limit" }, { read: "list" }, "Manage Gmail", { read: "gmail" }, "All plugins", "Manage Notion", { read: "notion" }], { ...open, plugins: "broken" });
+  assert.deepEqual(broken.list.disabled.filter((name) => /^(Connect|Reconnect)/.test(name)), ["Reconnect T3 Code", "Reconnect Notion", "Reconnect Gmail", "Reconnect Outlook"]);
+  assert.match(broken.list.text, /Google ended this sign-in/, "what's wrong is still there");
+  assert.ok(broken.gmail.disabled.includes("Reconnect") && broken.gmail.text.includes(there("connect Gmail")));
+  assert.ok(broken.notion.disabled.includes("Reconnect") && broken.notion.text.includes(there("connect a bot to your whole Notion")));
+
+  const outlook = await visit(["Read mail and calendar", { wait: 100 }, { read: "less" }, "Disconnect", { read: "sure" }], { ...open, plugins: "connected", page: "plugins:outlook" });
+  assert.ok(outlook.less.text.includes(there("let bots send or add")));
+  assert.match(outlook.sure.text, /You can only connect it again on Cameron’s MacBook\./);
+  const here = await visit([{ read: "list" }], { homes: "devices" });
+  assert.doesNotMatch(here.list.text, /You can only/);
+  await visit([{ see: "Computer-in" }], { ...open, longNames: true });
+});
+
 test("a phone starts with the code, and everything on it can be touched", { skip }, async () => {
   const it = await visit([{ see: "Connect to your bots" }, { fingers: "join" }, { type: ["joinCode", "7KQ4M2XP"] }, "Connect", { see: "The soup is on" }, { fingers: "chat" }, "Show bots", { fingers: "bots" }, "Potato",
     "Settings", { fingers: "settings" }, "Open Devices", { fingers: "devices" }, { read: "page" }, "Close Devices", "Bot settings", { fingers: "profile" }, "Rules", { fingers: "rules" }], { page: null, homes: "phone", width: 390 });

@@ -3,7 +3,7 @@ import { html, useRef, useState } from "./preact.js";
 import { act, openLink, pickGmailClient, tryAct, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
 import { Row, Shown, useSend } from "./parts.js";
-import { BotAccess, Disconnect, Onboarding, Options, Part, Todo, Trouble, useHalfway, useSignIn, Values, Waits } from "./plugin-parts.js";
+import { againThere, BotAccess, Disconnect, Onboarding, OnlyThere, Options, Part, Todo, Trouble, useHalfway, useSignIn, Values, Waits } from "./plugin-parts.js";
 import { store } from "./vault.js";
 
 /** Where our own guide says more about registering an app at Microsoft. */
@@ -30,20 +30,21 @@ const about = {
 };
 
 const mailOf = (view, id) => view.mail?.[id];
+const signingIn = (id, home) => `Finish signing in with ${services[id].by} ${home ? `on ${home}` : "in your browser"}.`;
 const giveUp = (service) => act("cancelMail", { service });
 
 /** A plugin for one of the two services. */
 const mailPlugin = (id, Setup) => ({
   id, name: services[id].name, about: about[id],
   isThere: ({ view }) => !!mailOf(view, id),
-  status({ view }) {
-    const { account, email, isSetUp } = mailOf(view, id);
-    if (account.is === "connecting") return { is: "connecting", what: `Finish signing in with ${services[id].by} in your browser.` };
+  status({ view, home }) {
+    const { account, email, isSetUp } = mailOf(view, id), onlyThere = `connect ${services[id].name}`;
+    if (account.is === "connecting") return { is: "connecting", what: signingIn(id, home) };
     if (account.is === "connected") return { is: "connected", what: account.what };
-    if (account.is === "off") return { is: "off" };
+    if (account.is === "off") return { is: "off", onlyThere };
     // Without an address nobody was signed in yet, so it's the first try that went wrong.
     const again = { label: email ? "Reconnect" : "Try again" };
-    return { is: "broken", what: account.what, hasMore: true, main: isSetUp ? { ...again, run: () => tryAct("reconnectMail", { service: id }) } : { ...again, setup: {} } };
+    return { is: "broken", what: account.what, hasMore: true, onlyThere, main: isSetUp ? { ...again, run: () => tryAct("reconnectMail", { service: id }) } : { ...again, setup: {} } };
   },
   cancel: () => giveUp(id),
   forBot({ view }, bot) {
@@ -52,7 +53,7 @@ const mailPlugin = (id, Setup) => ({
     return withheld.includes(bot.id) ? { value: "Not allowed" } : isBroken ? { value: "Needs a look" } : { value: "Allowed", isOn: true };
   },
   Setup,
-  Manage: ({ app, onSetup }) => html`<${ManageMail} id=${id} mail=${mailOf(app.view, id)} bots=${app.view.bots} onSetup=${onSetup} />`,
+  Manage: ({ app, onSetup }) => html`<${ManageMail} id=${id} home=${app.home} mail=${mailOf(app.view, id)} bots=${app.view.bots} onSetup=${onSetup} />`,
 });
 
 const kept = (place, what) => `The sign-in stays ${place === "this computer" ? `in ${store} ` : ""}on ${place}.${what ? ` ${what}` : ""}`;
@@ -145,32 +146,33 @@ function SetupOutlook({ app, onClose, onManage }) {
     done=${signIn.isDone && connected("outlook", app.view.mail.outlook, onManage)} />`;
 }
 
-function ManageMail({ id, mail, bots, onSetup }) {
-  const { name, by, reads } = services[id], { account, email, access, isSetUp } = mail;
+function ManageMail({ id, home, mail, bots, onSetup }) {
+  const { name, reads } = services[id], { account, email, access, isSetUp } = mail;
   const isOn = account.is === "connected", isWaiting = account.is === "connecting";
   return html`
     <${Part} icon="user" title="Account">
       <${Row} label=${isOn ? "Connected as" : account.is === "broken" && email ? "Signed in before as" : "Account"}>
         ${isOn ? html`<span class="connected selectable"><${Icon} name="done" size=${13} /><${Shown} text=${account.what} /></span>`
-          : account.is === "off" ? html`<button class="push default" onClick=${() => onSetup()}>Connect…</button>`
+          : account.is === "off" ? html`<button class="push default" disabled=${!!home} onClick=${() => onSetup()}>Connect…</button>`
           : html`<span class="value selectable">${email ? html`<${Shown} text=${email} />` : "Not connected"}</span>`}
       </${Row}>
-      ${isWaiting && html`<${Waits} text=${`Finish signing in with ${by} in your browser.`} onCancel=${() => giveUp(id)} />`}
+      ${isWaiting && html`<${Waits} text=${signingIn(id, home)} onCancel=${() => giveUp(id)} />`}
       ${account.is === "broken" && html`<${Trouble} text=${account.what}>
-        <button class="push" onClick=${() => isSetUp ? act("reconnectMail", { service: id }) : onSetup()}>${email ? "Reconnect" : "Try again"}</button></${Trouble}>`}
+        <button class="push" disabled=${!!home} onClick=${() => isSetUp ? act("reconnectMail", { service: id }) : onSetup()}>${email ? "Reconnect" : "Try again"}</button></${Trouble}>`}
+      ${home && ["off", "broken"].includes(account.is) && html`<${OnlyThere} home=${home} what=${`connect ${name}`} />`}
       ${account.is === "off" && html`<div class="row about">${about[id]}</div>`}
       ${account.is !== "off" && html`<div class="row about">${reads}</div>`}
     </${Part}>
     ${id === "outlook" && account.is !== "off" && html`<${Part} icon="shield" title="What bots may do">
-      <${Options} label="What bots may do" options=${accesses} value=${access} disabled=${isWaiting} onChange=${(access) => act("chooseMailAccess", { service: id, access })} />
-      ${access === "read" && html`<div class="row about">To let bots send or add, Microsoft asks you once more in your browser.</div>`}
+      <${Options} label="What bots may do" options=${accesses.map((it) => ({ ...it, isOff: !!home && it.id === "write" && access === "read" }))} value=${access} disabled=${isWaiting} onChange=${(access) => act("chooseMailAccess", { service: id, access })} />
+      ${access === "read" && home ? html`<${OnlyThere} home=${home} what="let bots send or add" />` : access === "read" && html`<div class="row about">To let bots send or add, Microsoft asks you once more in your browser.</div>`}
     </${Part}>`}
     ${account.is !== "off" && html`
       <${BotAccess} bots=${bots} withheld=${mail.withheld} onChange=${(bot, on) => act("letBotUseMail", { service: id, bot, on })} />
       <${Watches} id=${id} watches=${mail.watches} />
       <${Disconnect} name=${name} onYes=${() => act("disconnectMail", { service: id })}
         stops=${`Bots can’t look in ${name} any more. Answers, new mail and drafts from it go away here.`}
-        stays=${`${id === "outlook" ? "Your mail and calendar stay as they are" : "Your mail stays as it is"}. GucciBot remembers who you watch and which bots may use it.${id === "gmail" ? " To connect again, you need your client file from Google." : ""}`} />`}`;
+        stays=${`${id === "outlook" ? "Your mail and calendar stay as they are" : "Your mail stays as it is"}. GucciBot remembers who you watch and which bots may use it.${id === "gmail" ? " To connect again, you need your client file from Google." : ""}${home ? ` ${againThere(home)}` : ""}`} />`}`;
 }
 
 /** An address, or a domain for everyone there. The same as Rust takes. */

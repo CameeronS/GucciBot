@@ -50,17 +50,23 @@ export function CopyButton({ text, label }) {
 
 export const Command = ({ text }) => html`<div class="command"><code class="selectable">${text}</code><${CopyButton} text=${text} /></div>`;
 
+/** For what only works on the computer the bots live on, as the page in the browser comes back to that one. `home` is what
+ * it's called, for a device that joined it. */
+export const onlyThere = (home, what) => `You can only ${what} on ${home}, where your bots live. Open GucciBot there.`;
+export const againThere = (home) => `You can only connect it again on ${home}.`;
+export const OnlyThere = ({ home, what, ...more }) => html`<p class="only-there" ...${more}><${Icon} name="info" size=${12} /><span><${Shown} text=${onlyThere(home, what)} /></span></p>`;
+
 /** What went wrong, where the user can do something about it. */
 export const Trouble = ({ text, children }) => text ? html`
   <div class="trouble-note" role="alert"><span><${Icon} name="warning" size=${12} /><span><${Shown} text=${text} /></span></span>${children}</div>` : null;
 
-/** One of a few, with what each one means. */
+/** One of a few, with what each one means. One that `isOff` can't be picked. */
 export const Options = ({ label, options, value, disabled, onChange }) => html`
   <div class="options" role="radiogroup" aria-label=${label}>
-    ${options.map(({ id, name, about, picture }) => html`<label key=${id} class="option">
+    ${options.map(({ id, name, about, picture, isOff }) => html`<label key=${id} class="option" data-off=${isOff ? "" : null}>
       ${picture}
       <span><strong>${name}</strong>${about && html`<small>${about}</small>`}</span>
-      <input type="radio" name=${label} value=${id} checked=${value === id} disabled=${disabled} onChange=${() => onChange(id)} />
+      <input type="radio" name=${label} value=${id} checked=${value === id} disabled=${disabled || isOff} onChange=${() => onChange(id)} />
     </label>`)}
   </div>`;
 

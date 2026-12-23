@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { act } from "./app.js";
 import { Icon } from "./icons.js";
 import { Notice, Shown, Spinner } from "./parts.js";
-import { forgetSteps, Part, Tile } from "./plugin-parts.js";
+import { forgetSteps, onlyThere, OnlyThere, Part, Tile } from "./plugin-parts.js";
 import { elevenlabs } from "./plugin-elevenlabs.js";
 import { gmail, outlook } from "./plugin-mail.js";
 import { notion } from "./plugin-notion.js";
@@ -12,11 +12,12 @@ import { t3code } from "./plugin-t3code.js";
 /** Another plugin is another line here. Each says:
  * - `status(app)`: whether it's `off`, `loading`, `connecting`, `connected` or `broken`, and `what` that means in plain
  *   words. `main` is what its button does when that isn't to connect it, and `hasMore` that there's something to manage.
+ *   With `onlyThere` that can only be done on the computer the bots live on, and it says what that is.
  * - `Setup`: the steps to connect it, and `Manage`: its own page.
  * - `cancel(app)`: gives up on the browser.
  * - `forBot(app, bot)`: what one bot may do with it, where that differs.
  *
- * `app` is `{ view, speech, notion }`: everything Rust said. */
+ * `app` is `{ view, speech, notion }`: everything Rust said. It also has the name of the `home` when that's another computer. */
 const plugins = [t3code, notion, gmail, outlook, elevenlabs];
 const pluginsOf = (app) => plugins.filter((plugin) => plugin.isThere(app));
 export const pluginStatus = (id, app) => plugins.find((it) => it.id === id).status(app);
@@ -52,7 +53,7 @@ export function PluginsPage({ app, open, onOpen, onSetup, onClose }) {
 const States = { connected: "check", broken: "warning" };
 
 function Card({ plugin, app, onManage, onSetup }) {
-  const { id, name, about } = plugin, now = plugin.status(app), { hasMore, main, setup } = now, [error, setError] = useState("");
+  const { id, name, about } = plugin, now = plugin.status(app), { hasMore, main, setup } = now, only = app.home && now.onlyThere, [error, setError] = useState("");
   const is = error && now.is !== "connected" ? "broken" : now.is, what = is === "broken" && error || now.what;
   const start = main ?? { label: "Connect", setup: {} };
   const run = async () => {
@@ -73,10 +74,11 @@ function Card({ plugin, app, onManage, onSetup }) {
       <p>${is === "off" && plugin.offer?.(app) || about}</p>
     </div>
     <p class="plugin-status" role="status">${what && html`${is === "connecting" ? html`<${Spinner} size=${14} />` : States[is] && html`<${Icon} name=${States[is]} size=${11} line=${2.2} />`}<span class="selectable"><${Shown} text=${what} /></span>`}</p>
+    ${only && html`<${OnlyThere} id=${`only-there-${id}`} home=${app.home} what=${only} />`}
     <div class="plugin-buttons">
-      ${is === "connecting" ? html`<button class="link" aria-label=${`Show the steps for ${name}`} onClick=${() => onSetup(setup)}>Show steps</button>`
+      ${is === "connecting" ? (!app.home || setup) && html`<button class="link" aria-label=${`Show the steps for ${name}`} onClick=${() => onSetup(setup)}>Show steps</button>`
         : is !== "connected" && hasMore && html`<button class="link" aria-label=${`Manage ${name}`} onClick=${onManage}>Manage</button>`}
-      <button class=${is === "off" || is === "broken" ? "push default plugin-main" : "push plugin-main"} aria-label=${`${label} ${name}`} disabled=${is === "loading" || is === "off" && plugin.isOff?.(app)} onClick=${press}>${label}</button>
+      <button class=${is === "off" || is === "broken" ? "push default plugin-main" : "push plugin-main"} aria-label=${`${label} ${name}`} title=${only ? onlyThere(app.home, only) : null} aria-describedby=${only ? `only-there-${id}` : null} disabled=${!!only || is === "loading" || is === "off" && plugin.isOff?.(app)} onClick=${press}>${label}</button>
     </div>
   </li>`;
 }
