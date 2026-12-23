@@ -21,7 +21,7 @@ use tempfile::TempDir;
 
 use self::support::{Request, TestServer};
 use crate::{
-    bot::{Bot, Senses, Setup},
+    bot::{DeviceId, Home, Seat, Senses, Setup},
     senses,
     vault::BotVault,
     view::{Act, Phase, View},
@@ -167,7 +167,7 @@ const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude",
 
 /// The bots in a folder of their own that goes away afterwards.
 struct World {
-    bot: Bot,
+    seat: Seat,
     sent: Arc<Mutex<Vec<(String, String)>>>,
     _server: TestServer,
     _folder: TempDir,
@@ -212,7 +212,7 @@ exit 1
         #[cfg(unix)]
         fs::set_permissions(place("t3"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let vault = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
-        let mut setup = Setup::real(senses, Arc::new(|_| true), |_| Ok(()), None);
+        let mut setup = Setup::real();
         setup.support = place("support");
         setup.home = place("home");
         setup.t3_home = place("t3home");
@@ -233,15 +233,16 @@ exit 1
             setup.drawers = Both { gmail: drawer("gmail"), outlook: drawer("outlook") };
         }
         setup.vault = BotVault::named(&vault);
-        Self { bot: Bot::start(setup, |_| (), None), sent, _server: server, _folder: folder }
+        let seat = Home::start(setup, None).sit(DeviceId::Home, senses, |_| ());
+        Self { seat, sent, _server: server, _folder: folder }
     }
 
     fn view(&self) -> View {
-        self.bot.view()
+        self.seat.view()
     }
 
     fn act(&self, act: Act) {
-        self.bot.act(act);
+        self.seat.act(act);
     }
 
     async fn wait(&self, what: &str, is_true: impl Fn(&View) -> bool) {
@@ -383,7 +384,7 @@ async fn a_call_with_the_real_ears_and_voice() {
     println!("The models are in {}.", models.display());
     let real = senses::real(None);
     let (voice, ears) = tokio::task::block_in_place(|| {
-        let voice: Arc<dyn Voice> = (real.load_voice)(&models).expect("a voice");
+        let voice: Arc<dyn Voice> = (real.load_voice.unwrap())(&models).expect("a voice");
         let ears: Arc<dyn Ears> = (real.load_ears)(&models, &|_| ()).expect("ears");
         (voice, ears)
     });
@@ -393,8 +394,11 @@ async fn a_call_with_the_real_ears_and_voice() {
         elevenlabs: None,
         line: Arc::new(room.clone()),
         may_listen: || async { true }.boxed_local(),
-        load_voice: Arc::new(move |_| Ok(bots_voice.clone())),
+        load_voice: Some(Arc::new(move |_| Ok(bots_voice.clone()))),
         load_ears: Arc::new(move |_, _| Ok(ears.clone())),
+        hotkey: Arc::new(|_| true),
+        copy: |_| Ok(()),
+        launch_at_login: None,
     })
     .await;
     world.wait("the start", View::can_submit).await;

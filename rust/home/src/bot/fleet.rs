@@ -99,10 +99,8 @@ impl Fleet for FleetBridge {
 
     fn list_models(&self) -> BoxFuture<'static, Result<Vec<ModelSummary>>> {
         self.ask(|bots| {
-            let state = bots.now();
-            Ok(state
-                .view
-                .models
+            let (_, models) = bots.now().models_for(&bots.first_open());
+            Ok(models
                 .iter()
                 .map(|model| ModelSummary { id: model.id.clone(), name: model.name.clone(), provider: model.provider.clone() })
                 .collect())
@@ -111,23 +109,22 @@ impl Fleet for FleetBridge {
 
     fn create_bot(&self, bundle: BotBundle) -> BoxFuture<'static, Result<BotDetail>> {
         self.ask(move |bots| {
-            let id = bots.install_bundle_quiet(bundle).map_err(Error::new)?;
+            let id = bots.add_bundle(bundle).map_err(Error::new)?;
             read_bot_detail(bots, &id)
         })
     }
 
     fn stop_bot(&self, id_or_name: String) -> BoxFuture<'static, Result<StopReceipt>> {
         self.ask(move |bots| {
-            let (id, name, is_current, thread, direct) = {
+            let (id, name, thread, direct) = {
                 let state = bots.now();
                 let bot = find_bot(&state.view.roster, &id_or_name)?;
-                let is_current = bot.id == state.current();
                 let thread = bot
                     .thread
                     .clone()
                     .or_else(|| state.brains.get(&bot.id).and_then(|brain| brain.thread()).map(|thread| thread.id));
                 let direct = state.direct.clone();
-                (bot.id.clone(), bot.name.clone(), is_current, thread, direct)
+                (bot.id.clone(), bot.name.clone(), thread, direct)
             };
             if bots.away(&id).is_some() {
                 return Ok(StopReceipt {
@@ -138,8 +135,8 @@ impl Fleet for FleetBridge {
                 });
             }
             let mut stopped = false;
-            if is_current {
-                bots.interrupt();
+            if let Some(here) = bots.host(&id) {
+                here.interrupt();
                 stopped = true;
             }
             if let (Some(direct), Some(thread_id)) = (direct, thread) {

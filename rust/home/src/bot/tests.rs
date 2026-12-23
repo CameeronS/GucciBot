@@ -20,6 +20,7 @@ mod pretend;
 mod queue;
 mod rounds;
 mod rules;
+mod seats;
 mod skills;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
@@ -32,6 +33,7 @@ mod voice;
 use std::{
     collections::HashMap,
     fs,
+    ops::{Deref, DerefMut},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{
@@ -53,7 +55,7 @@ use support::{Request, TestServer};
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
-use super::{Attachment, Bot, Change, Setup, senses::Senses};
+use super::{Attachment, Change, DeviceId, Home, Seat, Setup, senses::Senses};
 use crate::view::{Act, AppIcon, Pause, Phase, Theme, View};
 
 /// What a thread answers to a message, and whether that's all of it.
@@ -292,16 +294,23 @@ impl Threads {
     }
 }
 
-/// The app with its own T3 Code, all in a folder that goes away afterwards.
-struct World {
-    bot: Option<Bot>,
+/// One of the user's devices, and what's on its screens.
+#[derive(Default)]
+struct Device {
+    bot: Option<Seat>,
     changes: Arc<Mutex<Vec<Change>>>,
-    threads: Arc<Threads>,
-    server: TestServer,
-    folder: TempDir,
     pretend: Pretend,
     /// The keys the system listens for, and the ones it won't.
     keys: Arc<Mutex<(Option<String>, String)>>,
+}
+
+/// The app with its own T3 Code, all in a folder that goes away afterwards.
+struct World {
+    /// The computer that all of it runs on. Most tests use no other device.
+    desk: Device,
+    threads: Arc<Threads>,
+    server: TestServer,
+    folder: TempDir,
     second: Duration,
     sync_every: Duration,
     /// Looks for the Antigravity on this computer, and not only for the test's own.
@@ -319,6 +328,20 @@ struct World {
     outlook: Arc<mail::Safe>,
     /// A Vault of the test's own in the system's store, emptied at the end.
     vault: crate::vault::BotVault,
+}
+
+impl Deref for World {
+    type Target = Device;
+
+    fn deref(&self) -> &Device {
+        &self.desk
+    }
+}
+
+impl DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Device {
+        &mut self.desk
+    }
 }
 
 impl Drop for World {
@@ -381,13 +404,10 @@ impl World {
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
         let world = Self {
-            bot: None,
-            changes: Arc::default(),
+            desk: Device::default(),
             threads,
             server,
             folder: tempfile::tempdir().unwrap(),
-            pretend: Pretend::default(),
-            keys: Arc::default(),
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
             sync_every: Duration::from_secs(3600),
@@ -430,15 +450,12 @@ impl World {
 
     /// Starts the app, again if it's running already.
     fn open(&mut self) {
-        self.open_with(self.pretend.senses());
+        self.open_with(self.senses());
     }
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
-        // The one from before may still have something to say.
-        self.changes = Arc::default();
         let folder = |name: &str| self.folder.path().join(name);
-        let keys = self.keys.clone();
         let setup = Setup {
             support: folder("support"),
             home: folder("home"),
@@ -462,23 +479,66 @@ impl World {
                 outlook: crate::mail::Drawer::new(self.outlook.clone()),
             },
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
-            senses,
-            hotkey: Arc::new(move |new| {
-                let mut keys = keys.lock().unwrap();
-                keys.0 = new.map(String::from).filter(|new| *new != keys.1);
-                new.is_none() || keys.0.is_some()
-            }),
-            copy: |_| Ok(()),
-            launch_at_login: None,
             second: self.second,
             sync_every: self.sync_every,
             vault: self.vault.clone(),
         };
-        let changes = self.changes.clone();
-        self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));
+        self.desk.sit(&Home::start(setup, None), DeviceId::Home, senses);
     }
 
-    fn bot(&self) -> &Bot {
+    /// Another device of the user sits down, or the same one again.
+    fn other(&self, id: &str) -> Device {
+        let mut device = Device::default();
+        self.sits_again(&mut device, id);
+        device
+    }
+
+    /// With speakers that have played nothing yet.
+    fn sits_again(&self, device: &mut Device, id: &str) {
+        device.pretend = Pretend::default();
+        device.sit(&self.bot().0.home, DeviceId::Linked(id.into()), device.senses());
+    }
+
+    fn answer(&self, script: impl Fn(&str, &str) -> Reply + Send + 'static) {
+        *self.threads.script.lock().unwrap() = Box::new(script);
+    }
+
+    /// What a thread got, without what only wakes the bot up.
+    fn sent_to(&self, thread: &str) -> Vec<String> {
+        let sent = self.threads.sent.lock().unwrap();
+        let is_meant =
+            |(to, message): &&(String, String)| to == thread && !message.starts_with("(The user just started talking.");
+        sent.iter().filter(is_meant).map(|(_, message)| message.clone()).collect()
+    }
+
+    fn last_sent(&self) -> String {
+        self.sent_to("main").pop().unwrap_or_default()
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.folder.path().join(file)).unwrap_or_default()
+    }
+}
+
+impl Device {
+    fn senses(&self) -> Senses {
+        let keys = self.keys.clone();
+        let hotkey = move |new: Option<&str>| {
+            let mut keys = keys.lock().unwrap();
+            keys.0 = new.map(String::from).filter(|new| *new != keys.1);
+            new.is_none() || keys.0.is_some()
+        };
+        Senses { hotkey: Arc::new(hotkey), ..self.pretend.senses() }
+    }
+
+    fn sit(&mut self, home: &Home, id: DeviceId, senses: Senses) {
+        // The one from before may still have something to say.
+        self.changes = Arc::default();
+        let changes = self.changes.clone();
+        self.bot = Some(home.sit(id, senses, move |change| changes.lock().unwrap().push(change)));
+    }
+
+    fn bot(&self) -> &Seat {
         self.bot.as_ref().unwrap()
     }
 
@@ -516,8 +576,8 @@ impl World {
         self.bot().act(act);
         if is_end {
             let pretend = self.pretend.clone();
-            self.bot().run(move |bots| {
-                if matches!(bots.now().view.phase, Phase::Thinking | Phase::Transcribing) {
+            self.bot().run(move |here| {
+                if matches!(here.phase(), Phase::Thinking | Phase::Transcribing) {
                     pretend.hush();
                 }
             });
@@ -535,26 +595,6 @@ impl World {
         let before = self.wait(&format!("ready for “{text}”"), View::can_submit).await;
         self.submit(text);
         self.wait(&format!("done with “{text}”"), |view| view.can_submit() && view.draft.revision > before.draft.revision).await
-    }
-
-    fn answer(&self, script: impl Fn(&str, &str) -> Reply + Send + 'static) {
-        *self.threads.script.lock().unwrap() = Box::new(script);
-    }
-
-    /// What a thread got, without what only wakes the bot up.
-    fn sent_to(&self, thread: &str) -> Vec<String> {
-        let sent = self.threads.sent.lock().unwrap();
-        let is_meant =
-            |(to, message): &&(String, String)| to == thread && !message.starts_with("(The user just started talking.");
-        sent.iter().filter(is_meant).map(|(_, message)| message.clone()).collect()
-    }
-
-    fn last_sent(&self) -> String {
-        self.sent_to("main").pop().unwrap_or_default()
-    }
-
-    fn read(&self, file: &str) -> String {
-        fs::read_to_string(self.folder.path().join(file)).unwrap_or_default()
     }
 }
 
@@ -1133,7 +1173,7 @@ async fn settings_survive_a_restart() {
     assert_eq!((view.model.as_str(), view.models.len()), ("claudeAgent/claude-opus-5-5", 2));
     assert_eq!((view.pause, view.speaks_up, view.shows_in_tray, view.theme), (Pause::Long, false, false, Theme::Dark));
     let keys = if cfg!(target_os = "macos") { ["⌃", "⇧", "K"] } else { ["Ctrl", "Shift", "K"] };
-    assert_eq!((view.shortcut, view.icons), (keys.map(String::from).to_vec(), first.icons));
+    assert_eq!((&view.shortcut, &view.icons), (&keys.map(String::from).to_vec(), &first.icons));
     assert_eq!(max.appearance(), appearance);
     assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
     let custom = world.bot().icon("first").unwrap();
@@ -1285,9 +1325,8 @@ async fn without_a_brain_it_says_so_until_there_is_one() {
 async fn a_panic_is_not_a_dead_window() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.act(Act::Type { bot: "first".into(), text: "Keep this".into() });
-    world.bot().run(|bots| {
-        let current = bots.now().current().to_string();
-        bots.start_turn(&current, async |_| panic!("on purpose, in a reply"));
+    world.bot().run(|here| {
+        here.start_turn(&here.current(), async |_| panic!("on purpose, in a reply"));
     });
     let view = world.wait("the trouble", |view| matches!(view.phase, Phase::Broken(_))).await;
     assert_eq!(view.draft.text, "Keep this");

@@ -15,15 +15,15 @@ fn is_listening(view: &View) -> bool {
     view.phase == Phase::Listening && !view.is_hearing_speech
 }
 
-impl World {
+impl Device {
     /// The view as it is right now. The screens get it a moment later.
-    async fn now(&self) -> View {
+    pub(super) async fn now(&self) -> View {
         let (tell, told) = tokio::sync::oneshot::channel();
-        self.bot().run(move |bots| _ = tell.send(bots.draw()));
+        self.bot().run(move |here| _ = tell.send(here.draw()));
         told.await.unwrap()
     }
 
-    async fn see(&self, what: &str, is_true: impl Fn(&View) -> bool) -> View {
+    pub(super) async fn see(&self, what: &str, is_true: impl Fn(&View) -> bool) -> View {
         let start = Instant::now();
         loop {
             let view = self.now().await;
@@ -35,46 +35,46 @@ impl World {
         }
     }
 
-    async fn press(&self) {
+    pub(super) async fn press(&self) {
         self.act(Act::Talk);
         self.until("the microphone", || self.pretend.microphone() == Some(false)).await;
     }
 
     /// Holds the hotkey while saying this.
-    async fn ask(&self, words: &str) {
+    pub(super) async fn ask(&self, words: &str) {
         self.press().await;
         self.pretend.say(words);
         self.act(Act::SendRecording);
     }
 
-    async fn ready(&self) -> View {
+    pub(super) async fn ready(&self) -> View {
         let view = self.see("ready", |view| view.phase == Phase::Ready).await;
         self.until("the microphone to close", || self.pretend.microphone().is_none()).await;
         view
     }
 
-    async fn call(&self) {
+    pub(super) async fn call(&self) {
         self.act(Act::StartCall);
         self.see("the call", is_listening).await;
         assert_eq!(self.pretend.microphone(), Some(true));
     }
 
     /// Says this in a call, and is quiet until it's clear that they're done.
-    async fn tell(&self, words: &str) {
+    pub(super) async fn tell(&self, words: &str) {
         self.pretend.say(words);
         self.pretend.quiet(5).await;
     }
 
-    async fn hears(&self, words: &str) {
+    pub(super) async fn hears(&self, words: &str) {
         self.until(&format!("hearing “{words}”"), || self.pretend.has_heard(words)).await;
     }
 
-    fn levels(&self) -> Vec<Option<f32>> {
+    pub(super) fn levels(&self) -> Vec<Option<f32>> {
         let changes = self.changes.lock().unwrap();
         changes.iter().filter_map(|change| if let Change::Level(level) = change { Some(*level) } else { None }).collect()
     }
 
-    fn times_heard(&self, words: &str) -> usize {
+    pub(super) fn times_heard(&self, words: &str) -> usize {
         self.pretend.heard().iter().filter(|it| *it == words).count()
     }
 }
@@ -403,7 +403,7 @@ async fn dictated_words_go_into_the_draft() {
     world.act(Act::Type { bot: "first".into(), text: "Dear Ann,".into() });
     world.act(Act::StartDictation);
     world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
-    let view = world.see("dictating", View::is_dictating).await;
+    let view = world.see("dictating", |view| view.phase.is_dictating()).await;
     assert_eq!((view.draft.dictation.as_deref(), view.status().as_str()), (Some(""), "Dictating…"));
     world.pretend.say("thanks for the");
     world.see("a preview", |view| view.draft.dictation.as_deref() == Some("thanks for the")).await;
@@ -764,7 +764,7 @@ async fn opening_another_bots_chat_leaves_the_call_where_it_is() {
     world.hears("GucciBot here.").await;
     let view = world.glance("w").await;
     assert_eq!((name(&view), window(&view)), ("GucciBot", ("Waffle", vec!["Hi Waffle", "Waffle here."])));
-    assert_eq!((view.phase, view.attention.contains_key("w")), (Phase::Speaking, false));
+    assert_eq!((view.attention.contains_key("w"), view.phase), (false, Phase::Speaking));
     world.pretend.go_on();
     world.see("listening", is_listening).await;
 
@@ -878,7 +878,7 @@ async fn deleting_a_bot_never_hands_its_call_to_another() {
 
 // MARK: Speaking up
 
-fn with_news(_: &str, message: &str) -> Reply {
+pub(super) fn with_news(_: &str, message: &str) -> Reply {
     done(match message {
         _ if message.starts_with("[News from a thread]") => "Dashboard is done.",
         _ if message.starts_with("[Answer from another bot]") => "Waffle says hi.",

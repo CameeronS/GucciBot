@@ -50,7 +50,8 @@ impl Bots {
 
     pub(super) fn rules_target(&self, id: &str) -> Option<Brain> {
         let state = self.now();
-        if id != state.current() || !state.view.is_open() {
+        let is_open = state.is_up() && self.is_open(id);
+        if !is_open || matches!(state.work_of(id), Some(Work::Loading(_) | Work::Opening)) {
             return None;
         }
         let bot = state.view.roster.get(id)?;
@@ -62,13 +63,13 @@ impl Bots {
     }
 
     pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
-        let Some(brain) = self.rules_target(id) else { return };
-        self.interrupt();
-        self.change().works(id, Work::Thinking);
+        let Some((here, brain)) = self.host(id).zip(self.rules_target(id)) else { return };
+        here.interrupt();
+        here.works(id, Work::Thinking);
         let bot = id.to_string();
-        self.start_turn(id, async move |this| {
+        here.start_turn(id, async move |this| {
             this.sync_rules_now(&bot, &brain).await?;
-            this.settle();
+            this.finish(&bot);
             Ok(())
         });
     }

@@ -88,7 +88,8 @@ impl Bots {
         self: &Rc<Self>, bot: &str, name: &SecretName, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>,
     ) {
         let is_open = self.now().view.secret.as_ref().is_some_and(|asked| asked.bot == bot && asked.name == *name);
-        if !is_open {
+        // Another device may have answered just now.
+        if !is_open || self.now().is_saving_secret {
             _ = done.send(Err("This request is no longer open.".into()));
             return;
         }
@@ -102,6 +103,7 @@ impl Bots {
             _ = done.send(Ok(()));
             return;
         };
+        self.change().is_saving_secret = true;
         let is_private = !self.now().view.roster.group_of(bot).is_some_and(|group| group.is_team);
         let (this, vault, bot, name) = (self.clone(), self.setup.vault.clone(), bot.to_string(), name.clone());
         self.spawn(async move {
@@ -112,6 +114,7 @@ impl Bots {
             })
             .await;
             let saved = saved.unwrap_or_else(|_| Err("GucciBot couldn't save it.".into()));
+            this.change().is_saving_secret = false;
             if saved.is_ok() {
                 log::info!("Saved the secret {name} in the Vault");
                 #[cfg(feature = "direct")]
@@ -129,7 +132,7 @@ impl Bots {
         {
             let state = &mut *self.change();
             state.view.secret = None;
-            if state.current() == bot {
+            if self.is_open(bot) {
                 state.add_line(bot, Kind::Note, &outcome, vec![]);
             }
             if notify_bot {

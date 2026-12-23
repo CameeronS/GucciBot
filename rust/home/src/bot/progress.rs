@@ -37,16 +37,6 @@ impl State {
         }
     }
 
-    /// Puts the steps of a turn that no chat started in the open chat. While that opens they'd come without what they're for.
-    pub(super) fn show_progress_of(&mut self, bot: &str) {
-        if self.shows_at_rest(bot)
-            && self.work_of(bot) != Some(&Work::Opening)
-            && let Some(steps) = self.progress.get(bot).cloned()
-        {
-            self.show_steps(bot, steps);
-        }
-    }
-
     pub(super) fn forget_progress(&mut self, bot: &str) {
         self.progress.remove(bot);
         self.view.steps.remove(bot);
@@ -71,7 +61,7 @@ impl Bots {
     fn may_follow(&self, bot: &str, brain: &Brain) -> bool {
         let state = self.now();
         let is_known = state.brains.get(bot).is_some_and(|known| known.is_same(brain));
-        is_known && state.shows_at_rest(bot) && !state.is_followed(bot)
+        is_known && self.shows_at_rest(bot) && !state.is_followed(bot)
     }
 
     /// Shows the rest of a turn that was going on already.
@@ -130,25 +120,38 @@ impl Bots {
     }
 
     fn set_progress(&self, bot: &str, steps: Vec<Step>) {
-        let state = &mut *self.change();
-        match label(&steps) {
-            Some(label) => _ = state.view.steps.insert(bot.into(), label),
-            None => _ = state.view.steps.remove(bot),
+        {
+            let state = &mut *self.change();
+            match label(&steps) {
+                Some(label) => _ = state.view.steps.insert(bot.into(), label),
+                None => _ = state.view.steps.remove(bot),
+            }
+            state.progress.insert(bot.into(), steps);
         }
-        state.progress.insert(bot.into(), steps);
-        state.show_progress_of(bot);
+        self.show_progress_of(bot);
+    }
+
+    /// Puts the steps of a turn that no chat started in the open chat. While that opens they'd come without what they're for.
+    pub(super) fn show_progress_of(&self, bot: &str) {
+        if !self.shows_at_rest(bot) || self.now().work_of(bot) == Some(&Work::Opening) {
+            return;
+        }
+        let state = &mut *self.change();
+        if let Some(steps) = state.progress.get(bot).cloned() {
+            state.show_steps(bot, steps);
+        }
     }
 
     /// Someone who switched to this bot meanwhile sees what it was asked and what it said.
     pub(super) async fn show_latest(&self, bot: &str) {
-        let is_here = || self.now().shows_at_rest(bot);
+        let is_here = || self.shows_at_rest(bot);
         let brain = self.now().brains.get(bot).cloned().filter(|_| is_here());
         if let Some(brain) = brain
             && let Some(now) = self.history(bot, &brain).await
             && !now.is_empty()
             && is_here()
         {
-            self.change().show_lines(bot, now);
+            self.show_lines(bot, now);
         }
     }
 }

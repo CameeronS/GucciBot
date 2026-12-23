@@ -3,7 +3,7 @@
 use tauri::{Manager, WebviewWindow};
 
 use crate::{
-    bot::Bot,
+    bot::Seat,
     notion::{self, Access, Mode},
     vault::BotVault,
 };
@@ -21,7 +21,7 @@ fn check(window: &WebviewWindow, bot: &str) -> Result<(), String> {
     if is_demo(window) {
         return Err("Demos can't connect to Notion.".into());
     }
-    match window.state::<Bot>().view().roster.get(bot) {
+    match window.state::<Seat>().view().roster.get(bot) {
         Some(_) => Ok(()),
         None => Err("That bot is gone.".into()),
     }
@@ -29,7 +29,7 @@ fn check(window: &WebviewWindow, bot: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn notion_connections(window: WebviewWindow) -> Result<Vec<Access>, String> {
-    let bots: Vec<_> = window.state::<Bot>().view().roster.bots().iter().map(|bot| bot.id.clone()).collect();
+    let bots: Vec<_> = window.state::<Seat>().view().roster.bots().iter().map(|bot| bot.id.clone()).collect();
     if is_demo(&window) {
         return Ok(bots.into_iter().map(Access::off).collect());
     }

@@ -150,7 +150,7 @@ impl Bots {
         };
         let state = &mut *self.change();
         if let Err(error) = self.setup.append_report(id, &report) {
-            state.view.problem = Some(format!("Couldn’t save the round report in chat. {error}"));
+            self.problem_everywhere(format!("Couldn’t save the round report in chat. {error}"));
         }
         if let Some(reports) = state.chats.get_mut(id).and_then(|chat| chat.pages.reports.as_mut()) {
             reports.lines.push(report.line(&mut state.last_line));

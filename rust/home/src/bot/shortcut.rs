@@ -1,6 +1,4 @@
-use std::rc::Rc;
-
-use super::{Bots, elsewhere};
+use super::{elsewhere, seats::Here};
 
 /// The hold-to-talk keys to begin with.
 pub const STANDARD: &str = "Control+Alt+Space";
@@ -8,67 +6,72 @@ pub const STANDARD: &str = "Control+Alt+Space";
 const IS_MAC: bool = cfg!(target_os = "macos");
 const SYSTEM: &str = if IS_MAC { "macOS" } else { "Windows" };
 
-impl Bots {
+impl Here {
     /// Has the system listen for these keys in place of the ones before, or for none.
     async fn listen_for(&self, keys: Option<String>) -> bool {
-        let register = self.setup.hotkey.clone();
+        let register = self.device().senses.hotkey.clone();
         elsewhere(move || register(keys.as_deref())).await
     }
 
     pub(super) async fn start_hotkey(&self) {
-        if self.now().view.has_microphone {
-            let _turn = self.keys.lock().await;
+        if self.own().has_microphone {
+            let device = self.device();
+            let _turn = device.keys.lock().await;
             self.listen_for_saved().await;
         }
     }
 
     /// Listens for the saved keys again. Another app may have let go of them by now.
     async fn listen_for_saved(&self) {
-        let keys = self.now().shortcut.clone();
+        let keys = self.own().likes.shortcut.clone();
+        let refusal = format!("{SYSTEM} wouldn't give me {}.", written(&keys));
         let is_given = self.listen_for(Some(keys)).await;
-        let view = &mut self.change().view;
-        let refusal = format!("{SYSTEM} wouldn't give me {}.", joined(&view.shortcut));
-        view.has_hotkey = is_given;
+        let own = &mut *self.change_own();
+        own.has_hotkey = is_given;
         if !is_given {
-            view.problem = Some(format!("{refusal} Close the app that uses it, or pick another hotkey in settings."));
-        } else if view.problem.as_ref().is_some_and(|problem| problem.starts_with(&refusal)) {
-            view.problem = None;
+            own.problem = Some(format!("{refusal} Close the app that uses it, or pick another hotkey in settings."));
+        } else if own.problem.as_ref().is_some_and(|problem| problem.starts_with(&refusal)) {
+            own.problem = None;
         }
     }
 
     /// Lets go of the hotkey while a new one is being chosen, so pressing it doesn't start a turn.
-    pub(super) fn pause_hotkey(self: &Rc<Self>) {
+    pub(super) fn pause_hotkey(&self) {
         let this = self.clone();
         self.spawn(async move {
-            let _turn = this.keys.lock().await;
+            let device = this.device();
+            let _turn = device.keys.lock().await;
             this.listen_for(None).await;
         });
     }
 
-    pub(super) fn choose_shortcut(self: &Rc<Self>, keys: Option<String>) {
+    pub(super) fn choose_shortcut(&self, keys: Option<String>) {
         let this = self.clone();
         self.spawn(async move {
-            let _turn = this.keys.lock().await;
-            let old = this.now().shortcut.clone();
-            let new = keys.and_then(|keys| Some((labels(&keys)?, keys))).filter(|(_, keys)| *keys != old);
-            let Some((labels, keys)) = new else {
+            let device = this.device();
+            let _turn = device.keys.lock().await;
+            let old = this.own().likes.shortcut.clone();
+            let Some(keys) = keys.filter(|keys| labels(keys).is_some() && *keys != old) else {
                 return this.listen_for_saved().await;
             };
             if this.listen_for(Some(keys.clone())).await {
                 {
-                    let state = &mut *this.change();
-                    (state.view.shortcut, state.shortcut, state.view.problem) = (labels, keys, None);
-                    state.view.has_hotkey = true;
+                    let own = &mut *this.change_own();
+                    (own.likes.shortcut, own.has_hotkey, own.problem) = (keys, true, None);
                 }
                 return this.save();
             }
+            let (new, kept) = (written(&keys), written(&old));
             let is_given = this.listen_for(Some(old)).await;
-            let view = &mut this.change().view;
-            view.has_hotkey = is_given;
-            let (new, old) = (joined(&labels), joined(&view.shortcut));
-            view.problem = Some(format!("{SYSTEM} wouldn't give me {new}, so I kept {old}."));
+            let own = &mut *this.change_own();
+            own.has_hotkey = is_given;
+            own.problem = Some(format!("{SYSTEM} wouldn't give me {new}, so I kept {kept}."));
         });
     }
+}
+
+fn written(keys: &str) -> String {
+    joined(&labels(keys).unwrap_or_default())
 }
 
 /// The way this computer writes the keys in one piece.

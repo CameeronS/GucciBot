@@ -1,4 +1,4 @@
-use std::{fmt::Write, fs, io, path::PathBuf, rc::Rc};
+use std::{fmt::Write, fs, io, mem, path::PathBuf};
 
 use guccibot_core::{
     Error,
@@ -8,7 +8,7 @@ use guccibot_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Bots, Setup, Work, write_whole};
+use super::{Bots, Setup, Work, seats::Here, write_whole};
 use crate::view::Phase;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,34 +118,37 @@ impl Setup {
     }
 }
 
-impl Bots {
+impl Here {
     pub(super) fn auto_chats(&self, bot: &str, on: bool) {
-        let state = self.now();
-        if state.current() != bot || state.view.glance.is_some() {
+        if self.current() != bot || self.own().glance.is_some() {
             return;
         }
-        let old = state.view.roster.current().auto_chats;
-        drop(state);
-        self.change().view.roster.current_mut().auto_chats = on;
+        let set = |on| self.change().view.roster.get_mut(bot).map(|bot| mem::replace(&mut bot.auto_chats, on));
+        let Some(old) = set(on) else { return };
         if let Err(error) = self.try_save() {
-            let view = &mut self.change().view;
-            view.roster.current_mut().auto_chats = old;
-            view.problem = Some(format!("Couldn't save the chat setting: {error}"));
+            set(old);
+            self.problem(format!("Couldn't save the chat setting: {error}"));
         }
     }
 
-    pub(super) fn rotate(self: &Rc<Self>) -> bool {
-        let (owner, thread) = {
+    /// Whether this chat is on the line on any device. It isn't put away in the middle of a call.
+    fn is_in_call(&self, bot: &str) -> bool {
+        self.seats_at(bot).iter().any(|here| here.own().is_hands_free)
+    }
+
+    pub(super) fn rotate(&self, bot: &str) -> bool {
+        let thread = {
+            let is_occupied = {
+                let own = self.own();
+                own.current != bot || own.glance.is_some() || own.problem.is_some() || own.put_through.is_some()
+            };
             let state = self.now();
-            let view = &state.view;
-            let bot = view.roster.current();
+            let Some(bot) = state.view.roster.get(bot) else { return false };
             if !bot.auto_chats
-                || view.is_hands_free
-                || view.glance.is_some()
-                || view.problem.is_some()
-                || state.asked.is_some()
-                || state.is_asking()
-                || state.put_through.is_some()
+                || is_occupied
+                || self.is_in_call(&bot.id)
+                || state.is_asked(&bot.id)
+                || state.is_asking(&bot.id)
                 || state.chats.get(&bot.id).is_some_and(|chat| !chat.queue.waiting.is_empty() || chat.provider_question.is_some())
                 || self.away(&bot.id).is_some()
             {
@@ -165,31 +168,24 @@ impl Bots {
                 return false;
             }
             let Some(thread) = bot.thread.clone() else { return false };
-            (bot.id.clone(), thread)
+            thread
         };
-        self.change_chat(&owner, &thread, Change::Rotate);
+        self.change_chat(bot, &thread, Change::Rotate);
         true
     }
 
-    pub(super) fn change_chat(self: &Rc<Self>, bot: &str, thread: &str, change: Change) {
-        let profile = {
-            let state = self.now();
-            let view = &state.view;
-            if state.current() != bot
-                || view.glance.is_some()
-                || view.is_hands_free
-                || (change != Change::Rotate && view.phase != Phase::Ready)
-            {
-                return;
-            }
-            view.roster.current().clone()
-        };
+    pub(super) fn change_chat(&self, bot: &str, thread: &str, change: Change) {
+        let is_elsewhere = self.current() != bot || self.own().glance.is_some();
+        if is_elsewhere || self.is_in_call(bot) || (change != Change::Rotate && self.phase() != Phase::Ready) {
+            return;
+        }
+        let profile = self.bot();
         if change == Change::DeleteArchive {
             if profile.thread.as_deref() != Some(thread)
                 && profile.archived_chats.iter().any(|entry| entry.thread == thread)
                 && let Err(error) = self.delete_archive(profile, thread)
             {
-                self.change().view.problem = Some(format!("Couldn't delete that chat: {error}"));
+                self.problem(format!("Couldn't delete that chat: {error}"));
             }
             return;
         }
@@ -201,7 +197,7 @@ impl Bots {
         }
         let Some(brain) = self.now().brain(bot).cloned() else { return };
         let (bot, thread) = (bot.to_owned(), thread.to_owned());
-        self.change().works(&bot, Work::Loading("Saving chat…".into()));
+        self.works(&bot, Work::Loading("Saving chat…".into()));
         self.start_turn(&bot.clone(), async move |this| {
             let chat = if change == Change::Delete {
                 None
@@ -236,19 +232,28 @@ impl Bots {
                 });
                 Some(Chat { owner: bot.clone(), thread: thread.clone(), messages, note })
             };
-            let current = this.now().view.roster.current().clone();
+            let current = this.bot();
             if current.id != bot
                 || current.thread.as_ref() != Some(&thread)
                 || brain.thread().is_none_or(|t| t.id != thread)
                 || (change == Change::Rotate && !current.auto_chats)
             {
-                this.settle();
+                this.finish(&bot);
                 return Ok(());
             }
             this.save_chat(current, chat).map_err(|error| Error::new(format!("Couldn't update chat history: {error}")))?;
             this.new_conversation();
             Ok(())
         });
+    }
+}
+
+impl Bots {
+    /// Has the bot be as it's in this profile.
+    fn put_back(&self, profile: Profile) {
+        if let Some(bot) = self.change().view.roster.get_mut(&profile.id) {
+            *bot = profile;
+        }
     }
 
     fn save_chat(&self, profile: Profile, chat: Option<Chat>) -> io::Result<()> {
@@ -271,7 +276,7 @@ impl Bots {
             next.continue_from = chat.note.map(|_| chat.thread.clone());
             next.archived_chats.insert(0, ArchivedChat { thread: chat.thread, title });
         }
-        *self.change().view.roster.current_mut() = next;
+        self.put_back(next);
         let result = self.try_save().and_then(|_| remove_if_present(self.setup.page(&profile.id)));
         #[cfg(feature = "direct")]
         let result = result.and_then(|_| {
@@ -285,7 +290,7 @@ impl Bots {
             Ok(())
         });
         if let Err(error) = result {
-            *self.change().view.roster.current_mut() = profile;
+            self.put_back(profile);
             self.save();
             if let Some(file) = saved {
                 _ = fs::remove_file(file);
@@ -301,15 +306,13 @@ impl Bots {
         if let Some(direct) = &self.now().direct {
             direct.invalidate_session(&self.setup.folder(&profile.id))?;
         }
-        {
-            let mut state = self.change();
-            let bot = state.view.roster.current_mut();
+        if let Some(bot) = self.change().view.roster.get_mut(&profile.id) {
             bot.archived_chats.retain(|entry| entry.thread != thread);
             bot.continue_from.take_if(|source| source == thread);
         }
         let result = self.try_save().and_then(|_| remove_if_present(file));
         if result.is_err() {
-            *self.change().view.roster.current_mut() = profile;
+            self.put_back(profile);
             self.save();
         }
         result

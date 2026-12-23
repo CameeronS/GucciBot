@@ -1,7 +1,7 @@
 //! Debug-only loopback control bridge for `verify-guccibot` (`--native` mode on macOS/Windows).
 //!
 //! Only starts when `GUCCIBOT_VERIFY_FILE` is set in the environment. Writes the bound loopback port and a per-launch
-//! random bearer token to that file so the verification CLI can inspect `Bot::view()`, dispatch `Act`s, and quit cleanly.
+//! random bearer token to that file so the verification CLI can inspect `Seat::view()`, dispatch `Act`s, and quit cleanly.
 
 use std::{path::PathBuf, thread, time::Duration};
 
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::{
-    bot::Bot,
+    bot::Seat,
     view::{Act, View},
 };
 
@@ -114,7 +114,7 @@ async fn health(State(state): State<Bridge>, headers: HeaderMap) -> Result<Json<
 
 async fn view(State(state): State<Bridge>, headers: HeaderMap) -> Result<Json<View>, StatusCode> {
     authorized(&headers, &state.token)?;
-    Ok(Json(state.app.state::<Bot>().view()))
+    Ok(Json(state.app.state::<Seat>().view()))
 }
 
 async fn act(State(state): State<Bridge>, headers: HeaderMap, Json(action): Json<Act>) -> Result<Json<Value>, StatusCode> {

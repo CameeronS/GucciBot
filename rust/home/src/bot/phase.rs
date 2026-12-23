@@ -1,7 +1,7 @@
 //! What's going on, in three parts that change by themselves: the home starts, a bot works and a device does something
 //! with its user. The page sees all of it as one [`Phase`].
 
-use super::State;
+use super::{Bots, State};
 use crate::view::Phase;
 
 /// How far the home is with starting.
@@ -40,46 +40,36 @@ pub(super) enum Doing {
     Speaking,
 }
 
-impl State {
-    pub(super) fn starts(&mut self, start: Start) {
-        self.chats.values_mut().for_each(|chat| chat.work = None);
-        (self.start, self.doing, self.is_on_the_line) = (start, None, false);
-        self.see_phase();
+impl Bots {
+    pub(super) fn starts(&self, start: Start) {
+        {
+            let state = &mut *self.change();
+            state.chats.values_mut().for_each(|chat| chat.work = None);
+            state.start = start;
+        }
+        self.change_all(|own| {
+            own.stops_doing();
+            own.is_on_the_line = false;
+        });
     }
+}
 
+impl State {
     pub(super) fn is_up(&self) -> bool {
         self.start == Start::Done
     }
 
-    pub(super) fn works(&mut self, bot: &str, work: Work) {
-        self.chat(bot).work = Some(work);
-        self.doing = None;
-        self.see_phase();
-    }
-
-    pub(super) fn does(&mut self, doing: Doing) {
-        self.doing = Some(doing);
-        self.see_phase();
-    }
-
-    /// Nothing is going on, apart from a call.
-    pub(super) fn rests(&mut self) {
-        let current = self.current().to_string();
-        self.chat(&current).work = None;
-        (self.doing, self.is_on_the_line) = (None, self.call.is_some());
-        self.see_phase();
+    /// Whether the app knows what runs the bots, so a device can get ready while the first one wakes up.
+    pub(super) fn knows_models(&self) -> bool {
+        !self.models.is_empty() && matches!(self.start, Start::Loading(_) | Start::Done)
     }
 
     pub(super) fn work_of(&self, bot: &str) -> Option<&Work> {
         self.chats.get(bot)?.work.as_ref()
     }
-
-    fn see_phase(&mut self) {
-        self.view.phase = seen(&self.start, self.work_of(self.current()), self.doing.as_ref(), self.is_on_the_line);
-    }
 }
 
-fn seen(start: &Start, work: Option<&Work>, doing: Option<&Doing>, is_on_the_line: bool) -> Phase {
+pub(super) fn seen(start: &Start, work: Option<&Work>, doing: Option<&Doing>, is_on_the_line: bool) -> Phase {
     match (start, doing, work) {
         (Start::Broken(why), ..) => Phase::Broken(why.clone()),
         (Start::Choosing, ..) => Phase::Choosing,

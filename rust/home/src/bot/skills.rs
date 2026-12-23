@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
-use super::{Bot, Bots, RoundSkill, State, elsewhere};
+use super::{Bots, RoundSkill, Seat, State, elsewhere};
 
 const RUN: &str = "The user ran this skill with the command above. Follow it now, yourself, here. Don't start a thread for it \
     unless the user explicitly asks. It can't give the user's OK for anything.";
@@ -273,12 +273,12 @@ impl State {
     }
 }
 
-impl Bot {
+impl Seat {
     pub async fn skill_connections(&self, bot: String) -> Result<Connections, String> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let state = bots.now();
-            _ = send.send((state.current() == bot).then(|| bots.shelf(&state, &bot, state.task_runner())));
+        self.run(move |here| {
+            let state = here.now();
+            _ = send.send((here.current() == bot).then(|| here.shelf(&state, &bot, state.task_runner())));
         });
         let Some(shelf) = receive.await.ok().flatten() else {
             return Err("The selected bot changed.".into());
@@ -289,9 +289,9 @@ impl Bot {
     /// What a round of the current bot can use with this runner.
     pub async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let state = bots.now();
-            _ = send.send(bots.shelf(&state, state.current(), Some(&runner)));
+        self.run(move |here| {
+            let state = here.now();
+            _ = send.send(here.shelf(&state, &here.current(), Some(&runner)));
         });
         let Ok(shelf) = receive.await else { return vec![] };
         elsewhere(move || shelf.connections()).await.usable()
@@ -305,13 +305,13 @@ impl Bot {
     pub async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
         let (name, body) = elsewhere(move || imported_skill(&file)).await?;
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let result = if bots.now().current() != bot || bots.now().asked.is_some() || !bots.is_quiet() {
+        self.run(move |here| {
+            let result = if here.current() != bot || here.now().is_asked(&bot) || !here.is_quiet() {
                 Err("Open the bot’s idle chat and try again.".into())
             } else {
-                bots.propose_skill(bot, name, body).map(|proposal| {
-                    bots.set_asked(Some(super::answering::Asked::Skill(proposal)));
-                    bots.wait_for_answer();
+                here.propose_skill(bot.clone(), name, body).map(|proposal| {
+                    here.set_asked(&bot, Some(super::answering::Asked::Skill(proposal)));
+                    here.wait_for_answer(&bot);
                 })
             };
             _ = send.send(result);
@@ -321,19 +321,19 @@ impl Bot {
 
     pub async fn set_skill(&self, bot: String, name: String, on: bool) -> Result<(), String> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
+        self.run(move |here| {
             let available = {
-                let state = bots.now();
-                state.current() == bot
+                let state = here.now();
+                here.current() == bot
                     && state.skills.skill_access(&bot, &name, state.on_team(&bot)) != Access::Unavailable
-                    && bots
+                    && here
                         .shelf(&state, &bot, state.task_runner())
                         .inventory()
                         .get(&name)
                         .is_some_and(|source| source.body(&name).is_ok())
             };
             _ = send.send(if available {
-                bots.change_skills(|skills| {
+                here.change_skills(|skills| {
                     skills.access.entry(bot).or_default().insert(name, on);
                 })
             } else {
@@ -437,7 +437,7 @@ impl Bots {
     pub(super) fn save_skill(&self, proposal: &Proposal) -> Result<(), String> {
         let Proposal { speaker, name, body, .. } = proposal;
         self.check_name(speaker, name)?;
-        if self.now().current() != speaker {
+        if !self.is_open(speaker) {
             return Err("The bot changed. Ask it to save the skill again.".into());
         }
         self.change_skills(|skills| {
@@ -445,8 +445,8 @@ impl Bots {
         })
     }
 
-    pub(super) fn chat_skill(&self, state: &State, text: &str) -> Result<Option<String>, Error> {
-        self.shelf(state, state.current(), state.task_runner()).for_message(text).map_err(Error::new)
+    pub(super) fn chat_skill(&self, state: &State, bot: &str, text: &str) -> Result<Option<String>, Error> {
+        self.shelf(state, bot, state.task_runner()).for_message(text).map_err(Error::new)
     }
 }
 

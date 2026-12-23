@@ -17,8 +17,8 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use super::{Bots, Doing, State};
-use crate::view::{Attention, Phase};
+use super::{Bots, Doing, State, seats::Here};
+use crate::view::Attention;
 
 /// How many seconds until a bot whose home couldn't be reached is told again.
 const AGAIN: u32 = 120;
@@ -37,7 +37,7 @@ pub(super) enum Hold {
 impl State {
     /// The bot that started the thread, even when another one passed something on to it since. Without it, the bot that
     /// did, and then the first one.
-    fn owner_of(&self, news: &News) -> &str {
+    pub(super) fn owner_of(&self, news: &News) -> &str {
         let roster = &self.view.roster;
         let known = self.labels.iter().find(|label| label.thread == news.thread).and_then(|label| label.owner.as_ref());
         let starter = match known {
@@ -54,22 +54,23 @@ impl State {
         let mut waiting = self.news.waiting().iter();
         if self.holds.contains_key(bot) { None } else { waiting.find(|news| self.owner_of(news) == bot) }
     }
-
-    /// The user opened this bot's chat, so it's worth another try, and they see what's new.
-    pub(super) fn try_news_again(&mut self, bot: &str) {
-        self.holds.retain(|it, hold| it != bot || *hold == Hold::Telling);
-        self.mentions.retain(|(it, _)| it != bot);
-    }
 }
 
 impl Bots {
-    /// Tells the other bots their news in their own chats, while the user carries on with this one.
+    /// The user opened this bot's chat, so it's worth another try, and they see what's new.
+    pub(super) fn try_news_again(&self, bot: &str) {
+        self.state.borrow_mut().holds.retain(|it, hold| it != bot || *hold == Hold::Telling);
+        self.change_all(|own| own.mentions.retain(|(it, _)| it != bot));
+    }
+
+    /// Tells the bots that nobody talks to their news in their own chats. The others hear it once they're quiet.
     pub(super) fn pass_on_news(self: &Rc<Self>) {
         // Until it has started, it can't reach them.
         while self.now().is_up() {
             let next = {
                 let state = self.now();
-                state.view.roster.others().into_iter().find_map(|bot| Some((bot.clone(), state.news_for(&bot.id)?.clone())))
+                let mut others = state.view.roster.bots().iter().filter(|bot| !self.is_open(&bot.id));
+                others.find_map(|bot| Some((bot.clone(), state.news_for(&bot.id)?.clone())))
             };
             let Some((bot, news)) = next else { return };
             // Already now, or this would find the same news again.
@@ -89,7 +90,7 @@ impl Bots {
             _ = self.wake(&bot.id, &brain).await;
         }
         // They may have opened this chat meanwhile, and be in the middle of something there.
-        let is_busy = || self.now().current() == bot.id && !matches!(self.now().view.phase, Phase::Ready | Phase::Listening);
+        let is_busy = || self.is_open(&bot.id) && (!self.now().is_up() || self.now().work_of(&bot.id).is_some());
         while is_busy() {
             sleep(self.setup.second / 4).await;
         }
@@ -124,7 +125,7 @@ impl Bots {
             this.delivered(&bot, &news, &told, has_arrived.into_inner(), events.is_some(), is_shown);
             // The user is elsewhere, or stopped it, so it only speaks up about what doesn't work.
             if let (Ok(brain), Ok(outcome), false) = (&brain, &told, is_shown) {
-                this.carry_out(outcome.orders.clone(), outcome.began, &bot, brain, Input::Spoken, false).await;
+                this.carry_out(outcome.orders.clone(), outcome.began, &bot, brain, Input::Spoken).await;
             }
             told
         })
@@ -135,7 +136,7 @@ impl Bots {
         self: &Rc<Self>, bot: &str, news: &News, told: &Result<Outcome>, has_arrived: bool, was_open: bool, is_shown: bool,
     ) {
         self.state.borrow_mut().holds.remove(bot);
-        let is_here = self.now().current() == bot;
+        let is_here = self.is_open(bot);
         let is_question = news.needs_answer || told.as_ref().is_ok_and(|outcome| outcome.ending == Ending::Asking);
         let mark = if is_question { Attention::Question } else { Attention::Finished };
         match told {
@@ -193,32 +194,40 @@ impl Bots {
     }
 
     fn mention_later(&self, bot: &str, news: &News, is_question: bool) {
-        let state = &mut *self.state.borrow_mut();
-        if !state.view.is_hands_free || !state.view.speaks_up {
-            return;
-        }
-        let who = match state.view.roster.get(bot) {
-            Some(bot) if bot.id != state.current() => format!("{} has", bot.name),
-            _ => "I have".into(),
+        let (name, thread) = {
+            let state = self.now();
+            let name = state.view.roster.get(bot).map(|bot| bot.name.clone());
+            (name, label::take_off(&news.name, &state.labels_known()))
         };
         let what = if is_question { "a question" } else { "news" };
-        let thread = label::take_off(&news.name, &state.labels_known());
-        state.mentions.push((bot.into(), format!("{who} {what} about {thread}.")));
+        self.change_all(|own| {
+            if own.is_hands_free && own.likes.speaks_up {
+                let who = match &name {
+                    Some(name) if own.current != bot => format!("{name} has"),
+                    _ => "I have".into(),
+                };
+                own.mentions.push((bot.into(), format!("{who} {what} about {thread}.")));
+            }
+        });
     }
+}
 
+impl Here {
     /// In a call they may not see the mark on the other bot. Returns whether there was anything to say.
-    pub(super) fn mention_news(self: &Rc<Self>) -> bool {
+    pub(super) fn mention_news(&self) -> bool {
         let words = {
-            let state = &mut *self.state.borrow_mut();
-            state.mentions.retain(|_| state.view.is_hands_free);
-            if state.mentions.is_empty() {
+            let own = &mut *self.seat.change_own();
+            if !own.is_hands_free {
+                own.mentions.clear();
+            }
+            if own.mentions.is_empty() {
                 return false;
             }
-            state.mentions.remove(0).1
+            own.mentions.remove(0).1
         };
-        self.change().does(Doing::Speaking);
+        self.does(Doing::Speaking);
         self.start_doing(async move |this| {
-            if let Ok(mouth) = &this.now().mouth {
+            if let Ok(mouth) = &this.own().mouth {
                 mouth.start_reply();
             }
             this.say_aloud(&words);

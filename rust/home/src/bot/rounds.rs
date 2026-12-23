@@ -5,10 +5,11 @@ pub(super) use voice::Proposal;
 
 use std::{rc::Rc, time::Duration};
 
-use super::{Bots, Doing};
+use super::{Bots, Doing, seats::Here};
 use crate::view::Attention;
 use guccibot_core::{
     orders::ThreadRef,
+    roster::Profile,
     rounds::{Round, RoundAccess, RunPlace, Schedule, Source, Threads},
     vault::Grant,
     watcher::Watch,
@@ -24,14 +25,16 @@ impl Bots {
         let state = self.now();
         state.view.roster.get(id).is_some_and(|bot| bot.home.is_none()) && state.ledger.home(id).is_none()
     }
+}
 
+impl Here {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn save_round(
         &self, id: &str, key: Option<String>, name: &str, source: Source, minutes: u32, schedule: Option<Schedule>,
         run_in: RunPlace, consent: Option<(&str, Threads, Option<Grant>, RoundAccess)>,
     ) {
         let Some(mut new) = Round::new_with_schedule(name, source, minutes, schedule, now()) else {
-            self.change().view.problem = Some("Check the round name, instructions and schedule.".into());
+            self.problem("Check the round name, instructions and schedule.");
             return;
         };
         new.run_in = run_in;
@@ -49,7 +52,7 @@ impl Bots {
         }
         if matches!(new.source, Source::Task(_)) {
             let Some((runner, threads, vault, mut access)) = consent.filter(|(runner, ..)| task::is_runner(runner)) else {
-                self.change().view.problem = Some("Review the task and confirm which runner may run it unattended.".into());
+                self.problem("Review the task and confirm which runner may run it unattended.");
                 return;
             };
             if access
@@ -57,7 +60,7 @@ impl Bots {
                 .as_ref()
                 .is_some_and(|path| !std::path::Path::new(path).is_absolute() || path.contains(char::is_control))
             {
-                self.change().view.problem = Some("Choose an absolute path for the command folder.".into());
+                self.problem("Choose an absolute path for the command folder.");
                 return;
             }
             if runner == "Codex" && key.is_none() {
@@ -73,7 +76,7 @@ impl Bots {
                 || new.access.retries > 2)
                 && let Err(reason) = self.preflight(id, &new)
             {
-                self.change().view.problem = Some(reason);
+                self.problem(reason);
                 return;
             }
         }
@@ -101,7 +104,9 @@ impl Bots {
             direct.forget_thread(&thread);
         }
     }
+}
 
+impl Bots {
     pub(super) fn switch_round(&self, id: &str, key: &str, paused: bool) {
         if self.owns(id) && !self.now().view.running_rounds.contains(key) {
             self.edit(id, |bot| {
@@ -151,7 +156,7 @@ impl Bots {
                     this.dispatch_round(&id, &key, Some(previous));
                 }
                 previous = time;
-                this.speak_round();
+                this.seats().iter().for_each(Here::speak_round);
             }
         });
     }
@@ -261,35 +266,36 @@ impl Bots {
             }
             if announce {
                 this.notice(&id, Attention::Finished);
-                let mut state = this.change();
-                if state.current() == id && state.view.speaks_up && state.view.is_hands_free {
-                    let speech = if round.source == Source::Usage && !failed {
-                        "A plan limit has 10 percent or less left. Check Rounds for details.".into()
-                    } else {
-                        format!("{}: {}", round.name, round.result)
-                    };
-                    state.round_speech.push((id, round.id, speech));
-                }
+                let speech = if round.source == Source::Usage && !failed {
+                    "A plan limit has 10 percent or less left. Check Rounds for details.".into()
+                } else {
+                    format!("{}: {}", round.name, round.result)
+                };
+                this.change_at(&id, |own| {
+                    if own.likes.speaks_up && own.is_hands_free {
+                        own.round_speech.push((id.clone(), round.id.clone(), speech.clone()));
+                    }
+                });
             }
         });
     }
+}
 
-    fn speak_round(self: &Rc<Self>) {
-        if !self.is_quiet() || self.now().asked.is_some() {
+impl Here {
+    fn speak_round(&self) {
+        let bot = self.current();
+        if !self.is_quiet() || self.now().is_asked(&bot) {
             return;
         }
-        let text = {
-            let mut state = self.state.borrow_mut();
-            let Some((id, key, text)) = state.round_speech.pop() else { return };
-            let bot = state.view.roster.current();
-            if !state.view.is_hands_free || !state.view.speaks_up || bot.id != id || !bot.rounds.iter().any(|r| r.id == key) {
-                return;
-            }
-            text
-        };
-        self.change().does(Doing::Speaking);
+        let Some((id, key, text)) = self.seat.change_own().round_speech.pop() else { return };
+        let is_there = |bot: &Profile| bot.rounds.iter().any(|round| round.id == key);
+        let is_wanted = self.own().talks_with(&id) && self.own().likes.speaks_up;
+        if !is_wanted || !self.now().view.roster.get(&id).is_some_and(is_there) {
+            return;
+        }
+        self.does(Doing::Speaking);
         self.start_doing(async move |this| {
-            if let Ok(mouth) = &this.now().mouth {
+            if let Ok(mouth) = &this.own().mouth {
                 mouth.start_reply();
             }
             this.say_aloud(&text);

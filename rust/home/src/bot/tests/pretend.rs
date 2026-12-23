@@ -91,10 +91,10 @@ impl Pretend {
             elevenlabs: None,
             line: Arc::new(self.clone()),
             may_listen: if is_allowed { || async { true }.boxed_local() } else { || async { false }.boxed_local() },
-            load_voice: Arc::new(move |_| match voice.desk().no_voice.clone() {
+            load_voice: Some(Arc::new(move |_| match voice.desk().no_voice.clone() {
                 Some(why) => Err(why),
                 None => Ok(Arc::new(voice.clone())),
-            }),
+            })),
             load_ears: Arc::new(move |_, progress| {
                 progress(Progress { part: 0.42, bytes: Some(488_251_891) });
                 match ears.desk().no_ears.clone() {
@@ -102,6 +102,9 @@ impl Pretend {
                     None => Ok(Arc::new(ears.clone())),
                 }
             }),
+            hotkey: Arc::new(|_| true),
+            copy: |_| Ok(()),
+            launch_at_login: None,
         }
     }
 

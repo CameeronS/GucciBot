@@ -8,8 +8,12 @@ use guccibot_core::{
 };
 use tokio::{sync::mpsc, task::AbortHandle};
 
-use super::{State, Work, history::Pages};
-use crate::view::{Line, Picture, ProviderQuestion, Queued, Steering, View};
+use super::{
+    Asked, Bots, State, Work,
+    history::Pages,
+    seats::{Here, Sitting},
+};
+use crate::view::{Line, Picture, Proposed, ProviderQuestion, Queued, Steering, View};
 
 #[derive(Default)]
 pub(super) struct Chat {
@@ -18,12 +22,22 @@ pub(super) struct Chat {
     pub pages: Pages,
     /// What the bot thinks with, while its chat is open.
     pub brain: Option<Brain>,
+    /// Another one for each time the chat opens, so what was read for the time before doesn't count.
+    pub opened: Rc<()>,
+    /// The model the user just picked, until its brain has it.
+    pub picked: Option<String>,
     pub turn: Option<Turn>,
+    /// The device that last asked for something. If more comes of that, it's told there.
+    pub asked_by: Option<Rc<Sitting>>,
     pub work: Option<Work>,
     /// What the turn is doing now.
     pub step: Option<&'static str>,
     pub can_steer: bool,
     pub provider_question: Option<ProviderQuestion>,
+    /// What the bot has asked the user to say yes to, and the card for it if there's one.
+    pub asked: Option<Asked>,
+    pub proposed: Option<Proposed>,
+    pub waiting_for_answer: Option<AbortHandle>,
     pub queue: Queue,
     /// How the user cut the bot off, until it hears of that along with their next words.
     pub interruption: Option<Interruption>,
@@ -39,6 +53,8 @@ pub(super) struct Chat {
 /// What the bot is doing for the user right now.
 #[derive(Clone)]
 pub(super) struct Turn {
+    /// The device it's for. Only that one speaks.
+    pub seat: Rc<Sitting>,
     pub following: Option<(ThreadRef, String)>,
     pub steer: Option<mpsc::UnboundedSender<brain::Steer>>,
     pub is_typing: bool,
@@ -49,11 +65,18 @@ pub(super) struct Turn {
 /// The messages that wait for the bot's turn to end.
 #[derive(Default)]
 pub(super) struct Queue {
-    pub waiting: Vec<Queued>,
+    pub waiting: Vec<Waiting>,
     pub is_paused: bool,
     pub steering: Option<Steering>,
     /// Held until the thread accepts it, so a failed send can put it back.
-    pub pending: Option<Queued>,
+    pub pending: Option<Waiting>,
+}
+
+pub(super) struct Waiting {
+    pub message: Queued,
+    /// The device it's from.
+    pub seat: Rc<Sitting>,
+    pub is_spoken: bool,
 }
 
 impl Chat {
@@ -68,14 +91,14 @@ impl Chat {
 
     /// The pictures in it, sent or not.
     pub fn pictures(&self) -> impl Iterator<Item = &Picture> {
-        let unsent = self.queue.waiting.iter().chain(&self.queue.pending).map(|message| &message.images);
+        let unsent = self.queue.waiting.iter().chain(&self.queue.pending).map(|it| &it.message.images);
         self.lines.iter().flatten().map(|line| &line.images).chain(unsent).flatten()
     }
 }
 
 impl Turn {
-    pub fn new(task: AbortHandle) -> Self {
-        Self { following: None, steer: None, is_typing: false, is_stopped: Rc::default(), task }
+    pub fn new(seat: Rc<Sitting>, task: AbortHandle) -> Self {
+        Self { seat, following: None, steer: None, is_typing: false, is_stopped: Rc::default(), task }
     }
 
     pub fn stop(&self) {
@@ -97,8 +120,8 @@ impl Queue {
     #[must_use]
     fn pause(&mut self) -> Option<&'static str> {
         let lost = self.finish_steering();
-        if let Some(message) = self.pending.take() {
-            self.waiting.insert(0, message);
+        if let Some(next) = self.pending.take() {
+            self.waiting.insert(0, next);
         }
         self.is_paused = !self.waiting.is_empty();
         lost
@@ -108,8 +131,8 @@ impl Queue {
         if self.steering.as_ref().is_some_and(|steer| steer.id() == id) {
             return None;
         }
-        let index = self.waiting.iter().position(|message| message.id == id)?;
-        let message = self.waiting.remove(index);
+        let index = self.waiting.iter().position(|it| it.message.id == id)?;
+        let Waiting { message, .. } = self.waiting.remove(index);
         if self.waiting.is_empty() {
             self.is_paused = false;
         }
@@ -130,16 +153,6 @@ impl State {
         self.chats.get(bot)?.brain.as_ref()
     }
 
-    /// Whether a window has this bot's chat open.
-    pub(super) fn shows(&self, bot: &str) -> bool {
-        self.current() == bot || self.view.shown().id == bot
-    }
-
-    /// Whether that chat has no turn of its own in it.
-    pub(super) fn shows_at_rest(&self, bot: &str) -> bool {
-        self.shows(bot) && matches!(self.work_of(bot), None | Some(Work::Opening))
-    }
-
     pub(super) fn lines(&self, bot: &str) -> &[Line] {
         self.chats.get(bot).and_then(|chat| chat.lines.as_deref()).unwrap_or_default()
     }
@@ -148,50 +161,69 @@ impl State {
         self.chats.get_mut(bot)?.lines.as_mut()
     }
 
-    /// Puts a bot's conversation in its chat, unless nobody has that open any more.
-    pub(super) fn show_lines(&mut self, bot: &str, lines: Vec<Line>) {
-        if self.shows(bot) {
-            let chat = self.chat(bot);
-            chat.lines = Some(kept(chat.lines.take().unwrap_or_default(), lines));
-        }
-    }
-
-    /// Has its queue wait for the user.
-    pub(super) fn pause_queue(&mut self, bot: &str) {
-        let lost = self.chat(bot).queue.pause();
-        self.tell_in_draft(bot, lost);
-    }
-
-    pub(super) fn finish_steering(&mut self, bot: &str) {
-        let lost = self.chat(bot).queue.finish_steering();
-        self.tell_in_draft(bot, lost);
-    }
-
-    pub(super) fn tell_in_draft(&mut self, bot: &str, problem: Option<&str>) {
-        if let Some((draft, problem)) = self.draft_of(bot).zip(problem) {
-            draft.problem = Some(problem.into());
-        }
-    }
-
-    /// The thread has what the user wrote for this bot, from its queue or from the message box.
-    pub(super) fn arrived(&mut self, bot: &str) {
-        let was_waiting = self.chats.get_mut(bot).is_some_and(|chat| chat.queue.pending.take().is_some());
-        if !was_waiting && let Some(draft) = self.draft_of(bot) {
-            draft.clear();
-        }
-    }
-
     /// Puts the chats that are open in the view.
     pub(super) fn show_chats(&self, view: &mut View) {
         if let Some(glance) = &mut view.glance {
             glance.lines = self.chats.get(&glance.bot).and_then(|chat| chat.lines.clone());
         }
-        let Some(chat) = self.chats.get(self.current()) else { return };
+        let bot = &view.home.roster.current().id;
+        view.provider_question = self.card_for(bot, |chat| chat.provider_question.as_ref());
+        view.proposed = self.card_for(bot, |chat| chat.proposed.as_ref());
+        let Some(chat) = self.chats.get(bot) else { return };
         view.lines = chat.lines.clone().unwrap_or_default();
         (view.current_step, view.can_steer) = (chat.step, chat.can_steer);
-        view.provider_question = chat.provider_question.clone();
         let Queue { waiting, is_paused, steering, .. } = &chat.queue;
-        (view.draft.queued, view.draft.is_paused, view.draft.steering) = (waiting.clone(), *is_paused, steering.clone());
+        view.draft.queued = waiting.iter().map(|it| it.message.clone()).collect();
+        (view.draft.is_paused, view.draft.steering) = (*is_paused, steering.clone());
+    }
+
+    /// This bot's, or else another one's, as the page marks that bot as waiting for the user.
+    fn card_for<T: Clone>(&self, bot: &str, card: impl Fn(&Chat) -> Option<&T>) -> Option<T> {
+        self.chats.get(bot).and_then(&card).or_else(|| self.chats.values().find_map(&card)).cloned()
+    }
+}
+
+impl Bots {
+    /// Puts a bot's conversation in its chat, unless nobody has that open any more.
+    pub(super) fn show_lines(&self, bot: &str, lines: Vec<Line>) {
+        if self.shows(bot) {
+            let state = &mut *self.change();
+            let chat = state.chat(bot);
+            chat.lines = Some(kept(chat.lines.take().unwrap_or_default(), lines));
+        }
+    }
+
+    /// Has its queue wait for the user.
+    pub(super) fn pause_queue(&self, bot: &str) {
+        let lost = self.change().chat(bot).queue.pause();
+        self.tell_in_draft(bot, lost);
+    }
+
+    pub(super) fn finish_steering(&self, bot: &str) {
+        let lost = self.change().chat(bot).queue.finish_steering();
+        self.tell_in_draft(bot, lost);
+    }
+
+    /// Whoever talks to this bot sees it. With nobody there, whoever left something unsent does.
+    pub(super) fn tell_in_draft(&self, bot: &str, problem: Option<&str>) {
+        let Some(problem) = problem else { return };
+        let is_open = self.is_open(bot);
+        self.change_all(|own| {
+            let is_theirs = !is_open || own.current == bot;
+            if let Some(draft) = own.draft_of(bot).filter(|_| is_theirs) {
+                draft.problem = Some(problem.into());
+            }
+        });
+    }
+}
+
+impl Here {
+    /// The thread has what the user wrote for this bot, from its queue or from this device's message box.
+    pub(super) fn arrived(&self, bot: &str) {
+        let was_waiting = self.change().chats.get_mut(bot).is_some_and(|chat| chat.queue.pending.take().is_some());
+        if !was_waiting && let Some(draft) = self.change_own().draft_of(bot) {
+            draft.clear();
+        }
     }
 }
 
@@ -211,10 +243,7 @@ fn kept(before: Vec<Line>, mut now: Vec<Line>) -> Vec<Line> {
 
 #[cfg(test)]
 mod tests {
-    use guccibot_core::roster::{Profile, Roster};
-
     use super::*;
-    use crate::view::Glance;
 
     fn line(id: u64, text: &str, images: &[&str]) -> Line {
         let images: Vec<_> = images.iter().map(|id| Picture { id: (*id).into(), name: "a.png".into() }).collect();
@@ -224,24 +253,9 @@ mod tests {
 
     #[test]
     fn a_chat_that_is_read_again_keeps_the_messages_the_page_has() {
-        let mut roster = Roster::new(Profile::new("Max", "Alfie"));
-        let max = roster.current().id.clone();
-        let chef = roster.add("Chef", "", None, &[]).id.clone();
-        let mut state = State::new(View::new(roster));
-        let again = || vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
-        let before = [line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
-        let kept = [2, 3, 4, 10];
-        let shown = |lines: &[Line]| lines.iter().map(|it| it.id).collect::<Vec<_>>();
-        state.show_lines(&max, before.to_vec());
-        state.show_lines(&max, again());
-        assert_eq!(shown(state.lines(&max)), kept);
-
-        // Nobody has this one open yet.
-        state.show_lines(&chef, before.to_vec());
-        assert!(state.lines(&chef).is_empty());
-        state.view.glance = Some(Glance { bot: chef.clone(), lines: None });
-        state.show_lines(&chef, before.to_vec());
-        state.show_lines(&chef, again());
-        assert_eq!(shown(state.lines(&chef)), kept);
+        let before = vec![line(1, "", &["cat"]), line(2, "Yes", &[]), line(3, "", &["dog"]), line(4, "Yes", &[])];
+        let again = vec![line(7, "Yes", &[]), line(8, "", &["dog"]), line(9, "Yes", &[]), line(10, "Bye", &[])];
+        let shown = kept(before, again);
+        assert_eq!(shown.iter().map(|it| it.id).collect::<Vec<_>>(), [2, 3, 4, 10]);
     }
 }

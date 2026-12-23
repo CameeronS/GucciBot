@@ -1,4 +1,4 @@
-use super::{Bots, State, Work};
+use super::{Bots, State, Work, seats::Here};
 use crate::{
     notion::{Proposal, Reader},
     view::{Attention, Phase},
@@ -8,7 +8,6 @@ use guccibot_core::{
     brain_model::BrainModel,
     direct::{antigravity, claude, codex, search_path},
 };
-use std::rc::Rc;
 
 const RETRY: &str = "Say “retry Notion” or type /notion retry.";
 const CHANGED: &str = "The bot or provider changed. Ask again.";
@@ -33,33 +32,12 @@ pub(super) fn wants_change(text: &str) -> bool {
 
 impl State {
     fn notion_model(&self, bot: &str) -> Option<&BrainModel> {
-        if self.current() != bot || !self.view.is_open() {
-            return None;
-        }
-        self.models.iter().find(|model| model.id() == self.view.model)
+        let (id, _) = self.models_for(bot);
+        self.models.iter().find(|model| model.id() == id)
     }
 }
 
 impl Bots {
-    async fn notion_reader(&self, bot: &str) -> Result<Reader, String> {
-        let model = self.now().notion_model(bot).cloned().ok_or(CHANGED)?;
-        let path = search_path().await;
-        match model.provider.as_str() {
-            claude::PROVIDER => claude::Claude::new(self.setup.claude.clone(), path).map(Reader::Claude),
-            codex::PROVIDER => {
-                codex::Codex::new(self.setup.codex.clone(), path).map(|agent| Reader::Planner { agent: Box::new(agent), model })
-            }
-            antigravity::PROVIDER => antigravity::Antigravity::new(self.setup.antigravity.clone(), path)
-                .map(|agent| Reader::Planner { agent: Box::new(agent), model }),
-            _ => return Err("Notion needs a Codex, Claude Code or Antigravity model.".into()),
-        }
-        .map_err(|error| error.to_string())
-    }
-
-    fn notion_current(&self, bot: &str, provider: &str) -> bool {
-        self.now().notion_model(bot).is_some_and(|model| model.provider == provider)
-    }
-
     fn keep_notion_for_retry(&self, bot: &str) -> bool {
         let state = &mut *self.state.borrow_mut();
         let Some(request) = state.chats.get_mut(bot).and_then(|chat| chat.notion_request.as_mut()) else { return false };
@@ -123,8 +101,35 @@ impl Bots {
         out.push_str(ask);
         out
     }
+}
 
-    pub(super) async fn ask_notion(self: &Rc<Self>, bot: &str, ask: &str, aloud: bool) {
+impl Here {
+    /// What this bot thinks with, while its chat is open here.
+    fn notion_model(&self, bot: &str) -> Option<BrainModel> {
+        let is_open = self.current() == bot && self.phase().is_open();
+        self.now().notion_model(bot).cloned().filter(|_| is_open)
+    }
+
+    async fn notion_reader(&self, bot: &str) -> Result<Reader, String> {
+        let model = self.notion_model(bot).ok_or(CHANGED)?;
+        let path = search_path().await;
+        match model.provider.as_str() {
+            claude::PROVIDER => claude::Claude::new(self.setup.claude.clone(), path).map(Reader::Claude),
+            codex::PROVIDER => {
+                codex::Codex::new(self.setup.codex.clone(), path).map(|agent| Reader::Planner { agent: Box::new(agent), model })
+            }
+            antigravity::PROVIDER => antigravity::Antigravity::new(self.setup.antigravity.clone(), path)
+                .map(|agent| Reader::Planner { agent: Box::new(agent), model }),
+            _ => return Err("Notion needs a Codex, Claude Code or Antigravity model.".into()),
+        }
+        .map_err(|error| error.to_string())
+    }
+
+    fn notion_current(&self, bot: &str, provider: &str) -> bool {
+        self.notion_model(bot).is_some_and(|model| model.provider == provider)
+    }
+
+    pub(super) async fn ask_notion(&self, bot: &str, ask: &str, aloud: bool) {
         if self.now().writing_notion {
             self.notion_answer(bot, "Wait for the current Notion change to finish before asking again.", aloud);
             return;
@@ -134,7 +139,7 @@ impl Bots {
             return;
         }
         self.change().chat(bot).notion_request = Some(Request::Pending(Retry::Order(ask.to_owned())));
-        self.change().works(bot, Work::Thinking);
+        self.works(bot, Work::Thinking);
         let planner_ask = self.notion_ask_with_context(bot, ask);
         let run = async {
             let reader = self.notion_reader(bot).await?;
@@ -157,8 +162,8 @@ impl Bots {
         self.notion_answer(bot, &answer, aloud);
     }
 
-    pub(super) fn decide_notion(self: &Rc<Self>, id: &str, approve: bool) {
-        let bot = self.now().current().to_owned();
+    pub(super) fn decide_notion(&self, id: &str, approve: bool) {
+        let bot = self.current();
         let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id);
         let Some(mut proposal) = pending else { return };
         if !approve {
@@ -183,17 +188,14 @@ impl Bots {
             };
             let answer = run.await.unwrap_or_else(|why| why);
             this.change().writing_notion = false;
-            let aloud = this.now().view.phase == Phase::Listening && !this.now().view.is_hearing_speech;
+            let aloud = this.phase() == Phase::Listening && !this.own().is_hearing_speech;
             this.notion_answer(&bot, &answer, aloud);
         });
     }
 
-    pub(super) fn notion_answer(self: &Rc<Self>, bot: &str, words: &str, aloud: bool) {
-        if self.now().current() != bot {
-            return;
-        }
+    pub(super) fn notion_answer(&self, bot: &str, words: &str, aloud: bool) {
         self.change().add_line(bot, Kind::Found, words, vec![]);
-        if aloud && self.now().view.is_hands_free {
+        if aloud && self.own().talks_with(bot) {
             self.say_private(words);
         }
     }

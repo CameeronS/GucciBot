@@ -87,8 +87,8 @@ impl State {
         )
     }
 
-    pub(super) fn earlier(&self) -> Option<Earlier> {
-        let pages = &self.chats.get(&self.view.shown().id)?.pages;
+    pub(super) fn earlier(&self, bot: &str) -> Option<Earlier> {
+        let pages = &self.chats.get(bot)?.pages;
         pages.earlier.as_ref().map(|(_, status)| *status).or_else(|| pages.reports.as_ref()?.earlier())
     }
 }
@@ -119,7 +119,7 @@ impl Bots {
         let read = Rc::new(());
         {
             let state = &mut *self.state.borrow_mut();
-            if !state.shows(id) {
+            if !self.shows(id) {
                 return None;
             }
             state.chat(id).pages.read = read.clone();
@@ -156,10 +156,10 @@ impl Bots {
 
     pub(super) fn load_earlier(self: &Rc<Self>, id: String) {
         let (brain, cursor) = {
-            let state = &mut *self.change();
-            if state.view.shown().id != id {
+            if !self.shows(&id) {
                 return;
             }
+            let state = &mut *self.change();
             if let Some(reports) = state.chats.get_mut(&id).and_then(|chat| chat.pages.reports.as_mut()) {
                 reports.load_earlier(&self.setup, &id, &mut state.last_line);
             }
