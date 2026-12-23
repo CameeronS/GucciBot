@@ -62,13 +62,14 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, canScan, isDeaf, standing }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, canScan, isDeaf, standing, livesOn }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = homes === "phone";
   if (isDeaf) Object.assign(view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
   if (isFirst) views.full = devices.firstStart(view);
-  if (longNames) for (const it of [view.bots[1], view.environments[1]]) if (it) it.name = "Chef-in-the-big-kitchen-".repeat(5);
+  Object.assign(view.bots[0], livesOn && { livesOn, rounds: [{ id: "news", name: "Morning news", source: "usage", minutes: 60, next: 0, runs: [], history: [], result: "", failures: 0 }] });
+  if (longNames) view.bots[1].name = "Chef-in-the-big-kitchen-".repeat(5);
   if (cards) {
     view.mail.cards = outlookCards(view.current).filter((it) => cards.includes(it.id));
     if (cards.includes("long")) view.mail.cards.push({ ...outlookCards(view.current).at(-1), id: "long" });
@@ -482,19 +483,6 @@ function drive(steps) {
       press("Enter");
       await settle();
       return { switches, closed: !document.querySelector("dialog"), draft: field.value };
-    }
-    if (window.demo.name === "environments") {
-      const actions = [];
-      console.log = (name, data) => actions.push({ name, data });
-      const homeSelect = await wait('select[aria-label="Home environment"]');
-      const homeOptions = [...homeSelect.options].map((o) => o.textContent);
-      homeSelect.value = "mac-studio";
-      homeSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      await settle();
-      homeSelect.value = "";
-      homeSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      await settle();
-      return { homeOptions, actions: actions.filter((a) => a.name !== "show_sidebar") };
     }
     if (window.demo.name === "skills") {
       const actions = [];
@@ -954,15 +942,6 @@ before(async () => {
         const bot = demo.view.bots.find((bot) => bot.id === view.current);
         bot.thread = "current";
         bot.archivedChats = [{ thread: "older", title: "Dashboard review" }];
-      }
-      if (open === "environments") {
-        demo.name = open;
-        demo.open = "profile";
-        demo.view = structuredClone(view);
-        demo.view.environments = [
-          { id: "mac-studio", name: "Mac Studio", url: "http://127.0.0.1:4242", runners: ["claude", "codex"], online: true, lastSeen: 1700000000, latencyMs: 14 },
-          { id: "linux-box", name: "Linux Box", url: "http://10.0.0.5:4242", runners: ["t3Code"], online: false, lastSeen: 1700000000 },
-        ];
       }
       if (open === "skills") {
         demo.name = "skills";
@@ -1484,15 +1463,6 @@ test("chat history confirms the selected conversation and scopes each action to 
   ]);
 });
 
-test("a bot can live on a linked computer, and Bot Profile is where to pick it", { skip }, async () => {
-  const result = await run({ open: "environments", width: 400 });
-  assert.deepEqual(result.homeOptions, ["This computer", "Mac Studio", "Linux Box (offline)"]);
-  assert.deepEqual(result.actions, [
-    { name: "setBotHome", data: { bot: view.current, environment: "mac-studio" } },
-    { name: "setBotHome", data: { bot: view.current, environment: null } },
-  ]);
-});
-
 /** Walks through the pages with everything the plugins do behind them, and nothing cut off at the side. */
 async function visit(steps, { plugins = "nothing", page = "plugins", width = 900, cards, longNames, ...more } = {}) {
   const result = await run({ open: { plugins, page, cards, longNames, ...more }, steps, width });
@@ -1576,30 +1546,15 @@ test("T3 Code connects with a code from the terminal, and disconnects", { skip }
     "Try again", { see: "T3 Code is connected" }, "Manage", "Disconnect", { read: "sure" }, "Disconnect", { see: "Connect…" }]);
   assert.match(it.code.text, /Step 1 of 2 Get a sign-in code.*t3 auth pairing create --ttl 5m/);
   assert.match(it.waiting.text, /Step 2 of 2 Finish in your browser.*Full access/);
-  assert.match(it.sure.text, /Your threads, bots and linked computers stay/);
+  assert.match(it.sure.text, /Your threads and bots stay/);
   assert.deepEqual(acts(it).map(([name]) => name), ["connect", "cancelConnect", "connect", "connect", "disconnectT3"]);
 });
 
-test("a computer is linked with a code or an address, retried, and unlinked with word of who lives there", { skip }, async () => {
-  const it = await visit([{ read: "page" }, { ends: "fail" }, { enter: "Try again" }, { read: "trying" }, { see: "Can’t be reached" }, { read: "tried" }, { enter: "Try again" }, { see: "31 ms" }, { read: "answered" }, "Link a computer", { ends: "refuse" }, { type: ["code", "000000"] }, "Link", { see: "wrong or has run out" },
-    { type: ["code", "U68MPS"] }, "Link", { see: "Workstation is linked" }, "Done", "Link a computer", "Address and secret", { type: ["url", "http://192.168.1.9:3789/"] }, { type: ["secret", "top-secret"] }, "Link", { see: "is linked" }, "Done",
-    "Unlink Mac Studio", { read: "sure" }, "Unlink"], { plugins: "connected", page: "plugins:t3code", width: 400 });
-  assert.match(it.page.text, /Mac Studio 14 ms.*Claude Code.*Codex.*Linux Box Can’t be reached/);
-  assert.match(it.trying.text, /Linux Box Trying again… Try again/);
-  assert.ok(it.trying.disabled.includes("Try again"));
-  assert.doesNotMatch(it.tried.text, /Trying again/);
-  assert.deepEqual([it.trying.focus, it.tried.focus, it.answered.focus], ["T3 Code", "Try again", "T3 Code"]);
-  assert.match(it.sure.text, /Chef lives there and moves back to this computer/);
-  assert.doesNotMatch(it.end, /Mac Studio/);
-  assert.deepEqual(it.calls.filter((call) => call.ask === "link_environment").map(({ ask, ...more }) => more), [
-    { name: "", url: "", secret: "", code: "000000" }, { name: "", url: "", secret: "", code: "U68MPS" }, { name: "", url: "http://192.168.1.9:3789", secret: "top-secret", code: null }]);
-  assert.deepEqual(acts(it).map(([name]) => name), ["retryEnvironment", "retryEnvironment", "unlinkEnvironment"]);
-});
-
-test("a pairing code asks for the Connect server first when there's none", { skip }, async () => {
-  const it = await visit(["Link a computer", { read: "asked" }, { type: ["server", "https://connect.example.com/"] }, { type: ["code", "U68MPS"] }, "Link", { see: "is linked" }], { page: "plugins:t3code" });
-  assert.equal(it.asked.focus, "server");
-  assert.deepEqual(acts(it), [["setConnectUrl", { url: "https://connect.example.com" }]]);
+test("a copy of a bot says where the real one lives, and leaves its rounds alone", { skip }, async () => {
+  const it = await visit([{ read: "chat" }, "Bot settings", "Rounds", { read: "rounds" }, { press: "Escape" }, "Devices", { see: "Your bots and chats live on one computer" }], { page: null, homes: "devices", livesOn: "Cameron’s Mac", width: 400 });
+  assert.match(it.chat.text, /This is a copy of Potato Potato’s own chat and rounds are on Cameron’s Mac\. To use them here, join that computer under Settings → Devices\./);
+  assert.match(it.rounds.text, /Potato’s rounds run on Cameron’s Mac/);
+  assert.doesNotMatch(it.rounds.text, /Run Now|Add Round|Next/);
 });
 
 test("ElevenLabs keeps a key out of the voice field, saves, turns off and forgets the key", { skip }, async () => {
@@ -1646,7 +1601,6 @@ test("an event can't be added before all of its notes were on the screen", { ski
 
 for (const [page, steps, focus] of [
   ["t3code", [{ enter: "Disconnect" }, { enter: "Disconnect" }], "T3 Code"],
-  ["t3code", [{ enter: "Unlink Linux Box" }, { enter: "Unlink" }], "T3 Code"],
   ["gmail", [{ enter: "Disconnect" }, { enter: "Disconnect" }], "Gmail"],
   ["gmail", [{ enter: "Stop watching Important" }], "Gmail"],
   ["notion", [{ enter: "Disconnect" }, { enter: "Disconnect" }, { see: "Potato Off" }], "Notion"],
@@ -1710,11 +1664,8 @@ test("another voice for ElevenLabs doesn't turn on what the user turned off", { 
   assert.deepEqual(it.calls.filter((call) => call.ask).map(({ enabled }) => enabled), [false, false]);
 });
 
-test("long names of computers and bots stay in their place", { skip }, async () => {
-  for (const width of [400, 700]) {
-    await visit([{ see: "Chef-in" }, "Unlink Chef-in", "Cancel"], { plugins: "connected", page: "plugins:t3code", width, longNames: true });
-    await visit(["Connect Notion", { see: "Which bot" }, "Chef-in", "Next", { read: "mode" }, "Next"], { page: "plugins", width, longNames: true, plugins: "nothing" });
-  }
+test("long names of bots stay in their place", { skip }, async () => {
+  for (const width of [400, 700]) await visit(["Connect Notion", { see: "Which bot" }, "Chef-in", "Next", { read: "mode" }, "Next"], { width, longNames: true });
 });
 
 // Homes and devices, on the JSON of docs/homes.md.

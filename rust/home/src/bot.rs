@@ -7,6 +7,7 @@ mod answering;
 mod archive;
 mod bots;
 mod chat;
+mod copies;
 #[cfg(feature = "direct")]
 mod direct;
 mod draft;
@@ -35,7 +36,6 @@ mod senses;
 mod settings;
 mod shortcut;
 mod skills;
-mod sync;
 mod trace;
 // They need a stand-in for the `t3` command, which is a shell script.
 #[cfg(all(test, unix))]
@@ -62,7 +62,6 @@ use guccibot_core::{
     chat_image::ChatImage,
     client::T3Client,
     connection::T3Connection,
-    environments::Environment,
     label::{self, Label},
     notes::Note,
     orders::ThreadRef,
@@ -74,7 +73,6 @@ use guccibot_core::{
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
-    sync::{Conversation, Ledger},
     vault::{Secret, SecretName},
     voices,
     watcher::{News, Watcher},
@@ -209,8 +207,6 @@ pub struct Setup {
     pub connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     /// How long a second is. Tests don't have five minutes.
     second: Duration,
-    /// How often to look at the other computers while nothing changes here.
-    sync_every: Duration,
     /// Where the secrets for bots are kept.
     pub vault: crate::vault::BotVault,
 }
@@ -239,7 +235,6 @@ impl Setup {
             drawers: mail::drawers(),
             connect: |_, credential| credential.connection(),
             second: Duration::from_secs(1),
-            sync_every: sync::EVERY,
             vault: crate::vault::BotVault::system(),
         }
     }
@@ -294,6 +289,7 @@ impl Home {
             view.agents.computer = saved.computer.unwrap_or_default();
         }
         view.replies = saved.replies.unwrap_or_default();
+        view.lives_on = saved.lives_on.unwrap_or_default();
         view.question = saved.question.filter(|asking| view.roster.get(&asking.bot).is_some());
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
@@ -303,15 +299,11 @@ impl Home {
             }
         }
 
-        let environments = saved.environments.unwrap_or_default();
-        view.environments = environments.iter().map(Environment::summary).collect();
-        view.connect_url = saved.connect_url.clone();
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
         let home = Self { pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }), jobs };
         let (pictures, later, notice) = (home.pictures.clone(), home.jobs.downgrade(), notice.map(String::from));
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let ledger = saved.sync.unwrap_or_default();
             let labels = saved.labels.unwrap_or_default();
             let mut state = State {
                 notice,
@@ -320,9 +312,6 @@ impl Home {
                 watches: saved.watches,
                 labels,
                 group: saved.group,
-                ledger,
-                environments,
-                connect_url: saved.connect_url,
                 skills: saved.skills.unwrap_or_default(),
                 others_settings: saved.rest,
                 ..State::new(view)
@@ -337,7 +326,6 @@ impl Home {
                 pictures,
                 later,
                 changed: Notify::new(),
-                sync_wanted: Notify::new(),
                 state: RefCell::new(state),
                 seats: RefCell::default(),
                 shelf: Default::default(),
@@ -556,23 +544,6 @@ struct State {
     followed: HashMap<String, Option<usize>>,
     /// The steps so far of the turns that no chat started, by bot.
     progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
-    /// What the bots are on all the user's computers, as far as this one knows.
-    ledger: Ledger,
-    /// Linked environments for cross-machine sync and remote execution.
-    environments: Vec<Environment>,
-    /// Optional Connect server for pairing codes.
-    connect_url: Option<String>,
-    /// Active SSE event listeners keyed by environment id.
-    env_listeners: HashMap<String, AbortHandle>,
-    keeps_in_sync: bool,
-    /// The copies of icons the other computers get, by picture.
-    small_pictures: HashMap<String, Vec<u8>>,
-    /// What the other computers were last told via T3 Code, to tell it only once.
-    told: Option<String>,
-    /// What linked environments were last told, to tell it only once.
-    told_remote: Option<String>,
-    /// The threads of the bots this computer is home to, as last seen, so the others hear when one changes.
-    conversations: BTreeMap<String, Conversation>,
     undelivered: Vec<Undelivered>,
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
@@ -624,15 +595,6 @@ impl State {
             hearing: HashMap::new(),
             followed: HashMap::new(),
             progress: HashMap::new(),
-            ledger: Ledger::default(),
-            environments: vec![],
-            connect_url: None,
-            env_listeners: HashMap::new(),
-            keeps_in_sync: false,
-            small_pictures: HashMap::new(),
-            told: None,
-            told_remote: None,
-            conversations: BTreeMap::new(),
             undelivered: vec![],
             restarts: HashMap::new(),
             start: Start::Loading("Starting up…".into()),
@@ -768,8 +730,6 @@ struct Bots {
     /// Does something here from another thread. It's weak, so the thread ends along with the last `Home` and `Seat`.
     later: mpsc::WeakUnboundedSender<Job>,
     changed: Notify,
-    /// Something changed that the other computers should hear about.
-    sync_wanted: Notify,
     state: RefCell<State>,
     /// In the order they first sat down.
     seats: RefCell<Vec<Rc<Sitting>>>,
@@ -945,16 +905,10 @@ impl Bots {
         };
         self.seats().iter().for_each(Here::prepare);
         self.starts(Start::Loading("Waking up the brain…".into()));
-        // Whose home is where comes from the ledger, so it has to be up to date first.
-        self.observe();
         let brain = self.brain_of(&first)?;
         #[cfg(feature = "direct")]
         self.catch_up(&first.id).await;
-        // A bot whose home can't be reached now stays, and the user can talk to the others meanwhile.
-        let away = match self.wake(&first.id, &brain).await {
-            Err(error @ (Error::Unreachable(_) | Error::Closed(_))) => Some(self.explain(&first.id, error)),
-            woken => woken.map(|()| None)?,
-        };
+        self.wake(&first.id, &brain).await?;
         // It's gone by now if the approval ran out.
         let connection = self.now().connection();
         if let Some(connection) = connection {
@@ -969,9 +923,6 @@ impl Bots {
             }
             self.change().chat(&first.id).brain = Some(brain.clone());
         }
-        if let Some(away) = away {
-            self.problem_at(&first.id, away.to_string());
-        }
         self.starts(Start::Done);
         if let Some(turn) = turn {
             self.follow(&first.id, &brain, turn);
@@ -981,7 +932,6 @@ impl Bots {
         self.seats().iter().for_each(Here::open);
         self.shelve_all();
         self.watch_threads(brain);
-        self.keep_in_sync();
         // There may be news from before a restart.
         self.speak_up_when_quiet();
         Ok(())
@@ -1027,7 +977,6 @@ impl Bots {
     }
 
     fn try_save(&self) -> std::io::Result<()> {
-        self.observe();
         let settings = {
             let state = self.now();
             #[cfg(feature = "direct")]
@@ -1066,9 +1015,7 @@ impl Bots {
                 replies: Some(state.view.replies.clone()),
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),
-                sync: Some(state.ledger.clone()),
-                environments: Some(state.environments.clone()),
-                connect_url: state.connect_url.clone(),
+                lives_on: Some(state.view.lives_on.clone()),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
                 #[cfg(feature = "direct")]
@@ -1124,7 +1071,6 @@ impl Bots {
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
-        self.sync_wanted.notify_one();
         self.look_around();
         self.seats().iter().for_each(|here| self.rouse(&here.current()));
     }
@@ -1235,19 +1181,12 @@ impl Bots {
                 }
                 thread => thread?,
             };
-            // The bot may have moved to its home computer's thread meanwhile, and this is the brain from before.
+            // The bot may have started over with another brain meanwhile.
             if this.now().brains.get(&id).is_some_and(|known| known.is_same(&brain)) {
                 this.edit(&id, |bot| {
                     (bot.thread, bot.taught, bot.told_rules) = (Some(thread), brain.taught(), brain.told_rules());
                 });
                 this.shelve(&id);
-                return Ok(());
-            }
-            // It started here just as the bot moved to its home computer, so it's a second conversation.
-            let has_moved = this.now().view.roster.get(&id).is_some_and(|bot| bot.home.is_some());
-            let connection = this.now().connection();
-            if let Some(connection) = connection.filter(|_| has_moved && !brain.is_elsewhere()) {
-                _ = connection.organize(&thread, "archive").await;
             }
             Ok(())
         })
@@ -1303,7 +1242,6 @@ impl Here {
 
     /// A bot's turn broke off.
     fn fail_turn(&self, bot: &str, error: Error) {
-        let error = self.explain(bot, error);
         self.change().chat(bot).work = None;
         self.others_at(bot).iter().for_each(|here| here.problem(error.to_string()));
         if self.own().current == bot {
@@ -1313,13 +1251,9 @@ impl Here {
     }
 
     fn fail(&self, error: Error) {
-        let error = self.explain(&self.current(), error);
         self.problem(error.to_string());
         if self.own().is_hands_free {
-            match &error {
-                Error::Unreachable(words) | Error::Closed(words) => self.say_aloud(words),
-                _ => self.say_aloud("Sorry, something went wrong."),
-            }
+            self.say_aloud("Sorry, something went wrong.");
         }
         // Stay out of hands-free, or a lasting fault would repeat itself out loud.
         self.does(Doing::MakingOut);
@@ -1685,13 +1619,6 @@ impl Here {
             Act::Connect => self.connect(),
             Act::CancelConnect => self.cancel_connect(),
             Act::DisconnectT3 => self.disconnect_t3(),
-            Act::RetryEnvironment { id } => self.retry_environment(&id),
-            Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
-            Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
-            Act::SetConnectUrl { url } => {
-                self.set_connect_url(url);
-                self.change_own().problem = None;
-            }
             #[cfg(feature = "direct")]
             Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]
@@ -1845,9 +1772,6 @@ impl Here {
             model.zip(state.brain(&bot.id).cloned())
         };
         let Some((model, brain)) = found else { return };
-        if self.thinks_elsewhere(&bot) {
-            return;
-        }
         self.change().chat(&bot.id).picked = Some(id.clone());
         let this = self.clone();
         self.spawn(async move {
@@ -1863,22 +1787,10 @@ impl Here {
         });
     }
 
-    /// Tells the user so when this bot's conversation is on another computer, which has its brain then too.
-    fn thinks_elsewhere(&self, bot: &Profile) -> bool {
-        let home = self.away(&bot.id);
-        if let Some(home) = &home {
-            self.problem(format!("{} thinks with the brain chosen on {home}, where its conversation is.", bot.name));
-        }
-        home.is_some()
-    }
-
     fn choose_reasoning(&self, reasoning: Option<String>) {
         let reasoning = reasoning
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| matches!(value.as_str(), "low" | "medium" | "high" | "xhigh"));
-        if self.thinks_elsewhere(&self.bot()) {
-            return;
-        }
         self.edit(&self.current(), |bot| bot.reasoning = reasoning.clone());
         let next = {
             let (state, bot) = (self.now(), self.bot());

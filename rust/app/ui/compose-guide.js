@@ -28,21 +28,18 @@ function Guide({ view, bot, field, text, close }) {
   const [day, setDay] = useState(days[0]), [project, setProject] = useState("");
   const [skills, setSkills] = useState(null), [failed, setFailed] = useState(false);
   const mention = mode === "Mention", weekly = mode === "Weekly";
-  const available = !bot.away;
   useEffect(() => {
-    if (!available) return;
     let active = true;
     roundSkills().then((rows) => {
       if (active) setSkills(rows.map(({ name, description }) => ({ value: name, label: `/${name}`, detail: description })));
     }, () => active && setFailed(true));
     return () => { active = false; };
-  }, [available]);
+  }, []);
 
   // WeeklySkill::project accepts one @ and has no escape for a literal double quote.
   const projects = (view.localProjects ?? []).filter((name) => name && !/[@"\r\n]/.test(name))
     .map((name) => ({ value: name, label: name }));
   const problem = mention ? null
-    : bot.away ? "Use skills on the bot’s home computer."
     : weekly && !runner ? "Choose a task runner in Settings to schedule a skill."
     : weekly && (text.trim() || view.draft.images.length || view.draft.isImporting) ? "Start with an empty message to draft a weekly request."
     : failed ? "Couldn’t load skills. Reopen the guide to retry."

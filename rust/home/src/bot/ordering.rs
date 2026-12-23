@@ -198,16 +198,10 @@ impl Bots {
                             here.change_own().contact = None;
                         }
                     }
-                    Order::Watch(mut thread) => {
+                    Order::Watch(thread) => {
                         // Look once, so a wrong id isn't watched in silence for a day. A thread that can't be reached
                         // right now may still be there, so it's watched all the same.
-                        let mut found = brain.look(&thread).await;
-                        // A bot that lives on another computer starts threads there, and may not say so.
-                        let home = brain.thread().and_then(|home| home.environment).filter(|_| thread.environment.is_none());
-                        if let (Err(Error::MissingThread(_)), Some(home)) = (&found, home) {
-                            thread.environment = Some(home);
-                            found = brain.look(&thread).await;
-                        }
+                        let found = brain.look(&thread).await;
                         match found {
                             Err(error @ Error::MissingThread(_)) => {
                                 let said = "couldn't find that thread to keep an eye on";

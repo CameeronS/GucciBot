@@ -1,14 +1,15 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-use guccibot_core::{
-    environments::Environment, label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News,
-};
+use guccibot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, watcher::News};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::shortcut;
+use super::{
+    copies::{self, LivesOn},
+    shortcut,
+};
 use crate::view::{Alerts, AppIcon, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
@@ -43,12 +44,8 @@ pub struct Settings {
     pub labels: Option<Vec<Label>>,
     /// The id of the group in T3 Code that the bots' chats are in, made once for this computer.
     pub group: Option<String>,
-    /// What this computer knows of the bots on all the user's computers.
-    pub sync: Option<Ledger>,
-    /// Other computers linked with this GucciBot.
-    pub environments: Option<Vec<Environment>>,
-    /// Optional custom Connect directory URL for pairing.
-    pub connect_url: Option<String>,
+    /// See `copies`.
+    pub lives_on: Option<LivesOn>,
     /// None only on a new install. Older settings that say nothing of it have T3 Code run the bots.
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
@@ -129,6 +126,7 @@ impl Settings {
         let saved: Option<Map<String, Value>> = serde_json::from_slice(&data).ok();
         let mut is_whole = saved.is_some();
         let mut saved = saved.unwrap_or_default();
+        copies::carry_over(&mut saved);
         let mut settings = Self {
             bots: take(&mut saved, "bots", &mut is_whole),
             skills: take(&mut saved, "skills", &mut is_whole),
@@ -148,9 +146,7 @@ impl Settings {
             replies: take(&mut saved, "replies", &mut is_whole),
             labels: take(&mut saved, "labels", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
-            sync: take(&mut saved, "sync", &mut is_whole),
-            environments: take(&mut saved, "environments", &mut is_whole),
-            connect_url: take(&mut saved, "connectUrl", &mut is_whole),
+            lives_on: take(&mut saved, "livesOn", &mut is_whole),
             #[cfg(feature = "direct")]
             direct: Some(take(&mut saved, "direct", &mut is_whole).unwrap_or_default()),
             #[cfg(feature = "direct")]
@@ -242,9 +238,7 @@ impl Settings {
             replies: None,
             labels: None,
             group: text("group"),
-            sync: None,
-            environments: None,
-            connect_url: None,
+            lives_on: None,
             #[cfg(feature = "direct")]
             direct: None,
             #[cfg(feature = "direct")]

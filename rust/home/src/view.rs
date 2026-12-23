@@ -13,7 +13,6 @@ use guccibot_core::direct::{antigravity, claude, codex, known_as};
 #[cfg(feature = "direct")]
 use guccibot_core::permissions::Computer;
 use guccibot_core::{
-    environments::EnvironmentSummary,
     orders::ThreadRef,
     overview::Contact,
     question::Question,
@@ -566,11 +565,8 @@ pub struct Shared {
     pub speed: Speed,
     pub running_rounds: std::collections::HashSet<String>,
     pub round_activity: BTreeMap<String, Vec<guccibot_core::activity::Step>>,
-    pub remote_bots: Vec<String>,
-    /// Linked environments, with secrets omitted.
-    pub environments: Vec<EnvironmentSummary>,
-    /// Optional Connect directory Worker URL for 6-character pairing.
-    pub connect_url: Option<String>,
+    /// The bots that are only a copy of one on another computer, by id, with what the user calls that computer.
+    pub lives_on: BTreeMap<String, String>,
     #[cfg(feature = "direct")]
     pub agents: Agents,
     #[cfg(feature = "direct")]
@@ -669,9 +665,7 @@ impl Shared {
             speed: Speed::NORMAL,
             running_rounds: Default::default(),
             round_activity: BTreeMap::new(),
-            remote_bots: vec![],
-            environments: vec![],
-            connect_url: None,
+            lives_on: BTreeMap::new(),
             #[cfg(feature = "direct")]
             agents: Agents::default(),
             #[cfg(feature = "direct")]
@@ -947,8 +941,8 @@ struct Bot<'a> {
     /// None for one on its own, also when its group is gone.
     group: Option<&'a str>,
     rounds: &'a [guccibot_core::rounds::Round],
-    home: Option<&'a str>,
-    away: bool,
+    #[serde(rename = "livesOn")]
+    lives_on: Option<&'a str>,
     /// Each with its kind, also when that goes by its words.
     rules: Vec<Rule>,
     replies: Written,
@@ -1001,13 +995,12 @@ impl Serialize for View {
                 computer: it.computer,
                 folders: &it.folders,
                 rounds: &it.rounds,
-                home: it.home.as_deref(),
-                away: it.home.is_some() || self.remote_bots.contains(&it.id),
+                lives_on: self.lives_on.get(&it.id).map(String::as_str),
                 replies: self.replies.get(&it.id).map(|it| it.written(today)).unwrap_or_default(),
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 55 } else { 52 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -1065,8 +1058,6 @@ impl Serialize for View {
         view.serialize_field("secret", &self.secret)?;
         view.serialize_field("providerQuestion", &self.provider_question)?;
         view.serialize_field("question", &self.question)?;
-        view.serialize_field("environments", &self.environments)?;
-        view.serialize_field("connectUrl", &self.connect_url)?;
         view.end()
     }
 }
@@ -1329,21 +1320,6 @@ pub enum Act {
     CancelConnect,
     /// Forgets the T3 Code sign-in on this computer.
     DisconnectT3,
-    /// Tries a linked computer again right now.
-    RetryEnvironment {
-        id: String,
-    },
-    UnlinkEnvironment {
-        id: String,
-    },
-    SetBotHome {
-        bot: String,
-        environment: Option<String>,
-    },
-    SetConnectUrl {
-        #[serde(default)]
-        url: Option<String>,
-    },
     #[cfg(feature = "direct")]
     RunWith {
         runner: Runner,
@@ -1805,41 +1781,6 @@ mod tests {
             });
             assert_eq!(json!(view)["waiting"], json!([chef]));
         }
-    }
-
-    #[test]
-    fn environments_and_bot_home_actions_round_trip() {
-        let read = |act: Value| serde_json::from_value::<Act>(act).unwrap();
-        assert_eq!(read(json!({"do": "retryEnvironment", "id": "env-1"})), Act::RetryEnvironment { id: "env-1".into() });
-        assert_eq!(read(json!({"do": "unlinkEnvironment", "id": "env-1"})), Act::UnlinkEnvironment { id: "env-1".into() });
-        assert_eq!(
-            read(json!({"do": "setBotHome", "bot": "first", "environment": "env-1"})),
-            Act::SetBotHome { bot: "first".into(), environment: Some("env-1".into()) }
-        );
-        assert_eq!(
-            read(json!({"do": "setBotHome", "bot": "first", "environment": null})),
-            Act::SetBotHome { bot: "first".into(), environment: None }
-        );
-
-        let mut view = three().3;
-        view.roster.current_mut().home = Some("env-1".into());
-        view.environments.push(EnvironmentSummary {
-            id: "env-1".into(),
-            name: "Mac Studio".into(),
-            url: "http://127.0.0.1:4242".into(),
-            runners: vec!["claude".into()],
-            online: true,
-            last_seen: 100,
-            latency_ms: Some(12),
-            trouble: None,
-        });
-        let shown = json!(view);
-        assert_eq!(shown["bots"][0]["home"], "env-1");
-        assert_eq!(shown["environments"][0]["name"], "Mac Studio");
-        assert_eq!(shown["environments"][0]["latencyMs"], 12);
-        assert_eq!(shown["environments"][0].get("trouble"), Some(&Value::Null));
-        view.environments[0].trouble = Some(guccibot_core::environments::Trouble::Refused);
-        assert_eq!(json!(view)["environments"][0]["trouble"], "refused");
     }
 
     #[test]

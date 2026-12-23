@@ -85,12 +85,6 @@
 .settings .trouble-note .link.danger { margin: 0; }
 
 .settings .env-row + .row.about { margin-top: 0; padding-top: 3px; }
-.plugin-more { border-top: 1px solid var(--rule); }
-.plugin-more summary { display: flex; align-items: center; gap: 6px; width: fit-content; margin-left: -5px; padding: 12px 8px 12px 2px; border-radius: 6px; list-style: none; font-size: 12.5px; font-weight: 500; color: var(--tool); }
-.plugin-more summary::-webkit-details-marker { display: none; }
-.plugin-more summary:hover { color: var(--text); }
-.plugin-more[open] summary .icon { rotate: 90deg; }
-.settings .plugin-more .row { padding-top: 0; }
 .env-trouble { overflow-wrap: anywhere; }
 
 .plugin-tiles { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
@@ -118,7 +112,6 @@
 
 dialog.onboarding { width: min(468px, 100vw - 16px); }
 .onboarding > form { display: flex; flex-direction: column; min-height: min(468px, 100vh - 16px); padding: 18px 20px 16px; }
-.onboarding.brief > form { min-height: min(396px, 100vh - 16px); }
 .onboard-head { flex: none; display: flex; align-items: center; gap: 12px; }
 .onboard-head > div { flex: 1; min-width: 0; }
 .onboard-head h2 { font-size: 15.5px; line-height: 20px; font-weight: 600; letter-spacing: -.012em; color: var(--strong); overflow-wrap: anywhere; }
@@ -186,7 +179,6 @@ dialog.onboarding { width: min(468px, 100vw - 16px); }
 @media (prefers-reduced-motion: no-preference) {
   .plugin-card { transition: box-shadow var(--mid); }
   .plugin-status { animation: fade var(--mid) var(--out); }
-  .plugin-more summary .icon { transition: rotate var(--mid) var(--spring); }
   .option { transition: background-color var(--fast), box-shadow var(--fast); }
   .option [type="radio"]::before { transition: scale var(--slow) var(--bounce); }
   .trouble-note { animation: fade var(--mid) var(--out); }

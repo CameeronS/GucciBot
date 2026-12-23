@@ -117,7 +117,6 @@ struct Conversation {
     taught: Option<String>,
     told_rules: Option<String>,
     model: Option<String>,
-    home: Option<String>,
     placed: Option<String>,
     shown: Option<String>,
     last_activity_at: Option<i64>,
@@ -125,9 +124,9 @@ struct Conversation {
 
 impl Parked {
     /// The bot's thread in T3 Code while something else runs it.
-    pub(super) fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
-        let Conversation { thread, home, .. } = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?;
-        Some(ThreadRef { id: thread.clone()?, environment: home.clone() })
+    fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
+        let id = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?.thread.clone()?;
+        Some(ThreadRef { id, environment: None })
     }
 
     /// The model the user chose for the bot with a runner that isn't in use.
@@ -135,10 +134,10 @@ impl Parked {
         self.conversations.get(&runner)?.bots.get(bot)?.model.as_deref()
     }
 
-    /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
+    /// Lets go of the bot's other conversations.
     fn forget(&mut self, bot: &str) {
         let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
-        for other in others.filter(|other| other.home.is_none()) {
+        for other in others {
             *other = Conversation { model: other.model.take(), ..Conversation::default() };
         }
     }
@@ -150,8 +149,7 @@ impl Parked {
         self.conversations.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
         let leaving = self.conversations.entry(old).or_default();
         for id in ids {
-            let Some(Profile { thread, taught, told_rules, model, home, placed, shown, last_activity_at, .. }) =
-                roster.get_mut(&id)
+            let Some(Profile { thread, taught, told_rules, model, placed, shown, last_activity_at, .. }) = roster.get_mut(&id)
             else {
                 continue;
             };
@@ -160,7 +158,6 @@ impl Parked {
             mem::swap(&mut other.taught, taught);
             mem::swap(&mut other.told_rules, told_rules);
             mem::swap(&mut other.model, model);
-            mem::swap(&mut other.home, home);
             mem::swap(&mut other.placed, placed);
             mem::swap(&mut other.shown, shown);
             mem::swap(&mut other.last_activity_at, last_activity_at);
@@ -401,12 +398,11 @@ impl Bots {
         let (old, client) = {
             let state = &mut *self.state.borrow_mut();
             let old = state.parked.in_t3_code(bot).filter(|_| state.is_direct());
-            let is_far = old.as_ref().is_some_and(|thread| thread.environment.is_some());
             if let Some(kept) = state.kept.get(bot) {
-                if is_far { kept.hide() } else { kept.clear() }
+                kept.clear();
             }
             state.parked.forget(bot);
-            (old.filter(|_| !is_far), state.client.clone())
+            (old, state.client.clone())
         };
         self.save();
         if let Some((old, client)) = old.zip(client).filter(|(_, client)| client.can().archives) {
@@ -653,14 +649,13 @@ mod tests {
 
     #[test]
     fn each_runner_keeps_its_own_conversations() {
-        let max = Profile { thread: Some("t3 max".into()), home: Some("pc".into()), ..Profile::new("Max", "Alfie") };
+        let max = Profile { thread: Some("t3 max".into()), ..Profile::new("Max", "Alfie") };
         let mut state = (Roster::new(max.clone()), Parked::default());
         let go = |(roster, parked): &mut (Roster, Parked), old, new| {
             parked.exchange(old, new, roster);
             roster.current().thread.clone()
         };
         assert_eq!(go(&mut state, Runner::T3Code, Runner::Claude), None);
-        assert_eq!(state.0.current().home, None);
         state.0.current_mut().thread = Some("claude max".into());
         state.0.current_mut().name = "Maxine".into();
         assert_eq!(go(&mut state, Runner::Claude, Runner::Codex), None);

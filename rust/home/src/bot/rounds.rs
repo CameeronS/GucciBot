@@ -21,9 +21,10 @@ fn now() -> i64 {
 }
 
 impl Bots {
+    /// Whether the bot's rounds are this computer's to run, and not those of the computer it was copied from.
     fn owns(&self, id: &str) -> bool {
-        let state = self.now();
-        state.view.roster.get(id).is_some_and(|bot| bot.home.is_none()) && state.ledger.home(id).is_none()
+        let view = &self.now().view;
+        view.roster.get(id).is_some() && !view.lives_on.contains_key(id)
     }
 }
 

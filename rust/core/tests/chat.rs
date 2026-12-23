@@ -103,7 +103,7 @@ async fn earlier_pages_join_split_replies_and_skip_activity_without_repeating_th
         };
         result(json!({"thread":{"status":"completed"},"items":items,"hasMore":earlier != 7,"earlierPosition":(earlier > 1).then_some(earlier)}))
     }).await;
-    let bot = bot(&server).elsewhere(Some("pc".into()));
+    let bot = bot(&server);
     let latest = bot.history_page().await.unwrap();
     assert_eq!(texts(&latest.lines), ["Second", "Second answer"]);
     assert_eq!(server.calls("t3_thread_read").len(), 1);
@@ -112,7 +112,7 @@ async fn earlier_pages_join_split_replies_and_skip_activity_without_repeating_th
     assert!(older.earlier.is_none());
     let calls = server.calls("t3_thread_read");
     assert_eq!(calls.len(), 3);
-    assert!(calls.iter().all(|call| call.args()["environmentId"] == "pc" && call.args()["threadId"] == "chat"));
+    assert!(calls.iter().all(|call| call.args()["threadId"] == "chat"));
 }
 
 #[tokio::test]
@@ -920,19 +920,21 @@ async fn existing_bots_learn_how_to_launch_delegated_coding_work_before_the_hand
     assert!(lesson.contains("one concrete step the user can take"));
 }
 
-/// The look at a thread on another computer takes a moment, and the user's words may overtake it.
+/// Reopening an archived chat takes a moment, and the user's words may overtake it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_that_hears_the_user_meanwhile_isnt_woken_after_them() {
     const READY: usize = 1;
-    const LOOKING: usize = 2;
+    const REOPENING: usize = 2;
     const SENT: usize = 3;
     let (step, is_step) = (Arc::new(AtomicUsize::new(0)), |step: &AtomicUsize, it| step.load(Ordering::SeqCst) == it);
     let shared = step.clone();
     let server = TestServer::scripted(move |request| {
         if request.tool() == "t3_thread_send" {
             shared.store(SENT, Ordering::SeqCst);
-        } else if request.args()["limit"] == 1 && is_step(&shared, READY) {
-            shared.store(LOOKING, Ordering::SeqCst);
+        } else if request.tool() == "t3_thread_read" && is_step(&shared, 0) {
+            return result(json!({"thread": {"status": "completed", "latestRunId": "turn", "archived": true}, "items": []}));
+        } else if request.tool() == "t3_thread_organize" && is_step(&shared, READY) {
+            shared.store(REOPENING, Ordering::SeqCst);
             let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while !is_step(&shared, SENT) && std::time::Instant::now() < until {
                 tokio::task::block_in_place(|| std::thread::sleep(std::time::Duration::from_millis(5)));
@@ -941,11 +943,11 @@ async fn a_bot_that_hears_the_user_meanwhile_isnt_woken_after_them() {
         None
     })
     .await;
-    let bot = bot(&server).elsewhere(Some("mac".into()));
+    let bot = bot(&server);
     bot.prepare().await.unwrap();
     step.store(READY, Ordering::SeqCst);
     let hears = async {
-        while !is_step(&step, LOOKING) {
+        while !is_step(&step, REOPENING) {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         bot.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await
@@ -1091,74 +1093,6 @@ async fn new_instructions_are_not_sent_again_either() {
     assert_eq!(bot.prepare().await.as_deref(), Ok("chat"));
     assert_eq!(server.sends().len(), 1);
     assert!(!commands(&t3).contains(&"thread send chat".into()));
-}
-
-// MARK: A conversation on another computer
-
-#[tokio::test]
-async fn a_bot_whose_home_is_another_computer_talks_and_listens_there() {
-    // Only the Mac has the thread.
-    let server = TestServer::scripted(|request| match request.args()["environmentId"].as_str() {
-        _ if request.tool().is_empty() => None,
-        Some("mac") => None,
-        _ => Some((500, "application/json", String::new())),
-    })
-    .await;
-    let brain = bot(&server).elsewhere(Some("mac".into()));
-    let mut heard = vec![];
-    let answer = brain.ask("Hi", &Input::Spoken, Context::default(), |event| heard.push(event)).await.unwrap();
-    assert_eq!((answer.text.as_str(), heard), ("Received.", vec![Event::Sentence("Received.".into())]));
-    let calls: Vec<_> = server.requests().into_iter().filter(|call| !call.tool().is_empty()).collect();
-    assert!(calls.iter().all(|call| call.args()["environmentId"] == "mac" && call.args()["threadId"] == "chat"), "{calls:?}");
-    assert!(texts(&brain.history().await.unwrap()).contains(&"Hi"));
-    assert!(brain.use_model(model()).await.is_err());
-}
-
-#[tokio::test]
-async fn a_home_that_cannot_be_reached_is_said_so_and_no_thread_starts_here() {
-    let server = TestServer::scripted(|request| {
-        let is_off = request.args()["environmentId"] == "off";
-        is_off.then(|| {
-            (200, "application/json", json!({"result": {"isError": true, "content": [{"text": "unreachable"}]}}).to_string())
-        })
-    })
-    .await;
-    let folder = tempfile::tempdir().unwrap();
-    let away = |thread: Option<&str>, environment: Option<&str>| {
-        make(&server, std::env::current_exe().unwrap(), thread, folder.path().into()).elsewhere(environment.map(String::from))
-    };
-    let error = away(Some("chat"), Some("off")).ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
-    assert!(matches!(error, Error::Unreachable(_)), "{error:?}");
-    // Its home has no thread for it yet, as far as this computer knows.
-    let brain = away(None, None);
-    let error = brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
-    assert!(matches!(error, Error::Closed(_)), "{error:?}");
-    brain.forget_conversation().await;
-    assert!(server.sends().is_empty() && server.calls("t3_thread_organize").is_empty());
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing was started in the bot's folder");
-}
-
-/// Its home started a new conversation and archived this one. Reopening it would make two again.
-#[tokio::test]
-async fn a_home_thread_that_was_closed_there_is_left_closed() {
-    let is_archived = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let archived = is_archived.clone();
-    let server = TestServer::scripted(move |request| {
-        let is_read = request.tool() == "t3_thread_read" && request.args()["limit"] == 1;
-        let thread = json!({"status": "completed", "latestRunId": "turn", "archived": archived.load(Ordering::SeqCst)});
-        is_read.then(|| result(json!({"thread": thread, "items": []})).unwrap())
-    })
-    .await;
-    let brain = bot(&server).elsewhere(Some("mac".into()));
-    brain.ask("Hi", &Input::Spoken, Context::default(), |_| ()).await.unwrap();
-    is_archived.store(true, Ordering::SeqCst);
-    for _ in 0..2 {
-        let error = brain.ask("Again", &Input::Spoken, Context::default(), |_| ()).await.unwrap_err();
-        assert!(matches!(error, Error::Closed(_)), "{error:?}");
-    }
-    brain.wake_if_asleep().await;
-    assert_eq!(messages(&server), ["Hi"]);
-    assert!(server.calls("t3_thread_organize").is_empty());
 }
 
 // MARK: Seeing into other bots and threads

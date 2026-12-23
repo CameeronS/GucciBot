@@ -36,16 +36,6 @@ pub(super) fn taken(name: &str) -> String {
     format!("You already have a bot called {name}.")
 }
 
-/// Archives what `leftovers` found.
-pub(super) async fn put_away(connection: &T3Connection, (threads, project): (Vec<String>, Option<PathBuf>)) -> Result<()> {
-    for thread in threads {
-        connection.organize(&thread, "archive").await?;
-    }
-    match project {
-        Some(folder) => Shelf::new(connection.clone(), "", GROUP_NAME).put_away(&folder).await,
-        None => Ok(()),
-    }
-}
 use crate::view::{Glance, Icon, Line};
 
 const GROUP_NAME: &str = "Bots";
@@ -108,24 +98,13 @@ impl Bots {
         let (client, model) = found.ok_or_else(|| Error::new(format!("I can't find a brain for {}.", bot.name)))?;
         let folder = self.setup.folder(&bot.id);
         lean_workspace::prepare(&folder, &self.setup.home).map_err(|error| Error::new(error.to_string()))?;
-        // A bot that moved talks on its home computer. One whose home has no thread for it yet waits for that,
-        // rather than start a conversation here that would only be put away. Any other talks here, in the thread it
-        // has or a new one, as its home may never tell: it may be gone, or have an older GucciBot.
-        let (thread, elsewhere) = match (&bot.home, state.ledger.home(&bot.id)) {
-            (Some(environment), _) => (bot.thread.clone(), Some(Some(environment.clone()))),
-            _ if state.is_direct() => (bot.thread.clone(), None),
-            (None, Some(machine)) if bot.thread.is_none() && state.ledger.tells_homes(machine) => (None, Some(None)),
-            _ => (bot.thread.clone(), None),
-        };
         #[cfg(feature = "direct")]
         let past = state.past(&bot.id, folder.clone(), self.setup.chat(&bot.id));
+        let thread = bot.thread.clone();
         #[cfg(feature = "direct")]
         let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_tools(id)));
         let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder)
             .with_told_rules(bot.told_rules.clone());
-        if let Some(environment) = elsewhere {
-            new = new.elsewhere(environment);
-        }
         #[cfg(feature = "direct")]
         if let Some(past) = past {
             new = new.with_past(past);
@@ -310,9 +289,7 @@ impl Bots {
             let waking = this.clone();
             let id = id.clone();
             this.spawn(async move {
-                if let Err(error @ (Error::Unreachable(_) | Error::Closed(_))) = waking.wake(&id, &brain).await {
-                    waking.problem_at(&id, waking.explain(&id, error).to_string());
-                }
+                _ = waking.wake(&id, &brain).await;
             });
         })
         .await;
@@ -335,17 +312,14 @@ impl Bots {
         if self.is_open(id) {
             return;
         }
-        // A bot whose home is another computer is that one's to put away, apart from what it had here before.
-        let is_home = self.away(id).is_none();
         let vault = self.setup.vault.clone();
         let deleted = bot.id.clone();
         self.spawn(async move {
             _ = tokio::task::spawn_blocking(move || vault.forget_bot(&deleted)).await;
         });
-        let leftovers = if is_home { (vec![], None) } else { self.leftovers(&bot) };
         // Without a thread there's nothing to put away.
-        let known = self.now().brains.get(id).cloned().filter(|_| is_home);
-        let old = known.or_else(|| bot.thread.as_ref().filter(|_| is_home).and_then(|_| self.brain_of(&bot).ok()));
+        let known = self.now().brains.get(id).cloned();
+        let old = known.or_else(|| bot.thread.as_ref().and_then(|_| self.brain_of(&bot).ok()));
         let connection = {
             let state = &mut *self.change();
             state.brains.remove(id);
@@ -360,10 +334,8 @@ impl Bots {
             #[cfg(feature = "direct")]
             state.forget_mail_of(id);
             state.view.roster.remove(id);
-            // When it was deleted on another computer, that one has seen to its team.
-            if state.ledger.card(id).is_none_or(|card| card.deleted.is_none()) {
-                state.view.roster.drop_empty_team(bot.group.as_deref());
-            }
+            state.view.roster.drop_empty_team(bot.group.as_deref());
+            state.view.lives_on.remove(id);
             state.view.question.take_if(|asking| asking.bot == id);
             state.view.replies.remove(id);
             state.skills.forget(id);
@@ -407,9 +379,7 @@ impl Bots {
             let _turn = this.shelf.lock().await;
             let folder = this.setup.folder(&id);
             let Some(connection) = connection else { return };
-            if !is_home {
-                _ = put_away(&connection, leftovers).await;
-            } else if folder != this.setup.folder(super::FIRST_ID) {
+            if folder != this.setup.folder(super::FIRST_ID) {
                 _ = Shelf::new(connection, "", GROUP_NAME).put_away(&folder).await;
             }
         });
@@ -493,8 +463,7 @@ impl Bots {
         if self.now().is_direct() {
             return;
         }
-        // Where its conversation is, its home computer shows it.
-        let thread = self.now().view.roster.get(id).filter(|bot| bot.home.is_none()).and_then(|bot| bot.thread.clone());
+        let thread = self.now().view.roster.get(id).and_then(|bot| bot.thread.clone());
         let Some((connection, thread)) = self.now().connection().zip(thread) else { return };
         let (this, id) = (self.clone(), id.to_string());
         self.spawn(async move {
@@ -507,9 +476,9 @@ impl Bots {
     }
 
     async fn tidy_up(&self, id: &str, connection: T3Connection, thread: &str) -> Result<()> {
-        // It may have moved to its home computer while this waited, and then its thread here was put away.
+        // It may have started over while this waited, and then its old thread was put away.
         let bot = self.now().view.roster.get(id).cloned();
-        let Some(bot) = bot.filter(|bot| bot.home.is_none() && bot.thread.as_deref() == Some(thread)) else { return Ok(()) };
+        let Some(bot) = bot.filter(|bot| bot.thread.as_deref() == Some(thread)) else { return Ok(()) };
         let known = self.now().group.clone();
         let group = known.unwrap_or_else(|| {
             let new = Uuid::new_v4().to_string();
@@ -594,60 +563,6 @@ impl Bots {
                 }
             }
         });
-    }
-
-    // MARK: Other computers
-
-    /// What the user calls the computer a bot's conversation is on, when that's another one: where it moved, or
-    /// where it will as soon as that computer has a thread for it. A bot whose home doesn't tell of its
-    /// conversations stays here.
-    pub(super) fn away(&self, bot: &str) -> Option<String> {
-        let state = self.now();
-        if state.is_direct() {
-            return None;
-        }
-        let here = state.view.roster.get(bot);
-        let machine = state.ledger.home(bot).filter(|_| !state.ledger.may_claim(here));
-        let has_moved = here.is_some_and(|bot| bot.home.is_some());
-        let is_away = has_moved || machine.is_some_and(|machine| state.ledger.tells_homes(machine));
-        is_away.then(|| machine.and_then(|machine| state.ledger.label(machine)).unwrap_or("another computer").into())
-    }
-
-    /// Puts trouble with a bot's home computer in plain words.
-    pub(super) fn explain(&self, bot: &str, error: Error) -> Error {
-        let (name, has_moved) = match self.now().view.roster.get(bot) {
-            Some(bot) => (bot.name.clone(), bot.home.is_some()),
-            None => ("This bot".into(), false),
-        };
-        let home = || self.away(bot).unwrap_or("another computer".into());
-        match error {
-            Error::Unreachable(_) => {
-                Error::Unreachable(format!("{name} lives on {home}, which isn't reachable right now.", home = home()))
-            }
-            Error::Closed(_) => {
-                // Its new conversation, if there is one, comes with the next look at the other computers.
-                self.sync_wanted.notify_one();
-                Error::Closed(if has_moved {
-                    format!("{name}'s conversation on {home} was closed. I'll pick up the new one in a moment.", home = home())
-                } else {
-                    format!("{name}'s conversation is on {home}. I'll pick it up in a moment.", home = home())
-                })
-            }
-            error => error,
-        }
-    }
-
-    /// What GucciBot made here for a bot before it knew its conversation is on another computer: its threads, and
-    /// the project of its folder. Nothing else, as the rest isn't GucciBot's.
-    pub(super) fn leftovers(&self, bot: &Profile) -> (Vec<String>, Option<PathBuf>) {
-        if bot.home.is_some() {
-            return (vec![], None);
-        }
-        let mut threads: Vec<String> = [&bot.thread, &bot.placed].into_iter().flatten().cloned().collect();
-        threads.dedup();
-        // The first bot's folder is the brain that's every computer's own.
-        let has_project = bot.id != super::FIRST_ID && (!threads.is_empty() || bot.shown.is_some());
-        (threads, has_project.then(|| self.setup.folder(&bot.id)))
     }
 
     // MARK: Threads
@@ -823,10 +738,6 @@ impl Here {
         // They'd lose the one they're talking in while they look at another.
         let id = self.current();
         let Some(brain) = self.now().brain(&id).cloned().filter(|_| self.own().glance.is_none()) else { return };
-        if let Some(home) = self.away(&id) {
-            let name = self.bot().name;
-            return self.problem(format!("{name}'s conversation lives on {home}, so start a new one there."));
-        }
         self.set_asked(&id, None);
         // Another device may have asked for what the bot does now.
         self.host(&id).iter().chain([self]).for_each(Here::interrupt);

@@ -73,7 +73,7 @@ impl Brain {
         let (mut turns, mut bytes) = (Vec::new(), 0);
         loop {
             if read && let Some(thread) = &thread {
-                let page = self.client().read_with_activity(thread, READ, before).await.map_err(|error| self.seen_afar(error))?;
+                let page = self.client().read_with_activity(thread, READ, before).await?;
                 let newer = std::mem::take(&mut activity);
                 crate::activity::merge(&mut activity, page.snapshot.activity.into_iter().chain(newer));
                 let Snapshot { thread: now, mut messages, .. } = page.snapshot;

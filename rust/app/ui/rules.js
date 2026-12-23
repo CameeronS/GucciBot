@@ -93,7 +93,7 @@ export function Rules({ view, bot, open, suspended, text, setText }) {
       <p>${bot.name} goes by these over its job. They count when it’s about to do something, not with every message.</p>
     </div>
     ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
-    ${view.agents && !bot.away && html`<div class="bot-access">
+    ${view.agents && html`<div class="bot-access">
       <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${bot.computer}
         inherit=${{ from: "default", mode: view.agents.computer }}
         onChange=${(computer) => act("chooseBotComputer", { id: bot.id, computer })} />

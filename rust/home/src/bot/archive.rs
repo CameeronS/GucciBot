@@ -150,7 +150,6 @@ impl Here {
                 || state.is_asked(&bot.id)
                 || state.is_asking(&bot.id)
                 || state.chats.get(&bot.id).is_some_and(|chat| !chat.queue.waiting.is_empty() || chat.provider_question.is_some())
-                || self.away(&bot.id).is_some()
             {
                 return false;
             }
@@ -191,9 +190,6 @@ impl Here {
         }
         if profile.thread.as_deref() != Some(thread) {
             return;
-        }
-        if self.away(bot).is_some() {
-            return self.new_conversation();
         }
         let Some(brain) = self.now().brain(bot).cloned() else { return };
         let (bot, thread) = (bot.to_owned(), thread.to_owned());
@@ -281,9 +277,7 @@ impl Bots {
         #[cfg(feature = "direct")]
         let result = result.and_then(|_| {
             let state = self.now();
-            if !state.is_direct() || state.parked.in_t3_code(&profile.id).is_none_or(|t| t.environment.is_none()) {
-                remove_if_present(self.setup.chat(&profile.id))?;
-            }
+            remove_if_present(self.setup.chat(&profile.id))?;
             if let Some(direct) = &state.direct {
                 direct.discard_chat(&self.setup.folder(&profile.id))?;
             }

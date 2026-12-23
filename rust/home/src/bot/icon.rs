@@ -291,15 +291,6 @@ pub fn mark(png: &[u8]) -> u32 {
     u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]])
 }
 
-/// A smaller copy of an icon, for the user's other computers. Big enough for the Dock.
-pub fn small(png: &[u8]) -> Option<Vec<u8>> {
-    let picture = image::load_from_memory(png).ok()?;
-    let small = if picture.width() > 256 { picture.resize(256, 256, FilterType::CatmullRom) } else { picture };
-    let mut data = vec![];
-    small.write_to(&mut Cursor::new(&mut data), ImageFormat::Png).ok()?;
-    Some(data)
-}
-
 /// The bot's own face.
 pub fn face(bot: &Profile) -> Option<Arc<[u8]>> {
     type Cached = OnceLock<Option<Arc<[u8]>>>;

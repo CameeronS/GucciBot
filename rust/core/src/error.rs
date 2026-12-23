@@ -15,16 +15,6 @@ pub enum Error {
     /// The agent with this name is there, but the user has to sign in to it.
     #[error("{0} isn't signed in.")]
     NotSignedIn(&'static str),
-    /// The bot's conversation is on another of the user's computers, and that one can't be reached now.
-    #[error("{0}")]
-    Unreachable(String),
-    /// The bot's conversation on another of the user's computers was closed there, or isn't there yet, and this
-    /// one doesn't know of the new one yet.
-    #[error("{0}")]
-    Closed(String),
-    /// Another of the user's computers doesn't accept the secret it's linked with.
-    #[error("{0}")]
-    Refused(String),
     #[error("{0}")]
     Other(String),
 }

@@ -93,7 +93,7 @@ export function PluginSetup({ app, setup: { id, ...options }, onClose, onManage 
 export const PluginsEntry = ({ app, onOpen }) => html`
   <div class="row plugins-entry">
     <span><span class="plugin-tiles" aria-hidden="true">${pluginsOf(app).map(({ id }) => html`<${Tile} key=${id} id=${id} size=${26} />`)}</span>
-      <small>T3 Code and your other computers, Notion, Gmail, Outlook and ElevenLabs.</small></span>
+      <small>T3 Code, Notion, Gmail, Outlook and ElevenLabs.</small></span>
     <button class="push" onClick=${() => onOpen(null)}>Open Plugins<${Icon} name="chevron" size=${10} /></button>
   </div>`;
 

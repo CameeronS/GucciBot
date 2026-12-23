@@ -14,7 +14,7 @@ import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
-import { Activity, toolIcons, tools, Turning, DictationControls, Failed, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Activity, toolIcons, tools, Turning, DictationControls, Failed, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, Shown, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
@@ -124,7 +124,7 @@ function Main({ view: told, open }) {
   const commands = () => {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
-      { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,environments,computers,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
+      { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
       homes && { id: "devices", label: "Devices", icon: "smartphone", keywords: "homes,computer,phone,server,join,add a device,code,qr,connect,account,sign in,email", run: showDevices },
       { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
@@ -226,6 +226,7 @@ function Main({ view: told, open }) {
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />
           ${homes && html`<${Asks} homes=${homes} />`}
+          ${bot.livesOn && html`<${CopyNote} bot=${bot} onDevices=${homes && showDevices} />`}
           ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
           <${Failed} isLast />
@@ -270,6 +271,13 @@ function Main({ view: told, open }) {
       ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}
     </div>`;
 }
+
+/** For a bot that an older GucciBot copied here from the computer it lives on. */
+const CopyNote = ({ bot: { name, livesOn }, onDevices }) => html`<div class="away" role="note"><div>
+  <${Icon} name="monitor" size=${14} />
+  <span><strong>This is a copy of <${Shown} text=${name} /></strong><small>${name}’s own chat and rounds are on ${livesOn}. To use them here, join that computer under Settings → Devices.</small></span>
+  ${onDevices && html`<button class="push" onClick=${onDevices}>Devices</button>`}
+</div></div>`;
 
 function UpdateButton({ sidebar }) {
   const update = useUpdate();

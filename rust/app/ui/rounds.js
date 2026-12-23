@@ -28,7 +28,7 @@ function took(started, finished) {
 }
 
 export function Rounds({ view, bot, open, suspended, onClose }) {
-  const { id, rounds = [], away } = bot;
+  const { id, rounds = [], livesOn } = bot;
   const computer = usePlace(), running = (round) => view.runningRounds?.includes(round.id);
   const pendingSecret = view.secret?.bot === bot.id;
   const approvals = view.agents?.approvals ?? [];
@@ -47,13 +47,13 @@ export function Rounds({ view, bot, open, suspended, onClose }) {
   return html`<section class="rounds" id="rounds" ref=${place} aria-label=${`${bot.name}’s rounds`}>
     <div class="rounds-heading">
       <h2>Rounds</h2>
-      ${!away && html`<button class="push default" onClick=${() => show({ add: true })}><${Icon} name="plus" size=${12} />Add Round</button>`}
-      <p class="rounds-about">${away ? `Manage ${bot.name}’s rounds on its home computer.`
+      ${!livesOn && html`<button class="push default" onClick=${() => show({ add: true })}><${Icon} name="plus" size=${12} />Add Round</button>`}
+      <p class="rounds-about">${livesOn ? `${bot.name}’s rounds run on ${livesOn}. To change them, join that computer under Settings → Devices.`
         : `${bot.name} runs these rounds while GucciBot is open and ${computer} is awake.`}</p>
     </div>
     <${Failed} />
     ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-    ${!rounds.length ? !away && html`<div class="rounds-empty">
+    ${!rounds.length ? !livesOn && html`<div class="rounds-empty">
       <div class="dial" aria-hidden="true"><${Face} bot=${bot} size=${46} still /></div><h3>No rounds yet</h3>
       <p>Schedule a read-only check, a task or an installed skill.</p>
     </div>` : rounds.map((round) => {
@@ -64,9 +64,9 @@ export function Rounds({ view, bot, open, suspended, onClose }) {
       return html`<${RoundCard} key=${round.id} round=${round} isNew=${isNew(round.id)} agents=${view.agents}
         busy=${busy} needsAttention=${busy && waiting} pendingSecret=${pendingSecret ? view.secret : null}
         pendingApproval=${pendingApproval} steps=${view.roundActivity?.[round.id] ?? []}
-        id=${id} away=${away} edit=${() => show({ edit: round.id })} onPrompt=${jumpToPrompt} onOpenThread=${onClose} />`;
+        id=${id} livesOn=${livesOn} edit=${() => show({ edit: round.id })} onPrompt=${jumpToPrompt} onOpenThread=${onClose} />`;
     })}
-    ${!away && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} id=${id} round=${selected} agents=${view.agents}
+    ${!livesOn && dialog && (dialog.add || selected) && html`<${RoundDialog} suspended=${suspended} id=${id} round=${selected} agents=${view.agents}
       busy=${selected && running(selected)} onClose=${() => show(null)} />`}
   </section>`;
 }
@@ -95,10 +95,10 @@ function RunHistory({ history, failures }) {
   </section>`;
 }
 
-function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, away, edit, onPrompt, onOpenThread }) {
+function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecret, pendingApproval, steps, livesOn, edit, onPrompt, onOpenThread }) {
   const target = { id, round: round.id };
   const task = round.source.task;
-  const unavailable = !!task && !away && !(agents && round.runner);
+  const unavailable = !!task && !livesOn && !(agents && round.runner);
   const paused = round.paused && !busy;
   const toggle = paused ? "Resume" : "Pause";
   const state = needsAttention ? "needs-attention" : busy ? "running" : paused ? "paused" : "";
@@ -109,7 +109,7 @@ function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecr
         <h3>${round.name}</h3>
         <span>${task ? [round.runner, round.runIn === "thread" && "Separate thread"].filter(Boolean).join(" · ") : sources[round.source]}</span>
       </div>
-      ${!away && html`<input type="checkbox" role="switch" checked=${!round.paused} title=${toggle}
+      ${!livesOn && html`<input type="checkbox" role="switch" checked=${!round.paused} title=${toggle}
         aria-label=${`Active, ${round.name}`} disabled=${busy || (paused && unavailable)}
         onChange=${(event) => act("switchRound", { ...target, paused: !event.target.checked })} />`}
     </div>
@@ -117,12 +117,12 @@ function RoundCard({ round, id, isNew, agents, busy, needsAttention, pendingSecr
     ${round.vault && html`<${Destination} grant=${round.vault} />`}
     <div class="round-schedule">
       <${Icon} name=${paused ? "pause" : "clock"} size=${11} /><strong>${cadence(round)}</strong>
-      <span role="status">${needsAttention ? "Needs attention" : busy ? "Running…" : paused ? "Paused" : `Next ${timestamp.format(round.next)}`}</span>
+      <span role="status">${needsAttention ? "Needs attention" : busy ? "Running…" : paused ? "Paused" : livesOn ? `Runs on ${livesOn}` : `Next ${timestamp.format(round.next)}`}</span>
       ${round.thread && html`<button type="button" class="link round-thread" title="View round thread activity in chat" onClick=${onOpenThread}>
         <${Icon} name="chat" size=${11} />Open thread
       </button>`}
     </div>
-    ${!away && html`<div class="round-tools">
+    ${!livesOn && html`<div class="round-tools">
       <button class="push" disabled=${busy || unavailable} onClick=${() => act("runRound", target)}>
         <${Icon} name="play" size=${9.6} />Run Now
       </button>

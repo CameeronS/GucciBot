@@ -126,14 +126,6 @@ impl Fleet for FleetBridge {
                 let direct = state.direct.clone();
                 (bot.id.clone(), bot.name.clone(), thread, direct)
             };
-            if bots.away(&id).is_some() {
-                return Ok(StopReceipt {
-                    id,
-                    name,
-                    stopped: false,
-                    detail: "That bot's conversation is on another computer.".into(),
-                });
-            }
             let mut stopped = false;
             if let Some(here) = bots.host(&id) {
                 here.interrupt();

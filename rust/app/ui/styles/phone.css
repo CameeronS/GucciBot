@@ -33,7 +33,7 @@
 .phone .settings .choice, .phone .search-choice button.choice { min-height: 44px; }
 .phone .settings .row { min-height: 56px; }
 .phone .recorder { min-height: 44px; }
-.phone .plugin-more summary, .phone summary { min-height: 44px; }
+.phone summary { min-height: 44px; }
 /* What stays small to look at still has a finger's room around it. */
 .phone [role="switch"] { position: relative; }
 .phone [role="switch"]::after { content: ""; position: absolute; inset: -12px -5px; }
