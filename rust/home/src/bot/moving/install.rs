@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -41,6 +42,8 @@ use super::{
 
 /// How many letters a bot's name can have.
 const NAME: usize = 30;
+/// How long a whole package waits for the rest of its move.
+const KEPT: Duration = Duration::from_hours(7 * 24);
 
 /// What the user reads when the disk doesn't take it.
 fn unsaved(error: io::Error) -> String {
@@ -48,6 +51,13 @@ fn unsaved(error: io::Error) -> String {
         io::ErrorKind::StorageFull => "There isn’t enough space for your bots on the new home.".into(),
         _ => format!("The new home couldn’t save your bots: {error}"),
     }
+}
+
+/// From a move that ended halfway. A whole one may still be waiting for a home that's out of reach. If that takes days, the
+/// bots go on where they were.
+fn is_left_over(file: &Path) -> bool {
+    let is_old = || fs::metadata(file).and_then(|it| it.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
+    file.extension().is_some_and(|kind| kind == "part") || is_old()
 }
 
 impl Setup {
@@ -58,10 +68,9 @@ impl Setup {
             return Err("That’s too big to move.".into());
         }
         if at == 0 {
-            // Those of moves that ended halfway are of no use any more.
             let folder = part.parent().expect("it's in a folder");
             let old = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
-            old.filter(|file| file.extension().is_some_and(|kind| kind == "part")).for_each(|file| _ = fs::remove_file(file));
+            old.filter(|file| is_left_over(file)).for_each(|file| _ = fs::remove_file(file));
             return fs::create_dir_all(folder).and_then(|()| fs::write(&part, text)).map_err(unsaved);
         }
         let size = fs::metadata(&part).map_or(0, |file| file.len() as usize);

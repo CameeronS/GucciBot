@@ -24,7 +24,7 @@ use tokio::time::sleep;
 
 use super::{
     Current, Inside,
-    state::{Moving, Progress, Task},
+    state::{Moving, Progress, Standing, Task},
     visit::{Reply, What},
 };
 use crate::{
@@ -152,8 +152,10 @@ impl Inside {
     pub(super) async fn give_up_move(&self, home: HomeId) -> Outcome<()> {
         let moving = self.lock().moving.as_ref().map(|moving| moving.a_move.clone());
         let Some(a_move) = moving.filter(|it| it.from == Some(home) || it.to == Some(home)) else { return Ok(()) };
+        // A home that can be reached soon says how it ended. This is for one that's gone for good.
+        let is_there = self.lock().find(&home).is_some_and(|entry| matches!(entry.standing, Standing::Connected { .. }));
         let has_left = self.file.get().moving.is_some();
-        if has_left && a_move.from.is_some() {
+        if has_left && (is_there || a_move.from.is_some()) {
             return Err(say::MOVE_FINISHING.into());
         }
         // Whoever goes on with it stops first, so that it can't open them there any more.
