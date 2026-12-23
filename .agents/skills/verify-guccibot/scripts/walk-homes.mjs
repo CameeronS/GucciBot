@@ -167,7 +167,7 @@ await step("A link opened on the laptop fills in the code, and the user joins", 
   await laptop.sees("Something outside GucciBot");
   check("Nothing joined by itself", (await homes(laptop)).list, []);
   await laptop.until("the code in the field", `(document.querySelector('[name="joinCode"]')?.value ?? "").length > 7`);
-  await laptop.js(`document.querySelectorAll(".invite-code, [name=joinCode]").length`);
+  // A click right away could have been meant for something else, so the page doesn't take it.
   await sleep(800);
   await laptop.click("Join");
   await eventually("The laptop is connected", () => standing(laptop), "connected");
@@ -297,8 +297,7 @@ await step("The home quits and starts again", async () => {
   check("The chat is still there to read", (await lines(laptop)).includes("Once there was a lighthouse"));
   await say(laptop, "Are you back yet?");
   await laptop.sees("Sends when Studio is back");
-  const { away } = { away: JSON.stringify(await laptop.menu()) };
-  check("The tray says so too", /Can’t reach Studio|Connecting to Studio/.test(away));
+  check("The tray says so too", /Can’t reach Studio|Connecting to Studio/.test(JSON.stringify(await laptop.menu())));
   await shots("home-away", laptop);
   studio = await run("studio", { keep: true });
   await eventually("The laptop is back by itself", () => standing(laptop), "connected", 60_000);

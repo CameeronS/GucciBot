@@ -100,6 +100,7 @@ async fn goes_between_this_computer_and_another_home() {
 
     device.join(&other).await;
     assert!(matches!(device.homes.current(), Current::Home(_)));
+    let before = device.told.lock().unwrap().len();
     device.done("use_home", json!({"id": "this"})).await;
     assert_eq!((device.homes.current(), device.homes.view()), (Current::This, None));
     within(SOON, async {
@@ -108,8 +109,11 @@ async fn goes_between_this_computer_and_another_home() {
         }
     })
     .await;
-    // It stays connected, so that the way back is quick.
-    assert_eq!(device.standing()["is"], "connected");
+    // It stays connected all along, so that the way back is quick.
+    for told in &device.told.lock().unwrap()[before..] {
+        let Told::Homes(homes) = told else { continue };
+        assert_eq!(homes["list"][0]["standing"]["is"], "connected");
+    }
     device.done("use_home", json!({"id": other.id()})).await;
     device.until_connected().await;
     assert!(device.homes.view().is_some());
