@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use futures_util::future::BoxFuture;
 use guccibot_link::{
     Doorbell, Error, Home, HomeRecord, HomeSetup, HomeTicket, Invite, Link, Listen, Membership, PublicKey, Relay, Seen,
 };
@@ -23,6 +24,7 @@ use crate::{
     engine::{Engine, Outcome},
     here::{Here, Knock, Machine, ShownInvite},
     kept::{HostFile, HostSecrets, Kept, Save},
+    moving::Step,
     say,
     words::AtHome,
 };
@@ -179,6 +181,10 @@ impl Host {
     /// Any of the commands that are [`Way::Host`](crate::Way::Host), with the arguments as the page or a device sends them.
     pub async fn command(&self, name: &str, with: Value) -> Outcome {
         self.inside.command(name, with).await
+    }
+
+    pub(crate) fn step(&self, step: Step) -> BoxFuture<'static, Outcome> {
+        self.inside.engine.step(step)
     }
 
     /// Call it when the computer woke up or the network changed.
@@ -344,6 +350,10 @@ impl Inside {
             "add_home" => {
                 let ticket = serde_json::from_value(with["ticket"].clone()).map_err(|_| say::NOT_WHOLE)?;
                 self.add_to_account(&ticket).await?;
+            }
+            "move_step" => {
+                let step = serde_json::from_value(with).map_err(|_| say::NOT_KNOWN)?;
+                return self.engine.step(step).await;
             }
             _ => return Err(say::NOT_KNOWN.into()),
         }

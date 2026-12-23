@@ -1,4 +1,4 @@
-mod reports;
+pub(super) mod reports;
 
 use std::{fs, path::PathBuf, rc::Rc};
 

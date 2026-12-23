@@ -28,8 +28,8 @@ const NAMED: &str = "names the skills below, each where its /name stands. Use ea
 const CLOSING: [char; 9] = ['.', ',', ':', ';', '!', '?', ')', '"', '\''];
 const MANAGED_SHELL: &str = "\n\nFor shell commands, use GucciBot's run_command tool. Use run_with_secrets for Vault secrets.";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Saved {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Saved {
     owner: Option<String>,
     body: String,
 }
@@ -51,6 +51,50 @@ impl Library {
     pub(super) fn forget(&mut self, id: &str) {
         self.access.remove(id);
         self.saved.retain(|_, skill| skill.owner.as_deref() != Some(id));
+    }
+
+    /// The skills that these bots own or can be given, and what each of them may use, for another home.
+    /// The first bot goes by `first_as` there.
+    #[cfg(feature = "direct")]
+    pub(super) fn of(&self, bots: &[&str], first_as: Option<&str>) -> Self {
+        let there = |bot: &str| if bot == guccibot_core::roster::FIRST_ID { first_as.unwrap_or(bot) } else { bot }.to_string();
+        let goes = |owner: &Option<String>| owner.as_deref().is_none_or(|owner| bots.contains(&owner));
+        let saved = self.saved.iter().filter(|(_, skill)| goes(&skill.owner));
+        let access = self.access.iter().filter(|(bot, _)| bots.contains(&bot.as_str()));
+        Self {
+            saved: saved
+                .map(|(name, Saved { owner, body })| {
+                    (name.clone(), Saved { owner: owner.as_deref().map(there), body: body.clone() })
+                })
+                .collect(),
+            access: access.map(|(bot, may)| (there(bot), may.clone())).collect(),
+        }
+    }
+
+    /// Takes in the skills from another home. `bots` are the ones that came, each with its id there and here. A skill whose
+    /// name belongs to another one here gets a number.
+    #[cfg(feature = "direct")]
+    pub(super) fn take_in(&mut self, new: Self, bots: &BTreeMap<String, String>) {
+        let mut names = BTreeMap::new();
+        for (name, Saved { owner, body }) in new.saved {
+            let owner = match owner.map(|owner| bots.get(&owner)) {
+                Some(None) => continue,
+                Some(Some(owner)) => Some(owner.clone()),
+                None => None,
+            };
+            let is_its_own = |known: &Saved| known.owner == owner && (owner.is_some() || known.body == body);
+            let numbered = (2..).map(|number| format!("{name}-{number}"));
+            let mut free = [name.clone()].into_iter().chain(numbered);
+            let is_free = |name: &String| self.saved.get(name).is_none_or(is_its_own);
+            let own = free.find(is_free).expect("numbers go on");
+            self.saved.insert(own.clone(), Saved { owner, body });
+            names.insert(name, own);
+        }
+        for (bot, may) in new.access {
+            let Some(bot) = bots.get(&bot) else { continue };
+            let may = may.into_iter().map(|(name, on)| (names.get(&name).cloned().unwrap_or(name), on));
+            self.access.insert(bot.clone(), may.collect());
+        }
     }
 
     fn skill_access(&self, id: &str, name: &str, team: bool) -> Access {

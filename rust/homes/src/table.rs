@@ -213,11 +213,14 @@ pub const TABLE: &[(&str, Way)] = &[
     ("cancel_sign_in", Homes),
     ("delete_account", Homes),
     ("drop_home", Homes),
+    ("end_move", Homes),
     ("end_sign_in", Homes),
     ("enter_code", Homes),
     ("forget_home", Homes),
     ("homes", Homes),
     ("join_home", Homes),
+    ("look_at_move", Homes),
+    ("move_bots", Homes),
     ("rename_here", Homes),
     ("send_code", Homes),
     ("share_here", Homes),
@@ -228,6 +231,9 @@ pub const TABLE: &[(&str, Way)] = &[
     ("block_ask", Host),
     ("cancel_invite", Host),
     ("invite_device", Host),
+    // What the home does so that the bots move there or away, one of `moving::Step`. All of it is about the bots that a
+    // device can use anyway, and none of it opens a file by a name from the device.
+    ("move_step", Host),
     ("remove_device", Host),
     ("turn_down", Host),
 

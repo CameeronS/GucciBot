@@ -46,11 +46,11 @@ impl Report {
 }
 
 impl Setup {
-    fn reports(&self, id: &str) -> PathBuf {
+    pub(in crate::bot) fn reports(&self, id: &str) -> PathBuf {
         self.support.join("rounds").join(format!("{id}.jsonl"))
     }
 
-    fn seen(&self, id: &str) -> PathBuf {
+    pub(in crate::bot) fn seen(&self, id: &str) -> PathBuf {
         self.support.join("rounds").join(format!("{id}.seen"))
     }
 
@@ -120,6 +120,19 @@ impl Setup {
         data.push(b'\n');
         OpenOptions::new().create(true).append(true).open(self.reports(id))?.write_all(&data)
     }
+}
+
+/// The reports of a bot from two homes, one of which began with a copy of the other's.
+#[cfg(feature = "direct")]
+pub(in crate::bot) fn unite(here: &str, there: &str) -> String {
+    if there.starts_with(here) {
+        return there.into();
+    }
+    let known: std::collections::HashSet<_> = here.lines().collect();
+    let mut all: Vec<_> = here.lines().chain(there.lines().filter(|line| !known.contains(line))).collect();
+    let when = |line: &&str| serde_json::from_str::<Report>(line).ok().map(|report| report.at);
+    all.sort_by_cached_key(when);
+    all.into_iter().map(|line| format!("{line}\n")).collect()
 }
 
 impl Bots {

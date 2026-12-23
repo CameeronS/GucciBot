@@ -241,6 +241,17 @@ impl Roster {
         self.bots.last_mut().unwrap()
     }
 
+    /// Puts in a bot from another home as it is, in the place of the one with its id if there is one.
+    pub fn take_in(&mut self, bot: Profile, group: Option<Group>) {
+        if let Some(group) = group.filter(|new| self.groups.iter().all(|group| group.id != new.id)) {
+            self.groups.push(group);
+        }
+        match self.get_mut(&bot.id) {
+            Some(known) => *known = bot,
+            None => self.bots.push(bot),
+        }
+    }
+
     /// The last bot always stays.
     pub fn remove(&mut self, id: &str) {
         if self.bots.len() < 2 {

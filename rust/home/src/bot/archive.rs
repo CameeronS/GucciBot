@@ -19,15 +19,15 @@ pub(super) enum Change {
     DeleteArchive,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Chat {
-    owner: String,
-    thread: String,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Chat {
+    pub owner: String,
+    pub thread: String,
     messages: Vec<Message>,
     note: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 enum Message {
     User(String),
     Reply(String),
@@ -49,6 +49,17 @@ impl Message {
     }
 }
 
+/// Tells a chat from the others with the same title.
+pub(super) fn own_title(others: &[ArchivedChat], base: String) -> String {
+    let mut title = base.clone();
+    let mut number = 1;
+    while title == "Current chat" || others.iter().any(|entry| entry.title == title) {
+        number += 1;
+        title = format!("{base} ({number})");
+    }
+    title
+}
+
 fn remove_if_present(path: PathBuf) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -65,7 +76,7 @@ impl Setup {
         self.support.join("history").join(bot).join(format!("{key}.json"))
     }
 
-    fn read_chat(&self, bot: &str, thread: &str) -> Option<Chat> {
+    pub(super) fn read_chat(&self, bot: &str, thread: &str) -> Option<Chat> {
         let chat: Chat = serde_json::from_slice(&fs::read(self.archive(bot, thread)).ok()?).ok()?;
         (chat.owner == bot && chat.thread == thread).then_some(chat)
     }
@@ -263,12 +274,7 @@ impl Bots {
             saved = Some(file);
             let title = chat.messages[0].text().split_whitespace().collect::<Vec<_>>().join(" ");
             let base: String = if title.is_empty() { "Chat with images".into() } else { title.chars().take(64).collect() };
-            let mut title = base.clone();
-            let mut number = 1;
-            while title == "Current chat" || next.archived_chats.iter().any(|entry| entry.title == title) {
-                number += 1;
-                title = format!("{base} ({number})");
-            }
+            let title = own_title(&next.archived_chats, base);
             next.continue_from = chat.note.map(|_| chat.thread.clone());
             next.archived_chats.insert(0, ArchivedChat { thread: chat.thread, title });
         }

@@ -124,7 +124,7 @@ struct Conversation {
 
 impl Parked {
     /// The bot's thread in T3 Code while something else runs it.
-    fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
+    pub(super) fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
         let id = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?.thread.clone()?;
         Some(ThreadRef { id, environment: None })
     }
@@ -134,8 +134,23 @@ impl Parked {
         self.conversations.get(&runner)?.bots.get(bot)?.model.as_deref()
     }
 
+    /// The models the user chose for the bot with the runners that aren't in use.
+    pub(super) fn models(&self, bot: &str) -> impl Iterator<Item = (Runner, String)> {
+        self.conversations.iter().filter_map(move |(runner, parked)| Some((*runner, parked.bots.get(bot)?.model.clone()?)))
+    }
+
+    pub(super) fn choose_model(&mut self, runner: Runner, bot: &str, model: String, last_activity_at: Option<i64>) {
+        let own = self.conversations.entry(runner).or_default().bots.entry(bot.into()).or_default();
+        (own.model, own.last_activity_at) = (Some(model), own.last_activity_at.max(last_activity_at));
+    }
+
+    /// The bot's conversations with the runners that aren't in use.
+    pub(super) fn threads(&self, bot: &str) -> impl Iterator<Item = &str> {
+        self.conversations.values().filter_map(move |parked| parked.bots.get(bot)?.thread.as_deref())
+    }
+
     /// Lets go of the bot's other conversations.
-    fn forget(&mut self, bot: &str) {
+    pub(super) fn forget(&mut self, bot: &str) {
         let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
         for other in others {
             *other = Conversation { model: other.model.take(), ..Conversation::default() };
@@ -444,7 +459,7 @@ impl Bots {
         }
     }
 
-    async fn standing_of(&self, runner: Runner, path: OsString) -> Standing {
+    pub(super) async fn standing_of(&self, runner: Runner, path: OsString) -> Standing {
         let found = if runner != Runner::T3Code {
             let Ok(agent) = self.agent(runner, path) else { return Standing::Missing };
             agent.check().await
