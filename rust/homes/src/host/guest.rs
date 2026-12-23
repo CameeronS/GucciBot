@@ -23,7 +23,7 @@ use crate::{
     carry::{Arrived, Hearing, Line, MOST_OPEN, WAITING, carry},
     engine::{Change, File, Hears, Outcome, Seat, Tell},
     fit, patch, say,
-    table::{Asking, Way, way},
+    table::{Asking, Gap, Way, way},
     voice::{Count, Voice},
     words::{Answer, AtHome, FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
 };
@@ -119,6 +119,8 @@ enum Kind {
     Reads,
     /// It's in the ledger, and done once.
     Changes,
+    /// The same, for what's done at once and only counts the last time. There's always room for that.
+    Latest,
 }
 
 impl Guest {
@@ -357,10 +359,13 @@ impl Guest {
     fn act(&mut self, id: u64, act: Value) {
         let name = act["do"].as_str().unwrap_or_default().to_string();
         match way(&name, &act) {
-            Some(Way::Act(_)) => self.change(id, fit::size(&act), |guest| {
-                let Some(seat) = &guest.seat else { return ready(Err(say::NOT_SITTING.into())).boxed() };
-                seat.act(act).map(|done| done.map(|()| Value::Null)).boxed()
-            }),
+            Some(Way::Act(gap)) => {
+                let kind = if gap == Gap::Latest { Kind::Latest } else { Kind::Changes };
+                self.change(Asked { id, size: fit::size(&act), kind }, |guest| {
+                    let Some(seat) = &guest.seat else { return ready(Err(say::NOT_SITTING.into())).boxed() };
+                    seat.act(act).map(|done| done.map(|()| Value::Null)).boxed()
+                })
+            }
             other => self.refuse_way(id, &name, other),
         }
     }
@@ -374,13 +379,14 @@ impl Guest {
                     None => ready(Err(say::NOT_SITTING.into())).boxed(),
                 };
                 match asking {
-                    Asking::Changes => self.change(id, size, begin),
+                    Asking::Changes => self.change(Asked { id, size, kind: Kind::Changes }, begin),
                     Asking::Reads => self.start(Asked { id, size, kind: Kind::Reads }, begin),
                 }
             }
             Some(Way::Host) => {
                 let (host, what) = (self.host.clone(), what.to_string());
-                self.change(id, size, move |_| async move { host.command(&what, with).await }.boxed());
+                let ask = Asked { id, size, kind: Kind::Changes };
+                self.change(ask, move |_| async move { host.command(&what, with).await }.boxed());
             }
             Some(Way::Bytes) => self.give(id, what, &with),
             other => self.refuse_way(id, what, other),
@@ -399,7 +405,7 @@ impl Guest {
     fn take(&mut self, id: u64, given: &str, data: Vec<u8>) {
         let Ok(Given { what, name, with }) = serde_json::from_str(given) else { return self.refuse(id, say::NOT_KNOWN) };
         match way(&what, &with) {
-            Some(Way::File) => self.change(id, data.len(), |guest| match &guest.seat {
+            Some(Way::File) => self.change(Asked { id, size: data.len(), kind: Kind::Changes }, |guest| match &guest.seat {
                 Some(seat) => seat.take(&what, with, File::new(&name, data)),
                 None => ready(Err(say::NOT_SITTING.into())).boxed(),
             }),
@@ -408,9 +414,9 @@ impl Guest {
     }
 
     /// Does what may only be done once.
-    fn change(&mut self, id: u64, size: usize, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
-        match self.ledger.begin(id) {
-            Entry::New => self.start(Asked { id, size, kind: Kind::Changes }, begin),
+    fn change(&mut self, ask: Asked, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
+        match self.ledger.begin(ask.id) {
+            Entry::New => self.start(ask, begin),
             Entry::Running => {}
             Entry::Done(answer) => self.answer(answer),
         }
@@ -418,7 +424,8 @@ impl Guest {
 
     fn start(&mut self, ask: Asked, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
         let (id, ledger) = (ask.id, self.ledger.id);
-        let fits = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
+        let has_room = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
+        let fits = has_room || ask.kind == Kind::Latest;
         self.open += ask.size;
         // It begins here, so that one thing begins after the other.
         let work = if fits { begin(self) } else { ready(Err(say::TOO_MUCH.into())).boxed() };
@@ -443,7 +450,7 @@ impl Guest {
             return;
         }
         let answer = answer.pack();
-        if ask.kind == Kind::Changes {
+        if ask.kind != Kind::Reads {
             self.ledger.finish(ask.id, answer.clone());
         }
         self.answer(answer);

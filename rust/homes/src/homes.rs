@@ -90,6 +90,8 @@ struct Inside {
     woken: watch::Sender<u64>,
     look_now: Arc<Notify>,
     fetching: Semaphore,
+    /// So many bytes more may be open, whichever homes they're for.
+    room: Arc<Semaphore>,
 }
 
 impl Homes {
@@ -127,6 +129,7 @@ impl Homes {
             woken: watch::Sender::new(0),
             look_now: Arc::default(),
             fetching: Semaphore::new(MOST_PICTURES),
+            room: Arc::new(Semaphore::new(MOST_OPEN)),
         });
         {
             let mut state = inside.lock();
@@ -299,7 +302,6 @@ impl Inside {
             view,
             pictures: Default::default(),
             orders,
-            room: Arc::new(Semaphore::new(MOST_OPEN)),
             _task: Task(task),
         };
         match before {
@@ -610,7 +612,7 @@ impl Inside {
         let sent = size.and_then(|size| {
             let state = self.lock();
             let entry = state.find(&home).ok_or(say::FORGOTTEN)?;
-            let (asker, answered) = Asker::new(&entry.room, size)?;
+            let (asker, answered) = Asker::new(&self.room, size)?;
             entry.orders.send(order(asker)).map_err(|_| say::FORGOTTEN)?;
             Ok(answered)
         });

@@ -81,12 +81,17 @@ pub enum What {
 
 impl What {
     /// How many bytes it takes, which is no less than what the home counts for it. It fails for what never fits in a frame.
+    /// What only counts the last time takes none, as it never waits.
     pub fn size(&self) -> Outcome<usize> {
         let (size, why) = match self {
             Self::Act(with, _) | Self::Ask(_, with, _) => (fit::size(with), say::TOO_LONG),
             Self::Give(_, with, File { name, data }) => (fit::size(with) + name.len() + data.len(), say::TOO_BIG),
         };
-        if size > MOST_IN_A_FRAME { Err(why.into()) } else { Ok(size) }
+        match self {
+            _ if size > MOST_IN_A_FRAME => Err(why.into()),
+            Self::Act(_, Gap::Latest) => Ok(0),
+            _ => Ok(size),
+        }
     }
 
     /// Whether it may be done twice.
@@ -498,9 +503,6 @@ impl Visit {
     // MARK: What the user wants from the home
 
     fn begin(&mut self, what: What, answer: Asker<Reply>) {
-        if let Some(why) = self.why_not(&what) {
-            return answer.tell(Err(why));
-        }
         if let What::Act(act, Gap::Latest) = &what {
             self.latest.retain(|before| before["do"] != act["do"]);
             self.latest.push(act.clone());
@@ -509,6 +511,9 @@ impl Visit {
                 self.send_latest(act.clone());
             }
             return answer.tell(Ok(Reply::Json(Value::Null)));
+        }
+        if let Some(why) = self.why_not(&what) {
+            return answer.tell(Err(why));
         }
         let (id, is_safe) = (self.last + 1, what.is_safe());
         let drafts = what.drafts().map(String::from);

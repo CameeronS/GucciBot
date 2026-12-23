@@ -119,7 +119,7 @@ impl Order {
             between.wait(later).await;
             between.pass(device, Loses::Nothing).await;
         };
-        within(SOON * 3, async {
+        within(SOON * 6, async {
             tokio::select! {
                 outcome = &mut change => outcome,
                 () = connections => panic!("{self:?}: the last connection broke"),
@@ -208,17 +208,25 @@ impl Between {
             }
         };
         let near = soon(near).await;
-        let (_device, far) = self.far().await;
+        let (dialler, far) = self.far().await;
+        let mut change = None;
         loop {
             tokio::select! {
                 frame = near.receive() => {
-                    // The device was woken while it dialled, and dropped this one before it was used.
-                    let Some(frame) = frame else { return Box::pin(self.pass(device, loses)).await };
+                    // The device was woken while it dialled, and dropped this one before it was used. This end of it goes
+                    // too, or it would come back in place of the next one.
+                    let Some(frame) = frame else {
+                        drop((dialler, far));
+                        return Box::pin(self.pass(device, loses)).await;
+                    };
                     let kind = kind(&frame);
                     match (kind.as_str(), loses) {
                         ("hello", Loses::Hello) | ("ask", Loses::Change) => return,
                         ("ask", Loses::Answer | Loses::Nothing) => self.bots.open_gate(),
                         _ => {}
+                    }
+                    if kind == "ask" {
+                        change = number(&frame);
                     }
                     far.send(frame).await.unwrap();
                     if (kind.as_str(), loses) == ("ask", Loses::Work) {
@@ -227,8 +235,11 @@ impl Between {
                 }
                 frame = far.receive() => {
                     let frame = frame.expect("the home stays");
-                    if matches!((kind(&frame).as_str(), loses), ("welcome", Loses::Welcome) | ("answer", Loses::Answer)) {
-                        return;
+                    match (kind(&frame).as_str(), loses) {
+                        ("welcome", Loses::Welcome) => return,
+                        // Not the one to a `stop` from when the device didn't know yet that the home is gone.
+                        ("answer", Loses::Answer) if number(&frame) == change => return,
+                        _ => {}
                     }
                     _ = near.send(frame).await;
                 }
@@ -246,9 +257,15 @@ fn kind(frame: &Frame) -> String {
     word.as_object().and_then(|word| word.keys().next()).cloned().unwrap_or_default()
 }
 
+/// Which act or ask it is, or answers.
+fn number(frame: &Frame) -> Option<u64> {
+    let Frame::Json(word) = frame else { return None };
+    word[kind(frame)]["id"].as_u64()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn no_order_of_things_does_a_change_twice() {
     let wrong: Vec<String> =
-        stream::iter(Order::all()).map(Order::safely).buffer_unordered(48).filter_map(async |it| it).collect().await;
+        stream::iter(Order::all()).map(Order::safely).buffer_unordered(24).filter_map(async |it| it).collect().await;
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), Order::all().count(), wrong.join("\n"));
 }

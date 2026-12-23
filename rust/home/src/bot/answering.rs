@@ -261,9 +261,17 @@ impl Here {
 
     fn send_draft(&self, steer: bool, asked: Option<AskId>) -> Option<Sent> {
         let (bot, can_submit, can_queue) = (self.current(), self.can_submit(), self.can_queue());
+        let is_new = self.asked_since(asked).is_some();
         let state = &mut *self.change();
         let own = &mut *self.change_own();
         if own.glance.is_some() || !own.draft.can_send() || !(can_submit || can_queue) {
+            return None;
+        }
+        // Nor may it wait in line, where nobody knows any more what it was an answer to.
+        if is_new {
+            let name = state.view.roster.get(&bot).map(|bot| bot.name.clone()).unwrap_or_default();
+            own.draft.problem =
+                Some(format!("{name} has asked something new meanwhile, so this wasn't sent. Answer that first."));
             return None;
         }
         let message = match self.typed(state, &bot, &own.draft.text, &own.draft.images, &own.contact) {
@@ -375,7 +383,7 @@ impl Here {
         if self.answer(&message) {
             return;
         }
-        if let Some(question) = self.asked_since(&message) {
+        if let Some(question) = self.asked_since(message.asked) {
             return self.ask_first(&bot, message, question);
         }
         let is_no = message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
@@ -1233,28 +1241,20 @@ impl Here {
         self.now().asked_of(&self.current()).filter(|ask| message.is_for(ask.id)).cloned()
     }
 
-    /// What the bot they talk to has asked since they sent or began to say this, which so can't be about it.
-    fn asked_since(&self, message: &Message) -> Option<(AskId, Vec<String>)> {
+    /// What the bot they talk to has asked since they sent or began to say something, which so can't be about it. `asked` is
+    /// what they had been asked by then.
+    fn asked_since(&self, asked: Option<AskId>) -> Option<(AskId, Vec<String>)> {
         let (state, bot) = (self.now(), self.current());
         let card = state.question_of(&bot).map(|asking| (asking.id, vec![asking.question.spoken()]));
         let ask = state.asked_of(&bot).map(|ask| (ask.id, self.question(&ask.what)));
         let open: Vec<_> = card.into_iter().chain(ask).collect();
-        let is_known = open.iter().any(|(id, _)| message.asked == Some(*id));
+        let is_known = open.iter().any(|(id, _)| asked == Some(*id));
         open.into_iter().next().filter(|_| !is_known)
     }
 
-    /// Leaves that open, and neither takes the user's words for an answer to it nor loses them. What they typed is theirs to
-    /// send again, and after what they said they hear the question.
+    /// Leaves that open, and neither takes what the user said for an answer to it nor loses it. They hear the question after
+    /// that. What they type stays in the draft instead, see [`send_draft`](Self::send_draft).
     fn ask_first(&self, bot: &str, message: Message, (id, mut question): (AskId, Vec<String>)) {
-        if !message.is_spoken() {
-            let name = self.now().view.roster.get(bot).map(|bot| bot.name.clone()).unwrap_or_default();
-            if let Some(draft) = self.change_own().draft_of(&message.drafted_for) {
-                draft.is_sending = false;
-                draft.problem =
-                    Some(format!("{name} has asked something new meanwhile, so this wasn't sent. Answer that first."));
-            }
-            return;
-        }
         {
             let state = &mut *self.change();
             let line = state.add_line(bot, Kind::User, &message.text, vec![]);

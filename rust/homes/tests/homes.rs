@@ -4,7 +4,7 @@ mod help;
 
 use std::time::Duration;
 
-use futures_util::FutureExt;
+use futures_util::{FutureExt, future::BoxFuture};
 use guccibot_homes::{
     link::{Listen, Platform},
     *,
@@ -504,6 +504,70 @@ async fn there_is_room_again_however_something_ends() {
         let all = soon(futures_util::future::join_all(all)).await;
         assert_eq!(all, [away.clone(), away.clone(), away.clone(), Err(TOO_MUCH.into())]);
     }
+}
+
+/// Asks a home that's out of reach for as much as a device may have open.
+async fn fill(device: &TestHomes, wire: &Wire) -> Vec<BoxFuture<'static, Outcome>> {
+    wire.turn(Mood::Broken);
+    device.until_out_of_reach().await;
+    let mut open = vec![];
+    let mut size = 16_000_000;
+    while size > 0 {
+        let mut waits = device.homes.command("save_secret", json!({"value": "a".repeat(size)}));
+        match waits.as_mut().now_or_never() {
+            None => open.push(waits),
+            Some(refused) => {
+                assert_eq!(refused, Err(TOO_MUCH.into()));
+                size /= 2;
+            }
+        }
+    }
+    open
+}
+
+/// It's about what this device has in memory, whichever home that's for.
+#[tokio::test]
+async fn another_home_gives_no_more_room() {
+    let ((one, wire, _), other) = (behind_a_wire().await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::joined("Test PC", &one).await;
+    let open = fill(&device, &wire).await;
+    device.join(&other).await;
+    other.bots.open_gate();
+    let save = || device.homes.command("save_secret", json!({"value": "a".repeat(100)}));
+    assert_eq!(soon(save()).await, Err(TOO_MUCH.into()));
+    device.done("forget_home", json!({"id": one.id()})).await;
+    assert!(soon(futures_util::future::join_all(open)).await.iter().all(Result::is_err));
+    assert_eq!(soon(save()).await, Ok(json!("done")));
+}
+
+/// Otherwise the home thinks that the user is still there, and marks nothing as new.
+#[tokio::test]
+async fn there_is_always_room_to_say_whether_the_user_looks() {
+    let ((one, wire, _), other) = (behind_a_wire().await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::joined("Test PC", &one).await;
+    let look = |looks: bool| json!({"do": "look", "looks": looks});
+    let open = fill(&device, &wire).await;
+    device.join(&other).await;
+    assert_eq!(device.act(look(false)).await, Ok(Value::Null));
+    eventually(|| other.bots.done().last() == Some(&look(false))).await;
+    device.done("forget_home", json!({"id": one.id()})).await;
+    soon(futures_util::future::join_all(open)).await;
+    // Nor does the home itself have to have room for it. It does so many things at once.
+    let _open: Vec<_> = (0..64).map(|_| device.homes.command("save_secret", json!({}))).collect();
+    other.bots.until_done("save_secret", 64).await;
+    assert_eq!(device.act(look(true)).await, Ok(Value::Null));
+    eventually(|| other.bots.done().last() == Some(&look(true))).await;
+}
+
+/// Such as one with another version, which it goes on with after an update.
+#[tokio::test]
+async fn whether_the_user_looks_never_fails() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let id = host.host.here().borrow().devices[0].id.clone();
+    host.host.remove(&id).unwrap();
+    device.until_standing("refused").await;
+    assert_eq!(device.act(json!({"do": "look", "looks": false})).await, Ok(Value::Null));
 }
 
 // MARK: Gaps

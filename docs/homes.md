@@ -41,8 +41,9 @@ This page is what the parts agree on. Change it in the same pull request as the 
   next. Typed words can answer what the bot asked when they were sent (`asked` in the view, in `submit` and in `steer`).
   Spoken words can answer what was last asked aloud on that device, or what it showed when the user began to talk.
 - Words that come when the bot has asked something the user didn't know of yet leave that open, whatever they say, and the
-  bot doesn't hear them. Typed ones stay in the draft, where `draft.problem` says why they weren't sent. After spoken ones
-  the device shows what the user said and says the question that's open.
+  bot doesn't hear them. Typed ones stay in the draft, where `draft.problem` says why they weren't sent. They don't wait in
+  the queue either while the bot is still at it. After spoken ones the device shows what the user said and says the question
+  that's open.
 - A bot's news is seen once any device shows its chat while the user looks at it.
 - A reply is only spoken on the device it was asked from. Once its user went on to another bot, it's only shown, also when
   someone else is in a call with the bot that replies. Whoever answers a bot's card has asked for what comes of it. News is
@@ -229,10 +230,11 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
   longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
 - **Only so much waits**, on both sides, however slow the link is or whatever the other side does:
-  - A device has up to 48 MB of acts, asks and files open. They're counted before they wait for anything, and what doesn't
-    fit any more fails at once with "That's too much at once. Wait a moment and try again.". There's room again as soon as
-    something is answered, given up or forgotten. The home counts the same for itself, and does up to 64 things for a device
-    at once. An act counts until the bots have done it.
+  - A device has up to 48 MB of acts, asks and files open, for all of its homes together. They're counted before they wait
+    for anything, and what doesn't fit any more fails at once with "That's too much at once. Wait a moment and try again.".
+    There's room again as soon as something is answered, given up or forgotten. The home counts the same for itself, and
+    does up to 64 things for a device at once. An act counts until the bots have done it. `look` counts for nothing on both
+    sides, so the home always hears whether the user still looks.
   - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
     place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
   - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The
@@ -268,7 +270,9 @@ of this can happen.
 | Acts to talk, such as `startCall` | Fails at once, and the microphone stays closed | They have no answer from the home. The call or recording ends on both sides |
 
 Nothing is lost silently, as each has an answer or a problem. Messages that wait longer than 10 seconds are the page's to
-keep: it sends them once it's `connected`.
+keep: it sends them once it's `connected`. Their pictures are only at the home, and gone when it started again. The page then
+sends nothing, keeps the words in the field, also those of a message that wasn't waiting, and says that the pictures have to be
+attached again.
 
 #### What a joined device can't do
 
