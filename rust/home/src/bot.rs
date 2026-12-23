@@ -17,7 +17,6 @@ mod icon;
 mod listening;
 #[cfg(feature = "direct")]
 mod mail;
-mod mouth;
 mod news;
 #[cfg(feature = "direct")]
 mod notion;
@@ -46,7 +45,7 @@ pub use skills::Connections;
 use std::{
     cell::{Ref, RefCell, RefMut},
     collections::{BTreeMap, HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
@@ -93,7 +92,6 @@ use self::{
     answering::Asked,
     bots::tidy,
     chat::{Chat, Turn},
-    mouth::Mouth,
     ordering::Undelivered,
     phase::{Doing, Start, Work},
     seats::{Here, Sitting},
@@ -105,6 +103,8 @@ pub use self::{
     shortcut::joined,
 };
 use crate::{
+    elsewhere,
+    speech::mouth::{self, Mouth},
     view::{Act, Alerts, AppIcon, Attention, Line, Model, Phase, Picture, Shared, View},
     voice::Progress,
 };
@@ -779,11 +779,6 @@ struct Bots {
 
 fn not_running() -> Error {
     Error::new(format!("T3 Code isn't running on this {COMPUTER}. Open it and try again."))
-}
-
-/// Runs heavy work without holding up anything else.
-async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| resume_unwind(stopped.into_panic()))
 }
 
 impl Bots {

@@ -16,7 +16,6 @@ use tokio::task::AbortHandle;
 
 use super::{
     Bots, Change, Chat, Doing, Work,
-    listening::Microphone,
     mouth::Mouth,
     phase::seen,
     senses::{NOTHING_HERE, Senses},
@@ -24,6 +23,7 @@ use super::{
     shortcut,
 };
 use crate::{
+    speech::microphone::Microphone,
     view::{Activity, Draft, Glance, Phase, View},
     voice::Ears,
 };
