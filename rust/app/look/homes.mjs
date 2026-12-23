@@ -18,10 +18,21 @@ const server = { id: "server", name: "my-vm", kind: "linux", standing: { is: "co
 const phone = { id: "phone", name: "Cameron’s iPhone", platform: "ios", isOn: true, lastSeen: minutes(0) };
 const tablet = { id: "tablet", name: "Old tablet", platform: "android", isOn: false, lastSeen: "2026-01-04T18:20:00Z" };
 
+const inAccount = {
+  is: "in", email: "cameron@example.com", asked: null,
+  homes: [{ id: "studio", name: "Cameron’s MacBook", kind: "mac", isOn: true }, { id: "server", name: "my-vm", kind: "linux", isOn: false }],
+  devices: [{ id: "a1", name: "Cameron’s PC", platform: "windows", isThis: true, lastSeen: minutes(0) }, { id: "a2", name: "Cameron’s iPhone", platform: "ios", isThis: false, lastSeen: "2026-01-04T18:20:00Z" }],
+};
+
 /** `alone` knows no other computer. With `devices` a phone and a tablet joined this one, and it knows two homes. In
- * `elsewhere` the bots live on the MacBook. A `phone` has no bots of its own, and hasn't joined a home yet. */
-export function seedHomes(how = "alone") {
-  const here = { name: "Cameron’s PC", isShared: false, problem: null, invite: null, devices: [] };
+ * `elsewhere` the bots live on the MacBook. A `phone` has no bots of its own, and hasn't joined a home yet.
+ * `account` is "out" where signing in is there, and "in" for who did, with the two homes in it or none for "empty". */
+export function seedHomes(how = "alone", account = null) {
+  return { ...seed(how), asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
+}
+
+function seed(how) {
+  const here = { id: "pc", name: "Cameron’s PC", isShared: false, problem: null, invite: null, devices: [] };
   if (how === "phone") return { current: null, list: [], here: null, joining: null };
   if (how === "alone") return { current: "this", list: [], here, joining: null };
   return structuredClone({ current: how === "elsewhere" ? "studio" : "this", list: [studio, server],
@@ -32,7 +43,7 @@ export function seedHomes(how = "alone") {
  * told once the home in use is another one that answered, or `null` while it hasn't. Joining takes `wait` milliseconds, and
  * `state.next` says how the next try ends, as in plugins.mjs. */
 export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) {
-  const { homes } = state, timers = {};
+  const { homes } = state, timers = {}, known = [studio, server];
   let codes = 0;
   const later = (key, work, time = wait) => {
     clearTimeout(timers[key]);
@@ -41,6 +52,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
   const find = (id) => homes.list.find((it) => it.id === id);
   const use = (id) => {
     clearTimeout(timers.use);
+    if (homes.account?.asked) homes.account.asked = null;
     homes.current = id;
     if (!find(id)) return moved(id);
     moved(null);
@@ -64,7 +76,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       if (how === "hold") return;
       later("join", () => {
         if (how) return homes.joining = { is: "failed", why: how === "fail" ? "No computer answered. Check that it’s on and shows its code." : "That code is wrong or ran out. Get a new one there." };
-        const joined = code.startsWith("R8TW") ? server : studio;
+        const joined = known.find(({ id }) => id === homes.account?.asked?.home) ?? (code.startsWith("R8TW") ? server : studio);
         if (!find(joined.id)) homes.list.push(structuredClone(joined));
         homes.joining = { is: "joined", id: joined.id };
       });
@@ -80,6 +92,32 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       homes.here.isShared = on;
       if (!on) homes.here.invite = null;
     },
+    // Every code from a mail is 123456 here.
+    send_code({ email }) {
+      if (!/^\S+@\S+\.\S+$/.test(email)) throw "That's not an email address.";
+      homes.account = { is: "code", email, until: minutes(10) };
+    },
+    enter_code({ code }) {
+      if (code !== "123456") throw "That code is wrong. Check it and try again.";
+      homes.account = { ...structuredClone(inAccount), email: homes.account.email };
+    },
+    cancel_sign_in() { homes.account = { is: "out" }; },
+    sign_out() { homes.account = { is: "out" }; },
+    delete_account() { homes.account = { is: "out" }; },
+    end_sign_in({ id }) { homes.account.devices = homes.account.devices.filter((it) => it.id !== id); },
+    add_home({ id }) {
+      const { name, kind } = homes.list.find((it) => it.id === id) ?? { name: homes.here.name, kind: "windows" };
+      homes.account.homes.push({ id, name, kind, isOn: true });
+    },
+    drop_home({ id }) { homes.account.homes = homes.account.homes.filter((it) => it.id !== id); },
+    ask_home({ id }) {
+      const how = [state.next, state.next = null][0], { isOn } = homes.account.homes.find((it) => it.id === id);
+      homes.account.asked = { home: id, is: "waiting", isOn };
+      if (isOn && how !== "hold") later("ask", () => { if (homes.account.asked) homes.account.asked.is = how ? "declined" : "shown"; });
+    },
+    cancel_ask() { homes.account.asked = null; },
+    turn_down({ id }) { homes.asks = homes.asks.filter((it) => it.id !== id); },
+    block_ask({ id }) { homes.asks = homes.asks.filter((it) => it.id !== id); },
   };
   return {
     /** Runs a command as the app does, and tells of what it changed. */
@@ -93,6 +131,13 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     stand(standing) {
       find(homes.current).standing = standing;
       changed();
+    },
+    /** A device in the account asks to join. Its code comes a moment later. */
+    knock() {
+      const ask = { id: "ask", home: homes.current, name: "Cameron’s new iPhone", platform: "ios", at: minutes(0), code: null, until: null };
+      homes.asks.push(ask);
+      changed();
+      later("knock", () => Object.assign(ask, { code: "R8TW-3HNC", until: minutes(5) }));
     },
     /** Another device used the code. */
     arrive() {

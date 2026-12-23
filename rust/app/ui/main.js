@@ -8,6 +8,7 @@ import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait, useTint } from "./face.js";
 import { FirstStart, isFirstStart, NoHome } from "./first-start.js";
 import { ChatHistory } from "./history.js";
+import { Asks } from "./account.js";
 import { AwayLine, HomeButton, useAway } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
@@ -119,7 +120,7 @@ function Main({ view: latest, open }) {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
       { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,environments,computers,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
-      homes && { id: "devices", label: "Devices", icon: "smartphone", keywords: "homes,computer,phone,server,join,add a device,code,qr,connect", run: showDevices },
+      homes && { id: "devices", label: "Devices", icon: "smartphone", keywords: "homes,computer,phone,server,join,add a device,code,qr,connect,account,sign in,email", run: showDevices },
       { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
     ].filter(Boolean);
@@ -219,6 +220,7 @@ function Main({ view: latest, open }) {
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />
+          ${homes && html`<${Asks} homes=${homes} />`}
           ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}

@@ -32,4 +32,24 @@ pub enum Error {
     TooBig,
     #[error("Couldn't save the list of devices: {0}")]
     NotSaved(String),
+    /// The relay has no way to send mail, or is an older one.
+    #[error("Signing in isn't available.")]
+    NoSignIn,
+    #[error("That's not an email address.")]
+    NotAnEmail,
+    #[error("The mail couldn't be sent. Try again later.")]
+    NotMailed,
+    #[error("Too many codes were sent. Try again later.")]
+    TooManyCodes,
+    #[error("That computer was asked too often. Try again in an hour.")]
+    TooManyAsks,
+    /// Someone ended this sign-in, or the account is gone.
+    #[error("You're signed out here. Sign in again.")]
+    SignedOut,
+    #[error("That computer isn't in your account anymore.")]
+    NoSuchHome,
+    #[error("Your account is full. Take a computer off it first.")]
+    TooManyHomes,
+    #[error("Couldn't reach your account. Check your internet connection.")]
+    AccountUnreachable,
 }

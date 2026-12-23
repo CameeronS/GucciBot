@@ -1,4 +1,5 @@
 //! The real relay, run on this computer by Cloudflare's runtime.
+#![allow(dead_code, reason = "each test file uses a part of it")]
 
 use std::{
     path::PathBuf,
@@ -8,6 +9,7 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 use guccibot_link::Relay;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
@@ -30,10 +32,15 @@ pub struct Worker {
 
 impl Worker {
     pub async fn start() -> Self {
+        Self::start_with(json!({})).await
+    }
+
+    /// With variables for the Worker, as `relay/test/serve.mjs` takes them.
+    pub async fn start_with(vars: Value) -> Self {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../relay");
         assert!(folder.join("node_modules/wrangler").exists(), "These tests run the real relay. First: cd relay && npm ci");
         let mut node = Command::new("node");
-        node.arg("test/serve.mjs").current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped());
+        node.args(["test/serve.mjs", &vars.to_string()]).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut node = node.spawn().expect("Node.js is installed");
         let mut lines = BufReader::new(node.stdout.take().unwrap()).lines();
         let address = super::within(super::SOON * 3, lines.next_line()).await.unwrap().expect("the relay starts");
