@@ -84,6 +84,7 @@ async fn a_call_is_only_on_the_device_that_started_it() {
     phone.act(Act::HangUp);
     phone.see("the end", |view| !view.is_hands_free).await;
     assert!(world.now().await.is_hands_free);
+    world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
     world.act(Act::ToggleMute);
     world.until("the microphone", || world.pretend.microphone() == Some(true)).await;
     world.tell("Are you still there?").await;
