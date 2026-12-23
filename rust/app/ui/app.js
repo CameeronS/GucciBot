@@ -194,17 +194,18 @@ export function useHomes() {
 export const otherHome = (homes) => homes?.list.find(({ id }) => id === homes.current);
 /** What to call the computer the bots live on. */
 export const usePlace = () => otherHome(useHomes())?.name ?? "this computer";
-export const inviteDevice = async () => {
-  if (!homes.now.here.isShared) await ask("share_here", { on: true });
-  return ask("invite_device");
+/** For this computer, or for the `home` with this id. */
+export const inviteDevice = async (home) => {
+  if (!home && !homes.now.here.isShared) await ask("share_here", { on: true });
+  return ask("invite_device", home && { home });
 };
-export const cancelInvite = () => ask("cancel_invite");
+export const cancelInvite = async (home) => ask("cancel_invite", home && { home });
 export const joinHome = async (code) => ask("join_home", { code });
 /** `this` is this computer. */
 export const switchHome = async (id) => ask("use_home", { id });
 export const forgetHome = async (id) => ask("forget_home", { id });
 export const renameHere = async (name) => ask("rename_here", { name });
-export const removeDevice = async (id) => ask("remove_device", { id });
+export const removeDevice = async (id, home) => ask("remove_device", { id, ...(home && { home }) });
 export const shareHere = async (on) => ask("share_here", { on });
 /** The account. Its server never gets a code to join with. */
 export const sendCode = async (email) => ask("send_code", { email });

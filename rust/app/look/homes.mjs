@@ -13,10 +13,11 @@ const picture = () => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><path fill-rule="evenodd" d="${eye(0, 0)}${eye(18, 0)}${eye(0, 18)}${dots}"/></svg>`;
 };
 
-const studio = { id: "studio", name: "Cameron’s MacBook", kind: "mac", standing: { is: "connected", route: "local" } };
-const server = { id: "server", name: "my-vm", kind: "linux", standing: { is: "connected", route: "relay" } };
+const pc = { id: "this-pc", name: "Cameron’s PC", platform: "windows", isOn: true, lastSeen: minutes(0) };
 const phone = { id: "phone", name: "Cameron’s iPhone", platform: "ios", isOn: true, lastSeen: minutes(0) };
 const tablet = { id: "tablet", name: "Old tablet", platform: "android", isOn: false, lastSeen: "2026-01-04T18:20:00Z" };
+const studio = { id: "studio", name: "Cameron’s MacBook", kind: "mac", standing: { is: "connected", route: "local" }, invite: null, devices: [pc, phone] };
+const server = { id: "server", name: "my-vm", kind: "linux", standing: { is: "connected", route: "relay" }, invite: null, devices: [pc] };
 
 const inAccount = {
   is: "in", email: "cameron@example.com", asked: null,
@@ -50,6 +51,13 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     timers[key] = setTimeout(() => { work(); changed(); }, time);
   };
   const find = (id) => homes.list.find((it) => it.id === id);
+  /** A home only tells of its code and devices while it's connected. */
+  const stand = (home, standing) => {
+    const { devices } = known.find(({ id }) => id === home.id);
+    Object.assign(home, { standing }, standing.is !== "connected" ? { invite: null, devices: null } : !home.devices && { devices: structuredClone(devices) });
+  };
+  /** This computer, or the home it's about. */
+  const at = (home) => home && home !== "this" ? find(home) : homes.here ?? find(homes.current);
   const use = (id) => {
     clearTimeout(timers.use);
     if (homes.account?.asked) homes.account.asked = null;
@@ -57,19 +65,19 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     if (!find(id)) return moved(id);
     moved(null);
     const { standing } = find(id);
-    find(id).standing = { is: "connecting" };
+    stand(find(id), { is: "connecting" });
     later("use", () => {
-      find(id).standing = ["offline", "refused"].includes(standing.is) ? standing : { is: "connected", route: standing.route ?? "local" };
+      stand(find(id), ["offline", "refused"].includes(standing.is) ? standing : { is: "connected", route: standing.route ?? "local" });
       if (find(id).standing.is === "connected") moved(id);
     });
   };
   const commands = {
     homes: () => homes,
-    invite_device() {
-      if (!homes.here.isShared) throw "Other devices can’t join this computer yet.";
-      homes.here.invite = { code: ["7KQ4-M2XP", "R8TW-3HNC"][codes++ % 2], qr: picture(), until: minutes(5) };
+    invite_device({ home }) {
+      if (at(home) === homes.here && !homes.here.isShared) throw "Other devices can’t join this computer yet. Turn that on first.";
+      at(home).invite = { code: ["7KQ4-M2XP", "R8TW-3HNC"][codes++ % 2], qr: picture(), until: minutes(5) };
     },
-    cancel_invite() { homes.here.invite = null; },
+    cancel_invite({ home }) { at(home).invite = null; },
     join_home({ code }) {
       const how = [state.next, state.next = null][0];
       Object.assign(homes, { joining: { is: "asking" }, offered: null });
@@ -87,7 +95,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       if (homes.current === id) use(homes.here ? "this" : null);
     },
     rename_here({ name }) { homes.here.name = name; },
-    remove_device({ id }) { homes.here.devices = homes.here.devices.filter((it) => it.id !== id); },
+    remove_device({ id, home }) { at(home).devices = at(home).devices.filter((it) => it.id !== id); },
     share_here({ on }) {
       homes.here.isShared = on;
       if (!on) homes.here.invite = null;
@@ -129,7 +137,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     }])),
     /** The home in use gets out of reach, or comes back. */
     stand(standing) {
-      find(homes.current).standing = standing;
+      stand(find(homes.current), standing);
       changed();
     },
     /** Something outside GucciBot opens a link to join with. */
@@ -144,10 +152,11 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       changed();
       later("knock", () => Object.assign(ask, { code: "R8TW-3HNC", until: minutes(5) }));
     },
-    /** Another device used the code. */
+    /** Another device used the code that shows. */
     arrive() {
-      homes.here.invite = null;
-      homes.here.devices.push({ id: "ipad", name: "Kitchen iPad", platform: "ios", isOn: true, lastSeen: minutes(0) });
+      const home = [homes.here, ...homes.list].find((it) => it?.invite);
+      home.invite = null;
+      home.devices.push({ id: "ipad", name: "Kitchen iPad", platform: "ios", isOn: true, lastSeen: minutes(0) });
       changed();
     },
   };

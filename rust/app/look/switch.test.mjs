@@ -62,7 +62,7 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, standing }) {
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isPhone, standing }) {
   const heard = {}, calls = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = homes === "phone";
@@ -78,8 +78,9 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
+    if (isPhone) state.homes.here = null;
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
-    if (standing) state.homes.list.find(({ id }) => id === state.homes.current).standing = standing;
+    if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
     const others = devices.standInHomes(state, { wait: 200, changed: () => tell("homes", state.homes), moved(id) {
       isWaiting = id === null;
@@ -1806,6 +1807,24 @@ test("removing a device and forgetting a home ask first, and say what it means",
   assert.doesNotMatch(it.forgotten.text, /my-vm/);
   assert.deepEqual(asked(it), [["remove_device", { id: "phone" }], ["forget_home", { id: "server" }]]);
   assert.notEqual(it.focus, "nowhere");
+});
+
+test("a device that uses another home adds and removes the devices of that home, apart from this computer's", { skip }, async () => {
+  const it = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { read: "code" }, { arrive: true }, { see: "was added" }, { read: "added" }, "Remove Kitchen iPad", { read: "remove" }, "Remove", { read: "removed" },
+    "Add a device", { see: "Good for" }, "Cancel", { standing: away }, { read: "away" }], { page: "devices", homes: "elsewhere", width: 400 });
+  assert.match(it.all.text, /Devices that joined Cameron’s MacBook Cameron’s PC .*Cameron’s iPhone .*to use the bots on Cameron’s MacBook.*This computer Name on.*Devices that joined this computer No other device yet/);
+  assert.match(it.code.text, /7KQ4 M2XP Good for/);
+  assert.match(it.added.text, /Kitchen iPad was added\..*Devices that joined this computer No other device yet/);
+  assert.match(it.remove.text, /can’t see or use the bots on Cameron’s MacBook any more/);
+  assert.doesNotMatch(it.removed.text, /Kitchen iPad iPhone/);
+  assert.match(it.away.text, /Devices that joined Cameron’s MacBook They show here, and you can add one, once Cameron’s MacBook can be reached\./);
+  assert.deepEqual(asked(it), [["invite_device", { home: "studio" }], ["remove_device", { id: "ipad", home: "studio" }], ["invite_device", { home: "studio" }], ["cancel_invite", { home: "studio" }]]);
+
+  const phone = await visit([{ read: "all" }, "Add a device", { see: "Good for" }, { fingers: "code" }], { page: "devices", homes: "elsewhere", isPhone: true, width: 390 });
+  assert.doesNotMatch(phone.all.text, /this computer/i, "a phone has no bots of its own");
+  assert.deepEqual(phone.code, { width: 390, small: [] });
+  assert.deepEqual(asked(phone), [["invite_device", { home: "studio" }]]);
+  await visit([{ see: "Computer-in" }, "Add a device", { see: "Good for" }], { page: "devices", homes: "elsewhere", longNames: true, width: 400 });
 });
 
 test("switching homes shows who it waits for, then that home's bots, and Settings says which computer it means", { skip }, async () => {

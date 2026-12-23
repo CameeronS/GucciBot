@@ -134,6 +134,13 @@ const SCENARIOS = {
     height: 760,
     open: "devices",
   },
+  "home-devices": {
+    description: "The Devices page of a computer that uses the bots on Cameron’s MacBook: the devices of that home, and its own.",
+    page: "main",
+    width: 1040,
+    height: 760,
+    open: "devices",
+  },
   elsewhere: {
     description: "The bots live on Cameron’s MacBook, which is connected. `home --is offline` takes it away.",
     page: "main",
@@ -229,7 +236,7 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   close    The user closes the choice of a file (Gmail only)
   work     Forget what was chosen before`,
   home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive|knock|offer> [--why <text>] [--fix <join|updateHere|updateHome>] [--link <guccibot://join/…>]
-Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
+Changes what the app says about the home in use. \`arrive\` has another device use the code that shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -468,7 +475,7 @@ function createInitialState(seedPath, scenario, runnerOverride) {
     linksByBot: {},
     notion: plugins.notion,
     elevenlabs: plugins.elevenlabs,
-    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
+    homes: seedHomes({ devices: "devices", elsewhere: "elsewhere", "home-devices": "elsewhere", away: "elsewhere", phone: "elsewhere", "phone-start": "phone" }[scenario], { "account-start": "out", account: "in" }[scenario]),
     // What each home shows, and whether the one in use has shown anything yet.
     views: { full },
     isWaiting: scenario === "phone-start",
@@ -880,7 +887,7 @@ async function runDaemon(flags) {
   const state = createInitialState(seedPath, scenario, runnerOverride);
   if (scenario === "offered") state.homes.offered = offeredLink;
   if (scenario === "phone") state.homes.here = null;
-  if (scenario === "away") state.homes.list[0].standing = { is: "offline", since: new Date(Date.now() - 600_000).toISOString() };
+  if (scenario === "away") Object.assign(state.homes.list[0], { standing: { is: "offline", since: new Date(Date.now() - 600_000).toISOString() }, invite: null, devices: null });
   // Only a phone has a home from the start whose view isn't the seed's own.
   if (state.homes.current !== "this") state.views.at = state.homes.current;
   const persist = () => writeFileSync(statePath, JSON.stringify(state, null, 2));

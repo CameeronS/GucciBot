@@ -151,7 +151,7 @@ export const DevicesEntry = ({ homes, onOpen }) => {
 };
 
 export function DevicesPage({ homes, onBack, onClose }) {
-  const heading = useRef(), { here } = homes;
+  const heading = useRef(), { here } = homes, home = otherHome(homes);
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
   return html`
     <${Asks} homes=${homes} />
@@ -162,7 +162,8 @@ export function DevicesPage({ homes, onBack, onClose }) {
       <p class="plugins-lead">Your bots and chats live on one computer, their home. All your other devices show the same ones, live.</p>
     </div>
     <div class="scroll"><div class="preferences-page"><div class="settings-column">
-      ${here && html`<${Here} here=${here} /><${Joined} here=${here} />`}
+      ${home && html`<${Joined} key=${home.id} at=${home} home=${home.id} place=${home.name} />`}
+      ${here && html`<${Here} here=${here} /><${Joined} key="here" at=${here} place="this computer" />`}
       ${(here || homes.list.length > 0) && html`<${Homes} homes=${homes} />`}
       <${Part} icon="link" title=${homes.list.length || here ? "Join another home" : "Join a home"}>
         <p class="row about">On the computer your bots live on, open Settings → Devices, choose Add a device and enter its code here.</p>
@@ -193,8 +194,14 @@ function Here({ here }) {
   </${Part}>`;
 }
 
-/** The devices that may use this computer's bots, and how to add one. */
-function Joined({ here: { invite, devices } }) {
+/** The devices that may use the bots of this computer, or of the `home` with this id, and how to add one. `place` is what
+ * to call it. */
+const Joined = ({ at, home, place }) => html`<${Part} icon="smartphone" title=${`Devices that joined ${place}`}>
+  ${at.devices ? html`<${DeviceList} at=${at} home=${home} place=${place} />`
+    : html`<p class="row about" role="status">They show here, and you can add one, once ${place} can be reached.</p>`}
+</${Part}>`;
+
+function DeviceList({ at: { invite, devices }, home, place }) {
   const [trouble, ask] = useAsk(), [leaving, setLeaving] = useState(null), [news, setNews] = useState("");
   // What came of the last code, once it's gone.
   const last = useRef(null);
@@ -211,21 +218,19 @@ function Joined({ here: { invite, devices } }) {
   }, [invite, devices]);
   const cancel = () => {
     last.current.isCancelled = true;
-    ask(cancelInvite());
+    ask(cancelInvite(home));
   };
-  return html`<${Part} icon="smartphone" title="Devices that joined">
-    ${devices.map((it) => html`<${Machine} key=${it.id} name=${it.name} icon=${kindOf(it.platform)[1]} isOn=${it.isOn}
+  return html`${devices.map((it) => html`<${Machine} key=${it.id} name=${it.name} icon=${kindOf(it.platform)[1]} isOn=${it.isOn}
         about=${`${kindOf(it.platform)[0]} · ${it.isOn ? "On now" : `Last seen${when(it.lastSeen, "at", "on") || " a while ago"}`}`}>
       <button class="push" aria-label=${`Remove ${it.name}`} onClick=${() => setLeaving(it)}>Remove</button>
     </${Machine}>`)}
     ${invite ? html`<${Invite} key=${invite.code} invite=${invite} onCancel=${cancel} />` : html`<div class="row add-device">
-      <span>${devices.length ? "Add another one" : "No other device yet"}<small>Your phone or another computer, with a code that works for 5 minutes.</small></span>
-      <button class="push default" onClick=${() => ask(inviteDevice())}>Add a device</button></div>`}
+      <span>${devices.length ? "Add another one" : "No other device yet"}<small>Your phone or another computer${home && html`, to use the bots on <b><${Shown} text=${place} /></b>`}. The code works for 5 minutes.</small></span>
+      <button class="push default" onClick=${() => ask(inviteDevice(home))}>Add a device</button></div>`}
     <div class="device-news" role="status">${news && html`<p>${news.endsWith("added.") && html`<${Icon} name="check" size=${12} line=${2.2} />`}<${Shown} text=${news} /></p>`}</div>
     <${Trouble} text=${trouble} />
-    ${leaving && html`<${Confirm} title=${`Remove ${leaving.name}?`} label="Remove" onYes=${() => ask(removeDevice(leaving.id))} onClose=${() => setLeaving(null)}
-      stops="It can’t see or use the bots on this computer any more." stays="Your bots and chats stay. To let it in again, add it with a new code." />`}
-  </${Part}>`;
+    ${leaving && html`<${Confirm} title=${`Remove ${leaving.name}?`} label="Remove" onYes=${() => ask(removeDevice(leaving.id, home))} onClose=${() => setLeaving(null)}
+      stops=${`It can’t see or use the bots on ${place} any more.`} stays="Your bots and chats stay. To let it in again, add it with a new code." />`}`;
 }
 
 /** A code to type elsewhere, in two groups, and spelled out for screen readers. */
