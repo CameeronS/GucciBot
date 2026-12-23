@@ -121,6 +121,12 @@ const SCENARIOS = {
     height: 760,
     open: "devices",
   },
+  offered: {
+    description: "The chat, and then a website opens a link to join a home with. It fills in the code on the Devices page.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
   devices: {
     description: "The Devices page: a phone and a tablet joined this computer, and it knows two homes.",
     page: "main",
@@ -154,6 +160,9 @@ const SCENARIOS = {
   },
 };
 
+/** As a home makes one: the code, and its address on the network. */
+const offeredLink = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+
 const HELP = {
   _root: `control-guccibot.mjs — Drive and verify GucciBot's real Preact UI via headless Chromium + CDP.
 
@@ -176,7 +185,7 @@ Subcommands:
   state           Print/save persisted backend state and recorded IPC actions (--out optional)
   act             Dispatch a raw Act JSON payload (works in both Chromium and --native modes)
   next            Choose how the next sign-in or link ends (fail, refuse, hold, close or work)
-  home            Say how the home in use can be reached (connected, connecting, offline, refused), \`arrive\` or \`knock\`
+  home            Say how the home in use can be reached (connected, connecting, offline, refused), \`arrive\`, \`knock\` or \`offer\`
   scenarios       List built-in named verification scenarios in JSON
   cleanup         Stop only this run's PIDs and remove its disposable run dir (supports --dry-run)
 
@@ -219,8 +228,8 @@ Chooses how the next sign-in, link, send or add ends, once. Without it they work
   hold     It keeps waiting until it's cancelled in the UI
   close    The user closes the choice of a file (Gmail only)
   work     Forget what was chosen before`,
-  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive|knock> [--why <text>] [--fix <join|updateHere|updateHome>]
-Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows. \`knock\` has one ask to join.`,
+  home: `Usage: control-guccibot.mjs home --run-id <id> --is <connected|connecting|offline|refused|arrive|knock|offer> [--why <text>] [--fix <join|updateHere|updateHome>] [--link <guccibot://join/…>]
+Changes what the app says about the home in use. \`arrive\` has another device use the code that this computer shows. \`knock\` has one ask to join. \`offer\` has a website open a link to join with.`,
   scenarios: `Usage: control-guccibot.mjs scenarios
 Prints available built-in --scenario names and descriptions as JSON.`,
   cleanup: `Usage: control-guccibot.mjs cleanup --run-id <id> [--dry-run]
@@ -869,6 +878,7 @@ async function runDaemon(flags) {
 
   mkdirSync(profileDir, { recursive: true });
   const state = createInitialState(seedPath, scenario, runnerOverride);
+  if (scenario === "offered") state.homes.offered = offeredLink;
   if (scenario === "phone") state.homes.here = null;
   if (scenario === "away") state.homes.list[0].standing = { is: "offline", since: new Date(Date.now() - 600_000).toISOString() };
   // Only a phone has a home from the start whose view isn't the seed's own.
@@ -925,13 +935,14 @@ async function runDaemon(flags) {
       return res.end();
     }
     if (url.pathname === "/__home" && req.method === "POST") {
-      const { is, why, fix } = Object.fromEntries(url.searchParams);
-      if (!["arrive", "knock"].includes(is) && (!state.homes.current || state.homes.current === "this")) {
+      const { is, why, fix, link } = Object.fromEntries(url.searchParams);
+      if (!["arrive", "knock", "offer"].includes(is) && (!state.homes.current || state.homes.current === "this")) {
         res.writeHead(400);
         return res.end();
       }
       if (is === "arrive") homes.arrive();
       else if (is === "knock") homes.knock();
+      else if (is === "offer") homes.offer(link || offeredLink);
       else homes.stand({ is, ...(is === "connected" && { route: "local" }), ...(is === "offline" && { since: new Date().toISOString() }), ...(why && { why }), ...(fix && { fix }) });
       return res.end();
     }
@@ -1923,9 +1934,9 @@ async function cmdAct(flags) {
 }
 
 async function cmdHome(flags) {
-  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive", "knock"];
+  const session = loadSession(flags["run-id"]), known = ["connected", "connecting", "offline", "refused", "arrive", "knock", "offer"];
   if (!known.includes(flags.is)) throw new Error(`--is has to be one of: ${known.join(", ")}.`);
-  const asked = new URLSearchParams(Object.entries(flags).filter(([name]) => ["is", "why", "fix"].includes(name)));
+  const asked = new URLSearchParams(Object.entries(flags).filter(([name]) => ["is", "why", "fix", "link"].includes(name)));
   const res = await fetch(`http://127.0.0.1:${session.httpPort}/__home?${asked}`, { method: "POST" });
   if (!res.ok) throw new Error("The bots live on this computer, so it can't get out of reach. Next step: launch with `--scenario elsewhere`.");
   console.log(JSON.stringify({ ok: true, action: "home", is: flags.is }));

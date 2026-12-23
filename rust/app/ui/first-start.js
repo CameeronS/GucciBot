@@ -3,7 +3,7 @@ import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { AccountHomes, Asks, sentWords, SignIn } from "./account.js";
 import { otherHome, signOut, switchHome, useHomes } from "./app.js";
 import { Portrait } from "./face.js";
-import { AwayFix, awayWords, DevicesPage, JoinHome, useAway } from "./homes.js";
+import { AwayFix, awayWords, DevicesPage, JoinHome, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Shown, Turning, WindowButtons } from "./parts.js";
 import { Command } from "./plugin-parts.js";
@@ -38,12 +38,13 @@ function Step({ title, about, bot, onBack, focuses = true, children }) {
 const Back = ({ onClick }) => html`<button type="button" class="step-back" onClick=${onClick}><${Icon} name="chevron" size=${11} />Back</button>`;
 
 /** The choice when there's nothing yet, and after "this computer" the provider as always. */
-export function FirstStart({ view, homes }) {
+export function FirstStart({ view, homes, isCovered }) {
   const [place, pick] = useState(isSigning(homes) ? "account" : null), [isBack, setIsBack] = useState(false);
   const back = () => {
     pick(null);
     setIsBack(true);
   };
+  useOffered(isCovered ? null : homes, () => pick("join"));
   if (place === "here") return html`<${ChooseProvider} providers=${view.agents.providers} before=${html`<${Back} onClick=${back} />`} />`;
   if (place === "account" && homes.account) return html`<${AccountStep} homes=${homes} onBack=${back} />`;
   if (place === "join") return html`<${JoinStep} key="join" homes=${homes} onBack=${back} />`;
@@ -83,7 +84,7 @@ function AccountStep({ homes, onBack }) {
   </${Step}>`;
 }
 
-const JoinStep = ({ homes, onBack, children }) => html`<${Step} title="Connect to your bots" focuses=${false} onBack=${onBack}
+const JoinStep = ({ homes, onBack, children }) => html`<${Step} title="Connect to your bots" focuses=${!!homes.offered} onBack=${onBack}
     about=${html`On the computer they live on, open <b>Settings → Devices</b> in GucciBot and choose <b>Add a device</b>. It shows a code to enter here.`}>
   <${JoinHome} homes=${homes} label="Connect" autofocus />
   ${children}
@@ -94,6 +95,7 @@ export function NoHome() {
   const homes = useHomes(), away = useAway(homes), [isManaging, setManaging] = useState(false), [wantsAccount, setWantsAccount] = useState(null);
   const home = otherHome(homes), words = home && awayWords(away?.isShown ? away : { ...home, standing: { is: "connecting" } });
   const isRefused = away?.standing.is === "refused", devices = () => setManaging(true);
+  useOffered(homes, () => home ? devices() : setWantsAccount(false));
   return html`<div class="window">
     <header data-tauri-drag-region><div class="creation-title" data-tauri-drag-region>GucciBot</div><div class="call" data-tauri-drag-region /><${WindowButtons} /></header>
     <main>

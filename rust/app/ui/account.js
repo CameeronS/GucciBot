@@ -44,7 +44,7 @@ function Asked({ homes, name, onAgain }) {
     : isOn ? html`Asking <b>${name}</b> for a code…` : html`<b>${name}</b> can’t be reached now. Turn it on, and it shows a code.`;
   return html`<div class="asked">
     <p role="status">${is === "waiting" && html`<${Turning} />`}<span>${words}</span></p>
-    ${isOpen && html`<${JoinHome} homes=${homes} label="Connect" autofocus=${is === "shown"} key=${is} />`}
+    ${isOpen && html`<${JoinHome} homes=${homes} label="Connect" offered=${null} autofocus=${is === "shown"} key=${is} />`}
     <div class="asked-ways">${isOpen ? html`<button class="push" onClick=${cancelAsk}>Cancel</button>` : html`<button class="push" onClick=${onAgain}>Ask again</button>`}</div>
   </div>`;
 }

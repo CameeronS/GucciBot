@@ -118,7 +118,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
  * switch of a bot, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
- * uses the code, `{ knock }` for one that asks to join, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
+ * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ fingers: name }` for what's too small to touch, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
   const top = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
@@ -172,6 +172,7 @@ function walk(steps) {
       else if (step.standing) state.others.stand(step.standing);
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
+      else if (step.offer) state.others.offer(step.offer);
       // What a finger can't hit well: less than 44 pixels, also with the label or menu around it.
       else if (step.fingers) kept[step.fingers] = { width: innerWidth, small: [...top().querySelectorAll("button, input, select, summary")]
         .filter((it) => it.checkVisibility({ visibilityProperty: true }) && !it.closest("[inert]") && !it.matches(".rule-text, [role=switch]"))
@@ -1767,6 +1768,30 @@ test("a device is added with a code that's read out in groups, can be cancelled,
   assert.doesNotMatch(it.cancelled.text, /Good for|ran out|was added/);
   assert.match(it.added.text, /Kitchen iPad iPhone or iPad · On now.*Kitchen iPad was added\./);
   assert.deepEqual(asked(it), [["share_here", { on: true }], "invite_device", "cancel_invite", "invite_device"]);
+});
+
+test("a code from outside opens the right page and fills in the field, and only the user's own press joins", { skip }, async () => {
+  const from = /Something outside GucciBot, such as a website or a message, filled this in\. Only join if it’s the code of your own computer\./;
+  const first = await visit([{ see: "Where should your bots live?" }, { offer: "guccibot://join/7KQ4M2XP" }, { see: "Something outside" }, { read: "filled" }, { press: "Enter" }, { wait: 700 }, { read: "later" }, "Connect", { see: "The soup is on" }],
+    { page: null, homes: "alone", isFirst: true, width: 400 });
+  assert.match(first.filled.text, from);
+  assert.deepEqual([first.filled.fields.joinCode, first.filled.focus], ["7KQ4-M2XP", "Connect to your bots"]);
+  assert.ok(first.filled.disabled.includes("Connect"), "a click that was meant for something else can't join");
+  assert.equal(first.later.calls, 0, "nothing joins by itself");
+  assert.deepEqual(asked(first), [["join_home", { code: "7KQ4-M2XP" }], ["use_home", { id: "studio" }]]);
+
+  const link = "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
+  const chat = await visit([{ write: "Half a message" }, { offer: link }, { see: "Something outside" }, { read: "filled" }, { type: ["joinCode", "R8TW3HNC"] }, { read: "own" }, "Close Devices", { read: "closed" }],
+    { page: null, homes: "devices", width: 400 });
+  assert.match(chat.filled.text, /Devices .*Join another home/);
+  assert.match(chat.filled.text, from);
+  assert.deepEqual([chat.filled.fields.joinCode, chat.filled.focus], [link, "Devices"]);
+  assert.doesNotMatch(chat.own.text, from, "what they type themselves came from nowhere else");
+  assert.equal(chat.closed.focus, "Message", "the page doesn't come back");
+  assert.deepEqual(asked(chat), []);
+
+  const phone = await visit([{ see: "Your computers" }, { offer: link }, { see: "Connect to your bots" }, { read: "filled" }], { page: null, homes: "phone", account: "in", width: 390 });
+  assert.equal(phone.filled.fields.joinCode, link);
 });
 
 test("removing a device and forgetting a home ask first, and say what it means", { skip }, async () => {

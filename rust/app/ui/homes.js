@@ -23,6 +23,18 @@ export function codeOf(text) {
   return /^[A-Z0-9]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : link ? text.trim() : null;
 }
 
+/** The last link from outside that a page opened for. Closing that page doesn't bring it back. */
+let taken = null;
+/** Calls `show` once for each code to join with that something outside GucciBot handed over. It then waits in the field for
+ * the user, as any website can do that. Nothing is taken while `homes` isn't there. */
+export function useOffered(homes, show) {
+  useEffect(() => {
+    if (!homes || homes.offered === taken) return;
+    taken = homes.offered;
+    if (taken) show();
+  }, [homes?.offered, !homes]);
+}
+
 /** Asks a command of the app for something, and keeps what it says when it can't. The third says whether it's at it. */
 export function useAsk() {
   const [trouble, setTrouble] = useState(""), [isBusy, setBusy] = useState(false);
@@ -80,12 +92,26 @@ export const HomeButton = ({ home, isAway, onClick }) => home && html`
   <button class="tool home-button" title=${`Your bots live on ${home.name}`} aria-label=${`Your bots live on ${home.name}. Devices`} onClick=${onClick}>
     <i data-away=${isAway ? "" : null} /><span>${home.name}</span></button>`;
 
-/** Joins a home with the code it shows, and goes there. */
-export function JoinHome({ homes, label = "Join", autofocus }) {
-  const field = useRef(), [text, setText] = useState(""), [isAsked, setAsked] = useState(false), [isWrong, setWrong] = useState(false), [refused, ask] = useAsk();
+/** How long the button stays off after a code came from outside, so a click meant for something else can't join with it. */
+const settling = 600;
+
+/** Joins a home with the code it shows, and goes there. `offered` is a code from outside to start with. */
+export function JoinHome({ homes, label = "Join", autofocus, offered = homes.offered }) {
+  const came = offered ? codeOf(offered) ?? offered : null;
+  const field = useRef(), [text, setText] = useState(came ?? ""), [isReady, setReady] = useState(true), [isAsked, setAsked] = useState(false), [isWrong, setWrong] = useState(false), [refused, ask] = useAsk();
   const { joining } = homes, isBusy = joining?.is === "asking";
   const trouble = isWrong ? "That isn’t a code. It has 8 letters and numbers, such as 7KQ4-M2XP." : refused || isAsked && joining?.is === "failed" && joining.why;
-  useLayoutEffect(() => { if (autofocus) field.current.focus({ preventScroll: true }); }, []);
+  // Not after a code from outside, or an Enter that was meant for a message could join.
+  useLayoutEffect(() => { if (autofocus && !came) field.current.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => {
+    setReady(!came);
+    if (!came) return;
+    setText(came);
+    setWrong(false);
+    field.current.form.scrollIntoView({ block: "center" });
+    const wait = setTimeout(() => setReady(true), settling);
+    return () => clearTimeout(wait);
+  }, [came]);
   useEffect(() => {
     if (isAsked && joining?.is === "joined" && homes.current !== joining.id) ask(switchHome(joining.id));
   }, [joining]);
@@ -98,18 +124,19 @@ export function JoinHome({ homes, label = "Join", autofocus }) {
   };
   const join = (event) => {
     event.preventDefault();
-    if (isBusy) return;
+    if (isBusy || !isReady) return;
     const code = codeOf(text);
     if (!code) return setWrong(true);
     setAsked(true);
     ask(joinHome(code));
   };
   return html`<form class="join-home" autocomplete="off" onSubmit=${join}>
+    ${came && text === came && html`<p class="join-from" role="status"><${Icon} name="info" size=${13} /><span>Something outside GucciBot, such as a website or a message, filled this in. Only join if it’s the code of your own computer.</span></p>`}
     <label class="entry">Code
       <input ref=${field} name="joinCode" value=${text} placeholder="7KQ4-M2XP" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"
         readonly=${isBusy} aria-invalid=${trouble ? "true" : null} aria-describedby="join-trouble" onInput=${type} />
     </label>
-    <button class="primary" disabled=${isBusy || !text.trim()}>${isBusy ? "Joining…" : label}</button>
+    <button class="primary" disabled=${isBusy || !isReady || !text.trim()}>${isBusy ? "Joining…" : label}</button>
     <div id="join-trouble"><${Trouble} text=${trouble} /></div>
   </form>`;
 }

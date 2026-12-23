@@ -28,7 +28,7 @@ const inAccount = {
  * `elsewhere` the bots live on the MacBook. A `phone` has no bots of its own, and hasn't joined a home yet.
  * `account` is "out" where signing in is there, and "in" for who did, with the two homes in it or none for "empty". */
 export function seedHomes(how = "alone", account = null) {
-  return { ...seed(how), asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
+  return { ...seed(how), offered: null, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
 }
 
 function seed(how) {
@@ -72,7 +72,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     cancel_invite() { homes.here.invite = null; },
     join_home({ code }) {
       const how = [state.next, state.next = null][0];
-      homes.joining = { is: "asking" };
+      Object.assign(homes, { joining: { is: "asking" }, offered: null });
       if (how === "hold") return;
       later("join", () => {
         if (how) return homes.joining = { is: "failed", why: how === "fail" ? "No computer answered. Check that it’s on and shows its code." : "That code is wrong or ran out. Get a new one there." };
@@ -130,6 +130,11 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     /** The home in use gets out of reach, or comes back. */
     stand(standing) {
       find(homes.current).standing = standing;
+      changed();
+    },
+    /** Something outside GucciBot opens a link to join with. */
+    offer(link) {
+      homes.offered = link;
       changed();
     },
     /** A device in the account asks to join. Its code comes a moment later. */

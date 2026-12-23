@@ -9,7 +9,7 @@ import { Face, nextAppearance, Portrait, useTint } from "./face.js";
 import { FirstStart, isFirstStart, NoHome } from "./first-start.js";
 import { ChatHistory } from "./history.js";
 import { Asks } from "./account.js";
-import { AwayLine, HomeButton, useAway } from "./homes.js";
+import { AwayLine, HomeButton, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
@@ -114,6 +114,11 @@ function Main({ view: latest, open }) {
     setSidebar(!showsSidebar);
   };
   const showDevices = () => show("devices");
+  // The first start takes it itself, unless something is open over it.
+  useOffered(homes, () => {
+    setPalette(false);
+    showDevices();
+  });
   const canAttach = !away && !caller && !isBroken && !isChoosing && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
   const commands = () => {
@@ -221,7 +226,7 @@ function Main({ view: latest, open }) {
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />
           ${homes && html`<${Asks} homes=${homes} />`}
-          ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
+          ${isChoosing ? isFirst.current ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
