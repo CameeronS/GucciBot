@@ -309,7 +309,7 @@ impl Bots {
                 return;
             }
         }
-        // The bot they leave has the answer and finishes its reply, which is in its chat when they come back.
+        // The bot they leave still gets its answer, and the reply is in its chat when they come back.
         self.state.borrow_mut().answers.stopped(true);
         self.interrupt();
         self.change().view.phase = Phase::Opening;

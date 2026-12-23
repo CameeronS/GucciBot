@@ -830,8 +830,7 @@ async fn an_answer_for_the_bot_they_only_look_at_is_shown_and_not_said() {
     world.glance("first").await;
     // GucciBot asked Waffle something before they moved on, and now hears back.
     world.bot().run(|bots| {
-        let (to, from, text) = ("first".into(), "Waffle".into(), "Say hi.".into());
-        bots.change().answers.add(Answer { to, from, text, heard: Heard::Answer });
+        bots.change().answers.add(Answer::new("first", "Waffle", "Say hi.".into(), Heard::Answer));
         bots.look_again();
         bots.speak_up_when_quiet();
     });
@@ -1224,6 +1223,49 @@ async fn moving_the_call_to_another_bot_and_back_does_not_send_their_answer_agai
     world.see("the reply", |view| last(view) == "Green it is." && is_listening(view)).await;
     let is_answer = |message: &&String| message.starts_with("[The user's answer]");
     assert_eq!(world.sent_to("main").iter().filter(is_answer).count(), 1);
+}
+
+/// The repeated reply orders the same again, and Waffle hears of it once.
+#[tokio::test]
+async fn orders_in_a_reply_they_talk_over_are_not_carried_out_twice() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|thread, message| {
+        done(match message {
+            _ if thread != "main" => "Sure.",
+            _ if message.starts_with("[The user's answer]") => "Green it is.\n(send Waffle)\nPaint it green.",
+            _ => "Okay.",
+        })
+    });
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.hears("Okay.").await;
+    let waffle = || world.sent_to("new-1");
+    world.until("the message for Waffle", || !waffle().is_empty()).await;
+    world.until("Waffle's answer", || world.sent_to("main").iter().any(|m| m.starts_with("[Answer from another bot]"))).await;
+    world.see("listening", is_listening).await;
+    assert_eq!(waffle().len(), 1, "{:?}", waffle());
+}
+
+/// Another answer waits in line when the call ends.
+#[tokio::test]
+async fn nothing_is_said_after_they_hang_up() {
+    let world = answered_in_a_call("Which color?").await;
+    world.bot().run(|bots| bots.change().answers.add(Answer::new("first", "Waffle", "Eggs.".into(), Heard::Answer)));
+    world.act(Act::HangUp);
+    world.see("the end of the call", |view| !view.is_hands_free).await;
+    let before = world.pretend.heard();
+    world.answer(|_, message| {
+        done(match message {
+            _ if message.starts_with("[The user's answer]") => "Green it is.",
+            _ if message.starts_with("[Answer from another bot]") => "Waffle has eggs.",
+            _ => "Okay.",
+        })
+    });
+    let view = world.see("both replies", |view| last(view) == "Waffle has eggs." && view.can_submit()).await;
+    assert!(texts(&view).contains(&"Green it is."));
+    assert_eq!(world.pretend.heard(), before);
 }
 
 // MARK: Rules by voice

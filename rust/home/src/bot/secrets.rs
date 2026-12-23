@@ -133,7 +133,7 @@ impl Bots {
                 state.add_line(Kind::Note, &outcome, vec![]);
             }
             if notify_bot {
-                state.answers.add(Answer { to: bot.into(), from: "GucciBot".into(), text: outcome, heard: Heard::Vault });
+                state.answers.add(Answer::new(bot, "GucciBot", outcome, Heard::Vault));
             }
         }
         if notify_bot {

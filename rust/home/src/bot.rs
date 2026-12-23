@@ -63,7 +63,7 @@ use guccibot_core::{
     environments::Environment,
     label::{self, Label},
     notes::Note,
-    orders::ThreadRef,
+    orders::{Order, ThreadRef},
     overview::{Contact, Overview},
     pending::Pending,
     place::{self, COMPUTER},
@@ -495,6 +495,14 @@ struct Answer {
     from: String,
     text: String,
     heard: Heard,
+    /// What the bot ordered when it heard this before and the user talked over its reply. That isn't done twice.
+    carried_out: Vec<Order>,
+}
+
+impl Answer {
+    fn new(to: &str, from: &str, text: String, heard: Heard) -> Self {
+        Self { to: to.into(), from: from.into(), text, heard, carried_out: vec![] }
+    }
 }
 
 /// What the bot is doing for the user right now.

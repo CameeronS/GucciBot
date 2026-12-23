@@ -6,6 +6,7 @@ use super::{teams::kitchen, *};
 use crate::view::Attention;
 
 const ANSWER: &str = "[The user's answer]";
+const FROM_WAFFLE: &str = "[Answer from another bot]";
 const NEWS: &str = "[News from a thread]";
 
 /// GucciBot asks which color, and hasn't started its reply to the answer yet.
@@ -23,6 +24,21 @@ fn replied(thread: &str, message: &str) -> Reply {
     if message.starts_with(ANSWER) { done("(watch login)\nBlue it is.") } else { thinking(thread, message) }
 }
 
+/// GucciBot has a question for the user and one for Waffle. These are its replies to the answers, and Waffle's.
+fn asking_both(to_user: Reply, waffle: Reply) -> impl Fn(&str, &str) -> Reply + Send + 'static {
+    move |thread, message| match message {
+        _ if thread == "w" => waffle.clone(),
+        _ if message.starts_with(ANSWER) => to_user.clone(),
+        _ if message.starts_with(FROM_WAFFLE) => done("Waffle has eggs."),
+        _ if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's left?"),
+        _ => thinking(thread, message),
+    }
+}
+
+fn blue() -> Option<Picked> {
+    Some(Picked { options: vec![0], other: None })
+}
+
 impl World {
     fn answers(&self) -> usize {
         self.sent_to("main").iter().filter(|message| message.starts_with(ANSWER)).count()
@@ -32,8 +48,7 @@ impl World {
     async fn pick_blue(&self) {
         self.say("Ask me").await;
         self.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
-        let picked = Picked { options: vec![0], other: None };
-        self.bot().answer_question("first".into(), Some(picked)).await.unwrap();
+        self.bot().answer_question("first".into(), blue()).await.unwrap();
     }
 
     /// GucciBot has the user's answer, and there's a thread it can watch.
@@ -97,21 +112,20 @@ async fn stop_before_the_reply_does_not_send_an_answer_again() {
 
 #[tokio::test]
 async fn what_another_bot_answered_is_not_sent_again_either() {
-    const WAFFLE: &str = "[Answer from another bot]";
     let world = kitchen(&[], |thread, message| match message {
         _ if thread == "w" => done("Eggs."),
-        _ if message.starts_with(WAFFLE) => running(""),
+        _ if message.starts_with(FROM_WAFFLE) => running(""),
         _ if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's left?"),
         _ => done("Okay."),
     })
     .await;
-    let answers = || world.sent_to("main").iter().filter(|message| message.starts_with(WAFFLE)).count();
+    let answers = || world.sent_to("main").iter().filter(|message| message.starts_with(FROM_WAFFLE)).count();
     world.submit("Ask Waffle");
     world.until("the answer", || answers() == 1).await;
     world.go_to("z").await;
     world.act(switch("first"));
     world.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
-    world.answer(|_, message| done(if message.starts_with(WAFFLE) { "(send Pumpkin)\nWaffle has eggs." } else { "Okay." }));
+    world.answer(|_, message| done(if message.starts_with(FROM_WAFFLE) { "(send Pumpkin)\nWaffle has eggs." } else { "Okay." }));
     world.until("the message for Pumpkin", || !world.sent_to("p").is_empty()).await;
     world.until("Pumpkin's answer", || answers() == 2).await;
     world.wait("the end", View::can_submit).await;
@@ -125,8 +139,7 @@ async fn an_answer_that_did_not_arrive_while_its_chat_was_closed_is_sent_when_it
     let world = kitchen(&[], replied).await;
     world.say("Ask me").await;
     world.threads.is_slow.store(true, SeqCst);
-    let picked = Picked { options: vec![0], other: None };
-    world.bot().answer_question("first".into(), Some(picked)).await.unwrap();
+    world.bot().answer_question("first".into(), blue()).await.unwrap();
     world.wait("thinking", |view| view.phase == Phase::Thinking).await;
     world.act(switch("z"));
     world.wait("Zebra", |view| name(view) == "Zebra").await;
@@ -140,4 +153,54 @@ async fn an_answer_that_did_not_arrive_while_its_chat_was_closed_is_sent_when_it
     world.act(switch("first"));
     world.wait("the reply", |view| name(view) == "GucciBot" && last(view) == "Blue it is." && view.can_submit()).await;
     assert_eq!(world.answers(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_is_not_lost_when_they_leave_right_after_it() {
+    let world = kitchen(&[], replied).await;
+    world.say("Ask me").await;
+    world.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
+    let answered = world.bot().answer_question("first".into(), blue());
+    world.act(switch("z"));
+    answered.await.unwrap();
+    world.wait("Zebra", |view| name(view) == "Zebra" && view.can_submit()).await;
+    world.act(switch("first"));
+    world.wait("the reply", |view| name(view) == "GucciBot" && last(view) == "Blue it is." && view.can_submit()).await;
+    assert_eq!(world.answers(), 1);
+}
+
+#[tokio::test]
+async fn the_next_answer_waits_until_the_chat_shows_the_reply_to_the_one_before() {
+    let world = kitchen(&[], asking_both(running(""), running(""))).await;
+    world.say("Ask Waffle").await;
+    world.until("Waffle's turn", || !world.sent_to("w").is_empty()).await;
+    world.pick_blue().await;
+    world.until("the answer", || world.answers() == 1).await;
+    world.act(Act::Stop);
+    world.answer(asking_both(running(""), done("Eggs.")));
+    // Its chat stays free meanwhile.
+    world.wait("quiet", View::can_submit).await;
+    world.answer(asking_both(done("Blue it is."), done("Eggs.")));
+    let view = world.wait("both replies", |view| view.can_submit() && last(view) == "Waffle has eggs.").await;
+    assert!(texts(&view).contains(&"Blue it is."), "{:?}", texts(&view));
+    let from_waffle = world.sent_to("main").iter().filter(|message| message.starts_with(FROM_WAFFLE)).count();
+    assert_eq!((world.answers(), from_waffle), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_fails_does_not_take_the_next_one_with_it() {
+    let world = kitchen(&[], asking_both(done("Blue it is."), running(""))).await;
+    world.say("Ask Waffle").await;
+    world.until("Waffle's turn", || !world.sent_to("w").is_empty()).await;
+    world.say("Ask me").await;
+    world.threads.is_slow.store(true, SeqCst);
+    world.bot().answer_question("first".into(), blue()).await.unwrap();
+    world.wait("thinking", |view| view.phase == Phase::Thinking).await;
+    world.answer(asking_both(done("Blue it is."), done("Eggs.")));
+    // Time enough for Waffle's answer to get in line.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    *world.threads.fails_once.lock().unwrap() = ANSWER;
+    world.threads.is_slow.store(false, SeqCst);
+    world.wait("the next reply", |view| view.can_submit() && last(view) == "Waffle has eggs.").await;
+    assert_eq!(world.answers(), 0);
 }
