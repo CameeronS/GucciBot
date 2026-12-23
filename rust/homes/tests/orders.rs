@@ -101,7 +101,7 @@ impl Order {
                 () = between.pass(device, Loses::Nothing) => {}
                 () = device.until_connected() => {}
             }
-            device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
+            device.until_out_of_reach().await;
         }
         let change = async {
             if first != Loses::All {

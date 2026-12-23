@@ -507,6 +507,13 @@ impl TestHomes {
         self.until(|homes| homes["list"][0]["standing"]["is"] == is).await
     }
 
+    /// Waits until what the user wants doesn't go to the home any more. The page can hear a moment before that that it's gone.
+    pub async fn until_out_of_reach(&self) {
+        let why = Err("Can’t reach Mac mini now, so nothing was changed. Try again when it’s back.".into());
+        let stop = || self.homes.command("act", json!({"act": {"do": "stop"}}));
+        within(SOON, async { while tokio::time::timeout(Duration::from_millis(100), stop()).await != Ok(why.clone()) {} }).await;
+    }
+
     pub async fn until_view(&self, is_it: impl Fn(&Value) -> bool) -> Arc<Value> {
         let mut count = self.count.clone();
         let is_it = |_: &usize| self.homes.view().is_some_and(|view| is_it(&view));

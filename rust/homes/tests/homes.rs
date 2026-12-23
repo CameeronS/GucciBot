@@ -495,8 +495,7 @@ async fn there_is_room_again_however_something_ends() {
     device.until_connected().await;
 
     wire.turn(Mood::Broken);
-    device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
-    sleep(Duration::from_millis(100)).await;
+    device.until_out_of_reach().await;
     // Only just three of these fit, and only when nothing else is open. Out of reach, each is refused without being sent.
     let act = json!({"act": {"do": "stop", "text": "a".repeat(16_770_000)}});
     let away = Err("Can’t reach Mac mini now, so nothing was changed. Try again when it’s back.".into());
