@@ -99,7 +99,7 @@ impl Here {
             stage,
             is_asked: state.is_asked(&own.current),
             asked: state.open_ask(&own.current),
-            is_hearing: own.is_hearing_speech,
+            is_hearing: own.is_hearing_speech(),
             is_late: false,
             pause: own.likes.pause,
         }
@@ -144,12 +144,12 @@ impl Here {
                 }
             }
             Report::SpokeUp(take) if is_call(take) => _ = self.listen_to_them(),
-            Report::Nobody(take) if is_call(take) => self.change_own().is_hearing_speech = false,
+            Report::Nobody(take) if is_call(take) => self.hears_nobody(),
             Report::Words(take, words) if is_call(take) => {
                 // A device elsewhere may not know yet what goes on here.
-                let is_hearing = self.own().is_hearing_speech;
+                let is_hearing = self.own().is_hearing_speech();
                 if is_hearing || !words.is_empty() && self.listen_to_them() {
-                    self.change_own().is_hearing_speech = false;
+                    self.hears_nobody();
                     if words.is_empty() { self.settle() } else { self.reply(self.spoken(words)) }
                 }
             }
@@ -567,16 +567,12 @@ impl Here {
         });
         let take = begun.unwrap_or_else(|| self.next_take());
         self.seat.change_own().call = Some(Call::Muted(take, call));
-        self.speak_up_when_quiet();
     }
 
     /// Stops listening, but not what the bot is doing.
     pub(super) fn leave_call(&self) {
-        let call = {
-            let own = &mut *self.change_own();
-            own.is_hearing_speech = false;
-            own.call.take()
-        };
+        self.hears_nobody();
+        let call = self.change_own().call.take();
         match call {
             Some(Call::Open(take)) => self.order(Order::StopListening(take)),
             Some(Call::Muted(take, until_it_ends)) => {
@@ -594,7 +590,7 @@ impl Here {
 
     /// Someone began to talk in the call, and means it. Returns whether the bot can hear them now.
     fn listen_to_them(&self) -> bool {
-        if self.own().is_hearing_speech {
+        if self.own().is_hearing_speech() {
             return true;
         }
         if self.moment().stage == Stage::Away {
@@ -604,8 +600,9 @@ impl Here {
         {
             let own = &mut *self.change_own();
             own.rests();
-            (own.problem, own.is_hearing_speech) = (None, true);
+            own.problem = None;
         }
+        self.hears_them();
         self.get_ready();
         true
     }

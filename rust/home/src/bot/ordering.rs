@@ -108,7 +108,7 @@ impl Bots {
             let is_seen = || this.seats_at(&speaker).iter().any(is_there);
             let is_user_talking = |here: &Here| {
                 let (phase, own) = (here.phase(), here.own());
-                phase.is_dictating() || phase == Phase::Listening && (own.call.is_none() || own.is_hearing_speech)
+                phase.is_dictating() || phase == Phase::Listening && (own.call.is_none() || own.is_hearing_speech())
             };
             let is_asker_talking = || asker.as_ref().is_some_and(is_user_talking);
             let confirm = |words: &str| {

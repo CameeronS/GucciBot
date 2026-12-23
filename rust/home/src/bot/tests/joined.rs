@@ -926,7 +926,7 @@ async fn breaks(shared: &Shared, pc: &Pc) {
         let is_over = shared
             .far_seat(|here| {
                 let own = here.own();
-                let is_free = !own.is_hands_free && !own.is_muted && !own.is_locked && !own.is_hearing_speech;
+                let is_free = !own.is_hands_free && !own.is_muted && !own.is_locked && !own.is_hearing_speech();
                 is_free && own.recording.is_none() && own.call.is_none() && own.ears.is_err() && own.draft.dictation.is_none()
             })
             .await;

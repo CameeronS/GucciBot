@@ -202,7 +202,7 @@ impl Here {
             };
             let answer = run.await.unwrap_or_else(|why| why);
             this.change().writing_notion.remove(&bot);
-            let aloud = this.phase() == Phase::Listening && !this.own().is_hearing_speech;
+            let aloud = this.phase() == Phase::Listening && !this.own().is_hearing_speech();
             this.notion_answer(&bot, &answer, aloud);
         });
     }

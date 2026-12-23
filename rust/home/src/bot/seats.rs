@@ -94,7 +94,8 @@ pub(super) struct Own {
     pub last_take: Take,
     pub is_hands_free: bool,
     pub is_muted: bool,
-    pub is_hearing_speech: bool,
+    /// Changes only by [`Here::hears_them`] and [`Here::hears_nobody`].
+    is_hearing_speech: bool,
     pub is_locked: bool,
     /// Whether the device can make out words, or why not. The same goes for the mouth.
     pub ears: Result<()>,
@@ -167,6 +168,11 @@ impl Own {
         self.current == bot || self.shown() == bot
     }
 
+    /// Whether someone is talking in the call, and the bot listens to them.
+    pub fn is_hearing_speech(&self) -> bool {
+        self.is_hearing_speech
+    }
+
     /// Whether the user is on the phone with this bot, so that they hear what it says.
     pub fn talks_with(&self, bot: &str) -> bool {
         self.is_hands_free && self.current == bot
@@ -193,7 +199,6 @@ impl Own {
 
     /// Nothing is going on, apart from a call.
     pub fn rests(&mut self) {
-        self.is_hearing_speech = false;
         self.stops_doing();
         self.is_on_the_line = self.call.is_some();
     }
@@ -315,6 +320,22 @@ impl Here {
         let phase = self.phase();
         let own = self.own();
         phase == Phase::Ready || phase == Phase::Listening && own.is_on_the_line && !own.is_hearing_speech && own.doing.is_none()
+    }
+
+    /// Someone began to talk in the call.
+    pub fn hears_them(&self) {
+        self.change_own().is_hearing_speech = true;
+    }
+
+    /// They're done talking, or can't be heard any more. However that comes about, it goes through here, and then whatever
+    /// waited for it goes on. That's after what the caller does next, such as having the bot reply.
+    pub fn hears_nobody(&self) {
+        if !self.own().is_hearing_speech {
+            return;
+        }
+        self.change_own().is_hearing_speech = false;
+        let bots = self.bots.clone();
+        self.spawn(async move { bots.speak_up_when_quiet() });
     }
 
     /// The other devices with this bot's chat open.
@@ -508,7 +529,7 @@ impl Here {
                 preparing.abort();
             }
             (own.is_hands_free, own.is_muted, own.is_locked) = (false, false, false);
-            (own.doing, own.is_on_the_line, own.is_hearing_speech) = (None, false, false);
+            (own.doing, own.is_on_the_line) = (None, false);
             (own.ears, own.mouth) = (Err(Error::new(NOT_READY)), Err(Error::new(NOT_READY)));
             own.glance.take()
         };

@@ -212,7 +212,7 @@ impl Here {
 
     fn can_submit(&self) -> bool {
         let (phase, own) = (self.phase(), self.own());
-        phase.can_submit(own.is_hands_free, own.is_hearing_speech)
+        phase.can_submit(own.is_hands_free, own.is_hearing_speech())
     }
 
     fn can_queue(&self) -> bool {
@@ -948,15 +948,15 @@ impl Here {
         }
         self.stop_doing();
         self.stop_talking();
-        let own = &mut *self.change_own();
-        own.is_hearing_speech = false;
-        own.stops_doing();
+        self.hears_nobody();
+        self.change_own().stops_doing();
     }
 
     /// Nothing is going on here: wait for the user, or bring up what has been waiting for them.
     pub(super) fn settle(&self) {
         let bot = self.current();
         self.pass_on_news();
+        self.hears_nobody();
         self.change_own().rests();
         self.show_progress_of(&bot);
         let glanced = {

@@ -2,8 +2,11 @@
 
 use guccibot_core::{orders::ThreadRef, question::Picked, watcher::News};
 
-use super::*;
-use crate::view::Attention;
+use super::{super::listening::Call, *};
+use crate::{
+    speech::{FromDevice, Report, Take},
+    view::Attention,
+};
 
 const BUSY: &str = "One moment.\n";
 
@@ -981,6 +984,56 @@ async fn a_message_goes_on_when_whoever_sent_it_leaves_while_they_talk() {
     phone.bot = None;
     let view = world.see("the second reply", |view| last(view) == "Okay." && view.phase == Phase::Ready).await;
     assert_eq!(texts(&view), ["Hello", "Hi.", "Buy milk", "Okay."]);
+}
+
+/// Something the bot hears from the call on the phone.
+fn reports(phone: &Device, report: impl Fn(Take) -> Report + Send + 'static) {
+    phone.bot().run(move |here| {
+        let Some(Call::Open(take)) = here.own().call else { panic!("there's no call") };
+        here.came(FromDevice::Report(report(take)));
+    });
+}
+
+/// Each way in which it ends that the bot hears someone in a call. What waited for that then goes on by itself.
+#[tokio::test]
+async fn a_message_goes_on_however_they_stop_talking() {
+    type End = fn(&World, &mut Device);
+    let ends: [(&str, End); 10] = [
+        ("a false alarm", |_, phone| reports(phone, Report::Nobody)),
+        ("nothing to make out", |_, phone| reports(phone, |take| Report::Words(take, String::new()))),
+        ("a broken microphone", |_, phone| reports(phone, |take| Report::Failed(take, "It broke.".into()))),
+        ("a call that's quiet for long", |_, phone| reports(phone, Report::Quiet)),
+        ("hanging up", |_, phone| phone.act(Act::HangUp)),
+        ("muting", |_, phone| phone.act(Act::ToggleMute)),
+        ("going on to another bot", |_, phone| phone.act(Act::PutThrough { id: "w".into() })),
+        ("another link", |_, phone| phone.bot().run(|here| here.hear_afar(|_| (), tokio::sync::mpsc::unbounded_channel().1))),
+        ("leaving", |_, phone| phone.bot = None),
+        ("being removed", |world, _| world.bot().run(|here| here.keep_only(&[]))),
+    ];
+    let mut stalled = vec![];
+    for (how, end) in ends {
+        let (world, mut phone) = with_phone("first", at_work).await;
+        phone.call().await;
+        world.submit("Hello");
+        phone.see("the bot at work", |view| last(view) == BUSY.trim()).await;
+        phone.submit("Buy milk");
+        world.see("the wait", |view| view.draft.queued.len() == 1).await;
+        reports(&phone, Report::SpokeUp);
+        phone.see("hearing them", |view| view.is_hearing_speech).await;
+        world.answer(|_, message| done(if message.starts_with("Hello") { "Hi." } else { "Okay." }));
+        world.see("the first reply", |view| last(view) == "Hi." && view.phase == Phase::Ready).await;
+        assert_eq!(world.now().await.draft.queued.len(), 1, "it waits for them");
+        end(&world, &mut phone);
+        let start = Instant::now();
+        let is_answered = |view: &View| texts(view) == ["Hello", "Hi.", "Buy milk", "Okay."];
+        while !is_answered(&world.now().await) && start.elapsed() < Duration::from_secs(1) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        if !is_answered(&world.now().await) {
+            stalled.push((how, world.now().await.draft.queued.len()));
+        }
+    }
+    assert!(stalled.is_empty(), "{stalled:?}");
 }
 
 /// The first one stops where it is, whoever forgot to stop it.
