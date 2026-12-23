@@ -1,8 +1,9 @@
 // Runs a debug build of the real app beside the installed one, and drives its page the way a user does. Each copy has its
 // own folders, identifier and secrets, and `stand-in.mjs` for every service on the web, so it never reaches the user's data,
 // accounts, bots or T3 Code. Two copies can run beside each other. See SKILL.md, "The real app".
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -113,8 +114,16 @@ export async function open({ exe, folder, origin, models, name, computer, relay,
 /** Throws away the folder of a copy that ended, and what the system kept of it. */
 export function forget(folder) {
   const bundle = join(folder, "GucciBot.app");
-  // Or macOS would go on opening links and pictures with an app that's gone.
-  if (isMac && existsSync(bundle)) execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-u", bundle]);
+  if (isMac && existsSync(bundle)) {
+    // Or macOS would go on opening links and pictures with an app that's gone.
+    execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-u", bundle]);
+    // The place of its window is with the user's own preferences, whatever its home folder is.
+    const name = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", join(bundle, "Contents/Info.plist")], { encoding: "utf8" }).trim();
+    if (name.startsWith("dev.guccibot.verify.")) {
+      spawnSync("defaults", ["delete", name], { stdio: "ignore" });
+      rmSync(join(homedir(), "Library/Preferences", `${name}.plist`), { force: true });
+    }
+  }
   rmSync(folder, { recursive: true, force: true });
 }
 
