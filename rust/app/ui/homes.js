@@ -3,6 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, shareHere, switchHome } from "./app.js";
 import { AccountPart, Asks } from "./account.js";
 import { Icon } from "./icons.js";
+import { MoveButton, MoveNote } from "./moving.js";
 import { Field, isMac, Row, Shown, Switch, Turning } from "./parts.js";
 import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 
@@ -164,6 +165,7 @@ export function DevicesPage({ homes, onBack, onClose }) {
   const heading = useRef(), { here } = homes, home = otherHome(homes);
   useLayoutEffect(() => heading.current.focus({ preventScroll: true }), []);
   return html`
+    <${MoveNote} homes=${homes} />
     <${Asks} homes=${homes} />
     <div class="settings-head">
       ${onBack && html`<button class="tool plugin-back" aria-label="Back to App settings" title="App settings" onClick=${onBack}><${Icon} name="chevron" size=${14} /></button>`}
@@ -289,25 +291,29 @@ const standings = {
 };
 
 /** Every home this device knows, to go to another one. */
-function Homes({ homes: { current, list } }) {
+function Homes({ homes }) {
+  const { current, list, moving } = homes;
   const [trouble, ask] = useAsk(), [leaving, setLeaving] = useState(null);
   const use = (id, name) => current === id ? html`<span class="connected"><${Icon} name="done" size=${13} />In use</span>`
     : html`<button class="push" aria-label=${`Use ${name}`} onClick=${() => ask(switchHome(id))}>Use</button>`;
+  // It left with the bots, and nobody knows whether they came.
+  const isStuck = (id) => moving?.is === "waiting" && moving.from === "this" && moving.to === id;
   return html`<${Part} icon="home" title="Homes">
-    <${Machine} name="This computer" icon="laptop" isOn about="With its own bots">${use("this", "this computer")}</${Machine}>
-    ${list.map(({ id, name, kind, standing }) => html`<${Machine} key=${id} name=${name} icon=${kindOf(kind)[1]} isOn=${standing.is === "connected"} trouble=${standing.is === "refused"} about=${standings[standing.is](standing)}>
+    <${Machine} name="This computer" icon="laptop" isOn about="With its own bots" more=${html`<${MoveButton} homes=${homes} to="this" />`}>${use("this", "this computer")}</${Machine}>
+    ${list.map(({ id, name, kind, standing }) => html`<${Machine} key=${id} name=${name} icon=${kindOf(kind)[1]} isOn=${standing.is === "connected"} trouble=${standing.is === "refused"} about=${standings[standing.is](standing)}
+        more=${html`<${MoveButton} homes=${homes} to=${id} />`}>
       ${use(id, name)}
       <button class="tool" aria-label=${`Forget ${name}`} title="Forget" onClick=${() => setLeaving({ id, name })}><${Icon} name="trash" size=${12} /></button>
     </${Machine}>`)}
     <${Trouble} text=${trouble} />
     ${leaving && html`<${Confirm} title=${`Forget ${leaving.name}?`} label="Forget" onYes=${() => ask(forgetHome(leaving.id))} onClose=${() => setLeaving(null)}
-      stops=${`This device stops showing the bots and chats on ${leaving.name}.${leaving.id === current ? " You go back to the bots on this computer." : ""}`}
-      stays="They stay there, and keep working. To see them here again, you need a new code." />`}
+      stops=${isStuck(leaving.id) ? `Your bots were on their way there, and ${leaving.name} never said that they arrived. They will live on this computer again. If they did arrive, they live there too, and their rounds run on both.` : `This device stops showing the bots and chats on ${leaving.name}.${leaving.id === current ? " You go back to the bots on this computer." : ""}`}
+      stays=${isStuck(leaving.id) ? "Only do this if that computer is gone for good." : "They stay there, and keep working. To see them here again, you need a new code."} />`}
   </${Part}>`;
 }
 
-export const Machine = ({ name, icon, isOn, trouble, about, children }) => html`<div class="row env-row" role="group" aria-label=${name}>
+export const Machine = ({ name, icon, isOn, trouble, about, more, children }) => html`<div class="row env-row" role="group" aria-label=${name}>
   <span class="env-icon" data-online=${isOn ? "" : null} aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>
-  <div class="env-meta"><span class="env-name"><${Shown} text=${name} /></span><small class=${trouble ? "env-trouble" : null} role="status">${about}</small></div>
+  <div class="env-meta"><span class="env-name"><${Shown} text=${name} /></span><small class=${trouble ? "env-trouble" : null} role="status">${about}</small>${more}</div>
   ${children}
 </div>`;

@@ -865,7 +865,12 @@ async fn a_busy_bot_finishes_first() {
     two.begins().await;
     assert_eq!(why(&two.ends().await), "GucciBot is still busy. Try again when it’s done.");
     two.old.world.act(Act::Stop);
-    two.old.world.wait("stopped", |view| view.can_submit() && !view.agents.switch_blocked).await;
+    // The agent needs a moment to stop.
+    let start = Instant::now();
+    while !two.asks("look_at_move", "this", &two.new.id()).await.unwrap()["busy"].is_null() {
+        assert!(start.elapsed() < Duration::from_secs(15), "it's still busy");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // Nobody can talk to them while they move, and the user can stop that.
     two.new.goes_wrong("write", Trouble::Slow(1500));

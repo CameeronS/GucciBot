@@ -23,7 +23,7 @@ pub const NO_TALK: &str = "Your bots can’t hear this device yet. Try again in 
 pub const OLD_ASK: &str = "It doesn’t ask to join any more.";
 
 pub const MOVE_GOING: &str = "Your bots are moving already. Wait until that’s done.";
-pub const MOVE_CLOSED: &str = "GucciBot was closed before your bots had moved, so nothing was moved.";
+pub const MOVE_CLOSED: &str = "GucciBot was closed before your bots had moved.";
 pub const MOVE_FINISHING: &str = "Your bots have left already, so this can’t be stopped any more.";
 
 /// For something that was never sent.

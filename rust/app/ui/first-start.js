@@ -1,6 +1,7 @@
 // The first start: where the bots live. And what's there while that computer has shown nothing yet.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
 import { AccountHomes, Asks, sentWords, SignIn } from "./account.js";
+import { MoveNote } from "./moving.js";
 import { otherHome, signOut, switchHome, useHomes } from "./app.js";
 import { Portrait } from "./face.js";
 import { attempt } from "./failures.js";
@@ -99,7 +100,7 @@ export function NoHome() {
   return html`<div class="window">
     <header data-tauri-drag-region><div class="creation-title" data-tauri-drag-region>GucciBot</div><div class="call" data-tauri-drag-region /><${WindowButtons} /></header>
     <main>
-      <div class="conversation" inert=${isManaging}><${Asks} homes=${homes} />${home && html`<div class="choosing"><div class="reaching">
+      <div class="conversation" inert=${isManaging}><${MoveNote} homes=${homes} /><${Asks} homes=${homes} />${home && html`<div class="choosing"><div class="reaching">
           <span class="reaching-mark">${isRefused ? html`<${Icon} name="warning" size=${26} />` : html`<${Turning} />`}</span>
           <div role="status"><h1><${Shown} text=${words.title} /></h1><p>${words.about && html`<${Shown} text=${words.about} />`}</p></div>
           <div class="reaching-ways">

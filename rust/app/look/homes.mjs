@@ -19,7 +19,7 @@ const inAccount = {
  * `elsewhere` the bots live on the MacBook.
  * `account` is "out" where signing in is there, and "in" for who did, with the two homes in it or none for "empty". */
 export function seedHomes(how = "alone", account = null) {
-  return { ...seed(how), offered: null, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
+  return { ...seed(how), offered: null, asks: [], moving: null, account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
 }
 
 function seed(how) {
@@ -29,9 +29,13 @@ function seed(how) {
     here: how === "devices" ? { ...here, isShared: true, devices: [laptop, old] } : here, joining: null });
 }
 
+/** What a look at the bots finds, for the user to read before they move. */
+export const looked = { bots: ["Potato", "Waffle", "Zebra"], staying: [], busy: null, partly: [], secrets: ["SHOP_TOKEN"], services: ["Codex", "Gmail"], otherClock: false };
+
 /** What the commands do to `state.homes`. `changed()` is told of each change, also one that comes later. `moved(id)` is
  * told once the home in use is another one that answered, or `null` while it hasn't. Joining takes `wait` milliseconds, and
- * `state.next` says how the next try ends, as in plugins.mjs. */
+ * `state.next` says how the next try ends, as in plugins.mjs. `state.look` is what's different in a look at the bots, or why
+ * there's none. */
 export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) {
   const { homes } = state, timers = {}, known = [studio, server];
   let codes = 0;
@@ -84,6 +88,31 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       homes.list = homes.list.filter((it) => it.id !== id);
       if (homes.current === id) use("this");
     },
+    look_at_move() {
+      if (typeof state.look === "string") throw state.look;
+      return structuredClone({ ...looked, ...state.look });
+    },
+    move_bots({ from, to }) {
+      const how = [state.next, state.next = null][0], go = (now) => { homes.moving = { ...now, from, to }; };
+      go({ is: "packing" });
+      later("move", () => {
+        go({ is: "sending", part: .4 });
+        if (how === "hold") return;
+        later("move", () => {
+          if (how === "close") {
+            stand(find(to), { is: "offline", since: minutes(0) });
+            return go({ is: "waiting", why: "Can’t reach it." });
+          }
+          if (how) return go({ is: "failed", why: "There isn’t enough space for your bots on the new home." });
+          go({ is: "done", missing: state.missing ?? [] });
+          use(to);
+        });
+      });
+    },
+    end_move() {
+      clearTimeout(timers.move);
+      homes.moving = null;
+    },
     rename_here({ name }) { homes.here.name = name; },
     remove_device({ id, home }) { at(home).devices = at(home).devices.filter((it) => it.id !== id); },
     share_here({ on }) {
@@ -121,7 +150,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     /** Runs a command as the app does, and tells of what it changed. */
     commands: Object.fromEntries(Object.entries(commands).map(([name, work]) => [name, (args) => {
       const result = work(args ?? {});
-      if (name === "homes") return result;
+      if (["homes", "look_at_move"].includes(name)) return result;
       changed();
       return null;
     }])),

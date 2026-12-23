@@ -29,7 +29,7 @@ use crate::view::{MailAccount, Runner, Standing};
 const LEAVING: &str = "Your bots are moving…";
 const GOING: &str = "Your bots are moving already. Wait until that’s done.";
 const STARTING: &str = "Your bots are still starting. Try again in a moment.";
-const STOPPED: &str = "The move was stopped, so your bots stayed where they are.";
+const STOPPED: &str = "The move was stopped.";
 const FAILED: &str = "That didn’t work. Try again.";
 /// So many moves are remembered.
 const MOST_MOVES: usize = 20;
@@ -266,7 +266,7 @@ impl Bots {
             (hold.at, held.bots.clone(), held.fingerprint.clone())
         };
         if self.snapshot(at)?.fingerprint() != fingerprint {
-            return Err("Something about your bots changed while they were moving, so they stayed. Try again.".into());
+            return Err("Something about your bots changed while they were moving. Try again.".into());
         }
         let to: String = to.chars().filter(|c| !c.is_control()).take(80).collect();
         let before = {
