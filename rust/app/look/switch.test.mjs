@@ -1995,7 +1995,7 @@ test("an answer names its card, and a message what the bot asked when it was sen
     { view: { question: null, secret: { id: "token", bot: potato, name: "TOKEN", why: "to deploy" } } }, { wait: 700 }, "Cancel",
     { view: { secret: null, asked: "first" } }, { standing: away }, { write: "Yes" }, "Send Message", { view: { asked: "second" } },
     { standing: { is: "connected", route: "local" } }, { wait: 100 }], { page: null, homes: "elsewhere" });
-  assert.deepEqual(acts(it), [["answerProposal", { id: "rule", yes: true }], ["type", { bot: potato, text: "Yes" }], ["submit", { bot: potato, asked: "first" }]]);
+  assert.deepEqual(acts(it), [["answerProposal", { id: "rule", yes: true }], ["submit", { ...sent("Yes")[1], asked: "first" }]]);
   assert.deepEqual(it.calls.filter(({ ask }) => /^answer_/.test(ask)),
     [{ ask: "answer_question", id: "topping", picked: { options: [1], other: null } }, { ask: "answer_secret", id: "token", value: null }]);
 });
