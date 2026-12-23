@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js"
 import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, scanCode, shareHere, switchHome, useHomes } from "./app.js";
 import { AccountPart, Asks } from "./account.js";
 import { Icon } from "./icons.js";
-import { Field, Row, Shown, Switch, Turning } from "./parts.js";
+import { Field, isMac, Row, Shown, Switch, Turning } from "./parts.js";
 import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 
 const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"], ios: ["iPhone or iPad", "smartphone"], android: ["Android", "smartphone"] };
@@ -195,6 +195,9 @@ export function DevicesPage({ homes, onBack, onClose }) {
     </div></div></div>`;
 }
 
+/** Its firewall asks when GucciBot first waits for other devices, and in the words of Windows. */
+const askedByWindows = isMac ? "" : " If Windows asks, let GucciBot use your network.";
+
 /** This computer, as the others see it. */
 function Here({ here }) {
   const [name, setName] = useState(here.name), [trouble, ask] = useAsk();
@@ -211,7 +214,7 @@ function Here({ here }) {
   return html`<${Part} icon="laptop" title="This computer">
     <${Field} label="Name on your other devices" value=${name} onInput=${setName} onBlur=${rename} onKeyDown=${press} maxlength="60" spellcheck="false" />
     <${Switch} label="Other devices can join" isOn=${here.isShared} onChange=${(on) => ask(shareHere(on))}
-      help=${here.isShared ? "They only get in with a code from here. Turn it off to disconnect them all." : "No other device can reach the bots on this computer."} />
+      help=${(here.isShared ? "They only get in with a code from here. Turn it off to disconnect them all." : "No other device can reach the bots on this computer.") + askedByWindows} />
     <${Trouble} text=${trouble || here.problem} />
   </${Part}>`;
 }

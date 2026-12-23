@@ -157,6 +157,7 @@ const Segments = ({ label, options, value, onChange }) => html`
 const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
   <div class="settings-column">
     ${!view.onlyShows && html`<${Section} icon="mic">
+      ${view.cantTalk && html`<p class="row about">${view.cantTalk} The hotkey works again when you go back to this computer.</p>`}
       ${view.hasMicrophone ? html`
         ${!isHandheld && html`<${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
           <${Recorder} keys=${view.shortcut} />
