@@ -1204,10 +1204,7 @@ impl Bots {
                 }
                 brain.hear(&answer.text, &answer.from, answer.heard, note).await
             };
-            let mut told = this.pass_on(bot, Some(&events), hear).await;
-            if let Ok(outcome) = &mut told.outcome {
-                outcome.orders.retain(|order| !answer.carried_out.contains(order));
-            }
+            let told = this.pass_on(bot, Some(&events), hear).await;
             this.remember_told_rules(bot, &brain);
             if told.is_shown {
                 return told.outcome;
@@ -1225,27 +1222,18 @@ impl Bots {
     /// Sees to what's left of an answer whose reply no open chat has shown to the end.
     async fn end_unseen(self: &Rc<Self>, answer: &Answer, brain: &Brain, told: &Told) {
         let bot = &answer.to;
+        // They talked over the reply, so it comes up again, and its orders with it.
+        if self.now().answers.waiting().contains(answer) {
+            return;
+        }
         if !told.has_arrived {
             // It's told once its chat is open.
-            let answers = &mut self.state.borrow_mut().answers;
-            if !answers.waiting().contains(answer) {
-                answers.add(answer.clone());
-            }
-            return;
+            return self.state.borrow_mut().answers.add(answer.clone());
         }
         let outcome = told.outcome.as_ref().ok().filter(|outcome| outcome.ending != Ending::Stopped);
         let is_question = outcome.is_some_and(|outcome| outcome.ending == Ending::Asking);
         self.notice(bot, if is_question { Attention::Question } else { Attention::Message });
         let Some(Outcome { orders, began, .. }) = outcome else { return };
-        {
-            let answers = &mut self.state.borrow_mut().answers;
-            // They talked over it, so it comes up again.
-            if answers.waiting().contains(answer) {
-                answers.remove_all(|it| it == answer);
-                let carried_out = [&answer.carried_out[..], orders].concat();
-                answers.add(Answer { carried_out, ..answer.clone() });
-            }
-        }
         self.carry_out(orders.clone(), *began, bot, brain, Input::Spoken, false).await;
     }
 

@@ -125,7 +125,9 @@ async fn what_another_bot_answered_is_not_sent_again_either() {
     world.go_to("z").await;
     world.act(switch("first"));
     world.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
-    world.answer(|_, message| done(if message.starts_with(FROM_WAFFLE) { "(send Pumpkin)\nWaffle has eggs." } else { "Okay." }));
+    world.answer(|_, message| {
+        done(if message.contains("Waffle answered your message") { "(send Pumpkin)\nWaffle has eggs." } else { "Okay." })
+    });
     world.until("the message for Pumpkin", || !world.sent_to("p").is_empty()).await;
     world.until("Pumpkin's answer", || answers() == 2).await;
     world.wait("the end", View::can_submit).await;
@@ -203,4 +205,32 @@ async fn an_answer_that_fails_does_not_take_the_next_one_with_it() {
     world.threads.is_slow.store(false, SeqCst);
     world.wait("the next reply", |view| view.can_submit() && last(view) == "Waffle has eggs.").await;
     assert_eq!(world.answers(), 0);
+}
+
+/// Zebra is done, but Waffle, which had asked it something, isn't.
+#[tokio::test]
+async fn an_answer_goes_out_as_soon_as_its_bot_is_free() {
+    let script = |waffle: Reply, zebra: Reply| {
+        move |thread: &str, message: &str| match (thread, message) {
+            (_, message) if message.starts_with("Ask me") => done("(ask Which color? | Blue | Green)"),
+            (_, message) if message.starts_with(ANSWER) => done("Blue it is."),
+            ("main", message) if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's left?"),
+            ("w", message) if message.starts_with(FROM_WAFFLE) => waffle.clone(),
+            ("w", _) => done("(send Zebra)\nWhat's left?"),
+            ("z", _) => zebra.clone(),
+            _ => done("Okay."),
+        }
+    };
+    let world = kitchen(&[], script(running(""), running(""))).await;
+    world.go_to("z").await;
+    world.say("Ask me").await;
+    world.wait("the card", |view| view.question.is_some()).await;
+    world.go_to("first").await;
+    world.say("Ask Waffle").await;
+    world.until("Zebra's turn", || world.sent_to("z").len() == 2).await;
+    world.go_to("z").await;
+    world.bot().answer_question("z".into(), blue()).await.unwrap();
+    world.answer(script(running(""), done("Eggs.")));
+    world.wait("the reply", |view| view.can_submit() && last(view) == "Blue it is.").await;
+    assert_eq!(world.sent_to("z").iter().filter(|message| message.starts_with(ANSWER)).count(), 1);
 }

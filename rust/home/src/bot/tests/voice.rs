@@ -1248,24 +1248,36 @@ async fn orders_in_a_reply_they_talk_over_are_not_carried_out_twice() {
     assert_eq!(waffle().len(), 1, "{:?}", waffle());
 }
 
-/// Another answer waits in line when the call ends.
+/// It couldn't put them through while they talked.
+#[tokio::test]
+async fn a_reply_that_comes_up_again_still_puts_them_through() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|_, message| {
+        done(if message.starts_with("[The user's answer]") { "Waffle knows.\n(switch Waffle)" } else { "Okay." })
+    });
+    world.pretend.quiet(5).await;
+    world.hears("Waffle knows.").await;
+    let view = world.see("Waffle", |view| name(view) == "Waffle").await;
+    assert_eq!(view.problem, None);
+}
+
+/// Waffle's answer waits in line when the call ends, and GucciBot is busy with their words.
 #[tokio::test]
 async fn nothing_is_said_after_they_hang_up() {
-    let world = answered_in_a_call("Which color?").await;
+    let world = World::start(|_, message| match message {
+        _ if message.starts_with("[Answer from another bot]") => done("Waffle has eggs."),
+        _ => running(""),
+    })
+    .await;
+    world.call().await;
+    world.tell("Think about it.").await;
+    world.until("their words", || world.last_sent().starts_with("Think about it.")).await;
     world.bot().run(|bots| bots.change().answers.add(Answer::new("first", "Waffle", "Eggs.".into(), Heard::Answer)));
     world.act(Act::HangUp);
-    world.see("the end of the call", |view| !view.is_hands_free).await;
-    let before = world.pretend.heard();
-    world.answer(|_, message| {
-        done(match message {
-            _ if message.starts_with("[The user's answer]") => "Green it is.",
-            _ if message.starts_with("[Answer from another bot]") => "Waffle has eggs.",
-            _ => "Okay.",
-        })
-    });
-    let view = world.see("both replies", |view| last(view) == "Waffle has eggs." && view.can_submit()).await;
-    assert!(texts(&view).contains(&"Green it is."));
-    assert_eq!(world.pretend.heard(), before);
+    world.see("the reply", |view| last(view) == "Waffle has eggs." && view.can_submit()).await;
+    assert!(world.pretend.heard().is_empty(), "{:?}", world.pretend.heard());
 }
 
 // MARK: Rules by voice

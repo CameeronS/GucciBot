@@ -522,6 +522,8 @@ impl Bots {
             other.receive(message, &sender.name, &receiver.name, &others, team.as_ref(), input.images(), note).await
         };
         let received = self.one_at_a_time(&receiver.id, receive).await;
+        // An answer for it may have waited until it was free, and the bots above it can still be at it for long.
+        self.speak_up_when_quiet();
         self.remember_told_rules(&receiver.id, &other);
         let mut outcome = received?;
         let (mut said, mut wanted, mut held_back) = (vec![], vec![], vec![]);
@@ -614,6 +616,7 @@ impl Bots {
                     other.hear_bots(&answers, &sender.name, |event| _ = progress.send(event)).await
                 };
                 let heard = self.one_at_a_time(&receiver.id, hear).await;
+                self.speak_up_when_quiet();
                 self.remember_told_rules(&receiver.id, &other);
                 match heard {
                     Ok(next) => outcome = next,

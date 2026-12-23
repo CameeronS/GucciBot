@@ -63,7 +63,7 @@ use guccibot_core::{
     environments::Environment,
     label::{self, Label},
     notes::Note,
-    orders::{Order, ThreadRef},
+    orders::ThreadRef,
     overview::{Contact, Overview},
     pending::Pending,
     place::{self, COMPUTER},
@@ -491,17 +491,17 @@ impl Shown {
 /// What a bot said to another, until the one who asked can tell the user.
 #[derive(Clone, PartialEq)]
 struct Answer {
+    /// Tells it from another one with the same words.
+    id: Uuid,
     to: String,
     from: String,
     text: String,
     heard: Heard,
-    /// What the bot ordered when it heard this before and the user talked over its reply. That isn't done twice.
-    carried_out: Vec<Order>,
 }
 
 impl Answer {
     fn new(to: &str, from: &str, text: String, heard: Heard) -> Self {
-        Self { to: to.into(), from: from.into(), text, heard, carried_out: vec![] }
+        Self { id: Uuid::new_v4(), to: to.into(), from: from.into(), text, heard }
     }
 }
 
