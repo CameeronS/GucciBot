@@ -540,6 +540,36 @@ async fn another_home_gives_no_more_room() {
     assert_eq!(soon(save()).await, Ok(json!("done")));
 }
 
+/// Otherwise the home thinks that the user is still there, and marks nothing as new.
+#[tokio::test]
+async fn there_is_always_room_to_say_whether_the_user_looks() {
+    let ((one, wire, _), other) = (behind_a_wire().await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::joined("Test PC", &one).await;
+    let look = |looks: bool| json!({"do": "look", "looks": looks});
+    let open = fill(&device, &wire).await;
+    device.join(&other).await;
+    assert_eq!(device.act(look(false)).await, Ok(Value::Null));
+    eventually(|| other.bots.done().last() == Some(&look(false))).await;
+    device.done("forget_home", json!({"id": one.id()})).await;
+    soon(futures_util::future::join_all(open)).await;
+    // Nor does the home itself have to have room for it. It does so many things at once.
+    let _open: Vec<_> = (0..64).map(|_| device.homes.command("save_secret", json!({}))).collect();
+    other.bots.until_done("save_secret", 64).await;
+    assert_eq!(device.act(look(true)).await, Ok(Value::Null));
+    eventually(|| other.bots.done().last() == Some(&look(true))).await;
+}
+
+/// Such as one with another version, which it goes on with after an update.
+#[tokio::test]
+async fn whether_the_user_looks_never_fails() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let id = host.host.here().borrow().devices[0].id.clone();
+    host.host.remove(&id).unwrap();
+    device.until_standing("refused").await;
+    assert_eq!(device.act(json!({"do": "look", "looks": false})).await, Ok(Value::Null));
+}
+
 // MARK: Gaps
 
 #[tokio::test]

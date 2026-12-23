@@ -233,7 +233,8 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   - A device has up to 48 MB of acts, asks and files open, for all of its homes together. They're counted before they wait
     for anything, and what doesn't fit any more fails at once with "That's too much at once. Wait a moment and try again.".
     There's room again as soon as something is answered, given up or forgotten. The home counts the same for itself, and
-    does up to 64 things for a device at once. An act counts until the bots have done it.
+    does up to 64 things for a device at once. An act counts until the bots have done it. `look` counts for nothing on both
+    sides, so the home always hears whether the user still looks.
   - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
     place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
   - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The
