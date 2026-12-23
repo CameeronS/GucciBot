@@ -127,7 +127,7 @@ For Windows and development builds, see the [developer README](../rust/README.md
 ## Coming from T3Bot
 
 T3Bot updates itself to GucciBot, and installing GucciBot over T3Bot works too. You keep your bots, chats,
-settings, Vault secrets, sign-ins and syncing, and the app keeps updating itself.
+settings, Vault secrets and sign-ins, and the app keeps updating itself.
 
 - Your bots stay in the folder they're in, `~/Library/Application Support/T3Bot` or `%APPDATA%\T3Bot`. Their
   conversations in T3 Code, Claude Code and Codex know them by that path. A new computer uses a `GucciBot` folder.
@@ -138,4 +138,3 @@ settings, Vault secrets, sign-ins and syncing, and the app keeps updating itself
   may ask before the app reads its saved Keychain items, and "Open at login" may need turning on again.
 - On Windows, installing GucciBot removes T3Bot from the Start menu, the desktop and the list of apps, and opens
   GucciBot at login if T3Bot did.
-- Computers with T3Bot and computers with GucciBot sync with each other.

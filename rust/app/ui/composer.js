@@ -47,7 +47,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   const tags = useTags({ field, bots: choices, botId: bot.id, groups: view.groups, projects: !!projects,
     isOff: draft.isSending || isDictating, first: open === "tag" && draft.text });
 
-  const skills = useSkills({ field, botId: bot.id, chat: { text: shown, local: !bot.away },
+  const skills = useSkills({ field, botId: bot.id, chat: { text: shown },
     runner: contact || draft.isSending || isDictating || settings ? null : taskRunners[view.agents?.runner] ?? "GucciBot" });
   const menus = { ...skills.field, ...(!skills.menu && tags.field), onBlur: () => { tags.field.onBlur(); skills.close(); } };
 
@@ -165,7 +165,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
       <div class=${`controls ${atFirst.current === null ? "moves" : ""}`}>
         ${draft.isImporting ? html`<${Spinner} size=${34} label="Adding images" />` : html`<${Round} icon="clip" label="Attach Images" disabled=${!canAttach} onClick=${pickImages} />`}
         ${!contact && !settings && !draft.isSending && !isDictating && !view.isDictating && html`<${ComposeGuide}
-          key=${JSON.stringify([bot.id, bot.away, view.agents?.runner, draft.revision])}
+          key=${JSON.stringify([bot.id, view.agents?.runner, draft.revision])}
           view=${view} bot=${bot} field=${field} text=${text} />`}
         <i />
         ${view.isDictating ? html`${view.phase.is === "dictating" && html`<${SoundLevel} bot=${bot} />`}<${DictationControls} view=${view} />`

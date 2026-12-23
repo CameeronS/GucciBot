@@ -10,7 +10,7 @@ Plugins is one page for everything outside GucciBot that bots can use: T3 Code, 
 - `plugins-wait` keeps a sign-in going when its dialog is closed: the card shows it, with `Cancel` and `Show steps`.
 - `plugins-halfway` comes back to the same step after closing the steps, with the Outlook ID or voice, but never a token or key.
 - `plugins-reconnect` signs in again from a broken card without asking for a file, ID or token it still has.
-- `plugins-manage` shows the account, access per bot, options, new-mail watches and linked computers.
+- `plugins-manage` shows the account, access per bot, options and new-mail watches.
 - `plugins-disconnect` asks first, and says what stops and what stays.
 
 ## How to get to it (user POV)

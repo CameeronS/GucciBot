@@ -6,22 +6,16 @@ use std::{
 };
 
 use guccibot_core::{
-    Error, Result,
+    Result,
     brain::{Brain, Ending, Event, Input, Outcome},
     label,
     roster::Profile,
     watcher::News,
 };
-use tokio::{
-    sync::mpsc::UnboundedSender,
-    time::{Instant, sleep},
-};
+use tokio::{sync::mpsc::UnboundedSender, time::sleep};
 
 use super::{Bots, Doing, State, seats::Here};
 use crate::view::Attention;
-
-/// How many seconds until a bot whose home couldn't be reached is told again.
-const AGAIN: u32 = 120;
 
 /// Why a bot isn't told any news right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,8 +24,6 @@ pub(super) enum Hold {
     Telling,
     /// It couldn't be told. The news stays until the user opens its chat.
     Failed,
-    /// Its home couldn't be reached then, but may be back.
-    Away(Instant),
 }
 
 impl State {
@@ -158,7 +150,6 @@ impl Bots {
                 self.drop_news(news);
                 self.notice(bot, mark);
             }
-            Err(Error::Unreachable(_) | Error::Closed(_)) => self.hold_news(bot),
             // A lasting fault would bring it up forever.
             _ if is_shown => self.drop_news(news),
             // The open chat says what's wrong.
@@ -176,21 +167,6 @@ impl Bots {
     fn drop_news(&self, news: &News) {
         self.state.borrow_mut().news.remove_all(|it| it == news);
         self.save();
-    }
-
-    /// Keeps the news of a bot whose home can't be reached, and tries again in a while.
-    fn hold_news(self: &Rc<Self>, bot: &str) {
-        let hold = Hold::Away(Instant::now());
-        self.state.borrow_mut().holds.insert(bot.into(), hold);
-        let (this, bot) = (self.clone(), bot.to_string());
-        self.spawn(async move {
-            sleep(this.setup.second * AGAIN).await;
-            if this.now().holds.get(&bot) == Some(&hold) {
-                this.state.borrow_mut().holds.remove(&bot);
-                this.pass_on_news();
-                this.speak_up_when_quiet();
-            }
-        });
     }
 
     fn mention_later(&self, bot: &str, news: &News, is_question: bool) {

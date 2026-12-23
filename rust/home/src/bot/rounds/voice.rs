@@ -125,8 +125,8 @@ impl Here {
         if addressed.is_some() && roster.bots().iter().any(|b| b.id != target.id && roster.named(&b.name) == Some(target)) {
             return Some(("More than one bot has that name. Select the bot first.".into(), None));
         }
-        if !self.owns(&target.id) {
-            return Some((format!("Manage {}'s rounds on its home computer.", target.name), None));
+        if let Some(home) = state.view.lives_on.get(&target.id) {
+            return Some((format!("{}'s rounds are on {home}.", target.name), None));
         }
         if let Some(old) = command.as_ref().and_then(Command::previous)
             && state.view.running_rounds.contains(&old.id)
@@ -158,8 +158,8 @@ impl Here {
         let day = request.day;
         let task = &request.task;
         let id = self.current();
-        if !self.owns(&id) {
-            return Err("Schedule this round on the bot’s home computer.".into());
+        if let Some(home) = self.now().view.lives_on.get(&id) {
+            return Err(format!("This bot's rounds are on {home}."));
         }
         let runner = self.task_runner().ok_or(super::task::CHOOSE_RUNNER)?;
         let Some((skill, false)) = crate::bot::skills::command(task) else {

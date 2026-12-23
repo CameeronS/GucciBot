@@ -163,13 +163,6 @@ impl Here {
             if contact.as_ref().is_some_and(|contact| contact.thread.environment.is_some()) {
                 return Err(Error::new(format!("T3 Code can only send images to threads on this {COMPUTER}.")));
             }
-            // The bot gets them first, and T3 Code doesn't take them to another machine.
-            if bot.home.is_some() {
-                let name = &bot.name;
-                return Err(Error::new(format!(
-                    "T3 Code can only send images to threads on this {COMPUTER}, and {name} lives on another."
-                )));
-            }
         }
         let kept = self.pictures.images.lock().unwrap();
         let images = pictures
@@ -385,7 +378,6 @@ impl Here {
             #[cfg(feature = "direct")]
             this.dropped_notion(&bot);
             if let Err(error) = result {
-                let error = this.explain(&bot, error);
                 if message.is_spoken() {
                     return Err(error);
                 }
@@ -470,7 +462,7 @@ impl Here {
         let message = &*message;
         let aloud = self.own().talks_with(bot);
         let Message { text, input, skill, .. } = message;
-        let local = contact.is_none() && speaker.home.is_none() && (message.is_spoken() || message.drafted_for == speaker.id);
+        let local = contact.is_none() && (message.is_spoken() || message.drafted_for == speaker.id);
         #[cfg(feature = "direct")]
         let retry = message.is_spoken() && text.trim_end_matches(['.', '!']).eq_ignore_ascii_case("retry notion")
             || text.trim().eq_ignore_ascii_case("/notion retry");

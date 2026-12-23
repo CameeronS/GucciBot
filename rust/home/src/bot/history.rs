@@ -65,7 +65,7 @@ impl Setup {
 impl State {
     pub(super) fn saved_lines(&mut self, setup: &Setup, bot: &Profile) -> Option<Vec<Line>> {
         let saved: Saved = serde_json::from_slice(&fs::read(setup.page(&bot.id)).ok()?).ok()?;
-        if Some(&saved.thread.id) != bot.thread.as_ref() || saved.thread.environment != bot.home {
+        if Some(&saved.thread.id) != bot.thread.as_ref() {
             return None;
         }
         Some(

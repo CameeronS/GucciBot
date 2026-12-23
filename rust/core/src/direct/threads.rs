@@ -1466,7 +1466,7 @@ impl Direct {
                 loop {
                     let result = agent.open(opening.clone()).await;
                     let Some((limit, trace)) = &retry else { break result };
-                    if retries >= *limit || !matches!(result, Err(Error::NoAnswer(_) | Error::Unreachable(_))) {
+                    if retries >= *limit || !matches!(result, Err(Error::NoAnswer(_))) {
                         break result;
                     }
                     retries += 1;
@@ -2396,8 +2396,7 @@ impl Direct {
 
 impl Provider for Direct {
     fn can(&self) -> Capabilities {
-        let other_computers = self.t3().can().other_computers;
-        Capabilities { archives: true, other_computers, is_quick: true, images: true, asks_here: true }
+        Capabilities { archives: true, is_quick: true, images: true, asks_here: true }
     }
 
     fn can_steer(&self, thread: &ThreadRef, has_images: bool) -> bool {

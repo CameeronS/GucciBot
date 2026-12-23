@@ -66,7 +66,7 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
   const list = useSkillList(runner, lookup, !!chat);
   const isSkill = (name) => list.skills.some((skill) => skill.name === name.toLowerCase());
   const recognized = named.map(({ index, 1: name }) => ({ from: index, to: index + 1 + name.length, name }))
-    .filter(({ from, name }) => isSkill(name) || (chat.local && name === "notion" && !chat.text.slice(0, from).trim()));
+    .filter(({ from, name }) => isSkill(name) || (name === "notion" && !chat.text.slice(0, from).trim()));
   // Only one with nothing but spaces before it can have a chip that's wider than its text.
   const first = recognized[0] && /^[^\S\n]*$/.test(chat.text.slice(0, recognized[0].from)) ? recognized[0] : null;
   const [editing, setEditing] = useState(false);

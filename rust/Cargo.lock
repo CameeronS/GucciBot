@@ -2516,24 +2516,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "guccibot-node"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "futures-util",
- "guccibot-core",
- "jiff",
- "log",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "guccibot-server"
 version = "0.1.0"
 dependencies = [

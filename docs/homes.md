@@ -4,6 +4,9 @@ One computer is the home. It owns the bots, their chats, their rules, rounds, se
 Every other computer is a device: a window onto the home. Nothing is copied between devices, so nothing has to be
 synced. A Mac or PC with GucciBot on it is its own home until the user joins it to another.
 
+Up to 0.9.8, computers copied each other's bots instead. Those copies stay where they are, and each says which computer its own
+chat is on, so that the user can join that one. [The developer README](../rust/README.md#bots-that-were-copies) has the rules.
+
 This page is what the parts agree on. Change it in the same pull request as the code when one of them has to differ.
 
 ## Words

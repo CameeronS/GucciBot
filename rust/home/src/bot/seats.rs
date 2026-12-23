@@ -347,8 +347,6 @@ impl Here {
         for (id, _) in state.chats.iter().filter(|(_, chat)| chat.asked.is_some() || chat.provider_question.is_some()) {
             home.activity.insert(id.clone(), Activity::Waiting);
         }
-        let bots = home.roster.bots().iter().filter(|bot| state.ledger.home(&bot.id).is_some());
-        home.remote_bots = bots.map(|bot| bot.id.clone()).collect();
         let (model, models) = state.models_for(&own.current);
         let mut view = View {
             earlier: state.earlier(own.shown()),

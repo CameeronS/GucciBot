@@ -635,9 +635,7 @@ async fn threads_that_are_not_bots_are_t3_codes() {
     let server = TestServer::start().await;
     let mut setup = Setup::usual();
     let (started, _program) = setup.busy().await;
-    assert!(!setup.direct.can().other_computers);
     setup.direct.use_connection(Some(server.connection()));
-    assert!(setup.direct.can().other_computers);
 
     setup.send("dashboard", "Make it blue", Mode::Auto).await;
     let far = ThreadRef { id: started.thread_id.clone(), environment: Some("pc".into()) };

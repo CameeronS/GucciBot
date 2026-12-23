@@ -401,7 +401,7 @@ async fn each_route_goes_on_where_it_was() {
     assert_eq!(texts(&view)[texts(&view).len() - 2..], ["Are you there?", "Claude here."]);
     assert_eq!(world.sent_to("main"), sent, "nothing goes to T3 Code");
     let now = saved(&world);
-    assert_eq!((&now["bots"], &now["sync"]), (&before["bots"], &before["sync"]));
+    assert_eq!(now["bots"], before["bots"]);
 
     world.open();
     let view = world.wait("the next start", View::can_submit).await;

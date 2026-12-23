@@ -70,7 +70,7 @@
       "attention": null,
       "group": null,
       "rounds": [],
-      "away": false,
+      "livesOn": null,
       "rules": [
         {
           "id": "1",
@@ -127,7 +127,7 @@
       "attention": null,
       "group": null,
       "rounds": [],
-      "away": false,
+      "livesOn": null,
       "rules": [],
       "replies": {
         "today": {

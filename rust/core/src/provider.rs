@@ -95,8 +95,6 @@ pub enum Continuation {
 pub struct Capabilities {
     /// Put threads away and bring them back.
     pub archives: bool,
-    /// Reach threads on the user's other computers.
-    pub other_computers: bool,
     /// Tell how a thread is doing in no time, so it can be asked many times a second.
     pub is_quick: bool,
     /// Take pictures along with a message.

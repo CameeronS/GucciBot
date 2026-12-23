@@ -139,7 +139,7 @@ export function Settings({ view, homes, away, chat, bot, page, setPage, suspende
       <fieldset class="reach" role="presentation" disabled=${isAway}>
       ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}
         suspended=${page !== "rules"} text=${rule} setText=${setRule} />`}
-      ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${chat} bot=${bot} open=${open}
+      ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${bot.id} view=${chat} bot=${bot} open=${open}
         suspended=${page !== "rounds"} onClose=${onClose} />`}
       </fieldset>
     </aside>`;
@@ -290,10 +290,7 @@ function Profile({ view, bot, plugins, onClose }) {
     save();
   };
   const { speech } = plugins.app, voiceLabel = speech?.enabled ? "Local voice" : "Voice";
-  const environments = view.environments ?? [];
-  const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
-  const place = usePlace(), isElsewhere = place !== "this computer", ownHome = isElsewhere ? place : "This computer";
-  const homeShown = !bot.home ? ownHome : (homeEnv?.name ?? bot.home);
+  const place = usePlace(), isElsewhere = place !== "this computer";
   return html`<fieldset disabled=${!view.isUsable}>
     <div class="settings-column">
       <${Section} icon="robot">
@@ -338,12 +335,6 @@ function Profile({ view, bot, plugins, onClose }) {
               items=${view.voices.map((name) => ({ value: name, label: name }))} />
           </${Row}>`}
         <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
-        <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
-          onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
-          <option value="">${ownHome}</option>
-          ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
-          ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
-        </${Choice}>
         ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
       </${Section}>
       <${Replies} bot=${bot} />

@@ -177,7 +177,7 @@ struct Copy {
     /// How many messages were dropped from the start of it.
     first: usize,
     messages: Vec<Message>,
-    /// The user started over after this many, where the conversation itself had to stay.
+    /// The user started over after this many. Only GucciBot up to 0.9.8 left the rest in the copy.
     hidden: usize,
     told: Told,
 }
@@ -256,13 +256,6 @@ impl Kept {
     pub fn tell(&self, thread: &str, told: Told) {
         let mut copy = self.of(thread);
         copy.told = told;
-        self.save(&copy);
-    }
-
-    /// The user started over, but this conversation has to stay, so only what's said from now on counts.
-    pub fn hide(&self) {
-        let mut copy = self.state.lock().unwrap();
-        copy.hidden = copy.first + copy.messages.len();
         self.save(&copy);
     }
 
@@ -366,7 +359,11 @@ Assistant: "answer""#
         assert_eq!(part.messages.iter().map(|it| it.text.as_str()).collect::<Vec<_>>(), ["Hi", "Hello"]);
         assert_eq!(again.told("t"), Told::from([("claude".into(), 3)]));
 
-        again.hide();
+        // As GucciBot up to 0.9.8 saved it when the user started over.
+        let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        saved["hidden"] = 2.into();
+        fs::write(&file, saved.to_string()).unwrap();
+        let again = Kept::load(file.clone());
         let mut new = [message(None, "user", "2", "New")];
         again.add("t", &mut new, None);
         assert!(new[0].created_at.is_some());

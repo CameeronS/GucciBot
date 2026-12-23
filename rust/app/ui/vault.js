@@ -93,20 +93,18 @@ export function VaultSettings({ bot, team, agents }) {
       setError(problem(reason));
     } finally {
       // Replacing or forgetting a secret revokes all access, even if a later store operation failed.
-      if (!bot.away) {
-        setLinks(null);
-        try {
-          setLinks(await vaultLinks(bot.id));
-        } catch (reason) {
-          setError(problem(reason));
-        }
-        setGrants(null);
-        await destinations();
+      setLinks(null);
+      try {
+        setLinks(await vaultLinks(bot.id));
+      } catch (reason) {
+        setError(problem(reason));
       }
+      setGrants(null);
+      await destinations();
       setBusy(false);
     }
   };
-  useEffect(() => { change(vaultNames); }, [bot.away]);
+  useEffect(() => { change(vaultNames); }, []);
   const edit = (name) => {
     setError("");
     setEditing(name);
@@ -123,8 +121,7 @@ export function VaultSettings({ bot, team, agents }) {
           <h3><${Icon} name="lock" size=${13} />Secrets${names?.length > 0 && html`<span>${names.length}</span>`}</h3>
           ${names?.length > 0 && editing !== "" && add}
         </div>
-        ${names?.length > 0 && html`<p class="row about">${bot.away ? `Manage links on ${bot.name}’s home computer.`
-          : team ? "Team bots can only use approved read-only requests."
+        ${names?.length > 0 && html`<p class="row about">${team ? "Team bots can only use approved read-only requests."
           : `Link a secret for ${bot.name}’s chats and Rounds. With Full access, any of ${bot.name}’s commands can send it to a service without asking.`}</p>`}
         ${names === null && !error && html`<div class="row vault-loading" role="status">Loading secrets…</div>`}
         ${error && editing === null && html`<div class="provider-error" role="alert">
@@ -148,19 +145,19 @@ export function VaultSettings({ bot, team, agents }) {
                 <button class="link danger" disabled=${disabled} onClick=${() => setForgetting(name)}>Forget…</button>
               </div>
             </div>
-            ${!bot.away && (linked ? html`<div class="vault-linked">
+            ${linked ? html`<div class="vault-linked">
               <span class="connected" role="status"><${Icon} name="check" size=${10.4} line=${2.4} />${team ? "Inactive on team" : `Linked to ${bot.name}`}</span>
               <button class="link" disabled=${disabled} onClick=${() => toggle(name, false)}>Unlink</button>
-            </div>` : !team && html`<button class="primary" disabled=${disabled || !links} onClick=${() => toggle(name, true)}><${Icon} name="link" size=${10.4} />Link to ${bot.name}</button>`)}
+            </div>` : !team && html`<button class="primary" disabled=${disabled || !links} onClick=${() => toggle(name, true)}><${Icon} name="link" size=${10.4} />Link to ${bot.name}</button>`}
           </div>`;
         })}
-        ${links?.length > 0 && !team && !bot.away && html`<p class="vault-hint" role="status"><${Icon} name="info" size=${11} /><span>${!local
+        ${links?.length > 0 && !team && html`<p class="vault-hint" role="status"><${Icon} name="info" size=${11} /><span>${!local
           ? "Choose a local runner under Settings → Run bots with to use linked secrets."
           : mode === "neverAllow" ? "Read-only mode blocks commands, including those with linked secrets."
           : mode === "fullAccess" || mode === "workspaceOnly" ? "Ready for chat and Rounds. Ask first rules still apply."
           : "Commands with linked secrets need approval unless you choose Full access."}</span></p>`}
       </section>
-      ${!bot.away && ((team && names?.length > 0) || !!grants?.length || !!grantError) && html`<section class="vault feeds">
+      ${((team && names?.length > 0) || !!grants?.length || !!grantError) && html`<section class="vault feeds">
         <div class="vault-head">
           <h3><${Icon} name="plug" size=${13} />${team ? "Read-only requests" : "Previously approved requests"}</h3>
           ${team && !adding && names?.length > 0 && html`<button class="primary" disabled=${busy || editing !== null || !grants}

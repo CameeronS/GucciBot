@@ -66,10 +66,6 @@ pub struct Profile {
     pub archived_chats: Vec<ArchivedChat>,
     #[serde(default, rename = "continueFrom", skip_serializing_if = "Option::is_none")]
     pub continue_from: Option<String>,
-    /// The machine `thread` is on, as T3 Code here knows it, when the bot's conversation lives on another of the
-    /// user's computers. See `sync`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<String>,
     /// What its thread was last told about how to behave. See `brain::lesson`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taught: Option<String>,
@@ -122,7 +118,6 @@ impl Profile {
             auto_chats: false,
             archived_chats: vec![],
             continue_from: None,
-            home: None,
             taught: None,
             told_rules: None,
             placed: None,
@@ -160,7 +155,6 @@ pub const COLORS: usize = 13;
 pub const SHAPES: usize = 12;
 /// The shape whose artwork each color comes from, for a bot that never got a shape.
 pub const SHAPE_FOR: [usize; COLORS] = [3, 8, 1, 7, 10, 11, 9, 4, 5, 3, 0, 2, 6];
-/// Every computer's first bot has this id, so the first bots of the user's computers are one bot to syncing.
 pub const FIRST_ID: &str = "first";
 /// The first bot's name until the user names it.
 pub const ORIGINAL_NAME: &str = "GucciBot";
@@ -245,13 +239,6 @@ impl Roster {
         new.color = (0..COLORS).find(|color| self.bots.iter().all(|bot| bot.color != *color)).unwrap_or(self.bots.len() % COLORS);
         self.bots.push(new);
         self.bots.last_mut().unwrap()
-    }
-
-    /// Takes in a bot made on another computer, unless it's here already.
-    pub fn adopt(&mut self, bot: Profile) {
-        if self.get(&bot.id).is_none() {
-            self.bots.push(bot);
-        }
     }
 
     /// The last bot always stays.
@@ -343,8 +330,7 @@ impl Roster {
         bot.group.as_deref().filter(|id| self.groups.iter().any(|group| group.id == *id))
     }
 
-    /// A team goes away with its last bot. A plain group stays until the user removes it. Only for what the user
-    /// does here: one that's empty after hearing from another computer may be about to get a bot from a third.
+    /// A team goes away with its last bot. A plain group stays until the user removes it.
     pub fn drop_empty_team(&mut self, id: Option<&str>) {
         let is_left = self.bots.iter().any(|bot| bot.group.as_deref() == id);
         self.groups.retain(|group| is_left || !group.is_team || Some(group.id.as_str()) != id);
@@ -374,11 +360,6 @@ impl Roster {
         for bot in self.bots.iter_mut().filter(|bot| bot.group.as_deref() == Some(id)) {
             bot.group = None;
         }
-    }
-
-    /// Takes in the groups as all the user's computers have them.
-    pub fn adopt_groups(&mut self, groups: Vec<Group>) {
-        self.groups = groups;
     }
 }
 

@@ -42,13 +42,8 @@
 .settings .row.env-row { min-height: 56px; gap: 12px; }
 .env-meta { flex: 1; min-width: 0; }
 .env-name { display: block; overflow-wrap: anywhere; }
-.env-state { flex: none; font-size: 12px; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
-.env-state.online { color: var(--finished); }
-.env-runners span + span::before { content: "·"; margin-inline: 5px; }
 .settings .row.env-connect { align-items: flex-end; gap: 8px; padding-block: 12px; }
 .env-connect .push { height: 36px; border-radius: 9px; }
-.settings .row.env-actions { justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
-.env-code-input:not(:placeholder-shown) { font-family: var(--mono); letter-spacing: .12em; }
 
 @media (prefers-reduced-motion: no-preference) {
   /* What a setting opened comes from under it. */

@@ -29,10 +29,8 @@ pub async fn vault_names(window: WebviewWindow) -> Result<Vec<SecretName>, Strin
 
 fn selected(window: &WebviewWindow, bot: &str) -> Result<BotVault, String> {
     let vault = settings_vault(window)?;
-    let view = window.state::<Seat>().view();
-    let current = view.roster.current();
-    if current.id != bot || current.home.is_some() || view.remote_bots.contains(&current.id) {
-        return Err("Open the bot on its home computer.".into());
+    if window.state::<Seat>().view().roster.current().id != bot {
+        return Err("Open that bot’s chat first.".into());
     }
     Ok(vault)
 }

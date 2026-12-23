@@ -4,6 +4,7 @@
 mod archive;
 mod bundle;
 mod connecting;
+mod copies;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
@@ -24,7 +25,6 @@ mod seats;
 mod skills;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
-mod sync;
 #[cfg(target_os = "macos")]
 mod take_over;
 mod teams;
@@ -85,10 +85,6 @@ struct Threads {
     is_signed_out: AtomicBool,
     /// The sign-in runs out right after this thread accepted a message.
     expires_with: Mutex<&'static str>,
-    /// The projects in the T3 Code of the user's Mac, once there is one.
-    mac: Mutex<Option<Value>>,
-    /// The Mac is linked, but doesn't answer.
-    is_mac_off: AtomicBool,
     /// The projects in this T3 Code.
     projects: Mutex<Vec<Value>>,
     /// Threads that were archived.
@@ -126,10 +122,6 @@ impl Threads {
             return Some((200, JSON, json!({"result": {"tools": *self.tools.lock().unwrap()}}).to_string()));
         }
         let (tool, args) = (call.tool(), call.args());
-        if args["environmentId"] == "mac" && self.is_mac_off.load(SeqCst) {
-            let failure = json!({"isError": true, "content": [{"text": "The Mac isn't connected."}]});
-            return Some((200, JSON, json!({"result": failure}).to_string()));
-        }
         let thread = args["threadId"].as_str().unwrap_or_default().to_string();
         let held = if tool == "t3_thread_read" { &self.held } else { &self.held_archive };
         if ["t3_thread_read", "t3_thread_organize"].contains(&tool.as_str()) {
@@ -239,24 +231,15 @@ impl Threads {
                 self.rename(&thread, args["title"].as_str().unwrap());
                 json!({})
             }
-            "t3_project_list" => match (&*self.mac.lock().unwrap(), args["environmentId"].as_str()) {
-                (Some(projects), Some("mac")) => projects.clone(),
-                (_, None) => json!({"projects": *self.projects.lock().unwrap()}),
-                _ => json!({"projects": []}),
-            },
+            "t3_project_list" if args["environmentId"].is_null() => json!({"projects": *self.projects.lock().unwrap()}),
+            "t3_project_list" => json!({"projects": []}),
             "list_thread_pull_requests" if thread == "work" => {
                 json!({"pullRequests":[{"host":"github.com","repository":"fake/example","number":42,"state":"merged"}]})
             }
             "t3_project_read" => json!({"id": args["projectId"], "title": "Payments"}),
             "t3_project_create" => json!({"id": "its project"}),
             "t3_thread_launch" => json!({"threadId": "launched", "runId": "1"}),
-            "t3_environment_links" => match &*self.mac.lock().unwrap() {
-                Some(_) => {
-                    let status = if self.is_mac_off.load(SeqCst) { "unreachable" } else { "reachable" };
-                    json!({"links": [{"environmentId": "mac", "label": "Mac", "status": status}]})
-                }
-                None => json!({"links": []}),
-            },
+            "t3_environment_links" => json!({"links": []}),
             _ => return None,
         };
         let is_late = tool == "t3_thread_read" && self.late.lock().unwrap().take_if(|late| *late == thread).is_some();
@@ -312,7 +295,6 @@ struct World {
     server: TestServer,
     folder: TempDir,
     second: Duration,
-    sync_every: Duration,
     /// Looks for the Antigravity on this computer, and not only for the test's own.
     #[cfg(feature = "direct")]
     has_real_gemini: bool,
@@ -389,8 +371,6 @@ impl World {
             is_failing: false.into(),
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
-            mac: Mutex::default(),
-            is_mac_off: false.into(),
             projects: Mutex::default(),
             closed: Mutex::default(),
             held: Mutex::default(),
@@ -410,7 +390,6 @@ impl World {
             folder: tempfile::tempdir().unwrap(),
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
-            sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
             has_real_gemini: false,
             #[cfg(feature = "direct")]
@@ -480,7 +459,6 @@ impl World {
             },
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
             second: self.second,
-            sync_every: self.sync_every,
             vault: self.vault.clone(),
         };
         self.desk.sit(&Home::start(setup, None), DeviceId::Home, senses);

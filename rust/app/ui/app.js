@@ -145,9 +145,6 @@ export const notionConnect = (bot, mode, token) => tauri ? ask("notion_connect",
   : Promise.reject("Open the desktop app to connect Notion.");
 /** Gives up on the page in the browser. */
 export const notionCancel = () => attempt(ask("notion_cancel"));
-/** Gives the name of the computer, or fails with what to do about it. */
-export const linkEnvironment = (computer) => tauri ? ask("link_environment", computer)
-  : Promise.reject("Open the desktop app to link a computer.");
 
 /** Where the updater is. Development builds never look for updates, so theirs stays at `development`. */
 export function useUpdate() {
