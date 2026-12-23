@@ -336,14 +336,17 @@ async fn only_so_many_bytes_wait_on_either_side() {
     let device = home.with_device().await;
     let (ours, theirs) = meet(&home.home, &device.device).await;
     let picture = |id: u64| Frame::Bytes { id, what: "picture".into(), data: vec![id as u8; 5_000_000] };
-    let mut sent = 0;
-    while tokio::time::timeout(Duration::from_secs(3), theirs.send(picture(sent))).await.is_ok() {
+    // The fourth has to wait until the first is on its way, which takes seconds on a slow machine.
+    let mut sent = 4;
+    for id in 0..sent {
+        within(Duration::from_secs(60), theirs.send(picture(id))).await.unwrap();
+    }
+    while tokio::time::timeout(Duration::from_secs(6), theirs.send(picture(sent))).await.is_ok() {
         sent += 1;
         assert!(sent < 10, "{sent} pictures of 5 MB wait");
     }
-    assert!(sent > 3);
     for id in 0..sent {
-        assert!(soon(ours.receive()).await == Some(picture(id)));
+        assert!(within(Duration::from_secs(60), ours.receive()).await == Some(picture(id)));
     }
     check(&ours, &theirs).await;
 }
