@@ -421,6 +421,36 @@ await step("A message that waits for the home never goes to the laptop's own bot
   await shots("waited");
 });
 
+await step("A message that waits isn't sent without its picture", async () => {
+  const words = "Which plant is this?", picture = `[...document.querySelectorAll("main img")].some((it) => it.naturalWidth)`;
+  await laptop.click(chat("Chef"));
+  await laptop.sees("How can I help?");
+  willPick(laptop, join(repo, "rust/app/icons/icon.png"), "plant.png");
+  await laptop.click("Attach Images");
+  await laptop.until("the picture in the draft", picture);
+  await studio.close();
+  await eventually("The laptop notices", () => standing(laptop), "offline", 30_000);
+  await write(laptop, words);
+  await laptop.press("Enter", 13);
+  await laptop.sees("Sends when Studio is back");
+  studio = await run("studio", { keep: true });
+  await eventually("The laptop is back at Studio", () => standing(laptop), "connected", 60_000);
+  await closeDevices(laptop);
+  await laptop.sees("Attach it again before you send this", 60_000);
+  await sleep(2000);
+  check("The bot didn't get the words alone", told(studio, words), 0);
+  check("The words are still there", await laptop.js(`${message.slice(3)}.value`), words);
+  await shots("picture-gone", laptop);
+  await laptop.click("Attach Images");
+  await laptop.until("the picture in the draft again", picture);
+  await laptop.click("Send Message");
+  await studio.click(chat("Chef"));
+  await eventually("The bot answers it", async () => (await lines(studio)).endsWith(`${words} Chef Got it.`));
+  check("It arrived once", told(studio, words), 1);
+  await studio.until("its picture", `[...document.querySelectorAll('[aria-label="Conversation"] img')].some((it) => it.src.includes("image") && it.naturalWidth > 1)`);
+  await shots("picture-sent");
+});
+
 if (given.server) await step("A server is the home, and the first device chooses who runs the bots", async () => {
   const fresh = await run("fresh"), server = (...args) => execSync([given.server, ...args.map((it) => `"${it}"`)].join(" "), { encoding: "utf8" });
   try {
