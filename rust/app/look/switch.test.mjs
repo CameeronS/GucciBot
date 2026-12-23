@@ -1759,6 +1759,13 @@ test("a server takes one line to paste, and then its code", { skip }, async () =
   assert.deepEqual(asked(it), [["copy", { text: line }], ["join_home", { code: "R8TW-3HNC" }], ["use_home", { id: "server" }]]);
 });
 
+test("the first device that joins a new server chooses who runs its bots", { skip }, async () => {
+  const it = await visit(["On a server", { type: ["joinCode", "R8TW3HNC"] }, "Connect", { see: "The soup is on" }, { view: { phase: { is: "choosing" } } }, { wait: 100 }, { read: "asked" }],
+    { page: null, homes: "alone", isFirst: true });
+  assert.match(it.asked.text, /Choose a provider Your bots on my-vm think with it/);
+  assert.doesNotMatch(it.asked.text, /Set up your server|Where should your bots live/);
+});
+
 test("someone who has bots is never asked where they live", { skip }, async () => {
   const { chat } = await visit([{ read: "chat" }], { page: null, homes: "alone" });
   assert.match(chat.text, /The dashboard tests are running/);
