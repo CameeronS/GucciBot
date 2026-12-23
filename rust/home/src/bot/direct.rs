@@ -36,12 +36,15 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use tokio::{
-    sync::mpsc::UnboundedSender,
+    sync::{mpsc::UnboundedSender, oneshot},
     task::{AbortHandle, yield_now},
     time::timeout,
 };
 
-use super::{Bots, Change, State, fleet::FleetBridge, permissions::Screen, secrets::Lender, skills::Reader};
+use super::{
+    Bots, Change, Start, State, Status, Work, chat::Chat, fleet::FleetBridge, permissions::Screen, phase::seen, seats::Here,
+    secrets::Lender, skills::Reader,
+};
 use crate::view::{Activity, Approval, Attention, Phase, Runner, Standing};
 
 /// How long the user waits for what was said in T3 Code since, before they see what's known here.
@@ -114,7 +117,6 @@ struct Conversation {
     taught: Option<String>,
     told_rules: Option<String>,
     model: Option<String>,
-    home: Option<String>,
     placed: Option<String>,
     shown: Option<String>,
     last_activity_at: Option<i64>,
@@ -122,9 +124,9 @@ struct Conversation {
 
 impl Parked {
     /// The bot's thread in T3 Code while something else runs it.
-    pub(super) fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
-        let Conversation { thread, home, .. } = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?;
-        Some(ThreadRef { id: thread.clone()?, environment: home.clone() })
+    fn in_t3_code(&self, bot: &str) -> Option<ThreadRef> {
+        let id = self.conversations.get(&Runner::T3Code)?.bots.get(bot)?.thread.clone()?;
+        Some(ThreadRef { id, environment: None })
     }
 
     /// The model the user chose for the bot with a runner that isn't in use.
@@ -132,10 +134,10 @@ impl Parked {
         self.conversations.get(&runner)?.bots.get(bot)?.model.as_deref()
     }
 
-    /// Lets go of the bot's other conversations. One on another computer is that one's to put away.
+    /// Lets go of the bot's other conversations.
     fn forget(&mut self, bot: &str) {
         let others = self.conversations.values_mut().filter_map(|parked| parked.bots.get_mut(bot));
-        for other in others.filter(|other| other.home.is_none()) {
+        for other in others {
             *other = Conversation { model: other.model.take(), ..Conversation::default() };
         }
     }
@@ -147,8 +149,7 @@ impl Parked {
         self.conversations.values_mut().for_each(|parked| parked.bots.retain(|id, _| ids.contains(id)));
         let leaving = self.conversations.entry(old).or_default();
         for id in ids {
-            let Some(Profile { thread, taught, told_rules, model, home, placed, shown, last_activity_at, .. }) =
-                roster.get_mut(&id)
+            let Some(Profile { thread, taught, told_rules, model, placed, shown, last_activity_at, .. }) = roster.get_mut(&id)
             else {
                 continue;
             };
@@ -157,7 +158,6 @@ impl Parked {
             mem::swap(&mut other.taught, taught);
             mem::swap(&mut other.told_rules, told_rules);
             mem::swap(&mut other.model, model);
-            mem::swap(&mut other.home, home);
             mem::swap(&mut other.placed, placed);
             mem::swap(&mut other.shown, shown);
             mem::swap(&mut other.last_activity_at, last_activity_at);
@@ -220,21 +220,25 @@ impl State {
     }
 }
 
-impl Bots {
+impl Here {
     /// Takes every bot to its conversation with this runner and starts over there.
-    pub(super) fn run_with(self: &Rc<Self>, runner: Runner) {
+    pub(super) fn run_with(&self, runner: Runner) {
+        let phase = self.phase();
         {
             let state = self.now();
             let agents = &state.view.agents;
             // At the first start there's `start_with`.
             let is_settled = agents.is_undecided || agents.runner == runner;
-            if is_settled || matches!(state.view.phase, Phase::Loading(_)) || state.view.is_connecting {
+            let is_loading = |chat: &Chat| matches!(chat.work, Some(Work::Loading(_)));
+            let is_loading = matches!(phase, Phase::Loading(_)) || state.chats.values().any(is_loading);
+            if is_settled || is_loading || state.view.is_connecting {
                 return;
             }
+            let is_busy = |chat: &Chat| chat.work == Some(Work::Thinking) || chat.asked.is_some();
             if state.is_direct()
                 && runner != Runner::T3Code
-                && (matches!(state.view.phase, Phase::Thinking | Phase::Speaking)
-                    || state.asked.is_some()
+                && (matches!(phase, Phase::Thinking | Phase::Speaking)
+                    || state.chats.values().any(is_busy)
                     || state.direct.as_ref().is_some_and(|direct| direct.busy()))
             {
                 drop(state);
@@ -242,22 +246,31 @@ impl Bots {
                 return;
             }
         }
-        self.set_asked(None);
-        self.interrupt();
-        self.leave_call();
+        let asking: Vec<_> = self.now().chats.keys().cloned().collect();
+        asking.iter().for_each(|bot| _ = self.set_asked(bot, None));
+        for here in self.seats() {
+            here.interrupt();
+            here.leave_call();
+        }
+        self.change_all(|own| {
+            (own.is_hands_free, own.is_muted) = (false, false);
+            (own.contact, own.glance, own.problem, own.put_through) = (None, None, None, None);
+            own.drafts.values_mut().for_each(|(_, contact)| *contact = None);
+        });
         {
+            let open: HashSet<_> = self.seats().iter().map(Here::current).collect();
             let state = &mut *self.change();
-            (state.view.is_hands_free, state.view.is_muted, state.view.is_connected) = (false, false, false);
-            (state.view.contact, state.view.contacts, state.view.lines, state.view.glance) = (None, vec![], vec![], None);
-            state.view.problem = None;
+            state.view.is_connected = false;
+            state.view.contacts.clear();
             state.view.attention.clear();
-            state.drafts.values_mut().for_each(|(_, contact)| *contact = None);
-            (state.client, state.brain, state.overview, state.watcher) = (None, None, None, None);
-            (state.interruption, state.put_through) = (None, None);
+            (state.client, state.overview, state.watcher) = (None, None, None);
+            state.chats.values_mut().for_each(Chat::close);
+            for bot in &open {
+                state.chat(bot).lines = Some(vec![]);
+            }
             state.brains.clear();
             state.progress.clear();
             state.view.steps.clear();
-            state.pages.clear();
             state.looks.clear();
             state.undelivered.clear();
             state.view.question = None;
@@ -273,6 +286,78 @@ impl Bots {
         self.load();
     }
 
+    /// Has what the user chose at the first start run the bots, and starts the app.
+    pub(super) fn start_with(&self, runner: Runner, model: String) {
+        let current = self.current();
+        {
+            let state = &mut *self.change();
+            let agents = &state.view.agents;
+            let is_offered = matches!(agents.standing(runner), Some(Standing::Ready { models, .. })
+                if models.iter().any(|it| it.id == model));
+            if !agents.is_undecided || !is_offered {
+                return;
+            }
+            state.take_to(runner);
+            if let Some(bot) = state.view.roster.get_mut(&current) {
+                bot.model = Some(model);
+            }
+        }
+        self.save();
+        self.load();
+    }
+
+    /// Has the agent sign the user in, in their browser.
+    pub(super) fn sign_in_to(&self, runner: Runner) {
+        if !matches!(self.now().view.agents.standing(runner), Some(Standing::SignedOut { .. })) {
+            return;
+        }
+        let this = self.clone();
+        let task = self.spawn(async move {
+            let done = this.sign_in_with(runner).await;
+            let is_undecided = {
+                let state = &mut *this.change();
+                state.signing_in.remove(&runner);
+                let problem = done.as_ref().err().map(Error::to_string);
+                state
+                    .view
+                    .agents
+                    .stand(runner, problem.map_or(Standing::Checking, |it| Standing::SignedOut { problem: Some(it) }));
+                state.view.agents.is_undecided
+            };
+            if done.is_err() {
+                return;
+            }
+            this.tell(Change::Front);
+            if is_undecided { this.look_at(runner, search_path().await).await } else { this.load() }
+        });
+        let state = &mut *self.change();
+        state.signing_in.insert(runner, SigningIn { task, codes: None });
+        state.view.agents.stand(runner, Standing::SigningIn { page: None, takes_code: false });
+    }
+
+    async fn sign_in_with(&self, runner: Runner) -> Result<()> {
+        let agent = self.agent(runner, search_path().await)?;
+        let Some(sign_in) = agent.sign_in() else {
+            return Err(Error::new(format!("{} has to be signed in to by itself.", runner.name())));
+        };
+        let mut sign_in = sign_in.await?;
+        let page = sign_in.page.to_string();
+        if !sign_in.opens_itself {
+            self.tell(Change::Open(page.clone()));
+        }
+        {
+            let state = &mut *self.change();
+            let codes = sign_in.codes.take();
+            state.view.agents.stand(runner, Standing::SigningIn { page: Some(page), takes_code: codes.is_some() });
+            if let Some(signing_in) = state.signing_in.get_mut(&runner) {
+                signing_in.codes = codes;
+            }
+        }
+        sign_in.done().await
+    }
+}
+
+impl Bots {
     /// Has the conversations outside T3 Code at hand, whatever runs the bots.
     pub(super) fn gather(self: &Rc<Self>, t3: T3Client) {
         let known = self.now().direct.clone();
@@ -313,12 +398,11 @@ impl Bots {
         let (old, client) = {
             let state = &mut *self.state.borrow_mut();
             let old = state.parked.in_t3_code(bot).filter(|_| state.is_direct());
-            let is_far = old.as_ref().is_some_and(|thread| thread.environment.is_some());
             if let Some(kept) = state.kept.get(bot) {
-                if is_far { kept.hide() } else { kept.clear() }
+                kept.clear();
             }
             state.parked.forget(bot);
-            (old.filter(|_| !is_far), state.client.clone())
+            (old, state.client.clone())
         };
         self.save();
         if let Some((old, client)) = old.zip(client).filter(|(_, client)| client.can().archives) {
@@ -328,9 +412,9 @@ impl Bots {
 
     /// Shows what could run the bots, each as soon as that's known, for the user to choose from.
     pub(super) fn offer_providers(self: &Rc<Self>) {
+        self.starts(Start::Choosing);
         {
             let view = &mut self.change().view;
-            view.phase = Phase::Choosing;
             for runner in [Runner::Claude, Runner::Codex] {
                 if !matches!(view.agents.standing(runner), Some(Standing::Ready { .. } | Standing::SigningIn { .. })) {
                     view.agents.stand(runner, Standing::Checking);
@@ -380,73 +464,6 @@ impl Bots {
             Err(Error::NotSignedIn(_)) => Standing::SignedOut { problem: None },
             Err(error) => Standing::Trouble { problem: error.to_string() },
         }
-    }
-
-    /// Has what the user chose at the first start run the bots, and starts the app.
-    pub(super) fn start_with(self: &Rc<Self>, runner: Runner, model: String) {
-        {
-            let state = &mut *self.change();
-            let agents = &state.view.agents;
-            let is_offered = matches!(agents.standing(runner), Some(Standing::Ready { models, .. })
-                if models.iter().any(|it| it.id == model));
-            if !agents.is_undecided || !is_offered {
-                return;
-            }
-            state.take_to(runner);
-            state.view.roster.current_mut().model = Some(model);
-        }
-        self.save();
-        self.load();
-    }
-
-    /// Has the agent sign the user in, in their browser.
-    pub(super) fn sign_in_to(self: &Rc<Self>, runner: Runner) {
-        if !matches!(self.now().view.agents.standing(runner), Some(Standing::SignedOut { .. })) {
-            return;
-        }
-        let this = self.clone();
-        let task = self.spawn(async move {
-            let done = this.sign_in_with(runner).await;
-            let is_undecided = {
-                let state = &mut *this.change();
-                state.signing_in.remove(&runner);
-                let problem = done.as_ref().err().map(Error::to_string);
-                state
-                    .view
-                    .agents
-                    .stand(runner, problem.map_or(Standing::Checking, |it| Standing::SignedOut { problem: Some(it) }));
-                state.view.agents.is_undecided
-            };
-            if done.is_err() {
-                return;
-            }
-            (this.tell)(Change::Front);
-            if is_undecided { this.look_at(runner, search_path().await).await } else { this.load() }
-        });
-        let state = &mut *self.change();
-        state.signing_in.insert(runner, SigningIn { task, codes: None });
-        state.view.agents.stand(runner, Standing::SigningIn { page: None, takes_code: false });
-    }
-
-    async fn sign_in_with(&self, runner: Runner) -> Result<()> {
-        let agent = self.agent(runner, search_path().await)?;
-        let Some(sign_in) = agent.sign_in() else {
-            return Err(Error::new(format!("{} has to be signed in to by itself.", runner.name())));
-        };
-        let mut sign_in = sign_in.await?;
-        let page = sign_in.page.to_string();
-        if !sign_in.opens_itself {
-            (self.tell)(Change::Open(page.clone()));
-        }
-        {
-            let state = &mut *self.change();
-            let codes = sign_in.codes.take();
-            state.view.agents.stand(runner, Standing::SigningIn { page: Some(page), takes_code: codes.is_some() });
-            if let Some(signing_in) = state.signing_in.get_mut(&runner) {
-                signing_in.codes = codes;
-            }
-        }
-        sign_in.done().await
     }
 
     pub(super) fn give_code(&self, runner: Runner, code: &str) {
@@ -513,7 +530,7 @@ impl Bots {
 
     /// The bot's model with this runner, which the chats needn't use now.
     pub(super) async fn model_with(&self, runner: Runner, bot: &str) -> Result<BrainModel> {
-        let is_in_use = |state: &State| state.view.agents.runner == runner && state.view.is_usable();
+        let is_in_use = |state: &State| state.view.agents.runner == runner && state.is_up();
         let known = Some(self.now()).filter(|state| is_in_use(state)).map(|state| state.models.clone());
         let models = match known {
             Some(models) => models,
@@ -575,15 +592,12 @@ impl Bots {
                 (view.agents.approvals, view.activity, view.round_activity) = (approvals, activity, round_activity);
             }
             // Bots go on by themselves once work they left running is done.
-            let (shown, brain) = {
+            let at_work: Vec<_> = {
                 let state = self.now();
-                let shown = state.view.shown().id.clone();
-                let brain = state.brains.get(&shown).filter(|_| working.contains(&self.setup.folder(&shown))).cloned();
-                (shown, brain)
+                let is_at_work = |id: &str| self.shows(id) && working.contains(&self.setup.folder(id));
+                state.brains.iter().filter(|(id, _)| is_at_work(id)).map(|(id, brain)| (id.clone(), brain.clone())).collect()
             };
-            if let Some(brain) = brain {
-                self.pick_up(&shown, &brain);
-            }
+            at_work.iter().for_each(|(id, brain)| self.pick_up(id, brain));
             if !direct.busy() && self.now().view.agents.switch_blocked {
                 self.change().view.agents.switch_blocked = false;
             }
@@ -593,7 +607,17 @@ impl Bots {
         }
     }
 
-    pub(super) fn quit(self: &Rc<Self>) {
+    pub(super) fn status(&self) -> Status {
+        let state = self.now();
+        Status {
+            bots: state.view.roster.bots().iter().map(|bot| bot.name.clone()).collect(),
+            phase: seen(&state.start, None, None, false),
+            agent: state.view.agents.found.clone(),
+            problem: state.view.agents.problem.clone(),
+        }
+    }
+
+    pub(super) fn quit(self: &Rc<Self>, done: oneshot::Sender<()>) {
         let (this, direct) = (self.clone(), self.now().direct.clone());
         self.stop_signing_in();
         self.spawn(async move {
@@ -602,7 +626,8 @@ impl Bots {
             if let Some(direct) = direct {
                 direct.close().await;
             }
-            (this.tell)(Change::Quit);
+            this.tell(Change::Quit);
+            _ = done.send(());
         });
     }
 }
@@ -638,14 +663,13 @@ mod tests {
 
     #[test]
     fn each_runner_keeps_its_own_conversations() {
-        let max = Profile { thread: Some("t3 max".into()), home: Some("pc".into()), ..Profile::new("Max", "Alfie") };
+        let max = Profile { thread: Some("t3 max".into()), ..Profile::new("Max", "Alfie") };
         let mut state = (Roster::new(max.clone()), Parked::default());
         let go = |(roster, parked): &mut (Roster, Parked), old, new| {
             parked.exchange(old, new, roster);
             roster.current().thread.clone()
         };
         assert_eq!(go(&mut state, Runner::T3Code, Runner::Claude), None);
-        assert_eq!(state.0.current().home, None);
         state.0.current_mut().thread = Some("claude max".into());
         state.0.current_mut().name = "Maxine".into();
         assert_eq!(go(&mut state, Runner::Claude, Runner::Codex), None);
@@ -665,7 +689,7 @@ mod tests {
         let mut max = Profile::new("Max", "Alfie");
         max.thread = Some("t3".into());
         let id = max.id.clone();
-        let mut state = State::new(crate::view::View::new(Roster::new(max)));
+        let mut state = State::new(crate::view::Shared::new(Roster::new(max)));
         let settings = json!({"runner":"antigravity","antigravity":{"bots":{(id.clone()):{"thread":"gemini","model":"neon"}}}});
         state.restore(serde_json::from_value(settings).unwrap());
         assert_eq!(state.view.agents.runner.name(), "Antigravity");
@@ -690,7 +714,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
         let open = || {
-            let mut state = State::new(crate::view::View::new(Roster::new(Profile::new("Max", "Alfie"))));
+            let mut state = State::new(crate::view::Shared::new(Roster::new(Profile::new("Max", "Alfie"))));
             state.restore(Settings::load(&file).direct.unwrap_or_else(Saved::undecided));
             state
         };

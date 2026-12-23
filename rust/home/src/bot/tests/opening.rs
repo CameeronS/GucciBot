@@ -113,7 +113,7 @@ async fn settings_changed_while_a_chat_opens_leave_it_opening() {
     world.act(Act::ChangeJob { id: "first".into(), job: "Bakes".into() });
     world.wait("the job", |view| view.roster.current().job == "Bakes").await;
     assert_eq!(texts(&opened(&world).await), ["Hello", "Okay."]);
-    assert!(world.views().iter().all(|view| view.is_usable() && view.phase != Phase::Speaking));
+    assert!(world.views().iter().all(|view| view.phase.is_usable() && view.phase != Phase::Speaking));
 }
 
 #[tokio::test(flavor = "multi_thread")]

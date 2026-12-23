@@ -1,0 +1,138 @@
+/* Homes and devices: the first start, the Devices page, and the line while a home can't be reached */
+
+/* Where the bots live, at the first start. The frame is in providers.css. */
+.place-step { display: flex; flex-direction: column; }
+.place-step > .portrait { align-self: flex-start; margin: 0 0 14px -4px; }
+.choosing h1:focus-visible { outline: none; }
+.choosing b, .row.about b { font-weight: 550; color: var(--text); }
+.step-back { align-self: flex-start; display: flex; align-items: center; gap: 5px; height: 28px; margin: 0 0 12px -9px; padding: 0 10px 0 7px; border-radius: var(--r-s); font-weight: 500; color: var(--tool); }
+.step-back:hover { background: var(--hover); color: var(--text); }
+.step-back .icon { rotate: 180deg; }
+.places { display: grid; gap: 10px; }
+.places .option { width: 100%; min-height: 64px; gap: 14px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.places .option:hover { background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--bot) 45%, var(--card-edge)), var(--lift-2); }
+.places .option:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.places i { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: var(--accent); background: var(--selected); }
+.places strong { font-size: 14px; line-height: 20px; }
+.places small { font-size: 12.5px; line-height: 17px; }
+.places .option > .icon { color: var(--quiet); }
+.place-todo { display: grid; gap: 22px; margin: 0; padding: 0; list-style: none; counter-reset: place; }
+.place-todo li { position: relative; display: grid; gap: 9px; padding-left: 34px; }
+.place-todo li::before { counter-increment: place; content: counter(place); position: absolute; left: 0; top: -1px; width: 22px; height: 22px; border-radius: 50%; text-align: center; font: 600 12px/22px var(--font); color: var(--accent); background: var(--selected); }
+.place-todo strong { font-size: 14px; line-height: 20px; font-weight: 570; }
+.place-todo small { font-size: 12.5px; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.place-todo .entry { font-size: 0; line-height: 0; gap: 0; }
+
+/* A code to join with. It's typed in as it's read out: big, and in two groups. */
+.join-home { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.join-home .entry input { height: 40px; font: 500 16px/20px var(--mono); letter-spacing: .06em; border-radius: 10px; }
+.join-home .entry input:not(:placeholder-shown) { text-overflow: ellipsis; }
+.join-home .primary { min-height: 40px; min-width: 92px; }
+.join-from { grid-column: 1 / -1; display: flex; gap: 9px; font-size: 12.5px; line-height: 18px; color: var(--tool); text-wrap: pretty; }
+.choosing .join-from { margin: 0; }
+.join-from .icon { flex: none; margin-top: 2.5px; color: var(--accent); }
+#join-trouble { grid-column: 1 / -1; }
+#join-trouble:empty { display: none; }
+.settings .join-home { padding-bottom: 16px; }
+.settings .join-home .trouble-note, .join-home .trouble-note { margin: 0; }
+
+/* The code of this computer */
+.settings .row.add-device small { text-wrap: pretty; }
+.invite { display: grid; gap: 12px; padding: 16px 0 18px; }
+.row + .invite { border-top: 1px solid var(--rule); }
+.invite p { font-size: 12.5px; line-height: 18px; color: var(--tool); text-wrap: pretty; }
+.invite b { font-weight: 550; color: var(--text); }
+.invite-code { display: flex; flex-wrap: wrap; gap: 4px 16px; width: fit-content; border-radius: 6px; font: 600 34px/42px var(--mono); letter-spacing: .06em; color: var(--strong); }
+.invite-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.invite-foot > span:first-child { margin-right: auto; font-size: 12.5px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.device-news p { display: flex; align-items: center; gap: 7px; padding: 0 0 13px; font-size: 12.5px; line-height: 17px; color: var(--tool); }
+.device-news .icon { flex: none; color: var(--finished); }
+.settings .env-row small.env-trouble { color: var(--danger); }
+.settings .env-row > .connected { flex: none; }
+@container (max-width: 480px) {
+  .ask { grid-template-columns: auto minmax(0, 1fr); }
+  .ask > .invite-code, .ask > .ask-waits, .ask > .ask-ways { grid-column: 1 / -1; }
+  .ask > .invite-code { font-size: 30px; line-height: 36px; margin-block: 4px; }
+}
+
+/* Signing in, which looks the same as joining but isn't read out in groups */
+.sign-in .entry input[type="email"] { font: inherit; font-size: 14px; font-weight: 400; letter-spacing: 0; }
+.sign-in > p, .sign-in > div { grid-column: 1 / -1; }
+.sign-in > p { font-size: 13px; line-height: 19px; color: var(--tool); overflow-wrap: anywhere; }
+.sign-in > .sign-in-other { font-size: 12.5px; color: var(--quiet); }
+.sign-in > div:empty { display: none; }
+.settings .sign-in { padding-top: 2px; }
+.choosing .to-account { margin-top: 18px; font-size: 13px; line-height: 20px; color: var(--tool); overflow-wrap: anywhere; }
+.to-account .link, .sign-in-other .link { font-size: inherit; }
+
+/* The homes in the account, and what came of asking one */
+.account-homes { padding-inline: 16px; }
+.account-homes .row { margin-inline: 0; }
+.account-homes .env-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding-inline: 0; }
+.account-homes .env-meta { flex: 1; min-width: 0; }
+.account-homes .env-row small { display: block; font-size: 12.5px; line-height: 17px; color: var(--quiet); }
+.account-home + .account-home, .account-home + .row, .row + .account-home { border-top: 1px solid var(--rule); }
+.asked { display: grid; gap: 12px; padding: 2px 0 16px; }
+.asked > p { display: flex; align-items: center; gap: 9px; font-size: 13px; line-height: 19px; color: var(--tool); overflow-wrap: anywhere; }
+.asked > p .turning { flex: none; }
+.asked b { font-weight: 550; color: var(--text); }
+.settings .asked .join-home { padding-bottom: 0; }
+.asked-ways { display: flex; }
+.settings .account-leave { justify-content: flex-end; }
+
+/* Who wants to join, over the chat or a page of the settings */
+.asks { container-type: inline-size; }
+.asks > * { margin: 10px 20px 0; }
+.settings > .asks { flex: none; width: min(100% + 8px, 680px); margin-inline: auto; }
+.split .bot-panel > .asks { display: none; }
+.ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 13px 16px; border-radius: var(--r-l); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge), var(--lift-1); }
+.ask > .icon { color: var(--accent); }
+.ask-about { min-width: 0; overflow-wrap: anywhere; }
+.ask strong { display: block; font-size: 14px; line-height: 20px; font-weight: 570; }
+.ask small { display: block; font-size: 12.5px; line-height: 17px; color: var(--quiet); text-wrap: pretty; }
+.ask .invite-code { flex-wrap: nowrap; font-size: 24px; line-height: 30px; column-gap: 12px; }
+.ask-waits { display: flex; align-items: center; gap: 8px; color: var(--tool); }
+.ask-ways { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ask-ways .time-left { margin-right: auto; font-size: 12.5px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+
+/* While it can't be reached: a line, not an alarm */
+.away > div { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; margin: 10px 20px 0; padding: 9px 12px 9px 14px; border-radius: var(--r-m); background: var(--side); box-shadow: inset 0 0 0 1px var(--line); }
+.away .icon { flex: none; color: var(--tool); }
+.away > div > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.away strong { display: block; font-weight: 550; }
+.away small { display: block; font-size: 12px; line-height: 16px; color: var(--quiet); text-wrap: pretty; }
+/* The chat next to a panel says it already. */
+.split .bot-panel > .away { display: none; }
+.settings > .away { flex: none; width: min(100% + 8px, 680px); margin-inline: auto; }
+.away[data-refused] > div { background: color-mix(in oklab, var(--question) 8%, var(--page)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--question) 20%, transparent); }
+.away[data-refused] .icon { --mark: var(--page); color: var(--question); }
+.held { display: flex; align-items: center; gap: 7px; padding: 0 2px 0 8px; font-size: 12.5px; color: var(--tool); }
+.held:empty { display: none; }
+.held .icon { flex: none; }
+.held span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held .link { flex: none; margin-left: auto; padding-inline: 4px; }
+
+.reaching { display: grid; justify-items: center; gap: 18px; text-align: center; }
+.reaching-mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--accent); background: var(--selected); }
+.reaching-mark .turning { width: 24px; height: 24px; }
+.choosing .reaching h1 { font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+.choosing .reaching h1 + p { margin: 6px 0 0; font-size: 13.5px; line-height: 20px; min-height: 40px; text-wrap: balance; }
+.reaching-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* Which home it is, over the buttons of the sidebar */
+.home-button { width: auto; height: 32px; margin: 2px 2px 0; padding: 0 10px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--quiet); }
+.home-button i { flex: none; width: 7px; height: 7px; margin-inline: 3px; border-radius: 50%; background: light-dark(#1fa35f, #4cd180); }
+.home-button i[data-away] { background: none; box-shadow: inset 0 0 0 1.5px var(--quiet); }
+.home-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-height: 620px) { .place-step > .portrait { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .places .option { transition: box-shadow var(--fast), scale var(--mid) var(--spring); }
+  .places .option:active { scale: .985; }
+  .away > div, .device-news p, .held > * { animation: fade var(--mid) var(--out); }
+  .invite, .ask, .asked { animation: rise var(--mid) var(--out); }
+}
+@media (forced-colors: active) {
+  .places .option, .away > div, .ask { border: 1px solid; }
+  .home-button i { forced-color-adjust: none; }
+}

@@ -2,8 +2,8 @@
 
 use std::sync::Mutex;
 
-use guccibot_core::{orders::ThreadRef, roster::Profile};
-use serde_json::json;
+use guccibot_core::orders::ThreadRef;
+use serde_json::{Value, json};
 use tauri::{
     AppHandle, Manager, Wry,
     image::Image,
@@ -12,9 +12,9 @@ use tauri::{
 };
 
 use crate::{
-    bot::Bot,
+    bots::{self, Bot, Shown},
     journal,
-    view::{Act, Phase, View},
+    view::Phase,
     windows,
 };
 
@@ -24,6 +24,8 @@ enum Item {
     Line,
     /// What to do, its name and whether it's possible now.
     Do(&'static str, String, bool),
+    /// Its name and the act, which says what it stops. That can be over once the user gets to it.
+    Stop(&'static str, Value),
     /// Something to pick, and whether it's the current one.
     Pick(String, String, bool),
     /// The bots to switch to: ID, name and whether it's the current one.
@@ -34,19 +36,20 @@ enum Item {
 const QUIT: &str = if cfg!(target_os = "macos") { "Quit and Stop Bots" } else { "Quit GucciBot" };
 
 /// A bot's name, with a dot when it has something the user hasn't seen.
-fn named(view: &View, bot: &Profile) -> String {
-    if view.attention.contains_key(&bot.id) { format!("{} •", bot.name) } else { bot.name.clone() }
+fn named(bot: &Bot) -> String {
+    if bot.attention.is_some() { format!("{} •", bot.name) } else { bot.name.clone() }
 }
 
-fn items(view: &View) -> Vec<Item> {
+fn items(view: &Shown) -> Vec<Item> {
     let item = |id, name: &str| Item::Do(id, name.into(), true);
-    let current = view.roster.current();
-    let mut items = vec![Item::Status(view.status()), Item::Line, item("open", &format!("Open {}", view.shown().name))];
-    let bots: Vec<_> = view.roster.bots().iter().map(|it| (it.id.clone(), named(view, it), it.id == current.id)).collect();
+    // There's no bot yet while the user waits for the first view of another home.
+    let seen = view.seen().map_or("GucciBot", |bot| &bot.name);
+    let mut items = vec![Item::Status(view.status.clone()), Item::Line, item("open", &format!("Open {seen}"))];
+    let bots: Vec<_> = view.bots.iter().map(|it| (it.id.clone(), named(it), view.is_current(it))).collect();
     if bots.len() > 1 {
-        items.push(Item::Bots(bots, view.is_usable()));
+        items.push(Item::Bots(bots, view.phase.is_usable()));
     }
-    if view.is_dictating() {
+    if view.phase.is_dictating() {
         if view.phase == Phase::Dictating {
             items.push(item("finishDictation", "Finish Dictation"));
         }
@@ -55,12 +58,12 @@ fn items(view: &View) -> Vec<Item> {
         items.push(item("mute", if view.is_muted { "Unmute Microphone" } else { "Mute Microphone" }));
         items.push(item("hangUp", "End Call"));
     } else if view.has_microphone {
-        items.push(Item::Do("startCall", "Start Hands-free".into(), view.is_usable()));
+        items.push(Item::Do("startCall", "Start Hands-free".into(), view.can_talk()));
     } else {
         items.push(item("microphone", "Microphone Settings…"));
     }
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
-        items.push(item("stop", "Stop"));
+        items.push(Item::Stop("Stop", stop(view)));
     }
     items.extend([Item::Line, item("settings", "Settings…"), item("quit", QUIT)]);
     items
@@ -73,6 +76,7 @@ fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
             Item::Status(text) => menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?,
             Item::Line => menu.append(&PredefinedMenuItem::separator(app)?)?,
             Item::Do(id, name, on) => menu.append(&MenuItem::with_id(app, id, name, *on, None::<&str>)?)?,
+            Item::Stop(name, act) => menu.append(&MenuItem::with_id(app, format!("stop:{act}"), name, true, None::<&str>)?)?,
             Item::Pick(id, name, is_current) => {
                 menu.append(&CheckMenuItem::with_id(app, id, name, true, *is_current, None::<&str>)?)?
             }
@@ -90,13 +94,12 @@ fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
 }
 
 /// Whom the user can talk to, for the face on the call bar.
-fn people(view: &View) -> Vec<Item> {
-    let current = view.roster.current();
+fn people(view: &Shown) -> Vec<Item> {
+    let Some(current) = view.bot() else { return vec![Item::Status(view.status.clone())] };
     let mut items = vec![];
-    if view.roster.bots().len() > 1 {
+    if view.bots.len() > 1 {
         items.push(Item::Status(if view.is_hands_free { "Switch call to" } else { "Bots" }.into()));
-        let pick = |bot: &Profile| Item::Pick(format!("bot:{}", bot.id), named(view, bot), bot.id == current.id);
-        items.extend(view.roster.bots().iter().map(pick));
+        items.extend(view.bots.iter().map(|it| Item::Pick(format!("bot:{}", it.id), named(it), view.is_current(it))));
         items.push(Item::Line);
     }
     let talk_to = |thread: Option<&ThreadRef>| format!("talk:{}", json!(thread));
@@ -119,13 +122,13 @@ fn people(view: &View) -> Vec<Item> {
 }
 
 /// What a right-click on the middle of the call bar gives.
-fn bar_items(view: &View) -> Vec<Item> {
+fn bar_items(view: &Shown) -> Vec<Item> {
     let mut items = vec![Item::Do("open", "Open Chat".into(), true)];
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
-        items.insert(0, Item::Do("stop", "Stop Reply".into(), true));
+        items.insert(0, Item::Stop("Stop Reply", stop(view)));
     }
     // The bar is what stops a dictation or a recording.
-    if !view.is_dictating() && !view.is_recording() {
+    if !view.phase.is_dictating() && !view.is_recording {
         items.push(Item::Do("hideBar", "Hide Bar".into(), true));
     }
     items
@@ -134,7 +137,7 @@ fn bar_items(view: &View) -> Vec<Item> {
 /// The bar is too small for a page to draw a menu in.
 pub fn open_on_bar(app: &AppHandle, what: &str) -> tauri::Result<()> {
     let Some(bar) = app.get_webview_window("bar") else { return Ok(()) };
-    let view = app.state::<Bot>().view();
+    let view = bots::of(app).shown();
     if what == "people" {
         bar.popup_menu_at(&menu(app, &people(&view))?, tauri::LogicalPosition::new(14., 56.))
     } else {
@@ -160,7 +163,7 @@ static SHOWN: Mutex<Option<(Vec<Item>, &'static Drawing, bool)>> = Mutex::new(No
 
 /// Makes the tray show this, always in the background, where it's all there is. `again` is for when the system
 /// changed something about it.
-pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
+pub fn show(app: &AppHandle, view: &Shown, again: bool) -> tauri::Result<()> {
     let new = (items(view), drawing(view), view.shows_in_tray || windows::is_in_background());
     let mut shown = SHOWN.lock().unwrap();
     if !again && shown.as_ref() == Some(&new) {
@@ -172,7 +175,7 @@ pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
     };
     tray.set_menu(Some(menu(app, &new.0)?))?;
     tray.set_icon_templated(Some(draw(new.1)))?;
-    tray.set_tooltip(Some(&view.roster.current().name))?;
+    tray.set_tooltip(Some(view.bot().map_or("GucciBot", |bot| &bot.name)))?;
     tray.set_visible(new.2)?;
     *shown = Some(new);
     Ok(())
@@ -180,41 +183,53 @@ pub fn show(app: &AppHandle, view: &View, again: bool) -> tauri::Result<()> {
 
 /// Does what the user chose in any menu.
 pub fn choose(app: &AppHandle, id: &str) {
-    let bot = app.state::<Bot>();
+    let bots = bots::of(app);
     match id {
         "open" => windows::show_main(app, Some("chat")),
         "settings" => windows::show_main(app, Some("settings")),
         "quit" => {
             journal::closing(format!("the user chose {QUIT}"));
-            #[cfg(feature = "direct")]
-            bot.quit();
-            #[cfg(not(feature = "direct"))]
-            app.exit(0)
+            crate::quit(app)
         }
         #[cfg(target_os = "macos")]
         "background" => windows::go_to_background(app),
         "microphone" => crate::open_microphone_settings(),
-        "newBot" => windows::show_main(app, bot.view().is_usable().then_some("newBot")),
+        "newBot" => windows::show_main(app, bots.shown().phase.is_usable().then_some("newBot")),
         "startCall" => {
-            bot.act(Act::StartCall);
+            bots.voice("startCall");
             windows::call_started(app);
         }
-        "finishDictation" => bot.act(Act::FinishDictation),
-        "cancelDictation" => bot.act(Act::CancelDictation),
-        "mute" => bot.act(Act::ToggleMute),
-        "hangUp" => bot.act(Act::HangUp),
-        "stop" => bot.act(Act::Stop),
+        "finishDictation" => bots.voice("finishDictation"),
+        "cancelDictation" => bots.voice("cancelDictation"),
+        "mute" => bots.voice("toggleMute"),
+        "hangUp" => bots.voice("hangUp"),
         "hideBar" => windows::close_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
-                bot.act(Act::PutThrough { id: id.into() });
+                bots.does(put_through(id));
                 // The system has already moved the check mark, even if it's the same bot or the switch fails.
-                _ = show(app, &bot.view(), true);
+                _ = show(app, &bots.shown(), true);
             } else if let Some(thread) = id.strip_prefix("talk:").and_then(|it| serde_json::from_str(it).ok()) {
-                bot.act(Act::TalkTo { thread });
+                bots.does(talk_to(thread));
+            } else if let Some(act) = id.strip_prefix("stop:").and_then(|it| serde_json::from_str(it).ok()) {
+                bots.does(act);
             }
         }
     }
+}
+
+// As the pages send them, since the bots may live on another computer.
+
+fn stop(view: &Shown) -> Value {
+    json!({"do": "stop", "bot": view.bot().map(|bot| &bot.id), "turn": view.turn})
+}
+
+fn put_through(id: &str) -> Value {
+    json!({"do": "putThrough", "id": id})
+}
+
+fn talk_to(thread: Option<ThreadRef>) -> Value {
+    json!({"do": "talkTo", "thread": thread})
 }
 
 /// The text field only gets copy, paste and undo from here.
@@ -251,8 +266,8 @@ pub fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 /// Lines through points on an 18 by 18 square, each with its width. A negative width rubs out what's below.
 type Drawing = [(f32, &'static [(f32, f32)])];
 
-fn drawing(view: &View) -> &'static Drawing {
-    match view.seen_phase() {
+fn drawing(view: &Shown) -> &'static Drawing {
+    match view.phase.seen(view.is_hands_free) {
         Phase::Loading(_) | Phase::Choosing => DOTS,
         Phase::Opening | Phase::Ready => WAVES,
         Phase::Listening | Phase::Dictating if view.is_muted => MUTED,
@@ -338,37 +353,41 @@ fn is_taskbar_dark() -> bool {
     false
 }
 
+/// The tray's menu, for `verify`.
+#[cfg(debug_assertions)]
+pub fn written(view: &Shown) -> String {
+    as_text(items(view))
+}
+
+/// A menu as text, with what can't be chosen in brackets.
+#[cfg(debug_assertions)]
+fn as_text(items: Vec<Item>) -> String {
+    let text = |item| match item {
+        Item::Status(text) => format!("[{text}]"),
+        Item::Line => "-".into(),
+        Item::Pick(_, name, on) => format!("{}{name}", if on { "✓" } else { "" }),
+        Item::Do(_, name, true) => name,
+        Item::Do(_, name, false) => format!("[{name}]"),
+        Item::Stop(name, _) => name.into(),
+        Item::Bots(bots, _) => {
+            bots.into_iter().map(|(_, name, on)| if on { format!("✓{name}") } else { name }).collect::<Vec<_>>().join("/")
+        }
+    };
+    items.into_iter().map(text).collect::<Vec<_>>().join(", ")
+}
+
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::view::Act;
 
-    fn view(shot: &str) -> View {
-        crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view
-    }
-
-    /// The menu as text, with what can't be chosen in brackets.
-    fn written(items: Vec<Item>) -> String {
-        let text = |item| match item {
-            Item::Status(text) => format!("[{text}]"),
-            Item::Line => "-".into(),
-            Item::Pick(_, name, on) => format!("{}{name}", if on { "✓" } else { "" }),
-            Item::Do(_, name, on) => {
-                if on {
-                    name
-                } else {
-                    format!("[{name}]")
-                }
-            }
-            Item::Bots(bots, _) => {
-                bots.into_iter().map(|(_, name, on)| if on { format!("✓{name}") } else { name }).collect::<Vec<_>>().join("/")
-            }
-        };
-        items.into_iter().map(text).collect::<Vec<_>>().join(", ")
+    fn view(shot: &str) -> Shown {
+        Shown::read(&json!(crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view))
     }
 
     #[test]
     fn the_bar_offers_everyone_to_talk_to() {
-        let contact = |id: &str, name: &str, on: Option<&str>| guccibot_core::overview::Contact {
+        let contact = |id: &str, name: &str, on: Option<&str>| bots::Contact {
             thread: ThreadRef { id: id.into(), environment: on.map(Into::into) },
             name: name.into(),
             machine: on.unwrap_or("This Mac").into(),
@@ -378,22 +397,39 @@ mod tests {
         view.contact = None;
         let bots = "[Bots], ✓GucciBot, Chef, Coach, -";
         let rest = "-, [This Mac], Website, -, [PC]";
-        assert_eq!(written(people(&view)), format!("{bots}, ✓GucciBot, {rest}, Game"));
+        assert_eq!(as_text(people(&view)), format!("{bots}, ✓GucciBot, {rest}, Game"));
         view.contact = Some(view.contacts[1].clone());
-        assert_eq!(written(people(&view)), format!("{bots}, Back to GucciBot, {rest}, ✓Game"));
+        assert_eq!(as_text(people(&view)), format!("{bots}, Back to GucciBot, {rest}, ✓Game"));
         // During a call picking one takes the call along, and the menu says so.
         view.is_hands_free = true;
-        assert!(written(people(&view)).starts_with("[Switch call to], ✓GucciBot, Chef, Coach, -"));
+        assert!(as_text(people(&view)).starts_with("[Switch call to], ✓GucciBot, Chef, Coach, -"));
         let Some(Item::Pick(id, ..)) = people(&view).pop() else { panic!() };
         assert_eq!(serde_json::from_str::<ThreadRef>(id.strip_prefix("talk:").unwrap()).unwrap(), view.contacts[1].thread);
     }
 
     #[test]
+    fn what_the_menus_send_is_what_the_bots_know() {
+        let thread = ThreadRef { id: "a".into(), environment: None };
+        let mut shown = view("talking");
+        shown.turn = Some(7);
+        let sent = [stop(&shown), put_through("max"), talk_to(None), talk_to(Some(thread.clone()))];
+        let acts = sent.map(|act| serde_json::from_value::<Act>(act).unwrap());
+        let bot = shown.bot().unwrap().id.clone();
+        let known = [
+            Act::Stop { bot, turn: Some(7) },
+            Act::PutThrough { id: "max".into() },
+            Act::TalkTo { thread: None },
+            Act::TalkTo { thread: Some(thread) },
+        ];
+        assert_eq!(acts, known);
+    }
+
+    #[test]
     fn the_bar_can_be_hidden_unless_it_is_recording() {
-        assert_eq!(written(bar_items(&view("chat"))), "Open Chat, Hide Bar");
-        assert_eq!(written(bar_items(&view("call"))), "Open Chat, Hide Bar");
-        assert_eq!(written(bar_items(&view("talking"))), "Stop Reply, Open Chat, Hide Bar");
-        assert_eq!(written(bar_items(&view("recording"))), "Open Chat");
-        assert_eq!(written(bar_items(&view("dictation"))), "Open Chat");
+        assert_eq!(as_text(bar_items(&view("chat"))), "Open Chat, Hide Bar");
+        assert_eq!(as_text(bar_items(&view("call"))), "Open Chat, Hide Bar");
+        assert_eq!(as_text(bar_items(&view("talking"))), "Stop Reply, Open Chat, Hide Bar");
+        assert_eq!(as_text(bar_items(&view("recording"))), "Open Chat");
+        assert_eq!(as_text(bar_items(&view("dictation"))), "Open Chat");
     }
 }

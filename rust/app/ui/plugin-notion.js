@@ -1,16 +1,17 @@
 // Notion: every bot has a connection of its own, to the pages the user picked or to everything.
 import { html, useEffect, useRef, useState } from "./preact.js";
-import { notionCancel, notionConnect, notionConnections } from "./app.js";
+import { notionCancel, notionConnect, notionConnections, usePlace } from "./app.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
 import { Shown } from "./parts.js";
-import { Confirm, forgetSteps, Onboarding, Options, Part, Trouble, useHalfway } from "./plugin-parts.js";
+import { Confirm, forgetSteps, Onboarding, onlyThere, OnlyThere, Options, Part, Trouble, useHalfway } from "./plugin-parts.js";
 
 export const modes = { selected: "Selected pages", whole: "Whole Notion" };
 const accesses = [
   { id: "selected", name: "Selected pages", about: "It only reads the pages you share with it, and their subpages." },
   { id: "whole", name: "Whole Notion", about: "It reads everything you can. You approve each change in chat before it’s made." },
 ];
+const wholeThere = "connect a bot to your whole Notion";
 const inBrowser = "Finish signing in with Notion in your browser.";
 
 /** What Rust said last, and the changes that aren't done yet. It outlives the pages, so closing one loses nothing. */
@@ -91,7 +92,7 @@ function status({ view, notion }) {
   const all = view.bots.map((bot) => ({ bot, ...standing(notion, bot) })), at = (is) => all.filter((it) => it.is === is);
   const [waiting] = at("connecting"), [broken] = at("broken"), on = all.filter((it) => it.is === "connected" || it.isFine);
   if (waiting) return { is: "connecting", what: waiting.mode === "whole" ? inBrowser : `Checking the token for ${waiting.bot.name}…`, setup: { bot: waiting.bot.id, mode: waiting.mode } };
-  if (broken) return { is: "broken", what: broken.access === "unknown" || view.bots.length < 2 ? broken.what : `${broken.bot.name}: ${broken.what}`, hasMore: true, main: reconnect(broken.bot, broken.access) };
+  if (broken) return { is: "broken", what: broken.access === "unknown" || view.bots.length < 2 ? broken.what : `${broken.bot.name}: ${broken.what}`, hasMore: true, main: reconnect(broken.bot, broken.access), ...(broken.access === "whole" && !broken.isFine && { onlyThere: wholeThere }) };
   if (!on.length) return { is: at("loading").length ? "loading" : "off" };
   const places = [...new Set(on.map((it) => it.workspace).filter(Boolean))];
   const who = on.length === view.bots.length && on.length > 1 ? "All bots" : on.map((it) => it.bot.name).join(", ");
@@ -104,7 +105,7 @@ function Setup({ app, options, onClose, onManage }) {
   const [hasToken, setHasToken] = useState(false), [error, setError] = useState(""), token = useRef();
   const chosen = bots.find((it) => it.id === so.bot) ?? bots[0], bot = chosen.id, isBusy = app.notion.changes.has(bot);
   // It can also be connecting without these steps.
-  const mode = app.notion.changes.get(bot) ?? so.mode, isWhole = mode === "whole";
+  const mode = app.notion.changes.get(bot) ?? (app.home ? "selected" : so.mode), isWhole = mode === "whole";
   // It can have begun before these steps were open, so what came of it is in what's known.
   const [before] = useState(app.notion.came), now = app.notion.came !== before && app.notion.came.bot === bot && app.notion.came, wasBusy = useRef(false);
   useEffect(() => {
@@ -112,10 +113,8 @@ function Setup({ app, options, onClose, onManage }) {
     wasBusy.current = isBusy;
   }, [isBusy]);
   const connect = async () => {
-    const value = isWhole ? null : token.current.value.trim();
     // It goes from the field to Rust and nowhere else.
-    if (token.current) token.current.value = "";
-    setHasToken(false);
+    const value = isWhole ? null : token.current.value.trim();
     setError("");
     try {
       await change(bot, mode, value);
@@ -127,7 +126,7 @@ function Setup({ app, options, onClose, onManage }) {
     asksBot && { heading: "Which bot is it for?", body: html`<p>Each bot has a connection of its own. You can add more bots later.</p>
       <${Options} label="Bot" value=${bot} onChange=${(bot) => keep({ bot })} options=${bots.map((it) => ({ id: it.id, name: it.name, about: it.job, picture: html`<${Face} bot=${it} size=${30} still />` }))} />` },
     { heading: `How much may ${chosen.name} see?`, trouble: isWhole && error, ...(isWhole && { next: "Sign in with Notion", run: connect }),
-      body: html`<${Options} label="Access" options=${accesses} value=${mode} onChange=${(mode) => { setError(""); keep({ mode }); }} />
+      body: html`<${Options} label="Access" options=${accesses.map((it) => app.home && it.id === "whole" ? { ...it, about: onlyThere(app.home, "give a bot this"), isOff: true } : it)} value=${mode} onChange=${(mode) => { setError(""); keep({ mode }); }} />
         <p>${isWhole ? "This also covers calendars that are connected to Notion. " : ""}A connection isn’t a sandbox: other bots, commands and threads can still pass things on.</p>` },
     !isWhole && { heading: "Paste a Notion token", next: isBusy ? "Checking…" : "Connect", isReady: hasToken, isBusy, run: connect, trouble: error,
       open: { label: "Open Notion integrations", address: "https://www.notion.so/profile/integrations" },
@@ -147,7 +146,7 @@ function Manage({ app, onSetup }) {
   const { view, notion } = app;
   return html`
     <${Part} icon="robot" title="Bots">
-      ${view.bots.map((bot) => html`<${BotRow} key=${bot.id} bot=${bot} now=${standing(notion, bot)} isBusy=${notion.changes.size > 0} onSetup=${onSetup} />`)}
+      ${view.bots.map((bot) => html`<${BotRow} key=${bot.id} bot=${bot} home=${app.home} now=${standing(notion, bot)} isBusy=${notion.changes.size > 0} onSetup=${onSetup} />`)}
     </${Part}>
     <${Part} icon="info" title="Good to know">
       <div class="row about">Try “Find the launch plan in Notion” in chat or by voice. Reads run right away. With Whole Notion, you approve each change in chat before the bot writes.</div>
@@ -156,10 +155,10 @@ function Manage({ app, onSetup }) {
     </${Part}>`;
 }
 
-function BotRow({ bot, now, isBusy, onSetup }) {
-  const [asking, setAsking] = useState(null), { is, access, workspace } = now, isOn = is === "connected" || now.isFine;
+function BotRow({ bot, home, now, isBusy, onSetup }) {
+  const [asking, setAsking] = useState(null), { is, access, workspace } = now, isOn = is === "connected" || now.isFine, place = usePlace();
   const setup = (more) => onSetup({ bot: bot.id, ...more });
-  const again = reconnect(bot, access);
+  const again = reconnect(bot, access), only = home && access === "whole" && !now.isFine;
   return html`<div class="row plugin-bot" role="group" aria-label=${bot.name}>
       <${Face} bot=${bot} size=${28} still />
       <span>${bot.name}<small class=${isOn ? "is-on" : null} aria-live="polite">${isOn ? html`<${Icon} name="check" size=${10} line=${2.4} />${modes[access]}${workspace && html` · <${Shown} text=${workspace} />`}`
@@ -170,9 +169,10 @@ function BotRow({ bot, now, isBusy, onSetup }) {
     </div>
     ${is === "broken" && html`<${Trouble} text=${now.what}>
       ${access && access !== "off" && !now.isFine && html`<button class="link danger" disabled=${isBusy} onClick=${() => setAsking("Forget")}>Forget connection…</button>`}
-      ${!now.isFine && html`<button class="push" disabled=${isBusy} onClick=${() => again.run ? again.run() : onSetup(again.setup)}>${again.label}</button>`}</${Trouble}>`}
+      ${!now.isFine && html`<button class="push" disabled=${isBusy || !!only} onClick=${() => again.run ? again.run() : onSetup(again.setup)}>${again.label}</button>`}</${Trouble}>
+      ${only && html`<${OnlyThere} home=${home} what=${wholeThere} />`}`}
     ${asking && html`<${Confirm} title=${asking === "Forget" ? `Forget ${bot.name}’s Notion connection?` : `Disconnect Notion for ${bot.name}?`} label=${asking}
-      stops=${`${bot.name} can’t read or change anything in Notion any more. Its sign-in is removed from this computer.`}
+      stops=${`${bot.name} can’t read or change anything in Notion any more. Its sign-in is removed from ${place}.`}
       stays=${asking === "Forget" ? "Look in Notion for a change that may still have gone through before you connect again." : "Your pages stay, and other bots keep their own connections. You can also remove the access in Notion."}
       onYes=${() => quietly(change(bot.id, "off"))} onClose=${() => setAsking(null)} />`}`;
 }

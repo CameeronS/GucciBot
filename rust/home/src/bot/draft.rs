@@ -1,14 +1,10 @@
 //! A bot's draft survives closing the window, switching bots and failed sends.
 
-use std::{fs, rc::Rc};
+use guccibot_core::chat_image::{ChatImage, MAX_COUNT};
+use tokio::sync::oneshot;
 
-use guccibot_core::{
-    Error, Result,
-    chat_image::{ChatImage, MAX_COUNT},
-};
-
-use super::{Attachment, Bots, elsewhere};
-use crate::view::{Draft, Queued, Steering};
+use super::{Attachment, elsewhere, seats::Here};
+use crate::view::Draft;
 
 impl Draft {
     pub(super) fn is_empty(&self) -> bool {
@@ -16,7 +12,7 @@ impl Draft {
     }
 
     pub(super) fn can_send(&self) -> bool {
-        !self.is_empty() && !self.is_sending && !self.is_importing && self.dictation.is_none()
+        !self.is_empty() && !self.is_sending && !self.is_importing() && self.dictation.is_none()
     }
 
     pub(super) fn clear(&mut self) {
@@ -26,97 +22,58 @@ impl Draft {
         self.is_sending = false;
         self.revision += 1;
     }
-
-    pub(super) fn finish_steering(&mut self) {
-        if let Some(Steering::Sending(id)) = self.steering.take() {
-            self.remove_queued(&id);
-            self.problem = Some("The message may have arrived. Check the conversation before sending it again.".into());
-        }
-    }
-
-    pub(super) fn pause_queue(&mut self) {
-        self.finish_steering();
-        if let Some(message) = self.pending.take() {
-            self.queued.insert(0, message);
-        }
-        self.is_paused = !self.queued.is_empty();
-    }
-
-    pub(super) fn remove_queued(&mut self, id: &str) -> Option<Queued> {
-        if self.steering.as_ref().is_some_and(|steer| steer.id() == id) {
-            return None;
-        }
-        let index = self.queued.iter().position(|message| message.id == id)?;
-        let message = self.queued.remove(index);
-        if self.queued.is_empty() {
-            self.is_paused = false;
-        }
-        Some(message)
-    }
 }
 
-impl Bots {
+impl Here {
     pub(super) fn edit_queued(&self, id: &str) {
-        let view = &mut self.change().view;
-        let draft = &mut view.draft;
-        if view.glance.is_some() || !draft.is_empty() || draft.is_importing || draft.is_sending || draft.dictation.is_some() {
+        let own = &mut *self.change_own();
+        let draft = &mut own.draft;
+        let is_busy = draft.is_importing() || draft.is_sending || draft.dictation.is_some();
+        if own.glance.is_some() || !draft.is_empty() || is_busy {
             return;
         }
-        if let Some(message) = draft.remove_queued(id) {
+        if let Some(message) = self.change().chat(&own.current).queue.remove(id) {
             draft.text = message.text;
             draft.images = message.images;
             draft.problem = None;
             draft.revision += 1;
-            view.contact = message.contact;
+            own.contact = message.contact;
         }
     }
 
-    /// File dialogs, drops and pasted screenshots all go through here.
-    pub(super) fn attach(self: &Rc<Self>, files: Vec<Attachment>) {
+    /// Pictures from a file dialog, a drop or the clipboard. `done` hears when they're in the draft.
+    pub(super) fn attach(&self, files: Vec<Attachment>, done: oneshot::Sender<()>) {
         let bot = {
-            let state = &mut *self.change();
+            let own = &mut *self.change_own();
             // The draft in the window is the only one to add to, and another bot's chat has none during a call.
-            if state.view.glance.is_some() {
+            if own.glance.is_some() {
                 return;
             }
-            let draft = &mut state.view.draft;
-            if draft.is_sending || draft.is_importing || files.is_empty() {
+            let draft = &mut own.draft;
+            if draft.is_sending || files.is_empty() {
                 return;
             }
-            if files.len() + draft.images.len() > MAX_COUNT {
+            if files.len() + draft.importing + draft.images.len() > MAX_COUNT {
                 draft.problem = Some(format!("Attach up to {MAX_COUNT} images per message."));
                 return;
             }
-            (draft.is_importing, draft.problem) = (true, None);
-            state.current().to_string()
+            draft.importing += files.len();
+            draft.problem = None;
+            own.current.clone()
         };
         let this = self.clone();
         self.spawn(async move {
-            for file in files {
-                let image = elsewhere(|| read(file)).await.map(|image| this.keep(image));
-                let state = &mut *this.change();
-                let Some(draft) = state.draft_of(&bot) else { return };
+            for Attachment { name, data } in files {
+                let image = elsewhere(move || ChatImage::new(&data, &name)).await.map(|image| this.keep(image));
+                let own = &mut *this.change_own();
+                let Some(draft) = own.draft_of(&bot) else { return };
+                draft.importing = draft.importing.saturating_sub(1);
                 match image {
                     Ok(image) => draft.images.push(image),
                     Err(error) => draft.problem = Some(error.to_string()),
                 }
             }
-            if let Some(draft) = this.change().draft_of(&bot) {
-                draft.is_importing = false;
-            }
+            _ = done.send(());
         });
-    }
-}
-
-fn read(file: Attachment) -> Result<ChatImage> {
-    match file {
-        Attachment::Pasted { name, data } => ChatImage::new(&data, &name),
-        Attachment::File(file) => {
-            if !file.is_file() {
-                return Err(Error::new("Choose an image file."));
-            }
-            let data = fs::read(&file).map_err(|_| Error::new("I couldn’t read that image."))?;
-            ChatImage::new(&data, &file.file_name().unwrap_or_default().to_string_lossy())
-        }
     }
 }

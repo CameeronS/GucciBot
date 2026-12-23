@@ -41,6 +41,11 @@ explorer.exe "$env:LOCALAPPDATA\GucciBot\guccibot.exe"
 It installs for your user only, without administrator rights. The installer isn't signed, so if Windows says
 "Windows protected your PC", click **More info** and then **Run anyway**.
 
+## Linux
+
+There's no app for Linux, but your bots can live there, such as on a VM that's always on. See
+[A home on a VM](home-server.md).
+
 ## First start
 
 1. Choose a provider. GucciBot lists Claude Code and Codex, and Gemini (Antigravity) and T3 Code if they're set up. If you
@@ -122,7 +127,7 @@ For Windows and development builds, see the [developer README](../rust/README.md
 ## Coming from T3Bot
 
 T3Bot updates itself to GucciBot, and installing GucciBot over T3Bot works too. You keep your bots, chats,
-settings, Vault secrets, sign-ins and syncing, and the app keeps updating itself.
+settings, Vault secrets and sign-ins, and the app keeps updating itself.
 
 - Your bots stay in the folder they're in, `~/Library/Application Support/T3Bot` or `%APPDATA%\T3Bot`. Their
   conversations in T3 Code, Claude Code and Codex know them by that path. A new computer uses a `GucciBot` folder.
@@ -133,4 +138,3 @@ settings, Vault secrets, sign-ins and syncing, and the app keeps updating itself
   may ask before the app reads its saved Keychain items, and "Open at login" may need turning on again.
 - On Windows, installing GucciBot removes T3Bot from the Start menu, the desktop and the list of apps, and opens
   GucciBot at login if T3Bot did.
-- Computers with T3Bot and computers with GucciBot sync with each other.

@@ -227,6 +227,15 @@ dialog.lightbox::backdrop { background: rgb(10 11 14 / .6); }
 .notice span { flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .notice .plain { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--quiet); }
 .notice .plain:hover { color: var(--text); background: var(--hover); }
+/* What didn't work, right where the user did it */
+:is(.settings-card, .plugin-leave, .rules, .about-bot, nav, dialog) > .notice, .settings > i + .notice { width: auto; padding: 8px 7px 8px 12px; border-radius: 10px; font-weight: 400; background: color-mix(in oklab, var(--question) 10%, transparent); --mark: var(--card); }
+.app-settings .settings-card > .notice, .settings-card > .notice { width: auto; margin: 2px 0 14px; }
+.app-settings .plugin-leave > .notice { width: 100%; }
+.about-bot > .notice { margin-top: 12px; }
+.settings > i + .notice { margin-top: 10px; width: min(100% - 24px, 648px); }
+nav > .notice { margin: 8px 4px; }
+nav > .notice span { -webkit-line-clamp: none; }
+dialog > .notice { margin: 0 12px 12px; }
 
 @media (max-width: 540px) {
   .transcript > div { padding-inline: 16px; }

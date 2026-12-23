@@ -2,7 +2,7 @@
 
 python3 scripts/move-job-rules.py settings.json plan.json [--apply]
 The plan maps each bot ID to {"job": "Cook. Never fry.", "move": ["Never fry."]}.
-Keep both files private. The app observes the edited profiles for sync on startup.
+Keep both files private.
 """
 
 import argparse

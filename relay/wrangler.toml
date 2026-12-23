@@ -1,0 +1,42 @@
+name = "guccibot-relay"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+# Nothing about anyone is logged. Cloudflare's own numbers say how much it's used.
+send_metrics = false
+
+[observability]
+enabled = false
+
+[durable_objects]
+bindings = [
+  { name = "HOMES", class_name = "Home" },
+  { name = "ROOMS", class_name = "Room" },
+  { name = "ACCOUNTS", class_name = "Account" },
+  { name = "SENDERS", class_name = "Sender" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Home", "Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Account", "Sender"]
+
+# How often one address may connect. Cloudflare counts these near the caller, so a stranger wakes no object.
+[[ratelimits]]
+name = "DIALS"
+namespace_id = "7101"
+simple = { limit = 60, period = 60 }
+
+# The same for joining with a code, where each connection is worth one guess at most.
+[[ratelimits]]
+name = "JOINS"
+namespace_id = "7102"
+simple = { limit = 10, period = 60 }
+
+# And for everything about accounts. What sends mail is counted once more, in account.mjs.
+[[ratelimits]]
+name = "CALLS"
+namespace_id = "7103"
+simple = { limit = 120, period = 60 }

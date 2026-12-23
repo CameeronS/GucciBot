@@ -1,13 +1,15 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-use guccibot_core::{
-    environments::Environment, label::Label, replies::Replies, roster::Roster, speed::Speed, sync::Ledger, watcher::News,
-};
+use guccibot_core::{label::Label, replies::Replies, roster::Roster, speed::Speed, watcher::News};
 use jiff::Timestamp;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::{
+    copies::{self, LivesOn},
+    shortcut,
+};
 use crate::view::{Alerts, AppIcon, Asking, Attention, Pause, Theme};
 
 /// What the app remembers between starts, all in one file. The sign-in has its own.
@@ -42,12 +44,8 @@ pub struct Settings {
     pub labels: Option<Vec<Label>>,
     /// The id of the group in T3 Code that the bots' chats are in, made once for this computer.
     pub group: Option<String>,
-    /// What this computer knows of the bots on all the user's computers.
-    pub sync: Option<Ledger>,
-    /// Other computers linked with this GucciBot.
-    pub environments: Option<Vec<Environment>>,
-    /// Optional custom Connect directory URL for pairing.
-    pub connect_url: Option<String>,
+    /// See `copies`.
+    pub lives_on: Option<LivesOn>,
     /// None only on a new install. Older settings that say nothing of it have T3 Code run the bots.
     #[cfg(feature = "direct")]
     pub direct: Option<super::direct::Saved>,
@@ -59,12 +57,66 @@ pub struct Settings {
     pub gmail: Option<super::mail::Saved>,
     #[cfg(feature = "direct")]
     pub outlook: Option<super::mail::Saved>,
+    /// The seats of the other devices, by their id. The home's own is in the keys above, as it always was.
+    pub seats: Option<BTreeMap<String, Seat>>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
 
+/// What a device's seat has across restarts.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seat {
+    /// The bot whose chat is open.
+    pub bot: Option<String>,
+    #[serde(flatten)]
+    pub likes: Likes,
+}
+
+/// How the user wants GucciBot to be on one device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Likes {
+    pub pause: Pause,
+    pub speaks_up: bool,
+    pub shows_in_tray: bool,
+    pub theme: Theme,
+    pub app_icon: AppIcon,
+    pub keeps_ready: bool,
+    pub shortcut: String,
+}
+
+impl Default for Likes {
+    fn default() -> Self {
+        Self {
+            pause: Pause::default(),
+            speaks_up: true,
+            shows_in_tray: true,
+            theme: Theme::default(),
+            app_icon: AppIcon::default(),
+            keeps_ready: true,
+            shortcut: shortcut::STANDARD.into(),
+        }
+    }
+}
+
 impl Settings {
+    /// What the home's own device had, as the only one there was before there could be several.
+    pub fn own_likes(&self) -> Likes {
+        let usual = Likes::default();
+        Likes {
+            pause: self.pause.unwrap_or(usual.pause),
+            speaks_up: self.speaks_up.unwrap_or(usual.speaks_up),
+            shows_in_tray: self.shows_in_tray.unwrap_or(usual.shows_in_tray),
+            theme: self.theme.unwrap_or(usual.theme),
+            app_icon: self.app_icon.unwrap_or(usual.app_icon),
+            keeps_ready: self.keeps_ready.unwrap_or(usual.keeps_ready),
+            // Another version may know keys that this one doesn't.
+            shortcut: self.shortcut.clone().filter(|keys| shortcut::labels(keys).is_some()).unwrap_or(usual.shortcut),
+        }
+    }
+
     /// What can't be read is left out. The file is then kept under another name, so the next save doesn't lose it.
     pub fn load(file: &Path) -> Self {
         let data = match fs::read(file) {
@@ -74,6 +126,7 @@ impl Settings {
         let saved: Option<Map<String, Value>> = serde_json::from_slice(&data).ok();
         let mut is_whole = saved.is_some();
         let mut saved = saved.unwrap_or_default();
+        copies::carry_over(&mut saved);
         let mut settings = Self {
             bots: take(&mut saved, "bots", &mut is_whole),
             skills: take(&mut saved, "skills", &mut is_whole),
@@ -93,9 +146,7 @@ impl Settings {
             replies: take(&mut saved, "replies", &mut is_whole),
             labels: take(&mut saved, "labels", &mut is_whole),
             group: take(&mut saved, "group", &mut is_whole),
-            sync: take(&mut saved, "sync", &mut is_whole),
-            environments: take(&mut saved, "environments", &mut is_whole),
-            connect_url: take(&mut saved, "connectUrl", &mut is_whole),
+            lives_on: take(&mut saved, "livesOn", &mut is_whole),
             #[cfg(feature = "direct")]
             direct: Some(take(&mut saved, "direct", &mut is_whole).unwrap_or_default()),
             #[cfg(feature = "direct")]
@@ -104,6 +155,7 @@ impl Settings {
             gmail: take(&mut saved, "gmail", &mut is_whole),
             #[cfg(feature = "direct")]
             outlook: take(&mut saved, "outlook", &mut is_whole),
+            seats: take(&mut saved, "seats", &mut is_whole),
             rest: Map::new(),
         };
         settings.rest = saved;
@@ -186,9 +238,7 @@ impl Settings {
             replies: None,
             labels: None,
             group: text("group"),
-            sync: None,
-            environments: None,
-            connect_url: None,
+            lives_on: None,
             #[cfg(feature = "direct")]
             direct: None,
             #[cfg(feature = "direct")]
@@ -197,6 +247,7 @@ impl Settings {
             gmail: None,
             #[cfg(feature = "direct")]
             outlook: None,
+            seats: None,
             rest: Map::new(),
         }
     }
@@ -234,17 +285,23 @@ mod tests {
 
     #[test]
     fn an_open_question_survives_a_restart_and_a_broken_one_is_left_out() {
+        use crate::view::AskId;
         use guccibot_core::question::Question;
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("settings.json");
         assert_eq!(Settings::load(&file).question, None);
         let question = Question::parse("several: Which toppings? | Cheese | Ham").unwrap();
-        let asking = Asking { bot: "first".into(), question };
+        let asking = Asking { id: AskId::fresh(), bot: "first".into(), question: question.clone() };
         Settings { question: Some(asking.clone()), ..Settings::default() }.save(&file).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        let shape = serde_json::json!({"bot": "first", "text": "Which toppings?", "options": ["Cheese", "Ham"], "several": true});
+        let shape = serde_json::json!({"id": asking.id, "bot": "first", "text": "Which toppings?", "options": ["Cheese", "Ham"], "several": true});
         assert_eq!(saved["question"], shape);
-        assert_eq!(Settings::load(&file).question, Some(asking));
+        assert_eq!(Settings::load(&file).question, Some(asking.clone()));
+        // Older versions saved no id.
+        let mut older = saved.clone();
+        older["question"].as_object_mut().unwrap().remove("id");
+        fs::write(&file, older.to_string()).unwrap();
+        assert_eq!(Settings::load(&file).question.map(|it| it.question), Some(question));
         fs::write(&file, r#"{"question": {"bot": "first"}, "speaksUp": false}"#).unwrap();
         let saved = Settings::load(&file);
         assert_eq!((saved.question, saved.speaks_up), (None, Some(false)));

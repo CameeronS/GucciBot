@@ -1,5 +1,8 @@
 /* Shared form controls */
 
+/* Takes no place of its own. It only turns off what's in it, while the bots can't be reached. */
+fieldset.reach { display: contents; }
+
 .row { position: relative; min-height: 42px; margin: 0 14px; padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .computer-help, .rules p.computer-help { color: var(--quiet); font: 400 12px/17px var(--font); }
 .settings .computer-help { padding-bottom: 12px; }

@@ -15,15 +15,15 @@ fn is_listening(view: &View) -> bool {
     view.phase == Phase::Listening && !view.is_hearing_speech
 }
 
-impl World {
+impl Device {
     /// The view as it is right now. The screens get it a moment later.
-    async fn now(&self) -> View {
+    pub(super) async fn now(&self) -> View {
         let (tell, told) = tokio::sync::oneshot::channel();
-        self.bot().run(move |bots| _ = tell.send(bots.now().view.clone()));
+        self.bot().run(move |here| _ = tell.send(here.draw()));
         told.await.unwrap()
     }
 
-    async fn see(&self, what: &str, is_true: impl Fn(&View) -> bool) -> View {
+    pub(super) async fn see(&self, what: &str, is_true: impl Fn(&View) -> bool) -> View {
         let start = Instant::now();
         loop {
             let view = self.now().await;
@@ -35,46 +35,46 @@ impl World {
         }
     }
 
-    async fn press(&self) {
+    pub(super) async fn press(&self) {
         self.act(Act::Talk);
         self.until("the microphone", || self.pretend.microphone() == Some(false)).await;
     }
 
     /// Holds the hotkey while saying this.
-    async fn ask(&self, words: &str) {
+    pub(super) async fn ask(&self, words: &str) {
         self.press().await;
         self.pretend.say(words);
         self.act(Act::SendRecording);
     }
 
-    async fn ready(&self) -> View {
+    pub(super) async fn ready(&self) -> View {
         let view = self.see("ready", |view| view.phase == Phase::Ready).await;
         self.until("the microphone to close", || self.pretend.microphone().is_none()).await;
         view
     }
 
-    async fn call(&self) {
+    pub(super) async fn call(&self) {
         self.act(Act::StartCall);
         self.see("the call", is_listening).await;
         assert_eq!(self.pretend.microphone(), Some(true));
     }
 
     /// Says this in a call, and is quiet until it's clear that they're done.
-    async fn tell(&self, words: &str) {
+    pub(super) async fn tell(&self, words: &str) {
         self.pretend.say(words);
         self.pretend.quiet(5).await;
     }
 
-    async fn hears(&self, words: &str) {
+    pub(super) async fn hears(&self, words: &str) {
         self.until(&format!("hearing “{words}”"), || self.pretend.has_heard(words)).await;
     }
 
-    fn levels(&self) -> Vec<Option<f32>> {
+    pub(super) fn levels(&self) -> Vec<Option<f32>> {
         let changes = self.changes.lock().unwrap();
         changes.iter().filter_map(|change| if let Change::Level(level) = change { Some(*level) } else { None }).collect()
     }
 
-    fn times_heard(&self, words: &str) -> usize {
+    pub(super) fn times_heard(&self, words: &str) -> usize {
         self.pretend.heard().iter().filter(|it| *it == words).count()
     }
 }
@@ -275,6 +275,16 @@ async fn the_microphone_is_only_kept_ready_when_the_user_wants_that() {
     world.until("the microphone", || world.pretend.microphone() == Some(true)).await;
     world.act(Act::HangUp);
     stands_by(&world, true).await;
+    // The bots of another home have it now, whatever happens here.
+    world.bot().go_elsewhere(true);
+    stands_by(&world, false).await;
+    world.act(Act::KeepReady { on: false });
+    world.see("the change", |view| !view.keeps_ready).await;
+    world.act(Act::KeepReady { on: true });
+    world.see("the change back", |view| view.keeps_ready).await;
+    assert!(!world.pretend.desk().stands_by);
+    world.bot().go_elsewhere(false);
+    stands_by(&world, true).await;
     world.act(Act::KeepReady { on: false });
     stands_by(&world, false).await;
     world.open();
@@ -312,7 +322,7 @@ async fn nothing_counts_as_heard_before_it_makes_a_sound() {
     world.pretend.wait_before("Hello you.");
     world.tell("Hi there bot.").await;
     world.see("the words", |view| view.phase == Phase::Speaking).await;
-    world.act(Act::Stop);
+    world.stop();
     let view = world.see("listening", is_listening).await;
     assert_eq!(last(&view), "Hello you.");
     world.tell("What was that?").await;
@@ -332,7 +342,7 @@ async fn words_after_a_breath_belong_to_the_ones_before() {
     // After Stop it's a new thought.
     world.ask("And what about").await;
     world.see("thinking", |view| view.phase == Phase::Thinking && view.lines.len() == 3).await;
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Is Paris big?").await;
     world.see("the answer", |view| view.lines.len() == 5).await;
@@ -350,18 +360,18 @@ async fn a_long_wait_in_a_call_is_not_silent() {
     world.see("thinking", |view| view.lines.len() == 1).await;
     tokio::time::sleep(world.second * 9).await;
     assert!(world.pretend.heard().is_empty(), "typed words get a written answer");
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Think hard please").await;
     world.see("thinking", |view| view.lines.len() == 2).await;
     tokio::time::sleep(world.second * 9).await;
     assert!(world.pretend.heard().is_empty(), "so do spoken words outside a call");
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.call().await;
     world.tell("Think hard please.").await;
     world.hears("Still on it.").await;
-    world.act(Act::Stop);
+    world.stop();
     world.see("listening", is_listening).await;
     tokio::time::sleep(world.second * 9).await;
     assert_eq!(world.pretend.heard(), ["Still on it."]);
@@ -403,7 +413,7 @@ async fn dictated_words_go_into_the_draft() {
     world.act(Act::Type { bot: "first".into(), text: "Dear Ann,".into() });
     world.act(Act::StartDictation);
     world.until("the microphone", || world.pretend.microphone() == Some(false)).await;
-    let view = world.see("dictating", View::is_dictating).await;
+    let view = world.see("dictating", |view| view.phase.is_dictating()).await;
     assert_eq!((view.draft.dictation.as_deref(), view.status().as_str()), (Some(""), "Dictating…"));
     world.pretend.say("thanks for the");
     world.see("a preview", |view| view.draft.dictation.as_deref() == Some("thanks for the")).await;
@@ -418,7 +428,7 @@ async fn dictated_words_go_into_the_draft() {
     assert_eq!(view.draft.text, "Dear Ann, thanks for the lovely flowers. See you soon.");
     assert_eq!((view.draft.dictation, view.draft.revision, view.draft.problem), (None, 1, None));
     assert_eq!((view.lines.len(), world.pretend.microphone(), world.levels().last()), (0, None, Some(&None)));
-    world.act(Act::Submit { bot: "first".into() });
+    world.send_draft("first");
     world.see("the answer", |view| last(view) == "Okay.").await;
     assert!(world.pretend.heard().is_empty());
 }
@@ -447,7 +457,7 @@ async fn saying_at_tags_a_bot_wherever_they_talk() {
     world.act(Act::HangUp);
     world.ready().await;
     world.act(Act::Type { bot: "first".into(), text: "Meet at Waffle".into() });
-    world.act(Act::Submit { bot: "first".into() });
+    world.send_draft("first");
     world.see("the typed words", |view| texts(view)[4..] == ["Meet at Waffle", "Okay."]).await;
 }
 
@@ -764,7 +774,7 @@ async fn opening_another_bots_chat_leaves_the_call_where_it_is() {
     world.hears("GucciBot here.").await;
     let view = world.glance("w").await;
     assert_eq!((name(&view), window(&view)), ("GucciBot", ("Waffle", vec!["Hi Waffle", "Waffle here."])));
-    assert_eq!((view.phase, view.attention.contains_key("w")), (Phase::Speaking, false));
+    assert_eq!((view.attention.contains_key("w"), view.phase), (false, Phase::Speaking));
     world.pretend.go_on();
     world.see("listening", is_listening).await;
 
@@ -850,9 +860,9 @@ async fn nothing_in_the_window_touches_the_chat_behind_it() {
     world.see("listening", is_listening).await;
     world.glance("w").await;
     world.act(Act::NewConversation);
-    world.bot().attach(vec![Attachment::Pasted { name: "a.png".into(), data: vec![] }]);
+    world.bot().attach(vec![Attachment { name: "a.png".into(), data: vec![] }]).await;
     let view = world.see("the call", is_listening).await;
-    assert_eq!((texts(&view).len(), view.draft.problem, view.draft.is_importing), (2, None, false));
+    assert_eq!((texts(&view).len(), &view.draft.problem, view.draft.is_importing()), (2, &None, false));
     // A new bot doesn't take the call either.
     world.act(Act::Make { name: "Max".into(), job: String::new(), voice: String::new(), appearance: None });
     let view = world.see("Max", |view| view.shown().name == "Max").await;
@@ -877,7 +887,7 @@ async fn deleting_a_bot_never_hands_its_call_to_another() {
 
 // MARK: Speaking up
 
-fn with_news(_: &str, message: &str) -> Reply {
+pub(super) fn with_news(_: &str, message: &str) -> Reply {
     done(match message {
         _ if message.starts_with("[News from a thread]") => "Dashboard is done.",
         _ if message.starts_with("[Answer from another bot]") => "Waffle says hi.",
@@ -1161,7 +1171,7 @@ async fn a_spoken_choice_answers_the_question_read_aloud() {
 }
 
 /// GucciBot asks this in a call and has heard the answer, but hasn't replied yet.
-async fn answered_in_a_call(question: &'static str) -> World {
+pub(super) async fn answered_in_a_call(question: &'static str) -> World {
     let world = World::start(move |_, message| match message {
         _ if message.starts_with("[The user's answer]") => running(""),
         _ if message.starts_with("Ask me") => (format!("(ask {question} | Blue | Green)"), "completed"),
@@ -1178,7 +1188,7 @@ async fn answered_in_a_call(question: &'static str) -> World {
     world
 }
 
-fn green(_: &str, message: &str) -> Reply {
+pub(super) fn green(_: &str, message: &str) -> Reply {
     done(if message.starts_with("[The user's answer]") { "Green it is." } else { "Okay." })
 }
 
@@ -1326,12 +1336,12 @@ async fn after_a_long_break_spoken_words_go_to_the_bot_itself() {
     world.see("the thread", |view| view.contact.is_some()).await;
     world.ask("Are you there?").await;
     assert!(world.see("the words", |view| view.lines.len() == 1).await.contact.is_some());
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     tokio::time::sleep(world.second * 15 * 61).await;
     world.submit("Typed words still go there");
     assert!(world.see("the words", |view| view.lines.len() == 2).await.contact.is_some());
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Are you there?").await;
     assert_eq!(world.see("the words", |view| view.lines.len() == 3).await.contact, None);
@@ -1356,9 +1366,10 @@ async fn typing_works_without_a_voice_or_a_microphone() {
     }
     world.act(Act::StartDictation);
     world.see("the reason", |view| view.problem.as_deref() == Some("I can't hear here.")).await;
-    for act in [Act::SendRecording, Act::FinishDictation, Act::CancelDictation, Act::HangUp, Act::ToggleMute, Act::Stop] {
+    for act in [Act::SendRecording, Act::FinishDictation, Act::CancelDictation, Act::HangUp, Act::ToggleMute] {
         world.act(act);
     }
+    world.stop();
     assert_eq!(last(&world.say("Hello").await), "Okay.");
 
     world.pretend = Pretend::default();
@@ -1561,7 +1572,7 @@ async fn activity_is_spoken_once_and_stop_keeps_the_unfinished_reply_private_ord
     assert_eq!(json!(live)["bots"][0]["step"], "Running a command");
     assert_eq!(json!(live)["lines"][1]["kind"]["name"].as_array().unwrap().len(), 1);
     assert!(!json!(live).to_string().contains("HIDDEN"));
-    world.act(Act::Stop);
+    world.stop();
     let stopped = world.see("stopped", is_listening).await;
     assert_eq!(last(&stopped), "I found **three**");
     assert_eq!(json!(stopped)["lines"][1]["kind"]["name"][0]["status"], "stopped");

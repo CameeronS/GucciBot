@@ -12,7 +12,7 @@
 
 /* The page of a panel. Rounds is laid out the same. */
 .rules, .rounds { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 22px; padding: 20px 16px 24px; overflow-y: auto; scrollbar-width: thin; }
-.settings > :is(.rules, .rounds), [data-page="rules"] > .rounds, [data-page="rounds"] > .rules { display: none; }
+.settings > .reach > :is(.rules, .rounds), [data-page="rules"] > .reach > .rounds, [data-page="rounds"] > .reach > .rules { display: none; }
 .rules > *, .rounds > * { flex: none; width: min(100%, 600px); margin-inline: auto; }
 :is(.rules-head, .rounds-heading) h2 { font: 600 17px/22px var(--font); letter-spacing: -.02em; color: var(--strong); }
 .rules-head p, .rounds-about { margin-top: 3px; font-size: 12.5px; line-height: 18px; color: var(--quiet); text-wrap: pretty; }

@@ -9,8 +9,7 @@ use guccibot_core::{
 };
 use jiff::Timestamp;
 
-use super::Bots;
-use crate::view::Phase;
+use super::{Bots, Work};
 
 impl Bots {
     /// Changes a bot's rules, and returns whether the rules visible to its brain changed.
@@ -51,11 +50,12 @@ impl Bots {
 
     pub(super) fn rules_target(&self, id: &str) -> Option<Brain> {
         let state = self.now();
-        if id != state.current() || !state.view.is_open() {
+        let is_open = state.is_up() && self.is_open(id);
+        if !is_open || matches!(state.work_of(id), Some(Work::Loading(_) | Work::Opening)) {
             return None;
         }
         let bot = state.view.roster.get(id)?;
-        let brain = state.brain.clone()?;
+        let brain = state.brain(id).cloned()?;
         if bot.thread.is_none() && brain.thread().is_none() {
             return None;
         }
@@ -63,13 +63,12 @@ impl Bots {
     }
 
     pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
-        let Some(brain) = self.rules_target(id) else { return };
-        self.interrupt();
-        self.change().view.phase = Phase::Thinking;
-        let id = id.to_string();
-        self.start_turn(async move |this| {
-            this.sync_rules_now(&id, &brain).await?;
-            this.settle();
+        let Some((here, brain)) = self.host(id).zip(self.rules_target(id)) else { return };
+        here.interrupt();
+        let bot = id.to_string();
+        here.start_turn(id, Work::Thinking, async move |this| {
+            this.sync_rules_now(&bot, &brain).await?;
+            this.finish(&bot);
             Ok(())
         });
     }

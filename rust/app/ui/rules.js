@@ -6,7 +6,7 @@ import { act } from "./app.js";
 import { useArrivals } from "./arrivals.js";
 import { Face } from "./face.js";
 import { Icon } from "./icons.js";
-import { PromptLabel, ComputerChoice, Dialog, grow, Shown } from "./parts.js";
+import { PromptLabel, ComputerChoice, Dialog, Failed, grow, Shown, useSend } from "./parts.js";
 
 export const rulesOn = (bot) => bot.rules.filter((rule) => rule.isOn).length;
 
@@ -25,7 +25,8 @@ export function Proposal({ proposed, bot }) {
   useLayoutEffect(() => {
     const wait = setTimeout(() => setReady(true), 600);
     return () => clearTimeout(wait);
-  }, [proposed.question]);
+  }, []);
+  const answer = (yes) => act("answerProposal", { id: proposed.id, yes });
   const action = proposed.skill ? "wants to save a skill" : "wants to change its rules";
   return html`<section class="approval proposal" aria-label=${`${bot.name} ${action}`}>
     <${PromptLabel} icon="rules">Review changes<//>
@@ -33,8 +34,8 @@ export function Proposal({ proposed, bot }) {
     <p class="selectable">${proposed.question}</p>
     ${proposed.skill && html`<p class="input selectable">${proposed.skill}</p>`}
     <div class="answers">
-      <button type="button" class="push large" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: false })}>Decline</button>
-      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => act("answerProposal", { yes: true })}>Approve</button>
+      <button type="button" class="push large" disabled=${!isReady} onClick=${() => answer(false)}>Decline</button>
+      <button type="button" class="push large default" disabled=${!isReady} onClick=${() => answer(true)}>Approve</button>
     </div>
   </section>`;
 }
@@ -53,7 +54,7 @@ const kinds = [
 
 export function Rules({ view, bot, open, suspended, text, setText }) {
   const proposed = view.proposed?.bot === bot.id ? view.proposed : null;
-  const field = useRef();
+  const field = useRef(), send = useSend();
   useLayoutEffect(() => {
     if (!suspended && !document.activeElement.closest(".settings-tabs")) field.current.focus({ preventScroll: true });
   }, [suspended]);
@@ -68,8 +69,7 @@ export function Rules({ view, bot, open, suspended, text, setText }) {
   const add = (event) => {
     event.preventDefault();
     if (!text.trim()) return;
-    act("addRule", { id: bot.id, text });
-    setText("");
+    send(() => act("addRule", { id: bot.id, text }), () => setText((now) => now === text ? "" : now));
   };
   // A rule that changes to another kind arrives there as a new one does.
   const keyOf = (rule) => `${rule.kind} ${rule.id}`;
@@ -93,8 +93,8 @@ export function Rules({ view, bot, open, suspended, text, setText }) {
       <h2>Rules</h2>
       <p>${bot.name} goes by these over its job. They count when it’s about to do something, not with every message.</p>
     </div>
-    ${proposed && html`<${Proposal} proposed=${proposed} bot=${bot} />`}
-    ${view.agents && !bot.away && html`<div class="bot-access">
+    ${proposed && html`<${Proposal} key=${proposed.id} proposed=${proposed} bot=${bot} />`}
+    ${view.agents && html`<div class="bot-access">
       <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${bot.computer}
         inherit=${{ from: "default", mode: view.agents.computer }}
         onChange=${(computer) => act("chooseBotComputer", { id: bot.id, computer })} />
@@ -105,6 +105,7 @@ export function Rules({ view, bot, open, suspended, text, setText }) {
       <input ref=${field} value=${text} placeholder="Add a rule" aria-label="New rule" maxlength="500" onInput=${(event) => setText(event.target.value)} />
       <button class="push default" disabled=${!text.trim()}>Add</button>
     </form>
+    <${Failed} />
     ${others}
     ${!!view.roundHistory?.length && html`<div class="rule-group" key="history">
       <h3><${Icon} name="history" size=${12} />Round history</h3>
@@ -122,7 +123,7 @@ const has = (bot, rule) => bot.rules.some((it) => it.text.trim() === rule.text.t
 
 /** Copies some of the bot's rules to other bots. `first` is the one to start with. */
 function CopyRules({ view, bot, first, suspended, onCopied, onClose }) {
-  const start = useRef(), [picked, setPicked] = useState([first]), [to, setTo] = useState([]);
+  const start = useRef(), [picked, setPicked] = useState([first]), [to, setTo] = useState([]), send = useSend();
   useLayoutEffect(() => start.current?.focus(), []);
   if (suspended) return null;
   const rules = bot.rules.filter((rule) => picked.includes(rule.id));
@@ -134,9 +135,10 @@ function CopyRules({ view, bot, first, suspended, onCopied, onClose }) {
   const copy = (event) => {
     event.preventDefault();
     if (!canCopy) return;
-    act("copyRules", { id: bot.id, rules: rules.map((rule) => rule.id), to: chosen.map((it) => it.id) });
-    onCopied(`Copied to ${chosen.length > 2 ? `${chosen.length} bots` : chosen.map((it) => it.name).join(" and ")}.`);
-    onClose();
+    send(() => act("copyRules", { id: bot.id, rules: rules.map((rule) => rule.id), to: chosen.map((it) => it.id) }), () => {
+      onCopied(`Copied to ${chosen.length > 2 ? `${chosen.length} bots` : chosen.map((it) => it.name).join(" and ")}.`);
+      onClose();
+    });
   };
   return html`<${Dialog} label="Copy Rules" onClose=${onClose}>
     <form class="copy-rules" onSubmit=${copy}>
@@ -216,13 +218,14 @@ function Editing({ rule, bot, onClose }) {
     field.current.focus();
     field.current.select();
   }, []);
-  const finish = (keeps) => {
+  const finish = async (keeps) => {
     if (isDone.current) return;
     isDone.current = true;
     const text = field.current.value.trim();
     // A rule is one line, also when it was pasted as more.
-    if (keeps && text && text !== rule.text.trim()) act("editRule", { id: bot.id, rule: rule.id, text: text.replace(/\s*\n\s*/g, " ") });
-    onClose();
+    const isChanged = keeps && text && text !== rule.text.trim();
+    if (!isChanged || await act("editRule", { id: bot.id, rule: rule.id, text: text.replace(/\s*\n\s*/g, " ") })) onClose();
+    else isDone.current = false;
   };
   const press = (event) => {
     if (event.isComposing) return;

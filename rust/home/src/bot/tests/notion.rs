@@ -487,3 +487,19 @@ async fn a_tool_request_or_malformed_plan_fails_without_exposing_provider_output
         assert!(server.requests().is_empty());
     }
 }
+
+#[tokio::test]
+async fn two_bots_can_each_have_a_change_to_approve() {
+    let (world, server, _) = connected().await;
+    let phone = world.phone_at("z").await;
+    plan(&world, json!({"tool":"createPage","title":"Trip","text":"Pack boots."}), "Done.");
+    world.submit("/notion create a page for the trip");
+    phone.submit("/notion create a page for the trip");
+    let card = |view: &View, bot: &str| view.notion.clone().filter(|card| card.bot == bot);
+    phone.see("the phone's card", |view| view.can_submit() && card(view, "z").is_some()).await;
+    let view = world.see("the desk's card", |view| view.can_submit() && card(view, "first").is_some()).await;
+    world.act(Act::DecideNotion { id: card(&view, "first").unwrap().id, approve: true });
+    world.see("the page", |view| last(view) == "Done.").await;
+    assert_eq!(server.calls("notion-create-pages").len(), 1);
+    assert!(card(&phone.now().await, "z").is_some(), "the other bot's change still waits");
+}

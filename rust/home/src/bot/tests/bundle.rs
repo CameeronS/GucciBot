@@ -163,7 +163,7 @@ async fn fleet_bridge_lists_reads_without_allowances_and_creates_quietly() {
         }
     });
 
-    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().jobs.downgrade());
+    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().0.home.jobs.downgrade());
 
     let models = bridge.list_models().await.unwrap();
     let expected_models = world.view().models;
@@ -209,7 +209,7 @@ async fn fleet_bridge_reads_chat_and_stops_bot() {
     world.say("Hello from chat").await;
     world.say(&"z".repeat(1200)).await;
 
-    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().jobs.downgrade());
+    let bridge = crate::bot::fleet::FleetBridge::new(world.bot().0.home.jobs.downgrade());
 
     let chat = bridge.read_bot_chat(current_name.clone(), 2).await.unwrap();
     assert_eq!(chat.name, current_name);

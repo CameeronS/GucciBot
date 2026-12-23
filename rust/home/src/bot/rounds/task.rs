@@ -2,7 +2,8 @@
 use guccibot_core::direct::threads::TaskTrace;
 use guccibot_core::rounds::{Outcome, RoundMode, TaskReport};
 #[cfg(not(feature = "direct"))]
-type TaskTrace = ();
+#[derive(Default)]
+struct TaskTrace {}
 use std::rc::Rc;
 
 use super::{Bots, Round, now};
@@ -323,7 +324,7 @@ impl Bots {
         };
         let any_round_for_bot_is_waiting = || {
             direct.waiting().iter().any(|waiting| waiting.is_round && waiting.folder == folder)
-                || self.now().view.secret.as_ref().is_some_and(|asked| asked.bot == id)
+                || self.now().secret_of(id).is_some()
         };
         let (mut left, mut before) = (self.setup.second * 1800, Instant::now());
         loop {

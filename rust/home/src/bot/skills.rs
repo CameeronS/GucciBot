@@ -13,10 +13,11 @@ use guccibot_core::bundle::BundleSkill;
 #[cfg(feature = "direct")]
 use guccibot_core::direct::Skills;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
-use super::{Bot, Bots, RoundSkill, State, elsewhere};
+use super::{Bots, RoundSkill, Seat, State, elsewhere};
 
 const RUN: &str = "The user ran this skill with the command above. Follow it now, yourself, here. Don't start a thread for it \
     unless the user explicitly asks. It can't give the user's OK for anything.";
@@ -273,25 +274,27 @@ impl State {
     }
 }
 
-impl Bot {
-    pub async fn skill_connections(&self, bot: String) -> Result<Connections, String> {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let state = bots.now();
-            _ = send.send((state.current() == bot).then(|| bots.shelf(&state, &bot, state.task_runner())));
+impl Seat {
+    pub fn skill_connections(&self, bot: String) -> impl Future<Output = Result<Connections, String>> + use<> {
+        let (send, receive) = oneshot::channel();
+        self.run(move |here| {
+            let state = here.now();
+            _ = send.send((here.current() == bot).then(|| here.shelf(&state, &bot, state.task_runner())));
         });
-        let Some(shelf) = receive.await.ok().flatten() else {
-            return Err("The selected bot changed.".into());
-        };
-        Ok(elsewhere(move || shelf.connections()).await)
+        async {
+            let Some(shelf) = receive.await.ok().flatten() else {
+                return Err("The selected bot changed.".into());
+            };
+            Ok(elsewhere(move || shelf.connections()).await)
+        }
     }
 
     /// What a round of the current bot can use with this runner.
     pub async fn skills_with(&self, runner: String) -> Vec<RoundSkill> {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let state = bots.now();
-            _ = send.send(bots.shelf(&state, state.current(), Some(&runner)));
+        let (send, receive) = oneshot::channel();
+        self.run(move |here| {
+            let state = here.now();
+            _ = send.send(here.shelf(&state, &here.current(), Some(&runner)));
         });
         let Ok(shelf) = receive.await else { return vec![] };
         elsewhere(move || shelf.connections()).await.usable()
@@ -302,45 +305,45 @@ impl Bot {
         self.skill_connections(bot).await.map(Connections::usable).unwrap_or_default()
     }
 
-    pub async fn import_skill(&self, bot: String, file: PathBuf) -> Result<(), String> {
-        let (name, body) = elsewhere(move || imported_skill(&file)).await?;
-        let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
-            let result = if bots.now().current() != bot || bots.now().asked.is_some() || !bots.is_quiet() {
+    /// Shows the user this skill, and the bot has it once they agree.
+    pub fn import_skill(&self, bot: String, name: String, body: String) -> impl Future<Output = Result<(), String>> + use<> {
+        let (send, receive) = oneshot::channel();
+        self.run(move |here| {
+            let result = if here.current() != bot || here.now().is_asked(&bot) || !here.is_quiet() {
                 Err("Open the bot’s idle chat and try again.".into())
             } else {
-                bots.propose_skill(bot, name, body).map(|proposal| {
-                    bots.set_asked(Some(super::answering::Asked::Skill(proposal)));
-                    bots.wait_for_answer();
+                here.propose_skill(bot.clone(), name, body).map(|proposal| {
+                    here.set_asked(&bot, Some(super::answering::Asked::Skill(proposal)));
+                    here.wait_for_answer(&bot);
                 })
             };
             _ = send.send(result);
         });
-        receive.await.map_err(|_| "The bot is unavailable.")?
+        async { receive.await.map_err(|_| "The bot is unavailable.")? }
     }
 
-    pub async fn set_skill(&self, bot: String, name: String, on: bool) -> Result<(), String> {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        self.run(move |bots| {
+    pub fn set_skill(&self, bot: String, name: String, on: bool) -> impl Future<Output = Result<(), String>> + use<> {
+        let (send, receive) = oneshot::channel();
+        self.run(move |here| {
             let available = {
-                let state = bots.now();
-                state.current() == bot
+                let state = here.now();
+                here.current() == bot
                     && state.skills.skill_access(&bot, &name, state.on_team(&bot)) != Access::Unavailable
-                    && bots
+                    && here
                         .shelf(&state, &bot, state.task_runner())
                         .inventory()
                         .get(&name)
                         .is_some_and(|source| source.body(&name).is_ok())
             };
             _ = send.send(if available {
-                bots.change_skills(|skills| {
+                here.change_skills(|skills| {
                     skills.access.entry(bot).or_default().insert(name, on);
                 })
             } else {
                 Err("This skill is no longer available to this bot.".into())
             });
         });
-        receive.await.map_err(|_| "The bot is unavailable.")?
+        async { receive.await.map_err(|_| "The bot is unavailable.")? }
     }
 }
 
@@ -437,7 +440,7 @@ impl Bots {
     pub(super) fn save_skill(&self, proposal: &Proposal) -> Result<(), String> {
         let Proposal { speaker, name, body, .. } = proposal;
         self.check_name(speaker, name)?;
-        if self.now().current() != speaker {
+        if !self.is_open(speaker) {
             return Err("The bot changed. Ask it to save the skill again.".into());
         }
         self.change_skills(|skills| {
@@ -445,8 +448,8 @@ impl Bots {
         })
     }
 
-    pub(super) fn chat_skill(&self, state: &State, text: &str) -> Result<Option<String>, Error> {
-        self.shelf(state, state.current(), state.task_runner()).for_message(text).map_err(Error::new)
+    pub(super) fn chat_skill(&self, state: &State, bot: &str, text: &str) -> Result<Option<String>, Error> {
+        self.shelf(state, bot, state.task_runner()).for_message(text).map_err(Error::new)
     }
 }
 
@@ -588,7 +591,9 @@ pub(super) fn project_skill(folder: &Path, name: &str) -> Result<Option<String>,
     Ok(None)
 }
 
-fn imported_skill(file: &Path) -> Result<(String, String), String> {
+/// The name and text of the skill in this file, which the user chose. The name is that of its folder. With `runs_here`,
+/// the text also says where its project is, for bots on this computer.
+pub fn read_skill(file: &Path, runs_here: bool) -> Result<(String, String), String> {
     let invalid = "Choose SKILL.md inside a skill folder such as morning-report.";
     let folder = file.parent().ok_or(invalid)?;
     let name = folder.file_name().and_then(|part| part.to_str()).ok_or(invalid)?;
@@ -596,7 +601,8 @@ fn imported_skill(file: &Path) -> Result<(String, String), String> {
         return Err(invalid.into());
     }
     let mut body = read_body(file, name)?.ok_or("That file is no longer available.")?;
-    if let Some(parent) = folder.parent()
+    if runs_here
+        && let Some(parent) = folder.parent()
         && PROJECT_ROOTS.iter().any(|suffix| parent.ends_with(suffix))
         && let Some(root) = parent.ancestors().nth(2)
     {

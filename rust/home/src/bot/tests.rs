@@ -5,9 +5,12 @@ mod answers;
 mod archive;
 mod bundle;
 mod connecting;
+mod copies;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
+mod homes;
+mod joined;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;
@@ -21,10 +24,10 @@ mod pretend;
 mod queue;
 mod rounds;
 mod rules;
+mod seats;
 mod skills;
 #[path = "../../../core/tests/support/mod.rs"]
 mod support;
-mod sync;
 #[cfg(target_os = "macos")]
 mod take_over;
 mod teams;
@@ -34,11 +37,12 @@ use std::{
     collections::HashMap,
     fs,
     io::Write,
+    ops::{Deref, DerefMut},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -47,6 +51,7 @@ use guccibot_core::{
     brain::{Kind, lesson},
     connection::T3Connection,
     orders::ThreadRef,
+    question::Picked,
     sign_in,
     speed::Speed,
 };
@@ -55,7 +60,7 @@ use support::{Request, TestServer};
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
-use super::{Attachment, Bot, Change, Setup, senses::Senses};
+use super::{Attachment, Change, DeviceId, Home, Seat, Setup, Work, senses::Senses};
 use crate::view::{Act, AppIcon, Pause, Phase, Theme, View};
 
 /// What a thread answers to a message, and whether that's all of it.
@@ -87,10 +92,6 @@ struct Threads {
     is_signed_out: AtomicBool,
     /// The sign-in runs out right after this thread accepted a message.
     expires_with: Mutex<&'static str>,
-    /// The projects in the T3 Code of the user's Mac, once there is one.
-    mac: Mutex<Option<Value>>,
-    /// The Mac is linked, but doesn't answer.
-    is_mac_off: AtomicBool,
     /// The projects in this T3 Code.
     projects: Mutex<Vec<Value>>,
     /// Threads that were archived.
@@ -130,10 +131,6 @@ impl Threads {
             return Some((200, JSON, json!({"result": {"tools": *self.tools.lock().unwrap()}}).to_string()));
         }
         let (tool, args) = (call.tool(), call.args());
-        if args["environmentId"] == "mac" && self.is_mac_off.load(SeqCst) {
-            let failure = json!({"isError": true, "content": [{"text": "The Mac isn't connected."}]});
-            return Some((200, JSON, json!({"result": failure}).to_string()));
-        }
         let thread = args["threadId"].as_str().unwrap_or_default().to_string();
         let held = if tool == "t3_thread_read" { &self.held } else { &self.held_archive };
         if ["t3_thread_read", "t3_thread_organize"].contains(&tool.as_str()) {
@@ -252,24 +249,15 @@ impl Threads {
                 self.rename(&thread, args["title"].as_str().unwrap());
                 json!({})
             }
-            "t3_project_list" => match (&*self.mac.lock().unwrap(), args["environmentId"].as_str()) {
-                (Some(projects), Some("mac")) => projects.clone(),
-                (_, None) => json!({"projects": *self.projects.lock().unwrap()}),
-                _ => json!({"projects": []}),
-            },
+            "t3_project_list" if args["environmentId"].is_null() => json!({"projects": *self.projects.lock().unwrap()}),
+            "t3_project_list" => json!({"projects": []}),
             "list_thread_pull_requests" if thread == "work" => {
                 json!({"pullRequests":[{"host":"github.com","repository":"fake/example","number":42,"state":"merged"}]})
             }
             "t3_project_read" => json!({"id": args["projectId"], "title": "Payments"}),
             "t3_project_create" => json!({"id": "its project"}),
             "t3_thread_launch" => json!({"threadId": "launched", "runId": "1"}),
-            "t3_environment_links" => match &*self.mac.lock().unwrap() {
-                Some(_) => {
-                    let status = if self.is_mac_off.load(SeqCst) { "unreachable" } else { "reachable" };
-                    json!({"links": [{"environmentId": "mac", "label": "Mac", "status": status}]})
-                }
-                None => json!({"links": []}),
-            },
+            "t3_environment_links" => json!({"links": []}),
             _ => return None,
         };
         let is_late = tool == "t3_thread_read" && self.late.lock().unwrap().take_if(|late| *late == thread).is_some();
@@ -307,18 +295,24 @@ impl Threads {
     }
 }
 
-/// The app with its own T3 Code, all in a folder that goes away afterwards.
-struct World {
-    bot: Option<Bot>,
+/// One of the user's devices, and what's on its screens.
+#[derive(Default)]
+struct Device {
+    bot: Option<Seat>,
     changes: Arc<Mutex<Vec<Change>>>,
-    threads: Arc<Threads>,
-    server: TestServer,
-    folder: TempDir,
     pretend: Pretend,
     /// The keys the system listens for, and the ones it won't.
     keys: Arc<Mutex<(Option<String>, String)>>,
+}
+
+/// The app with its own T3 Code, all in a folder that goes away afterwards.
+struct World {
+    /// The computer that all of it runs on. Most tests use no other device.
+    desk: Device,
+    threads: Arc<Threads>,
+    server: TestServer,
+    folder: TempDir,
     second: Duration,
-    sync_every: Duration,
     /// Looks for the Antigravity on this computer, and not only for the test's own.
     #[cfg(feature = "direct")]
     has_real_gemini: bool,
@@ -334,6 +328,20 @@ struct World {
     outlook: Arc<mail::Safe>,
     /// A Vault of the test's own in the system's store, emptied at the end.
     vault: crate::vault::BotVault,
+}
+
+impl Deref for World {
+    type Target = Device;
+
+    fn deref(&self) -> &Device {
+        &self.desk
+    }
+}
+
+impl DerefMut for World {
+    fn deref_mut(&mut self) -> &mut Device {
+        &mut self.desk
+    }
 }
 
 impl Drop for World {
@@ -392,8 +400,6 @@ impl World {
             fails_once: Mutex::default(),
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
-            mac: Mutex::default(),
-            is_mac_off: false.into(),
             projects: Mutex::default(),
             closed: Mutex::default(),
             held: Mutex::default(),
@@ -408,16 +414,12 @@ impl World {
         let answers = threads.clone();
         let server = TestServer::scripted(move |call| answers.answer(call)).await;
         let world = Self {
-            bot: None,
-            changes: Arc::default(),
+            desk: Device::default(),
             threads,
             server,
             folder: tempfile::tempdir().unwrap(),
-            pretend: Pretend::default(),
-            keys: Arc::default(),
             second: Duration::from_secs(1),
             // Once at the start, and then not while a test runs.
-            sync_every: Duration::from_secs(3600),
             #[cfg(feature = "direct")]
             has_real_gemini: false,
             #[cfg(feature = "direct")]
@@ -456,16 +458,18 @@ impl World {
 
     /// Starts the app, again if it's running already.
     fn open(&mut self) {
-        self.open_with(self.pretend.senses());
+        self.open_with(self.senses());
     }
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
-        // The one from before may still have something to say.
-        self.changes = Arc::default();
+        let home = Home::start(self.setup(), None);
+        self.desk.sit(&home, DeviceId::Home, senses);
+    }
+
+    fn setup(&self) -> Setup {
         let folder = |name: &str| self.folder.path().join(name);
-        let keys = self.keys.clone();
-        let setup = Setup {
+        Setup {
             support: folder("support"),
             home: folder("home"),
             t3_home: folder("t3home"),
@@ -488,23 +492,64 @@ impl World {
                 outlook: crate::mail::Drawer::new(self.outlook.clone()),
             },
             connect: |setup, _| Some(T3Connection::new(&sign_in::local_server(&setup.t3_home)?, "test")),
-            senses,
-            hotkey: Arc::new(move |new| {
-                let mut keys = keys.lock().unwrap();
-                keys.0 = new.map(String::from).filter(|new| *new != keys.1);
-                new.is_none() || keys.0.is_some()
-            }),
-            copy: |_| Ok(()),
-            launch_at_login: None,
             second: self.second,
-            sync_every: self.sync_every,
             vault: self.vault.clone(),
-        };
-        let changes = self.changes.clone();
-        self.bot = Some(Bot::open(setup, move |change| changes.lock().unwrap().push(change)));
+        }
     }
 
-    fn bot(&self) -> &Bot {
+    /// Another device of the user sits down, or the same one again.
+    fn other(&self, id: &str) -> Device {
+        let mut device = Device::default();
+        self.sits_again(&mut device, id);
+        device
+    }
+
+    /// With speakers that have played nothing yet.
+    fn sits_again(&self, device: &mut Device, id: &str) {
+        device.pretend = Pretend::default();
+        device.sit(&self.bot().0.home, DeviceId::Linked(id.into()), device.senses());
+    }
+
+    fn answer(&self, script: impl Fn(&str, &str) -> Reply + Send + 'static) {
+        *self.threads.script.lock().unwrap() = Box::new(script);
+    }
+
+    /// What a thread got, without what only wakes the bot up.
+    fn sent_to(&self, thread: &str) -> Vec<String> {
+        let sent = self.threads.sent.lock().unwrap();
+        let is_meant =
+            |(to, message): &&(String, String)| to == thread && !message.starts_with("(The user just started talking.");
+        sent.iter().filter(is_meant).map(|(_, message)| message.clone()).collect()
+    }
+
+    fn last_sent(&self) -> String {
+        self.sent_to("main").pop().unwrap_or_default()
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.folder.path().join(file)).unwrap_or_default()
+    }
+}
+
+impl Device {
+    fn senses(&self) -> Senses {
+        let keys = self.keys.clone();
+        let hotkey = move |new: Option<&str>| {
+            let mut keys = keys.lock().unwrap();
+            keys.0 = new.map(String::from).filter(|new| *new != keys.1);
+            new.is_none() || keys.0.is_some()
+        };
+        Senses { hotkey: Arc::new(hotkey), ..self.pretend.senses() }
+    }
+
+    fn sit(&mut self, home: &Home, id: DeviceId, senses: Senses) {
+        // The one from before may still have something to say.
+        self.changes = Arc::default();
+        let changes = self.changes.clone();
+        self.bot = Some(home.sit(id, senses, move |change| changes.lock().unwrap().push(change)));
+    }
+
+    fn bot(&self) -> &Seat {
         self.bot.as_ref().unwrap()
     }
 
@@ -552,18 +597,62 @@ impl World {
         self.bot().act(act);
         if is_end {
             let pretend = self.pretend.clone();
-            self.bot().run(move |bots| {
-                if matches!(bots.now().view.phase, Phase::Thinking | Phase::Transcribing) {
+            self.bot().run(move |here| {
+                if matches!(here.phase(), Phase::Thinking | Phase::Transcribing) {
                     pretend.hush();
                 }
             });
         }
     }
 
+    /// As the button in the window does it, for what goes on right now.
+    fn stop(&self) {
+        self.bot().run(|here| here.act(Act::Stop { bot: here.current(), turn: here.turn_now() }));
+    }
+
+    /// Has the bot hear the message that waits with this `id` in the middle of the reply that goes on right now.
+    fn steer(&self, id: String) {
+        self.bot().run(|here| here.act(Act::Steer { bot: here.current(), id, turn: here.turn_now() }));
+    }
+
     fn submit(&self, text: &str) {
         let bot = self.bot().view().roster.current().id.clone();
         self.act(Act::Type { bot: bot.clone(), text: text.into() });
-        self.act(Act::Submit { bot });
+        self.send_draft(&bot);
+    }
+
+    /// Approve or Decline on the card it shows.
+    fn answer_proposal(&self, yes: bool) {
+        self.bot().run(move |here| here.answer_proposal(here.draw().proposed.unwrap().id, yes));
+    }
+
+    /// What they pick on the card it shows, or Cancel.
+    fn answer_question(&self, picked: Option<Picked>) -> impl Future<Output = Result<(), String>> + use<> {
+        let (done, answered) = tokio::sync::oneshot::channel();
+        self.bot().run(move |here| _ = done.send(here.answer_question(here.draw().home.question.unwrap().id, picked)));
+        async { answered.await.unwrap() }
+    }
+
+    /// As Enter does it.
+    fn send_draft(&self, bot: &str) {
+        self.send(bot, false);
+    }
+
+    /// Sends the draft in the middle of the reply that goes on right now.
+    fn send_now(&self) {
+        let bot = self.bot().view().roster.current().id.clone();
+        self.send(&bot, true);
+    }
+
+    fn send(&self, bot: &str, is_now: bool) {
+        let bot = bot.to_string();
+        self.bot().run(move |here| {
+            let (turn, asked) = (here.turn_now().filter(|_| is_now), here.draw().asked);
+            let draft = here.change_own().draft_of(&bot).map(|draft| (draft.text.clone(), draft.revision));
+            if let Some((text, revision)) = draft {
+                here.act(Act::Submit { bot, text, revision, turn, asked });
+            }
+        });
     }
 
     /// Types this and waits until the bot is done with it.
@@ -571,26 +660,6 @@ impl World {
         let before = self.wait(&format!("ready for “{text}”"), View::can_submit).await;
         self.submit(text);
         self.wait(&format!("done with “{text}”"), |view| view.can_submit() && view.draft.revision > before.draft.revision).await
-    }
-
-    fn answer(&self, script: impl Fn(&str, &str) -> Reply + Send + 'static) {
-        *self.threads.script.lock().unwrap() = Box::new(script);
-    }
-
-    /// What a thread got, without what only wakes the bot up.
-    fn sent_to(&self, thread: &str) -> Vec<String> {
-        let sent = self.threads.sent.lock().unwrap();
-        let is_meant =
-            |(to, message): &&(String, String)| to == thread && !message.starts_with("(The user just started talking.");
-        sent.iter().filter(is_meant).map(|(_, message)| message.clone()).collect()
-    }
-
-    fn last_sent(&self) -> String {
-        self.sent_to("main").pop().unwrap_or_default()
-    }
-
-    fn read(&self, file: &str) -> String {
-        fs::read_to_string(self.folder.path().join(file)).unwrap_or_default()
     }
 }
 
@@ -786,7 +855,7 @@ async fn a_failed_send_keeps_the_draft() {
     assert!(view.can_submit() && view.lines.is_empty());
 
     world.threads.is_failing.store(false, SeqCst);
-    world.act(Act::Submit { bot: "first".into() });
+    world.send_draft("first");
     let view = world.wait("the answer", |view| view.can_submit() && view.lines.len() == 2).await;
     assert_eq!((texts(&view), &view.problem), (vec!["Are you there?", "Here."], &None));
 }
@@ -797,7 +866,7 @@ async fn a_stopped_reply_stays_and_the_bot_hears_how_much_was_heard() {
         World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Sure.") }).await;
     world.submit("Count to ten");
     world.wait("two numbers", |view| last(view) == "One. Two.").await;
-    world.act(Act::Stop);
+    world.stop();
     let view = world.wait("quiet", View::can_submit).await;
     assert_eq!(texts(&view), ["Count to ten", "One. Two."]);
     assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
@@ -884,14 +953,16 @@ async fn a_message_to_another_bot_is_not_sent_again_either() {
 async fn pictures_go_along() {
     let world = World::start(|_, _| done("Nice.")).await;
     let picture = support::image("a.png");
-    let file = world.folder.path().join("from disk.png");
-    write(file.clone(), &picture.data);
-    let pasted = || Attachment::Pasted { name: "pasted".into(), data: picture.data.to_vec() };
-    world.bot().attach(vec![Attachment::File(file), pasted(), Attachment::File(world.folder.path().join("none"))]);
-    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing).await;
-    assert_eq!(view.draft.problem.as_deref(), Some("Choose an image file."));
+    let named = |name: &str| Attachment { name: name.into(), data: picture.data.to_vec() };
+    let pasted = || named("pasted");
+    world.bot().attach(vec![named("from disk.png")]).await;
+    // Also when one more comes before the others are in.
+    _ = world.bot().attach(vec![pasted()]);
+    world.bot().attach(vec![Attachment { name: "none".into(), data: vec![] }]).await;
+    let view = world.wait("the images", |view| view.draft.images.len() == 2 && !view.draft.is_importing()).await;
+    assert!(view.draft.problem.is_some(), "the last one was no picture");
     assert_eq!(view.draft.images.iter().map(|image| image.name.as_str()).collect::<Vec<_>>(), ["from disk.png", "pasted.png"]);
-    world.bot().attach((0..7).map(|_| pasted()).collect());
+    world.bot().attach((0..7).map(|_| pasted()).collect()).await;
     world.wait("too many", |view| view.draft.problem.as_deref() == Some("Attach up to 8 images per message.")).await;
     world.act(Act::RemoveImage { id: view.draft.images[1].id.clone() });
 
@@ -1133,8 +1204,8 @@ async fn settings_survive_a_restart() {
     let mut world = World::start(|_, _| done("Okay.")).await;
     world.say("Hello").await;
     let picture = support::image("a.png");
-    write(world.folder.path().join("a.png"), &picture.data);
-    world.bot().choose_icon("first".into(), world.folder.path().join("a.png"));
+    assert!(world.bot().choose_icon("first".into(), b"no picture".to_vec()).await.is_err());
+    world.bot().choose_icon("first".into(), picture.data.to_vec()).await.unwrap();
     world.act(Act::ChooseModel { id: "claudeAgent/claude-opus-5-5".into() });
     world.act(Act::ChooseVoice { name: "Alfie".into() });
     let appearance = guccibot_core::roster::Appearance { shape: 3, color: 9 };
@@ -1169,17 +1240,16 @@ async fn settings_survive_a_restart() {
     assert_eq!((view.model.as_str(), view.models.len()), ("claudeAgent/claude-opus-5-5", 2));
     assert_eq!((view.pause, view.speaks_up, view.shows_in_tray, view.theme), (Pause::Long, false, false, Theme::Dark));
     let keys = if cfg!(target_os = "macos") { ["⌃", "⇧", "K"] } else { ["Ctrl", "Shift", "K"] };
-    assert_eq!((view.shortcut, view.icons), (keys.map(String::from).to_vec(), first.icons));
+    assert_eq!((&view.shortcut, &view.icons), (&keys.map(String::from).to_vec(), &first.icons));
     assert_eq!(max.appearance(), appearance);
     assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
-    let custom = world.bot().icon("first").unwrap();
-    assert_eq!(world.bot().app_icon(&world.bot().view()).unwrap()[..], *super::icon::app(6));
+    assert!(world.bot().icon("first").is_some());
+    assert_eq!(world.bot().view().app_icon, AppIcon::Color(6));
     world.act(serde_json::from_value(json!({"do":"chooseAppIcon", "icon":"bot"})).unwrap());
-    let with_bot = world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
-    assert_eq!(world.bot().app_icon(&with_bot).unwrap(), custom);
+    world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
     world.act(Act::UseOriginalIcon);
-    let with_face = world.wait("the chosen face", |view| view.icons.is_empty()).await;
-    assert_eq!(world.bot().app_icon(&with_face), super::icon::face(max));
+    world.wait("the chosen face", |view| view.icons.is_empty()).await;
+    assert!(world.bot().icon("first").is_none());
 }
 
 #[tokio::test]
@@ -1234,7 +1304,7 @@ async fn a_new_conversation_does_not_hear_of_the_reply_the_user_stopped() {
     let world = World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Hi.") }).await;
     world.submit("Count to ten");
     world.wait("two numbers", |view| last(view) == "One. Two.").await;
-    world.act(Act::Stop);
+    world.stop();
     let heard = start_over(&world, "new-1").await;
     assert!(heard.len() == 1 && !heard[0].contains("[Cut in]"), "{heard:?}");
 }
@@ -1321,7 +1391,9 @@ async fn without_a_brain_it_says_so_until_there_is_one() {
 async fn a_panic_is_not_a_dead_window() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.act(Act::Type { bot: "first".into(), text: "Keep this".into() });
-    world.bot().run(|bots| bots.start_turn(async |_| panic!("on purpose, in a reply")));
+    world.bot().run(|here| {
+        here.start_turn(&here.current(), Work::Thinking, async |_| panic!("on purpose, in a reply"));
+    });
     let view = world.wait("the trouble", |view| matches!(view.phase, Phase::Broken(_))).await;
     assert_eq!(view.draft.text, "Keep this");
     world.act(Act::TryAgain);

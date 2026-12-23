@@ -92,17 +92,13 @@ The approval lasts 30 days. You can end it in T3 Code under **Settings → Shari
 
 #### Your other computers
 
-**Manage** on the T3 Code card links GucciBot to another Mac, PC or Linux machine, so a bot can live there. Choose **Link a
-computer…** and type the code from the other computer, or its address and secret. Then pick it in **Bot settings → Bot Profile →
-Home environment**. This needs your own small server on Cloudflare and `guccibot-node` on the other computer, both set up from
-this repository. See [Connecting devices](connecting-devices.md).
+Your bots and chats live on one computer, their home. Join your other computers to it, and they show the same bots and
+chats, live. On the home, open **Settings → Devices** and choose **Add a device**. On the other computer, open **Settings →
+Devices** too and type the code under **Join a home**. The home can also be a [server that's always on](home-server.md).
 
-Without that, chats sync through T3 Code, once the computers are linked in it and GucciBot is connected to it on each. That
-only works for bots run with T3 Code. A new install may pick Claude Code or Codex, so on a new computer choose **T3 Code**
-under **Settings → Run bots with** to get those bots. Updating GucciBot doesn't change what an existing install uses.
-
-**Try again** looks for a computer that couldn't be reached. **Link again…** is for one that doesn't accept the link any more.
-When you unlink a computer, the bots that live there move back to this one.
+If GucciBot used to copy your bots between computers, each computer keeps the bots it had. A bot that was only a copy says so in
+its chat, with the name of the computer its own chat and rounds are on. Join that computer to use them. You can still talk to
+the copy, but its rounds don't run.
 
 ### Notion
 
@@ -243,8 +239,7 @@ stay where they were. **Settings → Run bots with** changes it, also to T3 Code
   to review requests, **Auto** for model checks, **Auto-accept edits** for file edits, **Full access**
   for unattended commands, or **Read-only** to block command and edit requests. You can override
   the default in a bot's **Rules** and override both settings in a task Round. See [Permissions](../rust/README.md#local-permissions).
-- Bots on Claude Code or Codex don't sync through T3 Code. To use them across computers, see
-  [Your other computers](#your-other-computers).
+- To use the same bots on all your computers, see [Your other computers](#your-other-computers).
 - Each bot keeps its current chat when you switch runners. A thin line shows where you switched, and with your next message the bot hears
   what was said before that it doesn't know yet.
 

@@ -1,8 +1,10 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, botNotes, openMicrophoneSettings, pickBotFolder, pickIcon, showLogs, showMicrophoneModes, useUpdate, useVersion } from "./app.js";
+import { act, botNotes, openMicrophoneSettings, pickBotFolder, otherHome, pickIcon, showLogs, showMicrophoneModes, tryAct, usePlace, useUpdate, useVersion } from "./app.js";
 import { Appearance, Face, faceColor, Portrait, spectrum, Swatches } from "./face.js";
+import { Asks } from "./account.js";
+import { AwayLine, DevicesEntry, DevicesPage } from "./homes.js";
 import { Icon } from "./icons.js";
-import { Choice, ComputerChoice, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning } from "./parts.js";
+import { Choice, ComputerChoice, Failed, Field, Glide, HotkeyLabel, isDirect, isMac, microphoneHelp, Middle, Notice, Row, runners, Switch, Turning, useSend } from "./parts.js";
 import { BotPlugins, PluginsEntry, PluginsPage, pluginStatus } from "./plugins.js";
 import { SignInButton, SignInHelp, signInOf } from "./providers.js";
 import { SkillConnections } from "./skill-connections.js";
@@ -35,18 +37,18 @@ function SpeechSpeed({ speed, defaultSpeed, onChange }) {
 const alerts = { on: "On", quiet: "Badges only", off: "Off" };
 
 const groups = {
-  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", plug: "Plugins", palette: "App",
+  mic: "Voice input", voice: "Speech", bell: "Notifications", monitor: "Bots & computer", laptop: "Devices", plug: "Plugins", palette: "App",
   robot: "Identity", book: "Notebook", brain: "Brain & voice", chat: "Replies", folder: "Workspace", apps: "Skills",
 };
 
 const Section = ({ icon, children, ...more }) => html`
   <section ...${more}>
     <h3 id=${`settings-${icon}`} tabindex="-1"><${Icon} name=${icon} size=${13} />${groups[icon]}</h3>
-    <div class="settings-card">${children}</div>
+    <div class="settings-card">${children}<${Failed} /></div>
   </section>`;
 
-const sectionsOf = (page, view) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
-  : ["mic", "voice", "bell", view.agents && "monitor", "plug", "palette"].filter(Boolean);
+const sectionsOf = (page, view, homes) => page === "profile" ? ["robot", "apps", "book", "brain", "chat", "folder", "plug"]
+  : [!view.onlyShows && "mic", "voice", "bell", view.agents && "monitor", homes && "laptop", "plug", "palette"].filter(Boolean);
 
 /** The section that's in view in `pane`, and a way to go to another one. */
 function useSections(pane, sections) {
@@ -94,26 +96,30 @@ const SectionList = ({ sections, current, onJump }) => html`
     <${Glide} to="[aria-current]" />
   </div>`;
 
-/** `plugins` is what the pages about them get: `app`, which one is `open`, and how to open one or its setup. */
-export function Settings({ view, chat, bot, page, setPage, suspended, plugins, open, onClose }) {
-  const version = useVersion(), heading = useRef(), pane = useRef();
+/** `plugins` is what the pages about them get: `app`, which one is `open`, and how to open one or its setup. `away` is
+ * the computer the bots live on while it can't be reached. Then only what's about this one can change. */
+export function Settings({ view, homes, away, chat, bot, page, setPage, suspended, plugins, open, onClose }) {
+  const isAway = !!away?.isShown, version = useVersion(), heading = useRef(), pane = useRef();
   const [rule, setRule] = useState("");
-  const app = page === "settings", isPlugins = page === "plugins";
+  const app = page === "settings", ownPage = { plugins: "Plugins", devices: "Devices" }[page];
   const settings = page !== "rules" && page !== "rounds";
   const activeBot = chat.caller || bot;
   const team = view.groups.some((group) => group.id === activeBot.group && group.isTeam);
   const target = settings ? activeBot : bot;
-  const sections = sectionsOf(page, view), [current, jump] = useSections(pane, app ? sections : []);
+  const sections = sectionsOf(page, view, homes), [current, jump] = useSections(pane, app ? sections : []);
   const close = settings ? "Close Settings" : page === "rules" ? "Close Rules" : "Close Rounds";
   useLayoutEffect(() => {
-    if (page !== "rules" && !isPlugins && !document.activeElement.closest(".settings-tabs, dialog")) heading.current.focus({ preventScroll: true });
+    if (page !== "rules" && !ownPage && !document.activeElement.closest(".settings-tabs, dialog")) heading.current.focus({ preventScroll: true });
   }, [page]);
   const tab = (id, name, icon) => html`
     <label><input type="radio" name="page" value=${id} checked=${page === id} onChange=${() => setPage(id)} /><span><${Icon} name=${icon} size=${12} />${name}</span></label>`;
   return html`
-    <aside id=${isPlugins ? "plugins" : app ? "app-settings" : "bot-panel"} class=${isPlugins ? "app-settings settings plugins" : app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
-      aria-label=${isPlugins ? "Plugins" : app ? "App settings" : "Bot settings"} data-page=${page}>
-      ${isPlugins ? html`<${PluginsPage} ...${plugins} onClose=${onClose} />` : html`<div class="settings-head">
+    <aside id=${ownPage ? page : app ? "app-settings" : "bot-panel"} class=${ownPage ? "app-settings settings plugins" : app ? "app-settings settings" : settings ? "bot-panel settings" : "bot-panel"}
+      aria-label=${ownPage ? ownPage : app ? "App settings" : "Bot settings"} data-page=${page}>
+      ${page !== "devices" && html`<${AwayLine} away=${away} onDevices=${() => setPage("devices")} /><${Asks} homes=${homes} />`}
+      <${Failed} />
+      ${page === "devices" ? homes && html`<${DevicesPage} homes=${homes} onBack=${() => setPage("settings")} onClose=${onClose} />`
+        : ownPage ? html`<fieldset class="reach" role="presentation" disabled=${isAway}><${PluginsPage} ...${plugins} onClose=${onClose} /></fieldset>` : html`<div class="settings-head">
         <h2 tabindex="-1" ref=${heading}>${app ? "App settings" : target.name}</h2>
         ${(app || page === "profile") && html`<${JumpTo} key=${page} sections=${sections} onJump=${jump} />`}
         <button class="tool" aria-label=${close} title="Close (Esc)" onClick=${onClose}><${Icon} name="cross" size=${13} /></button>
@@ -124,16 +130,18 @@ export function Settings({ view, chat, bot, page, setPage, suspended, plugins, o
         </div>`}
         ${!app && chat.caller && html`<p class="call-scope">Profile and Vault apply to ${activeBot.name} on the call. Rules and Rounds apply to ${bot.name}.</p>`}
       </div>`}
-      ${settings && !isPlugins && view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
-      ${settings && !isPlugins && html`<div class="scroll" key=${page} ref=${pane}><div class="preferences-page">${app ? html`
+      ${settings && !ownPage && view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
+      ${settings && !ownPage && html`<div class="scroll" key=${page} ref=${pane}><div class="preferences-page">${app ? html`
           <${SectionList} sections=${sections} current=${current} onJump=${jump} />
-          <${General} view=${view} version=${version} plugins=${plugins} />`
-        : page === "vault" ? html`<${VaultSettings} key=${activeBot.id} bot=${activeBot} agents=${view.agents} team=${team} />`
+          <${General} view=${view} homes=${homes} isAway=${isAway} version=${version} plugins=${plugins} onDevices=${() => setPage("devices")} />`
+        : page === "vault" ? html`<fieldset class="reach" role="presentation" disabled=${isAway}><${VaultSettings} key=${activeBot.id} bot=${activeBot} agents=${view.agents} team=${team} /></fieldset>`
         : html`<${Profile} onClose=${onClose} key=${activeBot.id} view=${view} bot=${activeBot} plugins=${plugins} />`}</div></div>`}
+      <fieldset class="reach" role="presentation" disabled=${isAway}>
       ${(page === "rules" || suspended === "rules") && html`<${Rules} view=${chat} bot=${bot} open=${open}
         suspended=${page !== "rules"} text=${rule} setText=${setRule} />`}
-      ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${`${bot.id}:${bot.away}`} view=${chat} bot=${bot} open=${open}
+      ${(page === "rounds" || suspended === "rounds") && html`<${Rounds} key=${bot.id} view=${chat} bot=${bot} open=${open}
         suspended=${page !== "rounds"} onClose=${onClose} />`}
+      </fieldset>
     </aside>`;
 }
 
@@ -146,9 +154,9 @@ const Segments = ({ label, options, value, onChange }) => html`
     </div>
   </${Row}>`;
 
-const General = ({ view, version, plugins }) => html`
+const General = ({ view, homes, isAway, version, plugins, onDevices }) => html`
   <div class="settings-column">
-    <${Section} icon="mic">
+    ${!view.onlyShows && html`<${Section} icon="mic">
       ${view.hasMicrophone ? html`
         <${Row} label="Hold to talk" help="Tap twice for hands-free talk. Tap again to send or press Esc to cancel.">
           <${Recorder} keys=${view.shortcut} />
@@ -161,7 +169,7 @@ const General = ({ view, version, plugins }) => html`
       <${Segments} label="Reply after" options=${pauses} value=${view.pause} onChange=${(pause) => act("choosePause", { pause })} />
       ${isMac && view.isHandsFree && !view.isMuted && html`
         <${Row} label="Voice isolation" title="Choose Voice Isolation to filter out nearby voices and TV audio."><button class="push" onClick=${showMicrophoneModes}>Microphone Mode…</button></${Row}>`}
-    </${Section}>
+    </${Section}>`}
     <${Section} icon="voice">
       <${SpeechSpeed} speed=${view.speed} onChange=${(speed) => act("chooseSpeed", { speed })} />
       <${LifelikeVoice} ...${plugins} />
@@ -172,6 +180,8 @@ const General = ({ view, version, plugins }) => html`
     </${Section}>
     ${view.agents && html`
       <${Section} icon="monitor">
+        <fieldset class="reach" role="presentation" disabled=${isAway}>
+        ${otherHome(homes) && html`<p class="row about"><span>These are for <b>${otherHome(homes).name}</b>, the computer your bots live on.</span></p>`}
         <${Choice} label="Run bots with" value=${view.agents.isUndecided ? "" : view.agents.runner}
           shown=${view.agents.isUndecided ? "Not chosen yet" : runners[view.agents.runner]}
           disabled=${view.phase.is === "loading" || view.agents.isUndecided} onChange=${(runner) => act("runWith", { runner })}>
@@ -182,7 +192,9 @@ const General = ({ view, version, plugins }) => html`
         ${isDirect(view) && html`<${Direct} agents=${view.agents} provider=${signInOf(view)} isConnected=${view.isConnected} />`}
         <${ComputerChoice} label="Commands and actions" agents=${view.agents} computer=${view.agents.computer}
           onChange=${(computer) => act("chooseComputer", { computer })} />
+        </fieldset>
       </${Section}>`}
+    ${homes && html`<${Section} icon="laptop"><${DevicesEntry} homes=${homes} onOpen=${onDevices} /></${Section}>`}
     <${Section} icon="plug"><${PluginsEntry} ...${plugins} /></${Section}>
     <${AppPreferences} view=${view} version=${version} />
   </div>`;
@@ -266,8 +278,8 @@ function Profile({ view, bot, plugins, onClose }) {
     else if (name !== bot.name) act("rename", { id: bot.id, name });
   };
   const changeJob = () => job.trim() !== bot.job && act("changeJob", { id: bot.id, job });
-  const exportBundle = () => {
-    act("exportBundle", { id: bot.id });
+  const exportBundle = async () => {
+    if (!await act("exportBundle", { id: bot.id })) return;
     setBundleCopied(true);
     clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setBundleCopied(false), 2500);
@@ -278,9 +290,7 @@ function Profile({ view, bot, plugins, onClose }) {
     save();
   };
   const { speech } = plugins.app, voiceLabel = speech?.enabled ? "Local voice" : "Voice";
-  const environments = view.environments ?? [];
-  const homeEnv = bot.home ? environments.find((it) => it.id === bot.home) : null;
-  const homeShown = !bot.home ? "This computer" : (homeEnv?.name ?? bot.home);
+  const place = usePlace(), isElsewhere = place !== "this computer";
   return html`<fieldset disabled=${!view.isUsable}>
     <div class="settings-column">
       <${Section} icon="robot">
@@ -325,20 +335,15 @@ function Profile({ view, bot, plugins, onClose }) {
               items=${view.voices.map((name) => ({ value: name, label: name }))} />
           </${Row}>`}
         <${SpeechSpeed} speed=${bot.speed} defaultSpeed=${view.speed} onChange=${(speed) => act("chooseBotSpeed", { speed })} />
-        <${Choice} label="Home environment" value=${bot.home ?? ""} shown=${homeShown}
-          onChange=${(environment) => act("setBotHome", { bot: bot.id, environment: environment || null })}>
-          <option value="">This computer</option>
-          ${environments.map((env) => html`<option value=${env.id}>${env.name}${env.online ? "" : " (offline)"}</option>`)}
-          ${bot.home && !homeEnv && html`<option value=${bot.home}>${bot.home}</option>`}
-        </${Choice}>
         ${speech?.enabled && !speech.problem && html`<p class="row about">ElevenLabs is on for all bots. This voice is used as a fallback.</p>`}
       </${Section}>
       <${Replies} bot=${bot} />
       <${Section} icon="folder">
         <div class="row">
-          <span>Attached folders</span>
-          <button class="push" disabled=${(bot.folders ?? []).length >= 32} onClick=${() => pickBotFolder(bot.id)}><${Icon} name="plus" size=${11} />Add folder…</button>
+          <span>${isElsewhere ? `Attached folders on ${place}` : "Attached folders"}</span>
+          ${!isElsewhere && html`<button class="push" disabled=${(bot.folders ?? []).length >= 32} onClick=${() => pickBotFolder(bot.id)}><${Icon} name="plus" size=${11} />Add folder…</button>`}
         </div>
+        ${isElsewhere && html`<${FolderThere} bot=${bot} place=${place} />`}
         ${(bot.folders ?? []).length === 0
           ? html`<p class="row about">Attach repo or project folders so this bot can work in them under Workspace-only access.</p>`
           : bot.folders.map((folder) => html`<div class="row bot-folder" key=${folder}>
@@ -350,6 +355,21 @@ function Profile({ view, bot, plugins, onClose }) {
       <${BotPlugins} ...${plugins} bot=${bot} />
     </div>
   </fieldset>`;
+}
+
+/** A folder on another computer can't be picked from here, so the user writes where it is. */
+function FolderThere({ bot, place }) {
+  const [folder, setFolder] = useState(""), send = useSend();
+  const add = (event) => {
+    event.preventDefault();
+    send(() => act("addBotFolder", { id: bot.id, folder: folder.trim() }), () => setFolder(""));
+  };
+  return html`<form class="row env-connect" autocomplete="off" onSubmit=${add}>
+    <label class="entry">Where it is on ${place}
+      <input name="folder" value=${folder} autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/home/you/projects/site" onInput=${(event) => setFolder(event.target.value)} />
+    </label>
+    <button class="push" disabled=${!folder.trim() || (bot.folders ?? []).length >= 32}>Add</button>
+  </form>`;
 }
 
 function Notebook({ bot }) {
@@ -372,7 +392,7 @@ function Notebook({ bot }) {
     setBusy(true);
     setError("");
     try {
-      await act("removeNote", { bot: bot.id, note: note.id });
+      await tryAct("removeNote", { bot: bot.id, note: note.id });
       setNotes(await botNotes(bot.id));
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "Couldn’t delete note.");
@@ -397,12 +417,12 @@ function Notebook({ bot }) {
     </${Section}>`;
 }
 
-const Replies = ({ bot }) => html`
+const Replies = ({ bot }) => { const place = usePlace(); return html`
   <${Section} icon="chat">
     <${Row} label="Today"><span class="value">${written(bot.replies.today)}</span></${Row}>
     <${Row} label="Last 30 days"><span class="value">${written(bot.replies.month)}</span></${Row}>
-    <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what GucciBot asked for on this computer is counted.</p>
-  </${Section}>`;
+    <p class="row about">Each reply counts toward the plan that runs this bot, also those to other bots. Only what GucciBot asked for on ${place} is counted.</p>
+  </${Section}>`; };
 
 /** Shows the hotkey. Click it, then press the new one. Escape or clicking again keeps the old one. */
 function Recorder({ keys }) {

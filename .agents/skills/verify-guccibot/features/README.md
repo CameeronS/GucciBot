@@ -48,4 +48,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Skills and slash picker](./skills.md) covers Bot Profile → Skills skill toggles and the `/` slash-command picker in the composer.
 - [Bots, groups, and teams](./bots-and-teams.md) covers creating new bots, duplicate-name validation, groups/teams, and deletion confirmation.
 - [Image attachments](./attachments.md) covers draft thumbnail preview dialogs, image removal, and attachment limits/tips.
-- [Environments and cross-machine sync](./environments.md) covers linking other computers on T3 Code's page, pairing codes, retrying and unlinking them, and assigning a bot's Home environment.
+- [Homes and devices](./homes.md) covers the first start, joining another computer, the Devices page, switching homes, and what shows while a home can't be reached.

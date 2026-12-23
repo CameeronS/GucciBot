@@ -1,8 +1,8 @@
 // What runs the bots: choosing it at the first start, and signing in to it.
 import { html, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, copy, openLink } from "./app.js";
+import { act, copy, openLink, usePlace } from "./app.js";
 import { Icon } from "./icons.js";
-import { runners, Turning } from "./parts.js";
+import { runners, Turning, useSend } from "./parts.js";
 import { SearchChoice } from "./search-choice.js";
 
 const installs = { claude: "https://claude.com/claude-code", codex: "https://github.com/openai/codex" };
@@ -17,13 +17,15 @@ export const SignInButton = ({ provider: { runner, is }, kind = "" }) => html`
 
 /** The way on for a user whose browser didn't open, with a field for the code that the page can give them. */
 export function SignInHelp({ provider: { runner, page, takesCode } }) {
-  const [open, setOpen] = useState(window.demo?.open === "signInHelp"), [sent, setSent] = useState(false);
+  const [open, setOpen] = useState(window.demo?.open === "signInHelp"), [sent, setSent] = useState(false), give = useSend();
   if (!page) return null;
   const send = (event) => {
     event.preventDefault();
-    act("giveCode", { runner, code: new FormData(event.target).get("code") });
-    event.target.reset();
-    setSent(true);
+    const form = event.target;
+    give(() => act("giveCode", { runner, code: new FormData(form).get("code") }), () => {
+      form.reset();
+      setSent(true);
+    });
   };
   return html`<div class="sign-in-help">
     <button type="button" class="link" aria-expanded=${open} onClick=${() => setOpen(!open)}>Browser didn’t open?</button>
@@ -72,8 +74,11 @@ function Provider({ provider, isChosen, onChoose }) {
   </div>`;
 }
 
-/** The first start: what runs the bots, and the model to begin with. */
-export function ChooseProvider({ providers }) {
+/** The first start: what runs the bots, and the model to begin with. `before` is the way back, when it's not the first
+ * thing the user was asked. */
+export function ChooseProvider({ providers, before }) {
+  const heading = useRef(), place = usePlace(), isHere = place === "this computer";
+  useLayoutEffect(() => { if (before) heading.current.focus({ preventScroll: true }); }, []);
   const [picked, pick] = useState(null), [models, setModels] = useState({});
   const ready = providers.filter((it) => it.is === "ready"), isChecking = providers.some((it) => it.is === "checking");
   const chosen = ready.find((it) => it.runner === picked) ?? ready[0];
@@ -82,8 +87,9 @@ export function ChooseProvider({ providers }) {
   const offered = chosen?.models.map((model) => ({ value: model.id, label: model.name, detail: model.provider })) ?? [];
   const model = offered.find((it) => it.value === models[chosen.runner])?.value ?? chosen?.model;
   return html`<div class="choosing"><div>
-    <h1>Choose a provider</h1>
-    <p>Your bots think with it, using your own account.</p>
+    ${before}
+    <h1 tabindex="-1" ref=${heading}>Choose a provider</h1>
+    <p>Your bots${isHere ? "" : html` on <b>${place}</b>`} think with it, using your own account.</p>
     <div class="providers" role="radiogroup" aria-label="Provider">
       ${providers.map((it) => html`<${Provider} key=${it.runner} provider=${it} isChosen=${it === chosen} onChoose=${() => pick(it.runner)} />`)}
     </div>

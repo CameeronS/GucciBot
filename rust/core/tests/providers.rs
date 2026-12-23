@@ -101,12 +101,10 @@ async fn a_missing_thread_is_said_so(provider: &dyn Provider, gone: &ThreadRef) 
 /// What `can()` leaves out fails, even for a thread that is there.
 async fn what_it_cannot_do_fails(provider: &dyn Provider, thread: &ThreadRef) {
     let can = provider.can();
-    if !can.other_computers {
+    if !can.archives {
         let far = ThreadRef { id: thread.id.clone(), environment: Some("elsewhere".into()) };
         assert!(provider.show(&far, 5).await.is_err());
         assert!(provider.send(&far, "Hi", Mode::Queue, &[]).await.is_err());
-    }
-    if !can.archives {
         assert!(provider.archive(thread, true).await.is_err());
         assert!(provider.archive(thread, false).await.is_err());
     }

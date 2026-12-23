@@ -69,8 +69,8 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     : command || taskSkill ? "round" : "picker";
   const list = useSkillList(runner, lookup, !!chat);
   const isSkill = (name) => list.skills.some((skill) => skill.name === name.toLowerCase());
-  // Only at the start of a message to a bot on this computer. It's there before Notion is connected, as the answer says how to.
-  const takesNotion = (from) => !!chat?.local && !chat.text.slice(0, from).trim();
+  // Only at the start of a message. It's there before Notion is connected, as the answer says how to.
+  const takesNotion = (from) => !!chat && !chat.text.slice(0, from).trim();
   const isCommand = (from, name) => isSkill(name) || (name === notion.name && takesNotion(from));
   const recognized = named.map(({ index, 1: name }) => ({ from: index, to: index + 1 + name.length, name }))
     .filter(({ from, name }) => isCommand(from, name));

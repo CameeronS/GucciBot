@@ -1,5 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
 use guccibot_core::{
     permissions::{Computer, PUBLISHES, allowance_for},
@@ -249,6 +251,36 @@ async fn a_new_install_starts_with_what_the_user_chooses() {
     assert_eq!(saved_runner(&world).as_deref(), Some("codex"));
 }
 
+/// As on a server: the first device that joins it chooses.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_without_a_screen_waits_for_its_first_device() {
+    let world = new_install().await;
+    install(&world);
+    let home = Home::start(world.setup(), None);
+    let is = async |phase: Phase| {
+        let start = std::time::Instant::now();
+        loop {
+            let status = home.status().await.unwrap();
+            if status.phase == phase {
+                return status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "not {phase:?}: {status:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    assert_eq!(is(Phase::Choosing).await.agent, None);
+    let mut laptop = Device::default();
+    laptop.sit(&home, DeviceId::Linked("laptop".into()), Senses::none());
+    let view = laptop.wait("Codex", |view| is_ready(view, Runner::Codex)).await;
+    let Standing::Ready { model, .. } = stands(&view, Runner::Codex) else { unreachable!() };
+    laptop.act(Act::StartWith { runner: Runner::Codex, model: model.clone() });
+    laptop.wait("the start", View::can_submit).await;
+    drop(laptop);
+    let status = is(Phase::Ready).await;
+    assert_eq!((status.agent.as_deref(), status.problem, status.bots.len()), (Some("Codex 0.179.0"), None, 1));
+    tokio::time::timeout(Duration::from_secs(15), home.quit()).await.expect("the end, with nobody there to hear of it");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_install_signs_in_to_both_at_once() {
     let mut world = new_install().await;
@@ -304,7 +336,7 @@ async fn a_sign_in_can_fail_or_be_given_up() {
 
     // Quitting ends one, too.
     sign_in_to_claude(&world).await;
-    world.bot().quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     world.until("the end of its program", || !is_running()).await;
 }
@@ -416,7 +448,7 @@ async fn each_route_goes_on_where_it_was() {
     assert_eq!(texts(&view)[texts(&view).len() - 2..], ["Are you there?", "Claude here."]);
     assert_eq!(world.sent_to("main"), sent, "nothing goes to T3 Code");
     let now = saved(&world);
-    assert_eq!((&now["bots"], &now["sync"]), (&before["bots"], &before["sync"]));
+    assert_eq!(now["bots"], before["bots"]);
 
     world.open();
     let view = world.wait("the next start", View::can_submit).await;
@@ -627,7 +659,7 @@ async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
         world.submit("What else?");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert_eq!(
@@ -656,7 +688,7 @@ async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty() && !view.can_steer).await;
         let asked = view.agents.approvals[0].clone();
         world.act(Act::Type { bot: "first".into(), text: "What else?".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.send_now();
         let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         assert_eq!(view.draft.queued[0].text, "What else?");
         assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
@@ -790,7 +822,7 @@ async fn codex_runs_the_bots_too() {
     );
     world.act(Act::RunWith { runner: Runner::Codex });
     let view = world.wait("the problem", |view| matches!(view.phase, Phase::Broken(_))).await;
-    assert!(view.agents.problem.unwrap().contains("isn't signed in"));
+    assert!(view.home.agents.problem.unwrap().contains("isn't signed in"));
     run_with(&world, Runner::T3Code).await;
     assert_eq!(last(&world.say("Hello").await), "T3 Code here.");
 }
@@ -801,7 +833,7 @@ async fn quitting_ends_the_programs() {
     run_with(&world, Runner::Claude).await;
     world.submit("Now dawdle");
     world.until("the start of it", || world.read("claude.said").contains("dawdle")).await;
-    world.bot().quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
 }
 
@@ -899,7 +931,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     world.submit("Tell me a story of three hundred words about a ship.");
     eventually(&world, "the story", |view| view.lines.len() >= before + 2).await;
     let start = Instant::now();
-    world.act(Act::Stop);
+    world.stop();
     eventually(&world, "the stop", View::can_submit).await;
     println!("stopped after {:.1?} at: {}", start.elapsed(), last(&world.view()));
     ask(&world, "Just say okay.").await;
@@ -915,7 +947,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     world.act(Act::RunWith { runner });
     eventually(&world, "ready again", |view| view.agents.runner == runner && view.can_submit()).await;
 
-    world.bot().quit();
+    drop(world.bot().0.home.quit());
     world.until("the end", || world.changes.lock().unwrap().iter().any(|change| matches!(change, Change::Quit))).await;
     let left: Vec<_> =
         world.read(&format!("{program}.log")).lines().filter_map(|line| line.split(' ').next().map(String::from)).collect();
@@ -1035,7 +1067,7 @@ async fn handoff_keeps_bots_separate_and_waits_for_a_running_turn() {
     let view = world.wait("blocked", |v| v.agents.switch_blocked).await;
     assert_eq!(view.agents.runner, Runner::Claude);
     assert!(!world.read("claude.said").contains(r#""interrupt""#));
-    world.act(Act::Stop);
+    world.stop();
     world.wait("stopped", |v| v.can_submit() && !v.agents.switch_blocked).await;
     world.say("second secret").await;
     run_with(&world, Runner::Codex).await;
@@ -1289,7 +1321,7 @@ async fn queued_and_steered_skills_reach_the_bot_too() {
         world.submit("/check later");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "/check Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None });
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert!(
@@ -1523,7 +1555,7 @@ async fn a_saved_skill_asks_in_chat_and_when_its_hourly_round_comes_due() {
     let card = world.say("Save that rehearsal").await.proposed.unwrap();
     assert_eq!(card.skill.as_deref(), Some("Report the rehearsal result. Then ship the release."));
     assert!(world.bot().round_skills().await.is_empty());
-    world.act(Act::AnswerProposal { yes: true });
+    world.answer_proposal(true);
     world.wait("saved", |v| last(v).contains("Saved /rehearsal")).await;
 
     world.submit("/rehearsal");
@@ -1683,7 +1715,7 @@ async fn restarting_mid_task_reports_the_interruption_once_without_running_it_ag
     world.until("running", || world.read("claude.said").contains("Please dawdle")).await;
     for _ in 0..2 {
         // Dropping the handle closes the inbox asynchronously. A restart needs the old settings writer gone.
-        let previous = std::sync::Arc::downgrade(&world.bot().shown);
+        let previous = std::sync::Arc::downgrade(&world.bot().0.home.pictures);
         world.bot = None;
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             while previous.upgrade().is_some() {
@@ -1893,7 +1925,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
     let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.secret.unwrap();
     assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
     let value = guccibot_core::vault::Secret::new(FAKE.into());
-    world.bot().answer_secret(asked.bot, asked.name, Some(value)).await.unwrap();
+    world.bot().answer_secret(asked.id, Some(value)).await.unwrap();
     let view =
         world.wait("the bot to hear", |view| view.secret.is_none() && view.can_submit() && last(view) == "Claude here.").await;
     assert!(texts(&view).contains(&"Saved TOKEN securely."), "{:?}", texts(&view));
@@ -2240,7 +2272,7 @@ async fn antigravity_chat_reloads_without_replay_and_stops() {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0]["tool"], "command");
     assert_eq!(steps[0]["status"], "failed");
-    world.act(Act::Stop);
+    world.stop();
     world.wait("stopped", View::can_submit).await;
     assert_eq!(last(&world.say("Hello again").await), "Resumed.");
 }
@@ -2259,7 +2291,7 @@ async fn antigravity_round_and_chat_wait_for_single_use_decisions() {
     world.wait("denial", |v| last(v) == "Declined." && v.can_submit()).await;
     world.submit("Please verify approval again");
     world.wait("another approval", |v| !v.agents.approvals.is_empty()).await;
-    world.act(Act::Stop);
+    world.stop();
     world.wait("approval cancelled", |v| v.agents.approvals.is_empty() && v.can_submit()).await;
     assert_eq!(world.read("agy.withdrawn").trim(), "cancelled");
 }
@@ -2500,7 +2532,7 @@ async fn a_direct_turn_they_left_shows_when_they_come_back_until_it_ends() {
     world.act(switch("first"));
     let view = world.wait("the chat", |view| name(view) == "GucciBot" && view.can_submit()).await;
     assert_eq!((turn(&view), json!(view)["mood"].clone()), (json!("working"), json!("thinking")));
-    world.act(Act::Stop);
+    world.stop();
     let view = world.wait("the end", |view| turn(view).is_null()).await;
     assert_eq!((json!(view)["bots"][0]["activity"].clone(), json!(view)["mood"].clone()), (Value::Null, json!("awake")));
 }

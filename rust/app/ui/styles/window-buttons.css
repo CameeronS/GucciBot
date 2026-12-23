@@ -2,6 +2,7 @@
 
 .windows .window > header { padding-right: 0; }
 .windows .window:not(.with-sidebar) > header { padding-left: 52px; }
+.windows .window:not(:has(.toggle)) > header { padding-left: 18px; }
 .windows .window:not(.with-sidebar) .toggle { left: 12px; }
 .windows .compact > header { gap: 3px; }
 .windows .compact .window-buttons { margin-left: 0; }

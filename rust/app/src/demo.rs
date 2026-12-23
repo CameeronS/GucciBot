@@ -9,7 +9,7 @@ use guccibot_core::{
 };
 use serde::Serialize;
 
-use crate::view::{Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
+use crate::view::{AskId, Asking, Attention, Glance, Line, Model, Phase, Picture, Proposed, SecretAsked, Theme, View};
 #[cfg(feature = "direct")]
 use crate::{
     mail::{Access, Appointment, Both, Heading, Service},
@@ -124,7 +124,11 @@ pub fn shots() -> Vec<Shot> {
     let muted = || View { is_muted: true, ..call(&[]) };
     let question = "Can we make the call controls look like this?";
     let long = "Here is an example of a long message. ".repeat(10);
-    let unconnected = || View { is_connected: false, contacts: vec![], ..ready(vec![], &[]) };
+    let unconnected = || {
+        let mut view = ready(vec![], &[]);
+        (view.is_connected, view.contacts) = (false, vec![]);
+        view
+    };
     let many = [
         "Chef",
         "Coach",
@@ -154,8 +158,9 @@ pub fn shots() -> Vec<Shot> {
         Line { kind: Kind::Sent("Chef".into()), ..line(false, "We have bananas.") },
     ];
     let renamed = || {
-        let view = demo(Phase::Listening, talk(), "Max", &["Chef", "Coach"]);
-        View { icons: vec![(view.roster.current().id.clone(), 1)], ..view }
+        let mut view = demo(Phase::Listening, talk(), "Max", &["Chef", "Coach"]);
+        view.icons = vec![(view.roster.current().id.clone(), 1)];
+        view
     };
     let narrow = || {
         let to = contact("long", None, "Fix the occasional login failure on the main branch", "This Mac");
@@ -256,7 +261,8 @@ pub fn shots() -> Vec<Shot> {
         let question = "Add the rule “Run the tests before every commit”?";
         let lines = vec![line(true, "From now on, always run the tests before you commit."), line(false, question)];
         let mut view = potato(rules(), lines);
-        view.proposed = Some(Proposed { skill: None, bot: view.roster.current().id.clone(), question: question.into() });
+        view.proposed =
+            Some(Proposed { id: AskId::fresh(), skill: None, bot: view.roster.current().id.clone(), question: question.into() });
         view
     };
 
@@ -338,6 +344,7 @@ pub fn shots() -> Vec<Shot> {
     let mut skills = demo(Phase::Ready, vec![line(true, "Save this workflow as your skill.")], "Scout", &["Editor"]);
     shot("skills", "main", (800, 700), true, Some("profile"), skills.clone());
     skills.proposed = Some(Proposed {
+        id: AskId::fresh(),
         bot: skills.roster.current().id.clone(),
         question: "Save /morning-report for Scout only?".into(),
         skill: Some("Review overnight test failures.\nList each failed test and the most recent passing build.".into()),
@@ -399,7 +406,7 @@ pub fn shots() -> Vec<Shot> {
         ];
         let mut view = potato(rules(), lines);
         let (bot, name) = (view.roster.current().id.clone(), guccibot_core::vault::SecretName::parse("GITHUB_TOKEN").unwrap());
-        view.secret = Some(SecretAsked { bot, name, why: "To open the pull request on GitHub.".into() });
+        view.secret = Some(SecretAsked { id: AskId::fresh(), bot, name, why: "To open the pull request on GitHub.".into() });
         view
     };
     shot("secret", "main", USUAL, true, None, secret());
@@ -409,7 +416,7 @@ pub fn shots() -> Vec<Shot> {
     let asking = |text: &str, lines| {
         let mut view = potato(rules(), lines);
         let bot = view.roster.current().id.clone();
-        view.question = Some(Asking { bot, question: Question::parse(text).unwrap() });
+        view.question = Some(Asking { id: AskId::fresh(), bot, question: Question::parse(text).unwrap() });
         view
     };
     shot(
@@ -445,8 +452,8 @@ pub fn shots() -> Vec<Shot> {
         const TALL: (u32, u32) = (640, 1400);
         let problem = "Claude Code isn’t signed in.";
         let signed_out = || Provider { runner: Runner::Claude, standing: Standing::SignedOut { problem: None } };
-        let direct = |view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| View {
-            agents: Agents {
+        let direct = |mut view: View, found: Option<&str>, problem: Option<&str>, approvals: Vec<Approval>| {
+            view.agents = Agents {
                 runner: Runner::Claude,
                 switch_blocked: false,
                 found: found.map(Into::into),
@@ -456,8 +463,8 @@ pub fn shots() -> Vec<Shot> {
                 is_undecided: false,
                 providers: problem.map(|_| signed_out()).into_iter().collect(),
                 has_t3_code: true,
-            },
-            ..view
+            };
+            view
         };
         let vault_round = || {
             use guccibot_core::{

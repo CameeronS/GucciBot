@@ -1,4 +1,4 @@
-// Stands in for what Rust does with the plugins: signing in, failing at it, linking computers. The page tests run it in the
+// Stands in for what Rust does with the plugins: signing in, and failing at it. The page tests run it in the
 // page, and the verify skill in its server.
 
 const accounts = { gmail: "you@example.com", outlook: "you@outlook.com" };
@@ -15,20 +15,16 @@ export function seed(view, how = "nothing") {
     news: [], cards: [],
   };
   const state = { view, notion: {}, elevenlabs: { enabled: false, hasKey: false, voiceId: "", problem: null }, next: null };
-  Object.assign(view, { mail, isConnected: false, isConnecting: false, connectionProblem: null, environments: [], connectUrl: null });
+  Object.assign(view, { mail, isConnected: false, isConnecting: false, connectionProblem: null });
   if (how === "nothing") return state;
   const isBroken = how === "broken";
   Object.assign(mail.gmail, { isSetUp: true, email: accounts.gmail, watches: [{ from: "anna@example.com" }, "important"], withheld: [second.id],
     account: isBroken ? { is: "broken", what: "Google ended this sign-in. Sign in again." } : { is: "connected", what: accounts.gmail } });
   Object.assign(mail.outlook, { isSetUp: true, email: accounts.outlook, watches: ["primary"],
     account: isBroken ? { is: "broken", what: "Microsoft couldn’t be reached. Check your internet connection and try again." } : { is: "connected", what: accounts.outlook } });
-  Object.assign(view, { isConnected: !isBroken, connectUrl: "https://guccibot-connect.example.workers.dev",
+  Object.assign(view, { isConnected: !isBroken,
     connectionProblem: isBroken ? "T3 Code isn’t running on this PC. Open it and try again." : null,
-    environments: [
-      { id: "studio", name: "Mac Studio", url: "http://192.168.1.20:3789", runners: ["claude", "codex"], online: !isBroken, lastSeen: soon() - 300, ...(!isBroken && { latencyMs: 14 }), trouble: isBroken ? "refused" : null },
-      { id: "linux", name: "Linux Box", url: "http://192.168.1.21:3789", runners: ["t3Code"], online: false, lastSeen: soon() - 90000, trouble: "unreachable" },
-    ] });
-  second.home = "studio";
+  });
   state.notion[first.id] = { access: "whole", workspace: "Acme", problem: isBroken ? "Notion ended this sign-in. Reconnect to go on." : null };
   state.notion[second.id] = isBroken ? { access: "unknown", workspace: null, problem: "Couldn’t read this connection from secure storage." }
     : { access: "selected", workspace: "Acme", problem: null };
@@ -104,19 +100,6 @@ export function standIn(state, { changed, wait = 1000 }) {
       const how = take();
       Object.assign(view, how ? { connectionProblem: "I couldn't remove the T3 Code sign-in. Try again." } : { isConnected: false, connectionProblem: null });
     },
-    retryEnvironment({ id }) {
-      const how = take(), computer = view.environments.find((it) => it.id === id);
-      computer.trouble = null;
-      setTimeout(() => {
-        Object.assign(computer, how ? { lastSeen: soon(), trouble: how === "refuse" ? "refused" : "unreachable" } : { online: true, trouble: null, latencyMs: 31 });
-        changed("view");
-      }, wait);
-    },
-    setConnectUrl: ({ url }) => view.connectUrl = String(url ?? "").trim().replace(/\/+$/, "") || null,
-    unlinkEnvironment({ id }) {
-      view.environments = view.environments.filter((it) => it.id !== id);
-      for (const bot of view.bots) if (bot.home === id) bot.home = null;
-    },
     connectOutlook({ client, access }) {
       if (!client && !view.mail.outlook.isSetUp) return view.problem = "Give the Application (client) ID of your app at Microsoft.";
       signInMail("outlook", (mail) => mail.access = access);
@@ -173,18 +156,6 @@ export function standIn(state, { changed, wait = 1000 }) {
       // The user closes the choice without a file.
       if (state.next === "close") return void take();
       signInMail("gmail");
-    },
-    async link_environment({ name, url, code }) {
-      const how = take();
-      await sleep();
-      if (how === "fail") throw "I couldn’t reach that computer. Check that guccibot-node runs there.";
-      if (how === "refuse") throw code ? "That code is wrong or has run out. Get a new one on the other computer." : "That computer doesn’t accept this secret.";
-      const old = view.environments.find((it) => it.url === url);
-      const computer = old ?? { id: `env-${view.environments.length + 1}`, url: url || "https://example.trycloudflare.com" };
-      Object.assign(computer, { name: name || (code ? "Workstation" : "Linked computer"), runners: ["claude", "codex"], online: true, lastSeen: soon(), latencyMs: 18, trouble: null });
-      if (!old) view.environments.push(computer);
-      changed("view");
-      return computer.name;
     },
     notion_connections: async () => view.bots.map((bot) => notionOf(bot.id)),
     async notion_connect({ bot, mode, token }) {

@@ -2,16 +2,19 @@
 import { createStickToBottom } from "./vendor/ui-sdk.js";
 import "./tooltips.js";
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, pickImages, showSidebar, start, useElevenLabs, useUpdate } from "./app.js";
+import { act, answerQuestion, attachDropped, checkUpdate, installUpdate, onDropped, onMenu, otherHome, pickImages, showSidebar, start, tryAct, useElevenLabs, useHomes, useUpdate } from "./app.js";
 import { Alert, BotMenu, DeleteBot, doing, NewBot, othersAlert, Sidebar } from "./bots.js";
 import { Approvals, Composer } from "./composer.js";
 import { Face, nextAppearance, Portrait, useTint } from "./face.js";
+import { FirstStart, isFirstStart, NoHome } from "./first-start.js";
 import { ChatHistory } from "./history.js";
+import { Asks } from "./account.js";
+import { AwayLine, forDevice, HomeButton, useAway, useOffered } from "./homes.js";
 import { Icon } from "./icons.js";
 import { Images } from "./images.js";
 import { MailCards } from "./mail.js";
 import { Palette, PaletteButton } from "./palette.js";
-import { Activity, toolIcons, tools, Turning, DictationControls, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, SoundLevel, WindowButtons } from "./parts.js";
+import { Activity, toolIcons, tools, Turning, DictationControls, Failed, HangUpButton, HotkeyLabel, isDirect, isMac, Middle, MuteButton, Notice, Round, Shown, SoundLevel, WindowButtons } from "./parts.js";
 import { Copy, MessageBody } from "./markdown.js";
 import { Proposal, RulesButton } from "./rules.js";
 import { QuestionCard } from "./question.js";
@@ -34,9 +37,22 @@ function looking(view) {
     mood: "awake", status: `On a call with ${caller.name}` };
 }
 
-function Main({ view: now, open }) {
-  const view = looking(now), { caller } = view;
+/** The view while its home can't be reached: what was there stays, but nothing can be asked of the bots. */
+const asleep = (view) => ({ ...view, isUsable: false, canDictate: false, canSteer: false, mood: "asleep",
+  phase: ["thinking", "speaking"].includes(view.phase.is) ? { is: "ready" } : view.phase });
+
+function Main({ view: told, open }) {
+  const known = useHomes();
+  // It hears of another home a moment before it has the view of its bots.
+  const homes = known && { ...known, current: told.at ?? known.current };
+  const latest = forDevice(told, homes), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
+  const now = isAway ? asleep(latest) : latest, view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
+  // Whose chat it is. The first bot has the same id on every computer.
+  const chat = `${homes?.current ?? "this"} ${bot.id}`;
+  // Joining another home from there is still a part of it, until that home is the one in use.
+  const isFirst = useRef(false);
+  if (isFirstStart(view, homes)) isFirst.current = true;
   const isChoosing = view.phase.is === "choosing", signIn = isBroken && signInOf(view);
   // An empty chat says it in place of the messages.
   const trouble = signIn?.problem ?? (view.lines.length > 0 && view.status);
@@ -50,7 +66,7 @@ function Main({ view: now, open }) {
   // Such as `profile`, or `plugins:gmail` for one of them.
   const [first, one = null] = typeof open === "string" ? open.split(":") : [];
   const [panel, setPanel] = useState(["rounds", "roundAdd", "roundEdit"].includes(open) ? "rounds"
-    : ["rules", "ruleCopy"].includes(open) ? "rules" : ["settings", "profile", "vault", "plugins"].includes(first) ? first : null);
+    : ["rules", "ruleCopy"].includes(open) ? "rules" : ["settings", "devices", "profile", "vault", "plugins"].includes(first) ? first : null);
   const [plugin, setPlugin] = useState(first === "plugins" ? one : null), [setup, setSetup] = useState(null);
 
   const [temporaryPage, setTemporaryPage] = useState(null);
@@ -63,8 +79,8 @@ function Main({ view: now, open }) {
     return () => resize.disconnect();
   }, []);
   useTint(isMaking && !active ? appearance : bot);
-  const appSettings = active === "settings", isPage = appSettings || active === "plugins";
-  const notion = useNotion(active === "plugins" || active === "profile", view.bots), app = { view: now, speech, notion };
+  const appSettings = active === "settings", isPage = appSettings || ["plugins", "devices"].includes(active);
+  const notion = useNotion(active === "plugins" || active === "profile", view.bots), app = { view: now, speech, notion, home: home?.name };
   const covered = isMaking || isPage || (!!active && !split);
   /** `which` is the plugin to manage, for `plugins`. */
   const show = (name, which = null) => {
@@ -102,15 +118,22 @@ function Main({ view: now, open }) {
     localStorage.setItem("showBotSidebar", !showsSidebar);
     setSidebar(!showsSidebar);
   };
-  const canAttach = !caller && !isBroken && !isChoosing && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
+  const showDevices = () => show("devices");
+  // The first start takes it itself, unless something is open over it.
+  useOffered(homes, () => {
+    setPalette(false);
+    showDevices();
+  });
+  const canAttach = !away && !caller && !isBroken && !isChoosing && !view.draft.isImporting && !view.draft.isSending && view.draft.images.length < 8;
 
   const commands = () => {
     const items = [
       { id: "settings", label: "Settings", icon: "gear", keywords: "preferences,general", hint: isMac ? "⌘," : "Ctrl+,", run: showSettings },
-      { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,environments,computers,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
+      { id: "plugins", label: "Plugins", icon: "plug", keywords: "connections,integrations,connect,t3 code,notion,gmail,outlook,calendar,elevenlabs", run: () => showPlugins() },
+      homes && { id: "devices", label: "Devices", icon: "laptop", keywords: "homes,computer,server,join,add a device,code,link,connect,account,sign in,email", run: showDevices },
       { id: "profile", label: "Bot Profile", icon: "robot", keywords: "identity,voice,job,skills", hint: (caller || bot).name, run: () => show("profile") },
       { id: "vault", label: "Vault", icon: "lock", keywords: "secrets,credentials,keys", hint: (caller || bot).name, run: () => show("vault") },
-    ];
+    ].filter(Boolean);
 
     if (isChoosing) return items.slice(0, 1);
     if (isMaking || temporaryPage || document.querySelector(".add-rule input")?.value) return items;
@@ -199,30 +222,36 @@ function Main({ view: now, open }) {
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings}
         plugins=${active === "plugins"} onPlugins=${active === "plugins" ? closePanel : () => showPlugins()} onMake=${make} onPalette=${() => setPalette(true)}
-        onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /></${Sidebar}>`}
+        onSwitch=${showChat} onDelete=${setLeaving}><${UpdateButton} sidebar /><${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
       ${!showsSidebar && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
-          ${isChoosing ? html`<${ChooseProvider} providers=${view.agents.providers} />`
+          <${AwayLine} away=${away} onDevices=${showDevices} />
+          ${homes && html`<${Asks} homes=${homes} />`}
+          ${bot.livesOn && html`<${CopyNote} bot=${bot} onDevices=${homes && showDevices} />`}
+          ${isChoosing ? isFirst.current && homes.current === "this" ? html`<${FirstStart} view=${view} homes=${homes} isCovered=${covered} />` : html`<${ChooseProvider} providers=${view.agents.providers} />`
             : html`<div class="chat"><${Messages} view=${view} show=${show} /></div>`}
+          <${Failed} isLast />
           ${view.problem && html`<${Notice} text=${view.problem} dismiss=${() => act("dismissProblem")} />`}
           ${speech?.enabled && speech.problem && speech !== dismissed && html`
             <${Notice} text="ElevenLabs paused. Using your local voice." dismiss=${() => dismiss(speech)}>
               <button class="link" onClick=${() => showPlugins("elevenlabs")}>Manage</button>
             </${Notice}>`}
+          <fieldset class="reach" role="presentation" disabled=${isAway}>
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
-          ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
+          ${view.mail && html`<${MailCards} key=${`mail ${chat}`} mail=${view.mail} bot=${bot} />`}
           ${view.notion?.bot === bot.id && html`<${Notion} key=${view.notion.id} request=${view.notion} />`}
-          ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
-          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
+          ${view.proposed?.bot === bot.id && html`<${Proposal} key=${`${chat} ${view.proposed.id}`} proposed=${view.proposed} bot=${bot} />`}
+          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${`${chat} ${view.secret.id}`} asked=${view.secret} bot=${bot} />`}
           ${view.providerQuestion?.bot === bot.id && html`<${QuestionCard} key=${view.providerQuestion.request} heading=${`${bot.name} asks in T3 Code`}
-              question=${view.providerQuestion} onAnswer=${(picked) => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
-              onCancel=${() => act("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
-          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
-              question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
+              question=${view.providerQuestion} onAnswer=${(picked) => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
+              onCancel=${() => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
+          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`${chat} ${view.question.id}`} heading=${`${bot.name} asks`}
+              question=${view.question} onAnswer=${(picked) => answerQuestion(view.question.id, picked)} onCancel=${() => answerQuestion(view.question.id, null)} />`}
+          </fieldset>
           ${isChoosing ? null
             : signIn?.is === "signingIn" ? html`<div class="signing-in">
               <span role="status"><${Turning} />Continue in your browser.</span>
@@ -235,18 +264,25 @@ function Main({ view: now, open }) {
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} canAttach=${canAttach} settings=${covered} onConnect=${() => showPlugins("t3code")} open=${open} />`}
+            : html`<${Composer} key=${`composer ${chat}`} whose=${chat} view=${view} bot=${bot} away=${away} canAttach=${canAttach} settings=${covered} onConnect=${() => showPlugins("t3code")} open=${open} />`}
         </div>
         ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
         ${active && !isPage && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
         ${active && html`<${Settings} key=${bot.id} view=${now} chat=${view} bot=${bot} page=${active} setPage=${show}
-          suspended=${temporaryPage && panel} plugins=${{ app, open: plugin, onOpen: showPlugins, onSetup: setSetup }} open=${open} onClose=${closePanel} />`}
+          homes=${homes} away=${away} suspended=${temporaryPage && panel} plugins=${{ app, open: plugin, onOpen: showPlugins, onSetup: setSetup }} open=${open} onClose=${closePanel} />`}
       </main>
       ${setup && html`<${PluginSetup} key=${setup.id} app=${app} setup=${setup} onClose=${() => setSetup(null)} onManage=${showPlugins} />`}
       ${leaving && html`<${DeleteBot} bot=${leaving} onClose=${() => setLeaving(null)} />`}
       ${palette && html`<${Palette} commands=${commands()} onClose=${() => setPalette(false)} />`}
     </div>`;
 }
+
+/** For a bot that an older GucciBot copied here from the computer it lives on. */
+const CopyNote = ({ bot: { name, livesOn }, onDevices }) => html`<div class="away" role="note"><div>
+  <${Icon} name="monitor" size=${14} />
+  <span><strong>This is a copy of <${Shown} text=${name} /></strong><small>${name}’s own chat and rounds are on ${livesOn}. To use them here, join that computer under Settings → Devices.</small></span>
+  ${onDevices && html`<button class="push" onClick=${onDevices}>Devices</button>`}
+</div></div>`;
 
 function UpdateButton({ sidebar }) {
   const update = useUpdate();
@@ -297,7 +333,7 @@ function Header({ view, bot, caller, compact, open, appearance, alert, onMake, o
         <div class="creation-title" data-tauri-drag-region><${Face} bot=${appearance} size=${24} still />New Bot</div>
       ` : html`
           <button class="picker" ref=${picker} data-activity=${view.mood === "awake" && bot.activity === "round" ? "round" : null}
-            aria-label=${`Switch bots, ${bot.name}, ${view.status}`} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
+            aria-label=${["Switch bots", bot.name, !(view.onlyShows && isIdle) && view.status].filter(Boolean).join(", ")} aria-haspopup="dialog" title="Switch bots or create a bot" onClick=${choose}>
             <${Face} bot=${bot} mood=${view.mood} size=${28} live />
             <span class=${`who ${isUnderName ? "fixed" : ""}`}>
               <strong><${Middle} text=${bot.name} shrinks /></strong>
@@ -545,4 +581,4 @@ function Line({ line, previous, arrives, pause, bot, bots }) {
 // Clicking a button leaves the cursor in the message, and closing a menu brings it back there.
 addEventListener("mousedown", (event) => !document.querySelector(".bot-panel") && event.target.closest("button") && event.preventDefault());
 
-start(Main);
+start(Main, NoHome);

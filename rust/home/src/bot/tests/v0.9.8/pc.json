@@ -1,0 +1,666 @@
+{
+  "bots": {
+    "bots": [
+      {
+        "id": "first",
+        "name": "Overlord",
+        "job": "",
+        "voice": "Alfie",
+        "thread": "overlord-on-mac",
+        "home": "mac",
+        "taught": "31 ",
+        "color": 0,
+        "rounds": [
+          {
+            "access": {
+              "mode": "bot",
+              "allowSubagents": false,
+              "webSearch": false,
+              "resume": false,
+              "retries": 0,
+              "computer": null,
+              "publish": false,
+              "skipApproval": false,
+              "folder": null
+            },
+            "id": "morning-news",
+            "name": "Morning news",
+            "source": {
+              "task": "Look at the news"
+            },
+            "minutes": 60,
+            "next": 4102444800000,
+            "paused": false,
+            "last": null,
+            "result": "",
+            "failures": 0,
+            "runs": [],
+            "history": [],
+            "runIn": "chat"
+          }
+        ]
+      },
+      {
+        "id": "w",
+        "name": "Waffle",
+        "job": "",
+        "voice": "Alfie",
+        "thread": "waffle-on-pc",
+        "home": "studio",
+        "placed": "waffle-on-pc",
+        "shown": "waffle-on-pc Waffle face-b1ef952c.png",
+        "color": 0
+      },
+      {
+        "id": "egg",
+        "name": "Dr. Eggbot",
+        "job": "",
+        "voice": "Alfie",
+        "thread": "egg-on-mac",
+        "home": "mac",
+        "taught": "31 ",
+        "color": 0
+      },
+      {
+        "id": "potato",
+        "name": "Potato",
+        "job": "",
+        "voice": "Alfie",
+        "thread": "potato-on-mac",
+        "home": "mac",
+        "taught": "31 ",
+        "color": 0
+      },
+      {
+        "id": "bugsy",
+        "name": "Bugsy",
+        "job": "",
+        "voice": "Alfie",
+        "thread": "bugsy-on-pc",
+        "placed": "bugsy-on-pc",
+        "shown": "bugsy-on-pc Bugsy face-b1ef952c.png",
+        "color": 0
+      }
+    ],
+    "currentId": "first"
+  },
+  "skills": {
+    "saved": {},
+    "access": {}
+  },
+  "pause": "normal",
+  "speed": 1.0,
+  "speaksUp": true,
+  "showsInTray": true,
+  "theme": "system",
+  "appIcon": {
+    "color": 0
+  },
+  "keepsReady": true,
+  "alerts": "on",
+  "attention": {},
+  "shortcut": "Control+Alt+Space",
+  "watches": null,
+  "news": [],
+  "question": null,
+  "replies": {},
+  "labels": [],
+  "group": "1345965c-07f1-4a2a-98ca-99e816c30262",
+  "sync": {
+    "machine": "a7f57312",
+    "clock": 1797990310483,
+    "cards": [
+      {
+        "id": "first",
+        "name": {
+          "value": "Overlord",
+          "stamp": {
+            "at": 20,
+            "by": "3f5ddf16"
+          }
+        },
+        "tag": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "job": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "voice": {
+          "value": "Alfie",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "speed": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "color": {
+          "value": 0,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "shape": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "icon": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "group": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "rules": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "reasoning": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "rounds": {
+          "value": [
+            {
+              "access": {
+                "mode": "bot",
+                "allowSubagents": false,
+                "webSearch": false,
+                "resume": false,
+                "retries": 0,
+                "computer": null,
+                "publish": false,
+                "skipApproval": false,
+                "folder": null
+              },
+              "id": "morning-news",
+              "name": "Morning news",
+              "source": {
+                "task": "Look at the news"
+              },
+              "minutes": 60,
+              "next": 4102444800000,
+              "paused": false,
+              "last": null,
+              "result": "",
+              "failures": 0,
+              "runs": [],
+              "history": [],
+              "runIn": "chat"
+            }
+          ],
+          "stamp": {
+            "at": 1797990310483,
+            "by": "3f5ddf16"
+          }
+        },
+        "made": {
+          "at": 0,
+          "by": "3f5ddf16"
+        }
+      },
+      {
+        "id": "w",
+        "name": {
+          "value": "Waffle",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "tag": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "job": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "voice": {
+          "value": "Alfie",
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "speed": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "color": {
+          "value": 0,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "shape": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "icon": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "group": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "rules": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "reasoning": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "rounds": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "a7f57312"
+          }
+        },
+        "made": {
+          "at": 0,
+          "by": "a7f57312"
+        }
+      },
+      {
+        "id": "egg",
+        "name": {
+          "value": "Dr. Eggbot",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "tag": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "job": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "voice": {
+          "value": "Alfie",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "speed": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "color": {
+          "value": 0,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "shape": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "icon": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "group": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "rules": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "reasoning": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "rounds": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "made": {
+          "at": 0,
+          "by": "3f5ddf16"
+        }
+      },
+      {
+        "id": "potato",
+        "name": {
+          "value": "Potato",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "tag": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "job": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "voice": {
+          "value": "Alfie",
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "speed": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "color": {
+          "value": 0,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "shape": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "icon": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "group": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "rules": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "reasoning": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "rounds": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "3f5ddf16"
+          }
+        },
+        "made": {
+          "at": 0,
+          "by": "3f5ddf16"
+        }
+      },
+      {
+        "id": "bugsy",
+        "name": {
+          "value": "Bugsy",
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "tag": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "job": {
+          "value": "",
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "voice": {
+          "value": "Alfie",
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "speed": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "color": {
+          "value": 0,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "shape": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "icon": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "group": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "rules": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "reasoning": {
+          "value": null,
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "rounds": {
+          "value": [],
+          "stamp": {
+            "at": 0,
+            "by": "ebeadd55"
+          }
+        },
+        "made": {
+          "at": 0,
+          "by": "ebeadd55"
+        }
+      }
+    ],
+    "groups": [],
+    "worn": {},
+    "first": {
+      "at": 0,
+      "by": "a7f57312"
+    },
+    "claims": {
+      "3f5ddf16": "2025-03-01T09:00:00.000Z"
+    },
+    "machines": {
+      "3f5ddf16": {
+        "environment": "mac",
+        "label": "Mac"
+      }
+    },
+    "homes": {
+      "3f5ddf16": {
+        "potato": {
+          "thread": "potato-on-mac",
+          "taught": "31 "
+        },
+        "first": {
+          "thread": "overlord-on-mac",
+          "taught": "31 "
+        },
+        "egg": {
+          "thread": "egg-on-mac",
+          "taught": "31 "
+        }
+      }
+    }
+  },
+  "environments": [
+    {
+      "id": "studio",
+      "name": "Studio",
+      "url": "http://127.0.0.1:9",
+      "secret": "made-up",
+      "runners": [],
+      "online": false,
+      "lastSeen": 0
+    }
+  ],
+  "connectUrl": "http://127.0.0.1:9",
+  "direct": {
+    "runner": "t3Code",
+    "claude": {
+      "bots": {}
+    },
+    "codex": {
+      "bots": {}
+    },
+    "antigravity": {
+      "bots": {}
+    }
+  },
+  "computer": "askEveryTime",
+  "gmail": {
+    "isConnected": false,
+    "watches": [],
+    "checked": 0,
+    "seen": []
+  },
+  "outlook": {
+    "isConnected": false,
+    "watches": [],
+    "checked": 0,
+    "seen": []
+  }
+}

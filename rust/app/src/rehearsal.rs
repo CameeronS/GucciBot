@@ -21,13 +21,14 @@ use tempfile::TempDir;
 
 use self::support::{Request, TestServer};
 use crate::{
-    bot::{Bot, Senses, Setup},
+    bot::{DeviceId, Home, Seat, Senses, Setup},
     senses,
     vault::BotVault,
     view::{Act, Phase, View},
     voice::line::resampler::Resampler,
 };
 
+mod joined;
 #[path = "../../core/tests/support/mod.rs"]
 mod support;
 
@@ -45,6 +46,8 @@ struct Air {
     /// What the speakers still have to play: how many seconds of which sentence.
     playing: VecDeque<(f64, usize)>,
     reached: Option<usize>,
+    /// All that the speakers were given, as the ears would hear it.
+    played: Vec<f32>,
     noise: u32,
 }
 
@@ -107,7 +110,9 @@ impl Line for Room {
     }
 
     fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
-        self.air().playing.push_back((sound.len() as f64 / f64::from(rate), sentence));
+        let mut air = self.air();
+        air.playing.push_back((sound.len() as f64 / f64::from(rate), sentence));
+        air.played.extend(Resampler::new(rate, RATE as u32).all(sound));
     }
 
     fn stop_playing(&self) {
@@ -167,10 +172,11 @@ const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude",
 
 /// The bots in a folder of their own that goes away afterwards.
 struct World {
-    bot: Bot,
+    home: Home,
+    seat: Seat,
     sent: Arc<Mutex<Vec<(String, String)>>>,
     _server: TestServer,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl World {
@@ -212,7 +218,7 @@ exit 1
         #[cfg(unix)]
         fs::set_permissions(place("t3"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let vault = format!("dev.guccibot.test.{}", uuid::Uuid::new_v4().simple());
-        let mut setup = Setup::real(senses, Arc::new(|_| true), |_| Ok(()), None);
+        let mut setup = Setup::real();
         setup.support = place("support");
         setup.home = place("home");
         setup.t3_home = place("t3home");
@@ -233,15 +239,17 @@ exit 1
             setup.drawers = Both { gmail: drawer("gmail"), outlook: drawer("outlook") };
         }
         setup.vault = BotVault::named(&vault);
-        Self { bot: Bot::start(setup, |_| (), None), sent, _server: server, _folder: folder }
+        let home = Home::start(setup, None);
+        let seat = home.sit(DeviceId::Home, senses, |_| ());
+        Self { home, seat, sent, _server: server, folder }
     }
 
     fn view(&self) -> View {
-        self.bot.view()
+        self.seat.view()
     }
 
     fn act(&self, act: Act) {
-        self.bot.act(act);
+        self.seat.act(act);
     }
 
     async fn wait(&self, what: &str, is_true: impl Fn(&View) -> bool) {
@@ -375,26 +383,33 @@ fn script(message: &str) -> Reply {
     }
 }
 
-/// The models stay in the folder `GUCCIBOT_MODELS`, or in a temporary one.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the real ears and voice, which are a big download, and takes a few minutes"]
-async fn a_call_with_the_real_ears_and_voice() {
+/// The models stay in the folder `GUCCIBOT_MODELS`, or in a temporary one. FluidAudio has a folder of its own.
+fn real_ones() -> (Arc<dyn Voice>, Arc<dyn Ears>) {
     let models = env::var_os("GUCCIBOT_MODELS").map_or_else(|| env::temp_dir().join("guccibot-models"), PathBuf::from);
     println!("The models are in {}.", models.display());
     let real = senses::real(None);
-    let (voice, ears) = tokio::task::block_in_place(|| {
-        let voice: Arc<dyn Voice> = (real.load_voice)(&models).expect("a voice");
+    tokio::task::block_in_place(|| {
+        let voice: Arc<dyn Voice> = (real.load_voice.unwrap())(&models).expect("a voice");
         let ears: Arc<dyn Ears> = (real.load_ears)(&models, &|_| ()).expect("ears");
         (voice, ears)
-    });
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the real ears and voice, which are a big download, and takes a few minutes"]
+async fn a_call_with_the_real_ears_and_voice() {
+    let (voice, ears) = real_ones();
     let room = Room::new();
     let bots_voice = voice.clone();
     let world = World::start(Senses {
         elevenlabs: None,
         line: Arc::new(room.clone()),
         may_listen: || async { true }.boxed_local(),
-        load_voice: Arc::new(move |_| Ok(bots_voice.clone())),
+        load_voice: Some(Arc::new(move |_| Ok(bots_voice.clone()))),
         load_ears: Arc::new(move |_, _| Ok(ears.clone())),
+        hotkey: Arc::new(|_| true),
+        copy: Arc::new(|_| Ok(())),
+        launch_at_login: None,
     })
     .await;
     world.wait("the start", View::can_submit).await;

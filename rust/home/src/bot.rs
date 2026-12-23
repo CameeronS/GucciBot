@@ -1,4 +1,4 @@
-//! The bots and their conversations, as one thing the screens can watch and talk to.
+//! The bots and their conversations, as one thing that the screens of several devices can watch and talk to.
 //!
 //! One thread of its own does all of it. Between two awaits nothing else runs there, and much of the code
 //! leans on that.
@@ -6,6 +6,8 @@
 mod answering;
 mod archive;
 mod bots;
+mod chat;
+mod copies;
 #[cfg(feature = "direct")]
 mod direct;
 mod draft;
@@ -16,35 +18,34 @@ mod icon;
 mod listening;
 #[cfg(feature = "direct")]
 mod mail;
-mod mouth;
 mod news;
 #[cfg(feature = "direct")]
 mod notion;
 mod ordering;
 #[cfg(feature = "direct")]
 mod permissions;
+mod phase;
 mod progress;
 mod question;
 mod rounds;
 mod rules;
+mod seats;
 mod secrets;
 mod senses;
 mod settings;
 mod shortcut;
 mod skills;
-mod sync;
 mod trace;
 // They need a stand-in for the `t3` command, which is a shell script.
 #[cfg(all(test, unix))]
 mod tests;
 
-pub use skills::Connections;
+pub use skills::{Connections, read_skill};
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    collections::{BTreeMap, HashMap},
-    mem,
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    collections::{BTreeMap, HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
@@ -55,12 +56,11 @@ use std::{
 use futures_util::FutureExt;
 use guccibot_core::{
     Error, Result,
-    brain::{self, Brain, Heard, Interruption},
+    brain::{self, Brain, Heard},
     brain_model::BrainModel,
     chat_image::ChatImage,
     client::T3Client,
     connection::T3Connection,
-    environments::Environment,
     label::{self, Label},
     notes::Note,
     orders::ThreadRef,
@@ -72,35 +72,52 @@ use guccibot_core::{
     roster::{FIRST_ID, ORIGINAL_NAME, Profile, Roster},
     rules::{Author, Change as RuleChange},
     sign_in::{self, T3Credential},
-    sync::{Conversation, Ledger},
-    vault::{Secret, SecretName},
+    vault::Secret,
     voices,
     watcher::{News, Watcher},
 };
+use guccibot_homes::{Hears, Say};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::{AbortHandle, LocalSet, spawn_local},
     time::sleep,
 };
 use uuid::Uuid;
 
 pub(crate) use self::settings::write_whole;
-use self::{answering::Asked, bots::tidy, listening::Microphone, mouth::Mouth, ordering::Undelivered, settings::Settings};
-pub use self::{senses::Senses, shortcut::joined};
+use self::{
+    answering::{Ask, Asked},
+    bots::tidy,
+    chat::{Chat, Turn},
+    ordering::Undelivered,
+    phase::{Doing, Start, Work},
+    progress::Followed,
+    seats::{Here, Sitting},
+    settings::Settings,
+};
+pub use self::{
+    icon::{app_icon, face},
+    seats::DeviceId,
+    senses::{Copies, Hotkey, LaunchAtLogin, LoadEars, LoadVoice, Senses},
+    shortcut::joined,
+};
+#[cfg(all(test, unix))]
+use crate::speech::mouth;
 use crate::{
-    view::{Act, Activity, Alerts, AppIcon, Attention, Draft, Line, Model, Phase, Picture, View},
-    voice::{Ears, Progress},
+    elsewhere,
+    speech::{Manner, Order},
+    view::{Act, Alerts, AskId, Asking, Attention, Draft, Line, Model, Phase, Picture, Shared, View},
 };
 
 const DEFAULT_VOICE: &str = "Harper";
-const NOT_READY: &str = "I'm still getting ready.";
 const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect again.";
-const NO_MICROPHONE: &str = "I'm not allowed to use the microphone.";
 
 /// The shortest time between two views. The last change always gets there.
 const FRAME: Duration = Duration::from_millis(33);
+/// So many bytes of a [`FarWord`] may wait for the bots. They're only words, so that's far more than anyone says.
+const MOST_UNHEARD: usize = 4 * 1024 * 1024;
 
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
@@ -115,15 +132,17 @@ pub enum Change {
     Open(String),
     /// Something the user was doing elsewhere is done, so the chat comes to the front.
     Front,
+    /// The bots' programs have ended, so the app they run in can too.
     #[cfg(feature = "direct")]
     Quit,
     /// A bot has something new while the user is away.
     Alert,
 }
 
-pub enum Attachment {
-    File(PathBuf),
-    Pasted { name: String, data: Vec<u8> },
+/// A picture that the user chose, dropped or pasted.
+pub struct Attachment {
+    pub name: String,
+    pub data: Vec<u8>,
 }
 
 #[derive(serde::Serialize)]
@@ -138,19 +157,46 @@ pub fn saved_ids(support: &std::path::Path) -> Vec<String> {
     roster.iter().flat_map(|it| it.bots()).map(|bot| bot.id.clone()).collect()
 }
 
-/// The same bots however often it's cloned. Nothing here waits, so it's safe to call from any window.
+/// The bots, wherever they run. The same ones however often it's cloned.
 #[derive(Clone)]
-pub struct Bot {
-    shown: Arc<Shown>,
+pub struct Home {
+    pictures: Arc<Pictures>,
+    vault: crate::vault::BotVault,
+    t3_home: Arc<Path>,
     jobs: mpsc::UnboundedSender<Job>,
+}
+
+/// The bots as one device has them. Nothing here waits, so it's safe to call from any window. The device leaves along
+/// with the last clone.
+#[derive(Clone)]
+pub struct Seat(Arc<Taken>);
+
+struct Taken {
+    home: Home,
+    device: DeviceId,
+    view: Arc<Mutex<View>>,
+}
+
+/// The bots as a whole, apart from any device.
+#[cfg(feature = "direct")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub bots: Vec<String>,
+    /// What a device sees where nothing goes on.
+    pub phase: Phase,
+    /// What runs them, such as "Claude Code 2.1.352".
+    pub agent: Option<String>,
+    /// Why it can't, in words the user can act on.
+    pub problem: Option<String>,
 }
 
 /// Something to do on the bots' own thread.
 type Job = Box<dyn FnOnce(&Rc<Bots>) + Send>;
+/// What a device on another computer says while the user talks, with its share of [`MOST_UNHEARD`].
+type FarWord = (Value, OwnedSemaphorePermit);
 
 /// What any thread may look at.
-struct Shown {
-    view: Mutex<View>,
+struct Pictures {
     /// The pictures in the messages and drafts, by id.
     images: Mutex<HashMap<String, ChatImage>>,
     /// The chosen icons by bot. A bot without one wears its own face.
@@ -182,33 +228,15 @@ pub struct Setup {
     #[cfg(feature = "direct")]
     pub drawers: crate::mail::Both<crate::mail::Drawer>,
     pub connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
-    senses: Senses,
-    hotkey: Hotkey,
-    copy: Copies,
-    launch_at_login: Option<LaunchAtLogin>,
     /// How long a second is. Tests don't have five minutes.
-    second: Duration,
-    /// How often to look at the other computers while nothing changes here.
-    sync_every: Duration,
+    pub(crate) second: Duration,
     /// Where the secrets for bots are kept.
     pub vault: crate::vault::BotVault,
 }
 
-/// Has the system tell the app about these keys from now on and no others, and returns whether it will.
-pub type Hotkey = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
-
-/// Puts this on the clipboard, or says why it couldn't.
-pub type Copies = fn(String) -> std::result::Result<(), String>;
-
-/// Whether the system opens the app when the user logs in. A device that can't has none of this.
-pub struct LaunchAtLogin {
-    pub is_on: fn() -> bool,
-    pub set: fn(bool) -> std::result::Result<(), String>,
-}
-
 impl Setup {
-    /// The user's own bots and accounts, on this device.
-    pub fn real(senses: Senses, hotkey: Hotkey, copy: Copies, launch_at_login: Option<LaunchAtLogin>) -> Self {
+    /// The user's own bots and accounts, on this computer.
+    pub fn real() -> Self {
         Self {
             support: place::support(),
             home: place::home(),
@@ -229,12 +257,7 @@ impl Setup {
             #[cfg(feature = "direct")]
             drawers: mail::drawers(),
             connect: |_, credential| credential.connection(),
-            senses,
-            hotkey,
-            copy,
-            launch_at_login,
             second: Duration::from_secs(1),
-            sync_every: sync::EVERY,
             vault: crate::vault::BotVault::system(),
         }
     }
@@ -254,7 +277,7 @@ impl Setup {
     }
 
     /// What the voice and the ears need, downloaded once.
-    fn models(&self) -> PathBuf {
+    pub(crate) fn models(&self) -> PathBuf {
         self.support.join("models")
     }
 
@@ -274,33 +297,14 @@ impl Setup {
     }
 }
 
-impl Bot {
-    /// Wakes the bots up. `tell` hears of every change, from any thread. The user sees `notice` first.
-    pub fn start(setup: Setup, tell: impl Fn(Change) + Send + Sync + 'static, notice: Option<&str>) -> Self {
-        let bot = Self::open(setup, tell);
-        if let Some(notice) = notice.map(String::from) {
-            bot.run(|bots| bots.change().view.problem = Some(notice));
-        }
-        bot
-    }
-
-    fn open(setup: Setup, tell: impl Fn(Change) + Send + 'static) -> Self {
+impl Home {
+    /// Wakes the bots up. Whoever sits down first sees `notice`.
+    pub fn start(setup: Setup, notice: Option<&str>) -> Self {
         let saved = Settings::load(&setup.settings());
         let first = || Roster::new(Profile { id: FIRST_ID.into(), ..Profile::new(ORIGINAL_NAME, DEFAULT_VOICE) });
-        let mut view = View::new(saved.bots.unwrap_or_else(first));
-        let keys = saved.shortcut.and_then(|keys| Some((shortcut::labels(&keys)?, keys)));
-        let (labels, shortcut) = keys.unwrap_or_else(|| (view.shortcut.clone(), shortcut::STANDARD.into()));
-        view.shortcut = labels;
-        if let Some(login) = &setup.launch_at_login {
-            view.launch_at_login = (login.is_on)();
-        }
-        view.pause = saved.pause.unwrap_or_default();
+        let likes = saved.own_likes();
+        let mut view = Shared::new(saved.bots.unwrap_or_else(first));
         view.speed = saved.speed.unwrap_or_default();
-        view.speaks_up = saved.speaks_up.unwrap_or(true);
-        view.shows_in_tray = saved.shows_in_tray.unwrap_or(true);
-        view.theme = saved.theme.unwrap_or_default();
-        view.app_icon = saved.app_icon.unwrap_or_default();
-        view.keeps_ready = saved.keeps_ready.unwrap_or(true);
         view.alerts = saved.alerts.unwrap_or_default();
         view.remember(saved.attention.unwrap_or_default());
         #[cfg(feature = "direct")]
@@ -308,6 +312,7 @@ impl Bot {
             view.agents.computer = saved.computer.unwrap_or_default();
         }
         view.replies = saved.replies.unwrap_or_default();
+        view.lives_on = saved.lives_on.unwrap_or_default();
         view.question = saved.question.filter(|asking| view.roster.get(&asking.bot).is_some());
         let mut icons = HashMap::new();
         for bot in view.roster.bots() {
@@ -317,24 +322,24 @@ impl Bot {
             }
         }
 
-        let environments = saved.environments.unwrap_or_default();
-        view.environments = environments.iter().map(Environment::summary).collect();
-        view.connect_url = saved.connect_url.clone();
         let (jobs, mut inbox) = mpsc::unbounded_channel::<Job>();
-        let bot = Self { shown: Arc::new(Shown::new(view.clone(), icons)), jobs };
-        let (shown, later) = (bot.shown.clone(), bot.jobs.downgrade());
+        let home = Self {
+            pictures: Arc::new(Pictures { images: Mutex::default(), icons: Mutex::new(icons) }),
+            vault: setup.vault.clone(),
+            t3_home: setup.t3_home.as_path().into(),
+            jobs,
+        };
+        let (pictures, later, notice) = (home.pictures.clone(), home.jobs.downgrade(), notice.map(String::from));
         let work = move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let ledger = saved.sync.unwrap_or_default();
             let labels = saved.labels.unwrap_or_default();
             let mut state = State {
-                shortcut,
+                notice,
+                likes,
+                seats_saved: saved.seats.unwrap_or_default(),
                 watches: saved.watches,
                 labels,
                 group: saved.group,
-                ledger,
-                environments,
-                connect_url: saved.connect_url,
                 skills: saved.skills.unwrap_or_default(),
                 others_settings: saved.rest,
                 ..State::new(view)
@@ -343,20 +348,16 @@ impl Bot {
             state.restore(saved.direct.unwrap_or_else(direct::Saved::undecided));
             #[cfg(feature = "direct")]
             state.restore_mail(saved.gmail.unwrap_or_default(), saved.outlook.unwrap_or_default(), &setup.microsoft);
-            let current = state.view.roster.current().clone();
-            state.view.lines = state.saved_lines(&setup, &current).unwrap_or_default();
             saved.news.into_iter().flatten().for_each(|news| state.news.add(news));
             let bots = Rc::new(Bots {
-                microphone: Microphone::new(setup.senses.line.clone()),
                 setup,
-                tell: Box::new(tell),
-                shown,
+                pictures,
                 later,
                 changed: Notify::new(),
-                sync_wanted: Notify::new(),
                 state: RefCell::new(state),
+                seats: RefCell::default(),
                 shelf: Default::default(),
-                keys: Default::default(),
+                last_turn: Cell::new(first_turn()),
             });
             LocalSet::new().block_on(&runtime, async move {
                 let publisher = bots.clone();
@@ -379,102 +380,38 @@ impl Bot {
             });
         };
         thread::Builder::new().name("bots".into()).spawn(work).expect("a thread for the bots");
-        bot
+        home
     }
 
-    /// Only shows this, for trying out the screens.
-    #[cfg(debug_assertions)]
-    pub fn showing(view: View) -> Self {
-        Self { shown: Arc::new(Shown::new(view, HashMap::new())), jobs: mpsc::unbounded_channel().0 }
+    /// Has a device sit down. The same one gets the seat it had, with its open chat and drafts. `tell` hears of every
+    /// change, from any thread.
+    pub fn sit(&self, device: DeviceId, senses: Senses, tell: impl Fn(Change) + Send + Sync + 'static) -> Seat {
+        let (done, view) = std::sync::mpsc::channel();
+        let id = device.clone();
+        self.run(move |bots| _ = done.send(bots.sit(id, senses, tell)));
+        let view = view.recv().expect("the bots' thread");
+        Seat(Arc::new(Taken { home: self.clone(), device, view }))
     }
 
-    #[cfg(debug_assertions)]
-    pub fn restyled(&self, change: impl FnOnce(&mut View)) -> View {
-        let mut view = self.shown.view.lock().unwrap();
-        change(&mut view);
-        view.clone()
+    /// Forgets what the devices had that aren't among these any more.
+    pub fn keep_only(&self, devices: Vec<String>) {
+        self.run(move |bots| bots.keep_only(&devices));
     }
 
-    pub fn view(&self) -> View {
-        self.shown.view.lock().unwrap().clone()
-    }
-
-    pub fn act(&self, act: Act) {
-        self.run(move |bots| bots.act(act));
-    }
-
-    /// Ends the bots' programs and then the app.
+    /// How the bots are, for where nobody has a window to see it in.
     #[cfg(feature = "direct")]
-    pub fn quit(&self) {
-        self.run(|bots| bots.quit());
+    pub async fn status(&self) -> Option<Status> {
+        let (done, status) = oneshot::channel();
+        self.run(|bots| _ = done.send(bots.status()));
+        status.await.ok()
     }
 
-    pub fn attach(&self, files: Vec<Attachment>) {
-        self.run(move |bots| bots.attach(files));
-    }
-
-    pub fn choose_icon(&self, bot: String, file: PathBuf) {
-        self.run(move |bots| bots.choose_icon(bot, file));
-    }
-
-    pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
-        if let Some(path) = folder.to_str().map(str::to_owned) {
-            self.run(move |bots| bots.add_bot_folder(&id, path));
-        }
-    }
-
-    pub async fn notes(&self, id: String) -> std::result::Result<Vec<Note>, String> {
-        let (send, receive) = oneshot::channel();
-        self.run(move |bots| {
-            let found = bots.now().view.roster.get(&id).is_some().then(|| bots.notes_of(&id));
-            _ = send.send(found);
-        });
-        receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into())
-    }
-
-    /// Signs in to Gmail with the client in this file, which Google gave the user.
+    /// Ends the bots' programs, and then tells every seat [`Change::Quit`]. Whether or not anyone waits for that.
     #[cfg(feature = "direct")]
-    pub fn connect_gmail(&self, client: PathBuf) {
-        self.run(move |bots| bots.connect_gmail(client));
-    }
-
-    /// Save securely, with the value, or Cancel on a bot's card for a secret. Says why when it couldn't be saved.
-    pub fn answer_secret(
-        &self, bot: String, name: SecretName, value: Option<Secret>,
-    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        let (done, answered) = oneshot::channel();
-        self.run(move |bots| bots.answer_secret(&bot, &name, value, done));
-        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
-    }
-
-    /// Send, with what the user picked, or Cancel on a bot's card for a question. Says why when it wasn't taken.
-    pub fn answer_question(
-        &self, bot: String, picked: Option<Picked>,
-    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        let (done, answered) = oneshot::channel();
-        self.run(move |bots| _ = done.send(bots.answer_question(&bot, picked)));
-        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
-    }
-
-    /// A picture in a message or a draft, and its type.
-    pub fn image(&self, id: &str) -> Option<(&'static str, Arc<[u8]>)> {
-        self.shown.images.lock().unwrap().get(id).map(|image| (image.mime_type, image.data.clone()))
-    }
-
-    /// A bot's own icon, as a PNG.
-    pub fn icon(&self, id: &str) -> Option<Arc<[u8]>> {
-        self.shown.icons.lock().unwrap().get(id).cloned()
-    }
-
-    /// The picture for the Dock or taskbar.
-    pub fn app_icon(&self, view: &View) -> Option<Arc<[u8]>> {
-        match view.app_icon {
-            AppIcon::Color(color) => Some(icon::app(color).into()),
-            AppIcon::Bot => {
-                let bot = view.roster.current();
-                self.icon(&bot.id).or_else(|| icon::face(bot))
-            }
-        }
+    pub fn quit(&self) -> impl Future<Output = ()> + use<> {
+        let (done, has_ended) = oneshot::channel();
+        self.run(|bots| bots.quit(done));
+        async { _ = has_ended.await }
     }
 
     fn run(&self, job: impl FnOnce(&Rc<Bots>) + Send + 'static) {
@@ -482,9 +419,145 @@ impl Bot {
     }
 }
 
-impl Shown {
-    fn new(view: View, icons: HashMap<String, Arc<[u8]>>) -> Self {
-        Self { view: Mutex::new(view), images: Mutex::default(), icons: Mutex::new(icons) }
+impl Drop for Taken {
+    fn drop(&mut self) {
+        let (device, view) = (self.device.clone(), self.view.clone());
+        self.home.run(move |bots| bots.leave(&device, &view));
+    }
+}
+
+impl Seat {
+    /// Only shows this, for trying out the screens.
+    #[cfg(debug_assertions)]
+    pub fn showing(view: View) -> Self {
+        let pictures = Arc::new(Pictures { images: Mutex::default(), icons: Mutex::default() });
+        let vault = crate::vault::BotVault::named("dev.guccibot.demo");
+        let home = Home { pictures, vault, t3_home: Path::new("").into(), jobs: mpsc::unbounded_channel().0 };
+        Self(Arc::new(Taken { home, device: DeviceId::Home, view: Arc::new(Mutex::new(view)) }))
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn restyled(&self, change: impl FnOnce(&mut View)) -> View {
+        let mut view = self.0.view.lock().unwrap();
+        change(&mut view);
+        view.clone()
+    }
+
+    pub fn view(&self) -> View {
+        self.0.view.lock().unwrap().clone()
+    }
+
+    pub fn act(&self, act: Act) {
+        self.run(move |here| here.act(act));
+    }
+
+    /// The same, and says when it's done.
+    pub(crate) fn act_and_tell(&self, act: Act) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, is_done) = oneshot::channel();
+        self.run(move |here| {
+            here.act(act);
+            _ = done.send(());
+        });
+        async { is_done.await.map_err(|_| "GucciBot is quitting.".into()) }
+    }
+
+    /// The user goes to the bots of another home, or comes back. While they're away this seat keeps no microphone ready.
+    pub fn go_elsewhere(&self, is_elsewhere: bool) {
+        self.run(move |here| {
+            here.change_own().is_elsewhere = is_elsewhere;
+            here.keep_ready();
+        });
+    }
+
+    /// For a device on another computer, which hears and speaks by itself with a [`JoinedSound`]. `say` is for what the seat
+    /// wants from that, and what this returns takes what it tells. Dropping it ends the call and whatever is being recorded
+    /// or said. Another one takes the place of the last. It takes no more than [`MOST_UNHEARD`] ahead of the seat.
+    ///
+    /// [`JoinedSound`]: crate::JoinedSound
+    pub fn speech(&self, say: Say) -> Hears {
+        let (to_seat, words) = mpsc::unbounded_channel();
+        self.run(move |here| here.hear_afar(move |word| say(word), words));
+        let room = Arc::new(Semaphore::new(MOST_UNHEARD));
+        Box::new(move |word| {
+            let size = u32::try_from(size_of::<Value>() + word.to_string().len()).unwrap_or(u32::MAX);
+            room.clone().try_acquire_many_owned(size).is_ok_and(|room| to_seat.send((word, room)).is_ok())
+        })
+    }
+
+    /// Puts these in the draft. Whether or not anyone waits for that.
+    pub fn attach(&self, files: Vec<Attachment>) -> impl Future<Output = ()> + use<> {
+        let (done, added) = oneshot::channel();
+        self.run(move |here| here.attach(files, done));
+        async { _ = added.await }
+    }
+
+    /// Makes an icon of this picture. Says why when it couldn't.
+    pub fn choose_icon(&self, bot: String, picture: Vec<u8>) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, chosen) = oneshot::channel();
+        self.run(move |here| here.choose_icon(bot, picture, done));
+        async { chosen.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
+    }
+
+    pub fn add_bot_folder(&self, id: String, folder: PathBuf) {
+        if let Some(path) = folder.to_str().map(str::to_owned) {
+            self.run(move |here| here.add_bot_folder(&id, path));
+        }
+    }
+
+    pub fn notes(&self, id: String) -> impl Future<Output = std::result::Result<Vec<Note>, String>> + use<> {
+        let (send, receive) = oneshot::channel();
+        self.run(move |here| {
+            let found = here.now().view.roster.get(&id).is_some().then(|| here.notes_of(&id));
+            _ = send.send(found);
+        });
+        async { receive.await.ok().flatten().ok_or_else(|| "That bot is gone.".into()) }
+    }
+
+    /// Signs in to Gmail with the client in this file, which Google gave the user.
+    #[cfg(feature = "direct")]
+    pub fn connect_gmail(&self, client: PathBuf) {
+        self.run(move |here| here.connect_gmail(client));
+    }
+
+    /// Save securely, with the value, or Cancel on this card for a secret. Says why when it couldn't be saved.
+    pub fn answer_secret(
+        &self, id: AskId, value: Option<Secret>,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, answered) = oneshot::channel();
+        self.run(move |here| here.answer_secret(id, value, done));
+        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
+    }
+
+    /// Send, with what the user picked, or Cancel on this card for a question. Says why when it wasn't taken.
+    pub fn answer_question(
+        &self, id: AskId, picked: Option<Picked>,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, answered) = oneshot::channel();
+        self.run(move |here| _ = done.send(here.answer_question(id, picked)));
+        async { answered.await.unwrap_or_else(|_| Err("GucciBot is quitting.".into())) }
+    }
+
+    pub(crate) fn vault(&self) -> &crate::vault::BotVault {
+        &self.0.home.vault
+    }
+
+    pub(crate) fn t3_home(&self) -> &Path {
+        &self.0.home.t3_home
+    }
+
+    /// A picture in a message or a draft, and its type.
+    pub fn image(&self, id: &str) -> Option<(&'static str, Arc<[u8]>)> {
+        self.0.home.pictures.images.lock().unwrap().get(id).map(|image| (image.mime_type, image.data.clone()))
+    }
+
+    /// A bot's own icon, as a PNG.
+    pub fn icon(&self, id: &str) -> Option<Arc<[u8]>> {
+        self.0.home.pictures.icons.lock().unwrap().get(id).cloned()
+    }
+
+    fn run(&self, job: impl FnOnce(&Here) + Send + 'static) {
+        let device = self.0.device.clone();
+        self.0.home.run(move |bots| _ = bots.seat(&device).map(|here| job(&here)));
     }
 }
 
@@ -505,23 +578,17 @@ impl Answer {
     }
 }
 
-/// What the bot is doing for the user right now.
-#[derive(Clone)]
-struct Turn {
-    following: Option<(guccibot_core::orders::ThreadRef, String)>,
-    steer: Option<mpsc::UnboundedSender<brain::Steer>>,
-    is_typing: bool,
-    task: AbortHandle,
-    is_stopped: Rc<Cell<bool>>,
-}
-
+/// What the home has, and with it every device. What each has of its own is in its seat.
 struct State {
-    pages: HashMap<String, history::Pages>,
-    /// What the screens show. The draft in it is the current bot's.
-    view: View,
-    /// The other bots' unsent messages, and the threads they're for.
-    drafts: HashMap<String, (Draft, Option<Contact>)>,
-    shortcut: String,
+    /// What the screens of all of them show.
+    view: Shared,
+    /// The bots' conversations, by bot.
+    chats: HashMap<String, Chat>,
+    /// For the first device that sits down.
+    notice: Option<String>,
+    /// What the devices had the last time, also the ones that never sat down since.
+    likes: settings::Likes,
+    seats_saved: BTreeMap<String, settings::Seat>,
     watches: Option<Value>,
     /// The last threads bots started, the newest at the end.
     labels: Vec<Label>,
@@ -552,86 +619,46 @@ struct State {
     models: Vec<BrainModel>,
     /// The bots that have been talked to since the app started.
     brains: HashMap<String, Brain>,
-    /// The current bot's, once the app has started.
-    brain: Option<Brain>,
-    /// Or why there's none. The same goes for the mouth.
-    ears: Result<Arc<dyn Ears>>,
-    mouth: Result<Rc<Mouth>>,
     looks: HashMap<String, String>,
     filed_until: Timestamp,
-    /// The bot the user asked for, once the current one is done talking.
-    put_through: Option<String>,
     overview: Option<Overview>,
     /// Along with the brain that looks at the threads for it.
     watcher: Option<(Watcher, Brain)>,
-    round_speech: Vec<(String, String, String)>,
     news: Pending<News>,
     /// The bots that aren't told their news now.
     holds: HashMap<String, news::Hold>,
-    /// What to say in a call about the news other bots got, with the bot.
-    mentions: Vec<(String, String)>,
     answers: Pending<Answer>,
-    /// The bots with an answer on its way, until their reply ends. With how often the bot had started over then.
+    /// The bots with an answer on its way, until their reply ends, also when nobody has their chat open any more. With how
+    /// often the bot had started over then.
     delivering: HashMap<String, Option<usize>>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
     /// Held while a bot hears something from another one.
     hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
-    /// The bots with a turn that was going on already when their chat opened, until it ends. With how often the bot
-    /// had started over then.
-    followed: HashMap<String, Option<usize>>,
+    /// The bots with a turn that was going on already when their chat opened, until it ends.
+    followed: HashMap<String, Followed>,
     /// The steps so far of the turns that no chat started, by bot.
     progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
-    /// What the bots are on all the user's computers, as far as this one knows.
-    ledger: Ledger,
-    /// Linked environments for cross-machine sync and remote execution.
-    environments: Vec<Environment>,
-    /// Optional Connect server for pairing codes.
-    connect_url: Option<String>,
-    /// Active SSE event listeners keyed by environment id.
-    env_listeners: HashMap<String, AbortHandle>,
-    keeps_in_sync: bool,
-    /// The copies of icons the other computers get, by picture.
-    small_pictures: HashMap<String, Vec<u8>>,
-    /// What the other computers were last told via T3 Code, to tell it only once.
-    told: Option<String>,
-    /// What linked environments were last told, to tell it only once.
-    told_remote: Option<String>,
-    /// The threads of the bots this computer is home to, as last seen, so the others hear when one changes.
-    conversations: BTreeMap<String, Conversation>,
     undelivered: Vec<Undelivered>,
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
-    /// A bot gets one go at mending an order by itself each time the user asks for something, so it can't go
-    /// round in circles. After that it hears what failed along with the user's next words.
-    has_retried: bool,
-    /// What the app has asked the user to say yes to.
-    asked: Option<Asked>,
-    waiting_for_answer: Option<AbortHandle>,
-    turn: Option<Turn>,
-    /// Listens for as long as a call goes on, alongside every reply.
-    call: Option<AbortHandle>,
-    interruption: Option<Interruption>,
+    start: Start,
+    /// The secrets that bots wait for, the first one asked for first.
+    secrets: Vec<secrets::Request>,
+    /// The bots whose change is on its way to Notion.
     #[cfg(feature = "direct")]
-    writing_notion: bool,
-    #[cfg(feature = "direct")]
-    notion_request: Option<notion::Request>,
-    /// When the user last picked whom they talk to.
-    last_passed_on: Timestamp,
+    writing_notion: HashSet<String>,
     last_line: u64,
-    /// How many chats were read to open them.
-    recalls: usize,
-    /// The last line that the user said rather than typed.
-    spoken: Option<u64>,
 }
 
 impl State {
-    fn new(view: View) -> Self {
+    fn new(view: Shared) -> Self {
         Self {
             view,
-            pages: HashMap::new(),
-            drafts: HashMap::new(),
-            shortcut: String::new(),
+            chats: HashMap::new(),
+            notice: None,
+            likes: Default::default(),
+            seats_saved: BTreeMap::new(),
             watches: None,
             labels: vec![],
             group: None,
@@ -655,59 +682,57 @@ impl State {
             skills: Default::default(),
             models: vec![],
             brains: HashMap::new(),
-            brain: None,
-            ears: Err(Error::new(NOT_READY)),
-            mouth: Err(Error::new(NOT_READY)),
             looks: HashMap::new(),
             filed_until: Timestamp::MIN,
-            put_through: None,
             overview: None,
             watcher: None,
-            round_speech: vec![],
             news: Pending::default(),
             holds: HashMap::new(),
-            mentions: vec![],
             answers: Pending::default(),
             delivering: HashMap::new(),
             exchanges: 0,
             hearing: HashMap::new(),
             followed: HashMap::new(),
             progress: HashMap::new(),
-            ledger: Ledger::default(),
-            environments: vec![],
-            connect_url: None,
-            env_listeners: HashMap::new(),
-            keeps_in_sync: false,
-            small_pictures: HashMap::new(),
-            told: None,
-            told_remote: None,
-            conversations: BTreeMap::new(),
             undelivered: vec![],
             restarts: HashMap::new(),
-            has_retried: false,
-            asked: None,
-            waiting_for_answer: None,
-            turn: None,
-            call: None,
-            interruption: None,
+            start: Start::Loading("Starting up…".into()),
+            secrets: vec![],
             #[cfg(feature = "direct")]
-            writing_notion: false,
-            #[cfg(feature = "direct")]
-            notion_request: None,
-            last_passed_on: Timestamp::MIN,
+            writing_notion: HashSet::new(),
             last_line: 0,
-            recalls: 0,
-            spoken: None,
         }
     }
 
-    fn current(&self) -> &str {
-        &self.view.roster.current().id
+    /// The question this bot has open, for the user to answer on its card or in words.
+    fn question_of(&self, bot: &str) -> Option<&Asking> {
+        self.view.question.as_ref().filter(|asking| asking.bot == bot)
     }
 
-    /// Whether the bot the user talks to has a question open, so their next words are its answer.
-    fn is_asking(&self) -> bool {
-        self.view.question.as_ref().is_some_and(|asking| asking.bot == self.current())
+    fn is_asking(&self, bot: &str) -> bool {
+        self.question_of(bot).is_some()
+    }
+
+    /// What this bot wants the user to say yes to.
+    fn asked_of(&self, bot: &str) -> Option<&Ask> {
+        self.chats.get(bot)?.asked.as_ref()
+    }
+
+    /// What the user's next words to this bot can answer.
+    fn open_ask(&self, bot: &str) -> Option<AskId> {
+        self.question_of(bot).map(|asking| asking.id).or_else(|| self.asked_of(bot).map(|ask| ask.id))
+    }
+
+    fn is_asked(&self, bot: &str) -> bool {
+        self.asked_of(bot).is_some()
+    }
+
+    /// What this device had the last time.
+    fn seat_saved(&self, device: &DeviceId) -> settings::Seat {
+        match device {
+            DeviceId::Home => settings::Seat { bot: Some(self.view.roster.current().id.clone()), likes: self.likes.clone() },
+            DeviceId::Linked(id) => self.seats_saved.get(id).cloned().unwrap_or_default(),
+        }
     }
 
     fn connection(&self) -> Option<T3Connection> {
@@ -731,19 +756,13 @@ impl State {
         Some(self.client.clone()?.into())
     }
 
-    fn draft_of(&mut self, bot: &str) -> Option<&mut Draft> {
-        if bot == self.current() { Some(&mut self.view.draft) } else { self.drafts.get_mut(bot).map(|(draft, _)| draft) }
-    }
-
-    fn all_drafts(&mut self) -> impl Iterator<Item = &mut Draft> {
-        self.drafts.values_mut().map(|(draft, _)| draft).chain([&mut self.view.draft])
-    }
-
     /// Returns the new line's id.
-    fn add_line(&mut self, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
+    fn add_line(&mut self, bot: &str, kind: brain::Kind, text: &str, images: Vec<Picture>) -> u64 {
         let line = self.new_line(kind, text, images);
         let id = line.id;
-        self.view.lines.push(line);
+        if let Some(lines) = self.open_lines(bot) {
+            lines.push(line);
+        }
         id
     }
 
@@ -776,12 +795,16 @@ impl State {
         self.labels.iter().filter(is_off).cloned().collect()
     }
 
-    fn choose_model(&mut self, id: String) {
-        self.view.models = Self::offered(&self.models, &id);
-        self.view.model = id;
+    /// This bot's model, and the ones for the user to choose from.
+    fn models_for(&self, bot: &str) -> (String, Vec<Model>) {
+        let picked = self.chats.get(bot).and_then(|chat| chat.picked.clone());
+        let known = || self.model_for(self.view.roster.get(bot)?).map(|model| model.id());
+        let id = picked.or_else(known).unwrap_or_default();
+        let models = Self::offered(&self.models, &id);
+        (id, models)
     }
 
-    /// The models for the user to choose from. Of the older ones only the one with this id.
+    /// The models without the older ones, unless it's this one.
     fn offered(models: &[BrainModel], id: &str) -> Vec<Model> {
         let shown = models.iter().filter(|model| !model.is_legacy || model.id() == id);
         shown.map(|it| Model { id: it.id(), name: it.name.clone(), provider: it.provider_name.clone() }).collect()
@@ -806,42 +829,32 @@ impl State {
         }
         Some(model)
     }
-
-    /// Has the mouth sound like the current bot from the next sentence on.
-    fn tune(&self) {
-        if let Ok(mouth) = &self.mouth {
-            let bot = self.view.roster.current();
-            mouth.set_voice(&bot.voice);
-            mouth.set_speed(self.view.speed_of(bot));
-        }
-    }
 }
 
-/// Everything behind a `Bot`, on its own thread.
+/// Everything behind a `Home`, on its own thread.
 struct Bots {
     setup: Setup,
-    tell: Box<dyn Fn(Change)>,
-    shown: Arc<Shown>,
-    /// Does something here from another thread. It's weak, so the thread ends along with the last `Bot`.
+    pictures: Arc<Pictures>,
+    /// Does something here from another thread. It's weak, so the thread ends along with the last `Home` and `Seat`.
     later: mpsc::WeakUnboundedSender<Job>,
     changed: Notify,
-    /// Something changed that the other computers should hear about.
-    sync_wanted: Notify,
     state: RefCell<State>,
-    microphone: Microphone,
+    /// In the order they first sat down.
+    seats: RefCell<Vec<Rc<Sitting>>>,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
     shelf: tokio::sync::Mutex<()>,
-    /// The same for changing the hotkey.
-    keys: tokio::sync::Mutex<()>,
+    /// The number of the last turn, or of what a device did last without one. See `turn` in `View`.
+    last_turn: Cell<u64>,
+}
+
+/// Another one each time, so that no turn has the number of one from before. The page is JavaScript, where a number is only
+/// exact below 2^53.
+fn first_turn() -> u64 {
+    getrandom::u64().expect("the system has random numbers") >> 12
 }
 
 fn not_running() -> Error {
     Error::new(format!("T3 Code isn't running on this {COMPUTER}. Open it and try again."))
-}
-
-/// Runs heavy work without holding up anything else.
-async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| resume_unwind(stopped.into_panic()))
 }
 
 impl Bots {
@@ -856,8 +869,17 @@ impl Bots {
         self.state.borrow_mut()
     }
 
-    /// Marks a bot as having this for the user, and catches their eye when it's new and alerts are on.
+    fn next_turn(&self) -> u64 {
+        self.last_turn.set(self.last_turn.get() + 1);
+        self.last_turn.get()
+    }
+
+    /// Marks a bot as having this for the user, unless they're looking at it or talking to it already. Catches their
+    /// eye when it's new and alerts are on.
     fn notice(&self, bot: &str, what: Attention) {
+        if self.seats.borrow().iter().any(|seat| seat.own().is_looking && seat.own().shows(bot)) {
+            return;
+        }
         let (is_new, alerts) = {
             let view = &mut self.change().view;
             (view.notice(bot, what), view.alerts)
@@ -868,49 +890,29 @@ impl Bots {
         // It stays until they open the bot, even across a restart.
         self.save();
         if alerts == Alerts::On {
-            (self.tell)(Change::Alert);
+            self.tell(Change::Alert);
         }
     }
 
-    async fn publish(&self) {
+    async fn publish(self: &Rc<Self>) {
         loop {
             self.changed.notified().await;
-            let view = {
-                let mut state = self.state.borrow_mut();
-                let drafts = state.drafts.values().map(|(draft, _)| draft).chain([&state.view.draft]);
-                let glanced = state.view.glance.iter().flat_map(|glance| &glance.lines).flatten();
-                let unsent = drafts.flat_map(|draft| {
-                    let queued = draft.queued.iter().chain(&draft.pending).map(|message| &message.images);
-                    std::iter::once(&draft.images).chain(queued)
-                });
-                let pictures = state.view.lines.iter().chain(glanced).map(|line| &line.images).chain(unsent);
-                let used: Vec<_> = pictures.flatten().map(|picture| picture.id.as_str()).collect();
-                self.shown.images.lock().unwrap().retain(|id, _| used.contains(&id.as_str()));
-                let mut view = state.view.clone();
-                for id in state.hearing.keys().chain(state.followed.keys()).filter(|id| state.is_followed(id)) {
-                    view.activity.entry(id.clone()).or_insert(Activity::Working);
-                }
-                if state.turn.as_ref().is_some_and(|turn| turn.is_typing && !turn.is_stopped.get()) {
-                    let activity = view.activity.entry(state.current().into()).or_insert(Activity::Typing);
-                    *activity = (*activity).max(Activity::Typing);
-                }
-                if let Some(asked) = &state.asked {
-                    view.activity.insert(asked.speaker().into(), Activity::Waiting);
-                }
-                state.show_reports(&self.setup, &mut view);
-                view.earlier = state.earlier();
-                view.remote_bots =
-                    view.roster.bots().iter().filter(|b| state.ledger.home(&b.id).is_some()).map(|b| b.id.clone()).collect();
-                view
-            };
-            let before = mem::replace(&mut *self.shown.view.lock().unwrap(), view.clone());
-            if view == before {
-                continue;
+            self.forget_pictures();
+            let shown: Vec<_> = self.seats().iter().map(Here::show).collect();
+            if shown.contains(&true) {
+                sleep(FRAME).await;
             }
-            trace::changes(&before, &view);
-            (self.tell)(Change::View(Box::new(view)));
-            sleep(FRAME).await;
         }
+    }
+
+    /// Lets go of the pictures that are in no message or draft any more.
+    fn forget_pictures(&self) {
+        let state = self.now();
+        let mut used: HashSet<_> = state.chats.values().flat_map(Chat::pictures).map(|it| it.id.clone()).collect();
+        for seat in &*self.seats.borrow() {
+            used.extend(seat.change_own().all_drafts().flat_map(|draft| &draft.images).map(|it| it.id.clone()));
+        }
+        self.pictures.images.lock().unwrap().retain(|id, _| used.contains(id));
     }
 
     // MARK: Tasks
@@ -936,61 +938,29 @@ impl Bots {
         }
     }
 
-    /// Has the bot do this until it's done or the user cuts in.
-    fn start_turn(self: &Rc<Self>, work: impl AsyncFnOnce(&Rc<Self>) -> Result<()> + 'static) {
-        let this = self.clone();
-        let task = self.spawn(async move {
-            if let Err(error) = work(&this).await {
-                this.fail(error);
-            }
-        });
-        self.change().turn = Some(Turn { following: None, steer: None, is_typing: false, task, is_stopped: Rc::default() });
-    }
-
-    fn stop_turn(&self) {
+    fn stop_turn(&self, bot: &str) {
         #[cfg(feature = "direct")]
-        self.dropped_notion();
-        if let Some(turn) = &self.now().turn {
-            turn.is_stopped.set(true);
-            turn.task.abort();
+        self.dropped_notion(bot);
+        if let Some(turn) = self.now().chats.get(bot).and_then(|chat| chat.turn.as_ref()) {
+            turn.stop();
         }
     }
 
     /// Something panicked, so what's left can't be trusted. Say so, and let them start over.
-    fn break_down(&self) {
-        self.stop_turn();
-        self.leave_call();
-        self.set_asked(None);
-        let state = &mut *self.change();
-        if let Ok(mouth) = &state.mouth {
-            mouth.stop();
+    fn break_down(self: &Rc<Self>) {
+        let bots: Vec<_> = self.now().chats.keys().cloned().collect();
+        self.seats().iter().for_each(Here::break_off);
+        for bot in &bots {
+            self.set_asked(bot, None);
+            self.stop_work(bot);
+            self.change().chat(bot).brain = None;
         }
-        state.brain = None;
-        state.holds.clear();
-        state.delivering.clear();
-        state.view.can_steer = false;
-        for draft in state.all_drafts() {
-            (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);
-            draft.pause_queue();
+        {
+            let state = &mut *self.change();
+            state.holds.clear();
+            state.delivering.clear();
         }
-        (state.view.is_hands_free, state.view.is_muted, state.view.glance) = (false, false, None);
-        state.view.phase = Phase::Broken("Something went wrong inside GucciBot. Try again to start over.".into());
-    }
-
-    fn fail(self: &Rc<Self>, error: Error) {
-        let current = self.now().current().to_string();
-        let error = self.explain(&current, error);
-        self.change().view.problem = Some(error.to_string());
-        if self.now().view.is_hands_free {
-            match &error {
-                Error::Unreachable(words) | Error::Closed(words) => self.say_aloud(words),
-                _ => self.say_aloud("Sorry, something went wrong."),
-            }
-        }
-        // Stay out of hands-free, or a lasting fault would repeat itself out loud.
-        self.change().view.phase = Phase::Thinking;
-        self.set_hands_free(false);
-        self.settle();
+        self.starts(Start::Broken("Something went wrong inside GucciBot. Try again to start over.".into()));
     }
 
     // MARK: Starting
@@ -998,11 +968,11 @@ impl Bots {
     fn load(self: &Rc<Self>) {
         #[cfg(feature = "direct")]
         self.stop_signing_in();
-        self.change().view.phase = Phase::Loading("Starting up…".into());
+        self.starts(Start::Loading("Starting up…".into()));
         let this = self.clone();
         self.spawn(async move {
             if let Err(error) = this.wake_up().await {
-                this.change().view.phase = Phase::Broken(error.to_string());
+                this.starts(Start::Broken(error.to_string()));
             }
         });
     }
@@ -1039,117 +1009,52 @@ impl Bots {
             found?;
             BrainModel::available(&self.setup.t3_home.join("caches"))
         };
-        let (current, model) = {
+        // The rest is of no use while this one can't be talked to.
+        let open = self.first_open();
+        let first = {
             let state = &mut *self.change();
             (state.models, state.brains) = (models, HashMap::new());
             state.holds.retain(|_, hold| *hold == news::Hold::Telling);
-            let current = state.view.roster.current().clone();
-            let Some(model) = state.model_for(&current).map(|model| model.id()) else {
-                return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
-            };
-            (current, model)
-        };
-        {
-            let state = &mut *self.change();
-            state.choose_model(model);
             state.view.voices = voices::all().map(String::from).collect();
             state.view.voices.sort();
-        }
-        self.load_voice().await;
-        self.load_ears().await;
-        self.change().view.phase = Phase::Loading("Waking up the brain…".into());
-        // Whose home is where comes from the ledger, so it has to be up to date first.
-        self.observe();
-        let brain = self.brain_of(&current)?;
-        #[cfg(feature = "direct")]
-        self.catch_up(&current.id).await;
-        // A bot whose home can't be reached now stays, and the user can talk to the others meanwhile.
-        let away = match self.wake(&current.id, &brain).await {
-            Err(error @ (Error::Unreachable(_) | Error::Closed(_))) => Some(self.explain(&current.id, error)),
-            woken => woken.map(|()| None)?,
+            let first = state.view.roster.get(&open).unwrap_or(state.view.roster.current()).clone();
+            if state.model_for(&first).is_none() {
+                return Err(Error::new("I can't find a provider that's ready in T3 Code. Set one up there, then try again."));
+            }
+            first
         };
+        self.seats().iter().for_each(Here::prepare);
+        self.starts(Start::Loading("Waking up the brain…".into()));
+        let brain = self.brain_of(&first)?;
+        #[cfg(feature = "direct")]
+        self.catch_up(&first.id).await;
+        self.wake(&first.id, &brain).await?;
         // It's gone by now if the approval ran out.
         let connection = self.now().connection();
         if let Some(connection) = connection {
             self.watch(connection);
         }
-        // Before `get_ready`, whose message to wake the bot would start a turn of its own.
-        let (lines, turn) = tokio::join!(self.history(&current.id, &brain), brain.running());
-        {
-            let state = &mut *self.change();
+        let is_open = self.is_open(&first.id);
+        // Before `rouse`, whose message to wake the bot would start a turn of its own.
+        let (lines, turn) = tokio::join!(self.history(&first.id, &brain), brain.running());
+        if is_open {
             if let Some(lines) = lines {
-                state.view.show_lines(&current.id, lines);
+                self.show_lines(&first.id, lines);
             }
-            state.brain = Some(brain.clone());
-            let missing = [state.mouth.as_ref().err(), state.ears.as_ref().err().filter(|_| state.view.has_microphone)];
-            let missing: Vec<_> = missing.into_iter().flatten().map(Error::to_string).collect();
-            if !missing.is_empty() {
-                state.view.problem = Some(format!("{} You can still type to me.", missing.join(" ")));
-            }
-            if let Some(away) = away {
-                state.view.problem = Some(away.to_string());
-            }
+            self.change().chat(&first.id).brain = Some(brain.clone());
         }
-        self.start_hotkey().await;
-        self.keep_ready();
-        self.change().view.phase = Phase::Ready;
+        self.starts(Start::Done);
         if let Some(turn) = turn {
-            self.follow(&current.id, &brain, turn);
+            self.follow(&first.id, &brain, turn);
         }
-        self.get_ready();
+        self.look_around();
+        self.rouse(&first.id);
+        self.seats().iter().for_each(Here::open);
         self.shelve_all();
         self.watch_threads(brain);
-        self.keep_in_sync();
         // There may be news from before a restart.
         self.speak_up_when_quiet();
         Ok(())
-    }
-
-    async fn load_voice(&self) {
-        if self.now().mouth.is_ok() {
-            return;
-        }
-        self.change().view.phase = Phase::Loading("Getting the voice ready…".into());
-        let (load, models) = (self.setup.senses.load_voice.clone(), self.setup.models());
-        let voice = elsewhere(move || load(&models)).await.map_err(Error::new);
-        let state = &mut *self.change();
-        let chosen = &state.view.roster.current().voice;
-        let senses = &self.setup.senses;
-        let stream = senses.elevenlabs.clone().map(crate::voice::elevenlabs::Stream::new);
-        state.mouth = voice.map(|voice| Rc::new(Mouth::new(voice, senses.line.clone(), chosen, stream)));
-        state.tune();
-    }
-
-    async fn load_ears(&self) {
-        let may_listen = (self.setup.senses.may_listen)().await;
-        self.change().view.has_microphone = may_listen;
-        if !may_listen {
-            self.change().ears = Err(Error::new(NO_MICROPHONE));
-        }
-        if !may_listen || self.now().ears.is_ok() {
-            return;
-        }
-        self.change().view.phase = Phase::Loading("Getting speech recognition ready…".into());
-        let (load, models, later) = (self.setup.senses.load_ears.clone(), self.setup.models(), self.later.clone());
-        let progress = move |Progress { part, bytes }| {
-            let show = move |bots: &Rc<Bots>| {
-                // One that comes late must not bring this back.
-                if part < 1.0 && bots.now().ears.is_err() && matches!(bots.now().view.phase, Phase::Loading(_)) {
-                    let percent = (part * 100.0) as u32;
-                    // Short enough for one line in the smallest window, with the size kept together.
-                    let what = match bytes {
-                        Some(it) => format!("Getting speech recognition… {percent}% of {}\u{a0}MB", (it as f64 / 1e6).round()),
-                        None => format!("Getting speech recognition ready… {percent}%"),
-                    };
-                    bots.change().view.phase = Phase::Loading(what);
-                }
-            };
-            if let Some(later) = later.upgrade() {
-                _ = later.send(Box::new(show));
-            }
-        };
-        let ears = elsewhere(move || load(&models, &progress)).await.map_err(Error::new);
-        self.change().ears = ears;
     }
 
     fn display(&self, history: Vec<brain::Line>) -> Vec<Line> {
@@ -1174,14 +1079,14 @@ impl Bots {
 
     /// The picture the page has of this image already.
     fn known(&self, image: &ChatImage) -> Option<Picture> {
-        let images = self.shown.images.lock().unwrap();
+        let images = self.pictures.images.lock().unwrap();
         images.iter().find(|(_, shown)| *shown == image).map(|(id, _)| Picture { id: id.clone(), name: image.name.clone() })
     }
 
     /// Lets the page show this picture for as long as a message or draft has it.
     fn keep(&self, image: ChatImage) -> Picture {
         let picture = Picture { id: Uuid::new_v4().to_string(), name: image.name.clone() };
-        self.shown.images.lock().unwrap().insert(picture.id.clone(), image);
+        self.pictures.images.lock().unwrap().insert(picture.id.clone(), image);
         picture
     }
 
@@ -1192,35 +1097,45 @@ impl Bots {
     }
 
     fn try_save(&self) -> std::io::Result<()> {
-        self.observe();
         let settings = {
             let state = self.now();
             #[cfg(feature = "direct")]
-            let (roster, direct) = state.saved();
+            let (mut roster, direct) = state.saved();
             #[cfg(not(feature = "direct"))]
-            let roster = state.view.roster.clone();
+            let mut roster = state.view.roster.clone();
+            let (mut likes, mut seats) = (state.likes.clone(), state.seats_saved.clone());
+            for seat in &*self.seats.borrow() {
+                let own = seat.own();
+                match &seat.id {
+                    DeviceId::Home => {
+                        roster.choose(&own.current);
+                        likes = own.likes.clone();
+                    }
+                    DeviceId::Linked(id) => {
+                        seats.insert(id.clone(), settings::Seat { bot: Some(own.current.clone()), likes: own.likes.clone() });
+                    }
+                }
+            }
             Settings {
                 bots: Some(roster),
                 skills: Some(state.skills.clone()),
-                pause: Some(state.view.pause),
+                pause: Some(likes.pause),
                 speed: Some(state.view.speed),
-                speaks_up: Some(state.view.speaks_up),
-                shows_in_tray: Some(state.view.shows_in_tray),
-                theme: Some(state.view.theme),
-                app_icon: Some(state.view.app_icon),
-                keeps_ready: Some(state.view.keeps_ready),
+                speaks_up: Some(likes.speaks_up),
+                shows_in_tray: Some(likes.shows_in_tray),
+                theme: Some(likes.theme),
+                app_icon: Some(likes.app_icon),
+                keeps_ready: Some(likes.keeps_ready),
                 alerts: Some(state.view.alerts),
                 attention: Some(state.view.attention.clone()),
-                shortcut: Some(state.shortcut.clone()),
+                shortcut: Some(likes.shortcut),
                 watches: state.watches.clone(),
                 news: Some(state.news.waiting().to_vec()),
                 question: state.view.question.clone(),
                 replies: Some(state.view.replies.clone()),
                 labels: Some(state.labels.clone()),
                 group: state.group.clone(),
-                sync: Some(state.ledger.clone()),
-                environments: Some(state.environments.clone()),
-                connect_url: state.connect_url.clone(),
+                lives_on: Some(state.view.lives_on.clone()),
                 #[cfg(feature = "direct")]
                 direct: Some(direct),
                 #[cfg(feature = "direct")]
@@ -1229,6 +1144,7 @@ impl Bots {
                 gmail: Some(state.mailboxes.gmail.saved()),
                 #[cfg(feature = "direct")]
                 outlook: Some(state.mailboxes.outlook.saved()),
+                seats: Some(seats),
                 rest: state.others_settings.clone(),
             }
         };
@@ -1239,29 +1155,6 @@ impl Bots {
     }
 
     // MARK: Connection
-
-    /// Asks the user, in the browser, to let GucciBot talk to T3 Code directly.
-    fn connect(self: &Rc<Self>) {
-        if self.now().view.is_connecting {
-            return;
-        }
-        if self.now().brain.is_none() {
-            self.change().view.connection_problem = Some("GucciBot isn't ready yet. Try again once it has started.".into());
-            return;
-        }
-        let this = self.clone();
-        let task = self.spawn(async move {
-            let result = this.sign_in().await;
-            let state = &mut *this.change();
-            (state.connecting, state.view.is_connecting) = (None, false);
-            if let Err(error) = result {
-                state.view.connection_problem = Some(error.to_string());
-            }
-        });
-        let state = &mut *self.change();
-        state.connecting = Some(task);
-        (state.view.is_connecting, state.view.connection_problem) = (true, None);
-    }
 
     /// The user gave up on the browser.
     fn cancel_connect(&self) {
@@ -1287,33 +1180,19 @@ impl Bots {
             loop {
                 sleep(this.setup.second * 5).await;
                 let is_done = this.now().connection().is_some() || T3Credential::load(&this.setup.sign_in()).is_none();
-                if is_done || !this.now().view.is_connecting && this.now().brain.is_some() && this.connect_with_saved() {
+                if is_done || !this.now().view.is_connecting && this.now().is_up() && this.connect_with_saved() {
                     return;
                 }
             }
         });
     }
 
-    async fn sign_in(self: &Rc<Self>) -> Result<()> {
-        if self.now().connection().is_none() && self.connect_with_saved() {
-            return Ok(());
-        }
-        let server = sign_in::local_server(&self.setup.t3_home).ok_or_else(not_running)?;
-        let credential = sign_in::run(&server, |page| (self.tell)(Change::Open(page.to_string()))).await?;
-        credential.save(&self.setup.sign_in())?;
-        let connection = (self.setup.connect)(&self.setup, &credential).ok_or_else(not_running)?;
-        self.begin(connection);
-        self.change().view.problem = None;
-        (self.tell)(Change::Front);
-        Ok(())
-    }
-
     fn begin(self: &Rc<Self>, connection: T3Connection) {
         self.use_connection(Some(connection.clone()));
         self.watch(connection);
         self.shelve_all();
-        self.sync_wanted.notify_one();
-        self.get_ready();
+        self.look_around();
+        self.seats().iter().for_each(|here| self.rouse(&here.current()));
     }
 
     fn watch(&self, connection: T3Connection) {
@@ -1369,38 +1248,44 @@ impl Bots {
         }
     }
 
-    /// Uses the time before the user's next words to wake the brain and look at every machine.
-    fn get_ready(self: &Rc<Self>) {
-        let (overview, brain) = (self.now().overview.clone(), self.now().brain.clone());
-        if let Some(overview) = overview {
-            let this = self.clone();
-            self.spawn(async move {
-                overview.refresh();
-                // What's known first, then what this look found.
-                this.show_contacts(&overview);
-                overview.report(Duration::from_secs(6)).await;
-                this.show_contacts(&overview);
-                let unlabelled = this.now().unlabelled(&overview);
-                this.label(unlabelled);
-            });
-        }
-        if !self.now().is_direct()
-            && let Some(brain) = brain
-        {
-            self.spawn(async move { brain.wake_if_asleep().await });
-        }
+    /// Uses the time before the user's next words to look at every machine.
+    fn look_around(self: &Rc<Self>) {
+        let Some(overview) = self.now().overview.clone() else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            overview.refresh();
+            // What's known first, then what this look found.
+            this.show_contacts(&overview);
+            overview.report(Duration::from_secs(6)).await;
+            this.show_contacts(&overview);
+            let unlabelled = this.now().unlabelled(&overview);
+            this.label(unlabelled);
+        });
     }
 
     /// Shows the threads as far as the overview knows them.
     fn show_contacts(&self, overview: &Overview) {
         let contacts = self.now().contacts(overview);
+        // Pick up a new nickname.
+        self.change_all(|own| {
+            let thread = own.contact.as_ref().map(|contact| &contact.thread);
+            if let Some(now) = contacts.iter().find(|it| Some(&it.thread) == thread) {
+                own.contact = Some(now.clone());
+            }
+        });
         let view = &mut self.change().view;
         view.contacts = contacts;
         view.local_projects = overview.local_project_names();
-        // Pick up a new nickname.
-        let thread = view.contact.as_ref().map(|contact| &contact.thread);
-        if let Some(now) = view.contacts.iter().find(|it| Some(&it.thread) == thread) {
-            view.contact = Some(now.clone());
+    }
+
+    /// Wakes the brain of a bot whose chat is open.
+    fn rouse(self: &Rc<Self>, bot: &str) {
+        let brain = {
+            let state = self.now();
+            state.brain(bot).cloned().filter(|_| !state.is_direct())
+        };
+        if let Some(brain) = brain {
+            self.spawn(async move { brain.wake_if_asleep().await });
         }
     }
 
@@ -1419,73 +1304,232 @@ impl Bots {
                 }
                 thread => thread?,
             };
-            // The bot may have moved to its home computer's thread meanwhile, and this is the brain from before.
+            // The bot may have started over with another brain meanwhile.
             if this.now().brains.get(&id).is_some_and(|known| known.is_same(&brain)) {
                 this.edit(&id, |bot| {
                     (bot.thread, bot.taught, bot.told_rules) = (Some(thread), brain.taught(), brain.told_rules());
                 });
                 this.shelve(&id);
-                return Ok(());
-            }
-            // It started here just as the bot moved to its home computer, so it's a second conversation.
-            let has_moved = this.now().view.roster.get(&id).is_some_and(|bot| bot.home.is_some());
-            let connection = this.now().connection();
-            if let Some(connection) = connection.filter(|_| has_moved && !brain.is_elsewhere()) {
-                _ = connection.organize(&thread, "archive").await;
             }
             Ok(())
         })
         .await
     }
+}
+
+impl Here {
+    /// Has the bot do this for this device, until it's done or the user cuts in. A bot does one thing at a time, so whatever
+    /// it was at ends here.
+    fn start_turn(&self, bot: &str, what: Work, work: impl AsyncFnOnce(&Self) -> Result<()> + 'static) {
+        if self.now().work_of(bot).is_some() {
+            self.stop_work(bot);
+            self.told(bot, false);
+        }
+        self.works(bot, what);
+        let (this, id) = (self.clone(), bot.to_string());
+        let task = self.spawn(async move {
+            if let Err(error) = work(&this).await {
+                this.fail_turn(&id, error);
+            }
+        });
+        self.change().chat(bot).turn = Some(Turn::new(self.next_turn(), self.seat.clone(), task));
+    }
+
+    /// Lets the user record or listen to something, without the bot.
+    fn start_doing(&self, work: impl AsyncFnOnce(&Self) -> Result<()> + 'static) {
+        let this = self.clone();
+        let task = self.spawn(async move {
+            if let Err(error) = work(&this).await {
+                this.fail(error);
+            }
+        });
+        let own = &mut *self.change_own();
+        (own.task, own.turn) = (Some(task), self.next_turn());
+    }
+
+    fn stop_doing(&self) {
+        if let Some(task) = &self.own().task {
+            task.abort();
+        }
+        self.drop_recording();
+    }
+
+    /// Everything stops at once, for after a panic.
+    fn break_off(&self) {
+        self.stop_doing();
+        self.leave_call();
+        self.stop_talking();
+        let own = &mut *self.change_own();
+        if let Some(preparing) = own.preparing.take() {
+            preparing.abort();
+        }
+        for draft in own.all_drafts() {
+            (draft.is_sending, draft.importing, draft.dictation) = (false, 0, None);
+        }
+        (own.is_hands_free, own.is_muted, own.glance, own.doing) = (false, false, None, None);
+    }
+
+    /// A bot's turn broke off.
+    fn fail_turn(&self, bot: &str, error: Error) {
+        self.change().chat(bot).work = None;
+        self.others_at(bot).iter().for_each(|here| here.problem(error.to_string()));
+        if self.own().current == bot {
+            self.fail(error);
+        }
+        self.others_at(bot).iter().filter(|here| here.is_quiet()).for_each(Here::settle);
+    }
+
+    fn fail(&self, error: Error) {
+        self.problem(error.to_string());
+        if self.own().is_hands_free {
+            self.say_aloud("Sorry, something went wrong.");
+        }
+        // Stay out of hands-free, or a lasting fault would repeat itself out loud.
+        self.does(Doing::MakingOut);
+        self.set_hands_free(false);
+        self.settle();
+    }
+
+    // MARK: Getting ready
+
+    /// Gets this device's voice, ears and hotkey ready. That's quick when it has them already.
+    fn prepare(&self) {
+        if self.own().preparing.as_ref().is_none_or(AbortHandle::is_finished) {
+            self.order(Order::GetReady);
+        }
+    }
+
+    /// The device has the voice and ears that it can get, and these are the reasons why something is missing.
+    fn is_prepared(&self, missing: &[String]) {
+        if !missing.is_empty() {
+            self.problem(format!("{} You can still type to me.", missing.join(" ")));
+        }
+        let this = self.clone();
+        let task = self.spawn(async move {
+            this.start_hotkey().await;
+            this.keep_ready();
+            this.change_own().doing.take_if(|doing| matches!(doing, Doing::Loading(_)));
+            if this.is_quiet() {
+                this.settle();
+            }
+        });
+        self.change_own().preparing = Some(task);
+    }
+
+    /// Uses the time before the user's next words to wake the brain and look at every machine.
+    fn get_ready(&self) {
+        self.look_around();
+        self.rouse(&self.current());
+    }
+
+    // MARK: Connection
+
+    /// Asks the user, in the browser, to let GucciBot talk to T3 Code directly.
+    fn connect(&self) {
+        if self.now().view.is_connecting {
+            return;
+        }
+        if !self.now().is_up() {
+            self.change().view.connection_problem = Some("GucciBot isn't ready yet. Try again once it has started.".into());
+            return;
+        }
+        let this = self.clone();
+        let task = self.spawn(async move {
+            let result = this.sign_in().await;
+            let state = &mut *this.change();
+            (state.connecting, state.view.is_connecting) = (None, false);
+            if let Err(error) = result {
+                state.view.connection_problem = Some(error.to_string());
+            }
+        });
+        let state = &mut *self.change();
+        state.connecting = Some(task);
+        (state.view.is_connecting, state.view.connection_problem) = (true, None);
+    }
+
+    async fn sign_in(&self) -> Result<()> {
+        if self.now().connection().is_none() && self.connect_with_saved() {
+            return Ok(());
+        }
+        let server = sign_in::local_server(&self.setup.t3_home).ok_or_else(not_running)?;
+        let credential = sign_in::run(&server, |page| self.tell(Change::Open(page.to_string()))).await?;
+        credential.save(&self.setup.sign_in())?;
+        let connection = (self.setup.connect)(&self.setup, &credential).ok_or_else(not_running)?;
+        self.begin(connection);
+        self.change_own().problem = None;
+        self.tell(Change::Front);
+        Ok(())
+    }
 
     // MARK: Acting
 
-    fn act(self: &Rc<Self>, act: Act) {
+    /// The bot this device's user talks to.
+    fn bot(&self) -> Profile {
+        let state = self.now();
+        state.view.roster.get(&self.own().current).unwrap_or(state.view.roster.current()).clone()
+    }
+
+    /// Has the voice sound like that bot from the next sentence on.
+    fn tune(&self) {
+        let bot = self.bot();
+        let speed = self.now().view.speed_of(&bot);
+        let own = &mut *self.seat.change_own();
+        (own.voice, own.speed) = (bot.voice, speed);
+    }
+
+    /// Puts what the user typed in the draft for this bot.
+    fn write(&self, bot: &str, text: String) {
+        if self.own().draft.text.is_empty() {
+            self.get_ready();
+        }
+        if bot == self.current() {
+            self.note_typed(&text);
+        }
+        if let Some(draft) = self.seat.change_own().draft_of(bot) {
+            draft.text = text;
+        }
+    }
+
+    fn act(&self, act: Act) {
         trace::act(&act);
-        let current = self.now().current().to_string();
+        let current = self.current();
         match act {
-            Act::Type { bot, text } => {
-                if self.now().view.draft.text.is_empty() {
-                    self.get_ready();
-                }
-                // Windows that open later still get it, but nobody hears of it.
-                if bot == current {
-                    self.shown.view.lock().unwrap().draft.text = text.clone();
-                }
-                if let Some(draft) = self.state.borrow_mut().draft_of(&bot) {
-                    draft.text = text;
-                }
-            }
+            Act::Type { bot, text } => self.write(&bot, text),
             Act::ReplyToProvider { bot, request, picked } => {
                 if bot == current {
-                    self.reply_to_provider(&request, picked);
+                    self.reply_to_provider(&bot, &request, picked);
                 }
             }
-            Act::Submit { bot } => {
-                if bot == current {
-                    self.submit(false);
-                }
-            }
-            Act::Steer { bot, id } => {
-                if bot == current {
-                    match id {
-                        Some(id) => self.steer(&id),
-                        None => self.submit(true),
+            Act::Submit { bot, text, revision, turn, asked } => {
+                let is_same = |draft: &mut Draft| draft.revision == revision;
+                if self.seat.change_own().draft_of(&bot).is_some_and(is_same) {
+                    self.write(&bot, text);
+                    if bot == current {
+                        self.submit(self.goes_on(turn), asked);
                     }
+                }
+            }
+            Act::Steer { bot, id, turn } => {
+                if bot == current && self.goes_on(turn) {
+                    self.steer(&id);
                 }
             }
             Act::EditQueued { id } => self.edit_queued(&id),
             Act::RemoveQueued { id } => {
-                self.change().view.draft.remove_queued(&id);
+                self.change().chat(&current).queue.remove(&id);
             }
             Act::ResumeQueue { bot } => {
                 if bot == current {
                     self.resume_queue();
                 }
             }
-            Act::RemoveImage { id } => self.change().view.draft.images.retain(|image| image.id != id),
-            Act::DismissDraftProblem => self.change().view.draft.problem = None,
-            Act::Stop => self.stop(),
+            Act::RemoveImage { id } => self.change_own().draft.images.retain(|image| image.id != id),
+            Act::DismissDraftProblem => self.change_own().draft.problem = None,
+            Act::Stop { bot, turn } => {
+                if bot == current && self.goes_on(turn) {
+                    self.stop();
+                }
+            }
             Act::Talk => self.talk(),
             Act::SendRecording => self.send_recording(),
             Act::CancelRecording => self.cancel_recording(),
@@ -1501,24 +1545,28 @@ impl Bots {
             Act::PutThrough { id } => self.switch_to(&id),
             Act::Make { name, job, voice, appearance } => {
                 let voice = Some(voice.as_str()).filter(|voice| !voice.is_empty());
-                match self.make(&name, &job, voice, appearance) {
+                match self.make(&current, &name, &job, voice, appearance) {
                     Some(id) => self.open_chat(&id),
                     None => self.say_taken(&name),
                 }
             }
             Act::ExportBundle { id } => self.copy_bundle(&id),
             Act::Delete { id } => self.delete(&id),
-            Act::Rename { id, name } => self.rename(&id, &name),
+            Act::Rename { id, name } => {
+                if !self.rename(&id, &name) {
+                    self.say_taken(&tidy(&name));
+                }
+            }
             Act::SetTag { id, tag } => self.edit(&id, |bot| bot.tag = tag),
             Act::ChangeJob { id, job } => self.change_job(&id, &job),
             // The user's own changes, so nobody has to say yes to them.
             Act::LaunchAtLogin { enabled } => {
-                if let Some(login) = &self.setup.launch_at_login {
+                if let Some(login) = &self.device().senses.launch_at_login {
                     let result = (login.set)(enabled);
-                    let view = &mut self.change().view;
-                    view.launch_at_login = (login.is_on)();
+                    let own = &mut *self.change_own();
+                    own.launch_at_login = (login.is_on)();
                     if let Err(error) = result {
-                        view.problem = Some(error);
+                        own.problem = Some(error);
                     }
                 }
             }
@@ -1566,7 +1614,7 @@ impl Bots {
                 }
             }
             Act::CopyRules { id, rules, to } => self.copy_rules(&id, &rules, &to),
-            Act::AnswerProposal { yes } => self.answer_proposal(yes),
+            Act::AnswerProposal { id, yes } => self.answer_proposal(id, yes),
             Act::TeamUp { bots, with } => self.regroup(|roster| bots.iter().for_each(|bot| roster.team_up(bot, &with))),
             Act::Place { bots, group, before } => self.regroup(|roster| roster.place(&bots, group.as_deref(), before.as_deref())),
             Act::MakeGroup { bot } => self.regroup(|roster| roster.make_group(bot.as_deref())),
@@ -1599,26 +1647,27 @@ impl Bots {
             Act::PauseHotkey => self.pause_hotkey(),
             Act::ChooseShortcut { keys } => self.choose_shortcut(keys),
             Act::ChoosePause { pause } => {
-                self.change().view.pause = pause;
+                self.change_own().likes.pause = pause;
                 self.save();
             }
             Act::ChooseSpeed { speed } => {
                 self.change().view.speed = speed;
                 self.save();
                 // A bot with a speed of its own sounds no different.
-                let is_own = self.now().view.roster.current().speed.is_some();
-                if is_own { self.now().tune() } else { self.try_out_speed() }
+                self.seats().iter().filter(|here| !self.is(&here.seat)).for_each(Here::tune);
+                if self.bot().speed.is_some() { self.tune() } else { self.try_out_speed() }
             }
             Act::ChooseBotSpeed { speed } => {
                 self.edit(&current, |bot| bot.speed = speed);
+                self.others_at(&current).iter().for_each(Here::tune);
                 self.try_out_speed();
             }
             Act::ChooseTheme { theme } => {
-                self.change().view.theme = theme;
+                self.change_own().likes.theme = theme;
                 self.save();
             }
             Act::ChooseAppIcon { icon } => {
-                self.change().view.app_icon = icon;
+                self.change_own().likes.app_icon = icon;
                 self.save();
             }
             Act::ChooseAlerts { alerts } => {
@@ -1626,35 +1675,33 @@ impl Bots {
                 self.save();
             }
             Act::Look { on } => {
-                if self.change().view.look(on) {
+                self.change_own().is_looking = on;
+                let shown = self.own().shown().to_string();
+                if on && self.change().view.read(&shown) {
                     self.save();
                 }
             }
             Act::SpeakUp { on } => {
-                self.change().view.speaks_up = on;
+                self.change_own().likes.speaks_up = on;
                 self.save();
             }
             Act::ShowInTray { on } => {
-                self.change().view.shows_in_tray = on;
+                self.change_own().likes.shows_in_tray = on;
                 self.save();
             }
             Act::KeepReady { on } => {
-                self.change().view.keeps_ready = on;
-                self.keep_ready();
+                self.change_own().likes.keeps_ready = on;
                 self.save();
+                self.keep_ready();
             }
             Act::Connect => self.connect(),
             Act::CancelConnect => self.cancel_connect(),
             Act::DisconnectT3 => self.disconnect_t3(),
-            Act::RetryEnvironment { id } => self.retry_environment(&id),
-            Act::UnlinkEnvironment { id } => self.unlink_environment(&id),
-            Act::SetBotHome { bot, environment } => self.set_bot_home(&bot, environment),
-            Act::SetConnectUrl { url } => self.set_connect_url(url),
             #[cfg(feature = "direct")]
             Act::RunWith { runner } => self.run_with(runner),
             #[cfg(feature = "direct")]
             Act::CheckAgents => {
-                let is_choosing = self.now().view.phase == Phase::Choosing;
+                let is_choosing = self.phase() == Phase::Choosing;
                 if is_choosing { self.offer_providers() } else { self.act(Act::TryAgain) }
             }
             #[cfg(feature = "direct")]
@@ -1709,9 +1756,9 @@ impl Bots {
                 self.change_chat(&bot, &thread, if archived { archive::Change::DeleteArchive } else { archive::Change::Delete });
             }
             Act::AutoChats { bot, on } => self.auto_chats(&bot, on),
-            Act::DismissProblem => self.change().view.problem = None,
+            Act::DismissProblem => self.change_own().problem = None,
             Act::TryAgain => {
-                if matches!(self.now().view.phase, Phase::Broken(_)) {
+                if matches!(self.phase(), Phase::Broken(_)) {
                     self.load();
                 }
             }
@@ -1720,77 +1767,72 @@ impl Bots {
 
     /// Sends what the user says next to this thread, or back to the bot without one.
     fn talk_to(&self, thread: Option<ThreadRef>) {
-        let state = &mut *self.change();
-        state.last_passed_on = Timestamp::now();
-        let view = &mut state.view;
-        view.contact = view.contacts.iter().chain(&view.contact).find(|it| Some(&it.thread) == thread.as_ref()).cloned();
+        let (state, own) = (self.now(), &mut *self.change_own());
+        own.last_passed_on = Timestamp::now();
+        let mut known = state.view.contacts.iter().chain(&own.contact);
+        own.contact = known.find(|it| Some(&it.thread) == thread.as_ref()).cloned();
     }
 
-    fn choose_voice(self: &Rc<Self>, name: String) {
-        let bot = self.now().view.roster.current().clone();
+    fn choose_voice(&self, name: String) {
+        let bot = self.bot();
         if name == bot.voice || !self.now().view.voices.contains(&name) {
             return;
         }
         self.edit(&bot.id, |bot| bot.voice = name.clone());
-        let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() || !self.now().view.is_open() {
-            return self.now().tune();
-        }
-        self.interrupt();
-        self.change().view.phase = Phase::Speaking;
-        self.start_turn(async move |this| {
-            this.now().tune();
-            mouth.preview_local(&name);
-            mouth.finish().await;
-            this.settle();
-            Ok(())
-        });
+        self.others_at(&bot.id).iter().for_each(Here::tune);
+        self.try_out(Manner::Name);
     }
 
     /// Lets the user hear the current bot at its new speed, in the voice it really speaks with.
-    fn try_out_speed(self: &Rc<Self>) {
-        let Ok(mouth) = self.now().mouth.clone() else { return };
-        if self.now().brain.is_none() || !self.now().view.is_open() {
-            return self.now().tune();
+    fn try_out_speed(&self) {
+        self.try_out(Manner::Sample);
+    }
+
+    /// Says something as the current bot sounds from now on.
+    fn try_out(&self, manner: Manner) {
+        if self.own().mouth.is_err() {
+            return;
+        }
+        if !self.phase().is_open() {
+            return self.tune();
         }
         self.interrupt();
-        self.change().view.phase = Phase::Speaking;
-        self.start_turn(async move |this| {
-            this.now().tune();
-            if !mouth.preview_elevenlabs() {
-                mouth.preview_local(&this.now().view.roster.current().voice);
-            }
-            mouth.finish().await;
+        self.does(Doing::Speaking);
+        self.start_doing(async move |this| {
+            this.tune();
+            this.say_as(manner, "");
+            this.finish_talking().await;
             this.settle();
             Ok(())
         });
     }
 
-    fn preview_voice(self: &Rc<Self>) {
-        if self.now().view.phase != Phase::Ready || self.now().asked.is_some() {
+    fn preview_voice(&self) {
+        if self.phase() != Phase::Ready || self.now().is_asked(&self.current()) {
             return;
         }
-        let Ok(mouth) = self.now().mouth.clone() else {
-            self.change().view.problem = Some("The voice isn’t ready. Try restarting GucciBot.".into());
-            return;
-        };
-        if !mouth.preview_elevenlabs() {
+        if self.own().mouth.is_err() {
+            return self.problem("The voice isn’t ready. Try restarting GucciBot.");
+        }
+        if !self.seat.speech().has_sample() {
             return;
         }
-        self.change().view.phase = Phase::Speaking;
-        self.start_turn(async move |this| {
-            mouth.finish().await;
+        self.say_as(Manner::Sample, "");
+        self.does(Doing::Speaking);
+        self.start_doing(async move |this| {
+            this.finish_talking().await;
             this.settle();
             Ok(())
         });
     }
 
-    fn choose_model(self: &Rc<Self>, id: String) {
+    fn choose_model(&self, id: String) {
+        let bot = self.bot();
         let found = {
             let state = self.now();
-            let current = state.view.roster.current().clone();
-            let mut model = state.models.iter().find(|model| model.id() == id && id != state.view.model).cloned();
-            if let (Some(model), Some(level)) = (&mut model, current.reasoning.as_deref()) {
+            let (now, _) = state.models_for(&bot.id);
+            let mut model = state.models.iter().find(|model| model.id() == id && id != now).cloned();
+            if let (Some(model), Some(level)) = (&mut model, bot.reasoning.as_deref()) {
                 let key = match model.provider.as_str() {
                     "codex" => Some("reasoningEffort"),
                     "claudeAgent" => Some("effort"),
@@ -1801,56 +1843,38 @@ impl Bots {
                     model.fast_option = Some(format!("{key}={level}"));
                 }
             }
-            model.zip(state.brain.clone())
+            model.zip(state.brain(&bot.id).cloned())
         };
         let Some((model, brain)) = found else { return };
-        let current = self.now().current().to_string();
-        if let Some(home) = self.away(&current) {
-            let name = self.now().view.roster.current().name.clone();
-            self.change().view.problem =
-                Some(format!("{name} thinks with the brain chosen on {home}, where its conversation is."));
-            return;
-        }
-        let previous = self.now().view.model.clone();
-        let bot = self.now().current().to_string();
-        self.change().choose_model(id.clone());
+        self.change().chat(&bot.id).picked = Some(id.clone());
         let this = self.clone();
         self.spawn(async move {
-            if brain.use_model(model).await.is_ok() {
-                this.edit(&bot, |bot| bot.model = Some(id));
-                this.change().view.problem = None;
-                return;
+            let is_taken = brain.use_model(model).await.is_ok();
+            if is_taken {
+                this.edit(&bot.id, |bot| bot.model = Some(id.clone()));
             }
-            let state = &mut *this.change();
-            if state.current() == bot {
-                state.choose_model(previous);
+            if let Some(chat) = this.change().chats.get_mut(&bot.id) {
+                chat.picked.take_if(|picked| *picked == id);
             }
-            state.view.problem = Some("I couldn't switch brains. If it's busy, try again when it's done.".into());
+            this.change_own().problem =
+                (!is_taken).then(|| "I couldn't switch brains. If it's busy, try again when it's done.".into());
         });
     }
 
-    fn choose_reasoning(self: &Rc<Self>, reasoning: Option<String>) {
+    fn choose_reasoning(&self, reasoning: Option<String>) {
         let reasoning = reasoning
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| matches!(value.as_str(), "low" | "medium" | "high" | "xhigh"));
-        let current = self.now().current().to_string();
-        if let Some(home) = self.away(&current) {
-            let name = self.now().view.roster.current().name.clone();
-            self.change().view.problem =
-                Some(format!("{name} thinks with the brain chosen on {home}, where its conversation is."));
-            return;
-        }
-        self.edit(&current, |bot| bot.reasoning = reasoning.clone());
+        self.edit(&self.current(), |bot| bot.reasoning = reasoning.clone());
         let next = {
-            let state = self.now();
-            let bot = state.view.roster.current();
-            state.model_for(bot).zip(state.brain.clone())
+            let (state, bot) = (self.now(), self.bot());
+            state.model_for(&bot).zip(state.brain(&bot.id).cloned())
         };
         let Some((model, brain)) = next else { return };
         let this = self.clone();
         self.spawn(async move {
             if brain.use_model(model).await.is_ok() {
-                this.change().view.problem = None;
+                this.change_own().problem = None;
             }
         });
     }
@@ -1859,8 +1883,7 @@ impl Bots {
         let trimmed = folder.trim();
         let path = Path::new(trimmed);
         if !path.is_absolute() || trimmed.contains(char::is_control) {
-            self.change().view.problem = Some("Choose an absolute folder path.".into());
-            return;
+            return self.problem("Choose an absolute folder path.");
         }
         let normalized = path.to_string_lossy().into_owned();
         let mut limit_reached = false;
@@ -1875,8 +1898,7 @@ impl Bots {
             bot.folders.push(normalized);
         });
         if limit_reached {
-            self.change().view.problem =
-                Some(format!("A bot can have at most {} attached folders.", guccibot_core::roster::MAX_BOT_FOLDERS));
+            self.problem(format!("A bot can have at most {} attached folders.", guccibot_core::roster::MAX_BOT_FOLDERS));
         }
     }
 

@@ -265,13 +265,7 @@ impl T3Client {
 impl Provider for T3Client {
     fn can(&self) -> Capabilities {
         let is_connected = self.connection.is_some();
-        Capabilities {
-            archives: is_connected,
-            other_computers: is_connected,
-            is_quick: is_connected,
-            images: is_connected,
-            asks_here: false,
-        }
+        Capabilities { archives: is_connected, is_quick: is_connected, images: is_connected, asks_here: false }
     }
 
     fn can_steer(&self, _thread: &ThreadRef, has_images: bool) -> bool {
