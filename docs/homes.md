@@ -72,6 +72,8 @@ pub struct Seat;
   still there, the new `Seat` takes over, and dropping the old one does nothing.
 - `Senses` is all that the home gets from a device: its microphone and speakers, voice and ears, hotkey, clipboard and
   launch at login. `Senses::none()` is for a device that only shows the chats and types.
+- A device on another computer hears and speaks by itself, and only words go to its seat and back. It sits down with
+  `Senses::none()`. `Seat::speech(say)` then connects its sound, see [Talking](#talking).
 - `Setup` is only about the computer that the home is on.
 - `sit` waits for the first view, a moment at most. Nothing else waits.
 - Dropping every `Home` and `Seat` ends the engine. A server keeps its `Home`.
@@ -80,8 +82,10 @@ What a linked device has open and how its user likes things is in `settings.json
 device keeps the keys it always had, so an older GucciBot still finds them, and it leaves `seats` as it is. Drafts and
 queues don't outlive the home, as before.
 
-Still to come here: words that a device heard itself, and words for it to say. `Senses` has sound go in and out, which is
-right for the desktop app only.
+What handles sound is apart from what decides. `rust/home/src/speech.rs` is the line between the two. Below it are the
+microphone, the turns in a call, the ears, the voice, the speakers and ElevenLabs, and none of it knows a bot. Above it,
+the seat decides what the words mean, when to answer and when to stop. An `Order` goes down and a `Report` comes up, both
+at the level of words. The desktop app has nothing in between.
 
 ## The link
 
@@ -101,7 +105,7 @@ right for the desktop app only.
 - **The link** `guccibot://join/…` has the code, the home's addresses on its networks and its relay. The user copies it
   there and pastes it here. So it also works without a relay or the internet, on the same network, and a typed code
   doesn't. Any website can open such a link, so the app asks before it joins with one that the user didn't paste.
-- **After that** every link is Noise `KK` with the keys they know. Messages are JSON, or bytes for pictures and sound, of
+- **After that** every link is Noise `KK` with the keys they know. Messages are JSON, or bytes for pictures and files, of
   up to 16 MB. Nobody can tell from outside which device it is.
 - **Ways there.** The device tries the home's addresses on the local network and the relay at once, and uses the first
   that finishes a handshake. It comes back by itself after sleep or a lost network, at once when the app says that
@@ -154,6 +158,8 @@ From the device:
 { "ask": { "id": 9, "what": "bot_notes", "with": { … } } }      // what has an answer, with the page's arguments
 { "saw": 12 }                                                   // the last view it has
 "again"                                                         // a patch didn't fit: it needs the whole view
+{ "voice": { "talk": 1, "n": 0, "with": … } }                   // see Talking, also for the next one
+{ "over": 1 }
 ```
 
 A file is a frame of bytes with its own `id`, and `{ "what": "paste_image", "name": "cat.png", "with": { … } }` as text in
@@ -171,6 +177,8 @@ From the home:
 { "copy": "…" }                                                 // for the user's clipboard, after `exportBundle`
 "front"
 "alert"
+{ "voice": { "talk": 1, "n": 0, "with": … } }
+{ "over": 1 }
 ```
 
 The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the picture's type in front.
@@ -198,6 +206,7 @@ restart it doesn't remember (`knows` is `false`).
 | Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
 | `stop` | Fails at once: later it could stop another reply | As the first |
 | `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |
+| Acts to talk, such as `startCall` | Fails at once, and the microphone stays closed | They have no answer from the home. The call or recording ends on both sides |
 
 Nothing is lost silently, as each has an answer or a problem. Messages that wait longer than 10 seconds are the page's to
 keep: it sends them once it's `connected`.
@@ -218,7 +227,75 @@ app icon, the clipboard, file dialogs, the microphone, speech and the ElevenLabs
 some of them (`theme`, `appIcon`, `shortcut`, `launchAtLogin`, `showsInTray`, `keepsReady`, `hasHotkey`, `hasMicrophone`),
 and the app puts its own values there before the page gets it.
 
-Speech stays on the device. It sends the words it heard, and gets the words to say. No sound goes to the home.
+#### Talking
+
+The user can hold the hotkey, dictate and have a call on a joined device, as on the home itself. No sound goes over the
+link. The device sends the words it heard, and gets the words to say.
+
+- **The user opens the microphone, and nothing else does.** These acts are `Way::Voice` in `TABLE`: `talk`,
+  `sendRecording`, `cancelRecording`, `startDictation`, `finishDictation`, `cancelDictation`, `startCall`, `hangUp` and
+  `toggleMute`. The device does them at once and then tells the home. The home has no message that opens a microphone,
+  and it refuses these when they come as an `act`. When it can't use a recording, it has the device close it again.
+- **The bot goes quiet on the device.** When the user talks over it or presses the key, the device stops at once and
+  tells the home how much was heard.
+- **Voices are the device's own**, and so are the models and the ElevenLabs key. The home names the bot's voice. A
+  device without that voice uses the one that sounds most like it, and doesn't mention it. `previewVoice` is an ordinary
+  act, and the home then has the device say something.
+- **How loud it is** and the sound of being heard don't leave the device. Its app shows and plays them itself.
+
+`rust/homes` carries this, and doesn't look at the words:
+
+```rust
+/// What the app gives to `Homes` as `HomesSetup::sound`. `JoinedSound` in `rust/home` is one.
+pub trait Sound { fn begin(&self, say: Say) -> Box<dyn Talk>; }
+pub trait Talk {
+    fn hear(&self, word: Value);                 // from the home
+    fn act(&self, act: Value) -> Outcome<()>;    // one of the acts above
+}
+/// What the engine's `Seat` has for it. `None` where the bots can't talk.
+fn speech(&self, say: Say) -> Option<Hears>;
+```
+
+A talk begins each time the device is connected to the home it uses, and the device picks its number. In a talk each
+side counts its messages from 0. The first one from each side is empty (`"with": null`) and says that it's there. Until
+the home's arrives, the acts fail with a sentence.
+
+When the device moves to another link, messages can come on both for a while, so each side puts them back in order. After
+each `hello` in a talk both send an empty message, which shows a gap if there is one. A message is lost when an earlier
+one is missing and no older link is left that could bring it. Whoever finds that says `over`, and the device begins
+another talk. A talk also ends when the device loses its last link, goes to another home or restarts. When a talk ends,
+so do the call, the recording and what's being said, on both sides. The device shows the last view without them until the
+home sends another. A link that breaks is noticed at once, and one that goes silent within 18 seconds.
+
+What the device says, in `with`:
+
+| Word | Meaning |
+| --- | --- |
+| `{ "began": { "take": 1, "to": "talk" } }` | The microphone is open for this: `talk`, `dictation` or `call`. The device counts its takes, and later words name theirs |
+| `{ "muted": 2 }`, `{ "unmuted": 3 }` | The call goes on under this number |
+| `"hungUp"`, `"cutIn"` | The user hung up, or pressed the key in a call so that the bot stops |
+| `{ "listening": 1 }` | The microphone of a call works |
+| `{ "makingOut": 1 }`, `{ "goesOn": 1 }`, `{ "locked": 1 }`, `{ "dropped": 1 }` | The words come next, or they went on after all, or two taps keep it open, or nobody wants the words after a tap or Escape |
+| `{ "soFar": [1, "…"] }`, `{ "words": [1, "…"] }` | The words of a dictation up to now, and all of them. In a call `words` is one turn |
+| `{ "spokeUp": 1 }`, `{ "nobody": 1 }` | Someone talks in the call and means it, or it was nobody after all |
+| `{ "quiet": 1 }`, `{ "failed": [1, "…"] }` | The call ended because nobody spoke for 5 minutes, or a take ended for this reason |
+| `{ "spoken": { "got": 3, "made": 3, "heard": 2, "isTalking": true } }` | How many sentences of this talk it got, how many have all their sound, and how many were heard or are being said |
+| `{ "gettingReady": "…" }`, `{ "voice": null }`, `{ "ears": null }`, `{ "microphone": true }`, `{ "ready": [] }` | What it loads, whether each works (or why not), and what is missing at the end |
+
+What the home says:
+
+| Word | Meaning |
+| --- | --- |
+| `"getReady"` | Load what's needed to hear and speak |
+| `{ "say": { "words": "…", "voice": "Harper", "speed": 1.0, "manner": "usual", "after": 7 } }` | Say this next. `manner` can be `private` (not with ElevenLabs), `name` or `sample` |
+| `"stopTalking"` | Go quiet, and forget the rest |
+| `{ "stopListening": 1 }` | The home can't use this take, or no longer |
+| `{ "now": { "stage": "speaking", "isAsked": false, "pause": "normal" } }` | What the turns in a call depend on |
+
+- **`after`** is how many messages of the device the home had heard when it said this. The device skips a sentence from
+  before the user last cut in, and still counts it in `spoken`.
+- **Takes** keep late words apart. A `stopListening` for an earlier take does nothing, and neither do its words.
+- A side that doesn't know a word ignores it.
 
 ## What the page is told
 
