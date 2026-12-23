@@ -9,10 +9,13 @@ import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"], ios: ["iPhone or iPad", "smartphone"], android: ["Android", "smartphone"] };
 export const kindOf = (kind) => kinds[kind] ?? ["Device", "monitor"];
 
-/** The view on a phone, or on a computer that uses another home and has no microphone. Those only show the bots: there's no
- * talking, and nothing to set about the hotkey, the tray, starting at login, updates or the microphone. */
-export const forDevice = (view, homes) => homes && (!homes.here || otherHome(homes) && !view.hasMicrophone)
-  ? { ...view, onlyShows: true, hasMicrophone: false, hasHotkey: false, canDictate: false, canLaunchAtLogin: false } : view;
+/** The view on a phone, or on a computer that uses another home and has no microphone. Neither can talk to the bots, so
+ * there's nothing to set about the hotkey or the microphone. A phone has no tray, start at login or updates of its own either. */
+export const forDevice = (view, homes) => {
+  if (!homes || homes.here && !(otherHome(homes) && !view.hasMicrophone)) return view;
+  const isPhone = !homes.here;
+  return { ...view, onlyShows: true, isPhone, hasMicrophone: false, hasHotkey: false, canDictate: false, canLaunchAtLogin: !isPhone && view.canLaunchAtLogin };
+};
 
 const time = (at) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** Such as "since 14:02", or "on 22 Dec" for another day. */
@@ -240,7 +243,7 @@ function DeviceList({ at: { invite, devices }, home, place }) {
     ask(cancelInvite(home));
   };
   return html`${devices.map((it) => html`<${Machine} key=${it.id} name=${it.name} icon=${kindOf(it.platform)[1]} isOn=${it.isOn}
-        about=${`${kindOf(it.platform)[0]} · ${it.isOn ? "On now" : `Last seen${when(it.lastSeen, "at", "on") || " a while ago"}`}`}>
+        about=${`${it.isThis ? "This device" : kindOf(it.platform)[0]} · ${it.isOn ? "On now" : `Last seen${when(it.lastSeen, "at", "on") || " a while ago"}`}`}>
       <button class="push" aria-label=${`Remove ${it.name}`} onClick=${() => setLeaving(it)}>Remove</button>
     </${Machine}>`)}
     ${invite ? html`<${Invite} key=${invite.code} invite=${invite} onCancel=${cancel} />` : html`<div class="row add-device">
@@ -248,8 +251,8 @@ function DeviceList({ at: { invite, devices }, home, place }) {
       <button class="push default" onClick=${() => ask(inviteDevice(home))}>Add a device</button></div>`}
     <div class="device-news" role="status">${news && html`<p>${news.endsWith("added.") && html`<${Icon} name="check" size=${12} line=${2.2} />`}<${Shown} text=${news} /></p>`}</div>
     <${Trouble} text=${trouble} />
-    ${leaving && html`<${Confirm} title=${`Remove ${leaving.name}?`} label="Remove" onYes=${() => ask(removeDevice(leaving.id, home))} onClose=${() => setLeaving(null)}
-      stops=${`It can’t see or use the bots on ${place} any more.`} stays="Your bots and chats stay. To let it in again, add it with a new code." />`}`;
+    ${leaving && html`<${Confirm} title=${leaving.isThis ? "Remove this device?" : `Remove ${leaving.name}?`} label="Remove" onYes=${() => ask(removeDevice(leaving.id, home))} onClose=${() => setLeaving(null)}
+      stops=${`${leaving.isThis ? "You" : "It"} can’t see or use the bots on ${place} ${leaving.isThis ? "from here " : ""}any more.`} stays="Your bots and chats stay. To let it in again, add it with a new code." />`}`;
 }
 
 /** A code to type elsewhere, in two groups, and spelled out for screen readers. */

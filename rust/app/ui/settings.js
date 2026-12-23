@@ -239,7 +239,7 @@ function AppPreferences({ view, version }) {
       ${!isHandheld && html`<${AppIcon} icon=${view.appIcon} bot=${view.bots.find(({ id }) => id === view.current) ?? view.bots[0]} onChange=${(icon) => act("chooseAppIcon", { icon })} />`}
       ${version && html`<${Row} label="GucciBot version"><span class="value selectable">${version}${isDevelopment && " (dev build)"}</span></${Row}>`}
       <${Row} label="Logs" title="What GucciBot wrote down about errors and why it closed. Your messages aren’t in it."><button class="push" onClick=${showLogs}>${isMac ? "Show in Finder" : "Open folder"}</button></${Row}>
-      ${!isHandheld && !view.onlyShows && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
+      ${!isHandheld && !view.isPhone && html`<${Switch} label=${isMac ? "Show in menu bar" : "Show in system tray"} isOn=${view.showsInTray} onChange=${(on) => act("showInTray", { on })} />`}
     </${Section}>`;
 }
 

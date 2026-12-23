@@ -72,6 +72,7 @@ pub const TABLE: &[(&str, Way)] = &[
     ("chooseBotComputer", Act(Wait)),
     ("chooseBotSpeed", Act(Wait)),
     ("chooseComputer", Act(Wait)),
+    // Except for one that needs signing in again: see `way`.
     ("chooseMailAccess", Act(Wait)),
     ("chooseModel", Act(Wait)),
     ("choosePause", Act(Wait)),
@@ -202,6 +203,7 @@ pub const TABLE: &[(&str, Way)] = &[
     ("attach_dropped", Device),
     ("pick_images", Device),
     ("read_dropped", Device),
+    ("scan_code", Device),
 
     // MARK: Homes and devices
 
@@ -252,7 +254,10 @@ pub const TABLE: &[(&str, Way)] = &[
 
 /// Where this command goes on a joined device, or an act by its `do`. Nothing when it isn't on the list.
 pub fn way(name: &str, with: &Value) -> Option<Way> {
-    if name == "notion_connect" && with["mode"] == "whole" {
+    // Reading mail needs no new sign-in, and writing it does.
+    let signs_in =
+        (name == "notion_connect" && with["mode"] == "whole") || (name == "chooseMailAccess" && with["access"] == "write");
+    if signs_in {
         return Some(AtHome(COMES_BACK));
     }
     TABLE.iter().find(|(known, _)| *known == name).map(|(_, way)| *way)

@@ -213,6 +213,8 @@ impl Homes {
     pub fn offer(&self, link: &str) -> bool {
         let ticket = link.trim().parse::<Ticket>().ok().filter(|_| link.trim().starts_with("guccibot:"));
         let Some(ticket) = ticket else { return false };
+        // The page only sees a change, and the same link may be opened again.
+        self.inside.change(|state| state.offered = None);
         self.inside.change(|state| state.offered = Some(ticket.link()));
         true
     }
@@ -321,7 +323,9 @@ impl Inside {
                 }
                 return;
             }
-            News::About(about) => {
+            News::About(mut about) => {
+                let me = self.secrets.get().keys.public().to_string();
+                about.devices.iter_mut().for_each(|device| device.is_this = device.id == me);
                 entry.about = Some(about);
                 return self.publish(&mut state);
             }

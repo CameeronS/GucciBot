@@ -1943,7 +1943,7 @@ test("a phone starts with the code, and everything on it can be touched", { skip
 // Signing in is optional, and only there with a server that can send mail.
 
 test("a phone, and a computer without a microphone that uses another home, only show the bots", { skip }, async () => {
-  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|at login|system tray|for updates|Up to date|Hold Ctrl/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
+  const talks = /Start Hands-free|Dictate|Microphone|Hold to talk|Voice input|Hold Ctrl/, computers = /at login|system tray|for updates|Up to date/, steps = [{ wait: 200 }, { labels: "chat" }, "Settings", { labels: "settings" }];
   for (const [more, only] of [[{ homes: "elsewhere", isPhone: true }, true], [{ homes: "elsewhere", isDeaf: true }, true], [{ homes: "elsewhere" }, false], [{ homes: "alone", isDeaf: true }, false]]) {
     for (const width of [390, 900]) {
       const it = await visit(steps, { page: null, width, ...more }), name = JSON.stringify([more, width]);
@@ -1957,6 +1957,8 @@ test("a phone, and a computer without a microphone that uses another home, only 
       assert.match(it.chat, /Send Message/, name);
       assert.doesNotMatch(it.settings, talks, name);
       assert.match(it.settings, /Speech.*Appearance/, name);
+      if (more.isPhone) for (const seen of [it.chat, it.settings]) assert.doesNotMatch(seen, computers, name);
+      else assert.match(it.settings, /at login.*system tray/, name);
     }
   }
   const why = "GucciBot there is newer.", phone = await visit([{ see: why }, { read: "line" }], { page: null, homes: "elsewhere", isPhone: true, standing: { is: "refused", why, fix: "updateHere" }, width: 390 });

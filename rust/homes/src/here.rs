@@ -49,12 +49,22 @@ pub struct Machine {
     pub platform: Platform,
     pub is_on: bool,
     pub last_seen: Timestamp,
+    /// Whether it's the device that shows the list. Only that one can tell.
+    #[serde(default, skip_deserializing)]
+    pub is_this: bool,
 }
 
 impl From<&Seen> for Machine {
     fn from(Seen { device, is_on }: &Seen) -> Self {
         let id = device.id.to_string();
-        Self { id, name: device.name.clone(), platform: device.platform, is_on: *is_on, last_seen: device.last_seen }
+        Self {
+            id,
+            name: device.name.clone(),
+            platform: device.platform,
+            is_on: *is_on,
+            last_seen: device.last_seen,
+            is_this: false,
+        }
     }
 }
 

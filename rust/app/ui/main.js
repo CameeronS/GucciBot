@@ -217,11 +217,11 @@ function Main({ view: told, open }) {
     <div class=${`window ${showsSidebar ? "with-sidebar" : ""} ${compact ? "compact" : ""} ${split ? "split" : ""}`}>
       ${showsSidebar && html`<${Sidebar} view=${view} creating=${isMaking && !active} settings=${appSettings} onSettings=${appSettings ? closePanel : showSettings}
         plugins=${active === "plugins"} onPlugins=${active === "plugins" ? closePanel : () => showPlugins()} onMake=${make} onPalette=${() => setPalette(true)}
-        onSwitch=${showChat} onDelete=${setLeaving}>${!view.onlyShows && html`<${UpdateButton} sidebar />`}<${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
+        onSwitch=${showChat} onDelete=${setLeaving}>${!view.isPhone && html`<${UpdateButton} sidebar />`}<${HomeButton} home=${home} isAway=${isAway} onClick=${showDevices} /></${Sidebar}>`}
       <${Header} view=${view} bot=${bot} caller=${caller} compact=${compact} open=${open} appearance=${active ? null : appearance} alert=${showsSidebar ? null : othersAlert(view)}
           onMake=${make} onCancel=${cancel} onSwitch=${showChat} onDelete=${setLeaving} onSidebar=${toggleSidebar} onPalette=${showsSidebar ? null : () => setPalette(true)}
           panel=${active} covered=${covered} onPanel=${(name) => active === name ? closePanel() : show(name)} />
-      ${!showsSidebar && !view.onlyShows && html`<${UpdateButton} />`}
+      ${!showsSidebar && !view.isPhone && html`<${UpdateButton} />`}
       <main ref=${area}>
         <div class="conversation" inert=${covered}>
           <${AwayLine} away=${away} onDevices=${showDevices} />

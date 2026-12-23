@@ -239,7 +239,9 @@ What the page counts on:
 
 - **No home of its own.** On a phone `here` is `null`. Then `current` is `null` until a home is joined.
 - **Only a window.** On a phone, and on a computer that uses another home while `hasMicrophone` is `false`, the page has no
-  call or dictation buttons, and no settings for the hotkey, the tray, launch at login, updates and the microphone.
+  call or dictation buttons, and no settings for the hotkey and the microphone. A phone also has none for the tray, launch
+  at login and updates.
+- **`isThis`** marks the device itself in the `devices` of a home it joined, so the page warns before the user removes it.
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
 - **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
