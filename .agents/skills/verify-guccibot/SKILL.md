@@ -55,6 +55,7 @@ node .agents/skills/verify-guccibot/scripts/walk-homes.mjs --exe "$PWD/rust/targ
 - It takes about 80 seconds, ends with `0` when all of it worked, and leaves `walk.json` and pictures of both windows in `PROOF`. `--only WORDS` runs the steps with these words in their name.
 - `RUN` gets a folder for each copy (`studio`, `laptop`, `fresh`), which is thrown away at the start and after a run that worked. Give it an empty folder outside the repo.
 - `--film` also takes pictures while the reply grows. `swift scripts/film.swift PROOF/film/story OUT.mp4` puts them side by side.
+- For a test between two computers, `share-home.mjs --exe GUCCIBOT --run RUN` starts a home with the stand-ins and prints a link, and the same with `--join LINK` on the other computer joins it. Both have to be on one network or VPN, as it uses no relay. Ctrl+C ends a copy and throws its folder away.
 - `--server` also joins a `guccibot-server` that nobody has set up yet, and has the first device choose the provider. The script says what it needs.
 - On Windows use Node 22.19 or newer from PowerShell, add `--experimental-websocket`, and copy the DLLs next to the `.exe`, as below. Without `--models MODELS` the copies have a silent microphone and voice and only listen on this computer (`GUCCIBOT_STAND_IN_ALONE`), so the firewall asks nothing.
 - On a Mac, clicks and keys go into the page and not through the system, so the user's screen, pointer and keys stay theirs. File dialogs take what's in the folder `GUCCIBOT_STAND_IN_FILE`.
