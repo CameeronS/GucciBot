@@ -62,8 +62,8 @@ function pretendApp() {
 
 /** Runs in the page: stands in for Rust with everything the plugins do, as in `plugins.mjs`. Sign-ins take 200 ms. With
  * `homes` it does the same for homes and devices, as in `homes.mjs`. `state.breaks` is why every act fails, for as long as it's set. */
-function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isDeaf, standing, livesOn, move }) {
-  const heard = {}, calls = [], { view } = window.demo, views = {};
+function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how, cards, page, longNames, homes, account, isFirst, isDeaf, isTwin, standing, livesOn, move }) {
+  const heard = {}, calls = [], went = [], { view } = window.demo, views = {};
   const state = seed(view, how);
   let isWaiting = false;
   if (isDeaf) Object.assign(view, { hasMicrophone: false, hasHotkey: false, canDictate: false });
@@ -76,7 +76,9 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
     for (const it of view.mail.cards) if (it.id === "long") it.note.notes = "Another line.\n".repeat(60);
   }
   const tell = (name, payload) => heard[name]?.forEach((it) => it({ payload: structuredClone(payload) }));
-  const shown = () => isWaiting ? null : view;
+  /** The home in use, whose bots all of it goes to. The view says it too, and the page has to say it back. */
+  const inUse = () => state.homes?.current ?? "this";
+  const shown = () => isWaiting ? null : { ...view, at: inUse() };
   const app = standIn(state, { wait: 200, changed: (what) => tell(what, what === "view" ? shown() : state.elevenlabs) });
   if (homes) {
     state.homes = devices.seedHomes(homes, account);
@@ -84,6 +86,8 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
     if (longNames) for (const it of [...state.homes.list, ...state.homes.account?.homes ?? []]) it.name = "Computer-in-the-big-kitchen-".repeat(3);
     if (standing) Object.assign(state.homes.list.find(({ id }) => id === state.homes.current), { standing, invite: null, devices: null });
     if (state.homes.current !== "this") views.at = state.homes.current;
+    // The first bot has the same id on every computer.
+    if (isTwin) views.this = { ...structuredClone(view), lines: [], draft: { ...view.draft, text: "Written here" } };
     const others = devices.standInHomes(state, { wait: 200, changed: () => tell("homes", state.homes), moved(id) {
       isWaiting = id === null;
       devices.showHome(view, id, views);
@@ -97,14 +101,20 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
     return () => heard[name].delete(then);
   };
   window.initialPanel = page;
-  window.app = { state, calls, show(changes) {
+  const isForBots = (command) => !(command in (state.others?.commands ?? {}))
+    && !["homes", "show_sidebar", "elevenlabs_settings", "set_elevenlabs", "forget_elevenlabs", "open_link", "copy", "check_update", "report", "close_bar"].includes(command);
+  window.app = { state, calls, went, show(changes) {
     Object.assign(state.view, changes);
     tell("view", shown());
   } };
   window.__TAURI__ = {
-    core: { convertFileSrc: (path) => path, async invoke(command, args) {
+    core: { convertFileSrc: (path) => path, async invoke(command, { at, ...args } = {}) {
       if (command === "view") return structuredClone(shown());
       if (command === "update_state") return { stage: "idle" };
+      if (isForBots(command)) {
+        went.push({ to: inUse(), at, what: args.act?.do ?? command });
+        if (at !== inUse()) throw "You just went to other bots. Try again.";
+      }
       if (command === "act") {
         calls.push(args.act);
         if (state.breaks) throw state.breaks;
@@ -126,7 +136,8 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
- * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, `{ arrive }` for another device that
+ * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, or the `home` with this id, `{ behind: id }` to
+ * go to another home that the page hears of later, `{ arrive }` for another device that
  * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
 function walk(steps) {
   const pause = (time) => new Promise((done) => setTimeout(done, time));
@@ -150,7 +161,7 @@ function walk(steps) {
     ...[...top().querySelectorAll("button, input")].filter((it) => it.getClientRects().length && it.getBoundingClientRect().right > innerWidth)]
     .map((it) => `${it.className} ${words(it)}`.slice(0, 60) + ` ends at ${Math.round(it.getBoundingClientRect().right)} of ${innerWidth}`);
   (async () => {
-    const kept = {}, overflows = [], { calls, state } = window.app;
+    const kept = {}, overflows = [], { calls, went, state } = window.app;
     await until(() => document.querySelector(".window"), "window");
     for (const step of steps) {
       if (typeof step === "string") (await control(step)).click();
@@ -179,7 +190,8 @@ function walk(steps) {
         // The browser tells with the next frame, which can take forever without a screen.
         place.dispatchEvent(new Event("scroll"));
       }
-      else if (step.standing) state.others.stand(step.standing);
+      else if (step.standing) state.others.stand(step.standing, step.home);
+      else if (step.behind) state.homes.current = step.behind;
       else if (step.view) window.app.show(step.view);
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
@@ -201,7 +213,7 @@ function walk(steps) {
       for (const it of document.getAnimations()) if (it.effect.getComputedTiming().endTime < Infinity) it.finish();
       overflows.push(...tooWide());
     }
-    return { ...kept, end: text(), focus: words(document.activeElement), overflows, calls, open: !!document.querySelector("dialog[open]") };
+    return { ...kept, end: text(), focus: words(document.activeElement), overflows, calls, went, open: !!document.querySelector("dialog[open]") };
   })().catch((error) => ({ error: error.message }))
     .then((result) => document.body.append(Object.assign(document.createElement("output"), { id: "result", textContent: JSON.stringify(result) })));
 }
@@ -1910,6 +1922,53 @@ test("a message that waited goes out once a home that started again can take it"
   assert.equal(it.starting.fields.Message, "Are you back yet?");
   assert.doesNotMatch(it.ready.text, /Sends when/);
   assert.deepEqual(acts(it), [["type", { bot: potato, text: "Are you back yet?" }], ["submit", { bot: potato }]], "nothing goes out before that");
+});
+
+/** From the bots of another computer to those of this one, and back. The first bot has the same id on both. */
+const toHere = ["Your bots live on", "Use this computer", "Close Devices", { wait: 100 }];
+const backThere = ["Settings", "Open Devices", "Use Cameron’s MacBook", { wait: 500 }];
+const twins = { page: null, homes: "elsewhere", isTwin: true };
+const isBack = { standing: { is: "connected", route: "local" }, home: "studio" };
+/** What the message box had go to each home. */
+const written = ({ went }) => went.filter(({ what }) => ["type", "submit"].includes(what)).map(({ to, what }) => [to, what]);
+
+test("a message that waits for its home goes to no other one, and goes out once the user is back there", { skip }, async () => {
+  const it = await visit([{ standing: away }, { write: "Is dinner ready?" }, "Send Message", ...toHere, { read: "here" }, isBack, ...backThere, { read: "back" }], twins);
+  assert.equal(it.here.fields.Message, "Written here", "this computer keeps its own draft");
+  assert.doesNotMatch(it.here.text, /Sends when/);
+  assert.deepEqual(written(it), [["studio", "type"], ["studio", "submit"]]);
+  assert.equal(acts(it).find(([name]) => name === "type")[1].text, "Is dinner ready?");
+  assert.doesNotMatch(it.back.text, /Sends when/);
+});
+
+test("what was typed for a home out of reach waits there, and leaves the draft of this computer alone", { skip }, async () => {
+  const it = await visit([{ standing: away }, { write: "Half a thought" }, ...toHere, { read: "here" }, { write: "Another one" }, { wait: 100 }, isBack, ...backThere, { read: "back" }], twins);
+  assert.equal(it.here.fields.Message, "Written here");
+  assert.equal(it.back.fields.Message, "Half a thought");
+  assert.deepEqual(written(it), [["this", "type"], ["studio", "type"]]);
+  assert.deepEqual(acts(it).filter(([name]) => name === "type").map(([, { text }]) => text), ["Another one", "Half a thought"]);
+});
+
+test("a waiting message stays with its bot when the user looks at another one", { skip }, async () => {
+  const there = { standing: { is: "connected", route: "local" } }, isReady = (canSubmit, current) => ({ view: { canSubmit, current } });
+  const it = await visit([{ standing: away }, { write: "Is dinner ready?" }, "Send Message", isReady(false, potato), there, { wait: 100 }, isReady(true, chef), { wait: 100 }, { read: "other" },
+    isReady(false, potato), { wait: 100 }, { read: "waits" }, isReady(true, potato), { wait: 100 }, { read: "sent" }], { page: null, homes: "elsewhere" });
+  assert.notEqual(it.other.fields.Message, "Is dinner ready?");
+  assert.doesNotMatch(it.other.text, /Sends when/);
+  assert.equal(it.waits.fields.Message, "Is dinner ready?");
+  assert.match(it.waits.text, /Sends when Potato is ready\./);
+  assert.doesNotMatch(it.sent.text, /Sends when/);
+  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+});
+
+test("all that goes to the bots says whose bots the user saw, and what was meant for others isn't done", { skip }, async () => {
+  const steps = [{ write: "Hello" }, "Send Message", "Usage", { wait: 100 }, "Done", { behind: "server" }, { write: "And now?" }, "Send Message", { see: "You just went to other bots. Try again." }];
+  const { went } = await visit(steps, { page: "vault", homes: "elsewhere", width: 1240 });
+  assert.ok(went.length > 6, JSON.stringify(went));
+  assert.deepEqual(went.filter(({ at }) => at !== "studio"), []);
+  assert.deepEqual([...new Set(went.map(({ to }) => to))], ["studio", "server"]);
+  const here = await visit([{ write: "Hello" }, "Send Message"], { page: null });
+  assert.deepEqual([...new Set(here.went.map(({ at }) => at))], ["this"]);
 });
 
 test("a home that refuses says why and what to do", { skip }, async () => {

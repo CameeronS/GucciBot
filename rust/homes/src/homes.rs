@@ -174,8 +174,11 @@ impl Homes {
     /// home in use answers. See [`TABLE`](crate::TABLE). It fails with a sentence for the user.
     ///
     /// What's sent to the home is in order when this is called in order, whether or not the futures are awaited.
-    pub fn command(&self, name: &str, with: Value) -> BoxFuture<'static, Outcome> {
-        let inside = self.inside.clone();
+    ///
+    /// `at` says which home it's for, as in `current` of [`state`](Self::state). The home in use gets nothing that was meant
+    /// for another one. Without it, it's for the home in use.
+    pub fn command(&self, name: &str, mut with: Value) -> BoxFuture<'static, Outcome> {
+        let (inside, at) = (self.inside.clone(), take_at(&mut with));
         match way(name, &with) {
             Some(Way::Homes) => match name {
                 "homes" => {
@@ -183,7 +186,7 @@ impl Homes {
                     ready(Ok(self.state())).boxed()
                 }
                 "view" => ready(Ok(self.view().map_or(Value::Null, |view| Value::clone(&view)))).boxed(),
-                "act" => inside.act(with["act"].clone()),
+                "act" => inside.act(at, with["act"].clone()),
                 _ => {
                     let name = name.to_string();
                     async move { inside.command(&name, with).await }.boxed()
@@ -193,7 +196,7 @@ impl Homes {
                 let name = name.to_string();
                 async move { inside.command_host(&name, with).await }.boxed()
             }
-            Some(Way::Ask(asking)) => inside.ask(What::Ask(name.into(), with, asking == Asking::Reads)),
+            Some(Way::Ask(asking)) => inside.ask(at, What::Ask(name.into(), with, asking == Asking::Reads)),
             Some(Way::AtHome(why)) => ready(Err(why.into())).boxed(),
             Some(_) => ready(Err(say::NOT_FROM_HERE.into())).boxed(),
             None => ready(Err(say::NOT_KNOWN.into())).boxed(),
@@ -201,15 +204,15 @@ impl Homes {
     }
 
     /// Gives the home in use a file that the user chose, dropped or pasted, for a command that's [`Way::File`]. Order
-    /// matters as in [`command`](Self::command).
-    pub fn give(&self, name: &str, with: Value, file: File) -> BoxFuture<'static, Outcome> {
+    /// and `at` matter as in [`command`](Self::command).
+    pub fn give(&self, name: &str, mut with: Value, file: File) -> BoxFuture<'static, Outcome> {
         if way(name, &with) != Some(Way::File) {
             return ready(Err(say::NOT_KNOWN.into())).boxed();
         }
         if file.data.len() > MOST_BYTES {
             return ready(Err(say::TOO_BIG.into())).boxed();
         }
-        self.inside.ask(What::Give(name.into(), with, file))
+        self.inside.ask(take_at(&mut with), What::Give(name.into(), with, file))
     }
 
     /// An `image` or `icon` of the home in use, by its id. It's kept for as long as the view mentions it.
@@ -542,11 +545,11 @@ impl Inside {
 
     // MARK: The home in use
 
-    fn act(&self, act: Value) -> BoxFuture<'static, Outcome> {
+    fn act(&self, at: Option<Value>, act: Value) -> BoxFuture<'static, Outcome> {
         let name = act["do"].as_str().unwrap_or_default();
         let gap = match way(name, &act) {
             Some(Way::Act(gap)) => gap,
-            Some(Way::Voice) => return self.act_aloud(act),
+            Some(Way::Voice) => return self.act_aloud(at, act),
             Some(Way::AtHome(why)) => return ready(Err(why.into())).boxed(),
             Some(_) => return ready(Err(say::NOT_FROM_HERE.into())).boxed(),
             None => return ready(Err(say::NOT_KNOWN.into())).boxed(),
@@ -559,11 +562,11 @@ impl Inside {
                 return ready(Ok(Value::Null)).boxed();
             }
         }
-        self.ask(What::Act(act, gap))
+        self.ask(at, What::Act(act, gap))
     }
 
-    fn ask(&self, what: What) -> BoxFuture<'static, Outcome> {
-        let id = match self.home_in_use() {
+    fn ask(&self, at: Option<Value>, what: What) -> BoxFuture<'static, Outcome> {
+        let id = match self.home_in_use(at) {
             Ok(id) => id,
             Err(why) => return ready(Err(why)).boxed(),
         };
@@ -577,15 +580,20 @@ impl Inside {
         .boxed()
     }
 
-    fn act_aloud(&self, act: Value) -> BoxFuture<'static, Outcome> {
-        match self.home_in_use() {
+    fn act_aloud(&self, at: Option<Value>, act: Value) -> BoxFuture<'static, Outcome> {
+        match self.home_in_use(at) {
             Ok(id) => self.send(id, |answer| Order::Talk { act, answer }).boxed(),
             Err(why) => ready(Err(why)).boxed(),
         }
     }
 
-    fn home_in_use(&self) -> Outcome<HomeId> {
-        match self.lock().current {
+    /// Whoever asks sends it to this one then, wherever the user goes meanwhile.
+    fn home_in_use(&self, at: Option<Value>) -> Outcome<HomeId> {
+        let current = self.lock().current;
+        if at.is_some_and(|at| at != json!(current)) {
+            return Err(say::ELSEWHERE.into());
+        }
+        match current {
             Current::Home(id) => Ok(id),
             Current::This => Err(say::LIVE_HERE.into()),
             Current::Nowhere => Err(say::NO_HOME.into()),
@@ -639,6 +647,11 @@ impl Inside {
         }
         Ok(picture)
     }
+}
+
+/// Which home this is for. The home itself has no use for that.
+fn take_at(with: &mut Value) -> Option<Value> {
+    with.as_object_mut()?.remove("at")
 }
 
 /// A number for this visit, so the home can tell it from the one before.

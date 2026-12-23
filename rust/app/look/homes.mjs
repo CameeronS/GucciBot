@@ -154,9 +154,9 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       changed();
       return null;
     }])),
-    /** The home in use gets out of reach, or comes back. */
-    stand(standing) {
-      stand(find(homes.current), standing);
+    /** The home in use gets out of reach, or comes back. So does the one with this `id`. */
+    stand(standing, id = homes.current) {
+      stand(find(id), standing);
       changed();
     },
     /** Something outside GucciBot opens a link to join with. */

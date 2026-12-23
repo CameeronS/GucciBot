@@ -14,7 +14,8 @@ use guccibot_home::{
     kept::{self, Kept},
 };
 use guccibot_homes::{
-    Current, File, Homes, HomesSetup, Host, HostSetup, Outcome, Picture, Seat as _, TABLE, Told, Way, link::Listen, way,
+    Current, ELSEWHERE, File, Homes, HomesSetup, Host, HostSetup, Outcome, Picture, Seat as _, TABLE, Told, Way, link::Listen,
+    way,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,7 +29,6 @@ use crate::{
 };
 
 const IN_A_WINDOW: &str = "Open GucciBot’s window to do that.";
-const ON_THE_WAY: &str = "You just went to other bots. Try again.";
 #[cfg(debug_assertions)]
 const IN_A_DEMO: &str = "That doesn’t work in demos.";
 
@@ -368,9 +368,15 @@ impl Bots {
     /// What the pages show. Nothing before another home sent any.
     pub fn view(&self) -> Value {
         match &*self.now() {
-            Now { place: Current::This, .. } => json!(self.seat.view()),
-            Now { own, there, .. } => there.as_ref().map_or(Value::Null, |view| own.over(view)),
+            Now { place: Current::This, .. } => seen(Current::This, json!(self.seat.view())),
+            Now { place, own, there, .. } => there.as_ref().map_or(Value::Null, |view| seen(*place, own.over(view))),
         }
+    }
+
+    /// Whose bots the pages show, as they have to say with what the user does. See [`seen`].
+    #[cfg(debug_assertions)]
+    pub fn at(&self) -> Value {
+        json!(self.now().place)
     }
 
     // MARK: What happens to the bots. All of it is on the main thread, in the order it happened.
@@ -386,7 +392,7 @@ impl Bots {
                 let own = Own::new(&view);
                 let is_new = std::mem::replace(&mut self.now().own, own.clone()) != own;
                 if are_here {
-                    self.show(json!(view));
+                    self.show(seen(Current::This, json!(view)));
                 } else if is_new {
                     self.show_there();
                 }
@@ -460,7 +466,7 @@ impl Bots {
         self.seat.go_elsewhere(!are_here);
         self.seat.act(Act::Look { on: is_looking && are_here });
         if are_here {
-            self.show(json!(self.seat.view()));
+            self.show(self.view());
         }
     }
 
@@ -548,7 +554,7 @@ impl Bots {
     pub fn does(&self, act: Value) {
         let act = match (act["do"].as_str(), &self.homes) {
             (Some("look"), Some(homes)) => homes.command("act", json!({"act": act})),
-            _ => self.act(act),
+            _ => self.act(None, act),
         };
         tauri::async_runtime::spawn(async move {
             if let Err(why) = act.await {
@@ -557,7 +563,8 @@ impl Bots {
         });
     }
 
-    fn act(&self, act: Value) -> BoxFuture<'static, Outcome> {
+    /// `at` as in [`Homes::command`].
+    fn act(&self, at: Option<Value>, act: Value) -> BoxFuture<'static, Outcome> {
         #[cfg(debug_assertions)]
         if self.home.is_none() {
             return ready(serde_json::from_value(act).map(|act| self.act_in_demo(act)).map_err(|it| it.to_string())).boxed();
@@ -569,26 +576,28 @@ impl Bots {
         let name = act["do"].as_str().unwrap_or_default();
         match way(name, &act) {
             Some(Way::Device) => here(act),
-            _ => self.there(|homes| homes.command("act", json!({"act": act}))),
+            _ => self.there("act", at, json!({"act": act})),
         }
     }
 
-    /// Only the home that the user sees gets what they do.
-    fn there(&self, ask: impl FnOnce(&Homes) -> BoxFuture<'static, Outcome>) -> BoxFuture<'static, Outcome> {
-        match &self.homes {
-            Some(homes) if homes.current() == self.now().place => ask(homes),
-            _ => fail(ON_THE_WAY),
-        }
+    /// For the bots of another home. Those the user sees get it, or nobody.
+    fn there(&self, name: &str, at: Option<Value>, mut with: Value) -> BoxFuture<'static, Outcome> {
+        let Some(homes) = &self.homes else { return fail(ELSEWHERE) };
+        with["at"] = at.unwrap_or_else(|| json!(self.now().place));
+        homes.command(name, with)
     }
 
-    /// What comes of a page's command, or nothing when it's for the windows.
-    pub fn answer(&self, name: &str, with: Value, is_main: bool) -> Option<BoxFuture<'static, Outcome>> {
-        let are_here = self.are_here();
+    /// What comes of a page's command, or nothing when it's for the windows. `at` in it says whose bots the user saw when
+    /// they did this, from the view of the page. They can be with others by now, whose first bot has the same id.
+    pub fn answer(&self, name: &str, mut with: Value, is_main: bool) -> Option<BoxFuture<'static, Outcome>> {
+        let (at, place) = (with.as_object_mut().and_then(|with| with.remove("at")), self.now().place);
+        let are_here = place == Current::This;
         // Some can only be done where the bots live. There nothing is left out.
         let way = if are_here { TABLE.iter().find(|(known, _)| *known == name)?.1 } else { way(name, &with)? };
         Some(match (name, way) {
             ("view", _) => ready(Ok(self.view())).boxed(),
-            ("act", _) => self.act(with["act"].clone()),
+            _ if is_for_bots(name, way) && at != Some(json!(place)) => fail(ELSEWHERE),
+            ("act", _) => self.act(at, with["act"].clone()),
             (_, Way::Device | Way::File) => return None,
             (_, Way::AtHome(_)) if are_here => return None,
             // The call bar only shows the bots.
@@ -598,14 +607,19 @@ impl Bots {
             (_, Way::Homes | Way::Host) => self.homes.as_ref()?.command(name, with),
             (_, Way::AtHome(why)) => fail(why),
             _ if are_here => self.seat.ask(name, with),
-            _ => self.there(|homes| homes.command(name, with)),
+            _ => self.there(name, at, with),
         })
     }
 
     /// Gives the bots a file, for a command that's [`Way::File`]. What's given first arrives first, whether or not anyone
-    /// waits for it.
+    /// waits for it. `at` in it is as in [`answer`](Self::answer), from before the user chose the file.
     pub fn give(&self, name: &str, with: Value, file: File) -> BoxFuture<'static, Outcome> {
-        if self.are_here() { self.seat.take(name, with, file) } else { self.there(|homes| homes.give(name, with, file)) }
+        let place = self.now().place;
+        match &self.homes {
+            _ if with["at"] != json!(place) => fail(ELSEWHERE),
+            Some(homes) if place != Current::This => homes.give(name, with, file),
+            _ => self.seat.take(name, with, file),
+        }
     }
 
     /// An `image` in a message or a draft, or a bot's own `icon`.
@@ -667,6 +681,17 @@ impl Now {
     }
 }
 
+/// A view as the pages get it. It says whose bots it shows, and they say that back with whatever the user does.
+fn seen(at: Current, mut view: Value) -> Value {
+    view["at"] = json!(at);
+    view
+}
+
+/// Whether this does something with the bots that a page shows, or asks them something.
+fn is_for_bots(name: &str, way: Way) -> bool {
+    name == "act" || !matches!(way, Way::Homes | Way::Host | Way::Device)
+}
+
 /// Why the home in use can't be reached, for the menus. Nothing while it can, and for this computer.
 fn away(homes: &Value) -> Option<String> {
     let home = homes["list"].as_array()?.iter().find(|home| home["id"] == homes["current"])?;
@@ -719,6 +744,18 @@ mod tests {
         let shown = Shown::deserialize(&page).unwrap();
         assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", true));
         assert!(Shown::read(&json!(here)).can_talk());
+    }
+
+    #[test]
+    fn a_page_says_whose_bots_get_what_the_user_does() {
+        assert_eq!(seen(Current::This, json!(view("chat")))["at"], "this");
+        for name in ["act", "answer_secret", "answer_question", "bot_notes", "paste_image", "pick_bot_folder"] {
+            assert!(is_for_bots(name, way(name, &Value::Null).unwrap()), "{name}");
+        }
+        // Going somewhere works from anywhere, and so does what's about the window.
+        for name in ["use_home", "homes", "invite_device", "open_link", "copy"] {
+            assert!(!is_for_bots(name, way(name, &Value::Null).unwrap()), "{name}");
+        }
     }
 
     #[test]

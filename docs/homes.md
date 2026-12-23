@@ -318,7 +318,8 @@ What the home says:
 
 - `rust/app/src/bots.rs` is the only place that knows which home is in use. The pages' commands, the menus, the tray, the
   windows, notifications and pictures all go through it. It answers what's this computer's own itself and sends the rest
-  to the home by `TABLE`.
+  to the home by `TABLE`. It compares the page's `at` with the home in use, once for all of them, and `Homes` does so again
+  when it sends something, as the user can go elsewhere in between.
 - This computer's own bots go on with their rounds and answers while the windows show another home.
 - The computer only listens for devices once the user shares it. On Windows the firewall asks then, and the page says so
   before. A computer that was shared listens again when the app starts.
@@ -461,9 +462,15 @@ What the page counts on:
 - **`isThis`** marks the device itself in the `devices` of a home it joined, so the page warns before the user removes it.
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
+- **`at` says whose bots.** Each view has the home it's from as `at`, the same as `current`. The page sends that back as
+  `at` with every command: the home the user saw when they did it. The first bot has the same id on every computer, so an
+  act that came too late would find one everywhere. The app does nothing with an act, a question or a file for the bots of
+  another home than the one in use, or without `at`, and says so to the user.
 - **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
   the draft that was typed meanwhile, as `type`, and the message that waited, as `submit`. A home that started again isn't
   ready at once, so the message goes on waiting until the view says `canSubmit`.
+- **What waits belongs to one bot in one home.** The page keeps what was typed and what waits by both. It outlives a look at
+  another bot or another home, and only goes out while the page shows that chat again and the home can take it.
 - **A server that nobody has set up** has the phase `choosing`. The page then asks for the provider on the first device that
   joins, also when that device was at its own first start.
 - **`refused`** can say what helps: `{ "is": "refused", "why": "…", "fix": "join" }`, or `"updateHere"` or `"updateHome"`

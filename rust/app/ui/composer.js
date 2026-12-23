@@ -11,24 +11,39 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines. */
 const most = 132;
 
-/** `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
-export function Composer({ view, bot, away, canAttach, open, settings, onConnect }) {
-  const { draft, contact } = view, field = useRef();
-  const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
+/** What the user wrote that its home doesn't have yet, by whose chat it is: a home and a bot. So it outlives a look at other
+ * bots, and never goes to them. It `isOnItsWay` until the home answers, and `isHeld` if it's sent as soon as that can be. */
+const unsent = new Map();
+
+/** `whose` says which bot of which home this is for. `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
+export function Composer({ view, bot, whose, away, canAttach, open, settings, onConnect }) {
+  const { draft, contact } = view, field = useRef(), kept = () => unsent.get(whose);
+  const [text, setText] = useState(kept()?.text ?? draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
-  const [isHeld, hold] = useState(false), place = usePlace(), typed = useRef(false);
+  const [isHeld, setHeld] = useState(!!kept()?.isHeld), place = usePlace();
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && !isHeld && view.canSubmit && !needsConnection && !isRemote;
+  const hold = (isHeld) => {
+    unsent.set(whose, { text, isHeld });
+    setHeld(isHeld);
+  };
+  /** Has the home know what's in the field. What doesn't get there stays for later. */
+  const type = async (text, how) => {
+    const edit = { text, isOnItsWay: true };
+    unsent.set(whose, edit);
+    const isThere = await how("type", { bot: bot.id, text });
+    edit.isOnItsWay = false;
+    if (isThere && kept() === edit) unsent.delete(whose);
+    return isThere;
+  };
   /** What was typed and didn't get there goes along first, or something older would be sent. */
   const after = async (what, more) => {
-    if (typed.current) {
-      typed.current = false;
-      if (!await act("type", { bot: bot.id, text })) return typed.current = true;
-    }
+    const edit = kept();
+    if (edit && !edit.isOnItsWay && !await type(edit.text, act)) return;
     act(what, { bot: bot.id, ...more });
   };
   const send = () => away ? hold(true) : after("submit");
@@ -57,7 +72,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     const { revision, wasDictating } = taken.current, input = field.current;
     taken.current = { revision: draft.revision, wasDictating: isDictating };
     const isNew = revision !== draft.revision;
-    if (isNew && !typed.current) {
+    if (isNew && (!kept() || kept().isOnItsWay)) {
       setText(draft.text);
       skills.close();
     }
@@ -70,18 +85,15 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
 
-  const type = (text) => {
-    typed.current = false;
-    // It's still in the field, so there's nothing to tell yet.
-    tryAct("type", { bot: bot.id, text }).catch(() => { typed.current = true; });
-  };
+  // It's still in the field when that fails, so there's nothing to tell yet.
+  const quietly = (...what) => tryAct(...what).then(() => true, () => false);
   // Its home is back. One that just started takes a moment before it can have a message.
   const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
     if (!isBack) return;
     if (isHeld) after("submit");
-    else if (typed.current) type(text);
-    hold(false);
+    else if (kept() && !kept().isOnItsWay) type(kept().text, quietly);
+    setHeld(false);
   }, [isBack]);
 
   useLayoutEffect(() => {
@@ -106,8 +118,8 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     setText(event.target.value);
     tags.onInput(event);
     skills.onInput(event);
-    if (away) typed.current = true;
-    else type(event.target.value);
+    if (away) unsent.set(whose, { text: event.target.value });
+    else type(event.target.value, quietly);
   };
   const press = (event) => {
     if (tags.onKeyDown(event) || skills.onKeyDown(event)) return;

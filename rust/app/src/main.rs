@@ -71,12 +71,12 @@ async fn picked(dialog: AsyncFileDialog) -> Option<PathBuf> {
 }
 
 #[tauri::command]
-async fn import_skill(window: WebviewWindow, bot: String) -> Result<bool, String> {
+async fn import_skill(window: WebviewWindow, at: Value, bot: String) -> Result<bool, String> {
     let dialog = AsyncFileDialog::new().set_parent(&window).set_title("Choose SKILL.md").add_filter("Markdown", &["md"]);
     let Some(file) = picked(dialog).await else { return Ok(false) };
     let bots = bots::of(window.app_handle());
     let (name, body) = bot::read_skill(&file, bots.are_here())?;
-    let given = bots.give("import_skill", json!({"bot": bot, "name": name}), File::new("SKILL.md", body.into_bytes()));
+    let given = bots.give("import_skill", json!({"at": at, "bot": bot, "name": name}), File::new("SKILL.md", body.into_bytes()));
     given.await?;
     Ok(true)
 }
@@ -115,10 +115,11 @@ fn read(file: &Path) -> Result<File, String> {
     Ok(File::new(&file.file_name().unwrap_or_default().to_string_lossy(), data))
 }
 
-/// Adds pictures to the draft, in this order.
-async fn attach(app: &AppHandle, files: Vec<PathBuf>) -> Result<(), String> {
+/// Adds pictures to the draft, in this order. `at` as in [`Bots::answer`].
+async fn attach(app: &AppHandle, at: Value, files: Vec<PathBuf>) -> Result<(), String> {
     let files = files.iter().map(|file| read(file)).collect::<Result<Vec<_>, _>>()?;
-    let given: Vec<_> = files.into_iter().map(|file| bots::of(app).give("paste_image", json!({}), file)).collect();
+    let give = |file| bots::of(app).give("paste_image", json!({"at": at}), file);
+    let given: Vec<_> = files.into_iter().map(give).collect();
     for given in given {
         given.await?;
     }
@@ -126,18 +127,18 @@ async fn attach(app: &AppHandle, files: Vec<PathBuf>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn pick_images(window: WebviewWindow) -> Result<(), String> {
+async fn pick_images(window: WebviewWindow, at: Value) -> Result<(), String> {
     let files = match stand_in::file() {
         Some(file) => vec![file],
         None => pictures_dialog(&window).pick_files().await.into_iter().flatten().map(Into::into).collect(),
     };
-    attach(window.app_handle(), files).await
+    attach(window.app_handle(), at, files).await
 }
 
 #[tauri::command]
-async fn pick_icon(window: WebviewWindow, bot: String) -> Result<Value, String> {
+async fn pick_icon(window: WebviewWindow, at: Value, bot: String) -> Result<Value, String> {
     let Some(file) = picked(pictures_dialog(&window)).await else { return Ok(Value::Null) };
-    let given = bots::of(window.app_handle()).give("pick_icon", json!({"bot": bot}), read(&file)?);
+    let given = bots::of(window.app_handle()).give("pick_icon", json!({"at": at, "bot": bot}), read(&file)?);
     given.await
 }
 
@@ -159,8 +160,8 @@ async fn pick_gmail_client(window: WebviewWindow) {
 }
 
 #[tauri::command]
-async fn attach_dropped(app: AppHandle) -> Result<(), String> {
-    attach(&app, windows::take_dropped()).await
+async fn attach_dropped(app: AppHandle, at: Value) -> Result<(), String> {
+    attach(&app, at, windows::take_dropped()).await
 }
 
 /// The text of the file dropped on New Bot.
@@ -177,8 +178,8 @@ fn read_dropped() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn paste_image(app: AppHandle, name: String, data: Vec<u8>) -> Result<Value, String> {
-    let given = bots::of(&app).give("paste_image", json!({}), File::new(&name, data));
+async fn paste_image(app: AppHandle, at: Value, name: String, data: Vec<u8>) -> Result<Value, String> {
+    let given = bots::of(&app).give("paste_image", json!({"at": at}), File::new(&name, data));
     given.await
 }
 

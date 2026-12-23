@@ -128,6 +128,34 @@ async fn goes_between_this_computer_and_another_home() {
     assert!(device.command("use_home", json!({"id": other.id()})).await.is_err());
 }
 
+/// The first bot has the same id in every home, so the wrong one would do it.
+#[tokio::test]
+async fn what_the_user_did_in_one_home_never_goes_to_another() {
+    let (one, two) = (TestHost::start(on_loopback(), None).await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::joined("Test PC", &one).await;
+    device.join(&two).await;
+    let submit = |at: &str| json!({"at": at, "act": {"do": "submit", "text": "Hello"}});
+    let notes = |at: &str| json!({"at": at, "bot": "first"});
+    let picture = |at: &str| device.homes.give("paste_image", json!({"at": at}), File::new("soup.png", vec![1]));
+    let elsewhere = Err("You just went to other bots. Try again.".into());
+    for at in [one.id(), "this".into()] {
+        assert_eq!(device.command("act", submit(&at)).await, elsewhere);
+        assert_eq!(device.command("bot_notes", notes(&at)).await, elsewhere);
+        assert_eq!(soon(picture(&at)).await, elsewhere);
+    }
+    device.done("act", submit(&two.id())).await;
+    device.done("bot_notes", notes(&two.id())).await;
+    soon(picture(&two.id())).await.unwrap();
+    // It goes to the home it was meant for, also when the user leaves right after.
+    let last = device.homes.command("act", submit(&two.id()));
+    device.done("use_home", json!({"id": one.id()})).await;
+    assert_eq!(soon(last).await, Ok(Value::Null));
+    assert_eq!((one.bots.count("submit"), one.bots.count("bot_notes"), one.bots.count("paste_image")), (0, 0, 0));
+    assert_eq!((two.bots.count("submit"), two.bots.count("bot_notes"), two.bots.count("paste_image")), (2, 1, 1));
+    // The home has no use for where it is.
+    assert!(two.bots.done().iter().all(|done| done["with"]["at"].is_null() && done["at"].is_null()));
+}
+
 #[tokio::test]
 async fn a_device_comes_back_after_a_restart() {
     let host = TestHost::start(on_loopback(), None).await;

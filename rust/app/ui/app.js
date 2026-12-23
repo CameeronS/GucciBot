@@ -1,17 +1,21 @@
 // The one place that talks to Rust. Without it, as in `look.sh`, the pages draw `window.demo` instead.
 import { attempt, onFailed } from "./failures.js";
-import { html, render, useEffect, useRef, useState } from "./preact.js";
+import { html, render, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
 
 const tauri = window.__TAURI__;
+
+/** The home whose bots the page shows, as its view says. */
+let shownAt = null;
+/** Asks the app for something, by the name of a command. It says whose bots the user saw when they did it, as they can be with
+ * others by the time it gets there, and the app does nothing with those. */
+const ask = (command, more) => (tauri ? tauri.core.invoke(command, { at: shownAt, ...more }) : console.log(command, more));
 
 /** Sends something the user did, such as `act("switchTo", { id })`. See `Act` in view.rs. When it fails, it tells the user
  * where they did it. Gives whether it worked, so what they typed can stay until it did. */
 export const act = (what, more) => attempt(tryAct(what, more));
 /** The same for what tells the user itself: it fails with the reason. */
-export const tryAct = async (what, more = {}) => tauri ? tauri.core.invoke("act", { act: { do: what, ...more } }) : console.log(what, more);
+export const tryAct = async (what, more = {}) => tauri ? ask("act", { act: { do: what, ...more } }) : console.log(what, more);
 
-/** Asks for something only the windows can do, by the name of a command in main.rs. */
-const ask = (command, more) => (tauri ? tauri.core.invoke(command, more) : console.log(command, more));
 /** Opens `chat` or `settings`. */
 export const openWindow = (what) => ask("open_window", { what });
 /** Opens a menu on the call bar: the `people` to talk to, or what's possible with the `bar`. */
@@ -40,7 +44,10 @@ export const pickBotFolder = (bot) => attempt(ask("pick_bot_folder", { bot }));
  * or the user closed the choice. */
 export const pickGmailClient = () => ask("pick_gmail_client");
 /** Adds a pasted image to the draft. `file` is what the clipboard event gives. */
-export const pasteImage = (file) => attempt(file.arrayBuffer().then((data) => ask("paste_image", { name: file.name, data: [...new Uint8Array(data)] })));
+export const pasteImage = (file) => {
+  const at = shownAt;
+  return attempt(file.arrayBuffer().then((data) => ask("paste_image", { at, name: file.name, data: [...new Uint8Array(data)] })));
+};
 export const openMicrophoneSettings = () => ask("open_microphone_settings");
 /** The choice between Voice Isolation and the others, on a Mac. */
 export const showMicrophoneModes = () => ask("show_microphone_modes");
@@ -97,7 +104,7 @@ export function useElevenLabs() {
       changed = true;
       setStatus(payload);
     });
-    stop.then(() => tauri.core.invoke("elevenlabs_settings")).then((saved) => {
+    stop.then(() => ask("elevenlabs_settings")).then((saved) => {
       if (!changed) setStatus(saved);
     }).catch(() => setStatus({ problem: "Couldn’t load ElevenLabs settings." }));
     return () => stop.then((it) => it());
@@ -107,13 +114,13 @@ export function useElevenLabs() {
 
 export function saveElevenLabs(settings) {
   if (!tauri) return Promise.reject("ElevenLabs is unavailable in demos.");
-  return settings ? tauri.core.invoke("set_elevenlabs", settings) : tauri.core.invoke("forget_elevenlabs");
+  return settings ? ask("set_elevenlabs", settings) : ask("forget_elevenlabs");
 }
 
 /** The Vault never gives a value back, and a value only goes from a password field straight to Rust. */
-export const vaultNames = async () => tauri ? tauri.core.invoke("vault_names") : window.demo?.vault ?? [];
-export const saveSecret = (name, value) => tauri ? tauri.core.invoke("save_secret", { name, value }) : Promise.reject("There’s no Vault in demos.");
-export const forgetSecret = (name) => tauri ? tauri.core.invoke("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
+export const vaultNames = async () => tauri ? ask("vault_names") : window.demo?.vault ?? [];
+export const saveSecret = (name, value) => tauri ? ask("save_secret", { name, value }) : Promise.reject("There’s no Vault in demos.");
+export const forgetSecret = (name) => tauri ? ask("forget_secret", { name }) : Promise.reject("There’s no Vault in demos.");
 export const vaultLinks = async (bot) => tauri ? ask("vault_links", { bot }) : window.demo.links?.[bot] ?? [];
 export const setVaultLink = async (bot, name, linked) => {
   if (tauri) return ask("set_vault_link", { bot, name, linked });
@@ -136,9 +143,9 @@ export const revokeDestination = async (bot, id) => {
   return window.demo.grants = (await vaultGrants(bot)).filter((grant) => grant.id !== id);
 };
 /** Save securely with the value, or Cancel with null, on a bot's card. */
-export const answerSecret = (bot, name, value) => tauri ? tauri.core.invoke("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
+export const answerSecret = (bot, name, value) => tauri ? ask("answer_secret", { bot, name, value }) : Promise.reject("There’s no Vault in demos.");
 /** Send with what the user picked, `{ options, other }`, or Cancel with null, on a bot's question. */
-export const answerQuestion = (bot, picked) => tauri ? tauri.core.invoke("answer_question", { bot, picked }) : Promise.reject("Questions can’t be answered in demos.");
+export const answerQuestion = (bot, picked) => tauri ? ask("answer_question", { bot, picked }) : Promise.reject("Questions can’t be answered in demos.");
 /** What each bot may do in Notion, and where. */
 export const notionConnections = async () => tauri ? ask("notion_connections") : window.demo?.notion ?? [];
 export const notionConnect = (bot, mode, token) => tauri ? ask("notion_connect", { bot, mode, token })
@@ -179,7 +186,7 @@ async function followHomes() {
     changed = true;
     settleHomes(payload);
   });
-  const first = await tauri.core.invoke("homes").catch(() => null);
+  const first = await ask("homes").catch(() => null);
   if (!changed) settleHomes(first);
 }
 export function useHomes() {
@@ -235,7 +242,7 @@ export const blockAsk = async (id) => ask("block_ask", { id });
 // What goes wrong here ends up in the journal, up to a point: a page can fail at every redraw.
 let reports = 0;
 const report = (what) => {
-  if (tauri && reports++ < 20) tauri.core.invoke("report", { what }).catch(() => {});
+  if (tauri && reports++ < 20) ask("report", { what }).catch(() => {});
 };
 addEventListener("error", ({ message, filename, lineno, colno, error }) => report(error?.stack ? `${message}\n${error.stack}` : `${message} (${filename}:${lineno}:${colno})`));
 addEventListener("unhandledrejection", ({ reason }) => report(`${reason}${reason?.stack ? `\n${reason.stack}` : ""}`));
@@ -245,21 +252,31 @@ addEventListener("unhandledrejection", ({ reason }) => report(`${reason}${reason
 export async function start(Page, Waiting = () => null) {
   const Root = ({ first }) => {
     const [view, setView] = useState(first), current = useHomes()?.current;
-    const open = useRef(window.initialPanel ?? window.demo?.open), [, redraw] = useState();
+    const open = useRef(window.initialPanel ?? window.demo?.open), told = useRef(0), [, redraw] = useState();
+    // Once the page has changed, so what was done to the last bots until then still says so.
+    useLayoutEffect(() => { shownAt = view?.at ?? null; }, [view]);
     useEffect(() => onFailed(() => redraw({})), []);
     useEffect(() => {
       if (!tauri) return;
-      const stops = [tauri.event.listen("view", (event) => setView(event.payload)), tauri.event.listen("level", (event) => hear(event.payload))];
+      const see = ({ payload }) => {
+        told.current++;
+        setView(payload);
+      };
+      const stops = [tauri.event.listen("view", see), tauri.event.listen("level", (event) => hear(event.payload))];
       return () => stops.forEach((stop) => stop.then((it) => it()));
     }, []);
     // Another home has other bots, and the chat of the last one may not stay there as if it were its own.
-    useEffect(() => { tauri?.core.invoke("view").then(setView); }, [current]);
+    useEffect(() => {
+      const before = told.current;
+      // What it was told meanwhile is newer.
+      if (tauri) ask("view").then((view) => { if (told.current === before) setView(view); });
+    }, [current]);
     if (!view) {
       open.current = null;
       return html`<${Waiting} />`;
     }
     return html`<${Page} view=${view} open=${open.current} />`;
   };
-  const [first] = await Promise.all([tauri ? tauri.core.invoke("view") : window.demo.view, followHomes()]);
+  const [first] = await Promise.all([tauri ? ask("view") : window.demo.view, followHomes()]);
   render(html`<${Root} first=${first} />`, document.body);
 }

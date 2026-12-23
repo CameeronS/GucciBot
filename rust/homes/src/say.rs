@@ -14,6 +14,8 @@ pub const NOT_SHARED: &str = "Other devices can’t join this computer yet. Turn
 pub const NOT_A_HOME: &str = "No bots live on this device.";
 pub const NO_HOME: &str = "This device hasn’t joined a home yet.";
 pub const LIVE_HERE: &str = "Your bots live on this computer.";
+/// For what the user did to the bots of another home than the one in use.
+pub const ELSEWHERE: &str = "You just went to other bots. Try again.";
 pub const FORGOTTEN: &str = "This device doesn’t know that home any more. Join it again with a new code.";
 pub const THIS_COMPUTER: &str = "That’s the code of this computer. Enter it on another device.";
 pub const NO_NAME: &str = "Enter a name first.";

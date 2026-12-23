@@ -43,9 +43,14 @@ const asleep = (view) => ({ ...view, isUsable: false, canDictate: false, canStee
   phase: ["thinking", "speaking"].includes(view.phase.is) ? { is: "ready" } : view.phase });
 
 function Main({ view: told, open }) {
-  const homes = useHomes(), latest = forDevice(told, homes), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
+  const known = useHomes();
+  // It hears of another home a moment before it has the view of its bots.
+  const homes = known && { ...known, current: told.at ?? known.current };
+  const latest = forDevice(told, homes), home = otherHome(homes), away = useAway(homes), isAway = !!away?.isShown;
   const now = isAway ? asleep(latest) : latest, view = looking(now), { caller } = view;
   const bot = view.bots.find((it) => it.id === view.current), isBroken = view.phase.is === "broken";
+  // Whose chat it is. The first bot has the same id on every computer.
+  const chat = `${homes?.current ?? "this"} ${bot.id}`;
   // Joining another home from there is still a part of it, until that home is the one in use.
   const isFirst = useRef(false);
   if (isFirstStart(view, homes)) isFirst.current = true;
@@ -238,14 +243,14 @@ function Main({ view: told, open }) {
             </${Notice}>`}
           <fieldset class="reach" role="presentation" disabled=${isAway}>
           ${view.agents?.approvals.length > 0 && html`<${Approvals} approvals=${view.agents.approvals} />`}
-          ${view.mail && html`<${MailCards} key=${`mail ${bot.id}`} mail=${view.mail} bot=${bot} />`}
+          ${view.mail && html`<${MailCards} key=${`mail ${chat}`} mail=${view.mail} bot=${bot} />`}
           ${view.notion?.bot === bot.id && html`<${Notion} key=${view.notion.id} request=${view.notion} />`}
           ${view.proposed?.bot === bot.id && html`<${Proposal} proposed=${view.proposed} bot=${bot} />`}
-          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${view.secret.name} asked=${view.secret} bot=${bot} />`}
+          ${view.secret?.bot === bot.id && html`<${SecretCard} key=${`${chat} ${view.secret.name}`} asked=${view.secret} bot=${bot} />`}
           ${view.providerQuestion?.bot === bot.id && html`<${QuestionCard} key=${view.providerQuestion.request} heading=${`${bot.name} asks in T3 Code`}
               question=${view.providerQuestion} onAnswer=${(picked) => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked })}
               onCancel=${() => tryAct("replyToProvider", { bot: bot.id, request: view.providerQuestion.request, picked: null })} />`}
-          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${bot.id} ${view.question.text}`} heading=${`${bot.name} asks`}
+          ${view.question?.bot === bot.id && html`<${QuestionCard} key=${`question ${chat} ${view.question.text}`} heading=${`${bot.name} asks`}
               question=${view.question} onAnswer=${(picked) => answerQuestion(bot.id, picked)} onCancel=${() => answerQuestion(bot.id, null)} />`}
           </fieldset>
           ${isChoosing ? null
@@ -260,7 +265,7 @@ function Main({ view: told, open }) {
             : caller ? html`<div class="elsewhere"><span>You’re on a call with ${caller.name}.</span>
                 <button class="push large default" aria-label=${`Switch the call to ${bot.name}`} disabled=${!view.isUsable} onClick=${() => act("putThrough", { id: bot.id })}><span>Switch to ${bot.name}</span></button>
                 <span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span></div>`
-            : html`<${Composer} key=${`composer ${bot.id}`} view=${view} bot=${bot} away=${away} canAttach=${canAttach} settings=${covered} onConnect=${() => showPlugins("t3code")} open=${open} />`}
+            : html`<${Composer} key=${`composer ${chat}`} whose=${chat} view=${view} bot=${bot} away=${away} canAttach=${canAttach} settings=${covered} onConnect=${() => showPlugins("t3code")} open=${open} />`}
         </div>
         ${isMaking && html`<div hidden=${!!active}><${NewBot} view=${view} speech=${speech} appearance=${appearance} onChange=${setAppearance} onClose=${cancel} /></div>`}
         ${active && !isPage && covered && !isMaking && html`<div class="panel-backdrop" onClick=${closePanel}></div>`}
