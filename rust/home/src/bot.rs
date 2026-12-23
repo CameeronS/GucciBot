@@ -1309,8 +1309,14 @@ impl Bots {
 }
 
 impl Here {
-    /// Has the bot do this for this device, until it's done or the user cuts in.
-    fn start_turn(&self, bot: &str, work: impl AsyncFnOnce(&Self) -> Result<()> + 'static) {
+    /// Has the bot do this for this device, until it's done or the user cuts in. A bot does one thing at a time, so whatever
+    /// it was at ends here.
+    fn start_turn(&self, bot: &str, what: Work, work: impl AsyncFnOnce(&Self) -> Result<()> + 'static) {
+        if self.now().work_of(bot).is_some() {
+            self.stop_work(bot);
+            self.told(bot, false);
+        }
+        self.works(bot, what);
         let (this, id) = (self.clone(), bot.to_string());
         let task = self.spawn(async move {
             if let Err(error) = work(&this).await {

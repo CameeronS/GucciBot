@@ -415,10 +415,9 @@ impl Here {
     /// Has the bot reply to this. It's said on this device while its user talks with the bot, and shown wherever the chat is
     /// open. `opened` is the brain of the bot when its chat has just been opened for this.
     fn think_about(&self, bot: &str, opened: Option<Result<Brain>>, mut message: Message) {
-        self.works(bot, Work::Thinking);
         self.asks(bot);
         let bot = bot.to_string();
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             let result = this.converse(&bot, opened, &mut message).await;
             #[cfg(feature = "direct")]
             this.dropped_notion(&bot);
@@ -1004,17 +1003,22 @@ impl Here {
         } else if has_news {
             (self.listener(bot), Here::announce)
         } else {
-            if !self.mention_news()
-                && let Some(here) = self.next_sender(bot)
-            {
-                here.send_next(bot);
+            if self.mention_news() {
+                return;
             }
-            return;
+            let Some(here) = self.next_sender(bot) else { return };
+            (here, Here::send_next)
         };
-        // They may be talking on the device that hears it. That one goes on by itself once they're done.
-        if here.is(&self.seat) || here.is_quiet() {
+        if self.lets_go_on(&here, bot) {
             start(&here, bot);
         }
+    }
+
+    /// They may be talking on the device that this is for. That one has the bot go on by itself once they're done. When they
+    /// went on to another bot, it's for nobody here, so it waits for everyone who's still in the chat.
+    fn lets_go_on(&self, here: &Here, bot: &str) -> bool {
+        let is_quiet = |here: &Here| here.is(&self.seat) || here.is_quiet();
+        if here.is_at(bot) { is_quiet(here) } else { self.seats_at(bot).iter().all(is_quiet) }
     }
 
     /// More of what comes in this chat is for this device.
@@ -1262,7 +1266,6 @@ impl Here {
         if answer == deletion::Answer::Other {
             return false;
         }
-        self.works(&bot, Work::Thinking);
         {
             let state = &mut *self.change();
             let line = state.add_line(&bot, Kind::User, &message.text, vec![]);
@@ -1275,7 +1278,7 @@ impl Here {
                 own.draft.clear();
             }
         }
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             this.start_reply();
             let is_yes = answer == deletion::Answer::Yes;
             this.say_about(Some(id), &bot, &[asked.reply(is_yes)], true);
@@ -1346,9 +1349,8 @@ impl Here {
         let item = self.now().news_for(bot).cloned();
         let Some((brain, item)) = self.now().brain(bot).cloned().zip(item) else { return };
         let bot = bot.to_string();
-        self.works(&bot, Work::Thinking);
         self.notice(&bot, if item.needs_answer { Attention::Question } else { Attention::Finished });
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             let aloud = {
                 let own = this.own();
                 own.likes.speaks_up && own.talks_with(&bot) && own.mouth.is_ok()
@@ -1375,8 +1377,7 @@ impl Here {
             let Some(next) = state.brain(&bot).cloned().zip(answer.cloned()) else { return };
             next
         };
-        self.works(&bot, Work::Thinking);
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             let aloud = this.own().talks_with(&bot);
             // Its delivery starts right now, so it no longer waits. In a call it does again if they talk over the reply.
             this.state.borrow_mut().answers.written(aloud, |it| *it == answer);
@@ -1409,8 +1410,7 @@ impl Here {
             state.chat(&bot).has_retried = true;
             (brain, failed)
         };
-        self.works(&bot, Work::Thinking);
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             let why: Vec<_> = failed.iter().map(|order| order.why.clone()).collect();
             let ask = async |events: mpsc::UnboundedSender<Event>| brain.report(&why, |event| _ = events.send(event)).await;
             let aloud = this.own().talks_with(&bot);

@@ -414,9 +414,8 @@ impl Bots {
             return;
         };
         here.interrupt();
-        here.works(id, Work::Loading(format!("Telling {}…", bot.name)));
         brain.change_job(&job, false);
-        here.start_turn(id, async move |this| {
+        here.start_turn(id, Work::Loading(format!("Telling {}…", bot.name)), async move |this| {
             this.wake(&bot.id, &brain).await?;
             this.finish(&bot.id);
             Ok(())
@@ -700,8 +699,7 @@ impl Here {
 
     fn read_chat(&self, brain: Result<Brain>) {
         let bot = self.current();
-        self.works(&bot, Work::Opening);
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Opening, async move |this| {
             this.recall(&bot, &brain?).await;
             this.finish(&bot);
             Ok(())
@@ -755,14 +753,12 @@ impl Here {
             let own = &mut *self.change_own();
             (own.contact, own.problem, own.put_through) = (None, None, None);
         }
-        self.works(&id, Work::Loading("Starting a new conversation…".into()));
         {
             let state = &mut *self.change();
             // Nothing of the old conversation belongs in the new one.
             let chat = state.chat(&id);
-            let work = chat.work.take();
             chat.close();
-            (chat.brain, chat.lines, chat.work) = (Some(brain.clone()), Some(vec![]), work);
+            (chat.brain, chat.lines) = (Some(brain.clone()), Some(vec![]));
             self.setup.forget_page(&id);
             *state.restarts.entry(id.clone()).or_default() += 1;
             state.forget_progress(&id);
@@ -781,7 +777,7 @@ impl Here {
         }
         #[cfg(not(feature = "direct"))]
         self.save();
-        self.start_turn(&id.clone(), async move |this| {
+        self.start_turn(&id.clone(), Work::Loading("Starting a new conversation…".into()), async move |this| {
             let (bots, bot) = (this.clone(), id.clone());
             let start = async move {
                 brain.forget_conversation().await;

@@ -837,6 +837,66 @@ async fn a_rule_from_someone_who_moved_on_is_asked_about_in_the_chat() {
 }
 
 #[tokio::test]
+async fn a_message_waits_while_whoever_sent_it_talks() {
+    let (world, phone) = with_phone("first", at_work).await;
+    phone.call().await;
+    world.submit("Hello");
+    phone.see("the bot at work", |view| last(view) == BUSY.trim()).await;
+    phone.submit("Buy milk");
+    world.see("the wait", |view| view.draft.queued.len() == 1).await;
+    phone.pretend.say("Get six eggs too.");
+    phone.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|_, message| done(if message.starts_with("Hello") { "Hi." } else { "Okay." }));
+    world.see("the first reply", |view| last(view) == "Hi." && view.phase == Phase::Ready).await;
+    // Time enough to begin with the next one.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!((world.sent_to("main").len(), world.now().await.draft.queued.len()), (1, 1));
+    phone.pretend.quiet(5).await;
+    let view = phone.see("all replies", |view| view.lines.len() == 6 && view.phase == Phase::Listening).await;
+    assert_eq!(texts(&view), ["Hello", "Hi.", "Get six eggs too.", "Okay.", "Buy milk", "Okay."]);
+}
+
+/// A link can break while they talk. Then nobody says when they're done.
+#[tokio::test]
+async fn a_message_goes_on_when_whoever_sent_it_leaves_while_they_talk() {
+    let (world, mut phone) = with_phone("first", at_work).await;
+    phone.call().await;
+    world.submit("Hello");
+    phone.see("the bot at work", |view| last(view) == BUSY.trim()).await;
+    phone.submit("Buy milk");
+    world.see("the wait", |view| view.draft.queued.len() == 1).await;
+    phone.pretend.say("Get six eggs too.");
+    phone.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(|_, message| done(if message.starts_with("Hello") { "Hi." } else { "Okay." }));
+    world.see("the first reply", |view| last(view) == "Hi." && view.phase == Phase::Ready).await;
+    phone.bot = None;
+    let view = world.see("the second reply", |view| last(view) == "Okay." && view.phase == Phase::Ready).await;
+    assert_eq!(texts(&view), ["Hello", "Hi.", "Buy milk", "Okay."]);
+}
+
+/// The first one stops where it is, whoever forgot to stop it.
+#[tokio::test]
+async fn a_bot_never_has_two_turns() {
+    let world = World::start(|_, _| done("Okay.")).await;
+    let (tell, went_on) = tokio::sync::oneshot::channel::<()>();
+    let (done, second) = tokio::sync::oneshot::channel::<()>();
+    world.bot().run(|here| {
+        here.start_turn("first", Work::Thinking, async |_| {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            _ = tell.send(());
+            Ok(())
+        });
+        here.start_turn("first", Work::Thinking, async |_| {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            _ = done.send(());
+            Ok(())
+        });
+    });
+    second.await.unwrap();
+    assert!(went_on.await.is_err(), "the first turn went on alongside the second");
+}
+
+#[tokio::test]
 async fn news_is_told_once_and_said_only_where_they_talk_with_its_bot() {
     let (world, phone) = with_phone("first", voice::with_news).await;
     world.see("the threads", |view| view.contacts.iter().any(|contact| contact.name == "Dashboard")).await;

@@ -62,7 +62,7 @@ use support::{Request, TestServer};
 use tempfile::TempDir;
 
 use self::pretend::Pretend;
-use super::{Attachment, Change, DeviceId, Home, Seat, Setup, senses::Senses};
+use super::{Attachment, Change, DeviceId, Home, Seat, Setup, Work, senses::Senses};
 use crate::view::{Act, AppIcon, Pause, Phase, Theme, View};
 
 /// What a thread answers to a message, and whether that's all of it.
@@ -1365,7 +1365,7 @@ async fn a_panic_is_not_a_dead_window() {
     let world = World::start(|_, _| done("Okay.")).await;
     world.act(Act::Type { bot: "first".into(), text: "Keep this".into() });
     world.bot().run(|here| {
-        here.start_turn(&here.current(), async |_| panic!("on purpose, in a reply"));
+        here.start_turn(&here.current(), Work::Thinking, async |_| panic!("on purpose, in a reply"));
     });
     let view = world.wait("the trouble", |view| matches!(view.phase, Phase::Broken(_))).await;
     assert_eq!(view.draft.text, "Keep this");

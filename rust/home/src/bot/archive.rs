@@ -204,8 +204,7 @@ impl Here {
         }
         let Some(brain) = self.now().brain(bot).cloned() else { return };
         let (bot, thread) = (bot.to_owned(), thread.to_owned());
-        self.works(&bot, Work::Loading("Saving chat…".into()));
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Loading("Saving chat…".into()), async move |this| {
             let chat = if change == Change::Delete {
                 None
             } else {

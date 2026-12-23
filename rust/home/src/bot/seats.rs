@@ -501,6 +501,8 @@ impl Here {
         if let Some(glance) = glance.filter(|_| self.now().work_of(&self.current()).is_none()) {
             _ = self.choose(&glance.bot);
         }
+        // Something may have waited until they were done talking.
+        self.speak_up_when_quiet();
     }
 }
 

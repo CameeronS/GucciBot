@@ -32,7 +32,8 @@ This page is what the parts agree on. Change it in the same pull request as the 
 | | Theme, app icon, hotkey, tray, pause, speaking up, keeping the microphone ready | |
 
 - A bot has one conversation and at most one turn at a time, whoever started it. Two devices with the same chat open see
-  the same lines grow. A message from the second one waits its turn, like any message sent during a reply.
+  the same lines grow. A message from the second one waits its turn, like any message sent during a reply. When its turn
+  comes while whoever sent it talks to the bot, it waits until the bot has answered what they say.
 - Two devices can talk to two bots at once.
 - A question, approval or secret is answered once. The first answer wins, and the card goes away on every device. Each has
   an `id` that's never used again, and the answer names it. So an answer that comes late never counts for what the bot asks

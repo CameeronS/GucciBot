@@ -85,7 +85,7 @@ impl Bots {
         aloud: bool,
     ) -> impl Future<Output = ()> + use<> {
         let (this, speaker, brain) = (self.clone(), speaker.to_string(), brain.clone());
-        let owner = self.now().chats.get(&speaker).and_then(|chat| chat.turn.clone());
+        let turn = self.now().chats.get(&speaker).and_then(|chat| chat.turn.as_ref().map(|turn| turn.is_stopped.clone()));
         let before = self.restarts_of(&speaker);
         // The turn may also give it another name, but this is the one that started the threads.
         let name = self.now().view.roster.get(&speaker).map(|bot| bot.name.clone());
@@ -96,7 +96,7 @@ impl Bots {
             }
             this.file_work();
             let is_there = |here: &Here| {
-                let is_stopped = owner.as_ref().is_some_and(|turn| turn.is_stopped.get());
+                let is_stopped = turn.as_ref().is_some_and(|is_stopped| is_stopped.get());
                 here.current() == speaker && !is_stopped && !here.phase().is_dictating()
             };
             // The one that asked, or else one with the chat open, as long as its user is still there for this.

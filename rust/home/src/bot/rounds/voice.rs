@@ -216,11 +216,10 @@ impl Here {
         };
         let (words, bot) = (words.to_owned(), self.current());
         self.change().add_line(&bot, Kind::User, &words, vec![]);
-        self.works(&bot, Work::Thinking);
         if !spoken {
             self.arrived(&bot);
         }
-        self.start_turn(&bot.clone(), async move |this| {
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
             let (text, proposal) = match request {
                 Request::Spoken(text, proposal) => (text, proposal),
                 Request::Weekly(skill) => match this.weekly_proposal(&words, skill).await {

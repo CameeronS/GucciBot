@@ -65,9 +65,8 @@ impl Bots {
     pub(super) fn tell_rules(self: &Rc<Self>, id: &str) {
         let Some((here, brain)) = self.host(id).zip(self.rules_target(id)) else { return };
         here.interrupt();
-        here.works(id, Work::Thinking);
         let bot = id.to_string();
-        here.start_turn(id, async move |this| {
+        here.start_turn(id, Work::Thinking, async move |this| {
             this.sync_rules_now(&bot, &brain).await?;
             this.finish(&bot);
             Ok(())

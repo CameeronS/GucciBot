@@ -54,8 +54,8 @@ pub(super) struct Chat {
     pub notion: Option<crate::notion::Proposal>,
 }
 
-/// What the bot is doing for the user right now.
-#[derive(Clone)]
+/// What the bot is doing for the user right now. It ends when this goes, so a chat with one turn in it can't have another
+/// one going on.
 pub(super) struct Turn {
     /// The device it's for. Only that one speaks.
     pub seat: Rc<Sitting>,
@@ -115,6 +115,12 @@ impl Turn {
     pub fn stop(&self) {
         self.is_stopped.set(true);
         self.task.abort();
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
