@@ -589,6 +589,12 @@ function drive(steps) {
           return options();
         };
         const seen = { start: await offered("/"), later: await offered("Check /"), weekly: await offered("Every Sunday, run /") };
+        // Only its name counts, or "/pr" would find "approve" and Enter wouldn't send.
+        seen.described = await offered("/pr");
+        window.demo.skills = [{ name: "notion", description: "An installed skill" }, { name: "style", description: "Run lint checks" }];
+        await offered("/");
+        await wait('#skills [title="Run lint checks"]');
+        seen.installed = options();
         window.demo.skills = [];
         await offered("/not");
         // The list of skills is read again every second.
@@ -1242,7 +1248,7 @@ test("a slash inside a sentence offers skills, and one pick puts the name there 
 test("the slash menu offers /notion at the start of a message to a bot on this computer", { skip }, async () => {
   assert.deepEqual(await run({ open: "skills", steps: ["notion"] }), {
     start: ["/poteto-mode", "/notion"], later: ["/poteto-mode"], weekly: ["/poteto-mode"],
-    picked: "/notion ", chips: ["Remove /notion"], sent: false,
+    described: [], installed: ["/style", "/notion"], picked: "/notion ", chips: ["Remove /notion"], sent: false,
   });
 });
 

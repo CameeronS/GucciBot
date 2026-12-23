@@ -29,8 +29,9 @@ function commandAt({ value, selectionStart: caret, selectionEnd }, anywhere) {
 
 const loading = { skills: [], message: "Loading skills…" };
 
-/** What the app does itself, in home/src/bot/answering.rs. No skill can have this name. */
-const notion = { name: "notion", description: "Find and read pages, and change them once you approve." };
+/** What the app does itself, in home/src/bot/answering.rs, also when a skill with this name is installed. A search only
+ * finds it by its name, so it has no `description`. */
+const notion = { name: "notion", description: "", detail: "Find and read pages, and change them once you approve." };
 
 function useSkillList(runner, lookup, isChat) {
   const [list, setList] = useState(loading);
@@ -102,10 +103,10 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     const sections = botId && botId === connections?.botId ? connections : null;
     const owned = new Set(sections?.owned.map((skill) => skill.name));
     const shared = new Set(sections?.private.map((skill) => skill.name));
-    const matches = rankSkills(offersNotion ? [...list.skills, notion] : list.skills, query).map(({ skill }) => {
+    const matches = rankSkills(offersNotion ? [...list.skills.filter((skill) => skill.name !== notion.name), notion] : list.skills, query).map(({ skill }) => {
       const group = skill === notion ? "Plugins" : owned.has(skill.name) ? "Bot skills" : shared.has(skill.name) ? "Private skills" : "Skills";
       return {
-        key: skill.name, name: skill.name, prefix: "/", detail: skill.description,
+        key: skill.name, name: skill.name, prefix: "/", detail: skill.detail ?? skill.description,
         group: query ? null : group, icon: html`<${Icon} name=${skill === notion ? "plug" : "cube"} size=${16} />`,
       };
     });
