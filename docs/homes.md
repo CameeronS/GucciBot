@@ -110,15 +110,79 @@ the relay, and `rust/link/src/account.rs` is the client for it.
 
 ### What goes over it
 
-From the device: `{"hello": {"version": 1, "app": "0.9.9", "name": "…", "platform": "mac|windows|linux|ios|android"}}`,
-then `{"act": Act}` as the page sends it, and `{"ask": {"id": 7, "what": "notes", …}}` for what has an answer.
+`rust/homes` (`guccibot-homes`) speaks this on both sides. The computer with the bots is a `Host`. Whatever shows the
+pages keeps `Homes`. The desktop app has both, a server only the first and a phone only the second.
 
-From the home: `{"welcome": {"version": 1, "home": "…"}}`, `{"view": {"rev": 1, "all": View}}`, then
-`{"view": {"rev": 2, "from": 1, "patch": […]}}` as a JSON Patch. A device that misses one asks for all of it again. Then
-`{"answer": {"id": 7, "ok": …}}` or `{"answer": {"id": 7, "problem": "…"}}`, `{"open": "https://…"}`, `"front"` and
-`"alert"`.
+From the device:
 
-A device with another `version` is told in plain words which of the two to update.
+```jsonc
+{ "hello": { "version": 1, "app": "0.9.9", "name": "…", "platform": "mac",    // windows, linux, ios, android
+             "run": 1234, "sits": true } }
+{ "act": { "id": 8, "with": { "do": "submit", … } } }           // an `Act`, as the page sends it
+{ "ask": { "id": 9, "what": "bot_notes", "with": { … } } }      // what has an answer, with the page's arguments
+{ "saw": 12 }                                                   // the last view it has
+"again"                                                         // a patch didn't fit: it needs the whole view
+```
+
+A file is a frame of bytes with its own `id`, and `{ "what": "paste_image", "name": "cat.png", "with": { … } }` as text in
+front. It has a name and never a path.
+
+From the home:
+
+```jsonc
+{ "welcome": { "version": 1, "home": "…", "knows": true } }
+{ "view": { "rev": 1, "all": View } }
+{ "view": { "rev": 2, "from": 1, "patch": […] } }               // a JSON Patch, or `all` again when that's smaller
+{ "answer": { "id": 9, "ok": … } }                              // or "problem": "…", also for acts and files
+{ "home": { "invite": null, "devices": […], "asks": […] } }     // the home itself, as in `here` and `asks` below
+{ "open": "https://…" }                                         // for the user's browser
+{ "copy": "…" }                                                 // for the user's clipboard, after `exportBundle`
+"front"
+"alert"
+```
+
+The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the picture's type in front.
+
+- **Hello** is said on every new link, and again when the user goes to this home or leaves it. A device stays connected to
+  every home it knows, so that `standing` is true for each. Only where it `sits` does it have a seat and get views.
+- **`version`** is read before anything else in `hello` and `welcome`, so that the rest can change. A device that finds
+  another one tells which of the two to update. It keeps the link, and goes on by itself after the update.
+- **Views** go out at most 30 times a second, and at most 4 are on their way without a `saw`. A slow device so gets the
+  newest view, not all of them.
+- **What a device can ask for** is one table in code, `TABLE` in `rust/homes/src/table.rs`. A home refuses the rest before
+  the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
+  the app and what the pages call, so a new command fails the test until someone decides where it goes.
+- A picture or file can have 15 MB.
+
+#### When the connection breaks
+
+`run` is a random number for as long as the device's app runs, and it counts its acts, asks and files in one row from
+there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. After a
+restart it doesn't remember (`knows` is `false`).
+
+| What | While the home is out of reach | Sent, but no answer came |
+| --- | --- | --- |
+| Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done | The same answer after connecting again. If the home restarted, or it takes over 10 seconds, it fails with a sentence that says to look whether it worked |
+| Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
+| `stop` | Fails at once: later it could stop another reply | As the first |
+| `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |
+
+Nothing is lost silently, as each has an answer or a problem. Messages that wait longer than 10 seconds are the page's to
+keep: it sends them once it's `connected`.
+
+#### What a joined device can't do
+
+The page gets a sentence that says so.
+
+| Left out | Why |
+| --- | --- |
+| `connect`, `connectOutlook`, `reconnectMail`, `pick_gmail_client`, and `notion_connect` for all of Notion | The sign-in page comes back to 127.0.0.1, which has to be the computer with the bots |
+| `pick_bot_folder` | The folder is on the home. Typing its path works (`addBotFolder`) |
+
+These stay on the device, which has its own: windows and menus, updates, the hotkey, the tray, launch at login, theme and
+app icon, the clipboard, file dialogs, the microphone, speech and the ElevenLabs key. The `View` of a home has fields for
+some of them (`theme`, `appIcon`, `shortcut`, `launchAtLogin`, `showsInTray`, `keepsReady`, `hasHotkey`, `hasMicrophone`),
+and the app puts its own values there before the page gets it.
 
 Speech stays on the device. It sends the words it heard, and gets the words to say. No sound goes to the home.
 
@@ -133,6 +197,7 @@ and answers the command `homes` with the same:
   "list": [{ "id": "…", "name": "Cameron's MacBook", "kind": "mac",   // mac, windows, linux
              "standing": { "is": "connected", "route": "local" } }],  // or "relay"
              // { "is": "connecting" }, { "is": "offline", "since": "…" }, { "is": "refused", "why": "…" }
+             // While it's connected also "invite" and "devices", as in `here`. Otherwise they're null.
   "here": {                      // this computer as a home
     "id": "…",                   // its home id, the same kind as in `list` and `account.homes`
     "name": "…", "isShared": false, "problem": null,
@@ -140,6 +205,7 @@ and answers the command `homes` with the same:
     "devices": [{ "id": "…", "name": "…", "platform": "ios", "isOn": true, "lastSeen": "…" }]
   },
   "joining": null,               // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
+  "offered": null,               // a "guccibot://join/…" link that something outside GucciBot opened
   "account": null,               // see below
   "asks": []                     // who wants to join the home in use, or this computer:
              // { "id": "…", "home": "this", "name": "…", "platform": "ios", "at": "…", "code": "R8TW-3HNC", "until": "…" }
@@ -179,6 +245,10 @@ What the page counts on:
   page tidies up what was typed. Each try starts with `asking`, also after a failed one. It only joins: the page then sends
   `use_home`. How it ended stays in `joining` until the next try.
 - **`use_home { "id": "this" }`** goes back to this computer. Forgetting the current home does the same.
+- **`offered`** only fills the field for the code. Any website can open such a link, so joining with it is up to the user.
+  It's `null` again at the next `join_home`.
+- **A home elsewhere.** `invite_device`, `cancel_invite` and `remove_device` take the `home` they're for, an id in `list`.
+  Without it that's this computer, or the home in use where `here` is `null`.
 - **An invite** goes back to `null` when it was used, cancelled, tried too often or too old. The page sends `share_here`
   before `invite_device` when this computer isn't shared yet.
 - **Signing in.** `send_code` leads to `code`, and `enter_code` to `in`. A wrong code fails the command and stays in
