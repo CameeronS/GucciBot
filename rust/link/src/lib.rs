@@ -26,7 +26,7 @@ pub use account::{
 pub use code::{Code, Ticket};
 pub use device::{Device, Standing, join};
 pub use error::{Error, Result};
-pub use frame::{Frame, MOST_IN_A_FRAME};
+pub use frame::{Frame, MOST_IN_A_FRAME, Packed};
 pub use home::{Guest, Here, Home, HomeRecord, HomeSetup, Invite, Listen, SaveHome, Seen};
 pub use keys::{HomeId, Keys, PublicKey};
 pub use link::{Link, Route};

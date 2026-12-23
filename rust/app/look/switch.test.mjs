@@ -118,6 +118,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
       if (command === "act") {
         calls.push(args.act);
         if (state.breaks) throw state.breaks;
+        if (state.hangs === args.act.do) return new Promise(() => {});
         app.act(args.act);
         return tell("view", shown());
       }
@@ -136,7 +137,7 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
 /** Runs in the page: does what a user does, one step after another. A step is the name of what they click, or
  * `{ type: [name, text] }`, `{ see: text }` to wait for it, `{ ends }` for how the next sign-in goes, `{ press: key }`,
  * `{ search: text }` in the palette, `{ enter: name }` for the same with the keyboard, `{ double: name }` for only the second half of a double click, `{ toggle }` for the
- * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ scroll }`, `{ standing }` for how the home in use can be reached, or the `home` with this id, `{ behind: id }` to
+ * switch of a bot, `{ breaks: why }` to have everything they do fail from now on, `{ hangs: what }` to have this act never get an answer, `{ scroll }`, `{ standing }` for how the home in use can be reached, or the `home` with this id, `{ behind: id }` to
  * go to another home that the page hears of later, `{ arrive }` for another device that
  * uses the code, `{ knock }` for one that asks to join, `{ offer: link }` for a link to join with that a website opens, `{ write }` for a message, `{ labels: name }` for everything to press or set, or `{ read: name }` to keep what's there. */
 function walk(steps) {
@@ -181,6 +182,7 @@ function walk(steps) {
       } else if (step.see) await until(() => text().includes(step.see), step.see);
       else if (step.ends) state.next = step.ends;
       else if ("breaks" in step) state.breaks = step.breaks;
+      else if ("hangs" in step) state.hangs = step.hangs;
       else if (step.press) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: step.press, bubbles: true, cancelable: true }));
       else if (step.double) (await control(step.double)).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
       else if (step.toggle) document.querySelector(`.plugins [role="switch"][aria-label="${step.toggle}"]`).click();
@@ -1893,11 +1895,14 @@ test("switching homes shows who it waits for, then that home's bots, and Setting
   assert.deepEqual(acts(it).filter(([name]) => name === "addBotFolder"), [["addBotFolder", { id: chef, folder: "/srv/site" }]]);
 });
 
+/** What Enter does, or "Send now" with a `turn`. */
+const sent = (text, turn = null) => ["submit", { bot: potato, text, revision: 0, turn }];
+
 test("a gap under two seconds shows nothing, and what was sent in it goes out after", { skip }, async () => {
   const it = await visit([{ standing: { is: "connecting" } }, { write: "Quick one" }, "Send Message", { wait: 900 }, { read: "gap" }, { standing: { is: "connected", route: "local" } }, { wait: 100 }],
     { page: null, homes: "elsewhere" });
   assert.doesNotMatch(it.gap.text, /Connecting to|Can’t reach|Sends when/);
-  assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Quick one" }], ["submit", { bot: potato }]]);
+  assert.deepEqual(acts(it), [sent("Quick one")]);
 });
 
 test("while the home can't be reached the chat stays readable, and a message waits for it", { skip }, async () => {
@@ -1911,7 +1916,7 @@ test("while the home can't be reached the chat stays readable, and a message wai
   assert.equal(it.kept.calls, it.away.calls, "nothing goes to a home that isn't there");
   assert.match(it.trying.text, /Can’t reach Cameron’s MacBook/, "another try doesn't change the words");
   assert.doesNotMatch(it.back.text, /Can’t reach|Sends when/);
-  assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+  assert.deepEqual(acts(it), [sent("Is dinner ready?")]);
 });
 
 test("a message that waited goes out once a home that started again can take it", { skip }, async () => {
@@ -1921,7 +1926,7 @@ test("a message that waited goes out once a home that started again can take it"
   assert.match(it.starting.text, /Sends when Potato is ready\./);
   assert.equal(it.starting.fields.Message, "Are you back yet?");
   assert.doesNotMatch(it.ready.text, /Sends when/);
-  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Are you back yet?" }], ["submit", { bot: potato }]], "nothing goes out before that");
+  assert.deepEqual(acts(it), [sent("Are you back yet?")], "nothing goes out before that");
 });
 
 /** From the bots of another computer to those of this one, and back. The first bot has the same id on both. */
@@ -1936,8 +1941,8 @@ test("a message that waits for its home goes to no other one, and goes out once 
   const it = await visit([{ standing: away }, { write: "Is dinner ready?" }, "Send Message", ...toHere, { read: "here" }, isBack, ...backThere, { read: "back" }], twins);
   assert.equal(it.here.fields.Message, "Written here", "this computer keeps its own draft");
   assert.doesNotMatch(it.here.text, /Sends when/);
-  assert.deepEqual(written(it), [["studio", "type"], ["studio", "submit"]]);
-  assert.equal(acts(it).find(([name]) => name === "type")[1].text, "Is dinner ready?");
+  assert.deepEqual(written(it), [["studio", "submit"]]);
+  assert.deepEqual(acts(it), [sent("Is dinner ready?")]);
   assert.doesNotMatch(it.back.text, /Sends when/);
 });
 
@@ -1958,7 +1963,7 @@ test("a waiting message stays with its bot when the user looks at another one", 
   assert.equal(it.waits.fields.Message, "Is dinner ready?");
   assert.match(it.waits.text, /Sends when Potato is ready\./);
   assert.doesNotMatch(it.sent.text, /Sends when/);
-  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+  assert.deepEqual(acts(it), [sent("Is dinner ready?")]);
 });
 
 test("all that goes to the bots says whose bots the user saw, and what was meant for others isn't done", { skip }, async () => {
@@ -1975,7 +1980,12 @@ test("Stop and Send now say which reply they're for", { skip }, async () => {
   const reply = (turn) => ({ view: { phase: { is: "thinking" }, canSteer: true, canSubmit: true, turn } });
   const it = await visit([reply(7), "Stop", reply(8), "Stop", { write: "And this" }, "Send now"], { page: null });
   const said = acts(it).filter(([name]) => name !== "type");
-  assert.deepEqual(said, [["stop", { bot: potato, turn: 7 }], ["stop", { bot: potato, turn: 8 }], ["steer", { bot: potato, id: null, turn: 8 }]]);
+  assert.deepEqual(said, [["stop", { bot: potato, turn: 7 }], ["stop", { bot: potato, turn: 8 }], sent("And this", 8)]);
+});
+
+test("what's sent is what the field has, also when the home doesn't have that yet", { skip }, async () => {
+  const it = await visit([{ write: "Short" }, { hangs: "type" }, { write: "The whole story" }, "Send Message", { view: { phase: { is: "thinking" }, canSteer: true, turn: 3 } }, { write: "And its end" }, "Send now"], { page: null });
+  assert.deepEqual(acts(it).filter(([name]) => name !== "type"), [sent("The whole story"), sent("And its end", 3)]);
 });
 
 test("a home that refuses says why and what to do", { skip }, async () => {
@@ -2003,8 +2013,7 @@ test("what doesn't work says so where the user did it, and what they typed stays
 
   const chat = await visit([breaks, { write: "Is dinner ready?" }, "Send Message", says, { read: "failed" }, works, "Send Message", { wait: 100 }, { read: "worked" }], { ...open, page: null, width: 400 });
   assert.equal(chat.failed.fields.Message, "Is dinner ready?");
-  assert.ok(!acts(chat).slice(0, chat.failed.calls).some(([name]) => name === "submit"), "no older draft is sent in its place");
-  assert.deepEqual(acts(chat).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+  assert.deepEqual(acts(chat).filter(([name]) => name === "submit"), [sent("Is dinner ready?"), sent("Is dinner ready?")], "no older draft is sent in its place");
   assert.ok(!chat.worked.text.includes(why));
 
   const bot = await visit(["New Bot", "Code Scout", breaks, "Create Bot", says, { read: "failed" }, works, "Create Bot", { wait: 100 }, { read: "worked" }, breaks, "New Group", says, "Usage", { wait: 300 }, { read: "usage" }], { ...open, page: null });

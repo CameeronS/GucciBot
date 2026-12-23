@@ -611,15 +611,37 @@ impl Device {
         self.bot().run(|here| here.act(Act::Stop { bot: here.current(), turn: here.turn_now() }));
     }
 
-    /// Sends the draft, or the message that waits with this `id`, in the middle of the reply that goes on right now.
-    fn steer(&self, id: Option<String>) {
+    /// Has the bot hear the message that waits with this `id` in the middle of the reply that goes on right now.
+    fn steer(&self, id: String) {
         self.bot().run(|here| here.act(Act::Steer { bot: here.current(), id, turn: here.turn_now() }));
     }
 
     fn submit(&self, text: &str) {
         let bot = self.bot().view().roster.current().id.clone();
         self.act(Act::Type { bot: bot.clone(), text: text.into() });
-        self.act(Act::Submit { bot });
+        self.send_draft(&bot);
+    }
+
+    /// As Enter does it.
+    fn send_draft(&self, bot: &str) {
+        self.send(bot, false);
+    }
+
+    /// Sends the draft in the middle of the reply that goes on right now.
+    fn send_now(&self) {
+        let bot = self.bot().view().roster.current().id.clone();
+        self.send(&bot, true);
+    }
+
+    fn send(&self, bot: &str, is_now: bool) {
+        let bot = bot.to_string();
+        self.bot().run(move |here| {
+            let turn = here.turn_now().filter(|_| is_now);
+            let draft = here.change_own().draft_of(&bot).map(|draft| (draft.text.clone(), draft.revision));
+            if let Some((text, revision)) = draft {
+                here.act(Act::Submit { bot, text, revision, turn });
+            }
+        });
     }
 
     /// Types this and waits until the bot is done with it.
@@ -822,7 +844,7 @@ async fn a_failed_send_keeps_the_draft() {
     assert!(view.can_submit() && view.lines.is_empty());
 
     world.threads.is_failing.store(false, SeqCst);
-    world.act(Act::Submit { bot: "first".into() });
+    world.send_draft("first");
     let view = world.wait("the answer", |view| view.can_submit() && view.lines.len() == 2).await;
     assert_eq!((texts(&view), &view.problem), (vec!["Are you there?", "Here."], &None));
 }

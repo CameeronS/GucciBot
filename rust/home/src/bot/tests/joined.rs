@@ -546,8 +546,7 @@ async fn a_call_from_there_goes_on_for_several_turns() {
     pc.hears("Fine, thanks.").await;
     shared.listens(&pc).await;
     // Typed words get a spoken answer too, and a cough none at all.
-    pc.does(json!({"do": "type", "bot": "first", "text": "Got to go"})).await;
-    pc.does(json!({"do": "submit", "bot": "first"})).await;
+    pc.does(json!({"do": "submit", "bot": "first", "text": "Got to go", "revision": 0})).await;
     pc.hears("Bye for now.").await;
     shared.listens(&pc).await;
     pc.pretend.say_as("Ahem", NEAR, COUGH);
@@ -828,8 +827,7 @@ async fn without_a_microphone_there_they_only_type() {
     deaf.join(&shared).await;
     shared.can_talk(&deaf, false).await;
     deaf.act("talk").await;
-    deaf.does(json!({"do": "type", "bot": "first", "text": "Hello"})).await;
-    deaf.does(json!({"do": "submit", "bot": "first"})).await;
+    deaf.does(json!({"do": "submit", "bot": "first", "text": "Hello", "revision": 0})).await;
     deaf.see("the answer", |view| lines(view) == ["Hello", "Okay."]).await;
     assert_eq!(deaf.pretend.microphone(), None);
 }

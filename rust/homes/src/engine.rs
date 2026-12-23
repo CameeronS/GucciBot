@@ -6,7 +6,8 @@ use futures_util::{
     FutureExt,
     future::{BoxFuture, ready},
 };
-use serde_json::Value;
+use guccibot_link::Packed;
+use serde_json::{Value, json};
 
 use crate::{moving::Step, say};
 
@@ -42,7 +43,7 @@ pub trait Engine: Send + Sync + 'static {
 pub trait Seat: Send + Sync {
     /// What the page shows, as it reads it.
     fn view(&self) -> Value;
-    /// Such as `{"do": "submit", "bot": "…"}`. It fails for what isn't an act.
+    /// Such as `{"do": "resumeQueue", "bot": "…"}`. It fails for what isn't an act.
     fn act(&self, act: Value) -> Outcome<()>;
     /// Answers a command by its name, with the arguments the page gave, such as `bot_notes` with `{"bot": "…"}`.
     fn ask(&self, what: &str, with: Value) -> BoxFuture<'static, Outcome>;
@@ -91,6 +92,14 @@ pub enum Change {
     Alert,
 }
 
+impl Change {
+    /// Has the device copy this, unless it's too long to get there.
+    pub fn copy(text: String) -> Outcome<Self> {
+        let fits = Packed::json(&json!({"copy": text})).is_ok();
+        if fits { Ok(Self::Copy(text)) } else { Err(say::TOO_LONG_TO_COPY.into()) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
     /// Such as `image/png`.
@@ -118,6 +127,12 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_too_long_to_copy_says_so() {
+        assert_eq!(Change::copy("a bundle".into()), Ok(Change::Copy("a bundle".into())));
+        assert_eq!(Change::copy("\n".repeat(9_000_000)), Err(say::TOO_LONG_TO_COPY.into()));
+    }
 
     #[test]
     fn a_file_has_no_path() {

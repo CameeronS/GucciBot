@@ -659,7 +659,7 @@ async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
         world.submit("What else?");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "Ask Dashboard for blue".into() });
-        world.steer(None);
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert_eq!(
@@ -688,7 +688,7 @@ async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty() && !view.can_steer).await;
         let asked = view.agents.approvals[0].clone();
         world.act(Act::Type { bot: "first".into(), text: "What else?".into() });
-        world.steer(None);
+        world.send_now();
         let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         assert_eq!(view.draft.queued[0].text, "What else?");
         assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
@@ -1321,7 +1321,7 @@ async fn queued_and_steered_skills_reach_the_bot_too() {
         world.submit("/check later");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "/check Ask Dashboard for blue".into() });
-        world.steer(None);
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert!(

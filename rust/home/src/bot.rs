@@ -110,7 +110,7 @@ use crate::speech::mouth;
 use crate::{
     elsewhere,
     speech::{Manner, Order},
-    view::{Act, Alerts, Attention, Line, Model, Phase, Picture, Shared, View},
+    view::{Act, Alerts, Attention, Draft, Line, Model, Phase, Picture, Shared, View},
 };
 
 const DEFAULT_VOICE: &str = "Harper";
@@ -1460,40 +1460,41 @@ impl Here {
         (own.voice, own.speed) = (bot.voice, speed);
     }
 
+    /// Puts what the user typed in the draft for this bot.
+    fn write(&self, bot: &str, text: String) {
+        if self.own().draft.text.is_empty() {
+            self.get_ready();
+        }
+        if bot == self.current() {
+            self.note_typed(&text);
+        }
+        if let Some(draft) = self.seat.change_own().draft_of(bot) {
+            draft.text = text;
+        }
+    }
+
     fn act(&self, act: Act) {
         trace::act(&act);
         let current = self.current();
         match act {
-            Act::Type { bot, text } => {
-                if self.own().draft.text.is_empty() {
-                    self.get_ready();
-                }
-                if bot == current {
-                    self.note_typed(&text);
-                }
-                if let Some(draft) = self.seat.change_own().draft_of(&bot) {
-                    draft.text = text;
-                }
-            }
+            Act::Type { bot, text } => self.write(&bot, text),
             Act::ReplyToProvider { bot, request, picked } => {
                 if bot == current {
                     self.reply_to_provider(&bot, &request, picked);
                 }
             }
-            Act::Submit { bot } => {
-                if bot == current {
-                    self.submit(false);
+            Act::Submit { bot, text, revision, turn } => {
+                let is_same = |draft: &mut Draft| draft.revision == revision;
+                if self.seat.change_own().draft_of(&bot).is_some_and(is_same) {
+                    self.write(&bot, text);
+                    if bot == current {
+                        self.submit(self.goes_on(turn));
+                    }
                 }
             }
             Act::Steer { bot, id, turn } => {
-                if bot == current {
-                    let goes_on = turn.is_some() && turn == self.turn_now();
-                    match id {
-                        // It waits for its turn as before.
-                        Some(id) if goes_on => self.steer(&id),
-                        Some(_) => {}
-                        None => self.submit(goes_on),
-                    }
+                if bot == current && self.goes_on(turn) {
+                    self.steer(&id);
                 }
             }
             Act::EditQueued { id } => self.edit_queued(&id),
@@ -1508,7 +1509,7 @@ impl Here {
             Act::RemoveImage { id } => self.change_own().draft.images.retain(|image| image.id != id),
             Act::DismissDraftProblem => self.change_own().draft.problem = None,
             Act::Stop { bot, turn } => {
-                if bot == current && turn.is_some() && turn == self.turn_now() {
+                if bot == current && self.goes_on(turn) {
                     self.stop();
                 }
             }

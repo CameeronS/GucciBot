@@ -31,23 +31,19 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     unsent.set(whose, { text, isHeld });
     setHeld(isHeld);
   };
-  /** Has the home know what's in the field. What doesn't get there stays for later. */
-  const type = async (text, how) => {
+  /** Gives the home what's in the field. What doesn't get there stays for later. */
+  const give = async (how, what, text, more) => {
     const edit = { text, isOnItsWay: true };
     unsent.set(whose, edit);
-    const isThere = await how("type", { bot: bot.id, text });
+    const isThere = await how(what, { bot: bot.id, text, ...more });
     edit.isOnItsWay = false;
     if (isThere && kept() === edit) unsent.delete(whose);
-    return isThere;
   };
-  /** What was typed and didn't get there goes along first, or something older would be sent. */
-  const after = async (what, more) => {
-    const edit = kept();
-    if (edit && !edit.isOnItsWay && !await type(edit.text, act)) return;
-    act(what, { bot: bot.id, ...more });
-  };
-  const send = () => away ? hold(true) : after("submit");
-  const steer = (id) => after("steer", { id, turn: view.turn });
+  // It's still in the field when that fails, so there's nothing to tell yet.
+  const type = (text) => give((...what) => tryAct(...what).then(() => true, () => false), "type", text);
+  /** The message goes along, so nothing older is sent in its place. With a `turn` the bot hears it in the middle of that. */
+  const submit = (turn = null) => give(act, "submit", text, { revision: draft.revision, turn });
+  const send = () => away ? hold(true) : submit();
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
@@ -85,14 +81,12 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
 
-  // It's still in the field when that fails, so there's nothing to tell yet.
-  const quietly = (...what) => tryAct(...what).then(() => true, () => false);
   // Its home is back. One that just started takes a moment before it can have a message.
   const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
     if (!isBack) return;
-    if (isHeld) after("submit");
-    else if (kept() && !kept().isOnItsWay) type(kept().text, quietly);
+    if (isHeld) submit();
+    else if (kept() && !kept().isOnItsWay) type(kept().text);
     setHeld(false);
   }, [isBack]);
 
@@ -119,7 +113,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     tags.onInput(event);
     skills.onInput(event);
     if (away) unsent.set(whose, { text: event.target.value });
-    else type(event.target.value, quietly);
+    else type(event.target.value);
   };
   const press = (event) => {
     if (tags.onKeyDown(event) || skills.onKeyDown(event)) return;
@@ -127,7 +121,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (!canSend) return;
-    if (!away && (event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
+    if (!away && (event.metaKey || event.ctrlKey) && canSteer(draft.images)) submit(view.turn);
     else send();
   };
   const paste = (event) => {
@@ -153,7 +147,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
         <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
         ${draft.steering === id ? html`<${Spinner} size=${24} label="Sending message" />`
-          : html`${canSteer(images, text) && html`<button class="words" onClick=${() => steer(id)}>Send now</button>`}
+          : html`${canSteer(images, text) && html`<button class="words" onClick=${() => act("steer", { bot: bot.id, id, turn: view.turn })}>Send now</button>`}
             <button aria-label="Edit" disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
               title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
               onClick=${() => { act("editQueued", { id }); field.current.focus(); }}><${Icon} name="edit" size=${11} /></button>
@@ -190,7 +184,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}
             ${showsSend && (busy ? html`
-              ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => steer(null)}>Send now</button>`}
+              ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => submit(view.turn)}>Send now</button>`}
               <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${send}>Queue</button>`
               : html`<${Round} icon="up" kind="send" label="Send Message"
                   help=${away?.isShown ? `Send when ${away.name} is back (Return)` : "Send Message (Return)"} disabled=${!canSend} onClick=${send} />`)}`}

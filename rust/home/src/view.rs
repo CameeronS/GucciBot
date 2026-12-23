@@ -1135,14 +1135,18 @@ pub enum Act {
         request: String,
         picked: Option<guccibot_core::question::Picked>,
     },
+    /// Sends this, whatever the home had of it. The draft was at this `revision` when the user did, and once it's at another
+    /// that one has gone out already. With a `turn` the bot hears it in the middle of that, if it still goes on.
     Submit {
         bot: String,
+        text: String,
+        revision: u64,
+        turn: Option<u64>,
     },
-    /// Has the bot hear this in the middle of its `turn`: the message that waits with this id, or the draft. Once another
-    /// turn is going on, it's a message like any other.
+    /// Has the bot hear the message that waits with this id in the middle of its `turn`. It goes on waiting once that's over.
     Steer {
         bot: String,
-        id: Option<String>,
+        id: String,
         turn: Option<u64>,
     },
     EditQueued {

@@ -7,6 +7,7 @@
 
 mod carry;
 mod engine;
+mod fit;
 mod here;
 mod homes;
 mod host;

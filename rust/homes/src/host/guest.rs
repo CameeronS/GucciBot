@@ -6,7 +6,7 @@ use futures_util::{
     FutureExt,
     future::{BoxFuture, ready},
 };
-use guccibot_link::{Frame, Link, PublicKey};
+use guccibot_link::{Frame, Link, Packed, PublicKey};
 use log::{debug, warn};
 use serde_json::Value;
 use tokio::{
@@ -20,9 +20,9 @@ use super::{
     ledger::{Entry, Ledger},
 };
 use crate::{
-    carry::{Arrived, Line, MOST_BYTES, WAITING, carry},
+    carry::{Arrived, Line, WAITING, carry},
     engine::{Change, File, Hears, Outcome, Seat, Tell},
-    patch, say,
+    fit, patch, say,
     table::{Asking, Way, way},
     voice::{Count, Voice},
     words::{Answer, AtHome, FromDevice, FromHome, Given, Hello, Shown, VERSION, Welcome},
@@ -138,6 +138,12 @@ impl Guest {
     fn say(&self, word: &FromHome) {
         if let Some(line) = self.line() {
             line.say(word);
+        }
+    }
+
+    fn answer(&self, answer: Packed) {
+        if let Some(line) = self.line() {
+            line.send(answer);
         }
     }
 
@@ -301,7 +307,7 @@ impl Guest {
     fn show(&mut self) {
         let Some(seat) = &self.seat else { return };
         self.is_new = false;
-        let view = seat.view();
+        let view = fit::fit(seat.view());
         let (rev, saw, shown) = match &self.shown {
             None => (1, 0, Shown::All { rev: 1, all: view.clone() }),
             Some(sent) if sent.view == view => return,
@@ -357,10 +363,10 @@ impl Guest {
 
     fn give(&self, id: u64, what: &str, with: &Value) {
         let picture = self.seat.as_ref().and_then(|seat| seat.bytes(what, with["id"].as_str()?));
-        match (picture, self.line()) {
-            (Some(picture), Some(line)) if picture.data.len() <= MOST_BYTES => line.give(id, picture.kind, picture.data),
-            (Some(_), _) => self.refuse(id, say::TOO_BIG),
-            (None, _) => self.refuse(id, say::PICTURE_GONE),
+        match picture.map(|picture| Packed::bytes(id, &picture.kind, &picture.data)) {
+            Some(Ok(picture)) => self.answer(picture),
+            Some(Err(_)) => self.refuse(id, say::TOO_BIG),
+            None => self.refuse(id, say::PICTURE_GONE),
         }
     }
 
@@ -380,7 +386,7 @@ impl Guest {
         match self.ledger.begin(id) {
             Entry::New => self.start(id, true, begin),
             Entry::Running => {}
-            Entry::Done(answer) => self.say(&FromHome::Answer(answer)),
+            Entry::Done(answer) => self.answer(answer),
         }
     }
 
@@ -407,14 +413,15 @@ impl Guest {
         if run != self.ledger.run {
             return;
         }
+        let (id, answer) = (answer.id, answer.pack());
         if is_kept {
-            self.ledger.finish(&answer);
+            self.ledger.finish(id, answer.clone());
         }
-        self.say(&FromHome::Answer(answer));
+        self.answer(answer);
     }
 
     fn refuse(&self, id: u64, why: &str) {
-        self.say(&FromHome::Answer(Answer::new(id, Err(why.into()))));
+        self.answer(Answer::new(id, Err(why.into())).pack());
     }
 
     fn refuse_way(&self, id: u64, what: &str, way: Option<Way>) {

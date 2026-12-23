@@ -342,6 +342,11 @@ impl Here {
         turn.or_else(|| own.doing.is_some().then_some(own.turn)).or_else(|| state.turn_followed(&own.current))
     }
 
+    /// Whether the turn that the user saw is still the one here.
+    pub fn goes_on(&self, turn: Option<u64>) -> bool {
+        turn.is_some() && turn == self.turn_now()
+    }
+
     /// The bot is done with that. Whatever has been waiting for it comes next.
     pub fn finish(&self, bot: &str) {
         self.change().chat(bot).work = None;

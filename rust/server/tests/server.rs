@@ -231,8 +231,7 @@ async fn a_device_joins_and_uses_its_bots() {
     act(json!({"do": "startWith", "runner": "claude", "model": model})).await.unwrap();
     let bot = until("the bots", || view(|view| view["canSubmit"] == true)).await["current"].clone();
     computer.status_with("Ready, with Claude Code 2.1.352.");
-    act(json!({"do": "type", "bot": bot, "text": "Hi there"})).await.unwrap();
-    act(json!({"do": "submit", "bot": bot})).await.unwrap();
+    act(json!({"do": "submit", "bot": bot, "text": "Hi there", "revision": 0})).await.unwrap();
     let is_answered =
         |view: &Value| view["lines"].as_array().is_some_and(|lines| lines.last().is_some_and(|line| line["text"] == "Got it."));
     until("the answer", || view(is_answered)).await;

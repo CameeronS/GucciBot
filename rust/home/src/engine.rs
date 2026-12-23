@@ -29,7 +29,7 @@ impl Engine for Home {
     fn sit(&self, device: &str, tell: Tell) -> Box<dyn guccibot_homes::Seat> {
         let copies = tell.clone();
         let copy = Arc::new(move |text| {
-            copies(guccibot_homes::Change::Copy(text));
+            copies(guccibot_homes::Change::copy(text)?);
             Ok(())
         });
         let hear = move |change| {

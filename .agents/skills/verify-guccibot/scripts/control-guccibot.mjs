@@ -552,7 +552,7 @@ function applyAct(state, act, plugins) {
     }
     case "submit": {
       const target = act.bot ?? v.current;
-      const text = (state.draftsByBot[target] ?? v.draft.text ?? "").trim();
+      const text = (act.text ?? state.draftsByBot[target] ?? v.draft.text ?? "").trim();
       if (!text) break;
       const currentBot = bot(target);
       const userLine = {

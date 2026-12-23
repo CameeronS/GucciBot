@@ -372,6 +372,48 @@ async fn pictures_go_both_ways_and_are_kept_while_they_show() {
     assert!(device.homes.give("save_secret", json!({}), File::new("a", vec![])).await.is_err());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_too_long_to_send_says_so_at_once() {
+    let (host, wire, _) = behind_a_wire().await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    device.act(json!({"do": "type", "text": "Short"})).await.unwrap();
+    let too_long = json!({"do": "type", "text": "word ".repeat(3_500_000)});
+    let says = Err("That’s too long to send. Make it shorter and try again.".into());
+    assert_eq!(device.act(too_long.clone()).await, says);
+    assert_eq!(device.command("bot_notes", too_long.clone()).await, says);
+    device.act(json!({"do": "submit", "text": "Another one"})).await.unwrap();
+    assert_eq!((host.bots.count("type"), host.bots.count("submit"), host.bots.count("bot_notes")), (1, 1, 0));
+
+    wire.turn(Mood::Broken);
+    device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
+    let began = Instant::now();
+    assert_eq!(device.act(too_long).await, says);
+    assert!(began.elapsed() < Duration::from_secs(3), "it doesn't wait for the home: {:?}", began.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_that_is_too_big_shows_what_fits() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let line = |text: &str| json!({"text": text, "images": []});
+    let (long, longer) = ("word ".repeat(1_900_000), "word ".repeat(2_000_000));
+    host.bots.show("lines", json!([line("Hello"), line(&long), line(&longer)]));
+    let view = device.until_view(|view| view["lines"][2].is_object()).await;
+    let text = |n: usize| view["lines"][n]["text"].as_str().unwrap();
+    assert_eq!(text(0), "Hello");
+    for n in [1, 2] {
+        assert!(text(n).starts_with("word word ") && text(n).len() > 10_000, "{}", text(n).len());
+        assert!(text(n).ends_with("\n\n(The rest is too long to show on this device.)"));
+    }
+    // And it goes on from there.
+    host.bots.show("lines", json!([line("Hello"), line(&long), line(&longer), line("What was that?")]));
+    let next = device.until_view(|view| view["lines"][3]["text"] == "What was that?").await;
+    assert_eq!(next["lines"][1], view["lines"][1]);
+    host.bots.show("lines", json!([line("Hello"), line(&long)]));
+    let whole = device.until_view(|view| view["lines"][2].is_null()).await;
+    assert_eq!(whole["lines"][1]["text"], long);
+}
+
 // MARK: Gaps
 
 #[tokio::test]

@@ -8,6 +8,9 @@ pub const NOT_FROM_HERE: &str = "That can’t be done from another device.";
 pub const NOT_SITTING: &str = "Your bots aren’t open on this device any more.";
 pub const NOT_WHOLE: &str = "Something was missing in what the page sent. Try again.";
 pub const TOO_BIG: &str = "That’s too big to send. It can be 15 MB at most.";
+/// For words. A file is [`TOO_BIG`].
+pub const TOO_LONG: &str = "That’s too long to send. Make it shorter and try again.";
+pub const TOO_LONG_TO_COPY: &str = "That’s too long to copy from another computer. Copy it on the one your bots live on.";
 pub const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
 pub const PICTURE_GONE: &str = "That picture isn’t there any more.";
 pub const NOT_SHARED: &str = "Other devices can’t join this computer yet. Turn that on first.";

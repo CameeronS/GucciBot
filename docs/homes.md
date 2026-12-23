@@ -206,10 +206,16 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
   the app and what the pages call, so a new command fails the test until someone decides where it goes.
 - **`turn`** in a view is the number of what the bot does now, or of what goes on at this device alone, such as a voice
-  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`
-  and `steer { bot, id, turn }`. It can arrive a turn too late, after the link broke. The home then leaves the other turn
-  alone, and a message that was to go into the last one waits for its turn like any other.
-- A picture or file can have 15 MB.
+  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`,
+  `steer { bot, id, turn }` for a message that waits, and `submit` for one that's to go into the reply. It can arrive a turn
+  too late, after the link broke. The home then leaves the other turn alone, and the message waits for its turn like any
+  other.
+- **`submit { bot, text, revision, turn }`** carries the message itself. The home can lack the user's last edit, and never
+  sends an older draft in its place. `revision` is that of the draft in the view that the user saw. Once the draft has
+  another one, the message has gone out already, so pressing Enter twice on a slow link sends it once.
+- **A frame can have 16 MB**, and a picture or file 15 MB. What's bigger fails at once with a sentence, also while the
+  home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
+  longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
 
 #### When the connection breaks
 

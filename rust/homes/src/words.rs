@@ -1,12 +1,13 @@
 //! What goes over the link, as docs/homes.md says.
 
-use guccibot_link::Platform;
+use guccibot_link::{Packed, Platform};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
     engine::Outcome,
     here::{Knock, Machine, ShownInvite},
+    say,
     voice::Voice,
 };
 
@@ -114,6 +115,13 @@ impl Answer {
 
     pub fn outcome(self) -> Outcome {
         self.problem.map_or(Ok(self.ok), Err)
+    }
+
+    /// As it goes over the link. One that's too big says that instead.
+    pub fn pack(self) -> Packed {
+        let id = self.id;
+        let pack = |answer| Packed::json(&FromHome::Answer(answer));
+        pack(self).or_else(|_| pack(Self::new(id, Err(say::TOO_BIG.into())))).expect("a sentence fits")
     }
 }
 

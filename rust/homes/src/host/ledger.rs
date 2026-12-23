@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use guccibot_link::Packed;
+
 use crate::{say, words::Answer};
 
 /// Answers that may not have arrived. A device has far fewer things open at once.
@@ -13,14 +15,14 @@ pub struct Ledger {
     pub run: u64,
     last: u64,
     running: BTreeSet<u64>,
-    done: VecDeque<Answer>,
+    done: VecDeque<(u64, Packed)>,
 }
 
 pub enum Entry {
     New,
     /// Its answer comes when it's done.
     Running,
-    Done(Answer),
+    Done(Packed),
 }
 
 impl Ledger {
@@ -37,13 +39,13 @@ impl Ledger {
         if self.running.contains(&id) {
             return Entry::Running;
         }
-        let done = self.done.iter().find(|answer| answer.id == id).cloned();
-        Entry::Done(done.unwrap_or_else(|| Answer::new(id, Err(say::unsure("the other computer")))))
+        let done = self.done.iter().find(|(known, _)| *known == id).map(|(_, answer)| answer.clone());
+        Entry::Done(done.unwrap_or_else(|| Answer::new(id, Err(say::unsure("the other computer"))).pack()))
     }
 
-    pub fn finish(&mut self, answer: &Answer) {
-        self.running.remove(&answer.id);
-        self.done.push_back(answer.clone());
+    pub fn finish(&mut self, id: u64, answer: Packed) {
+        self.running.remove(&id);
+        self.done.push_back((id, answer));
         if self.done.len() > MOST_KEPT {
             self.done.pop_front();
         }
@@ -61,10 +63,12 @@ mod tests {
         let mut ledger = Ledger::new(1);
         assert!(matches!(ledger.begin(3), Entry::New));
         assert!(matches!(ledger.begin(3), Entry::Running));
-        ledger.finish(&Answer::new(3, Ok(json!("done"))));
-        assert!(matches!(ledger.begin(3), Entry::Done(answer) if answer.ok == "done"));
+        let done = Answer::new(3, Ok(json!("done"))).pack();
+        ledger.finish(3, done.clone());
+        assert!(matches!(ledger.begin(3), Entry::Done(answer) if answer == done));
         // An older one that comes late, after the device gave up on it.
-        assert!(matches!(ledger.begin(2), Entry::Done(answer) if answer.problem.is_some()));
+        let unsure = Answer::new(2, Err(say::unsure("the other computer"))).pack();
+        assert!(matches!(ledger.begin(2), Entry::Done(answer) if answer == unsure));
         assert!(matches!(ledger.begin(4), Entry::New));
     }
 
@@ -73,7 +77,7 @@ mod tests {
         let mut ledger = Ledger::new(1);
         for id in 1..1000 {
             assert!(matches!(ledger.begin(id), Entry::New));
-            ledger.finish(&Answer::new(id, Ok(json!(null))));
+            ledger.finish(id, Answer::new(id, Ok(json!(null))).pack());
         }
         assert_eq!((ledger.done.len(), ledger.running.len()), (MOST_KEPT, 0));
     }

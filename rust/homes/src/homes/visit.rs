@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use guccibot_link::{Device, Frame, HomeId, Link, Standing as Reach};
+use guccibot_link::{Device, Frame, HomeId, Link, Packed, Standing as Reach};
 use log::debug;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -61,6 +61,18 @@ impl What {
     fn is_safe(&self) -> bool {
         matches!(self, Self::Ask(_, _, true))
     }
+
+    /// As it goes over the link with this `id`. It fails for what never can.
+    fn pack(self, id: u64) -> Outcome<Packed> {
+        let (frame, why) = match self {
+            Self::Act(with, _) => (Packed::json(&FromDevice::Act { id, with }), say::TOO_LONG),
+            Self::Ask(what, with, _) => (Packed::json(&FromDevice::Ask { id, what, with }), say::TOO_LONG),
+            Self::Give(what, with, File { name, data }) => {
+                (Packed::bytes(id, &json!(Given { what, name, with }).to_string(), &data), say::TOO_BIG)
+            }
+        };
+        frame.map_err(|_| why.into())
+    }
 }
 
 pub enum Reply {
@@ -97,7 +109,9 @@ pub struct Visit {
 }
 
 struct Request {
-    what: What,
+    frame: Packed,
+    /// Whether it may be done twice.
+    is_safe: bool,
     answer: oneshot::Sender<Outcome<Reply>>,
     /// The line it was sent on last.
     sent: Option<u64>,
@@ -308,7 +322,7 @@ impl Visit {
 
     /// The home started anew. It may have done these before that, or not.
     fn doubt_what_was_sent(&mut self) {
-        let sent = |(_, request): &(&u64, &Request)| request.sent.is_some() && !request.what.is_safe();
+        let sent = |(_, request): &(&u64, &Request)| request.sent.is_some() && !request.is_safe;
         let ids: Vec<u64> = self.open.iter().filter(sent).map(|(id, _)| *id).collect();
         let why = say::unsure(&self.name());
         ids.into_iter().for_each(|id| self.finish(id, Err(why.clone())));
@@ -433,11 +447,19 @@ impl Visit {
             let _ = answer.send(Ok(Reply::Json(Value::Null)));
             return;
         }
-        self.last += 1;
+        let (id, is_safe) = (self.last + 1, what.is_safe());
+        let frame = match what.pack(id) {
+            Ok(frame) => frame,
+            Err(why) => {
+                let _ = answer.send(Err(why));
+                return;
+            }
+        };
+        self.last = id;
         let until = (!self.is_welcome).then(|| Instant::now() + PATIENCE);
-        self.open.insert(self.last, Request { what, answer, sent: None, until });
+        self.open.insert(id, Request { frame, is_safe, answer, sent: None, until });
         if self.is_welcome {
-            self.send(self.last);
+            self.send(id);
         }
     }
 
@@ -461,13 +483,7 @@ impl Visit {
     fn send(&mut self, id: u64) {
         let (Some(line), Some(request)) = (&self.line, self.open.get_mut(&id)) else { return };
         (request.sent, request.until) = (Some(line.number), None);
-        match request.what.clone() {
-            What::Act(with, _) => line.say(&FromDevice::Act { id, with }),
-            What::Ask(what, with, _) => line.say(&FromDevice::Ask { id, what, with }),
-            What::Give(what, with, File { name, data }) => {
-                line.give(id, json!(Given { what, name, with }).to_string(), data);
-            }
-        }
+        line.send(request.frame.clone());
     }
 
     fn finish(&mut self, id: u64, outcome: Outcome<Reply>) {
@@ -480,7 +496,7 @@ impl Visit {
         let now = Instant::now();
         let over = |(_, request): &(&u64, &Request)| request.until.is_some_and(|until| until <= now);
         let over: Vec<(u64, bool)> =
-            self.open.iter().filter(over).map(|(id, request)| (*id, request.sent.is_some() && !request.what.is_safe())).collect();
+            self.open.iter().filter(over).map(|(id, request)| (*id, request.sent.is_some() && !request.is_safe)).collect();
         let name = self.name();
         for (id, is_unsure) in over {
             self.finish(id, Err(if is_unsure { say::unsure(&name) } else { say::out_of_reach(&name) }));

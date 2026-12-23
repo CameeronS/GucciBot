@@ -13,7 +13,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use crate::{Error, Frame, Result, frame::MOST_IN_A_FRAME, keys::PublicKey, noise::Cipher, pipe::Pipe};
+use crate::{Error, Frame, Packed, Result, frame::MOST_IN_A_FRAME, keys::PublicKey, noise::Cipher, pipe::Pipe};
 
 /// A side that has nothing to say says so this often.
 const HERE_EVERY: Duration = Duration::from_secs(6);
@@ -45,7 +45,7 @@ pub enum Route {
 pub struct Link {
     who: PublicKey,
     route: Route,
-    outbox: mpsc::Sender<Vec<u8>>,
+    outbox: mpsc::Sender<Packed>,
     inbox: Mutex<mpsc::UnboundedReceiver<Frame>>,
     /// Tells the task that a frame was received, so the other side may send more.
     taken: mpsc::UnboundedSender<()>,
@@ -76,7 +76,11 @@ impl fmt::Debug for Link {
 impl Link {
     /// Returns once the frame is on its way, not once it's there.
     pub async fn send(&self, frame: Frame) -> Result<()> {
-        let frame = frame.encode()?;
+        self.send_packed(frame.pack()?).await
+    }
+
+    /// The same. It never fails for being too big.
+    pub async fn send_packed(&self, frame: Packed) -> Result<()> {
         if self.cut.is_set() {
             return Err(Error::Ended);
         }
@@ -232,7 +236,7 @@ pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>, cut: Cut) -> (Lin
 /// noticing the rest.
 struct Keeper {
     line: Line,
-    outbox: mpsc::Receiver<Vec<u8>>,
+    outbox: mpsc::Receiver<Packed>,
     inbox: mpsc::UnboundedSender<Frame>,
     taken: mpsc::UnboundedReceiver<()>,
     orders: mpsc::UnboundedReceiver<Order>,
@@ -241,7 +245,7 @@ struct Keeper {
     cards: mpsc::UnboundedSender<Vec<u8>>,
     cut: Cut,
     /// The frame that's being sent, and how much of it was.
-    sending: Option<(Vec<u8>, usize)>,
+    sending: Option<(Packed, usize)>,
     /// How many more parts may be sent before the other side took some in.
     window: usize,
     /// How many parts were taken in without saying so.
@@ -319,10 +323,10 @@ impl Keeper {
 
     fn send_part(&mut self) -> Result<()> {
         let Some((frame, sent)) = self.sending.take() else { return Ok(()) };
-        let end = frame.len().min(sent + PART);
-        let is_last = end == frame.len();
+        let end = frame.size().min(sent + PART);
+        let is_last = end == frame.size();
         self.window -= 1;
-        self.say(if is_last { Kind::Last } else { Kind::Part }, &frame[sent..end])?;
+        self.say(if is_last { Kind::Last } else { Kind::Part }, frame.part(sent, end))?;
         self.sending = (!is_last).then_some((frame, end));
         Ok(())
     }
