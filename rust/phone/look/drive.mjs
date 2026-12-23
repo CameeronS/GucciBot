@@ -257,11 +257,11 @@ async function drive() {
     await js("const it = document.querySelector('select[aria-label=Appearance]'); it.value = arguments[0]; it.dispatchEvent(new Event('change', { bubbles: true }))", name);
     await until(() => js("return document.documentElement.style.colorScheme === arguments[0]", name), `the ${name} appearance`);
   };
-  await theme("light");
-  await picture("13-settings-light");
+  await theme("dark");
+  await picture("13-settings-dark");
   check(await js("return guccibotPhone.back()"), "back closes Settings");
   await gone(".app-settings");
-  await picture("14-chat-light");
+  await picture("14-chat-dark");
   done("the phone has its own appearance");
 
   await home.end();
@@ -281,7 +281,7 @@ async function drive() {
   await app.stop();
   await app.start();
   await shown(".writing textarea");
-  check(await js("return document.documentElement.style.colorScheme") === "light", "the appearance is kept");
+  check(await js("return document.documentElement.style.colorScheme") === "dark", "the appearance is kept");
   done("after a new start the phone is still joined");
 
   const { link } = await invite();

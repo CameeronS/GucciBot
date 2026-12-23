@@ -3,12 +3,15 @@
 //! and chats in FOLDER, so it can end and start again as the same home. With `GUCCIBOT_RELAY` it can also be joined by
 //! typing the code.
 //!
+//! A phone in Android's emulator finds this computer at another address, which goes last: `10.0.2.2`.
+//!
 //! It takes a word per line: `invite` prints a code and a link, and `ask` has a bot want something from the user. What a
 //! device does is printed too. It ends with its input.
 
 use std::{
     collections::HashMap,
     fs,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -28,6 +31,7 @@ async fn main() {
     let mut given = std::env::args().skip(1);
     let folder = PathBuf::from(given.next().expect("the folder to keep it in"));
     let port: u16 = given.next().expect("the port to listen at").parse().expect("a port");
+    let told = given.next().map_or(IpAddr::from([127, 0, 0, 1]), |address| address.parse().expect("an address"));
     fs::create_dir_all(folder.join("pictures")).unwrap();
     let bots = Bots(Arc::new(Known { all: Mutex::new(All::read(&folder)), folder: folder.clone() }));
     let secrets: HostSecrets = read(&folder, "secrets").unwrap_or_default();
@@ -37,7 +41,7 @@ async fn main() {
         engine: Arc::new(bots.clone()),
         name: "Mac mini".into(),
         relay: std::env::var("GUCCIBOT_RELAY").ok().map(|relay| relay.parse().expect("the address of a relay")),
-        listen: Listen::At { address, told: vec![address] },
+        listen: Listen::At { address, told: vec![SocketAddr::new(told, port)] },
         file: read(&folder, "home").unwrap_or(HostFile { is_shared: true, ..Default::default() }),
         secrets,
         save_file: save(&folder, "home"),
