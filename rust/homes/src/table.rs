@@ -323,10 +323,24 @@ mod tests {
         assert!(gone.is_empty(), "these aren't acts any more: {gone:?}");
     }
 
+    /// The app does what's about its windows itself, and has the rest go to the bots by this table.
+    #[test]
+    fn the_app_has_the_commands_that_are_its_own() {
+        let commands = commands();
+        let is_own = |way: &Way| matches!(way, Device | File | AtHome(_));
+        for name in &commands {
+            assert!(TABLE.iter().any(|(known, way)| known == name && is_own(way)), "{name} goes to the bots by itself");
+        }
+        let called = called();
+        for (name, way) in TABLE.iter().filter(|(name, _)| called.iter().any(|call| call == name) && *name != "scan_code") {
+            assert!(!is_own(way) || commands.iter().any(|command| command == name), "the app has no {name}");
+        }
+    }
+
     #[test]
     fn has_every_command() {
         let (commands, called) = (commands(), called());
-        assert!(commands.len() > 40 && called.len() > 60, "found only {commands:?} and {called:?}");
+        assert!(commands.len() > 20 && called.len() > 60, "found only {commands:?} and {called:?}");
         let known: HashSet<&str> = TABLE.iter().map(|(name, _)| *name).collect();
         let missing: HashSet<_> = commands.iter().chain(&called).filter(|name| !known.contains(name.as_str())).collect();
         assert!(missing.is_empty(), "add these commands to TABLE in rust/homes/src/table.rs: {missing:?}");

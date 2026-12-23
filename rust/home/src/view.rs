@@ -26,7 +26,7 @@ use guccibot_core::{
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", content = "what", rename_all = "camelCase")]
 pub enum Phase {
     /// The app isn't ready, or the bot is starting over.
@@ -59,6 +59,15 @@ impl Phase {
 
     pub fn is_dictating(&self) -> bool {
         matches!(self, Self::Dictating | Self::Transcribing)
+    }
+
+    /// As the user should see it. While a chat opens that's what comes next, so nothing changes twice.
+    pub fn seen(&self, is_hands_free: bool) -> &Self {
+        match self {
+            Self::Opening if is_hands_free => &Self::Listening,
+            Self::Opening => &Self::Ready,
+            phase => phase,
+        }
     }
 
     /// What the user says or writes goes to the bot right away.
@@ -866,13 +875,8 @@ impl View {
         self.phase.can_queue() && !self.draft.is_sending && self.glance.is_none()
     }
 
-    /// The phase as the user should see it. While a chat opens that's what comes next, so nothing changes twice.
-    pub fn seen_phase(&self) -> &Phase {
-        match &self.phase {
-            Phase::Opening if self.is_hands_free => &Phase::Listening,
-            Phase::Opening => &Phase::Ready,
-            phase => phase,
-        }
+    fn seen_phase(&self) -> &Phase {
+        self.phase.seen(self.is_hands_free)
     }
 
     pub fn status(&self) -> String {
@@ -912,7 +916,7 @@ impl View {
 }
 
 /// A custom picture takes precedence until the user removes it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Icon {
     Picture(u64),
     Face(Appearance),

@@ -100,12 +100,13 @@ use self::{
     settings::Settings,
 };
 pub use self::{
+    icon::{app_icon, face},
     seats::DeviceId,
     senses::{Copies, Hotkey, LaunchAtLogin, Senses},
     shortcut::joined,
 };
 use crate::{
-    view::{Act, Alerts, AppIcon, Attention, Line, Model, Phase, Picture, Shared, View},
+    view::{Act, Alerts, Attention, Line, Model, Phase, Picture, Shared, View},
     voice::Progress,
 };
 
@@ -524,17 +525,6 @@ impl Seat {
     /// A bot's own icon, as a PNG.
     pub fn icon(&self, id: &str) -> Option<Arc<[u8]>> {
         self.0.home.pictures.icons.lock().unwrap().get(id).cloned()
-    }
-
-    /// The picture for the Dock or taskbar.
-    pub fn app_icon(&self, view: &View) -> Option<Arc<[u8]>> {
-        match view.app_icon {
-            AppIcon::Color(color) => Some(icon::app(color).into()),
-            AppIcon::Bot => {
-                let bot = view.roster.current();
-                self.icon(&bot.id).or_else(|| icon::face(bot))
-            }
-        }
     }
 
     fn run(&self, job: impl FnOnce(&Here) + Send + 'static) {

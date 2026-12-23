@@ -77,8 +77,8 @@ static APP_ICONS: [&[u8]; COLORS] = {
     icons!(0 1 2 3 4 5 6 7 8 9 10 11 12)
 };
 
-/// A color from a later version of the app gets the first one.
-pub fn app(color: usize) -> &'static [u8] {
+/// GucciBot's own icon. A color from a later version of the app gets the first one.
+pub fn app_icon(color: usize) -> &'static [u8] {
     APP_ICONS.get(color).unwrap_or(&APP_ICONS[0])
 }
 
@@ -300,12 +300,11 @@ pub fn small(png: &[u8]) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// The bot's own face.
-pub fn face(bot: &Profile) -> Option<Arc<[u8]>> {
+/// A bot's own face. None for one from a later version of the app.
+pub fn face(appearance: Appearance) -> Option<Arc<[u8]>> {
     type Cached = OnceLock<Option<Arc<[u8]>>>;
     static FACES: [[Cached; COLORS]; SHAPES] = [const { [const { OnceLock::new() }; COLORS] }; SHAPES];
-    let appearance = bot.appearance();
-    FACES[appearance.shape][appearance.color].get_or_init(|| render(appearance)).clone()
+    FACES.get(appearance.shape)?.get(appearance.color)?.get_or_init(|| render(appearance)).clone()
 }
 
 /// A small picture of the bot for T3 Code, saved in its folder. The file name depends on the picture, because T3 Code
@@ -315,7 +314,7 @@ pub fn save_face(bot: &Profile, icon: Option<&[u8]>, folder: &Path) -> Result<St
     let png = match icon {
         Some(custom) => custom,
         None => {
-            original = face(bot).ok_or_else(|| unusable(()))?;
+            original = face(bot.appearance()).ok_or_else(|| unusable(()))?;
             &original
         }
     };

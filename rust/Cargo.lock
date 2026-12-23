@@ -2373,6 +2373,7 @@ dependencies = [
  "futures-util",
  "guccibot-core",
  "guccibot-home",
+ "guccibot-homes",
  "image",
  "jiff",
  "libc",

@@ -27,14 +27,17 @@ pub fn address(name: &str, real: &str) -> String {
 /// The service that a secret of the app's own is kept under, such as `dev.guccibot.app.gmail`. Two copies that are verified
 /// beside each other have names of their own with `GUCCIBOT_STAND_IN_NAME`.
 pub fn secret(kind: &str) -> String {
-    let owner = match std::env::var("GUCCIBOT_STAND_IN_NAME") {
-        // A test never finds a real one.
-        _ if cfg!(test) => "dev.guccibot.test".into(),
-        _ if !is_on() => "dev.guccibot.app".into(),
+    // A test never finds a real one.
+    let owner = if cfg!(test) { Some("dev.guccibot.test".into()) } else { identifier() };
+    format!("{}.{kind}", owner.as_deref().unwrap_or("dev.guccibot.app"))
+}
+
+/// What a copy that's being verified is called to the system. None for the user's own app.
+pub fn identifier() -> Option<String> {
+    is_on().then(|| match std::env::var("GUCCIBOT_STAND_IN_NAME") {
         Ok(name) => format!("dev.guccibot.verify.{name}"),
         Err(_) => "dev.guccibot.verify".into(),
-    };
-    format!("{owner}.{kind}")
+    })
 }
 
 /// What the user picks in a file dialog, which only the system can click through.

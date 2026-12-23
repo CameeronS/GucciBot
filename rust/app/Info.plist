@@ -2,4 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>NSMicrophoneUsageDescription</key><string>GucciBot listens while you hold the hotkey, or all the time in hands-free mode. Your voice is turned into text on this Mac.</string>
+<key>NSLocalNetworkUsageDescription</key><string>GucciBot reaches your bots on another computer of yours directly when it’s on the same network.</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>GucciBot</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>CFBundleURLSchemes</key><array><string>guccibot</string></array>
+</dict></array>
 </dict></plist>

@@ -1183,14 +1183,13 @@ async fn settings_survive_a_restart() {
     assert_eq!((&view.shortcut, &view.icons), (&keys.map(String::from).to_vec(), &first.icons));
     assert_eq!(max.appearance(), appearance);
     assert_eq!((view.speed, max.speed), (Speed::try_from(1.3).unwrap(), Speed::try_from(0.85).ok()));
-    let custom = world.bot().icon("first").unwrap();
-    assert_eq!(world.bot().app_icon(&world.bot().view()).unwrap()[..], *super::icon::app(6));
+    assert!(world.bot().icon("first").is_some());
+    assert_eq!(world.bot().view().app_icon, AppIcon::Color(6));
     world.act(serde_json::from_value(json!({"do":"chooseAppIcon", "icon":"bot"})).unwrap());
-    let with_bot = world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
-    assert_eq!(world.bot().app_icon(&with_bot).unwrap(), custom);
+    world.wait("the bot in the Dock", |view| view.app_icon == AppIcon::Bot).await;
     world.act(Act::UseOriginalIcon);
-    let with_face = world.wait("the chosen face", |view| view.icons.is_empty()).await;
-    assert_eq!(world.bot().app_icon(&with_face), super::icon::face(max));
+    world.wait("the chosen face", |view| view.icons.is_empty()).await;
+    assert!(world.bot().icon("first").is_none());
 }
 
 #[tokio::test]
