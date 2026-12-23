@@ -19,6 +19,12 @@ pub fn is_on() -> bool {
     origin().is_some()
 }
 
+/// Whether this copy leaves the microphone and the network alone, so the system asks its user nothing. Set
+/// `GUCCIBOT_STAND_IN_ALONE` for that.
+pub fn is_alone() -> bool {
+    is_on() && std::env::var_os("GUCCIBOT_STAND_IN_ALONE").is_some()
+}
+
 /// The address of a service, with no slash at the end: `real`, or the stand-in's page called `name`.
 pub fn address(name: &str, real: &str) -> String {
     origin().map_or_else(|| real.into(), |origin| format!("{origin}{name}"))

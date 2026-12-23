@@ -115,7 +115,7 @@ const copies = {
 const run = async (name, more = {}) => {
   const folder = join(given.run, name);
   process.env.GUCCIBOT_STAND_IN_FILE = join(folder, "pick");
-  const app = await open({ exe: given.exe, folder, origin, models: given.models, name, relay, ...copies[name], ...more });
+  const app = await open({ exe: given.exe, isAlone: !isMac && !given.models, folder, origin, models: given.models, name, relay, ...copies[name], ...more });
   for (let i = 0; i < 200 && !["ready", "choosing"].includes((await app.view().catch(() => null))?.phase?.is) && !more.keep; i++) await sleep(200);
   return app;
 };

@@ -56,7 +56,7 @@ node .agents/skills/verify-guccibot/scripts/walk-homes.mjs --exe "$PWD/rust/targ
 - `RUN` gets a folder for each copy (`studio`, `laptop`, `fresh`), which is thrown away at the start and after a run that worked. Give it an empty folder outside the repo.
 - `--film` also takes pictures while the reply grows. `swift scripts/film.swift PROOF/film/story OUT.mp4` puts them side by side.
 - `--server` also joins a `guccibot-server` that nobody has set up yet, and has the first device choose the provider. The script says what it needs.
-- On Windows add `--experimental-websocket` and `--models MODELS`, and copy the DLLs next to the `.exe`, as below.
+- On Windows use Node 22.19 or newer from PowerShell, add `--experimental-websocket`, and copy the DLLs next to the `.exe`, as below. Without `--models MODELS` the copies have a silent microphone and voice and only listen on this computer (`GUCCIBOT_STAND_IN_ALONE`), so the firewall asks nothing.
 - On a Mac, clicks and keys go into the page and not through the system, so the user's screen, pointer and keys stay theirs. File dialogs take what's in the folder `GUCCIBOT_STAND_IN_FILE`.
 - A link is opened with `open -a` for this copy. That macOS finds the app for `guccibot://` by itself isn't covered.
 

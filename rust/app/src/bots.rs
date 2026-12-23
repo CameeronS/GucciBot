@@ -251,6 +251,11 @@ pub fn before(windows: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl 
     }
 }
 
+/// Only this computer gets there, so no firewall asks about it.
+fn alone() -> Listen {
+    Listen::At { address: ([127, 0, 0, 1], 0).into(), told: vec![] }
+}
+
 impl Bots {
     /// The app takes devices in once the user shares its bots, and only then listens for any.
     pub fn start(app: &AppHandle, home: Home, seat: Seat, sound: Arc<JoinedSound>) -> Self {
@@ -262,7 +267,7 @@ impl Bots {
                 engine: Arc::new(home.clone()),
                 name: kept::name(),
                 relay: kept::relay(),
-                listen: Listen::Network,
+                listen: if guccibot_home::stand_in::is_alone() { alone() } else { Listen::Network },
                 file,
                 secrets,
                 save_file,

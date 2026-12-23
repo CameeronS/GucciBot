@@ -24,8 +24,8 @@ export function forgetSecrets() {
 
 /** Copies that run at the same time each need a `name`, a `folder`, a place for the window on a Mac, and a `port` on Windows. `computer` is what a copy is
  * called on the other ones, and `relay` where typed codes are looked for. `seed` changes the first settings, and `null` leaves them out. On Windows
- * `models` is a folder with the speech models, copied so nothing is downloaded. */
-export async function open({ exe, folder, origin, models, name, computer, relay, port = 9417, seed = {}, width = 1040, height = 720, x = 40, y = 60, theme = "dark", keep = false }) {
+ * `models` is a folder with the speech models, copied so nothing is downloaded, and `isAlone` leaves them, the microphone and the network out. */
+export async function open({ exe, folder, origin, models, name, computer, relay, port = 9417, seed = {}, width = 1040, height = 720, x = 40, y = 60, theme = "dark", keep = false, isAlone = false }) {
   if (!keep) forget(folder);
   const put = (path, content) => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -48,7 +48,7 @@ export async function open({ exe, folder, origin, models, name, computer, relay,
   // T3 Code is where this file says, which is the stand-in.
   put("t3/userdata/server-runtime.json", { port: Number(new URL(origin).port) });
   const env = { ...process.env, T3CODE_HOME: join(folder, "t3"), GUCCIBOT_STAND_IN: origin, GUCCIBOT_CLAUDE: claude, GUCCIBOT_T3: none, STAND_IN_CLAUDE: folder, GUCCIBOT_VERIFY_FILE: join(folder, "verify.json"),
-    ...(name && { GUCCIBOT_STAND_IN_NAME: name }), ...(computer && { GUCCIBOT_STAND_IN_COMPUTER: computer }), ...(relay && { GUCCIBOT_RELAY: relay }) };
+    ...(name && { GUCCIBOT_STAND_IN_NAME: name }), ...(computer && { GUCCIBOT_STAND_IN_COMPUTER: computer }), ...(relay && { GUCCIBOT_RELAY: relay }), ...(isAlone && { GUCCIBOT_STAND_IN_ALONE: "1" }) };
   for (const name of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC|T3CODE_(?!HOME))/.test(name)) delete env[name];
   rmSync(join(folder, "verify.json"), { force: true });
   const bridge = async (path, body) => {
@@ -124,7 +124,8 @@ export function forget(folder) {
       rmSync(join(homedir(), "Library/Preferences", `${name}.plist`), { force: true });
     }
   }
-  rmSync(folder, { recursive: true, force: true });
+  // On Windows the page lets go of its files a moment after the app ended.
+  rmSync(folder, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
 }
 
 /** An app of its own, so macOS keeps it apart from the user's. Clicks and keys go into the page and not through the system,
