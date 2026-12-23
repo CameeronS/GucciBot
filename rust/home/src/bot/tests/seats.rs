@@ -467,8 +467,56 @@ async fn a_late_typed_yes_deletes_nobody_else() {
     phone.submit("Something else");
     phone.see("the second question", |view| asks(view, "Should I delete Zebra?")).await;
     world.act(late);
-    world.see("the bot to hear it", |view| last(view) == "Okay." && view.can_submit()).await;
-    assert_eq!(names(&world.now().await), EVERYONE);
+    let view = world.see("their words again", |view| !view.draft.is_sending && view.draft.problem.is_some()).await;
+    assert_eq!((names(&view), view.draft.text.as_str()), (EVERYONE.to_vec(), "Yes"));
+    assert!(asks(&view, "Should I delete Zebra?"), "it's still open");
+    // Now they have seen what it asks.
+    world.send_draft("first");
+    world.see("Zebra gone", |view| view.can_submit() && names(view).len() == EVERYONE.len() - 1).await;
+    assert!(names(&world.now().await).contains(&"Waffle"));
+}
+
+/// What the desk sends is on its way while the phone answers, and the bot asks for something else.
+#[tokio::test]
+async fn words_that_come_late_leave_what_the_bot_asks_by_then() {
+    for (first, second) in [
+        ("(rule add Never push to main)", "(rule add Always push to main)"),
+        ("(rule add Never push to main)", "(ask Which color? | Blue | Red)"),
+        // Nothing was asked yet when they sent it.
+        ("Okay.", "(rule add Always push to main)"),
+    ] {
+        for words in ["Yes", "What's the weather?"] {
+            let (world, phone) = with_phone("first", asking_twice(first, second)).await;
+            world.submit("Do this");
+            let is_asked = first != "Okay.";
+            let ready = |view: &View| view.can_submit() && view.lines.len() == 2 && view.proposed.is_some() == is_asked;
+            let view = world.see("the first reply", ready).await;
+            let (asked, revision) = (view.asked, view.draft.revision);
+            type_in(&world, "first", words);
+            let late = Act::Submit { bot: "first".into(), text: words.into(), revision, turn: None, asked };
+            phone.see("the first reply", ready).await;
+            if is_asked {
+                phone.answer_proposal(false);
+            }
+            phone.submit("Something else");
+            let is_open = |view: &View| view.can_submit() && view.asked.is_some() && view.asked != asked;
+            let open = phone.see("the second question", is_open).await.asked;
+            let heard = world.sent_to("main").len();
+            world.act(late);
+            let view = world.see("their words again", |view| !view.draft.is_sending && view.draft.problem.is_some()).await;
+            assert_eq!((view.draft.text.as_str(), view.asked), (words, open), "{second} after {words}");
+            assert_eq!(
+                view.draft.problem.unwrap(),
+                "GucciBot has asked something new meanwhile, so this wasn't sent. Answer that first."
+            );
+            assert_eq!((world.sent_to("main").len(), phone.now().await.asked), (heard, open), "the bot hears nothing of it");
+            if second.starts_with("(rule") {
+                phone.answer_proposal(true);
+                let rules = |view: &View| view.roster.current().rules.iter().map(|rule| rule.text.clone()).collect::<Vec<_>>();
+                assert_eq!(rules(&phone.see("the rule", |view| view.proposed.is_none()).await), ["Always push to main"]);
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -484,8 +532,14 @@ async fn a_spoken_yes_is_for_what_was_asked_aloud_there() {
     phone.see("the second card", |view| view.can_submit() && view.proposed.is_some()).await;
     assert!(!world.pretend.heard().iter().any(|it| it.contains("Always")), "the desk only shows it");
     world.tell("Yes.").await;
-    world.hears("Okay.").await;
-    assert!(world.now().await.roster.current().rules.is_empty());
+    world.hears("There's something new to decide first.").await;
+    world.hears("Add the rule “Always push to main”?").await;
+    let view = world.see("their turn", |view| view.phase == Phase::Listening).await;
+    assert!(view.proposed.is_some() && view.roster.current().rules.is_empty(), "nobody has agreed yet");
+    assert!(texts(&view).contains(&"Yes."), "they see what they said");
+    world.tell("Yes.").await;
+    let view = world.see("the rule", |view| view.proposed.is_none()).await;
+    assert_eq!(view.roster.current().rules[0].text, "Always push to main");
 }
 
 #[tokio::test]

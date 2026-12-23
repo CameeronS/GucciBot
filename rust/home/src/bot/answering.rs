@@ -375,6 +375,9 @@ impl Here {
         if self.answer(&message) {
             return;
         }
+        if let Some(question) = self.asked_since(&message) {
+            return self.ask_first(&bot, message, question);
+        }
         let is_no = message.text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("no");
         let has_declined =
             is_no && self.asked_by(&message).is_some_and(|ask| matches!(ask.what, Asked::Round(_) | Asked::Skill(_)));
@@ -1228,6 +1231,45 @@ impl Here {
     /// What the bot they talk to asked, if these words are for that.
     fn asked_by(&self, message: &Message) -> Option<Ask> {
         self.now().asked_of(&self.current()).filter(|ask| message.is_for(ask.id)).cloned()
+    }
+
+    /// What the bot they talk to has asked since they sent or began to say this, which so can't be about it.
+    fn asked_since(&self, message: &Message) -> Option<(AskId, Vec<String>)> {
+        let (state, bot) = (self.now(), self.current());
+        let card = state.question_of(&bot).map(|asking| (asking.id, vec![asking.question.spoken()]));
+        let ask = state.asked_of(&bot).map(|ask| (ask.id, self.question(&ask.what)));
+        let open: Vec<_> = card.into_iter().chain(ask).collect();
+        let is_known = open.iter().any(|(id, _)| message.asked == Some(*id));
+        open.into_iter().next().filter(|_| !is_known)
+    }
+
+    /// Leaves that open, and neither takes the user's words for an answer to it nor loses them. What they typed is theirs to
+    /// send again, and after what they said they hear the question.
+    fn ask_first(&self, bot: &str, message: Message, (id, mut question): (AskId, Vec<String>)) {
+        if !message.is_spoken() {
+            let name = self.now().view.roster.get(bot).map(|bot| bot.name.clone()).unwrap_or_default();
+            if let Some(draft) = self.change_own().draft_of(&message.drafted_for) {
+                draft.is_sending = false;
+                draft.problem =
+                    Some(format!("{name} has asked something new meanwhile, so this wasn't sent. Answer that first."));
+            }
+            return;
+        }
+        {
+            let state = &mut *self.change();
+            let line = state.add_line(bot, Kind::User, &message.text, vec![]);
+            state.chat(bot).stop_waiting();
+            state.chat(bot).spoken = Some(line);
+        }
+        question.insert(0, "There's something new to decide first.".into());
+        let bot = bot.to_string();
+        self.start_turn(&bot.clone(), Work::Thinking, async move |this| {
+            this.start_reply();
+            this.say_about(Some(id), &bot, &question, true);
+            this.hear_out(&bot).await;
+            this.finish(&bot);
+            Ok(())
+        });
     }
 
     /// Does what the user said yes to. Returns a bot and brain whose rules should be synced right away.
