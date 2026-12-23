@@ -636,10 +636,11 @@ struct State {
     /// How often each bot started over, so what arrives late from an old conversation isn't told to the new one.
     restarts: HashMap<String, usize>,
     start: Start,
-    /// What the user typed on the card for a secret is on its way to the Vault.
-    is_saving_secret: bool,
+    /// The secrets that bots wait for, the first one asked for first.
+    secrets: Vec<secrets::Request>,
+    /// The bots whose change is on its way to Notion.
     #[cfg(feature = "direct")]
-    writing_notion: bool,
+    writing_notion: HashSet<String>,
     last_line: u64,
 }
 
@@ -693,9 +694,9 @@ impl State {
             undelivered: vec![],
             restarts: HashMap::new(),
             start: Start::Loading("Starting up…".into()),
-            is_saving_secret: false,
+            secrets: vec![],
             #[cfg(feature = "direct")]
-            writing_notion: false,
+            writing_notion: HashSet::new(),
             last_line: 0,
         }
     }

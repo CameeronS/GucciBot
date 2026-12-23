@@ -252,8 +252,7 @@ impl Bots {
                             refuse(&line, secrets::TEAM, "can't use the Vault on a team", Some(WHEN_ASKED));
                             continue;
                         }
-                        let open = this.now().view.secret.as_ref().map(|asked| (asked.bot.clone(), asked.name.clone()));
-                        if open.is_some_and(|open| open != (speaker.clone(), name.clone())) {
+                        if this.now().secret_of(&speaker).is_some_and(|open| open.name != name) {
                             let why = format!("{line} wasn't carried out. The user is asked for one secret at a time.");
                             tell_bot(format!("{why} Ask again once they've answered."), false);
                             continue;

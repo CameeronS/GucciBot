@@ -609,8 +609,6 @@ pub struct Shared {
     #[cfg(feature = "direct")]
     pub agents: Agents,
     #[cfg(feature = "direct")]
-    pub notion: Option<crate::notion::Proposal>,
-    #[cfg(feature = "direct")]
     pub mail: Mail,
     /// The most pressing thing each bot has that the user hasn't seen, by bot.
     pub attention: BTreeMap<String, Attention>,
@@ -619,7 +617,7 @@ pub struct Shared {
     pub alerts: Alerts,
     /// How many replies each bot wrote, by bot.
     pub replies: BTreeMap<String, Replies>,
-    pub secret: Option<SecretAsked>,
+    /// One at a time for all bots. Another one that comes meanwhile is refused.
     pub question: Option<Asking>,
 }
 
@@ -664,6 +662,11 @@ pub struct View {
     pub theme: Theme,
     pub app_icon: AppIcon,
     pub provider_question: Option<ProviderQuestion>,
+    /// The current bot's, or else another one's.
+    pub secret: Option<SecretAsked>,
+    /// What the current bot wants to change in Notion.
+    #[cfg(feature = "direct")]
+    pub notion: Option<crate::notion::Proposal>,
     pub proposed: Option<Proposed>,
     /// What the current bot asks that the user's next words can answer, on a card or only in the chat.
     pub asked: Option<AskId>,
@@ -710,14 +713,11 @@ impl Shared {
             #[cfg(feature = "direct")]
             agents: Agents::default(),
             #[cfg(feature = "direct")]
-            notion: None,
-            #[cfg(feature = "direct")]
             mail: Mail::default(),
             attention: BTreeMap::new(),
             activity: BTreeMap::new(),
             alerts: Alerts::default(),
             replies: BTreeMap::new(),
-            secret: None,
             question: None,
         }
     }
@@ -818,6 +818,9 @@ impl View {
             theme: Theme::default(),
             app_icon: AppIcon::default(),
             provider_question: None,
+            secret: None,
+            #[cfg(feature = "direct")]
+            notion: None,
             proposed: None,
             asked: None,
         }

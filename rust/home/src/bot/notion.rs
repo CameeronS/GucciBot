@@ -130,11 +130,11 @@ impl Here {
     }
 
     pub(super) async fn ask_notion(&self, bot: &str, ask: &str, aloud: bool) {
-        if self.now().writing_notion {
+        if self.now().writing_notion.contains(bot) {
             self.notion_answer(bot, "Wait for the current Notion change to finish before asking again.", aloud);
             return;
         }
-        if self.now().view.notion.is_some() {
+        if self.now().chats.get(bot).is_some_and(|chat| chat.notion.is_some()) {
             self.notion_answer(bot, "Approve or cancel the pending Notion change before asking again.", aloud);
             return;
         }
@@ -151,7 +151,7 @@ impl Here {
             self.change().chat(bot).notion_request = None;
             let is_choice = !proposal.pages.is_empty();
             if is_choice || proposal.is_write() {
-                self.change().view.notion = Some(proposal);
+                self.change().chat(bot).notion = Some(proposal);
                 self.notice(bot, Attention::Question);
                 let next = if is_choice {
                     "Several pages have that title. Choose one in chat."
@@ -171,14 +171,14 @@ impl Here {
 
     pub(super) fn choose_notion_page(&self, id: &str, page: &str) {
         let bot = self.current();
-        if let Some(proposal) = self.change().view.notion.as_mut().filter(|p| p.bot == bot && p.id == id) {
+        if let Some(proposal) = self.change().chat(&bot).notion.as_mut().filter(|p| p.id == id) {
             proposal.choose(page);
         }
     }
 
     pub(super) fn decide_notion(&self, id: &str, approve: bool) {
         let bot = self.current();
-        let pending = self.change().view.notion.take_if(|p| p.bot == bot && p.id == id && (!approve || p.pages.is_empty()));
+        let pending = self.change().chat(&bot).notion.take_if(|p| p.id == id && (!approve || p.pages.is_empty()));
         let Some(mut proposal) = pending else { return };
         if !approve {
             self.notion_answer(&bot, "Cancelled. I didn't send this change to Notion.", false);
@@ -187,10 +187,10 @@ impl Here {
         if proposal.check_first {
             proposal.check_first = false;
             proposal.id = uuid::Uuid::new_v4().to_string();
-            self.change().view.notion = Some(proposal);
+            self.change().chat(&bot).notion = Some(proposal);
             return;
         }
-        self.change().writing_notion = true;
+        self.change().writing_notion.insert(bot.clone());
         let this = self.clone();
         self.spawn(async move {
             let run = async {
@@ -201,7 +201,7 @@ impl Here {
                 proposal.execute(&this.setup.notion, &reader, || this.notion_current(&bot, reader.provider())).await
             };
             let answer = run.await.unwrap_or_else(|why| why);
-            this.change().writing_notion = false;
+            this.change().writing_notion.remove(&bot);
             let aloud = this.phase() == Phase::Listening && !this.own().is_hearing_speech;
             this.notion_answer(&bot, &answer, aloud);
         });

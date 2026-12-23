@@ -94,7 +94,7 @@ async fn an_unclear_slash_request_gets_one_reply_and_can_be_retried() {
     assert!(server.requests().is_empty());
 
     plan(&world, json!({"tool":"createPage","title":"Test","text":"test"}), "Done.");
-    let card = world.say("/notion retry").await.home.notion.unwrap();
+    let card = world.say("/notion retry").await.notion.unwrap();
     assert!(world.read("question").contains("try create a page that says test"));
     assert!(server.requests().is_empty());
     world.act(Act::DecideNotion { id: card.id, approve: true });
@@ -119,8 +119,8 @@ async fn an_unreadable_connection_stops_before_planning_and_retry_still_needs_ap
 
     store.write(&connection).unwrap();
     plan(&world, json!({"tool":"createPage","title":"Test","text":"test"}), "Done.");
-    let card = world.say("/notion retry").await.home.notion.unwrap();
-    assert_eq!(world.say("/notion retry").await.home.notion.unwrap().id, card.id);
+    let card = world.say("/notion retry").await.notion.unwrap();
+    assert_eq!(world.say("/notion retry").await.notion.unwrap().id, card.id);
     assert!(server.requests().is_empty());
 }
 
@@ -143,10 +143,10 @@ async fn a_failed_summary_does_not_make_an_approved_write_safe_to_repeat() {
     let (world, server, _) = connected().await;
     plan(&world, json!({"tool":"createPage","title":"Trip","text":"Pack boots."}), "{}");
     let ask = "/notion Create the Trip page";
-    let id = world.say(ask).await.home.notion.unwrap().id;
+    let id = world.say(ask).await.notion.unwrap().id;
     world.act(Act::DecideNotion { id, approve: true });
     world.wait("unreadable confirmation", |v| last(v).contains("Check Notion")).await;
-    assert!(world.say(ask).await.home.notion.unwrap().check_first);
+    assert!(world.say(ask).await.notion.unwrap().check_first);
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -166,7 +166,7 @@ async fn a_missing_order_can_be_retried_but_an_uncertain_write_requires_a_check_
     world.answer(move |_, _| done(&order));
     world.pretend.say("Retry Notion.");
     world.pretend.quiet(5).await;
-    let card = world.wait("review", |v| v.phase == Phase::Listening && v.notion.is_some()).await.home.notion.unwrap();
+    let card = world.wait("review", |v| v.phase == Phase::Listening && v.notion.is_some()).await.notion.unwrap();
     assert!(world.last_sent().contains("30 thread names"));
     assert!(world.read("question").contains("Thread 30"));
     world.act(Act::HangUp);
@@ -174,18 +174,18 @@ async fn a_missing_order_can_be_retried_but_an_uncertain_write_requires_a_check_
     let retry = format!("/notion Create a page called Threads with {names}");
     assert!(!card.check_first);
     assert!(server.requests().is_empty());
-    assert_eq!(world.say(&retry).await.home.notion.unwrap().id, card.id);
+    assert_eq!(world.say(&retry).await.notion.unwrap().id, card.id);
     world.act(Act::DecideNotion { id: card.id, approve: true });
     world.wait("unknown", |v| last(v).contains("didn't confirm")).await;
     assert!(world.say("/notion retry").await.notion.is_none());
     assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], names);
-    let check = world.say(&retry).await.home.notion.unwrap();
+    let check = world.say(&retry).await.notion.unwrap();
     assert!(check.check_first);
     for _ in 0..2 {
         world.act(Act::DecideNotion { id: check.id.clone(), approve: true });
     }
     let view = world.wait("fresh approval", |v| v.notion.as_ref().is_some_and(|p| !p.check_first)).await;
-    let id = view.home.notion.unwrap().id;
+    let id = view.notion.unwrap().id;
     assert_ne!(id, check.id);
     world.act(Act::DecideNotion { id, approve: false });
     world.wait("cancelled", |v| last(v).contains("Cancelled")).await;
@@ -243,11 +243,11 @@ async fn the_approved_page_is_sent_once_and_only_to_the_same_connection() {
     assert!(card["preview"].as_str().unwrap().contains("Pack boots."));
     assert!(!card.to_string().contains("fake-token"));
     assert!(server.requests().is_empty());
-    let id = view.home.notion.unwrap().id;
+    let id = view.notion.unwrap().id;
     world.act(Act::DecideNotion { id: id.clone(), approve: false });
     world.act(Act::DecideNotion { id, approve: true });
     world.wait("cancelled", |v| last(v).contains("Cancelled")).await;
-    let id = world.say(ask).await.home.notion.unwrap().id;
+    let id = world.say(ask).await.notion.unwrap().id;
     assert!(server.requests().is_empty());
     for _ in 0..2 {
         world.act(Act::DecideNotion { id: id.clone(), approve: true });
@@ -256,7 +256,7 @@ async fn the_approved_page_is_sent_once_and_only_to_the_same_connection() {
     assert!(texts(&view).iter().all(|text| !text.contains('{')));
     assert_eq!(server.requests().len(), 1);
     assert_eq!(server.calls("notion-create-pages")[0].args()["pages"][0]["content"], "Pack boots.");
-    let id = world.say(ask).await.home.notion.unwrap().id;
+    let id = world.say(ask).await.notion.unwrap().id;
     store.write(br#"{"id":"other","credential":{"Selected":"another-token"}}"#).unwrap();
     world.act(Act::DecideNotion { id, approve: true });
     world.wait("stale", |v| last(v).contains("connection changed")).await;
@@ -287,7 +287,7 @@ async fn one_request_adds_to_the_page_with_that_title_or_creates_it() {
         assert_eq!(server.requests().len(), 1);
         assert_eq!(server.calls("notion-search")[0].args()["query"], "Trip");
 
-        world.act(Act::DecideNotion { id: view.home.notion.unwrap().id, approve: true });
+        world.act(Act::DecideNotion { id: view.notion.unwrap().id, approve: true });
         world.wait("confirmation", |v| last(v) == "Done.").await;
         assert_eq!(server.requests().len(), 2);
         let sent = server.calls(tool)[0].args();
@@ -309,19 +309,19 @@ async fn pages_with_the_same_title_are_asked_about_before_the_change_is_approved
     assert!(last(&view).contains("Choose one"));
     let places = json!(view)["notion"]["pages"].clone();
     assert!(places[0]["place"].as_str().unwrap().contains("2025") && places[1]["place"].as_str().unwrap().contains("2026"));
-    let question = view.home.notion.unwrap().id;
+    let question = view.notion.unwrap().id;
 
     // Neither an approval nor a page that isn't in the question gets past it.
     world.act(Act::DecideNotion { id: question.clone(), approve: true });
     world.act(Act::ChooseNotionPage { id: question.clone(), page: "33333333-3333-4333-8333-333333333333".into() });
-    assert_eq!(world.view().home.notion.unwrap().id, question);
+    assert_eq!(world.view().notion.unwrap().id, question);
     world.act(Act::ChooseNotionPage { id: question.clone(), page: SECOND.into() });
     let view = world.wait("review", |v| v.notion.as_ref().is_some_and(|p| p.id != question)).await;
     let card = json!(view)["notion"].clone();
     assert!(card["preview"].as_str().unwrap().contains(&SECOND.replace('-', "")) && card["pages"].is_null(), "{card}");
     assert_eq!(server.requests().len(), 1);
 
-    world.act(Act::DecideNotion { id: view.home.notion.unwrap().id, approve: true });
+    world.act(Act::DecideNotion { id: view.notion.unwrap().id, approve: true });
     world.wait("confirmation", |v| last(v) == "Done.").await;
     assert_eq!(server.requests().len(), 2);
     assert_eq!(server.calls("notion-update-page")[0].args()["page_id"], SECOND);
@@ -353,7 +353,7 @@ async fn slash_errors_are_words_and_an_invite_waits_for_a_click() {
     let view = world.say("Invite Anna to Trip on my Notion calendar").await;
     assert!(json!(view)["notion"]["preview"].as_str().unwrap().contains("anna@example.org"));
     assert_eq!(server.requests().len(), 1);
-    world.act(Act::DecideNotion { id: view.home.notion.unwrap().id, approve: true });
+    world.act(Act::DecideNotion { id: view.notion.unwrap().id, approve: true });
     world.wait("invitation", |v| last(v) == "Invited Anna.").await;
     assert_eq!(server.calls("notion-calendar-create-events").len(), 1);
 }
@@ -432,7 +432,7 @@ async fn the_selected_model_plans_one_approved_write_without_claude() {
         let view = world.say(CREATE).await;
         assert!(view.notion.is_some(), "{runner:?}: {}", last(&view));
         assert!(server.requests().is_empty());
-        let id = view.home.notion.unwrap().id;
+        let id = view.notion.unwrap().id;
         world.act(Act::DecideNotion { id, approve: true });
         world.wait("confirmed", |v| last(v) == "Notion accepted the page creation request.").await;
         assert_eq!(server.requests().len(), 1);
@@ -460,7 +460,7 @@ async fn the_selected_model_plans_one_approved_write_without_claude() {
 #[tokio::test]
 async fn switching_t3_providers_invalidates_an_approval() {
     let (world, server) = without_claude(crate::view::Runner::T3Code).await;
-    let id = world.say(CREATE).await.home.notion.unwrap().id;
+    let id = world.say(CREATE).await.notion.unwrap().id;
     let model = "claudeAgent/claude-sonnet-5-5";
     world.act(Act::ChooseModel { id: model.into() });
     world.wait("other provider", |v| v.roster.current().model.as_deref() == Some(model)).await;
@@ -486,4 +486,20 @@ async fn a_tool_request_or_malformed_plan_fails_without_exposing_provider_output
         assert!(!last(&view).contains("private-error-123"));
         assert!(server.requests().is_empty());
     }
+}
+
+#[tokio::test]
+async fn two_bots_can_each_have_a_change_to_approve() {
+    let (world, server, _) = connected().await;
+    let phone = world.phone_at("z").await;
+    plan(&world, json!({"tool":"createPage","title":"Trip","text":"Pack boots."}), "Done.");
+    world.submit("/notion create a page for the trip");
+    phone.submit("/notion create a page for the trip");
+    let card = |view: &View, bot: &str| view.notion.clone().filter(|card| card.bot == bot);
+    phone.see("the phone's card", |view| view.can_submit() && card(view, "z").is_some()).await;
+    let view = world.see("the desk's card", |view| view.can_submit() && card(view, "first").is_some()).await;
+    world.act(Act::DecideNotion { id: card(&view, "first").unwrap().id, approve: true });
+    world.see("the page", |view| last(view) == "Done.").await;
+    assert_eq!(server.calls("notion-create-pages").len(), 1);
+    assert!(card(&phone.now().await, "z").is_some(), "the other bot's change still waits");
 }

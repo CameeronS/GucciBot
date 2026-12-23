@@ -382,7 +382,8 @@ impl Here {
         for id in state.hearing.keys().chain(state.followed.keys()).filter(|id| state.is_followed(id)) {
             home.activity.entry(id.clone()).or_insert(Activity::Working);
         }
-        for (id, _) in state.chats.iter().filter(|(_, chat)| chat.asked.is_some() || chat.provider_question.is_some()) {
+        let asking = state.chats.iter().filter(|(_, chat)| chat.asked.is_some() || chat.provider_question.is_some());
+        for id in asking.map(|(id, _)| id).chain(state.secrets.iter().map(|request| &request.card.bot)) {
             home.activity.insert(id.clone(), Activity::Waiting);
         }
         let (model, models) = state.models_for(&own.current);
@@ -415,6 +416,9 @@ impl Here {
             theme: own.likes.theme,
             app_icon: own.likes.app_icon,
             provider_question: None,
+            secret: None,
+            #[cfg(feature = "direct")]
+            notion: None,
             proposed: None,
             asked: None,
         };

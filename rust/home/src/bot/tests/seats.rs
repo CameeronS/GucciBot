@@ -488,7 +488,7 @@ async fn an_approval_and_a_secret_are_answered_once() {
     phone.submit("I need to deploy");
     let mut secret = None;
     for device in [&world.desk, &phone] {
-        secret = device.see("the card", |view| view.secret.is_some() && view.can_submit()).await.home.secret;
+        secret = device.see("the card", |view| view.secret.is_some() && view.can_submit()).await.secret;
     }
     let secret = secret.unwrap();
     let value = || Some(guccibot_core::vault::Secret::new("not-a-real-one".into()));
@@ -499,6 +499,59 @@ async fn an_approval_and_a_secret_are_answered_once() {
         let view = device.see("the bot to hear", |view| view.secret.is_none() && last(view) == "Claude here.").await;
         assert_eq!(texts(&view).iter().filter(|text| **text == "Saved TOKEN securely.").count(), 1);
     }
+}
+
+/// What a bot's `request_secret` does, and how that ends.
+#[cfg(feature = "direct")]
+fn asks_for_secret(
+    here: &super::super::seats::Here, bot: &str, name: &str,
+) -> tokio::sync::oneshot::Receiver<guccibot_core::direct::SecretRequestOutcome> {
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    here.ask_for_secret_and_wait(bot, guccibot_core::vault::SecretName::parse(name).unwrap(), "to deploy".into(), reply);
+    outcome
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn two_bots_can_each_ask_for_a_secret() {
+    use guccibot_core::{direct::SecretRequestOutcome, vault::Secret};
+
+    let (world, phone) = with_phone("z", |_, _| done("Okay.")).await;
+    let (tell, asked) = tokio::sync::oneshot::channel();
+    world.bot().run(|here| _ = tell.send((asks_for_secret(here, "first", "ONE"), asks_for_secret(here, "z", "TWO"))));
+    let (one, two) = asked.await.unwrap();
+    let asks = |view: &View, bot: &str| view.secret.as_ref().is_some_and(|it| it.bot == bot);
+    let view = phone.see("the phone's card", |view| asks(view, "z")).await;
+    let (card, other) = (view.secret.as_ref().unwrap().id, world.now().await.secret.unwrap());
+    let activity = |bot: usize| json!(view)["bots"][bot]["activity"].clone();
+    assert_eq!((activity(0), activity(2)), (json!("waiting"), json!("waiting")));
+    assert_eq!(other.bot, "first", "the desk shows its own bot's card");
+
+    phone.bot().answer_secret(card, None).await.unwrap();
+    assert_eq!(two.await.unwrap(), SecretRequestOutcome::Declined);
+    assert!(asks(&world.now().await, "first"), "the other bot still waits");
+    let value = Some(Secret::new("not-a-real-one".into()));
+    world.bot().answer_secret(other.id, value).await.unwrap();
+    assert_eq!(one.await.unwrap(), SecretRequestOutcome::Saved);
+    assert!(world.now().await.secret.is_none() && phone.now().await.secret.is_none());
+}
+
+#[cfg(feature = "direct")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_that_comes_while_another_is_saved_stays() {
+    use guccibot_core::vault::Secret;
+
+    let (world, phone) = with_phone("z", |_, _| done("Okay.")).await;
+    let (done, saved) = tokio::sync::oneshot::channel();
+    world.bot().run(|here| {
+        drop(asks_for_secret(here, "first", "ONE"));
+        here.answer_secret(here.draw().secret.unwrap().id, Some(Secret::new("not-a-real-one".into())), done);
+        drop(asks_for_secret(here, "z", "TWO"));
+    });
+    assert_eq!(saved.await.unwrap(), Ok(()));
+    let card = phone.now().await.secret.expect("the other bot's card");
+    assert_eq!((card.bot.as_str(), card.name.as_str()), ("z", "TWO"));
+    phone.bot().answer_secret(card.id, None).await.unwrap();
 }
 
 // MARK: Changes to bots

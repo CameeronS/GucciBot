@@ -4,9 +4,8 @@
 use std::rc::Rc;
 #[cfg(feature = "direct")]
 use std::{
-    collections::HashMap,
     path::Path,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, Mutex},
 };
 
 #[cfg(feature = "direct")]
@@ -23,7 +22,7 @@ use tokio::sync::oneshot;
 
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
-use super::{Answer, Bots};
+use super::{Answer, Bots, State};
 #[cfg(feature = "direct")]
 use crate::vault::BotVault;
 use crate::view::{AskId, SecretAsked};
@@ -33,23 +32,39 @@ pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 #[cfg(feature = "direct")]
 pub type AskSecret = Arc<dyn Fn(String, SecretName, String, oneshot::Sender<SecretRequestOutcome>) + Send + Sync>;
 
-#[cfg(feature = "direct")]
-type PendingSecretWaiters = Mutex<HashMap<(String, SecretName), Vec<oneshot::Sender<SecretRequestOutcome>>>>;
+/// A secret that a bot asked for, until the user gives it or cancels.
+pub(super) struct Request {
+    pub card: SecretAsked,
+    /// What the user typed is on its way to the Vault.
+    is_saving: bool,
+    /// The bot's tools that wait for it. One that's dropped hears no.
+    #[cfg(feature = "direct")]
+    waiters: Vec<oneshot::Sender<SecretRequestOutcome>>,
+}
 
-#[cfg(feature = "direct")]
-static PENDING_SECRET_WAITERS: LazyLock<PendingSecretWaiters> = LazyLock::new(|| Mutex::new(HashMap::new()));
+impl State {
+    /// The card that this bot has open for a secret. With more of them they come one after the other.
+    pub(super) fn secret_of(&self, bot: &str) -> Option<&SecretAsked> {
+        self.secrets.iter().map(|request| &request.card).find(|card| card.bot == bot)
+    }
 
-#[cfg(feature = "direct")]
-fn resolve_secret_waiters(bot: &str, name: &SecretName, outcome: SecretRequestOutcome) -> bool {
-    let waiters = PENDING_SECRET_WAITERS.lock().unwrap().remove(&(bot.to_string(), name.clone()));
-    match waiters {
-        Some(waiters) if !waiters.is_empty() => {
-            for tx in waiters {
-                _ = tx.send(outcome);
-            }
-            true
+    /// Has the bot ask for this. A card that's open for it already stays.
+    fn request_secret(&mut self, bot: &str, name: SecretName, why: String) -> &mut Request {
+        let open = self.secrets.iter().position(|Request { card, .. }| card.bot == bot && card.name == name);
+        let at = open.unwrap_or(self.secrets.len());
+        if open.is_none() {
+            self.secrets.push(Request {
+                card: SecretAsked { id: AskId::fresh(), bot: bot.into(), name, why },
+                is_saving: false,
+                #[cfg(feature = "direct")]
+                waiters: vec![],
+            });
         }
-        _ => false,
+        &mut self.secrets[at]
+    }
+
+    fn secret_request(&mut self, id: AskId) -> Option<&mut Request> {
+        self.secrets.iter_mut().find(|request| request.card.id == id)
     }
 }
 
@@ -57,7 +72,7 @@ impl Bots {
     /// Shows the bot's card where the user types the secret, click and type only.
     pub(super) fn ask_for_secret(&self, bot: &str, name: SecretName, why: String) {
         log::info!("A bot asks for the secret {name}");
-        self.change().view.secret = Some(SecretAsked { id: AskId::fresh(), bot: bot.into(), name, why });
+        self.change().request_secret(bot, name, why);
     }
 
     /// Shows the bot's secret card and notifies `reply` when the user saves or cancels.
@@ -65,8 +80,8 @@ impl Bots {
     pub(super) fn ask_for_secret_and_wait(
         &self, bot: &str, name: SecretName, why: String, reply: oneshot::Sender<SecretRequestOutcome>,
     ) {
-        PENDING_SECRET_WAITERS.lock().unwrap().entry((bot.to_string(), name.clone())).or_default().push(reply);
-        self.ask_for_secret(bot, name, why);
+        log::info!("A bot asks for the secret {name}");
+        self.change().request_secret(bot, name, why).waiters.push(reply);
     }
 
     /// Handle for `Lender` to open the secret card on `Bots`'s thread and await the outcome.
@@ -87,61 +102,81 @@ impl Bots {
     /// Save securely, with the value, or Cancel on the card. The value goes straight to the system's store, and the
     /// bot only hears whether it's there.
     pub(super) fn answer_secret(self: &Rc<Self>, id: AskId, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>) {
-        let asked = self.now().view.secret.clone().filter(|asked| asked.id == id && !self.now().is_saving_secret);
         // Another device may have answered just now.
-        let Some(SecretAsked { bot, name, .. }) = asked else {
+        let Some(SecretAsked { bot, name, .. }) = self.take_up_secret(id, value.is_some()) else {
             _ = done.send(Err("This request is no longer open.".into()));
             return;
         };
         let Some(value) = value else {
             log::info!("The user didn't give the secret {name}");
-            #[cfg(feature = "direct")]
-            let had_waiters = resolve_secret_waiters(&bot, &name, SecretRequestOutcome::Declined);
-            #[cfg(not(feature = "direct"))]
-            let had_waiters = false;
-            self.close_secret(&bot, format!("The user cancelled, so {name} wasn't saved."), !had_waiters);
+            self.close_secret(id, false);
             _ = done.send(Ok(()));
             return;
         };
-        self.change().is_saving_secret = true;
         let is_private = !self.now().view.roster.group_of(&bot).is_some_and(|group| group.is_team);
         let (this, vault) = (self.clone(), self.setup.vault.clone());
         self.spawn(async move {
             let saving = name.clone();
-            let bot_for_vault = bot.clone();
             let saved = tokio::task::spawn_blocking(move || {
-                if is_private { vault.save_and_link(&bot_for_vault, &saving, &value) } else { vault.save(&saving, &value) }
+                if is_private { vault.save_and_link(&bot, &saving, &value) } else { vault.save(&saving, &value) }
             })
             .await;
             let saved = saved.unwrap_or_else(|_| Err("GucciBot couldn't save it.".into()));
-            this.change().is_saving_secret = false;
             if saved.is_ok() {
                 log::info!("Saved the secret {name} in the Vault");
-                #[cfg(feature = "direct")]
-                let had_waiters = resolve_secret_waiters(&bot, &name, SecretRequestOutcome::Saved);
-                #[cfg(not(feature = "direct"))]
-                let had_waiters = false;
-                this.close_secret(&bot, format!("Saved {name} securely."), !had_waiters);
+                this.close_secret(id, true);
+            } else if let Some(request) = this.change().secret_request(id) {
+                request.is_saving = false;
             }
             _ = done.send(saved);
         });
     }
 
+    /// The card with this id, unless it was answered already. From now on nobody else can answer it if this saves it.
+    fn take_up_secret(&self, id: AskId, saves: bool) -> Option<SecretAsked> {
+        let state = &mut *self.change();
+        let request = state.secret_request(id).filter(|request| !request.is_saving)?;
+        request.is_saving = saves;
+        Some(request.card.clone())
+    }
+
     /// Puts the card away. The chat keeps what became of it, and the bot hears that and nothing more.
-    fn close_secret(self: &Rc<Self>, bot: &str, outcome: String, notify_bot: bool) {
-        {
+    fn close_secret(self: &Rc<Self>, id: AskId, is_saved: bool) {
+        let tells_bot = {
             let state = &mut *self.change();
-            state.view.secret = None;
-            if self.is_open(bot) {
-                state.add_line(bot, Kind::Note, &outcome, vec![]);
+            let Some(at) = state.secrets.iter().position(|request| request.card.id == id) else { return };
+            let mut request = state.secrets.remove(at);
+            let SecretAsked { bot, name, .. } = request.card.clone();
+            let outcome =
+                if is_saved { format!("Saved {name} securely.") } else { format!("The user cancelled, so {name} wasn't saved.") };
+            if self.is_open(&bot) {
+                state.add_line(&bot, Kind::Note, &outcome, vec![]);
             }
-            if notify_bot {
-                state.answers.add(Answer::new(bot, "GucciBot", outcome, Heard::Vault));
+            let tells_bot = !request.tell_waiters(is_saved);
+            if tells_bot {
+                state.answers.add(Answer::new(&bot, "GucciBot", outcome, Heard::Vault));
             }
-        }
-        if notify_bot {
+            tells_bot
+        };
+        if tells_bot {
             self.speak_up_when_quiet();
         }
+    }
+}
+
+impl Request {
+    /// Returns whether any tool waited for it.
+    #[cfg(feature = "direct")]
+    fn tell_waiters(&mut self, is_saved: bool) -> bool {
+        let outcome = if is_saved { SecretRequestOutcome::Saved } else { SecretRequestOutcome::Declined };
+        let had_waiters = !self.waiters.is_empty();
+        self.waiters.drain(..).for_each(|waiter| _ = waiter.send(outcome));
+        had_waiters
+    }
+
+    #[cfg(not(feature = "direct"))]
+    fn tell_waiters(&mut self, _: bool) -> bool {
+        false
     }
 }
 

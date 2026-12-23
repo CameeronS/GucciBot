@@ -49,6 +49,9 @@ pub(super) struct Chat {
     pub has_retried: bool,
     #[cfg(feature = "direct")]
     pub notion_request: Option<super::notion::Request>,
+    /// The change to Notion that waits for the user's approval.
+    #[cfg(feature = "direct")]
+    pub notion: Option<crate::notion::Proposal>,
 }
 
 /// What the bot is doing for the user right now.
@@ -178,7 +181,12 @@ impl State {
         view.provider_question = self.card_for(bot, |chat| chat.provider_question.as_ref());
         view.proposed = self.card_for(bot, |chat| chat.proposed.as_ref());
         view.asked = self.open_ask(bot);
+        view.secret = self.secret_of(bot).or_else(|| self.secrets.first().map(|request| &request.card)).cloned();
         let Some(chat) = self.chats.get(bot) else { return };
+        #[cfg(feature = "direct")]
+        {
+            view.notion = chat.notion.clone();
+        }
         view.lines = chat.lines.clone().unwrap_or_default();
         (view.current_step, view.can_steer) = (chat.step, chat.can_steer);
         let Queue { waiting, is_paused, steering, .. } = &chat.queue;

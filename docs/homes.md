@@ -43,8 +43,9 @@ This page is what the parts agree on. Change it in the same pull request as the 
 - What a bot has yet to hear, such as the user's answer on a card, reaches it once, however many devices have its chat
   open and also once none has. If the user talks over the reply before it makes a sound, it comes up again on that
   device, but never while they still talk there.
-- What a bot asks a yes for, such as a new rule or deleting a bot, is asked per bot. So two devices with two bots can
-  each have such a question open.
+- What a bot asks a yes for, such as a new rule or deleting a bot, is asked per bot. So are secrets and changes to Notion.
+  Two devices with two bots can each have one open. When a bot asks for several secrets, their cards come one after the
+  other. Only a question with answers to pick from is one at a time for all bots, and a second one is refused.
 - Stop, Steer and the queue work on the bot's turn, from any device with its chat open. Hanging up, muting, dictating and
   opening another chat leave a turn alone that another device waits for or sees.
 - Trouble with something a device asked for shows there. Trouble nobody asked for shows where that bot's chat is open, or

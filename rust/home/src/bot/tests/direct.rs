@@ -1922,7 +1922,7 @@ async fn a_secret_from_the_card_used_by_a_bot_is_nowhere_but_in_the_store() {
     let world = world().await;
     run_with(&world, Runner::Claude).await;
     world.submit("I need to deploy");
-    let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.home.secret.unwrap();
+    let asked = world.wait("the card", |view| view.secret.is_some() && view.can_submit()).await.secret.unwrap();
     assert_eq!((asked.name.as_str(), asked.why.as_str()), ("TOKEN", "to deploy"));
     let value = guccibot_core::vault::Secret::new(FAKE.into());
     world.bot().answer_secret(asked.id, Some(value)).await.unwrap();

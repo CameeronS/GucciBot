@@ -341,6 +341,7 @@ impl Bots {
             state.view.roster.drop_empty_team(bot.group.as_deref());
             state.view.lives_on.remove(id);
             state.view.question.take_if(|asking| asking.bot == id);
+            state.secrets.retain(|request| request.card.bot != id);
             state.view.replies.remove(id);
             state.skills.forget(id);
             state.view.read(id);
@@ -716,7 +717,7 @@ impl Here {
         if self.others_at(&old).is_empty() {
             self.call_off(&old, "The user moved on to another bot.");
             #[cfg(feature = "direct")]
-            self.change().view.notion.take_if(|proposal| proposal.bot == old);
+            self.change().chat(&old).notion.take();
         }
         self.change_own().turn_to(id);
         self.close_chats();
@@ -769,10 +770,7 @@ impl Here {
             state.answers.remove_all(|answer| answer.to == id);
             state.undelivered.retain(|order| order.to != id);
             #[cfg(feature = "direct")]
-            {
-                state.forget_mail_talk(&id);
-                state.view.notion.take_if(|proposal| proposal.bot == id);
-            }
+            state.forget_mail_talk(&id);
         }
         #[cfg(feature = "direct")]
         {
