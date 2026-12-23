@@ -29,7 +29,17 @@ pub struct Kept<F, S> {
 
 /// This computer as a home.
 pub fn host(folder: &Path) -> Kept<HostFile, HostSecrets> {
-    open(folder, "host", system("host"))
+    host_in(folder, system("host"))
+}
+
+fn host_in(folder: &Path, store: Arc<dyn Vault>) -> Kept<HostFile, HostSecrets> {
+    let mut kept: Kept<HostFile, HostSecrets> = open(folder, "host", store);
+    if kept.file == HostFile::default() {
+        // The keys can be out of reach, and nobody connects without them. The devices stay known, or their seats would be
+        // forgotten.
+        kept.file = HostFile { is_shared: false, ..read(&folder.join("host.json")) };
+    }
+    kept
 }
 
 /// The homes that this computer knows.
@@ -151,6 +161,8 @@ fn read<F: Default + DeserializeOwned>(path: &Path) -> F {
 
 #[cfg(test)]
 mod tests {
+    use guccibot_homes::link::{Guest, HomeRecord, Keys, Platform};
+
     use super::*;
 
     #[derive(Default)]
@@ -182,7 +194,7 @@ mod tests {
     }
 
     fn at(folder: &Path, safe: &Arc<Safe>) -> Kept<HostFile, HostSecrets> {
-        open(folder, "host", safe.clone())
+        host_in(folder, safe.clone())
     }
 
     #[test]
@@ -203,12 +215,16 @@ mod tests {
     fn keys_out_of_reach_are_never_replaced() {
         let (folder, safe) = (tempfile::tempdir().unwrap(), Arc::<Safe>::default());
         let first = at(folder.path(), &safe);
-        (first.save_file)(&HostFile { is_shared: true, ..Default::default() }).unwrap();
+        let device =
+            Guest { id: Keys::new().public(), name: "Laptop".into(), platform: Platform::Mac, last_seen: Timestamp::UNIX_EPOCH };
+        let record = HomeRecord { devices: vec![device], ..Default::default() };
+        (first.save_file)(&HostFile { is_shared: true, record: record.clone(), ..Default::default() }).unwrap();
         let (kept, text) = (safe.kept.lock().unwrap().clone(), fs::read(folder.path().join("host.json")).unwrap());
         *safe.is_locked.lock().unwrap() = true;
         let without = at(folder.path(), &safe);
         *safe.is_locked.lock().unwrap() = false;
         assert!(!without.file.is_shared);
+        assert_eq!(without.file.record, record, "or the seats of its devices would be forgotten");
         assert_eq!((without.save_file)(&HostFile::default()), Err(PROBLEM.into()));
         assert_eq!((without.save_secrets)(&HostSecrets::default()), Err(PROBLEM.into()));
         assert_eq!((safe.kept.lock().unwrap().clone(), fs::read(folder.path().join("host.json")).unwrap()), (kept, text));
