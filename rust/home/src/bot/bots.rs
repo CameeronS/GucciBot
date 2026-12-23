@@ -103,12 +103,13 @@ impl Bots {
         let thread = bot.thread.clone();
         #[cfg(feature = "direct")]
         let thread = thread.filter(|id| !state.is_direct() || !state.direct.as_ref().is_some_and(|d| d.predates_tools(id)));
-        let mut new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder)
+        let new = Brain::new(client, model, thread, bot.taught.clone(), &bot.name, &bot.job, folder)
             .with_told_rules(bot.told_rules.clone());
         #[cfg(feature = "direct")]
-        if let Some(past) = past {
-            new = new.with_past(past);
-        }
+        let new = match past {
+            Some(past) => new.with_past(past),
+            None => new,
+        };
         new.use_rules(&bot.rules);
         let new = new.counting(self.counter(&bot.id));
         state.brains.insert(bot.id.clone(), new.clone());
